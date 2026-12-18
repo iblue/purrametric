@@ -6,15 +6,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, Range, Vec2, Vec3, compare_exact, compare_with_tolerance, equal_exact,
-    larger_exact, same_parameter,
+    ANGULAR_RESOLUTION, Box2, Comparison, Range, UpperBound, Vec2, Vec3, compare_exact, compare_with_tolerance,
+    equal_exact, larger_exact, same_parameter,
 };
 
 use crate::bernstein::Segment;
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::curve::Curve;
-use crate::derivatives::PCurveDerivatives;
+use crate::derivatives::{MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, PCurveDerivatives};
 use crate::domain::CurveDomain;
 use crate::domain::ParameterAxis;
 use crate::ellipse::Ellipse;
@@ -169,6 +169,38 @@ fn nurbs_pieces(nurbs: &NurbsCurve2, t0: f64, t1: f64, visit: &mut impl FnMut(&S
 }
 
 impl PCurve {
+    /// Signed ranges of the first four derivatives. The mean value
+    /// theorem centres each order with the next derivative bound.
+    /// Empty without finite bounds through order four.
+    ///
+    /// # Preconditions
+    /// The finite interval [t0, t1] is ordered and in the domain.
+    ///
+    /// # Cost
+    /// One set of derivative bounds and one evaluation at the middle.
+    pub(crate) fn derivative_enclosures(&self, t0: f64, t1: f64) -> Option<[[Range; 2]; NEXT_DERIVATIVE_ORDER]> {
+        let bounds = self.derivative_bounds_to_fourth(t0, t1)?;
+        if !bounds.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let interval = Range::new(t0, t1);
+        let mid = interval.middle();
+        let reach = interval.reach_from(mid);
+        let d = self.derivatives(mid, MAX_DERIVATIVE_ORDER);
+        Some(std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                let own = bounds[i].component(j);
+                let symmetric = Range::new(-own, own);
+                let Some(next) = bounds.get(i + 1) else {
+                    return symmetric;
+                };
+                let radius = UpperBound::new(next.component(j)) * reach;
+                let centred = Range::around(d.at(i + 1).component(j), radius.value());
+                centred.meet_exact(symmetric).unwrap_or(centred)
+            })
+        }))
+    }
+
     /// A bound of the degree of the polynomial that the curve is between every two consecutive ones of its spans
     /// ([`PCurveEval::spans`]), its extension beyond its data included: 1 for a line; for a NURBS curve without weights
     /// its degree, at least that of the transition of the extension, a cubic. `None` for a curve that is no polynomial:
@@ -1141,7 +1173,18 @@ mod tests {
         for c in &curves {
             check_pcurve_bounds_to_fourth(c, -0.3, 0.9);
             check_pcurve_bounds_to_fourth(c, 0.1, 0.4);
+            let ranges = c.derivative_enclosures(0.1, 0.4).expect("a single span");
+            for t in pm_numerics::part_bounds(0.1, 0.4, 16) {
+                let d = c.derivatives(t, MAX_DERIVATIVE_ORDER);
+                for (i, pair) in ranges.iter().take(MAX_DERIVATIVE_ORDER).enumerate() {
+                    for (j, bound) in pair.iter().enumerate() {
+                        let x = d.at(i + 1).component(j);
+                        assert!(bound.lo() <= x && x <= bound.hi(), "{c:?} {t} {i} {j} {x} {bound:?}");
+                    }
+                }
+            }
         }
+        assert!(curves.last().unwrap().derivative_enclosures(0.1, 0.9).is_none());
         // Within one knot interval a cubic has no fourth derivative; across the knot its third may jump.
         assert_eq!(
             nurbs.derivative_bounds_to_fourth(0.1, 0.4).expect("bounds")[3],

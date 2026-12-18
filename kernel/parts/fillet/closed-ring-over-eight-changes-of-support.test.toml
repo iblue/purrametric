@@ -1,0 +1,12 @@
+description = "The eight band sections on the inner ring roll across older rounds. The reference volume is from the earlier solid for fillet-ring-over-rounds."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 30
+edges = 68
+vertices = 40
+genus = 0
+area = 4023.1270115849634
+centroid = [9.750469297174678, 5.0, 0.0]
+volume = 13279.67131610337

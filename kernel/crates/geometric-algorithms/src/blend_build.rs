@@ -27,16 +27,18 @@
 //! [`GeometricAlgorithmsBlendSurface::contact_offsets`] tells where that happens.
 //!
 //! **Guide.** The fourth equation holds the centre in the normal plane of the curve that guides the cross sections
-//! ([`pm_geometry::BlendGuide`]): the edge, or, for a blend that runs out where its supports become tangent, its spine,
-//! the path of the centres marched on the supports first ([`guide`]); the build is the same over either.
+//! ([`pm_geometry::BlendGuide`]). The guide is the Edge where its normal planes stay ordered. A ball
+//! that runs out at tangency or loses its Edge coordinate travels along the spine of its centres
+//! ([`guide`]). The same section solve and fit apply to both.
 
+use pm_geometry::SectionStop;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
     BlendBuild, BlendCourse, BlendData, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, PCurve, SectionSolution,
-    SupportSide,
+    BlendSurfaceError, ContactPoint, Continuation, CrossSection, Curve, DomainLimit, PCurve, SectionRejection,
+    SectionSolution, SupportSide,
 };
 use pm_numerics::{
     Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, same_parameter,
@@ -45,8 +47,11 @@ use pm_numerics::{
 mod blended;
 mod chunks;
 mod contact;
+mod curvature;
+mod curvature_fit;
 mod frames;
 mod guide;
+mod longitudinal;
 mod run_out;
 mod section;
 mod support;
@@ -55,6 +60,8 @@ mod system;
 pub use blended::GeometricAlgorithmsBlended;
 pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
+pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
+pub use curvature_fit::GeometricAlgorithmsCurvatureStrip;
 pub use system::BLEND_MARCH_HALVINGS;
 
 #[cfg(test)]
@@ -105,6 +112,16 @@ pub(crate) struct Build<'s> {
     data: &'s BlendData,
 }
 
+/// A window ending within parameter resolution of the available
+/// stations asks nothing beyond them.
+fn needs_extension(ahead: bool, wanted: f64, end: f64) -> bool {
+    match compare_parameters(wanted, end) {
+        Comparison::Greater => ahead,
+        Comparison::Less => !ahead,
+        Comparison::Within => false,
+    }
+}
+
 impl<'s> Build<'s> {
     /// The build `build` before its core.
     ///
@@ -138,8 +155,7 @@ impl<'s> Build<'s> {
     }
 
     /// The edge itself, continued beyond the ends of its data where a continuation is given ([`BlendCourse::of`]),
-    /// whatever guides the cross sections: over its arc length the course of the radius runs, and the parameters of
-    /// the nodes of a spine are its own.
+    /// whatever guides the cross sections. The law of a variable radius uses its arc length.
     ///
     /// # Cost
     /// O(1).
@@ -158,24 +174,41 @@ impl<'s> Build<'s> {
 ///
 /// # Cost
 /// That of the limits and of the fit of the core.
-fn built(mut build: BlendBuild) -> Result<BlendSurface, BlendSurfaceError> {
+fn built(
+    mut build: BlendBuild,
+    continuation: Option<Arc<dyn Continuation>>,
+) -> Result<BlendSurface, BlendSurfaceError> {
     let (t0, t1) = (build.definition().t0(), build.definition().t1());
     if let BlendStart::RunOuts(r) = *build.definition().start() {
-        let first = Build::of(&build)
-            .first()
-            .map_err(|_| BlendSurfaceError::NoSection(r.start.at()))?;
+        let first = Build::of(&build).first().map_err(unsolved(r.start.at()))?;
         for (k, end) in r.touches().iter().enumerate() {
             if let Some(seeds) = end {
                 let limit = Build::of(&build).run_out_section(k, *seeds, first);
-                build.set_run_out(
-                    k,
-                    limit.map_err(|_| BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }))?,
-                );
+                build.set_run_out(k, limit.map_err(unsolved(if k == 0 { t0 } else { t1 }))?);
             }
         }
     }
-    let core = Build::of(&build).core().map_err(BlendSurfaceError::NoSection)?;
-    Ok(build.finished(core))
+    let data = Build::of(&build);
+    match data.core() {
+        Ok(core) => Ok(build.finished(core)),
+        Err(stop) if guide::can_follow_centres(build.definition()) => {
+            // The plane field of the Edge could not carry the full run.
+            // A second parameterization has to establish the same branch
+            // and endpoints. Preserve the first rejection if neither works.
+            data.follow_centres(continuation).map_err(|why| {
+                pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "procedural.spine", || {
+                    (format!("Edge {stop:?}, centre path {why:?}"), Vec::new())
+                });
+                BlendSurfaceError::NoSection(stop)
+            })
+        }
+        Err(stop) => Err(BlendSurfaceError::NoSection(stop)),
+    }
+}
+
+/// A failed solve at a known station of the guide.
+fn unsolved(at: f64) -> impl Fn(SolveError) -> BlendSurfaceError {
+    move |error| BlendSurfaceError::NoSection(SectionStop::unresolved(at, SectionRejection::Solve { at, error }))
 }
 
 /// The surface of `definition` along an edge that `continuation` continues beyond the ends of the data of its curve
@@ -202,21 +235,72 @@ pub(crate) fn defined(
             if let Some(seeds) = end
                 && Build::of(&build).offset_collapses(if k == 0 { t0 } else { t1 }, *seeds)
             {
-                return Err(BlendSurfaceError::NoSection(if k == 0 { t0 } else { t1 }));
+                return Err(BlendSurfaceError::NoSection(SectionStop::limit(if k == 0 {
+                    t0
+                } else {
+                    t1
+                })));
             }
         }
     }
     if !guide::spine_guides(build.definition()) {
-        return built(build);
+        return built(build, continuation);
     }
     let on_spine = Build::of(&build).spine_definition()?;
-    built(BlendBuild::new(on_spine, continuation)?)
+    built(BlendBuild::new(on_spine, continuation)?, None)
 }
 
 /// The extension of the geometric algorithms on [`BlendSurface`]: its build from a definition, the extension of its
 /// data to a window, and the questions to it that need an exact cross section. The geometry evaluates the surface on
 /// its data; what solves a cross section is here.
 pub trait GeometricAlgorithmsBlendSurface {
+    /// Rolls between two known terminal sections on open supports. The
+    /// two pairs of contact parameters are in support order, at the start
+    /// and end of `range`. The order from left to right orients the march
+    /// and the midpoint of the arc defines its angular origin. Neither
+    /// terminal requires a foot or a tangent on the Edge.
+    ///
+    /// # Preconditions
+    /// The interval has increasing ends in the domain of the Edge and each
+    /// contact is in the domain of its support.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::Unsupported`] for a closed run, a support other
+    /// than a Surface or a section other than a constant ball. A failure to
+    /// reach a terminal section or to fit returns [`BlendSurfaceError::NoSection`].
+    ///
+    /// # Cost
+    /// One offset march and one band fit, linear storage in the number
+    /// of accepted stations and fitting spans.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+    /// use std::sync::Arc;
+    /// let support = |normal| {
+    ///     let frame = Frame::new(Vec3::ZERO, normal, Vec3::X).expect("perpendicular axes");
+    ///     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Negative)
+    /// };
+    /// let roll = BlendSurface::between_contacts(
+    ///     [support(-Vec3::Y), support(Vec3::Z)],
+    ///     Arc::new(BlendSection::circular(Law::Constant(1.0))),
+    ///     Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    ///     (0.0, 5.0),
+    ///     [1.0, 4.0].map(|x| [Vec2::new(x, -1.0), Vec2::new(x, 1.0)]),
+    /// ).expect("two tangent sections on the same straight run");
+    /// let last = roll.section_at(5.0).expect("the prescribed limit");
+    /// assert!(last.ball.coincides(Vec3::new(4.0, 1.0, -1.0), LINEAR_RESOLUTION));
+    /// ```
+    fn between_contacts(
+        supports: [BlendSupport; 2],
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        contacts: [[Vec2; 2]; 2],
+    ) -> Result<BlendSurface, BlendSurfaceError>;
+
     /// The blend surface between `left` and `right` along `edge`, whose face lies over [t0, t1], its first cross
     /// section found at `start` ([`BlendStart`]). Checks that there is a cross section at every t of [t0, t1] by
     /// building the chunk of the fit over it.
@@ -285,7 +369,8 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// ([`BlendSurface::extended`]), lie along the pieces it gives, which the surface keeps with its data. The
     /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to. A
     /// surface that runs out where its supports become tangent, a circle of constant radius between two surfaces along
-    /// an open edge, runs over its spine ([`pm_geometry::BlendGuide::Spine`]), every other one along its edge.
+    /// an open Edge, runs over its spine ([`pm_geometry::BlendGuide::Spine`]). A constant ball between two
+    /// Surfaces can also use its spine when the Edge cannot carry the whole run.
     ///
     /// # Preconditions
     /// As for [`BlendSurface::new`]; `continuation` continues `edge`, and its answers depend on the edge alone: two
@@ -528,7 +613,7 @@ fn grown_section<T>(
     let at = Build::of(&build);
     at.grown_at(u, seeds, &mut Vec::new())
         .and_then(|s| read(&at, &s))
-        .map_err(|_| BlendSurfaceError::NoSection(u))
+        .map_err(unsolved(u))
 }
 
 /// The contact point of `surface` with the support `side` at u, of its exact cross section
@@ -549,6 +634,26 @@ fn solver_contact(surface: &BlendSurface, u: f64, side: SupportSide) -> Result<C
 }
 
 impl GeometricAlgorithmsBlendSurface for BlendSurface {
+    fn between_contacts(
+        [left, right]: [BlendSupport; 2],
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        [start, end]: [[Vec2; 2]; 2],
+    ) -> Result<BlendSurface, BlendSurfaceError> {
+        let def = BlendDefinition::new(left, right, section, edge, range, BlendStart::Section(range.0, start))?;
+        if def.is_closed() || !guide::can_follow_centres(&def) {
+            return Err(BlendSurfaceError::Unsupported);
+        }
+        let frames = frames::solver_frames(&def);
+        let terminal = def.restarted(BlendStart::Section(range.1, end))?.solved_in(frames);
+        let BlendStart::Section(_, end) = *terminal.start() else {
+            unreachable!("the solver keeps the prescribed section")
+        };
+        let build = BlendBuild::new(def.solved_in(frames), None)?;
+        Build::of(&build).between_contacts(end)
+    }
+
     fn new(
         left: BlendSupport,
         right: BlendSupport,
@@ -620,13 +725,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
                     .expect("the data of a blend surface hold its core")
                     .clone();
                 let end = if ahead { outermost.hi() } else { outermost.lo() };
-                // A window that ends within the parameter resolution of the end of the data asks nothing beyond it.
-                let beyond = match compare_parameters(wanted, end) {
-                    Comparison::Greater => ahead,
-                    Comparison::Less => !ahead,
-                    Comparison::Within => false,
-                };
-                if !beyond {
+                if !needs_extension(ahead, wanted, end) {
                     break;
                 }
                 let index = if ahead { chunks.len() - core } else { core + 1 };
@@ -669,7 +768,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
     fn section_at(&self, u: f64) -> Result<CrossSection, BlendSurfaceError> {
         let build = Build::of_surface(self);
         if build.course().domain(u, u).range.is_none() {
-            return Err(BlendSurfaceError::NoSection(u));
+            return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
         }
         let (lo, hi) = self.data_range();
         let at = if self.is_closed() {
@@ -685,13 +784,13 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
             Placement::Before | Placement::Beyond => {
                 let ahead = at == Placement::Beyond;
                 if self.data().ends()[usize::from(ahead)] != Some(DomainLimit::EndOfData) {
-                    return Err(BlendSurfaceError::NoSection(u));
+                    return Err(BlendSurfaceError::NoSection(SectionStop::limit(u)));
                 }
                 let end = if ahead { hi } else { lo };
                 let fitted = self.fitted_point(end);
                 let start = build
                     .solve(end, [fitted.left.x, fitted.left.y, fitted.right.x, fitted.right.y])
-                    .map_err(|_| BlendSurfaceError::NoSection(u))?;
+                    .map_err(unsolved(end))?;
                 let breaks = if ahead {
                     build.course().spans(end, u)
                 } else {
@@ -699,13 +798,13 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
                 };
                 match build.march_breaks(&breaks, start) {
                     (marched, None) => Ok(marched[marched.len() - 1]),
-                    (_, Some(_)) => Err(SolveError::NotConverged),
+                    (_, Some((_, stop))) => {
+                        return Err(BlendSurfaceError::NoSection(SectionStop::unresolved(u, stop.rejection)));
+                    }
                 }
             }
         };
-        solved
-            .and_then(|s| build.cross_section(&s))
-            .map_err(|_| BlendSurfaceError::NoSection(u))
+        solved.and_then(|s| build.cross_section(&s)).map_err(unsolved(u))
     }
 
     fn exact(&self, u: f64, v: f64) -> Result<Vec3, BlendSurfaceError> {
@@ -729,10 +828,7 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
     fn contact_pcurves(&self, side: SupportSide, u0: f64, u1: f64) -> Result<(PCurve, PCurve, f64), BlendSurfaceError> {
         let (on_blend, on_support, deviation) =
             self.contact_pcurves_with(side, u0, u1, |u| solver_contact(self, u, side))?;
-        if !self.definition().reframes(side.index()) {
-            return Ok((on_blend, on_support, deviation));
-        }
-        let (given, fit) = frames::given_curve(self, side, on_support, (u0, u1))?;
+        let (given, fit) = frames::given_curve(self.definition(), side, on_support, (u0, u1))?;
         Ok((on_blend, given, deviation + fit))
     }
 }

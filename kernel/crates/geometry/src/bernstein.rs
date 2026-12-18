@@ -13,10 +13,10 @@ use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, LowerBound, OrientedBox, Range,
-    UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_split_left, bernstein_split_right,
-    bernstein_value_and_slope, binomial, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact,
-    largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, JetScalar, LowerBound,
+    OrientedBox, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_split_left,
+    bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact, compare_with_tolerance, cos,
+    equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -563,6 +563,137 @@ const CUT_GROWTH: f64 = 1.0 + 1.0 / 1024.0;
 /// Follows from the format.
 const CUT_UNDERFLOW: f64 = f64::MIN_POSITIVE * f64::EPSILON * 1024.0;
 
+/// Hermite coefficients over a span of width h. The input lists
+/// contain successive derivatives at its two ends. Supply the affine
+/// accumulation for the point arithmetic of the caller.
+pub(crate) fn hermite_controls<P: Copy, S: JetScalar>(
+    h: S,
+    start: &[P],
+    end: &[P],
+    out: &mut [P],
+    zero: P,
+    add_scaled: impl Fn(P, P, S) -> P,
+) {
+    assert!(!start.is_empty() && start.len() == end.len() && out.len() == 2 * start.len());
+    let n = out.len() - 1;
+    for j in 0..start.len() {
+        let (mut forward, mut backward) = (zero, zero);
+        let (mut choose, mut scale, mut sign) = (1.0, S::constant(1.0), 1.0);
+        for k in 0..=j {
+            let weight = scale.scaled(choose);
+            forward = add_scaled(forward, start[k], weight);
+            backward = add_scaled(backward, end[k], weight.scaled(sign));
+            choose *= (j - k) as f64 / (k + 1) as f64;
+            scale = scale.times(h.over(S::constant((n - k) as f64)));
+            sign = -sign;
+        }
+        out[j] = forward;
+        out[n - j] = backward;
+    }
+}
+
+/// The controls over [a, b], obtained by mapping the two arguments
+/// into the unit domain of the Bernstein coefficients.
+fn continued_controls<T: Copy, S: JetScalar>(
+    (start, end): (S, S),
+    controls: &[T],
+    (a, b): (f64, f64),
+    out: &mut [T],
+    blend: impl Fn(T, T, S) -> T,
+) {
+    let width = end.minus(start);
+    let at = |x| S::constant(x).minus(start).over(width);
+    // Consume every copy of a before b, preserving the order of the
+    // arguments in the scalar blossom and in its interval enclosure.
+    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (at(a), at(b)), out, blend, |n| n);
+}
+
+/// All restricted coefficients in interval arithmetic. Blossom
+/// symmetry permits evaluating their arguments in any order. Divide
+/// the coefficients evenly to share steps at both endpoints.
+///
+/// # Preconditions
+/// Nonempty controls of one polynomial, at most N in number.
+///
+/// # Cost
+/// O(n²) blends, one fixed scratch row and logarithmic recursion depth.
+pub(crate) fn controls_at<T: Copy, S: Copy, const N: usize>(
+    controls: &[T],
+    ends: (S, S),
+    out: &mut [T; N],
+    blend: impl Fn(T, T, S) -> T,
+) {
+    blossom_row::<N, _, _>(controls, ends, out, blend, |n| n.div_ceil(2));
+}
+
+/// After a split at coefficient m, each blossom in the first group
+/// has at least n + 1 − m arguments a. Those in the second group
+/// have at least m arguments b. Evaluate each common prefix once.
+/// The remaining two polygons fit into the original row together.
+///
+/// # Preconditions
+/// Both rows hold the nonempty list of controls. For degree n > 0
+/// the split must be in 1..=n so both subproblems are smaller.
+fn blossom_row<const N: usize, T: Copy, S: Copy>(
+    controls: &[T],
+    ends: (S, S),
+    out: &mut [T],
+    blend: impl Fn(T, T, S) -> T,
+    split: impl Fn(usize) -> usize,
+) {
+    fn visit<T: Copy, S: Copy>(
+        out: &mut [T],
+        scratch: &mut [T],
+        (a, b): (S, S),
+        blend: &impl Fn(T, T, S) -> T,
+        split: &impl Fn(usize) -> usize,
+    ) {
+        let n = out.len() - 1;
+        if n == 0 {
+            return;
+        }
+        let m = split(n);
+        let other = n + 1 - m;
+        scratch[..=n].copy_from_slice(out);
+        for i in (m..=n).rev() {
+            blossom_step(&mut out[..=i], a, blend);
+        }
+        for i in (other..=n).rev() {
+            blossom_step(&mut scratch[..=i], b, blend);
+        }
+        out[m..].copy_from_slice(&scratch[..other]);
+        visit(&mut out[..m], scratch, (a, b), blend, split);
+        visit(&mut out[m..], scratch, (a, b), blend, split);
+    }
+    let out = &mut out[..controls.len()];
+    out.copy_from_slice(controls);
+    let mut scratch = [controls[0]; N];
+    visit(out, &mut scratch, ends, &blend, &split);
+}
+
+/// Apply one local argument of a blossom. The last slot is released.
+fn blossom_step<T: Copy, S: Copy>(values: &mut [T], t: S, blend: impl Fn(T, T, S) -> T) {
+    for i in 0..values.len() - 1 {
+        values[i] = blend(values[i], values[i + 1], t);
+    }
+}
+
+/// De Casteljau at independent local arguments, in the arithmetic of the controls or of enclosures.
+pub(crate) fn blossom_on<T: Copy, S: Copy>(
+    controls: &[T],
+    args: impl ExactSizeIterator<Item = S>,
+    blend: impl Fn(T, T, S) -> T,
+) -> T {
+    let n = args.len();
+    assert_eq!(n + 1, controls.len(), "a blossom takes one argument per degree");
+    let mut b = [controls[0]; SEGMENT_CAPACITY];
+    b[..controls.len()].copy_from_slice(controls);
+    for (level, t) in args.enumerate() {
+        blossom_step(&mut b[..=n - level], t, &blend);
+    }
+    b[0]
+}
+
 impl<P: VectorSpace> Segment<P> {
     /// The polynomial piece of `degree` over [t0, t1] with the Bernstein coefficients `points`, not rational.
     ///
@@ -690,20 +821,9 @@ impl<P: VectorSpace> Segment<P> {
         let n = 2 * m + 1;
         let h = t1 - t0;
         let mut piece = Segment::empty(n, t0, t1, false);
-        for j in 0..=m {
-            let (mut forward, mut backward) = (P::ZERO, P::ZERO);
-            // binom(j, k), (n − k)! / n! · hᵏ and (−1)ᵏ, carried along k.
-            let (mut binomial, mut scale, mut sign) = (1.0, 1.0, 1.0);
-            for k in 0..=j {
-                forward = forward + start[k] * (binomial * scale);
-                backward = backward + end[k] * (binomial * scale * sign);
-                binomial *= (j - k) as f64 / (k + 1) as f64;
-                scale *= h / (n - k) as f64;
-                sign = -sign;
-            }
-            piece.points[j] = forward;
-            piece.points[n - j] = backward;
-        }
+        hermite_controls(h, start, end, &mut piece.points[..=n], P::ZERO, |p, q, factor| {
+            p + q * factor
+        });
         piece
     }
 
@@ -727,15 +847,15 @@ impl<P: VectorSpace> Segment<P> {
     /// assert!((wider.value(1.5) - 2.25).abs() < 1e-14 && (wider.value(-1.0) - 1.0).abs() < 1e-14);
     /// ```
     pub fn continued_over(&self, a: f64, b: f64) -> Segment<P> {
-        let n = self.degree;
-        let mut piece = Segment::empty(n, a, b, false);
-        let mut args = [a; SEGMENT_CAPACITY];
-        for k in 0..=n {
-            piece.points[k] = self.blossom(&args[..n]);
-            if k < n {
-                args[n - 1 - k] = b;
-            }
-        }
+        let mut piece = Segment::empty(self.degree, a, b, false);
+        assert!(!self.rational, "continuing Bernstein coefficients needs a polynomial");
+        continued_controls(
+            (self.t0, self.t1),
+            &self.points[..=self.degree],
+            (a, b),
+            &mut piece.points,
+            Self::affine_control,
+        );
         piece
     }
 
@@ -772,21 +892,13 @@ impl<P: VectorSpace> Segment<P> {
             !self.rational,
             "the blossom of a rational piece is that of its homogeneous form"
         );
-        assert_eq!(
-            args.len(),
-            self.degree,
-            "a blossom takes one argument per degree, {}",
-            self.degree
-        );
-        let mut b = self.points;
-        let width = self.t1 - self.t0;
-        for (level, &x) in args.iter().enumerate() {
-            let s = (x - self.t0) / width;
-            for i in 0..self.degree - level {
-                b[i] = b[i] * (1.0 - s) + b[i + 1] * s;
-            }
-        }
-        b[0]
+        let local = args.iter().map(|&x| (x - self.t0) / (self.t1 - self.t0));
+        blossom_on(&self.points[..=self.degree], local, Self::affine_control)
+    }
+
+    /// One step of the blossom on the original control points.
+    fn affine_control(x: P, y: P, t: f64) -> P {
+        x * (1.0 - t) + y * t
     }
 
     /// The same piece one degree higher: Q₀ = P₀, Qᵢ = i/(n + 1)·Pᵢ₋₁ + (1 − i/(n + 1))·Pᵢ, Qₙ₊₁ = Pₙ for the degree n,
@@ -1149,6 +1261,134 @@ impl<P: InnerProductSpace> Segment<P> {
 }
 
 impl Segment<Vec3> {
+    /// Visit corresponding Bernstein coefficients of two polynomials and their first K − 1
+    /// derivatives. Uses the same parameter interval for both, including continuations.
+    ///
+    /// # Parameters
+    /// - `other` supplies the second polynomial.
+    /// - `part` is the closed interval for the comparison.
+    /// - `visit` receives the order, then the two enclosures in control order.
+    ///
+    /// # Returns
+    /// Per derivative order, an upper bound on the separation at corresponding parameters.
+    /// The difference polynomial lies in the convex hull of the coefficient differences.
+    ///
+    /// # Preconditions
+    /// The degrees agree. Both pieces and `part` satisfy [`Self::polynomial_controls_over`].
+    ///
+    /// # Cost
+    /// Two calls of [`Self::polynomial_controls_over`] and K fixed buffers on the stack.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let a = Segment::polynomial(0.0, 1.0, &[Vec3::ZERO, Vec3::X]);
+    /// let b = Segment::polynomial(1.0, 2.0, &[Vec3::X, Vec3::X * 2.0]);
+    /// a.compare_polynomial_controls_over::<2>(&b, (0.5, 1.5), |_, left, right| {
+    ///     // These lines have the same continuation and slope on the common interval.
+    ///     for (p, q) in left.iter().zip(right) {
+    ///         assert!(p[0].meet_exact(q[0]).is_some());
+    ///     }
+    /// });
+    /// ```
+    pub fn compare_polynomial_controls_over<const K: usize>(
+        &self,
+        other: &Self,
+        part: (f64, f64),
+        mut visit: impl FnMut(usize, &[[Range; 3]], &[[Range; 3]]),
+    ) -> [UpperBound; K] {
+        assert_eq!(
+            self.degree, other.degree,
+            "coefficient comparison requires the same degree"
+        );
+        let mut controls = [[[Range::point(0.0); 3]; SEGMENT_CAPACITY]; K];
+        self.polynomial_controls_over::<K>(part, |k, x| controls[k][..x.len()].copy_from_slice(x));
+        let mut distance = [UpperBound::ZERO; K];
+        other.polynomial_controls_over::<K>(part, |k, y| {
+            let x = &controls[k][..y.len()];
+            distance[k] = x
+                .iter()
+                .zip(y)
+                .map(|(a, b)| UpperBound::length_over::<3>(std::array::from_fn(|i| a[i].minus(b[i]))))
+                .fold(UpperBound::ZERO, UpperBound::larger);
+            visit(k, x, y);
+        });
+        distance
+    }
+
+    /// Calls `visit` for orders 0 through K − 1 with enclosures of the Bernstein coefficients
+    /// of the corresponding derivative on the exact parameter interval `part`. The polynomial
+    /// may continue past either end. Derivatives are formed on the original span before
+    /// evaluating the blossoms. Two polynomials on different spans thus have comparable
+    /// coefficients on any common interval, even one narrower than a knot tolerance.
+    ///
+    /// # Parameters
+    /// - `K` is the number of derivative orders, starting with the position.
+    /// - `part` gives the start and end parameters.
+    /// - `visit` receives each order and a borrowed slice of coordinate boxes.
+    ///
+    ///
+    /// # Preconditions
+    /// The piece is polynomial on a finite interval of positive width. The ends of `part`
+    /// are finite and ordered. For a point the coefficients all enclose the value there.
+    ///
+    /// # Cost
+    /// O(K · degree³) interval operations, fixed buffers on the stack, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Segment;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let line = Segment::polynomial(0.0, 2.0, &[Vec3::ZERO, Vec3::X]);
+    /// let mut orders = Vec::new();
+    /// line.polynomial_controls_over::<2>((1.0, 3.0), |order, controls| {
+    ///     orders.push(order);
+    ///     // The x rate stays one half even beyond the end of the segment.
+    ///     if order == 1 {
+    ///         assert!(controls.iter().all(|p| p[0].lo() <= 0.5 && p[0].hi() >= 0.5));
+    ///     }
+    /// });
+    /// assert_eq!(orders, [0, 1]);
+    /// ```
+    pub fn polynomial_controls_over<const K: usize>(
+        &self,
+        part: (f64, f64),
+        mut visit: impl FnMut(usize, &[[Range; 3]]),
+    ) {
+        assert!(!self.rational, "derivative polynomials require a polynomial piece");
+        assert!(
+            pm_numerics::is_finite_range(self.t0, self.t1)
+                && compare_exact(self.t0, self.t1, "the two knots defining the piece") == Ordering::Less,
+            "a derivative polynomial requires a finite span of positive width"
+        );
+        assert!(
+            pm_numerics::is_finite_range(part.0, part.1),
+            "the ends must be finite and ordered"
+        );
+        let domain = (self.t0, self.t1);
+        let mut points = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
+        for (slot, &p) in points.iter_mut().zip(&self.points[..=self.degree]) {
+            *slot = ranges_of(p);
+        }
+        derivative_coefficient_ranges::<3, K>(&points[..=self.degree], domain, domain, |k, coefficients| {
+            let mut out = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
+            continued_controls(
+                (Range::point(self.t0), Range::point(self.t1)),
+                coefficients,
+                part,
+                &mut out,
+                |p, q, t: Range| {
+                    let left = Range::point(1.0).minus(t);
+                    std::array::from_fn(|i| p[i].times(left).plus(q[i].times(t)))
+                },
+            );
+            visit(k, &out[..coefficients.len()]);
+        });
+    }
+
     /// Boxes of C⁽ᵏ⁾ over the part [a, b] of a piece that is not rational, for k = 0 … K − 1 (entry k): the hulls of the
     /// coefficients of its k-th hodograph cut to the part ([`derivative_coefficient_ranges`]), which hold the derivative
     /// there as convex combinations, rounded outward. The whole piece is derived before it is cut: the hodograph of a
@@ -1942,23 +2182,75 @@ impl Patch {
     /// # Cost
     /// O(1) per coefficient, no allocation.
     pub fn partial_coefficients(&self, along_u: bool) -> impl Iterator<Item = Vec3> + Clone + '_ {
+        let (degree, lo, hi, pairs) = self.partial_pairs(along_u);
+        let scale = degree as f64 / (hi - lo);
+        pairs.map(move |(a, b)| (b - a) * scale)
+    }
+
+    /// The coordinate ranges of the partial derivative in u (`along_u`) or v.
+    /// Encloses the convex hull of [the derivative coefficients](Self::partial_coefficients)
+    /// of the stored polynomial, rounding each operation outwards.
+    ///
+    /// # Parameters
+    /// - `along_u` selects the u derivative when true and the v derivative otherwise.
+    ///
+    /// # Returns
+    /// Enclosures of the x, y and z components over the whole patch.
+    ///
+    /// # Preconditions
+    /// The patch is not rational and has a positive width in the chosen direction.
+    ///
+    /// # Cost
+    /// One pass over adjacent pairs of controls, without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use pm_geometry::{KnotVector, NurbsSurface};
+    /// # use pm_numerics::{Box2, Vec2, Vec3};
+    /// # let k = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("clamped"));
+    /// let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 1.0)];
+    /// let surface = NurbsSurface::new(k.clone(), k, points, Vec::new()).expect("bilinear");
+    /// let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// let patch = surface.exact_patch(region).expect("one span in each direction");
+    /// let [x, _, z] = patch.partial_ranges(true);
+    /// // For (u, v, uv) the derivative in u is (1, 0, v).
+    /// assert!(x.lo() > 0.0 && x.lo() <= 1.0 && x.hi() >= 1.0);
+    /// assert!(z.lo() <= 0.0 && z.hi() >= 1.0);
+    /// ```
+    pub fn partial_ranges(&self, along_u: bool) -> [Range; 3] {
+        let (degree, lo, hi, pairs) = self.partial_pairs(along_u);
+        let scale = Range::point(degree as f64).over(Range::point(hi).minus(Range::point(lo)));
+        pairs
+            .map(|(a, b)| {
+                let (a, b) = (Range::coordinates_of(a), Range::coordinates_of(b));
+                std::array::from_fn(|i| b[i].minus(a[i]))
+            })
+            .reduce(|a, b| std::array::from_fn(|i| a[i].union(b[i])))
+            .unwrap_or([Range::point(0.0); 3])
+            .map(|d| d.times(scale))
+    }
+
+    /// Degree, interval and consecutive controls in the direction of the derivative.
+    fn partial_pairs(&self, along_u: bool) -> (usize, f64, f64, impl Iterator<Item = (Vec3, Vec3)> + Clone + '_) {
         assert!(
             !self.rational,
             "the partial coefficients are those of a patch that is not rational"
         );
         let (p, q) = (self.degree_u, self.degree_v);
-        let region = self.region;
-        let (scale, rows, columns) = if along_u {
-            (p as f64 / (region.max.x - region.min.x), p, q + 1)
+        let r = self.region;
+        let (degree, lo, hi, rows, columns) = if along_u {
+            (p, r.min.x, r.max.x, p, q + 1)
         } else {
-            (q as f64 / (region.max.y - region.min.y), p + 1, q)
+            (q, r.min.y, r.max.y, p + 1, q)
         };
-        (0..rows).flat_map(move |i| {
+        let pairs = (0..rows).flat_map(move |i| {
             (0..columns).map(move |j| {
                 let next = if along_u { (i + 1, j) } else { (i, j + 1) };
-                (self.points[self.index(next.0, next.1)] - self.points[self.index(i, j)]) * scale
+                (self.points[self.index(i, j)], self.points[self.index(next.0, next.1)])
             })
-        })
+        });
+        (degree, lo, hi, pairs)
     }
 
     /// Bounds of |S_u| and |S_v| over the patch: [`speed_bound`] per direction about the centroid of the projected
@@ -2445,6 +2737,110 @@ mod tests {
         // The second end of one segment is the first end of the next: the B-spline is continuous.
         let next = uniform_cubic_bezier(&[b, c, d, a]);
         assert!((segment[3] - next[0]).length() < 1e-15);
+    }
+
+    #[test]
+    #[should_panic(expected = "the ends must be finite and ordered")]
+    fn polynomial_controls_require_an_ordered_interval() {
+        Segment::polynomial(0.0, 1.0, &[Vec3::ZERO]).polynomial_controls_over::<1>((1.0, 0.0), |_, _| {});
+    }
+
+    #[test]
+    #[should_panic(expected = "a finite span of positive width")]
+    fn polynomial_controls_require_a_domain_of_positive_width() {
+        Segment::polynomial(1.0, 1.0, &[Vec3::ZERO]).polynomial_controls_over::<1>((0.0, 1.0), |_, _| {});
+    }
+
+    #[test]
+    fn the_balanced_row_encloses_the_blossom_of_every_restricted_coefficient() {
+        let points = std::array::from_fn::<_, SEGMENT_CAPACITY, _>(|i| Range::point(1.0 / (i + 1) as f64));
+        let interpolate = |p: Range, q: Range, t: Range| p.times(Range::point(1.0).minus(t)).plus(q.times(t));
+        for n in 0..SEGMENT_CAPACITY {
+            let controls = &points[..=n];
+            for (a, b) in [(-0.2, 1.4), (0.25, 0.25_f64.next_up()), (0.5, 0.5), (0.0, 1.0)] {
+                let (a, b) = (Range::point(a), Range::point(b));
+                let mut out = points;
+                controls_at(controls, (a, b), &mut out, interpolate);
+                for (k, &actual) in out[..=n].iter().enumerate() {
+                    let args = (0..n).map(|i| if i < n - k { a } else { b });
+                    let direct = blossom_on(controls, args, interpolate);
+                    assert!(direct.meet_exact(actual).is_some(), "degree {n}, coefficient {k}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn balanced_blossoms_reproduce_an_affine_polynomial_at_every_degree() {
+        // Controls i at degree n give n·t. The two dyadic endpoints keep
+        // the sum of the blossom arguments exactly representable.
+        let points = std::array::from_fn::<_, SEGMENT_CAPACITY, _>(|i| i as f64);
+        let (a, b) = (-0.5, 1.5);
+        for n in 0..SEGMENT_CAPACITY {
+            let mut out = points;
+            controls_at(&points[..=n], (a, b), &mut out, |p, q, t| p * (1.0 - t) + q * t);
+            for (k, &actual) in out[..=n].iter().enumerate() {
+                assert_eq!(actual, (n - k) as f64 * a + k as f64 * b);
+            }
+        }
+    }
+
+    #[test]
+    fn the_shared_steps_of_a_continuation_give_each_independent_blossom() {
+        let points = std::array::from_fn::<_, SEGMENT_CAPACITY, _>(|i| {
+            let t = i as f64;
+            Vec3::new(t, t * t, 1.0 / (1.0 + t))
+        });
+        for n in 0..SEGMENT_CAPACITY {
+            let piece = Segment::polynomial(-2.0, 3.0, &points[..=n]);
+            for (a, b) in [(-3.0, 5.0), (0.25, 0.25_f64.next_up()), (-0.5, 1.25)] {
+                let continued = piece.continued_over(a, b);
+                for k in 0..=n {
+                    let args: Vec<_> = (0..n).map(|i| if i < n - k { a } else { b }).collect();
+                    assert_eq!(continued.points[k], piece.blossom(&args));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exact_intervals_compare_the_controls_of_polynomials_on_different_spans() {
+        // C(t) = (t, t², 1) over [0, 1] and [−1, 2]. The second coefficient of t² on [a,b]
+        // is ab, including when a and b are only one representable number apart.
+        let p = Segment::polynomial(0.0, 1.0, &[Vec3::Z, Vec3::new(0.5, 0.0, 1.0), Vec3::new(1.0, 1.0, 1.0)]);
+        for piece in [p, p.continued_over(-1.0, 2.0)] {
+            for (a, b) in [(-2.0, 3.0), (0.5, 0.5_f64.next_up()), (0.25, 0.25), (0.0, 1.0)] {
+                let expected = [
+                    vec![
+                        Vec3::new(a, a * a, 1.0),
+                        Vec3::new((a + b) / 2.0, a * b, 1.0),
+                        Vec3::new(b, b * b, 1.0),
+                    ],
+                    vec![Vec3::new(1.0, 2.0 * a, 0.0), Vec3::new(1.0, 2.0 * b, 0.0)],
+                    vec![Vec3::Y * 2.0],
+                    vec![Vec3::ZERO],
+                ];
+                let mut count = 0;
+                let gaps = piece.compare_polynomial_controls_over::<4>(&p, (a, b), |k, controls, original| {
+                    assert_eq!(k, count);
+                    for (left, right) in controls.iter().zip(original) {
+                        for i in 0..3 {
+                            assert!(left[i].meet_exact(right[i]).is_some());
+                        }
+                    }
+                    count += 1;
+                    assert_eq!(controls.len(), expected[k].len());
+                    for (bounds, point) in controls.iter().zip(&expected[k]) {
+                        for (i, c) in bounds.iter().enumerate() {
+                            assert!(c.lo() <= point[i] && point[i] <= c.hi());
+                            assert!(c.hi() - c.lo() < 1e-12);
+                        }
+                    }
+                });
+                assert_eq!(count, expected.len());
+                assert!(gaps.into_iter().all(|d| d.value() < 1e-12));
+            }
+        }
     }
 
     #[test]
@@ -3074,6 +3470,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "not rational")]
+    fn a_rational_partial_is_not_the_difference_of_neighbouring_controls() {
+        sample_patch(true).partial_ranges(false);
+    }
+
+    #[test]
+    fn signed_partial_ranges_enclose_both_directions_of_a_polynomial_patch() {
+        let p = sample_patch(false);
+        for along_u in [true, false] {
+            let bounds = p.partial_ranges(along_u);
+            for v in p.partial_coefficients(along_u) {
+                for (value, bound) in [v.x, v.y, v.z].into_iter().zip(bounds) {
+                    assert!(value >= bound.lo() && value <= bound.hi());
+                }
+            }
+        }
+        let line = Patch::new(0, 1, p.region(), false);
+        assert_eq!(line.partial_ranges(true), [Range::point(0.0); 3]);
     }
 
     #[test]

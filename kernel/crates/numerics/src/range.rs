@@ -272,21 +272,57 @@ impl Range {
         next: UpperBound,
         reach: UpperBound,
     ) -> [Range; 3] {
-        let symmetric = if own.is_finite() {
-            Range::new(-own.value(), own.value())
-        } else {
-            Range::ALL
-        };
         if let Some(value) = value {
             assert!(
                 value.is_finite(),
                 "the value of a derivative at a point is finite, got {value:?}"
             );
         }
+        Self::centred_enclosure(value.map(Self::coordinates_of), own, next, reach)
+    }
+
+    /// Encloses a vector derivative over an interval as in [`Range::centred_coordinates`],
+    /// allowing a box for the value at the centre, e.g. after a chain rule calculation.
+    /// Without a value or a finite spread only the derivative's own bound applies.
+    ///
+    /// # Parameters
+    /// - `value` encloses the coordinates at the centre, if known.
+    /// - `own` bounds the length of the vector.
+    /// - `next` bounds the length of its parameter derivative.
+    /// - `reach` bounds the parameter distance from the centre.
+    ///
+    /// # Returns
+    /// A coordinate box enclosing the vector throughout the interval.
+    ///
+    /// # Preconditions
+    /// The box, if supplied, contains the derivative at the centre. The magnitudes
+    /// of that derivative and the next are bounded by `own` and `next` within `reach`.
+    ///
+    /// # Cost
+    /// Constant work and storage, three interval sums and intersections.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, UpperBound};
+    ///
+    /// let centre = [1.0, 0.0, 0.0].map(Range::point);
+    /// let [own, next, reach] = [2.0, 1.0, 0.25].map(UpperBound::new);
+    /// let [x, y, _] = Range::centred_enclosure(Some(centre), own, next, reach);
+    /// // Over a quarter unit of travel each component changes by at most a quarter.
+    /// assert!(x.lo() > 0.0 && x.lo() <= 0.75 && x.hi() >= 1.25);
+    /// assert!(y.lo() <= -0.25 && y.hi() >= 0.25 && y.hi() < 1.0);
+    /// ```
+    pub fn centred_enclosure(
+        value: Option<[Range; 3]>,
+        own: UpperBound,
+        next: UpperBound,
+        reach: UpperBound,
+    ) -> [Range; 3] {
+        let symmetric = Range::new(-own.value(), own.value());
         let spread = next * reach;
         match value {
-            Some(value) if spread.is_finite() => std::array::from_fn(|k| {
-                let centred = Range::around(value.component(k), spread.value());
+            Some(value) if spread.is_finite() => value.map(|component| {
+                let centred = component.plus(Range::new(-spread.value(), spread.value()));
                 centred.meet_exact(symmetric).unwrap_or(centred)
             }),
             _ => [symmetric; 3],
@@ -389,6 +425,35 @@ impl Range {
     #[inline]
     pub fn ends(self) -> (f64, f64) {
         (self.lo, self.hi)
+    }
+
+    /// Replace measured intervals of one parameter by their connected
+    /// components in increasing order. An isolated point is a component.
+    /// A gap within parameter resolution counts as a touch.
+    ///
+    /// # Preconditions
+    /// All intervals use the same coordinate, unrolled across any seam.
+    ///
+    /// # Cost
+    /// O(n log n) for the in-place sort and O(n) for the union. No
+    /// additional allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    /// let mut spans = vec![Range::new(1.0, 3.0), Range::point(5.0), Range::new(0.0, 1.0)];
+    /// Range::coalesce_parameters(&mut spans);
+    /// assert_eq!(spans, [Range::new(0.0, 3.0), Range::point(5.0)]);
+    /// ```
+    pub fn coalesce_parameters(spans: &mut Vec<Range>) {
+        spans.sort_unstable_by_key(|r| crate::total_order_key(r.lo));
+        spans.dedup_by(|next, current| match current.meet(*next) {
+            Meeting::Apart => false,
+            Meeting::Touch(_) | Meeting::Overlap(_) => {
+                *current = current.union(*next);
+                true
+            }
+        });
     }
 
     /// The smallest range containing both.
@@ -623,6 +688,29 @@ impl Range {
             )
         };
         Range::new(root_down(at_least_zero(self.lo)), root_up(at_least_zero(self.hi)))
+    }
+
+    /// The middle of a parameter range if both halves have distinct ends
+    /// at parameter resolution. A range at or below that resolution has
+    /// no such middle.
+    ///
+    /// # Returns
+    /// The midpoint if it separates both ends, otherwise `None`.
+    ///
+    /// # Preconditions
+    /// As for [`Range::middle`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// assert_eq!(Range::new(1.0, 3.0).resolved_middle(), Some(2.0));
+    /// // A single station cannot be subdivided.
+    /// assert_eq!(Range::point(2.0).resolved_middle(), None);
+    /// ```
+    pub fn resolved_middle(self) -> Option<f64> {
+        let m = self.middle();
+        (!same_parameter(self.lo, m) && !same_parameter(m, self.hi)).then_some(m)
     }
 
     /// The middle of the range as computed, (lo + hi) / 2 rounded to nearest: the one number that stands for the range
@@ -975,6 +1063,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn measured_components_keep_isolated_points_and_both_limits_of_each_chain() {
+        let mut spans = Vec::new();
+        Range::coalesce_parameters(&mut spans);
+        assert!(spans.is_empty());
+        spans.extend([
+            Range::point(4.0),
+            Range::new(1.0_f64.next_up(), 2.0),
+            Range::new(0.0, 1.0),
+            Range::new(0.25, 0.5),
+            Range::new(1.5, 3.0),
+            Range::point(4.0),
+            Range::point(1.0),
+        ]);
+        let mut reversed: Vec<_> = spans.iter().copied().rev().collect();
+        Range::coalesce_parameters(&mut spans);
+        Range::coalesce_parameters(&mut reversed);
+        assert_eq!(spans, [Range::new(0.0, 3.0), Range::point(4.0)]);
+        assert_eq!(spans, reversed);
+        Range::coalesce_parameters(&mut spans);
+        assert_eq!(spans, reversed);
+    }
+
+    #[test]
     fn pieces_cover_a_range_where_they_join_from_end_to_end() {
         let range = Range::new(2.0, 5.0);
         // One piece, several, and ends within the parameter resolution.
@@ -1021,6 +1132,27 @@ mod tests {
     }
 
     #[test]
+    fn a_centred_enclosure_keeps_the_uncertainty_of_the_middle_value() {
+        let own = UpperBound::new(4.0);
+        let next = UpperBound::new(2.0);
+        let reach = UpperBound::new(0.5);
+        let centre = [Range::new(1.0, 3.5); 3];
+        let result = Range::centred_enclosure(Some(centre), own, next, reach);
+        assert!(result.iter().all(|r| r.lo() <= 0.0 && r.hi() == own.value()));
+        let full = [Range::new(-own.value(), own.value()); 3];
+        assert_eq!(Range::centred_enclosure(None, own, next, reach), full);
+        assert_eq!(
+            Range::centred_enclosure(Some(centre), own, UpperBound::INFINITY, reach),
+            full
+        );
+        let point = Range::coordinates_of(Vec3::Y);
+        assert_eq!(
+            Range::centred_enclosure(Some(point), own, next, reach),
+            Range::centred_coordinates(Some(Vec3::Y), own, next, reach)
+        );
+    }
+
+    #[test]
     fn the_centred_coordinates_hold_a_derivative_and_fall_back_to_its_own_bound() {
         // f(t) = (sin t, cos t, t²/2) over [0.2, 0.6] about 0.4: f′ = (cos t, −sin t, t) with |f′| ≤ √(1 + 0.36), its
         // derivative f″ = (−sin t, −cos t, 1) with |f″| ≤ √2.
@@ -1060,6 +1192,17 @@ mod tests {
     fn the_centred_coordinates_of_a_value_that_is_not_finite_are_a_bug() {
         let bound = UpperBound::new(1.0);
         let _ = Range::centred_coordinates(Some(Vec3::new(f64::NAN, 0.0, 0.0)), bound, bound, bound);
+    }
+
+    #[test]
+    fn both_halves_of_a_parameter_range_need_resolvable_ends() {
+        for a in [0.0, 1.0, 1e5] {
+            let resolution = crate::parameter_resolution_at(a);
+            let wide = Range::new(a, a + 4.0 * resolution);
+            assert_eq!(wide.resolved_middle(), Some(wide.middle()));
+            assert!(Range::point(a).resolved_middle().is_none());
+            assert!(Range::new(a, a + 1.5 * resolution).resolved_middle().is_none());
+        }
     }
 
     #[test]

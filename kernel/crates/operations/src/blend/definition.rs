@@ -82,6 +82,18 @@ pub(super) struct Chain {
 }
 
 impl Chain {
+    /// Opposite end at the joint of `end`, if the chain continues there.
+    /// The chain has at most one joint at any end. Linear in the joints.
+    pub(super) fn joined_to(&self, end: End) -> Option<End> {
+        self.joints.iter().find_map(|j| {
+            let [a, b] = j.ends;
+            [(a, b), (b, a)]
+                .into_iter()
+                .find(|&(mine, _)| mine == end)
+                .map(|(_, other)| other)
+        })
+    }
+
     /// The cross section of the chain as the blend of `edge` takes it, its offsets in the order of the supports of that
     /// edge. The chain gives `left` for the support on the left of its direction, seen from outside the material: for a
     /// convex edge with the side of the centre inwards, so that for an edge along the chain v grows towards that left;
@@ -130,7 +142,7 @@ impl Chain {
         for &e in &self.edges {
             let edge = world.edge(e);
             for (at_end, vertex) in [(false, edge.start()), (true, edge.end())] {
-                let joined = self.joints.iter().any(|j| j.ends.contains(&(e, at_end)));
+                let joined = self.joined_to((e, at_end)).is_some();
                 if let Some(v) = vertex
                     && !joined
                 {
@@ -2852,6 +2864,9 @@ mod tests {
         assert_eq!(closed[0].joints.len(), 1);
         assert_eq!(closed[0].joints[0].vertex, vertex);
         assert!(closed[0].end_vertices(&world).is_empty());
+        assert_eq!(closed[0].joined_to((rim, false)), Some((rim, true)));
+        assert_eq!(closed[0].joined_to((rim, true)), Some((rim, false)));
+        assert_eq!(ring[0].joined_to((rim, true)), None);
     }
 
     /// Per end of the only edge of `chain` (start, end), whether it lies at `point`.

@@ -10,6 +10,7 @@
 use pm_trace::{Counter, Trace};
 
 use crate::linalg::{Matrix, SINGULAR_PIVOT, Vector, max_abs};
+use crate::{LowerBound, Range, UpperBound};
 
 /// How a solver failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -183,6 +184,77 @@ enum System {
 }
 
 impl Newton {
+    /// Certify a unique zero near each given approximation using one
+    /// preconditioned fixed point map for the entire family.
+    ///
+    /// For an approximate inverse A of the middle Jacobian, x ↦ x − A f(x)
+    /// has derivative I − A J. In row i let b be a bound on |(A f)ᵢ| at the
+    /// approximation and q the sum of the absolute derivative bounds weighted
+    /// by the radii. If q < rᵢ and b / (rᵢ − q) ≤ s < 1 in every row, the
+    /// map contracts on the original box and preserves the box scaled by s.
+    /// The contraction also proves A nonsingular, so the fixed point solves f = 0.
+    ///
+    /// # Parameters
+    /// - `residual` encloses f at the approximations.
+    /// - `jacobian` encloses ∂fᵢ/∂xⱼ throughout the boxes about them, row i first.
+    /// - `radii` gives the half widths rᵢ of those boxes, in the units of the unknowns.
+    ///
+    /// # Returns
+    /// Absolute error bounds for the coordinates of the unique zero in each
+    /// box. None if the bounds do not prove existence and uniqueness.
+    ///
+    /// # Preconditions
+    /// One or more unknowns, finite positive radii and a continuously
+    /// differentiable system on each closed box.
+    ///
+    /// # Cost
+    /// N solves of size N for the rows of A and O(N³) interval operations.
+    /// O(N²) stack space and no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Newton, Range};
+    ///
+    /// // x² − 2 about x = 1.5, with derivative in [2, 4] on [1, 2].
+    /// let error = Newton::certified_error([Range::point(0.25)], [[Range::new(2.0, 4.0)]], [0.5])
+    ///     .expect("a contraction");
+    /// assert!(error[0].value() < 0.13);
+    /// ```
+    pub fn certified_error<const N: usize>(
+        residual: [Range; N],
+        jacobian: [[Range; N]; N],
+        radii: [f64; N],
+    ) -> Option<[UpperBound; N]> {
+        assert!(
+            N != 0 && radii.iter().all(|&r| r.is_finite() && r > 0.0),
+            "certifying a zero needs a finite positive radius for each unknown"
+        );
+        if !jacobian.as_flattened().iter().all(|x| (x.lo() + x.hi()).is_finite()) {
+            return None;
+        }
+        let transpose: [[f64; N]; N] = std::array::from_fn(|j| std::array::from_fn(|i| jacobian[i][j].middle()));
+        let mut scale = UpperBound::ZERO;
+        for i in 0..N {
+            let row = solve_small(transpose, std::array::from_fn(|j| f64::from(i == j)))?;
+            if !row.iter().all(|x| x.is_finite()) {
+                return None;
+            }
+            let product =
+                |column: [Range; N]| (0..N).fold(Range::point(0.0), |sum, j| sum.plus(column[j].scaled(row[j])));
+            let b = UpperBound::new(product(residual).largest_magnitude());
+            let mut q = UpperBound::ZERO;
+            for j in 0..N {
+                let aj = product(std::array::from_fn(|k| jacobian[k][j]));
+                let difference = Range::point(f64::from(i == j)).minus(aj);
+                q = q + UpperBound::new(difference.largest_magnitude()).scaled(radii[j]);
+            }
+            scale = scale.larger(b.over(LowerBound::new(radii[i]).minus(q)));
+        }
+        LowerBound::new(1.0)
+            .exceeds(scale)
+            .then(|| radii.map(|r| scale.scaled(r)))
+    }
+
     /// Seeks x with f(x) = 0. `f` returns the value and the Jacobian (`jacobian[i][j]` = ∂fᵢ/∂xⱼ).
     ///
     /// A step that leaves the box [`lower`, `upper`] is shortened to its boundary, keeping its direction (e.g. the
@@ -1149,6 +1221,32 @@ mod tests {
     /// be the same root: the accuracy of a measurement, far above the rounding of either way and far below what a
     /// wrong root differs by.
     const SAME_ROOT: f64 = crate::MEASURE_ACCURACY;
+
+    #[test]
+    fn a_fixed_point_check_covers_a_family_of_coupled_solutions() {
+        // x² + y = a, y − x = 0 for 1.99 ≤ a ≤ 2.01. The positive
+        // root lies near (1, 1). The other root is outside the box.
+        let residual = [Range::new(-0.01, 0.01), Range::point(0.0)];
+        let jacobian = [
+            [Range::new(1.5, 2.5), Range::point(1.0)],
+            [Range::point(-1.0), Range::point(1.0)],
+        ];
+        let bounds = Newton::certified_error(residual, jacobian, [0.25, 0.5]).expect("the positive root");
+        for a in [1.99, 2.0, 2.01] {
+            let error = ((crate::sqrt(1.0 + 4.0 * a) - 1.0) / 2.0 - 1.0).abs();
+            assert!(bounds.iter().all(|b| error <= b.value() && b.value() < 0.01));
+        }
+        assert!(Newton::certified_error(residual, jacobian, [0.001; 2]).is_none());
+    }
+
+    #[test]
+    fn a_small_residual_alone_cannot_certify_a_zero() {
+        let residual = [Range::point(0.0)];
+        for slope in [Range::ALL, Range::point(0.0), Range::new(-1.0, 2.0)] {
+            assert!(Newton::certified_error(residual, [[slope]], [1.0]).is_none());
+        }
+        assert!(Newton::certified_error(residual, [[Range::new(1.0, 2.0)]], [1.0]).is_some());
+    }
 
     #[test]
     fn a_held_newton_stays_where_the_caller_holds_it() {

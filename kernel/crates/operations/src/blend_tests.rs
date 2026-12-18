@@ -3,6 +3,7 @@
 //! topology and geometry and for its volume against the hand calculation.
 
 use crate::SectionCourses;
+use pm_geometry::SectionStop;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
@@ -125,8 +126,19 @@ pub(crate) fn blend_sections(
     mirrored
         .transform_body(body, &boolean_tests::mirror())
         .expect("a rigid motion has an image of every body");
+    let before = world.clone();
+    let reflected = mirrored.clone();
     let image = blend(&mut mirrored, body, &swapped, options.clone(), name).map_err(|failure| failure.error);
     let result = blend(world, body, &specs, options, name).map_err(|failure| failure.error);
+    if result.is_err() {
+        assert!(world.same_version(&before), "a failed blend must restore every arena");
+    }
+    if image.is_err() {
+        assert!(
+            mirrored.same_version(&reflected),
+            "a failed reflected blend must restore every arena"
+        );
+    }
     assert_mirrored_alike(world, &result, &mut mirrored, &image, body);
     result
 }
@@ -218,6 +230,283 @@ fn a_convex_edge_of_a_cube_loses_the_corner_of_its_quarter_cylinder() {
     assert_eq!(result.faces.len(), 1);
     assert_eq!(world.body(body).faces().count(), 7);
     assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * 4.0 * 10.0);
+}
+
+/// The two spring curves of a variable fillet are independently
+/// sampled on the two original planes and the sewn Surface.
+#[test]
+fn the_two_springs_of_a_varying_curvature_band_reach_both_caps() {
+    use pm_geometry::{BallCurve, BallSize, Continuity, Sample};
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let radius = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
+    let section = Arc::new(BlendSection::Ball {
+        size: BallSize::Radius(radius),
+        curve: BallCurve::Curvature { shape: 0.5, g3: false },
+    });
+    let result = blend_sections(&mut world, body, &[(vec![edge], section)], BlendOptions::default()).unwrap();
+    assert_eq!(result.faces.len(), 1);
+    let band = world.face(result.faces[0]);
+    assert!(matches!(band.surface(), Surface::Nurbs(_)));
+    let springs = band.edges().filter(|e| e.is_smooth()).collect::<Vec<_>>();
+    assert_eq!(springs.len(), 2);
+    for spring in springs {
+        assert_eq!(spring.missed_continuity(Continuity::G2, 16).unwrap(), None);
+    }
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+}
+
+/// Split an Edge at an interior parameter and return the second fragment.
+fn divide_edge(world: &mut World, id: EdgeId, t: f64) -> EdgeId {
+    let v = world.add_vertex(world.edge(id).curve().eval(t), None, None);
+    world.split_edge(id, t, v).expect("two fragments")
+}
+
+/// Split an Edge at its parameter midpoint and return the second half.
+fn bisect(world: &mut World, id: EdgeId) -> EdgeId {
+    let edge = world.edge(id);
+    divide_edge(world, id, (edge.t0() + edge.t1()) / 2.0)
+}
+
+/// A square prism with the two cover planes z = s(x − y) and z = s(x − y) + h.
+fn oblique_prism(world: &mut World, w: f64, h: f64, s: f64) -> BodyId {
+    let x = Vec3::new(w, 0.0, s * w);
+    let y = Vec3::new(0.0, w, -s * w);
+    let frame = Frame::new(Vec3::ZERO, x.cross(y), x).expect("independent sides");
+    let profile = crate::sweep_tests::polygon(&[Vec3::ZERO, x, x + y, y]);
+    boolean_tests::extruded_along(world, 1, frame, &[profile], Vec3::Z * h)
+}
+
+#[test]
+fn the_exposed_rim_joins_the_two_contact_exits_in_travel_order() {
+    // At a fraction f of the turn from the contact on y = 0 towards the one on x = 0 the rim
+    // rises by −2srf from its first exit. The two rims are translates, so the band has
+    // area hπr/2 regardless of slope. The removed strips each have area hr.
+    let (w, h, r) = (10.0, 8.0, 2.0);
+    for slope in [0.0, 0.5, -0.5] {
+        // Divide the original rim before, at and after its exit. Split the selected Edge
+        // inside the retained interval, at either exit and within both exposed curves.
+        for (split, cut) in [
+            (&[][..], 0.0),
+            (&[4.0], 5.0),
+            (&[0.5], 0.0),
+            (&[7.0], 1.0),
+            (&[1.0, 7.0], 2.0),
+            (&[0.25, 0.5, 7.5], 1.0),
+        ] {
+            let mut world = World::new();
+            let body = oblique_prism(&mut world, w, h, slope);
+            let by = Vec3::Z * h;
+            let edge = edge_between(&world, body, Vec3::ZERO, by);
+            let covers: Vec<_> = world
+                .body(body)
+                .faces()
+                .filter(|f| f.normal(f.inner_point()).z.abs() > pm_numerics::ANGULAR_RESOLUTION)
+                .map(|f| f.id())
+                .collect();
+            assert_eq!(covers.len(), 2);
+            assert_eq!(world.delete_faces(&covers), vec![body]);
+            let mut selected = vec![edge];
+            let mut last = Vec3::ZERO;
+            for &height in split {
+                let part = edge_between(&world, body, last, by);
+                last = Vec3::Z * height;
+                let t = world.edge(part).project(last).0;
+                selected.insert(0, divide_edge(&mut world, part, t));
+            }
+            if cut > 0.0 {
+                let rim = edge_between(&world, body, Vec3::ZERO, Vec3::new(w, 0.0, w * slope));
+                let t = world.edge(rim).project(Vec3::new(cut, 0.0, cut * slope)).0;
+                divide_edge(&mut world, rim, t);
+            }
+            name_all(&mut world);
+            fillet(&mut world, body, &[(selected, r)])
+                .unwrap_or_else(|e| panic!("slope {slope}, split {split:?}: {e:?}"));
+            for z in [0.0, h] {
+                let point = |f: f64| {
+                    let angle = f * PI / 2.0;
+                    Vec3::new(
+                        r * (1.0 - sin(angle)),
+                        r * (1.0 - cos(angle)),
+                        z + slope * r * (1.0 - 2.0 * f),
+                    )
+                };
+                let mut stations = vec![0.0, 1.0];
+                if slope != 0.0 {
+                    for &height in split {
+                        let f = (1.0 - (height - z) / (slope * r)) / 2.0;
+                        if f > 0.0 && f < 1.0 {
+                            stations.push(f);
+                        }
+                    }
+                }
+                stations.sort_by(f64::total_cmp);
+                for span in stations.windows(2) {
+                    let (a, b) = (point(span[0]), point(span[1]));
+                    let rim = world.edge(edge_between(&world, body, a, b));
+                    let lane = rim.lanes().next().expect("a rim");
+                    assert_eq!(rim.data().lane_count(), 1);
+                    let from = lane.start_vertex().expect("start of the new rim").point();
+                    assert!(from.dist(if z == 0.0 { b } else { a }) < LINEAR_RESOLUTION);
+                    for t in pm_numerics::part_bounds(span[0], span[1], 8) {
+                        let p = point(t);
+                        assert!(rim.project(p).1 < LINEAR_RESOLUTION, "{p:?}");
+                    }
+                }
+            }
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![]);
+            let got = world.body(body).area(VOLUME_TARGET).expect("sheet area");
+            let expected = h * (4.0 * w - 2.0 * r + PI * r / 2.0);
+            assert!(
+                (got - expected).abs() < h * LINEAR_RESOLUTION,
+                "{got} against {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_caps_of_an_oblique_slice_bound_each_contact_even_beyond_the_opposite_end_of_the_edge() {
+    // At every (x, y) the prism runs from z = s(x − y) to z = s(x − y) + h. Rounding the vertical
+    // Edge at the origin translates the two contacts by ±sr along it. Each still has length h even
+    // when it overlaps the old Edge at just one point or lies entirely beyond it.
+    let (w, h, r) = (10.0, 1.0, 2.0);
+    for s in [0.0, 0.25, 0.5, 1.0, -1.0] {
+        let mut world = World::new();
+        let body = oblique_prism(&mut world, w, h, s);
+        let by = Vec3::Z * h;
+        name_all(&mut world);
+        let edge = edge_between(&world, body, Vec3::ZERO, by);
+        fillet(&mut world, body, &[(vec![edge], r)]).unwrap_or_else(|e| panic!("slope {s}: {e:?}"));
+        for contact in [Vec3::new(r, 0.0, s * r), Vec3::new(0.0, r, -s * r)] {
+            edge_between(&world, body, contact, contact + by);
+        }
+        assert_eq!(world.body(body).faces().count(), 7);
+        assert_valid_with_volume(&mut world, body, h * (w * w - spandrel(r)));
+    }
+}
+
+#[test]
+fn the_open_rim_of_a_round_can_end_at_one_tangent_station() {
+    // At the exposed end, x = 10 + d(1 − |y−5|/5) on the two straight rims. By symmetry
+    // the centre is in y = 5. The y displacement from it is the y component of the unit
+    // normal times the radius. As d vanishes both exits and the whole section coincide.
+    for d in [0.1, 0.01, 0.001, 0.0] {
+        let mut world = World::new();
+        let top = 10.0 + d;
+        let (body, edge) = pentagon_loft(&mut world, top);
+        let caps: Vec<_> = world
+            .body(body)
+            .faces()
+            .filter(|f| {
+                f.lanes()
+                    .flat_map(|l| l.edge().vertices())
+                    .all(|v| (v.point().z - 10.0).abs() < LINEAR_RESOLUTION)
+            })
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(caps.len(), 1);
+        assert_eq!(world.delete_faces(&caps), vec![body]);
+        let tip = world
+            .edge(edge)
+            .vertices()
+            .find(|v| v.point().z > 0.0)
+            .expect("upper Vertex")
+            .id();
+        name_all(&mut world);
+        let radius = 1.0;
+        let band = fillet(&mut world, body, &[(vec![edge], radius)]).expect("round to the exposed end");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![]);
+        assert_eq!(band.faces.len(), 1);
+        let face = world.face(band.faces[0]);
+        let exits: Vec<_> = face
+            .lanes()
+            .filter_map(|l| l.start_vertex())
+            .filter(|v| v.point().z > 5.0)
+            .collect();
+        let open = face.lanes().filter(|l| l.partner().is_none()).count();
+        if d == 0.0 {
+            assert_eq!(open, 0);
+            assert_eq!(exits.len(), 1);
+            assert_eq!(exits[0].id(), tip);
+        } else {
+            assert_eq!(open, 1);
+            assert_eq!(exits.len(), 2);
+            assert!((exits[0].point().y - 5.0) * (exits[1].point().y - 5.0) < 0.0);
+        }
+        for v in exits {
+            let p = v.point();
+            let along = 1.0 - (p.y - 5.0).abs() / 5.0;
+            let normal = Vec3::new(1.0, d / 5.0, (2.0 - d) * along / 10.0);
+            let tol = pm_numerics::floored_tolerance(v.tolerance());
+            assert!((p.z - 10.0).abs() <= tol, "height at {p:?}, tolerance {tol}");
+            assert!((p.x - 10.0 - d * along).abs() <= tol, "rim at {p:?}");
+            assert!(
+                ((p.y - 5.0).abs() - radius * normal.y / normal.length()).abs() <= tol,
+                "centre at {p:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_two_runs_ending_at_a_hole_replace_opposite_intervals_of_its_rim() {
+    // Cutting the corner out of the side walls leaves a single opening across the crease.
+    // Each run replaces two lengths r of that boundary and of the opposite outer rim.
+    let (width, height, depth, a, b, r) = (10.0, 12.0, 4.0, 3.0, 8.0, 2.0);
+    for reverse in [false, true] {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(width, width, height));
+        let tool = block(&mut world, 2, Vec3::new(-1.0, -1.0, a), Vec3::new(depth, depth, b));
+        world
+            .boolean(body, &[tool], BoolOp::Subtract)
+            .expect("a recess across the corner");
+        let removed: Vec<_> = world
+            .body(body)
+            .faces()
+            .filter(|f| {
+                f.normal(f.inner_point()).z.abs() > pm_numerics::ANGULAR_RESOLUTION
+                    || f.edges()
+                        .flat_map(|e| e.vertices())
+                        .all(|v| v.point().x <= depth && v.point().y <= depth)
+            })
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(removed.len(), 6);
+        assert_eq!(world.delete_faces(&removed), vec![body]);
+        let mut selected = vec![
+            edge_between(&world, body, Vec3::ZERO, Vec3::Z * a),
+            edge_between(&world, body, Vec3::Z * b, Vec3::Z * height),
+        ];
+        if reverse {
+            selected.reverse();
+        }
+        name_all(&mut world);
+        fillet(&mut world, body, &[(selected, r)]).expect("both ends at the hole");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![]);
+        for (z, from_y) in [(0.0, true), (a, false), (b, true), (height, false)] {
+            let x = Vec3::new(r, 0.0, z);
+            let y = Vec3::new(0.0, r, z);
+            let edge = world.edge(edge_between(&world, body, x, y));
+            assert_eq!(edge.data().lane_count(), 1);
+            let start = edge.lanes().next().expect("a rim").start_vertex().expect("the exit");
+            assert!(start.point().dist(if from_y { y } else { x }) < LINEAR_RESOLUTION);
+        }
+        let sheet = world.body(body);
+        assert_eq!(sheet.edges().filter(|e| e.data().lane_count() == 1).count(), 18);
+        let before = 4.0 * width * height - 2.0 * depth * (b - a);
+        let expected = before - (height - (b - a)) * r * (2.0 - PI / 2.0);
+        let area = sheet.area(VOLUME_TARGET).expect("an open sheet");
+        assert!(
+            (area - expected).abs() < height * LINEAR_RESOLUTION,
+            "{area} against {expected}"
+        );
+    }
 }
 
 #[test]
@@ -320,7 +609,7 @@ fn a_round_that_loses_every_face_of_the_body_fails() {
         let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
         let error = fillet(&mut world, body, &[(vec![edge], r)]).expect_err("nothing of the cube is left");
         assert!(
-            matches!(error, BlendError::TooBig(e, _) if e == edge),
+            matches!(error, BlendError::NoSection(e, _) if e == edge),
             "r = {r}: {error:?}"
         );
     }
@@ -355,7 +644,7 @@ fn a_round_of_a_cube_edge_wider_than_both_its_faces_does_not_fit() {
             (e.t0() + e.t1()) / 2.0
         };
         match fillet(&mut world, body, &[(vec![edge], r)]) {
-            Err(BlendError::TooBig(e, t)) => {
+            Err(BlendError::NoSection(e, SectionStop { at: t, rejection: None })) => {
                 assert_eq!(e, edge, "the rounded edge at r = {r}");
                 assert!(
                     (t - middle).abs() < 1e-9,
@@ -468,6 +757,111 @@ fn a_concave_edge_gains_the_spandrel_of_its_quarter_cylinder() {
     let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
     assert_eq!(result.faces.len(), 1);
     assert_valid_with_volume(&mut world, body, 640.0 + spandrel(2.0) * 10.0);
+}
+
+#[test]
+fn a_round_ends_on_the_same_wall_above_and_below_the_floor_of_a_recess() {
+    // At depth 2 the quarter circle crosses y = 13 at z = 17 + √8. Below the crossing the old wall
+    // faces the recess. Above it the new Face on the same plane faces the material removed by the round.
+    let radius = 3.0;
+    for depth in [2.0, radius, 4.0] {
+        for split in [false, true] {
+            let mut world = World::new();
+            let body = block(&mut world, 1, Vec3::new(-20.0, -15.0, 0.0), Vec3::new(20.0, 15.0, 20.0));
+            let notch = block(
+                &mut world,
+                2,
+                Vec3::new(-4.0, 15.0 - depth, -1.0),
+                Vec3::new(0.0, 16.0, 21.0),
+            );
+            world.boolean(body, &[notch], BoolOp::Subtract).expect("the recess");
+            let edge = edge_between(&world, body, Vec3::new(0.0, 15.0, 20.0), Vec3::new(20.0, 15.0, 20.0));
+            let mut edges = vec![edge];
+            if split {
+                let e = world.edge(edge);
+                let t = (e.t0() + e.t1()) / 2.0;
+                let v = world.add_vertex(e.middle(), None, None);
+                edges.push(world.split_edge(edge, t, v).expect("two halves"));
+                edges.reverse();
+            }
+            name_all(&mut world);
+            fillet(&mut world, body, &[(edges, radius)]).expect("the round beside the recess");
+            let expected = 40.0 * 30.0 * 20.0 - 4.0 * depth * 20.0 - 20.0 * spandrel(radius);
+            assert_valid_with_volume(&mut world, body, expected);
+            if depth < radius {
+                let exit = Vec3::new(0.0, 13.0, 17.0 + sqrt(8.0));
+                let base = Vec3::new(0.0, 13.0, 20.0);
+                let foot = Vec3::new(0.0, 12.0, 20.0);
+                let rim = edge_between(&world, body, base, exit);
+                let imprint = edge_between(&world, body, foot, base);
+                let end = world
+                    .edge(rim)
+                    .faces()
+                    .find(|f| f.edges().any(|e| e.id() == imprint))
+                    .expect("the exposed wall");
+                assert_eq!(end.lanes().count(), 3);
+                let uv = end.inner_point();
+                assert!(end.normal(uv).dot(Vec3::X) > 0.0, "the exposed wall faces the round");
+                for e in [rim, imprint] {
+                    let directions: Vec<_> = world.edge(e).lanes().map(|l| l.direction()).collect();
+                    assert_eq!(directions.len(), 2);
+                    assert_ne!(directions[0], directions[1]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_round_of_a_corner_follows_a_rectangular_opening_between_the_two_cuts_of_its_rim() {
+    // At radius 5 the centre (5, 5) cuts the two walls of the opening at (1, 2) and (2, 1).
+    // What the pocket and the round both take is a right triangle of legs 1 less the circular
+    // segment between those points, over the whole depth of the pocket.
+    let (width, height, radius) = (18.0, 12.0, 5.0);
+    let angle = 2.0 * asin(sqrt(2.0) / (2.0 * radius));
+    let common = 0.5 - radius * radius * (angle - sin(angle)) / 2.0;
+    for depth in [4.0, height] {
+        for split in [false, true] {
+            let mut world = World::new();
+            let top = Vec3::Z * height;
+            let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(width, width, height));
+            let bottom = if depth == height { -1.0 } else { height - depth };
+            let hole = block(
+                &mut world,
+                2,
+                Vec3::new(1.0, 1.0, bottom),
+                Vec3::new(13.0, 13.0, height + 1.0),
+            );
+            world.boolean(body, &[hole], BoolOp::Subtract).expect("the opening");
+            let edge = edge_between(&world, body, Vec3::ZERO, top);
+            let mut selected = vec![edge];
+            if split {
+                let rim = edge_between(&world, body, Vec3::new(1.0, 1.0, height), Vec3::new(1.0, 13.0, height));
+                selected.insert(0, bisect(&mut world, edge));
+                bisect(&mut world, rim);
+            }
+            name_all(&mut world);
+            fillet(&mut world, body, &[(selected, radius)])
+                .unwrap_or_else(|e| panic!("depth {depth}, split {split}: {e:?}"));
+            let expected = height * (width * width - spandrel(radius)) - depth * (12.0 * 12.0 - common);
+            assert_valid_with_volume(&mut world, body, expected);
+            for (x, y) in [(1.0, 2.0), (2.0, 1.0)] {
+                let from = Vec3::new(x, y, height - depth);
+                let to = Vec3::new(x, y, height);
+                let mut contact = vec![from, to];
+                let joint = height / 2.0;
+                if split && from.z < joint {
+                    contact.insert(1, Vec3::new(x, y, joint));
+                }
+                for pair in contact.windows(2) {
+                    let wall = edge_between(&world, body, pair[0], pair[1]);
+                    let lanes: Vec<_> = world.edge(wall).lanes().map(|l| l.direction()).collect();
+                    assert_eq!(lanes.len(), 2);
+                    assert_ne!(lanes[0], lanes[1]);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -854,7 +1248,10 @@ fn the_place_of_a_failure_on_its_edge_is_given_where_the_curve_of_the_edge_is_de
     let (edge, t) = (line.id(), (line.t0() + line.t1()) / 2.0);
     let at = line.curve().eval(t);
     let vertex = line.start().expect("an open edge").id();
-    assert_eq!(BlendError::TooBig(edge, t).place_on_edge(&world), Some(at));
+    assert_eq!(
+        BlendError::NoSection(edge, SectionStop::limit(t)).place_on_edge(&world),
+        Some(at)
+    );
     assert_eq!(BlendError::CannotRunOut(edge, t).place_on_edge(&world), Some(at));
     assert_eq!(BlendError::NoCap(vertex).place_on_edge(&world), None);
     let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
@@ -867,13 +1264,19 @@ fn the_place_of_a_failure_on_its_edge_is_given_where_the_curve_of_the_edge_is_de
         .expect("the data");
     let middle = (range.lo() + range.hi()) / 2.0;
     assert_eq!(
-        BlendError::TooBig(cut[0], middle).place_on_edge(&world),
+        BlendError::NoSection(cut[0], SectionStop::limit(middle)).place_on_edge(&world),
         Some(data.curve().eval(middle))
     );
     let beyond = range.hi() + (range.hi() - range.lo());
-    assert_eq!(BlendError::TooBig(cut[0], beyond).place_on_edge(&world), None);
+    assert_eq!(
+        BlendError::NoSection(cut[0], SectionStop::limit(beyond)).place_on_edge(&world),
+        None
+    );
     world.remove_body(body);
-    assert_eq!(BlendError::TooBig(edge, t).place_on_edge(&world), None);
+    assert_eq!(
+        BlendError::NoSection(edge, SectionStop::limit(t)).place_on_edge(&world),
+        None
+    );
 }
 
 /// [`block_with_a_hole_near_its_side`] with the hole about (x, −14) and the top edge of the side y = −20 in two
@@ -1297,7 +1700,7 @@ fn a_ball_wider_than_a_rod_does_not_fit_around_its_rim() {
         .map(|e| e.id())
         .expect("the rim at the top");
     match fillet(&mut world, body, &[(vec![rim], 3.0)]) {
-        Err(BlendError::TooBig(e, _)) => assert_eq!(e, rim),
+        Err(BlendError::NoSection(e, _)) => assert_eq!(e, rim),
         other => panic!("TooBig, got {other:?}"),
     }
 }
@@ -2509,12 +2912,34 @@ fn block_narrower_than_its_round(world: &mut World) -> (BodyId, EdgeId) {
     (body, edge)
 }
 
-/// The area of the cross section of [`block_narrower_than_its_round`] above the arc of radius 12 about (y, z) =
-/// (12, `centre_z`) and below the top, for y from 0 to 10: 10·(30 − `centre_z`) less the integral of the root
-/// √(144 − (y − 12)²), with ∫√(R² − u²) du = (u·√(R² − u²) + R²·asin(u / R)) / 2 over u = y − 12 from −12 to −2.
-fn above_the_arc_of_r12(centre_z: f64) -> f64 {
+/// The integral of √(144 − (y − 12)²) from a to b, the area above the centre of the round.
+fn area_under_the_arc_of_r12(a: f64, b: f64) -> f64 {
     let primitive = |u: f64| (u * sqrt(144.0 - u * u) + 144.0 * asin(u / 12.0)) / 2.0;
-    10.0 * (30.0 - centre_z) - (primitive(-2.0) - primitive(-12.0))
+    primitive(b - 12.0) - primitive(a - 12.0)
+}
+
+/// The area of the cross section of [`block_narrower_than_its_round`] above the arc about
+/// (y, z) = (12, `centre_z`) and below the top, for y from 0 to 10.
+fn above_the_arc_of_r12(centre_z: f64) -> f64 {
+    10.0 * (30.0 - centre_z) - area_under_the_arc_of_r12(0.0, 10.0)
+}
+
+#[test]
+fn the_cut_through_a_boss_meets_the_edge_the_ball_rolls_along() {
+    // At x = 10 the end Face has a rectangular inner Loop. The arc leaves the end at y = 1,
+    // crosses the top of the boss and returns at y = 4 before reaching the far Edge at y = 10.
+    // The part of the boss below the arc stays, with the same centre as on the plain block.
+    let mut world = World::new();
+    let (body, _) = block_narrower_than_its_round(&mut world);
+    let boss = block(&mut world, 2, Vec3::new(10.0, 1.0, 20.0), Vec3::new(13.0, 4.0, 29.0));
+    world.boolean(body, &[boss], BoolOp::Unite).expect("a boss on the end");
+    name_all(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
+    fillet(&mut world, body, &[(vec![edge], 12.0)]).expect("the cliff edge");
+    let z = 30.0 - sqrt(140.0);
+    let main = 10.0 * (300.0 - above_the_arc_of_r12(z));
+    let remnant = 3.0 * (3.0 * (z - 20.0) + area_under_the_arc_of_r12(1.0, 4.0));
+    assert_valid_with_volume(&mut world, body, main + remnant);
 }
 
 #[test]
@@ -2910,6 +3335,76 @@ pub(crate) fn tilted_hole(world: &mut World, axis: Vec3, y: f64) -> (BodyId, Edg
         .map(|e| e.id())
         .expect("the top rim of the hole");
     (body, rim)
+}
+
+/// A convex conic can cross the cylinder of its spring even with a
+/// regular rolling ball. Near the upper tilt the net volume decreases
+/// despite a patch of the retained Face lying outside the input solid.
+#[test]
+fn the_actual_profile_must_stay_on_the_intended_side_of_a_boss_and_a_cavity() {
+    const RADIUS: f64 = 20.0;
+    const HEIGHT: f64 = 200.0;
+    let axis = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).unwrap();
+    let near_limit = |tilt: f64| (tilt, 0.99 * RADIUS * (1.0 - sin(tilt.to_radians())), 0.9);
+    for (tilt, r, rho) in [
+        (45.0_f64, 3.0, 0.8),
+        near_limit(60.0),
+        near_limit(82.0),
+        (60.0, 3.0, 0.9),
+        (82.0, 3.0, 0.9),
+    ] {
+        let angle = tilt.to_radians();
+        let mut world = World::new();
+        let body = column_on(&mut world, 1, axis, RADIUS, 2.0 * HEIGHT);
+        let width = 1.5 * RADIUS;
+        let rise = width * tan(angle);
+        let corners = [
+            (-width, HEIGHT + rise),
+            (width, HEIGHT - rise),
+            (width, 3.0 * HEIGHT),
+            (-width, 3.0 * HEIGHT),
+        ];
+        let tool = boolean_tests::prism(&mut world, 2, &corners);
+        world.boolean(body, &[tool], BoolOp::Subtract).unwrap();
+        name_all(&mut world);
+        let mut complement = world.clone();
+        let outside = boolean_tests::block(
+            &mut complement,
+            3,
+            Vec3::new(-width, -width, -width),
+            Vec3::new(width, 2.0 * HEIGHT, width),
+        );
+        complement.boolean(outside, &[body], BoolOp::Subtract).unwrap();
+        name_all(&mut complement);
+        use pm_face_algorithms::Containment3;
+        for (mut world, body, wrong) in [
+            (world, body, Containment3::Outside),
+            (complement, outside, Containment3::Inside),
+        ] {
+            let edge = world
+                .body(body)
+                .edges()
+                .find(|e| matches!(e.curve(), Curve::Ellipse(_)))
+                .unwrap()
+                .id();
+            let conic = Arc::new(BlendSection::conic(Law::Constant(r), Law::Constant(rho)));
+            let failure =
+                blend_sections(&mut world, body, &[(vec![edge], conic)], BlendOptions::default()).unwrap_err();
+            let BlendError::WrongMaterial(at, support, p, gap) = failure else {
+                panic!("tilt {tilt}: {failure:?}")
+            };
+            assert_eq!(edge, at);
+            assert!(matches!(world.face(support).surface(), Surface::Cylinder(_)));
+            assert!(gap.hi() < -LINEAR_RESOLUTION);
+            let excess = sqrt(p.x * p.x + p.z * p.z) - RADIUS;
+            assert!(excess > LINEAR_RESOLUTION && gap.lo() <= -excess && -excess <= gap.hi());
+            assert_eq!(world.body(body).classify(p, None), wrong);
+            let valid = fillet(&mut world, body, &[(vec![edge], r)]).unwrap();
+            assert_eq!(valid.faces.len(), 1);
+            name_all(&mut world);
+            assert_eq!(world.deep_check(Some(body)), vec![]);
+        }
+    }
 }
 
 #[test]
@@ -4373,7 +4868,7 @@ fn a_failure_says_whether_an_older_round_may_explain_it() {
     let mut world = World::new();
     let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
     let face = world.body(body).faces().next().expect("a face of the block").id();
-    assert!(BlendError::Unclosed(face).may_reach_an_older_round());
+    assert!(BlendError::Unclosed(face, None).may_reach_an_older_round());
     assert!(BlendError::Breakthrough(face).may_reach_an_older_round());
     assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).may_reach_an_older_round());
 }
@@ -4778,7 +5273,7 @@ fn a_chamfer_wider_than_a_rod_does_not_fit() {
     name_all(&mut world);
     let rim = ring_at(&world, body, 10.0);
     let error = chamfer(&mut world, body, vec![rim], 6.0, 6.0).expect_err("the contact point lies beyond the axis");
-    assert!(matches!(error, BlendError::TooBig(e, _) if e == rim), "{error:?}");
+    assert!(matches!(error, BlendError::NoSection(e, _) if e == rim), "{error:?}");
 }
 
 #[test]
@@ -5362,7 +5857,7 @@ fn a_chamfer_wider_than_a_cube_does_not_fit_or_lose_the_body() {
         assert!(
             matches!(
                 error,
-                BlendError::TooBig(..) | BlendError::ConsumesBody(_) | BlendError::Consumed(_)
+                BlendError::NoSection(..) | BlendError::ConsumesBody(_) | BlendError::Consumed(_)
             ),
             "w = {w}: {error:?}"
         );
@@ -5599,7 +6094,7 @@ fn a_rim_chamfered_with_the_radius_of_its_arcs_ends_in_apices_on_the_top() {
     let body = rounded_block(&mut world);
     let edge = edge_between(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
     let error = chamfer(&mut world, body, vec![edge], 4.0, 4.0).expect_err("no second nappe");
-    assert!(matches!(error, BlendError::TooBig(..)), "{error:?}");
+    assert!(matches!(error, BlendError::NoSection(..)), "{error:?}");
 }
 
 /// A prism 10 high whose top rim runs from (0, 0) to (10, 0) and goes on from there at the angle `phi`, 10 long: the
@@ -7254,11 +7749,11 @@ fn two_faces_on_one_plane_that_meet_at_the_end_of_a_ridge_cap_its_round_as_one_f
 
 #[test]
 fn a_support_that_goes_on_past_the_end_of_the_chain_carries_the_round_as_far_as_it_reaches() {
-    // The round of r = 6 of the concave edge touches the wall y = 8 at x = −3. The edge ends with the top at z = 6, but
-    // beside the pad the wall goes on up to 6.2: there the round goes on with it, cut by the plane of the end of the
-    // pad at x = 0.6 and closed by the top of the pad, and the top of the block caps the rest at z = 6. Over the height
-    // of the pad that adds the part of the spandrel between the contact line and the end of the pad, a = 3.6 wide: r ·
-    // a − (a/2 · √(r² − a²) + r²/2 · asin(a / r)).
+    // The round of r = 6 of the concave edge touches the wall y = 8 at x = −3. The edge ends with the top at z = 6,
+    // but beside the pad the wall goes on up to 6.2: there the round goes on with it, cut by the plane of the end of
+    // the pad at x = 0.6 and closed by the top of the pad, and the top of the block caps the rest at z = 6. Over the
+    // height of the pad that adds the part of the spandrel between the contact line and the end of the pad, a = 3.6
+    // wide: r · a − (a/2 · √(r² − a²) + r²/2 · asin(a / r)).
     let (r, height, pad) = (6.0, 6.0, 0.2);
     let mut world = World::new();
     let (body, edge) = block_with_a_pad_beside_its_concave_edge(&mut world, true);
@@ -7278,7 +7773,7 @@ fn the_same_round_is_not_built_while_the_faces_of_the_wall_lie_apart() {
     let mut world = World::new();
     let (body, edge) = block_with_a_pad_beside_its_concave_edge(&mut world, false);
     let failed = fillet(&mut world, body, &[(vec![edge], 6.0)]);
-    assert!(matches!(failed, Err(BlendError::Unclosed(_))), "{failed:?}");
+    assert!(matches!(failed, Err(BlendError::Unclosed(..))), "{failed:?}");
 }
 
 /// The solid of the cage of nine quads that closes in both directions around a ring of three corners, the top vertex at
@@ -7563,7 +8058,7 @@ fn a_failure_says_whether_the_rebuild_of_an_older_round_can_change_it() {
     )
     .expect_err("too big");
     assert!(
-        matches!(failure.error, BlendError::TooBig(e, _) if e == edge),
+        matches!(failure.error, BlendError::NoSection(e, _) if e == edge),
         "{failure:?}"
     );
 }

@@ -12,6 +12,7 @@ use std::ops::{Add, Mul, Sub};
 
 use crate::jet::JetScalar;
 use crate::linalg::Matrix;
+use crate::range::Range;
 use crate::vector::{Vec2, Vec3};
 
 /// A vector space over `f64`: what a coefficient of a polynomial in Bernstein form needs, e.g. a point in the plane
@@ -189,11 +190,16 @@ pub fn bernstein_value_and_slope<P: VectorSpace>(c: &[P], x: f64) -> (P, P) {
 /// # Cost
 /// O(n²) operations, no allocation.
 pub fn bernstein_split_left<P: VectorSpace>(c: &mut [P], x: f64) {
+    left_part(c, |a, b| a * (1.0 - x) + b * x);
+}
+
+/// Left coefficients by the given affine interpolation on each level.
+fn left_part<P: Copy>(c: &mut [P], interpolate: impl Fn(P, P) -> P) {
     assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
     let n = c.len() - 1;
     for level in 1..=n {
         for i in (level..=n).rev() {
-            c[i] = c[i - 1] * (1.0 - x) + c[i] * x;
+            c[i] = interpolate(c[i - 1], c[i]);
         }
     }
 }
@@ -208,11 +214,16 @@ pub fn bernstein_split_left<P: VectorSpace>(c: &mut [P], x: f64) {
 /// # Cost
 /// O(n²) operations, no allocation.
 pub fn bernstein_split_right<P: VectorSpace>(c: &mut [P], x: f64) {
+    right_part(c, |a, b| a * (1.0 - x) + b * x);
+}
+
+/// Right coefficients by the given affine interpolation on each level.
+fn right_part<P: Copy>(c: &mut [P], interpolate: impl Fn(P, P) -> P) {
     assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
     let n = c.len() - 1;
     for level in 1..=n {
         for i in 0..=n - level {
-            c[i] = c[i] * (1.0 - x) + c[i + 1] * x;
+            c[i] = interpolate(c[i], c[i + 1]);
         }
     }
 }
@@ -684,10 +695,10 @@ pub fn power_derivatives<P: VectorSpace, const N: usize, const M: usize>(
     })
 }
 
-/// The most coefficients of a polynomial that [`bernstein_within`] bounds: degree 7, above the quintic pieces of a
-/// branch of an intersection and the cubic fits, so that the parts it halves live on the stack. Whoever bounds a
-/// longer form asserts against it.
-pub const BERNSTEIN_BOUND_CAPACITY: usize = 8;
+/// The most coefficients of a polynomial that [`bernstein_within`] bounds:
+/// a quadratic substituted in a quartic has degree eight. Its halves
+/// live on the stack, including the enclosures of the rounding.
+pub const BERNSTEIN_BOUND_CAPACITY: usize = 2 * 4 + 1;
 
 /// The most halvings of [`bernstein_within`] down one way: 52, after which a part of [0, 1] is 2⁻⁵² wide, the spacing
 /// of `f64` at 1, and has no width left to halve near 1. A maximum that touches the bound within the rounding is
@@ -732,26 +743,29 @@ pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
         c.iter().all(|x| x.is_finite()) && bound.is_finite(),
         "a polynomial is bounded with finite coefficients against a finite bound, got {c:?} against {bound}"
     );
-    let within = |part: &[f64]| part.iter().all(|&x| x <= bound);
-    if within(c) {
+    if c.iter().all(|&x| x <= bound) {
         return BernsteinBound::Within;
     }
     let n = c.len();
-    // A part: its coefficients, its range [a, b] in [0, 1] and its depth.
-    let mut stack = [([0.0; BERNSTEIN_BOUND_CAPACITY], 0.0, 1.0, 0usize); BERNSTEIN_BOUND_HALVINGS + 1];
-    stack[0].0[..n].copy_from_slice(c);
+    let half = |a: Range, b: Range| a.scaled(0.5).plus(b.scaled(0.5));
+    // The rounding in a cut can move an extremum to either side of the
+    // requested level. Hold both possibilities until the bounds decide.
+    let mut stack = [([Range::point(0.0); BERNSTEIN_BOUND_CAPACITY], 0.0, 1.0, 0usize); BERNSTEIN_BOUND_HALVINGS + 1];
+    for (slot, &value) in stack[0].0.iter_mut().zip(c) {
+        *slot = Range::point(value);
+    }
     let mut top = 1;
     while top > 0 {
         top -= 1;
         let (coefficients, a, b, depth) = stack[top];
         let part = &coefficients[..n];
-        if part[0] > bound {
+        if part[0].lo() > bound {
             return BernsteinBound::Beyond(a);
         }
-        if part[n - 1] > bound {
+        if part[n - 1].lo() > bound {
             return BernsteinBound::Beyond(b);
         }
-        if within(part) {
+        if part.iter().all(|c| c.hi() <= bound) {
             continue;
         }
         let middle = (a + b) / 2.0;
@@ -759,8 +773,8 @@ pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
             return BernsteinBound::Undecided(middle);
         }
         let (mut left, mut right) = (coefficients, coefficients);
-        bernstein_split_left(&mut left[..n], 0.5);
-        bernstein_split_right(&mut right[..n], 0.5);
+        left_part(&mut left[..n], half);
+        right_part(&mut right[..n], half);
         // The left part on top, so that the parts are visited from 0 to 1.
         stack[top] = (right, middle, b, depth + 1);
         stack[top + 1] = (left, a, middle, depth + 1);
@@ -1265,6 +1279,23 @@ mod tests {
             Vec3::X.angle(-Vec3::Y)
         );
         assert_eq!(InnerProductSpace::dot(Vec3::X, Vec3::X), 1.0);
+    }
+
+    /// The maximum is between coefficients at the centre. Its rounding
+    /// interval at the bound cannot prove a strict violation.
+    #[test]
+    fn a_tangent_polynomial_is_enclosed_through_subdivision() {
+        let c = [0.0, 2.0, 0.0];
+        let mut raised = [0.0; BERNSTEIN_BOUND_CAPACITY];
+        bernstein_elevate(&c, &mut raised);
+        for values in [&c[..], &raised[..]] {
+            assert_eq!(bernstein_within(values, 1.0 + BOUND_RESOLUTION), BernsteinBound::Within);
+            assert!(matches!(
+                bernstein_within(values, 1.0 - BOUND_RESOLUTION),
+                BernsteinBound::Beyond(_)
+            ));
+        }
+        assert!(!matches!(bernstein_within(&c, 1.0), BernsteinBound::Beyond(_)));
     }
 
     /// The resolution a bound is given with in the tests of [`bernstein_within`]: the parameter resolution at 1.

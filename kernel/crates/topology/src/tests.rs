@@ -1851,6 +1851,93 @@ fn diagonal(world: &mut World, body: BodyId) -> (EdgeId, VertexId, VertexId) {
 }
 
 #[test]
+fn all_uses_of_an_edge_can_move_together_without_losing_the_edge() {
+    for reverse in [false, true] {
+        let mut world = World::new();
+        let body = cube(&mut world, 1);
+        let top = face_at_height(&world, body, 1.0);
+        let lanes: Vec<_> = world.face(top).lanes().collect();
+        let edge = lanes[0].edge().id();
+        let other = lanes[0].partner().expect("a closed cube");
+        // The first run wraps. The second keeps the adjacent Lane on its
+        // Edge. Both uses of the edge at position zero are given up at once.
+        let mut runs = vec![
+            LoopReroute {
+                face: top,
+                from: lanes[3].id(),
+                to: lanes[0].id(),
+                path: vec![lanes[3].spec(), lanes[0].spec()],
+            },
+            LoopReroute {
+                face: top,
+                from: lanes[1].id(),
+                to: lanes[1].id(),
+                path: vec![lanes[1].spec()],
+            },
+            LoopReroute {
+                face: other.face().id(),
+                from: other.id(),
+                to: other.id(),
+                path: vec![other.spec()],
+            },
+        ];
+        let unchanged = lanes[2].id();
+        let expected = [1, 2, 3, 0].map(|i| lanes[i].spec());
+        if reverse {
+            runs.reverse();
+        }
+        world
+            .try_reroute_loops(runs, &Default::default())
+            .expect("one use in each direction");
+        assert_eq!(world.face(top).lanes().map(|l| l.spec()).collect::<Vec<_>>(), expected);
+        assert_eq!(world.lane(unchanged).face().id(), top);
+        assert_eq!(world.edge(edge).lanes().count(), 2);
+        assert_valid(&world, body, 0);
+    }
+}
+
+#[test]
+fn a_rim_is_available_to_a_new_use_only_when_its_previous_use_goes() {
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let cap = world
+        .body(body)
+        .faces()
+        .find(|f| f.name() == &name(4))
+        .expect("the top cap");
+    let l = cap.lanes().next().expect("a rim");
+    let (cap, old, edge) = (cap.id(), l.id(), l.edge().id());
+    let other = l.partner().expect("a shared rim");
+    let (mantle, across) = (other.face().id(), other.id());
+    let run = LoopReroute {
+        face: cap,
+        from: old,
+        to: old,
+        path: vec![l.spec().reversed()],
+    };
+    let remaining = LoopReroute {
+        face: mantle,
+        from: across,
+        to: across,
+        path: vec![other.spec()],
+    };
+    for plans in [vec![run.clone()], vec![remaining, run.clone()]] {
+        assert_eq!(
+            world.try_reroute_loops(plans, &Default::default()),
+            Err(OccupiedLane { face: cap, edge })
+        );
+        assert_eq!(world.lane(old).partner().expect("unchanged").id(), across);
+        assert_valid(&world, body, 0);
+    }
+    world
+        .try_reroute_loops(vec![run], &[mantle].into())
+        .expect("the other Face goes with its Lanes");
+    assert!(world.faces().try_get(mantle).is_none());
+    assert_eq!(world.edge(edge).lanes().count(), 1);
+    assert_eq!(world.edge(edge).lanes().next().expect("a new rim").face().id(), cap);
+}
+
+#[test]
 fn rerouting_a_loop_cuts_a_corner_off_and_back_on() {
     let mut world = World::new();
     let body = cube(&mut world, 1);

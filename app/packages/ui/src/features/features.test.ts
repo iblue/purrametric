@@ -447,6 +447,9 @@ describe('the feature modules', () => {
     };
     expect(overflowAtFault(fillet, 'Operation.Blend.Overflow')).toBe(true);
     expect(overflowAtFault(fillet, 'Operation.Blend.TooBig')).toBe(false);
+    expect(overflowAtFault(fillet, 'Operation.Blend.UnresolvedSection')).toBe(false);
+    expect(overflowAtFault(fillet, 'Operation.Blend.UnverifiedBoundary')).toBe(false);
+    expect(overflowAtFault(fillet, 'Operation.Blend.WrongMaterial')).toBe(false);
     expect(overflowAtFault(fillet, null)).toBe(false);
     expect(overflowAtFault({ ...fillet, overflow: 'keepSurface' }, 'Operation.Blend.Overflow')).toBe(false);
   });

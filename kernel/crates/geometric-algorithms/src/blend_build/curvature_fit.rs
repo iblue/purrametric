@@ -1,0 +1,613 @@
+//! Adaptive interpolation of the rolling sections, sharing the longitudinal
+//! refinement and coarsening of the other profiles. The same span checks
+//! apply before and after a proposed merge.
+
+use super::Build;
+use super::curvature::CurvatureBounds;
+use super::longitudinal::{Residual, Stations, within};
+use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurfaceCurve, UnverifiedContact};
+use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, ParameterAxis, SectionStop, SupportSide};
+use pm_geometry::{
+    CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, Line2, NormalSide, NurbsSurface, PCurve,
+    PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
+};
+use pm_numerics::{
+    Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
+    same_parameter, total_order_key,
+};
+
+/// Contact data delivered by an interpolated curvature strip.
+pub trait GeometricAlgorithmsCurvatureStrip {
+    /// Verify that both parts of each transverse Curve leave the
+    /// tolerance zone of one support on the prescribed sides. Construct
+    /// a support chart from the spring and the net on each row.
+    ///
+    /// # Parameters
+    /// - `definition` supplies the oriented solver supports.
+    /// - `side` chooses the spring at v = −1 or +1.
+    /// - `search` covers the support in use, in solver coordinates.
+    /// - `retained` spans the entire band between both end cuts.
+    /// - `tolerance` measures height along the oriented chart direction.
+    /// - `distance` is the spatial search budget for the zone and
+    ///   separation from the rest of the wall. It covers `tolerance`.
+    ///
+    /// # Returns
+    /// Search limits including both continuations. The reach bounds the
+    /// distance to the spring for every retained station of the strip lying within
+    /// `distance` of the support in the search rectangle.
+    /// On each row, all meetings with the support in `search` lie on
+    /// a single graph containing the spring. The rest of the support
+    /// in this rectangle is farther away than the given tolerance.
+    ///
+    /// # Preconditions
+    /// Use the net from the same regular definition, covering the
+    /// nonempty finite retained range and extending beyond both springs. A limited transverse
+    /// domain restricts the check to its verified continuation. The search rectangle is finite, nonempty
+    /// and in the support domain. The tolerance is finite and positive.
+    ///
+    /// # Errors
+    /// [`crate::UnverifiedClearance`] reports the first unresolved part,
+    /// including the full row if the graph or its separation from
+    /// other parts of the support cannot be established.
+    ///
+    /// # Cost
+    /// A scan of the patches and one [`pm_geometry::SurfaceGraph::new`]
+    /// per row followed by [`crate::GeometricAlgorithmsSurfaceGraph::verified_departure`]
+    /// with a shared subdivision budget over all rows. One
+    /// [`crate::EnclosedSurface::is_apart_on`] per row. The support
+    /// tree is shared and each row tree is released before the next.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{BlendDefinition, CurvatureStrip, SupportSide};
+    /// # fn check(strip: &CurvatureStrip, definition: &BlendDefinition, search: pm_numerics::Box2) {
+    /// use pm_geometric_algorithms::GeometricAlgorithmsCurvatureStrip;
+    /// let tol = pm_numerics::FIT_ACCURACY;
+    /// let (a, b) = strip.net.u_knots().range();
+    /// let part = pm_numerics::Range::new(a, b);
+    /// let result = strip.verified_support_side(definition, SupportSide::Left, search, part, tol, tol);
+    /// assert!(result.is_ok());
+    /// # }
+    /// ```
+    fn verified_support_side(
+        &self,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        search: Box2,
+        retained: Range,
+        tolerance: f64,
+        distance: f64,
+    ) -> Result<crate::SpringZone, crate::UnverifiedClearance>;
+
+    /// Extract the exact parameter line of the net and return both PCurves
+    /// after checking their complete images and differential agreement
+    /// over the requested interval on the original support.
+    ///
+    /// # Parameters
+    /// - `definition` supplies the solver and original support frames.
+    /// - `side` chooses the spring at v = −1 or +1.
+    /// - `interval` is the part of the spring retained after trimming.
+    ///
+    /// # Returns
+    /// A [`ContactCurve`] in the space of the definition. Its deviation
+    /// is the certified allowance in model units. All three Curves use
+    /// the original u. A trim keeps the contact budget of each full row.
+    ///
+    /// # Preconditions
+    /// The strip comes from the same regular definition. The requested
+    /// interval has positive length inside the strip's domain. A
+    /// closed strip accepts unrolled intervals through the seam.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] if a PCurve cannot be transferred
+    /// to the original support, a regular spring cannot be extracted or
+    /// a position, normal or second fundamental form remains unverified.
+    /// [`SectionRejection::Spring`] retains the side and the complete
+    /// position or differential check when that check fails.
+    ///
+    /// # Cost
+    /// One parameter line and one possible frame conversion. Two
+    /// Curve-to-PCurve checks and a contact proof on each retained
+    /// part of a row. Split at the [parameter crossings](GeometricAlgorithmsPCurve::parameter_crossings)
+    /// of support joints through third order, sorting k crossings in O(k log k).
+    /// Store the joints, crossings and interior knots, and a stack
+    /// proportional to the subdivision depth.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{BlendDefinition, CurvatureStrip, SupportSide};
+    /// # use pm_numerics::Range;
+    /// # fn contact(strip: &CurvatureStrip, definition: &BlendDefinition) {
+    /// use pm_geometric_algorithms::GeometricAlgorithmsCurvatureStrip;
+    /// let (a, b) = strip.net.u_knots().range();
+    /// let spring = strip.verified_spring(definition, SupportSide::Left, Range::new(a, b)).unwrap();
+    /// assert_eq!(spring.tolerance(), pm_numerics::LINEAR_RESOLUTION);
+    /// # }
+    /// ```
+    fn verified_spring(
+        &self,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        interval: Range,
+    ) -> Result<ContactCurve, BlendSurfaceError>;
+
+    /// Check the retained portion of a spring using the Curve and
+    /// PCurves that will be sewn. Reuse the original row budgets.
+    ///
+    /// # Parameters
+    /// - `definition` supplies the given and solver support frames.
+    /// - `side` chooses the spring.
+    /// - `contact` supplies the Curve and both images to check.
+    /// - `interval` restricts the check to the retained part.
+    ///
+    /// # Preconditions
+    /// The nonempty interval belongs to one strip and the supplied
+    /// Curves are defined there in the coordinates of the strip.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] for an unresolved orientation,
+    /// position or differential check. A failed interval check retains
+    /// its evidence in [`SectionRejection::Spring`].
+    ///
+    /// # Cost
+    /// The interval checks of [`Self::verified_spring`] without fitting
+    /// or converting the support PCurve again.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{BlendDefinition, ContactCurve, CurvatureStrip, SupportSide};
+    /// # use pm_numerics::Range;
+    /// # fn check(strip: &CurvatureStrip, d: &BlendDefinition, curve: &ContactCurve, retained: Range) {
+    /// use pm_geometric_algorithms::GeometricAlgorithmsCurvatureStrip;
+    /// strip.verify_retained_spring(d, SupportSide::Left, curve, retained).unwrap();
+    /// # }
+    /// ```
+    fn verify_retained_spring(
+        &self,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        contact: &ContactCurve,
+        interval: Range,
+    ) -> Result<(), BlendSurfaceError>;
+}
+
+impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
+    fn verified_support_side(
+        &self,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        search: Box2,
+        retained: Range,
+        tolerance: f64,
+        distance: f64,
+    ) -> Result<crate::SpringZone, crate::UnverifiedClearance> {
+        use pm_geometry::{BlendSupport, PCurveEval, SurfaceGraph};
+        let i = side.index();
+        let BlendSupport::Surface(wall, centre) = definition.support_at(i) else {
+            panic!("a regular curvature strip has two Surface supports")
+        };
+        assert!(
+            search.is_finite() && !search.is_empty() && wall.domain(search).is_whole(search),
+            "a finite part of the solver support"
+        );
+        let mut support = crate::EnclosedSurface::new(wall, search);
+        let band = Surface::Nurbs(self.net.clone());
+        let domain = self.net.domain(self.net.knot_range()).range;
+        let on = &self.springs[i];
+        let rows = self.retained_rows(retained).map(|(_, part)| part);
+        crate::departure::check_rows(&self.net, rows, side, tolerance, distance, |row| {
+            let at = on.eval(row.middle());
+            let e = wall.normal(at.x, at.y) * -centre.sign();
+            // Use the diameter of the row in each coordinate of the
+            // tangent plane at the spring. Between any two stations
+            // one path follows the spring, then crosses the patches.
+            // Its longitudinal range is the spring box itself. The
+            // projection only proposes a chart. The graph, lifts and
+            // separation from the rest of the wall are checked below.
+            let d = wall.derivatives(at.x, at.y, 1);
+            let dual = pm_numerics::Mat3::from_columns(d.at(1, 0), d.at(0, 1), e).inverse()?;
+            let axes = [0, 1].map(|i| Range::coordinates_of(dual.row(i)));
+            // Cover the uncertainty at the spring and the distance
+            // from which the remaining support must be excluded.
+            let margin = UpperBound::new(distance) + UpperBound::new(tolerance);
+            let mut travel = axes.map(|axis| UpperBound::length_over(axis) * margin);
+            for patch in self.net.patch_row(row.lo()) {
+                let r = patch.region();
+                let width = Range::new(r.min.y, r.max.y).reach_from(r.min.y);
+                let tangent = patch.partial_ranges(false);
+                for (extent, axis) in travel.iter_mut().zip(axes) {
+                    let rate = pm_numerics::dot_of_ranges(tangent, axis);
+                    *extent = *extent + width * rate.reach_from(0.0);
+                }
+            }
+            if !travel.into_iter().all(UpperBound::is_finite) {
+                return None;
+            }
+            let spring = on.bounding_box(row.lo(), row.hi());
+            let step = (spring.max - spring.min) + Vec2::new(travel[0].value(), travel[1].value());
+            let bounds = wall.domain(Box2::new(spring.min - step, spring.max + step)).range;
+            let graph = SurfaceGraph::new(wall, bounds, e)?;
+            let rect = Box2::new(Vec2::new(row.lo(), domain.min.y), Vec2::new(row.hi(), domain.max.y));
+            let mut strip = crate::EnclosedSurface::new(&band, rect);
+            support
+                .is_apart_on(&mut strip, distance, |part| graph.covers(part), |_| false)
+                .then_some(graph)
+        })
+    }
+
+    fn verified_spring(
+        &self,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        interval: Range,
+    ) -> Result<ContactCurve, BlendSurfaceError> {
+        let i = side.index();
+        let a = self.net.u_knots().range().0;
+        let stopped = |u, error| BlendSurfaceError::NoSection(SectionStop::unresolved(u, error));
+        let spring = Spring::new(self, definition.support_at(i).surface(), i).map_err(|error| stopped(a, error))?;
+        let (on_support, _) =
+            super::frames::given_curve(definition, side, spring.support.pcurve().clone(), interval.ends())?;
+        let curve = self
+            .net
+            .parameter_line(ParameterAxis::U, SPRINGS[i])
+            .ok_or_else(|| stopped(a, SectionRejection::Contact(spring.band.eval(a))))?;
+        let contact = ContactCurve {
+            curve,
+            on_blend: spring.band.pcurve().clone(),
+            on_support,
+            deviation: LINEAR_RESOLUTION,
+        };
+        spring.verify_retained(self, definition, side, &contact, interval)?;
+        Ok(contact)
+    }
+
+    fn verify_retained_spring(
+        &self,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        contact: &ContactCurve,
+        interval: Range,
+    ) -> Result<(), BlendSurfaceError> {
+        let i = side.index();
+        let a = self.net.u_knots().range().0;
+        let stopped = |u, error| BlendSurfaceError::NoSection(SectionStop::unresolved(u, error));
+        let spring = Spring::new(self, definition.support_at(i).surface(), i).map_err(|error| stopped(a, error))?;
+        spring.verify_retained(self, definition, side, contact, interval)
+    }
+}
+
+impl Spring {
+    /// Use the actual images of the retained boundary in the original frames.
+    fn verify_retained(
+        mut self,
+        strip: &CurvatureStrip,
+        definition: &BlendDefinition,
+        side: SupportSide,
+        contact: &ContactCurve,
+        interval: Range,
+    ) -> Result<(), BlendSurfaceError> {
+        let rows = strip.retained_rows(interval);
+        let stopped = |u, error| BlendSurfaceError::NoSection(SectionStop::unresolved(u, error));
+        let support = definition.given_support(side.index()).surface();
+        let given = SurfaceCurve::new(support.clone(), contact.on_support.clone());
+        self.band = SurfaceCurve::new(self.band.surface().clone(), contact.on_blend.clone());
+        let curve = &contact.curve;
+        let allowed = Range::point(LINEAR_RESOLUTION);
+        for image in [&self.band, &given] {
+            curve
+                .verified_on_surface(image.surface(), image.pcurve(), interval.lo(), interval.hi(), allowed)
+                .map_err(|miss| {
+                    let failure = UnverifiedContact::Position(miss);
+                    stopped(miss.range.lo(), SectionRejection::Spring { side, failure })
+                })?;
+        }
+        // The ends of a run along a joint are cuts too. Every cut
+        // partitions the proof, keeping the complete row as its lever.
+        let region = contact.on_support.bounding_box(interval.lo(), interval.hi());
+        let lines = support.joints_in(region, pm_geometry::C2_JOINT_ORDER);
+        let cuts = contact
+            .on_support
+            .parameter_crossings(interval.ends(), Vec2::ZERO, &lines)
+            .map_err(|error| {
+                stopped(
+                    interval.lo(),
+                    SectionRejection::Fit {
+                        interval: interval.ends(),
+                        error,
+                        deviation: None,
+                    },
+                )
+            })?;
+        let mut remaining = cuts.as_slice();
+        for (span, part) in rows {
+            let end = remaining.partition_point(|&u| pm_numerics::compare_parameters(u, part.hi()) == Comparison::Less);
+            let inside = remaining[..end]
+                .iter()
+                .copied()
+                .filter(|&u| pm_numerics::compare_parameters(u, part.lo()) == Comparison::Greater);
+            let mut start = part.lo();
+            for stop in inside.chain([part.hi()]) {
+                self.verify_on(&given, side, span, Range::new(start, stop))
+                    .map_err(|error| stopped(start, error))?;
+                start = stop;
+            }
+            remaining = &remaining[end..];
+        }
+        Ok(())
+    }
+}
+
+/// Normalized transverse coordinates in the order of the supports.
+const SPRINGS: [f64; 2] = [-1.0, 1.0];
+
+/// End conditions of a single march. Only open strips have adjoining chunks.
+#[derive(Clone, Copy)]
+pub(super) struct Ends<'a> {
+    pub closed: bool,
+    pub joins: [Option<&'a CurvatureBoundary>; 2],
+}
+
+impl Ends<'_> {
+    pub(super) fn initial(closed: bool) -> Self {
+        Self {
+            closed,
+            joins: [None; 2],
+        }
+    }
+}
+
+/// One pair of PCurves on the candidate and the solver support.
+/// The first regular contact sets the orientation over the full interval.
+pub(super) struct Spring {
+    pub band: SurfaceCurve,
+    pub support: SurfaceCurve,
+    pub side: NormalSide,
+}
+
+impl Spring {
+    /// Resolve the orientation at the initial chord length. An unresolved
+    /// direction cannot fix the normal throughout a candidate.
+    pub(super) fn new(strip: &CurvatureStrip, support: &Surface, i: usize) -> Result<Self, SectionRejection> {
+        let surface = Surface::Nurbs(strip.net.clone());
+        let on = strip.springs[i].clone();
+        let u = strip.net.u_knots().range().0;
+        let start = on.eval(u);
+        let w = SPRINGS[i];
+        let contact = strip.net.eval(u, w);
+        let chord = contact.dist(strip.net.eval(u, -w));
+        let curve = PCurve::Line2(Line2::new(Vec2::Y * w, Vec2::X));
+        let other = support.normal(start.x, start.y);
+        let side = match surface.normal(u, w).side_within(other, chord, LINEAR_RESOLUTION) {
+            Comparison::Greater => NormalSide::Positive,
+            Comparison::Less => NormalSide::Negative,
+            Comparison::Within => return Err(SectionRejection::Contact(contact)),
+        };
+        Ok(Self {
+            band: SurfaceCurve::new(surface, curve),
+            support: SurfaceCurve::new(support.clone(), PCurve::Nurbs2(on)),
+            side,
+        })
+    }
+
+    /// The local tangent lengths of the entire station interval, fixed
+    /// through any subdivision of its contact proof.
+    pub(super) fn budget(&self, span: Range) -> Option<ContactBudget> {
+        let steps = [span.reach_from(span.lo()), UpperBound::new(1.0)];
+        ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)
+    }
+    /// Verify the portion of a spring retained within a station span.
+    fn verify_on(
+        &self,
+        image: &SurfaceCurve,
+        side: SupportSide,
+        span: Range,
+        part: Range,
+    ) -> Result<(), SectionRejection> {
+        let budget = self.budget(span).ok_or_else(|| SectionRejection::Fit {
+            interval: part.ends(),
+            error: SolveError::NotConverged,
+            deviation: None,
+        })?;
+        self.band
+            .verified_contact(image, self.side, part, budget)
+            .map_err(|failure| SectionRejection::Spring { side, failure })?;
+        Ok(())
+    }
+}
+
+/// A trial strip together with the stations and contact images used to
+/// assess it. Every consecutive pair of stations bounds one patch row.
+pub(super) struct Net {
+    pub reference: pm_geometry::CurvatureArc,
+    pub stations: Vec<SectionSolution>,
+    pub strip: CurvatureStrip,
+    pub springs: [Spring; 2],
+}
+
+impl Net {
+    /// Project the two limits of each joint on the same transverse basis
+    /// and compare the actually shared Curve with both prescriptions.
+    fn joined(
+        solutions: &[SectionSolution],
+        supports: [&Surface; 2],
+        shape: f64,
+        limits: Ends<'_>,
+        joints: &[f64],
+    ) -> Result<Vec<Self>, SectionRejection> {
+        let index = |u| {
+            solutions
+                .binary_search_by_key(&total_order_key(u), |s| total_order_key(s.u))
+                .expect("fixed joints remain in every trial grid")
+        };
+        let mut ends = Vec::with_capacity(joints.len() + 2);
+        ends.push(0);
+        ends.extend(joints.iter().copied().map(index));
+        ends.push(solutions.len() - 1);
+        let mut sections = Vec::with_capacity(solutions.len() + joints.len());
+        for pair in ends.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let interval = Range::new(solutions[a].u, solutions[b].u);
+            for s in &solutions[a..=b] {
+                let station = CurvatureStation::on_interval(supports, s, shape, interval);
+                sections.push(station.map_err(|error| SectionRejection::Layout { at: s.u, error })?);
+            }
+        }
+        let strips = CurvatureStrip::interpolate(
+            solutions,
+            &sections,
+            &ends[1..ends.len() - 1],
+            limits.closed,
+            limits.joins,
+        )?;
+        let mut pieces = Vec::with_capacity(strips.len());
+        for (i, (strip, pair)) in strips.into_iter().zip(ends.windows(2)).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            for k in [a, b] {
+                let u = solutions[k].u;
+                let bound = sections[k + i].residual(&strip.net, u);
+                if bound.unresolved_orientation || !within(bound.position) {
+                    return Err(SectionRejection::Fit {
+                        interval: (solutions[a].u, solutions[b].u),
+                        error: SolveError::NotConverged,
+                        deviation: Some(bound.position),
+                    });
+                }
+            }
+            let spring = |k| Spring::new(&strip, supports[k], k);
+            pieces.push(Self {
+                reference: sections[a + i].arc,
+                stations: solutions[a..=b].to_vec(),
+                springs: [spring(0)?, spring(1)?],
+                strip,
+            });
+        }
+        Ok(pieces)
+    }
+
+    /// A shared end has a single position. Its two limits were already
+    /// checked by [`Self::joined`].
+    fn containing(nets: &[Self], u: f64) -> &Self {
+        let key = total_order_key(u);
+        &nets[nets.partition_point(|net| total_order_key(net.strip.net.u_knots().range().1) < key)]
+    }
+
+    pub(super) fn spline(&self) -> &NurbsSurface {
+        &self.strip.net
+    }
+
+    /// Compare the fitted position to the exact section and each of the
+    /// spring images to the corresponding ball contact.
+    fn measure(&self, s: &SectionSolution, station: &CurvatureStation) -> Residual {
+        let bound = station.residual(self.spline(), s.u);
+        let contacts = [0, 1].map(|i| {
+            let exact = s.contacts[i];
+            let spring = &self.springs[i];
+            larger_exact(
+                exact.dist(spring.band.eval(s.u)),
+                exact.dist(spring.support.eval(s.u)),
+                "both images must meet the contact budget",
+            )
+        });
+        Residual {
+            section: if bound.unresolved_orientation {
+                f64::INFINITY
+            } else {
+                larger_exact(
+                    bound.position,
+                    s.ball.dist(self.strip.centres.eval(s.u)),
+                    "the section and its centre must both meet the position budget",
+                )
+            },
+            contacts,
+        }
+    }
+
+    /// Compare the entire fitted row. The stations come from this trial,
+    /// including after a merge. Reuse the patch storage across trials.
+    pub(super) fn verify_motion(
+        &self,
+        build: &Build<'_>,
+        (a, b): (f64, f64),
+        row: &mut Vec<Patch>,
+        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+    ) -> Result<CurvatureBounds, SectionRejection> {
+        let i = self
+            .stations
+            .binary_search_by_key(&total_order_key(a), |s| total_order_key(s.u))
+            .expect("a trial span starts at a station");
+        let ends = [self.stations[i], self.stations[i + 1]];
+        assert!(
+            equal_exact(&ends[1].u, &b, "the next knot ends the row"),
+            "one complete row"
+        );
+        row.clear();
+        row.extend(self.spline().patch_row(a));
+        build.verify_row(row, ends, enclose, |_, _| {})
+    }
+
+    /// Require both contact images on the solver supports to agree to
+    /// second order with their parameter lines on the net.
+    fn check_contacts(&self, interval: (f64, f64)) -> Result<(), SectionRejection> {
+        let span = Range::new(interval.0, interval.1);
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let spring = &self.springs[side.index()];
+            spring.verify_on(&spring.support, side, span, span)?;
+        }
+        Ok(())
+    }
+}
+
+impl Build<'_> {
+    /// Fit a connected march on the prescribed smooth intervals. The
+    /// outer endpoints may restrict the definition to one chunk.
+    ///
+    /// # Preconditions
+    /// Ordered, distinct ends including all interior chart changes. All
+    /// stations use the solver's support coordinates.
+    ///
+    /// # Errors
+    /// The first failed march, layout or interpolation, or an interval
+    /// whose section, spring or additional check remains unresolved.
+    pub(super) fn curvature_fit<R>(
+        &self,
+        shape: f64,
+        limits: Ends<'_>,
+        ends: &[f64],
+        mut check: impl FnMut(&Net, (f64, f64)) -> Result<R, SectionRejection>,
+    ) -> Result<(Vec<Net>, Vec<R>), SectionRejection> {
+        let supports = [self.definition.left().surface(), self.definition.right().surface()];
+        let joints = &ends[1..ends.len() - 1];
+        let mut breaks = vec![ends[0]];
+        for pair in ends.windows(2) {
+            let span = self.course().spans(pair[0], pair[1]);
+            assert!(
+                same_parameter(span[0], pair[0]),
+                "each chart starts at its prescribed boundary"
+            );
+            breaks.extend_from_slice(&span[1..]);
+        }
+        let marched = self.curvature_stations(&breaks)?;
+        let mut stations = Stations::new(self, &marched);
+        let (nets, _, checks) = stations.fit(
+            &breaks,
+            joints,
+            |ts, table| {
+                let solutions: Vec<_> = ts.iter().map(|&u| table.exact(u)).collect::<Result<_, _>>()?;
+                Net::joined(&solutions, supports, shape, limits, joints)
+            },
+            |nets, s| {
+                let net = Net::containing(nets, s.u);
+                let (lo, hi) = net.spline().u_knots().range();
+                let station = CurvatureStation::on_interval(supports, s, shape, Range::new(lo, hi))
+                    .map_err(|error| SectionRejection::Layout { at: s.u, error })?;
+                Ok(net.measure(s, &station))
+            },
+            |nets, interval| {
+                let net = Net::containing(nets, Range::new(interval.0, interval.1).middle());
+                net.check_contacts(interval)?;
+                check(net, interval)
+            },
+        )?;
+        Ok((nets, checks))
+    }
+}

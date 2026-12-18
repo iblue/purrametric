@@ -111,6 +111,878 @@ fn assert_faces(points: &[SweepPoint], faces: impl Fn(f64) -> u32) {
     }
 }
 
+/// The absolute accuracy of a volume measured on the first Body of a sweep point.
+fn volume_accuracy(point: &SweepPoint) -> f64 {
+    let body = &point.bodies[0];
+    let diagonal = sqrt(
+        (0..3)
+            .map(|k| {
+                let side = body.max[k] - body.min[k];
+                side * side
+            })
+            .sum::<f64>(),
+    );
+    MASS_TARGET * diagonal * diagonal * diagonal
+}
+
+/// Two triangular prisms cross at their crests. At depth d the original
+/// arms have half widths ud and vd. The perpendicular crest stays sharp,
+/// so only the width outside |x| <= ud contributes to the removed volume.
+#[test]
+fn the_two_halves_of_each_wall_on_a_crossed_roof_grow_as_one() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    use pm_numerics::{Vec3, acos};
+    let test = part_test("fillet/one-ridge-of-two-crossed-roofs");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 1", &[0.1, 0.5, 1.5, 3., 10.])
+        .expect("radii along the ridge");
+    assert_builds_following(&sweep, 1, Volume::Falls);
+    // Half spans and common height from the two sketches, in mm.
+    let (a, b, h) = (25., 37.40204732409815, 77.48537173152648);
+    let (u, v) = (a / h, b / h);
+    let sine = v / sqrt(1. + v * v);
+    let original = 8. * a * b * h / 3.;
+    for p in &sweep {
+        let r = p.value;
+        let centre = r / sine;
+        let depth = centre - r * sine;
+        let z = v * depth;
+        // Area of the circular segment above the spring and its first
+        // moment about the centre, on one side of the symmetry plane.
+        let area = (r * r * acos(sine) - r * sine * z) / 2.;
+        let moment = z * z * z / 3.;
+        let cap = (a - u * centre) * area + u * moment;
+        let wedge = v * depth * depth * (a / 2. - u * depth / 3.);
+        let expected = original - 4. * (wedge - cap);
+        let body = &p.bodies[0];
+        assert_eq!(body.faces, 13);
+        assert!(body.solid && body.shells == 1 && body.genus == 0);
+        assert!((body.volume - expected).abs() <= volume_accuracy(p), "r = {r}");
+    }
+    // Opposite pick. The other half of the same Edge is bounded by the
+    // far cap and its two adjacent slopes in the fixture's name table.
+    let pair = runner
+        .sweep_file(&test, &[0., 1.], |file, reverse| {
+            if reverse > 0. {
+                file["names"][49]["link"]["key"]["evidence"]["names"] = serde_json::json!([42, 47, 48]);
+            }
+        })
+        .expect("both directions of propagation");
+    assert_material_within_resolution(&pair, 0);
+    assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+    let part = runner.regenerated(&test).expect("crossed roofs");
+    let result = part.current();
+    let body = result.world().body(result.bodies()[0]);
+    // The highest points of the two arcs are at the same height as
+    // the crown of the cylinder. At half that depth only the intact
+    // perpendicular roof remains.
+    let radius = 1.5;
+    let rise = radius * (1. / sine - 1.);
+    for sign in [-1., 1.] {
+        let tip = Vec3::new(sign * u * rise, h - rise, 0.);
+        assert!(
+            body.edges().any(|e| e.middle().coincides(tip, LINEAR_RESOLUTION)),
+            "{tip:?}"
+        );
+        let d = rise / 2.;
+        for (x, expected) in [(u * d / 2., Containment3::Inside), (u * d * 2., Containment3::Outside)] {
+            let at = Vec3::new(sign * x, h - d, 0.);
+            assert_eq!(body.classify(at, None), expected, "{at:?}");
+        }
+    }
+}
+
+/// The turns between the three straight portions lose their old end
+/// planes at 4 mm. At 8 mm each centre path contracts to one point.
+#[test]
+fn the_two_turns_on_the_pivot_follow_the_shifted_contacts() {
+    use pm_numerics::Vec3;
+    let test = part_test("fillet/pivot-with-two-turns-between-shifted-straight-runs");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 2", &[3.0, 3.98, 4.0, 4.02, 7.96, 7.99, 8.0, 8.01])
+        .expect("five connected rolls");
+    let (built, larger) = sweep.split_at(sweep.len() - 1);
+    assert_builds_following(built, 1, Volume::Falls);
+    assert_fails_cleanly(larger, 1, "Fillet 2");
+    let part = runner.regenerated(&test).expect("a pivot with two turns");
+    let model = part.current();
+    let body = model.world().body(model.bodies()[0]);
+    let mut ends = Vec::new();
+    for face in body.faces() {
+        if let Surface::Blend(fit) = face.surface() {
+            let (lo, hi) = fit.range();
+            ends.extend([lo, hi].map(|t| fit.circle(t).centre));
+        }
+    }
+    // Centres from the intersections of the plane and the two
+    // adjacent wall offsets with the displaced tangency lines.
+    assert_eq!(ends.len(), 4);
+    for sign in [-1., 1.] {
+        for (x, z) in [(26.21287557, 26.17823456), (26.17823456, 26.21287557)] {
+            let centre = Vec3::new(-x, 7.96, sign * z);
+            assert!(
+                ends.iter().any(|p| p.coincides(centre, LINEAR_RESOLUTION)),
+                "{centre:?} {ends:?}"
+            );
+        }
+    }
+}
+
+/// The tangent-plane section of the original rim stops being an ordered coordinate at the high
+/// tip. Across the turn, compare against the outward flux on the cylinder, plane and circular band.
+#[test]
+fn the_oblique_rim_rolls_through_the_turn_of_the_edge_projection() {
+    let test = part_test("fillet/oblique-rim-rounded-through-the-turn-of-the-edge-projection");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let turning_radius = 20.0 * (1.0 - sqrt(3.0) / 2.0);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 1", &[2.0, turning_radius, 3.0])
+        .expect("round on the ellipse");
+    assert_builds_following(&sweep, 1, Volume::Falls);
+    assert_faces(&sweep, |_| 4);
+    for (point, expected) in sweep.iter().zip([250936.99212089, 250630.38775029, 250455.88153176]) {
+        let volume = point.bodies[0].volume;
+        assert!(
+            (volume - expected).abs() <= volume_accuracy(point),
+            "r = {}, V = {volume}",
+            point.value
+        );
+    }
+}
+
+/// The round of the end of the block removes successive inward offsets of its end profile.
+/// Compare the integral on both sides of the first cut of the pocket, including the volume
+/// common to the round and the pocket, where the trim runs along the floor.
+#[test]
+fn the_end_round_removes_each_part_of_the_pocket_only_once() {
+    use pm_numerics::asin;
+    use std::f64::consts::PI;
+
+    // Dimensions of the block, the two lower rounds and the pocket in the top, in mm.
+    let (width, length, height) = (55.9, 90.0, 25.0);
+    let lower = 20.520815280171313;
+    let (pocket_width, pocket_length, depth) = (53.3, 68.6, 3.8);
+    let dx = 30.114778009802098 - 28.859491664171223;
+    let dy = 45.84418070036918 - 44.65666518211364;
+    let corner = 1.0 - PI / 4.0;
+    let before = width * (length * height - 2.0 * corner * lower * lower) - pocket_width * pocket_length * depth;
+    let limit = dx + dy + sqrt(2.0 * dx * dy);
+    let test = part_test("fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it");
+    let radii = [3.5, 4.16, 4.17, 4.5, 5.0, 6.0];
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 2", &radii)
+        .expect("the outer round beside the pocket");
+    assert_builds_following(&points, 1, Volume::Falls);
+    for p in &points {
+        let r = p.value;
+        // An inward offset d loses (length + 2 height − 4 corner lower)d − πd²/2.
+        // Over the round the integrals of d and d² are (1 − π/4)r² and (5/3 − π/2)r³.
+        let removal = (length + 2.0 * height - 4.0 * corner * lower) * corner * r * r
+            - PI / 2.0 * (5.0 / 3.0 - PI / 2.0) * r * r * r;
+        let overlap = if r > limit {
+            let (u, v) = (r - dx, r - dy);
+            let area = |x: f64| v * x - (x * sqrt(r * r - x * x) + r * r * asin(x / r)) / 2.0;
+            depth * (area(u) - area(sqrt(r * r - v * v)))
+        } else {
+            0.0
+        };
+        let expected = before - removal + overlap;
+        assert!((p.bodies[0].volume - expected).abs() <= volume_accuracy(p), "r = {r}");
+    }
+}
+
+/// The end circle reaches the two pairs of sides at 272.827 and 303.971 mm.
+/// The surviving torus splits first into two and then into four disconnected
+/// regions. Integrate the height 51 + min(145, r − √(r² − (r + b − ρ)²))
+/// over the plate, with ρ the distance from the axis and b the radius of
+/// the boss. Inside the end circle the height is 196 mm, including where
+/// the radical is undefined. The last radius is below the loss of the
+/// final four corners at 369.749 mm.
+#[test]
+fn the_end_of_the_boss_and_the_sides_of_the_plate_grow_to_each_other() {
+    // Each entry gives the radius in mm, Face count and volume integral in mm³.
+    let cases = [
+        (272., 7, 6145634.311575704),
+        (273., 8, 6152984.706606811),
+        (282., 8, 6212842.345268128),
+        (290., 8, 6257047.844873902),
+        (303., 8, 6311440.865344197),
+        (304., 10, 6314741.698765873),
+        (305., 10, 6317920.375681031),
+        (345., 10, 6379148.56489787),
+        (369., 10, 6382634.532172061),
+    ];
+    let test = part_test("bugs/report-164534-round-r282-of-the-foot-of-a-boss-whose-two-overflows-meet");
+    let sweep = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 1", &cases.map(|(radius, _, _)| radius))
+        .expect("foot of the boss");
+    assert_builds_following(&sweep, 1, Volume::Rises);
+    assert_eq!(sweep.len(), cases.len());
+    for (p, (radius, faces, v)) in sweep.iter().zip(cases) {
+        let body = &p.bodies[0];
+        assert_eq!(p.value, radius);
+        assert_eq!(body.faces, faces, "r = {radius}");
+        assert!((body.volume - v).abs() <= volume_accuracy(p), "r = {}", p.value);
+        assert!(body.solid && body.shells == 1 && body.genus == 0);
+    }
+}
+
+/// A propagated pick and an explicit selection of eight Edges must give
+/// the same closed path, including the two ends of each open guide.
+#[test]
+fn the_ring_over_older_rounds_keeps_the_same_eight_transitions() {
+    let test = part_test("fillet/closed-ring-over-eight-changes-of-support");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |edit: fn(&mut Vec<serde_json::Value>)| {
+        runner
+            .sweep_file(&test, &[0.5, 1.0, 1.5], |file, r| {
+                let features = file["features"].as_array_mut().expect("feature list");
+                let set = &mut features.last_mut().expect("last round")["sets"][0];
+                set["size"] = r.into();
+                edit(set["targets"].as_array_mut().expect("the ring"));
+            })
+            .expect("round on a closed chain")
+    };
+    let original = sweep(|_| {});
+    assert_builds_following(&original, 1, Volume::Falls);
+    assert_faces(&original, |_| 30);
+    let reversed = sweep(|edges| edges.reverse());
+    let propagated = sweep(|edges| edges.truncate(1));
+    for ((a, b), c) in original.into_iter().zip(reversed).zip(propagated) {
+        let group = [a, b, c];
+        assert_material_within_resolution(&group, 0);
+        for p in &group[1..] {
+            assert_eq!(group[0].bodies[0].face_names, p.bodies[0].face_names);
+        }
+    }
+}
+
+/// The convex ridge of the gable meets two concave valleys at the rim of
+/// a triangular wall. The ball stays on that rim as the facing contact
+/// changes from the rounded ridge to each of the two roof planes.
+#[test]
+fn the_ball_keeps_the_rim_across_a_change_of_the_opposite_support() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    use pm_geometric_algorithms::GeometricAlgorithmsSurfaceCurve;
+    use pm_geometry::{NormalSide, PCurveEval, SurfaceEval};
+    use pm_numerics::{ContactBudget, Range, UpperBound, Vec3};
+    use pm_oriented_geometry::prelude::*;
+
+    let test = part_test("bugs/report-001104-gable-with-a-ridge-and-two-valleys");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 1", &[4., 7., 10.])
+        .expect("the three gables");
+    assert_builds_following(&sweep, 1, Volume::Rises);
+
+    let part = runner.regenerated(&test).expect("a gable");
+    let result = part.current();
+    let body = result.world().body(result.bodies()[0]);
+    // The sketches give the ridge height above the base and the two
+    // horizontal runs. The roof and wall normals are (0, ±p, q) and (b, 0, a).
+    let (x, h, r) = (57.444916186619295, 80., 7.);
+    let (rise, roof, wall) = (h - 10., 51.65014906981514, 45.51675138861206);
+    let slope = sqrt(rise * rise + roof * roof);
+    let (p, q) = (rise / slope, roof / slope);
+    let wall_slope = sqrt(rise * rise + wall * wall);
+    let (a, b) = (wall / wall_slope, rise / wall_slope);
+    let vertex = |point| {
+        assert!(
+            body.vertices().any(|v| v.point().coincides(point, LINEAR_RESOLUTION)),
+            "{point:?}"
+        )
+    };
+
+    // On the symmetry plane the ball centre lies 2r above the ridge
+    // axis and r from the rim. Between the two tangencies it cuts an arc.
+    let z = h - r / q;
+    let dx = r * sqrt(1. - (2. - 1. / q) * (2. - 1. / q));
+    vertex(Vec3::new(x + dx, 0., z + r));
+    let middle = Vec3::new(x + dx / 2., 0., z + 2. * r - sqrt(r * r - dx * dx / 4.));
+    // One micrometre above and below the arc.
+    for (shift, expected) in [(-0.001, Containment3::Inside), (0.001, Containment3::Outside)] {
+        assert_eq!(body.classify(middle + Vec3::Z * shift, None), expected);
+    }
+    for sign in [-1., 1.] {
+        // At the end of the ridge the centre is displaced by twice the
+        // radius along the roof normal. At the end of the rim it is
+        // displaced by one radius along the wall normal.
+        let w = 1. / q - 2. * q;
+        vertex(Vec3::new(x + r * sqrt(1. - w * w), sign * r * p, z + r * q));
+        vertex(Vec3::new(x, sign * 2. * r * p, h));
+        let y = sign * r * (1. + q * a) / p;
+        vertex(Vec3::new(x + r * b, y - sign * r * p, h - r * (a + q)));
+        vertex(Vec3::new(x, y, h));
+    }
+
+    // At every join of fitted strips, bound the two tangent travels on
+    // the incident knot cells and check the whole section in both Faces.
+    let mut joins = 0;
+    for edge in body
+        .edges()
+        .filter(|e| e.faces().all(|f| matches!(f.surface(), Surface::Blend(_))))
+    {
+        let lanes = edge.lanes().collect::<Vec<_>>();
+        assert_eq!(lanes.len(), 2);
+        assert!(edge.is_smooth());
+        let span = Range::new(edge.t0(), edge.t1());
+        let paths = [0, 1].map(|i| SurfaceCurve::new(lanes[i].face().surface().clone(), lanes[i].pcurve().clone()));
+        let travel = [0, 1].map(|i| {
+            let mut range = lanes[i].face().uv_box();
+            let at = paths[i].pcurve().eval(edge.t0()).x;
+            let head = (at - range.min.x).abs() < (at - range.max.x).abs();
+            if head {
+                range.min.x = at;
+            } else {
+                range.max.x = at;
+            }
+            let knots = paths[i].surface().spans(range).0;
+            let us = if head { &knots[..2] } else { &knots[knots.len() - 2..] };
+            let mut cell = paths[i].bounds_region(edge.t0(), edge.t1()).expect("bounded section");
+            (cell.min.x, cell.max.x) = (us[0], us[1]);
+            let speed = paths[i].surface().derivative_bounds(cell).expect("bounded strip");
+            let reach = |a, b| Range::new(a, b).reach_from(a);
+            [
+                UpperBound::new(speed.x) * reach(cell.min.x, cell.max.x),
+                UpperBound::new(speed.y) * reach(cell.min.y, cell.max.y),
+            ]
+        });
+        let lengths = std::array::from_fn(|i| travel[0][i].larger(travel[1][i]));
+        let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION)
+            .expect("two tangent directions")
+            .first_order();
+        let side = if lanes[0].face().facing() == lanes[1].face().facing() {
+            NormalSide::Positive
+        } else {
+            NormalSide::Negative
+        };
+        paths[0]
+            .verified_contact(&paths[1], side, span, budget)
+            .expect("tangent strips");
+        joins += 1;
+    }
+    // One central split, two changes of roof and two exits from the rim.
+    assert_eq!(joins, 5);
+}
+
+/// Four equal rolling Fillets meet on two balls joined along the two active
+/// offsets. The curved front displaces both triple contacts and the ridge.
+#[test]
+fn the_rolling_corner_connects_the_feasible_triple_contacts() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    use pm_numerics::{Vec3, part_bounds};
+    use pm_oriented_geometry::prelude::*;
+    use pm_topology::BlendKind;
+
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    for (name, radius, ends, middle) in [
+        (
+            "fillet/closed-pyramid-with-a-roll-between-two-triple-contacts",
+            3.,
+            [
+                Vec3::new(0., 67.715143854, -1.384858489),
+                Vec3::new(0., 67.715143854, 1.384858489),
+            ],
+            Vec3::new(0., 67.715143854, 0.),
+        ),
+        (
+            "fillet/closed-pyramid-with-a-roll-on-a-filled-front",
+            10.,
+            [
+                Vec3::new(-0.097208938, 49.113661483, -0.097208938),
+                Vec3::new(0.097208938, 49.113661483, -0.097208938),
+            ],
+            Vec3::new(0., 49.1136417, -0.0972204),
+        ),
+    ] {
+        let test = part_test(name);
+        let part = runner.regenerated(&test).expect("a closed fan of four rounds");
+        let result = part.current();
+        let body = result.world().body(result.bodies()[0]);
+        let corner = body
+            .faces()
+            .filter(|f| matches!(f.blend(), Some(BlendKind::Corner)))
+            .collect::<Vec<_>>();
+        assert_eq!(corner.len(), 3);
+        for centre in ends {
+            let face = corner.iter().find(|f| matches!(f.surface(), Surface::Sphere(s)
+                if centre.coincides(s.frame().origin(),LINEAR_RESOLUTION) && (s.radius()-radius).abs()<LINEAR_RESOLUTION))
+                .expect("one sphere at each triple contact");
+            assert_eq!(face.edges().count(), 3);
+        }
+        let ridge = corner
+            .iter()
+            .find(|f| !matches!(f.surface(), Surface::Sphere(_)))
+            .expect("a ridge");
+        assert_eq!(ridge.edges().count(), 4);
+        match ridge.surface() {
+            Surface::Cylinder(c) => {
+                let frame = c.frame();
+                assert!((c.radius() - radius).abs() < LINEAR_RESOLUTION);
+                assert!(frame.local(middle).x.abs() < LINEAR_RESOLUTION);
+                assert!(frame.local(middle).y.abs() < LINEAR_RESOLUTION);
+            }
+            Surface::Blend(fit) => {
+                let (a, b) = fit.range();
+                assert!(fit.circle((a + b) / 2.).centre.coincides(middle, LINEAR_RESOLUTION));
+                assert!(
+                    (fit.centre_length(a, b).expect("regular centre path") - 0.194417883).abs() < LINEAR_RESOLUTION
+                );
+            }
+            other => panic!("missing circular roll {other:?}"),
+        }
+        for face in &corner {
+            for edge in face.edges() {
+                let lanes = edge.lanes().collect::<Vec<_>>();
+                assert_eq!(lanes.len(), 2);
+                assert_ne!(lanes[0].direction(), lanes[1].direction());
+                assert!(edge.is_smooth(), "{name} at {:?}", edge.id());
+                // Both spring endpoints and the interiors of the shared arcs.
+                for t in part_bounds(edge.t0(), edge.t1(), 8) {
+                    let gap = lanes[0].normal(t).dist(lanes[1].normal(t)) * radius;
+                    assert!(gap <= LINEAR_RESOLUTION, "{name} at {t}, tangent error {gap}");
+                }
+            }
+        }
+        // The upward radius of the mid-section lies between the two contacts.
+        // Probe well beyond fitting resolution, inside the two spherical ends in plan.
+        let step = 0.001;
+        for (shift, expected) in [(-step, Containment3::Inside), (step, Containment3::Outside)] {
+            let p = middle + Vec3::Y * (radius + shift);
+            assert_eq!(body.classify(p, None), expected, "{name} at {p:?}");
+        }
+        let pair = runner
+            .sweep_file(&test, &[0., 1.], |file, reverse| {
+                let features = file["features"].as_array_mut().expect("feature list");
+                if reverse > 0. {
+                    features.last_mut().expect("final round")["sets"][0]["targets"]
+                        .as_array_mut()
+                        .expect("four picks")
+                        .reverse();
+                }
+            })
+            .expect("both selection orders");
+        assert_material_within_resolution(&pair, 0);
+        assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+    }
+}
+
+/// As the half width passes through the square, the pair of limiting planes changes.
+/// A ridge too short to carry valid Edges must be refused before sewing.
+#[test]
+fn the_rolling_corner_contracts_to_one_station_at_the_square() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("fillet/closed-pyramid-with-a-roll-between-two-triple-contacts");
+    let sweep = |widths: &[f64]| {
+        runner
+            .sweep_file(&test, widths, |file, width| {
+                let points = &mut file["features"][0]["sketch"]["points"];
+                points[0]["position"][1] = width.into();
+                points[1]["position"][1] = (-width).into();
+            })
+            .expect("triangular sketch")
+    };
+    let square = 25.;
+    let limits = sweep(&[
+        24.,
+        24.99,
+        square - LINEAR_RESOLUTION,
+        square,
+        square + LINEAR_RESOLUTION,
+        25.01,
+        26.,
+    ]);
+    assert_builds_following(&limits, 1, Volume::Rises);
+    assert_faces(&limits, |width| {
+        if (width - square).abs() <= LINEAR_RESOLUTION {
+            10
+        } else {
+            12
+        }
+    });
+    let short = pm_numerics::MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    let unresolved = sweep(&[square - short, square + short]);
+    assert_fails_cleanly(&unresolved, 1, "Fillet 1");
+}
+
+/// Between two sloping planar limits a torus can lose a strip, leaving a separate
+/// Face. Each exposed intersection of planes then has material in exactly one sector.
+#[test]
+fn the_two_growing_walls_bound_both_regions_of_the_round() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    use pm_numerics::Vec3;
+    let test = part_test("bugs/report-100616-round-r36-between-growing-walls");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 3", &[34., 35., 35.5, 36., 37., 38., 39.])
+        .expect("last round");
+    assert_builds_following(&sweep, 1, Volume::Rises);
+    assert_faces(&sweep, |r| if r <= 35.5 { 9 } else { 10 });
+
+    let part = runner
+        .regenerated(&test)
+        .expect("round with two pairs of crossing cuts");
+    let result = part.current();
+    let solid = result.world().body(result.bodies()[0]);
+    assert_eq!(
+        solid
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Torus(_)))
+            .count(),
+        2
+    );
+    // Endpoints measured on the two straight Edges of the reference solid.
+    let low = Vec3::new(20.482803985, -42.843483758, 59.034392030);
+    let high = Vec3::new(18.445602103, -40.806281877, 63.108795794);
+    for sign in [1.0, -1.0] {
+        let mirror = |p: Vec3| Vec3::new(p.x * sign, p.y, p.z);
+        let mut seams = solid.edges().filter(|e| {
+            let (Some(a), Some(b)) = (e.start(), e.end()) else {
+                return false;
+            };
+            [a, b].iter().any(|v| v.point().dist(mirror(low)) < LINEAR_RESOLUTION)
+                && [a, b].iter().any(|v| v.point().dist(mirror(high)) < LINEAR_RESOLUTION)
+        });
+        let seam = seams.next().expect("straight seam between continued walls");
+        assert!(seams.next().is_none());
+        assert!(matches!(seam.curve(), Curve::Line(_)));
+        let uses = seam.lanes().collect::<Vec<_>>();
+        assert_eq!(uses.len(), 2);
+        assert_ne!(uses[0].direction(), uses[1].direction());
+        assert!(uses.iter().all(|l| matches!(l.face().surface(), Surface::Plane(_))));
+        // The planes have normals (±2,0,1) and (0,-2,1). Move independently
+        // across each one, well inside the clearance to the torus at midspan.
+        let step = 0.001;
+        for dx in [-step, step] {
+            for dy in [-step, step] {
+                let sample = seam.middle() + mirror(Vec3::new(dx, dy, 0.0));
+                let side = solid.classify(sample, None);
+                let wanted = if dx < 0. && dy > 0. {
+                    Containment3::Inside
+                } else {
+                    Containment3::Outside
+                };
+                assert_eq!(side, wanted, "at {sample:?}");
+            }
+        }
+    }
+}
+
+/// A cylinder between two supporting planes intersects the cone through its inner Loop.
+/// Each section between the two outward normals retains precisely the original material
+/// on the inside of the circle. The support planes alone determine its centre line.
+#[test]
+fn the_round_crossing_the_cone_retains_the_original_material_up_to_the_circle() {
+    use pm_face_algorithms::{Containment3, prelude::*};
+    use pm_numerics::{Vec3, cos, sin};
+    use pm_oriented_geometry::prelude::*;
+    use std::f64::consts::PI;
+
+    let test = part_test("bugs/report-112211-cylinder-through-a-chamfered-boss");
+    let part = TestRunner::new(repository_parts(), Timing::Reported)
+        .regenerated(&test)
+        .expect("the original solid and the final round");
+    let before = part
+        .state_after(part.features().len() - 2)
+        .expect("before the last Fillet");
+    let after = part.current();
+    let original = before.world().body(before.bodies()[0]);
+    let result = after.world().body(after.bodies()[0]);
+    assert_eq!(result.faces().count(), 16);
+    for face in result.faces() {
+        for boundary in face.loops() {
+            let mut visits = std::collections::BTreeSet::new();
+            for vertex in boundary.lanes().filter_map(|l| l.start_vertex()) {
+                assert!(visits.insert(vertex.id()), "repeated Vertex on {:?}", face.id());
+            }
+        }
+    }
+
+    let radius = 20.0;
+    let a = Vec3::new(0.0, -1.0, 1.0).normalized().expect("diagonal");
+    let b = Vec3::new(-sin(PI / 8.0), 0.0, cos(PI / 8.0));
+    let offset = (a + b) * (radius / (1.0 + a.dot(b)));
+    let constant = |n: Vec3| {
+        let face = original
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Plane(_)) && f.normal(f.inner_point()).dist(n) < 1e-10)
+            .expect("a support plane");
+        n.dot(face.edges().next().expect("bounded plane").middle()) - n.dot(offset)
+    };
+    let (da, db) = (constant(a), constant(b));
+    let mut counts = [0; 3];
+    // Transverse slices from the top of the block to the far side of the boss.
+    for i in 0..=60 {
+        let x = -56.0 - f64::from(i) / 2.0;
+        let z = (db - b.x * x) / b.z;
+        let y = (da - a.z * z) / a.y;
+        let centre = Vec3::new(x, y, z);
+        for j in 1..16 {
+            let f = f64::from(j) / 16.0;
+            let radial = (a * f + b * (1.0 - f)).normalized().expect("a convex sector");
+            for delta in [-0.1, -0.001, 0.001, 0.1, 1.0] {
+                let p = centre + radial * (radius + delta);
+                let in_solid = |side| match side {
+                    Containment3::Inside => true,
+                    Containment3::Outside => false,
+                    Containment3::OnFace(..) => panic!("a sample on the boundary at {p:?}"),
+                };
+                let inside = in_solid(original.classify(p, None));
+                let retained = inside && delta < 0.0;
+                counts[usize::from(inside) + usize::from(retained)] += 1;
+                assert_eq!(in_solid(result.classify(p, None)), retained, "at {p:?}");
+            }
+        }
+    }
+    assert!(
+        counts.into_iter().all(|n| n != 0),
+        "sample the exterior, the removal and the remnant"
+    );
+}
+
+/// At these radii the cone has two visits separated by a single visit to the cylinder.
+/// The larger radii place the top of the boss in the continuation beyond the selected Edge.
+#[test]
+fn the_cut_through_the_cone_stays_on_the_cylinder_until_the_band_cannot_continue() {
+    const RADII: [f64; 8] = [15.0, 18.0, 19.5, 20.0, 21.0, 22.0, 23.0, 24.0];
+    let test = part_test("bugs/report-112328-round-through-the-inner-loop-of-a-cone");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 13", &RADII)
+        .expect("the last round across the cone");
+    let (built, beyond) = points.split_at(6);
+    assert_builds_following(built, 1, Volume::Falls);
+    assert_faces(built, |_| 18);
+    // The approach to the cone changes support between 19.5 and 20 mm. Within either
+    // support sequence the names are independent of the extension needed on the band.
+    for run in built.as_chunks::<3>().0 {
+        for pair in run.windows(2) {
+            assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+        }
+    }
+    assert_fails_cleanly(beyond, 1, "Fillet 13");
+    for p in beyond {
+        assert!(
+            matches!(&p.outcome, TestOutcome::FeatureFailed { error, .. }
+            if error == "Operation.Blend.CannotExtend"),
+            "{:?}",
+            p.outcome
+        );
+    }
+    assert_eq!(beyond[0].bodies, beyond[1].bodies);
+}
+
+/// The saved radius, the former first refusals and larger radii at which the hit with
+/// a cover plane can reach a cap point over a stretch within tolerance.
+#[test]
+fn the_two_caps_of_a_thin_slice_keep_the_same_contacts_as_the_radius_grows() {
+    const RADII: [f64; 6] = [0.2, 0.25, 0.3, 1.0, 3.0, 5.0];
+    const SLICES: usize = 4;
+    let test = part_test("bugs/report-223819-two-caps-across-an-oblique-slice");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 6", &RADII)
+        .expect("the last round of the slice");
+    assert_builds_following(&points, SLICES, Volume::Falls);
+    for pair in points.windows(2) {
+        let mut changed = 0;
+        for (before, after) in pair[0].bodies.iter().zip(&pair[1].bodies) {
+            assert_eq!(before.name, after.name);
+            assert_eq!(before.face_names, after.face_names);
+            if before != after {
+                changed += 1;
+                assert_eq!(after.faces, 9);
+                assert!(after.volume < before.volume);
+            }
+        }
+        assert_eq!(changed, 1, "only the selected slice changes");
+    }
+}
+
+/// Compare the angle turned on each open section with centre travel measured independently
+/// on the rolling solutions. The new Edge runs from the left exit towards the right in its
+/// Curve parameter, including on the band whose Loop runs the opposite way.
+fn check_open_sections(band: pm_topology::FaceRef<'_>) {
+    use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+    use pm_geometry::PCurveEval;
+
+    let Surface::Blend(surface) = band.surface() else {
+        panic!("the rounded Sweep and loft have moving sections");
+    };
+    let exposed: Vec<_> = band.lanes().filter(|l| l.partner().is_none()).collect();
+    assert_eq!(exposed.len(), 2);
+    for rim in exposed {
+        let edge = rim.edge();
+        let samples: Vec<_> = pm_numerics::part_bounds(edge.t0(), edge.t1(), 128)
+            .map(|t| {
+                let uv = rim.pcurve().eval(t);
+                let section = surface.section_at(uv.x).expect("a regular rolling centre");
+                let [left, right] = section.contacts;
+                assert!(left.v < right.v);
+                let fraction = (uv.y - left.v) / (right.v - left.v);
+                (section.ball, fraction, section.x.length() * (right.v - left.v))
+            })
+            .collect();
+        let length: f64 = samples.windows(2).map(|p| p[0].0.dist(p[1].0)).sum();
+        assert!(length > LINEAR_RESOLUTION);
+        let mut travel = 0.0;
+        for (i, &(_, fraction, width)) in samples.iter().enumerate() {
+            if i != 0 {
+                travel += samples[i - 1].0.dist(samples[i].0);
+                assert!(fraction > samples[i - 1].1);
+            }
+            let deviation = (travel / length - fraction).abs() * width;
+            assert!(
+                deviation < LINEAR_RESOLUTION,
+                "departure from the prescribed rim {deviation} at {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_two_exits_on_a_trimmed_sweep_follow_the_same_rim_from_opposite_ends() {
+    let test = part_test("bugs/report-232653-round-on-a-trimmed-sheet");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let part = runner.regenerated(&test).expect("the trimmed sheets build");
+    let state = part.current();
+    let sheets: Vec<_> = state.bodies().iter().map(|&id| state.world().body(id)).collect();
+    assert_eq!(sheets.len(), 4);
+    let bands: Vec<_> = sheets
+        .iter()
+        .flat_map(|b| b.faces())
+        .filter(|f| f.blend().is_some())
+        .collect();
+    assert_eq!(bands.len(), 1);
+    check_open_sections(bands[0]);
+}
+
+#[test]
+fn the_rim_of_an_extruded_profile_loses_the_two_tangents_less_the_arc() {
+    use pm_numerics::{atan2, tan};
+    let test = part_test("bugs/report-195316-open-ends-on-an-extruded-profile");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    // The profile is a trapezoid. The diagonal is tangent to the new arc at one end,
+    // the shorter of the two parallel sides at the other.
+    let short = 6.919562253687118 - (-36.50422127677485);
+    let long = 21.747195654445225 - (-36.50422127677485);
+    let width = 24.46638796263751 - 5.4020525241048745;
+    let diagonal = Vec2::new(long - short, width);
+    let turn = atan2(diagonal.y, diagonal.x);
+    let height = 103.0;
+    let original = height * (short + long + width + diagonal.length());
+    let points = runner
+        .sweep_fillet(&test, "Fillet 1", &[1.0, 3.0, 5.0])
+        .expect("the open profile");
+    for p in points {
+        assert_eq!(p.outcome, TestOutcome::Built);
+        assert!(p.failures.is_empty());
+        assert_eq!(p.bodies.len(), 2);
+        let sheet = &p.bodies[1];
+        assert_eq!(sheet.faces, 5);
+        let expected = original - p.value * height * (2.0 * tan(turn / 2.0) - turn);
+        assert!((sheet.area - expected).abs() < MASS_TARGET * original);
+    }
+}
+
+/// Follow the original rim through the round and verify its two new ends per band before
+/// thickening the sheet. The inward offset is regular for these radii above the thickness.
+#[test]
+fn the_four_internal_rounds_of_the_loft_keep_their_contacts_and_open_ends_through_thickening() {
+    let test = part_test("fillet/four-rounds-on-an-open-loft-followed-by-thicken");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let part = runner.regenerated(&test).expect("the saved part opens");
+    let last = part.features().len() - 1;
+    let input = part.state_before(last - 1).expect("the loft");
+    let sheet = part.state_before(last).expect("the rounded loft");
+    let loft = input.world().body(input.bodies()[0]);
+    let rounded = sheet.world().body(sheet.bodies()[0]);
+    assert_eq!(rounded.kind(), pm_topology::BodyKind::Sheet);
+    let bands: Vec<_> = rounded.faces().filter(|f| f.blend().is_some()).collect();
+    assert_eq!(bands.len(), 4);
+    for band in bands {
+        check_open_sections(band);
+        let lanes: Vec<_> = band.lanes().collect();
+        assert_eq!(lanes.len(), 4);
+        let contacts: Vec<_> = lanes.iter().filter(|l| l.partner().is_some()).collect();
+        assert_eq!(contacts.len(), 2);
+        for lane in contacts {
+            assert!(lane.blend_side().is_some());
+            assert!(lane.edge().is_smooth());
+            let other = lane.partner().expect("paired contact");
+            assert_ne!(other.direction(), lane.direction());
+            assert!(other.face().blend().is_none());
+        }
+    }
+    let old_rim: Vec<_> = loft.edges().filter(|e| e.data().lane_count() == 1).collect();
+    assert_eq!(old_rim.len(), 12);
+    let mut new_ids = 0;
+    for before in old_rim {
+        let mut descendants = rounded.edges().filter(|e| {
+            e.data().lane_count() == 1 && e.curve() == before.curve() && before.t0() <= e.t0() && e.t1() <= before.t1()
+        });
+        let after = descendants.next().expect("a surviving rim interval");
+        assert!(descendants.next().is_none());
+        let old_lane = before.lanes().next().expect("original Lane");
+        let new_lane = after.lanes().next().expect("inherited Lane");
+        assert_eq!(old_lane.direction(), new_lane.direction());
+        assert!(before.t0() < after.t0() || after.t1() < before.t1());
+        new_ids += usize::from(before.id() != after.id());
+    }
+    assert_eq!(new_ids, 8);
+    let points = runner
+        .sweep_fillet(&test, "Fillet 1", &[2.9, 3.0, 3.1, 4.0])
+        .expect("the loft round");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |_| 40);
+    for pair in points.windows(2) {
+        assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+    }
+}
+
+/// The three reference radii in mm, both sides of the loss of the top corner and two intermediate
+/// radii at which the cut of the continued plane has different subdivisions.
+const RETURN_RADII: [f64; 7] = [15.0, 16.0, 17.0, 20.0, 22.0, 23.0, 32.0];
+
+/// The four equal corners of the loft are disjoint over this interval. Between any two radii the four
+/// rounds must therefore remove four times the additional volume of one. After the last stretch of the
+/// top plane disappears, the old round carries the whole middle interval of each cap.
+#[test]
+fn returning_to_a_wall_removes_the_same_volume_per_corner_across_the_loss_of_the_top_plane() {
+    const CORNERS: f64 = 4.0;
+    const FACES_WITHOUT_TOP: u32 = 19;
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |name| {
+        let points = runner
+            .sweep_fillet(&part_test(name), "Fillet 7", &RETURN_RADII)
+            .expect("the last round of the loft");
+        assert_builds_following(&points, 1, Volume::Falls);
+        points
+    };
+    let one = sweep("bugs/report-213245-round-past-the-top-of-a-loft");
+    let four = sweep("bugs/report-213141-four-rounds-returning-to-a-wall");
+    let wide = sweep("bugs/report-135056-wide-round-across-a-repeated-wall");
+    assert_faces(&wide, |_| FACES_WITHOUT_TOP);
+    let removed = |points: &[SweepPoint], i: usize| points[0].bodies[0].volume - points[i].bodies[0].volume;
+    let error = |points: &[SweepPoint], i: usize| volume_accuracy(&points[0]) + volume_accuracy(&points[i]);
+    for i in 1..RETURN_RADII.len() {
+        let difference = CORNERS * removed(&one, i) - removed(&four, i);
+        let tolerance = CORNERS * error(&one, i) + error(&four, i);
+        assert!(
+            difference.abs() <= tolerance,
+            "r = {}, difference {difference}",
+            one[i].value
+        );
+    }
+    for points in [&one, &four] {
+        assert!(points[0].bodies[0].faces > FACES_WITHOUT_TOP);
+        assert_eq!(points[points.len() - 1].bodies[0].faces, FACES_WITHOUT_TOP);
+        for pair in points.windows(2) {
+            assert!(pair[0].bodies[0].faces >= pair[1].bodies[0].faces);
+        }
+    }
+}
+
 /// The test of bug report 2026-10-28-151118.
 const FOOT_TEST: &str = "fillet/rounds-of-the-foot-of-a-d-shaped-boss-on-a-rounded-block";
 
@@ -153,6 +1025,56 @@ const RING_TEST: &str = "fillet/library-part-00537991-whose-rounds-mitre-through
 
 /// Distance between the two parallel sides of the sketch on the narrow side with the outer round.
 const RING_WALL: f64 = 5.13185908407478;
+
+/// The older round has radius 5 mm. When the inner round reaches the
+/// remaining width, two adjacent mitres lie on a change of support.
+const FIRST_JOINT: f64 = RING_WALL - 5.0;
+
+/// At the common Edge the two contacts meet once for all settings.
+/// Beyond it the two policies that follow the Surface retain an interval
+/// on each older round. A short mitre inside the touch zone has the
+/// same incidences as one reaching regular transverse sections.
+#[test]
+fn an_edge_and_a_change_of_support_share_the_mitre_station() {
+    const SHORT: f64 = FIRST_JOINT + 0.0001;
+    const LONG: f64 = FIRST_JOINT + 0.001;
+    const RADII: [f64; 5] = [
+        FIRST_JOINT - LINEAR_RESOLUTION,
+        FIRST_JOINT,
+        FIRST_JOINT + LINEAR_RESOLUTION,
+        SHORT,
+        LONG,
+    ];
+    let test = part_test(RING_TEST);
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let mut cases = Vec::new();
+    for policy in ["ByConvexity", "KeepEdge", "KeepSurface", "KeepEdgeOrFallback"] {
+        let sweep = runner
+            .sweep_file(&test, &RADII, |file, radius| {
+                let last = file["features"]
+                    .as_array_mut()
+                    .expect("features in order")
+                    .last_mut()
+                    .expect("bore");
+                last["sets"][0]["radius"] = radius.into();
+                last["overflow"] = policy.into();
+            })
+            .expect("round on the bore");
+        // The three samples within resolution of the split share the
+        // material check below. On the new support the volume falls
+        // as the two retained intervals grow from zero.
+        assert_builds_following(&sweep[1..], 1, Volume::Falls);
+        let roll = matches!(policy, "ByConvexity" | "KeepSurface");
+        assert_faces(&sweep, |r| if roll && r >= SHORT { 41 } else { 39 });
+        cases.extend(sweep);
+    }
+    let shared = cases.iter().filter(|p| p.value < SHORT).cloned().collect::<Vec<_>>();
+    assert_material_within_resolution(&shared, 1);
+    for i in RADII.len() - 2..RADII.len() {
+        let same = cases.iter().skip(i).step_by(RADII.len()).cloned().collect::<Vec<_>>();
+        assert_material_within_resolution(&same, 1);
+    }
+}
 
 /// One nanometre in millimetres. At that distance below half the wall the ball still has two regular contacts.
 const BELOW_TANGENCY: f64 = RING_WALL / 2.0 - 0.000001;
@@ -211,7 +1133,15 @@ fn the_mitres_of_the_rounded_bore_keep_the_through_hole_as_they_cross_the_wall()
 #[test]
 fn attaching_the_bands_of_a_bore_is_independent_of_the_order_of_its_edges() {
     // On the flat, rolling on the older round, just before tangency and trimmed by the older round.
-    const RADII: [f64; 4] = [0.1, 1.0, BELOW_TANGENCY, 3.0];
+    const RADII: [f64; 7] = [
+        0.1,
+        FIRST_JOINT,
+        FIRST_JOINT + 0.0001,
+        1.0,
+        BELOW_TANGENCY,
+        3.0,
+        RING_WALL,
+    ];
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(RING_TEST);
     let forward = runner
@@ -316,6 +1246,66 @@ fn assert_material_within_resolution(points: &[SweepPoint], genus: u32) {
             p.value
         );
     }
+}
+
+#[test]
+fn the_two_rims_of_a_bore_close_against_each_other_above_a_pocket() {
+    // At distance d from the bore axis the two circular sections cut a height
+    // h = r − √(r² − max(24+r−d,0)²) from each end of the extrusion. Integrate
+    // max(24−2h,0) over the footprint, max(4−h,0) over the pocket instead.
+    const RADII: [f64; 3] = [48.0, 49.0, 50.0];
+    const VOLUMES: [f64; 3] = [23865.499282157, 23377.281904265, 22879.758189303];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("bugs/inner-face-of-a-bore-rounded-r49-breaks-through");
+    let points = runner.sweep_fillet(&test, "Fillet 1", &RADII).expect("a single Fillet");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |_| 14);
+    for (p, volume) in points.iter().zip(VOLUMES) {
+        let body = &p.bodies[0];
+        assert_eq!((body.genus, body.shells), (0, 1));
+        assert_eq!(body.face_names, points[0].bodies[0].face_names);
+        assert!(
+            (body.volume - volume).abs() <= body.area * LINEAR_RESOLUTION,
+            "r = {}",
+            p.value
+        );
+    }
+}
+
+#[test]
+fn a_round_trimmed_to_one_tangent_contact_obeys_the_overflow_policy() {
+    // The rolling centre is on the offsets of the two supports. The walls cut
+    // off the second contact. Vary the radius by a millimetre on either side.
+    const RADII: [f64; 3] = [329.0, 330.0, 331.0];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("bugs/two-rounded-spheres-cut-by-two-prisms-one-edge-r330");
+    let points = runner.sweep_fillet(&test, "Fillet 25", &RADII).expect("a single round");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |_| 5);
+    for pair in points.windows(2) {
+        assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+    }
+    let edited = |field: &str, value: serde_json::Value| {
+        runner
+            .sweep_file(&test, &[RADII[1]], |file, _| {
+                let last = file["features"]
+                    .as_array_mut()
+                    .expect("feature list")
+                    .last_mut()
+                    .expect("final round");
+                last[field] = value.clone();
+            })
+            .expect("a valid feature option")
+    };
+    let surface = edited("overflow", "KeepSurface".into());
+    assert_builds_following(&surface, 1, Volume::Falls);
+    assert_eq!(surface[0].bodies, points[1].bodies);
+    let kept = edited("overflow", "KeepEdge".into());
+    assert_fails_cleanly(&kept, 1, "Fillet 25");
+    assert!(matches!(&kept[0].outcome,TestOutcome::FeatureFailed{error,..} if error=="Operation.Blend.Overflow"));
+    let before = edited("suppressed", true.into());
+    assert_builds_following(&before, 1, Volume::Falls);
+    assert_eq!(kept[0].bodies, before[0].bodies);
 }
 
 #[test]
@@ -851,15 +1841,7 @@ const BOWL_POINT_DIRECTIONS: [[f64; 2]; 8] = [
 /// not hang on the last bits of the sketch.
 fn assert_builds_alike(points: &[SweepPoint], per_shift: f64) {
     let first = &points[0].bodies[0];
-    let diagonal = sqrt(
-        (0..3)
-            .map(|k| {
-                let side = first.max[k] - first.min[k];
-                side * side
-            })
-            .sum::<f64>(),
-    );
-    let measured = 2.0 * MASS_TARGET * diagonal * diagonal * diagonal;
+    let measured = 2.0 * volume_accuracy(&points[0]);
     for p in points {
         assert_eq!(p.outcome, TestOutcome::Built, "shift {}", p.value);
         assert!(p.failures.is_empty(), "shift {}: {:?}", p.value, p.failures);

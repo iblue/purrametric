@@ -1,0 +1,9 @@
+description = "A radius 1 round ends at the shallow wall of a recess after a chamfer at the opposite end. The exposed wall closes the band below the exit."
+
+# Reference from the earlier kernel.
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+volume = 29885.7586342
+area = 6221.6611331

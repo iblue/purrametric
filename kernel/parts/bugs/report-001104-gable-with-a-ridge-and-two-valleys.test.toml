@@ -1,0 +1,9 @@
+description = "A ball rolls along the upper rim while its opposite contact passes from the rounded ridge to each roof plane. The two valleys meet on the symmetry plane."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 34
+genus = 0

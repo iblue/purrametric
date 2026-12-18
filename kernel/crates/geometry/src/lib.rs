@@ -95,6 +95,7 @@ mod nurbs_axis;
 mod nurbs_grid;
 #[cfg(test)]
 mod nurbs_grid_tests;
+mod nurbs_inverse;
 mod nurbs_piece;
 mod nurbs_refine;
 mod nurbs_surface;
@@ -123,6 +124,7 @@ mod square_map;
 mod straight_surface;
 mod surface;
 mod surface_curve;
+mod surface_graph;
 mod sweep_surface;
 mod torus;
 mod wave;
@@ -152,14 +154,15 @@ pub use blend::{
 };
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_curvature::{
-    CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureStation, LayoutError,
-    LayoutMotion, SpringJet, curvature_spring_ratio,
+    CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureBoundary, CurvatureBounds,
+    CurvatureFit, CurvatureStation, CurvatureStrip, LayoutError, LayoutMotion, SectionResidual, SpringJet,
+    curvature_spring_ratio,
 };
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
     BlendGuide, BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
     CrossSection, RunOutEnd, RunOutSection, RunOutStart, SectionCircle, SectionFit, SectionPoint, SectionProfile,
-    SectionSolution, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
+    SectionRejection, SectionSolution, SectionStop, TUBE_CONE_HALVINGS, TUBE_PROOF_HALVINGS,
 };
 pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use carried::CarriedParameters;
@@ -171,7 +174,7 @@ pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
 pub use continuity::Continuity;
-pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane};
+pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use curves_plane::{CurvePart, CurvesPlane, PlaneHeight};
@@ -194,7 +197,7 @@ pub use eval::{
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
     ControlLaying, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN,
-    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress,
+    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;
@@ -247,7 +250,8 @@ pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWei
 pub use square_map::{SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point};
 pub use straight_surface::StraightSurface;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
-pub use surface_curve::{SurfaceCurve, Winding};
+pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
+pub use surface_graph::{GraphHeights, SurfaceGraph};
 pub use sweep_surface::{
     CarriedCurve, FOLD_HALVINGS, PlaneCrossing, SWEEP_SPAN_ANGLE, SweepMotion, SweepSurface, Twist,
 };

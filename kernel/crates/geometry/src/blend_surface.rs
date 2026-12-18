@@ -1,11 +1,11 @@
 //! The procedural surface of a blend: the cross sections of the balls along an edge, for every blend that does not
 //! fold to an analytic type (see `Surface::blend` of the geometric algorithms).
 //!
-//! **Definition.** To every parameter u of the edge belongs a ball of radius r(u) whose centre lies in the plane
-//! perpendicular to the edge at edge(u) and on the side `centre` of both supports, at distance r from each. The cross
+//! **Definition.** To every parameter u of the guide belongs a ball of radius r(u) whose centre lies in the plane
+//! perpendicular to the guide there and on the side `centre` of both supports, at distance r from each. The cross
 //! section at u is the cross section of the constant blend with the radius r(u) there: the great circle of the ball
 //! through both contact points, in the plane of the centre and the contact points, with its centre M (the centre of
-//! the ball), the radius vector X to the shoulder point (the point of the circle nearest to the edge) and Y a quarter
+//! the ball), the radius vector X to the shoulder point (the origin given by [`BlendGuide`]) and Y a quarter
 //! turn further in the direction of growing v, both of length r: S(u, v) = M(u) + cos v · X(u) + sin v · Y(u). The
 //! surface reaches beyond the contact points (the whole circle), so that v measures the place on the cross section
 //! independently of them; the face of a blend is the band between its contact curves. Where the radius does not change
@@ -15,7 +15,7 @@
 //!
 //! **Two planes at u.** The circle lies in the plane of the centre and the contact points, which leans against the
 //! motion of the ball where the radius changes and lies across it where it does not. The centre of the ball lies in
-//! the plane perpendicular to the edge at u. Both planes agree only where the ball moves along the edge: a constant
+//! the plane perpendicular to the guide at u. Both planes agree where the ball moves along the guide. A constant
 //! radius between supports that keep their shape along a line or about an axis, and every radius between two planes
 //! along a line. Which cross section a point lies on is a question of the first plane
 //! ([`BlendSurface::section_through`]), which ball has its centre at a point one of the second
@@ -117,7 +117,7 @@ use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points};
 use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_of_spans, seams_in};
-use crate::surface::Surface;
+use crate::surface::{Implicit, LEVEL_PATCH_POINTS, Surface};
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
 use course::ChunkEnds;
@@ -125,6 +125,7 @@ use course::ChunkEnds;
 mod assembly;
 mod course;
 mod definition;
+mod interpolation;
 mod nearest;
 mod profile;
 mod spine;
@@ -223,6 +224,30 @@ pub struct SectionCircle {
 }
 
 impl SectionPoint {
+    /// Unit normal of the fitted Surface at `v` in the space of the fit,
+    /// from this section and its longitudinal derivative `rate`.
+    /// Returns `None` if the two partials do not define a tangent plane.
+    ///
+    /// # Preconditions
+    /// The section and its rate belong to the same station and `v` lies
+    /// in the domain of `profile`.
+    ///
+    /// # Cost
+    /// One evaluation of the partials and one normalization.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{SectionPoint, SectionProfile};
+    /// use pm_numerics::{Vec3, VectorSpace};
+    /// let section = SectionPoint { x: Vec3::X, y: Vec3::Y, ..SectionPoint::ZERO };
+    /// let rate = SectionPoint { centre: Vec3::Z, ..SectionPoint::ZERO };
+    /// assert_eq!(section.fitted_normal(&rate, SectionProfile::Circle, 0.0), Some(-Vec3::X));
+    /// ```
+    pub fn fitted_normal(&self, rate: &Self, profile: SectionProfile, v: f64) -> Option<Vec3> {
+        let shape = [self.shape(), rate.shape(), SectionShape::ZERO, SectionShape::ZERO];
+        section_derivatives(&shape, v, 1, &profile, std::convert::identity, std::convert::identity).normal()
+    }
+
     /// The largest length of cos θ · X + sin θ · Y over all angles θ: the largest singular value of the matrix with the
     /// columns X and Y, the square root of the larger eigenvalue of [[X · X, X · Y], [X · Y, Y · Y]]. The radius of a
     /// circle (X ⊥ Y, |X| = |Y|), exactly; the larger of |X| and |Y| for X ⊥ Y.
@@ -534,6 +559,38 @@ impl VectorSpace for SectionShape {
 const SHAPE_COORDINATES: usize = 9;
 
 impl SectionShape {
+    /// Upper bound for the largest radius of every circular section on
+    /// a quintic span. X and Y are the two axes of the section. Form
+    /// their Gram matrix in Bernstein form before enclosing its entries.
+    /// A rotating pair of orthogonal axes can have constant Gram matrix.
+    ///
+    /// # Preconditions
+    /// `rows` holds the Bernstein coefficients of the shape coordinates
+    /// in increasing order on the requested part of the span.
+    ///
+    /// # Cost
+    /// Nine products of quintics and three hulls. No allocation.
+    fn radius_over(rows: &[[Range; SHAPE_COORDINATES]]) -> UpperBound {
+        const SQUARE: usize = 2 * PIECE_DEGREE + 1;
+        debug_assert_eq!(rows.len(), PIECE_POINTS);
+        let dot = |a: usize, b: usize| {
+            let mut sum = [Range::point(0.0); SQUARE];
+            for d in 0..3 {
+                let col = |j: usize| std::array::from_fn::<_, PIECE_POINTS, _>(|i| rows[i][j + d]);
+                let mut product = [Range::point(0.0); SQUARE];
+                pm_numerics::bernstein_product_of(&col(a), &col(b), &mut product);
+                for (s, m) in sum.iter_mut().zip(product) {
+                    *s = s.plus(m);
+                }
+            }
+            sum.into_iter()
+                .reduce(Range::union)
+                .expect("a dot product has its constant coefficient")
+        };
+        let xy = dot(3, 6);
+        UpperBound::matrix_norm_from_gram([[dot(3, 3), xy], [xy, dot(6, 6)]])
+    }
+
     /// The shape with the coordinates `c` in the order of [`Coordinates::coordinates`].
     fn of_coordinates(c: [f64; SHAPE_COORDINATES]) -> SectionShape {
         SectionShape {
@@ -722,7 +779,11 @@ impl SectionFit {
     /// A binary search in the breaks; a conversion with the sums of magnitudes and a hodograph on ranges the first
     /// time.
     fn piece_ranges(&self, t: f64) -> &PieceRanges {
-        let piece = self.shape.piece(t);
+        self.ranges_of_piece(self.shape.piece(t))
+    }
+
+    /// As for [`SectionFit::piece_ranges`] by the index in the fit.
+    fn ranges_of_piece(&self, piece: usize) -> &PieceRanges {
         let table = self
             .pieces
             .get_or_build(|| (0..self.shape.breaks().len() - 1).map(|_| Cache::new()).collect());
@@ -821,19 +882,19 @@ struct BlendFits {
 
 /// The curve whose normal planes carry the balls of a blend surface: the cross section at u is the ball whose centre
 /// lies in the plane through the point of this curve at u perpendicular to its tangent there (the fourth equation of
-/// the system of the cross section). The shoulder of its circle, the place 0 of v, lies towards the point of the edge
-/// at u whatever the guide, so that two blends that share a cross section give its points the same places.
+/// the system of the cross section). The shoulder at v = 0 lies towards the Edge at u on an Edge guide
+/// and at a tangent run-out. On a regular spine it bisects the arc from left to right. At a shared section
+/// the two angular coordinates can differ by a rotation and a reversal.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendGuide {
     /// The blended edge itself: the plane of the cross section at u is perpendicular to the edge at edge(u), and a
     /// cross section has each contact point on its side of the shoulder.
     Edge,
     /// The spine, a curve through the centres of the balls: the plane of the cross section at u is perpendicular to the
-    /// spine at spine(u), and a cross section has its contact points in their order around the circle. Its creator
-    /// parametrizes it so that its nodes lie at the parameters of the edge whose planes hold the same centres, so that
-    /// u stays the parameter of the edge at the nodes and close to it between them; the surface is the same set of
-    /// circles, only the ball at a u between the nodes moves along the spine. The spine is read over the domain of the
-    /// edge ([`BlendCourse::guiding`]).
+    /// spine at spine(u), and a cross section has its contact points in their order around the circle.
+    /// The parameter follows the ordered feet on the Edge for a tangent run-out. On an independent
+    /// march it follows increasing travel of the centre scaled to the original interval. Its endpoints
+    /// still name the prescribed sections. Only constant radii use this guide.
     Spine(Arc<Curve>),
 }
 
@@ -851,7 +912,7 @@ pub enum BlendGuide {
 /// periodic and t1 lies one period on from t0 or beyond, within the parameter resolution; `offset_scale` is [1, 1] for
 /// a ball and the two offsets over the larger one for a chord. These derived values follow from the others alone,
 /// without data and without a continuation. Established by
-/// [`BlendDefinition::new`]; a spine guides only a circle of constant radius between two surfaces along an open edge,
+/// [`BlendDefinition::new`]; a spine guides only a ball of constant radius with at least one Surface support,
 /// with a start at a cross section, established by [`BlendDefinition::guided_by_spine`].
 ///
 /// The supports are held as the solver of the cross sections parametrizes them. Where it parametrizes a support in a
@@ -863,7 +924,7 @@ pub enum BlendGuide {
 /// 616 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), almost half of it the two
 /// supports by value (136 bytes each: a support surface is held, not shared); the cross section, the spine and a
 /// support as given are shared.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct BlendDefinition {
     left: BlendSupport,
     right: BlendSupport,
@@ -1216,19 +1277,181 @@ pub enum BlendStart {
     RunOuts(BlendRunOuts),
 }
 
+/// Where construction of a section ended, in the coordinate of the guide.
+///
+/// Invariant: the builder records the extent used for trimming independently of the
+/// calculation that failed. A better estimate of the extent cannot erase a rejection.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionStop {
+    /// The boundary of the sections found, or the requested parameter for a single section.
+    pub at: f64,
+    /// The original rejection if the calculation was inconclusive. Only a geometric limit
+    /// leaves this empty.
+    pub rejection: Option<SectionRejection>,
+}
+
+/// Evidence from a failed construction. The failing calculation records its own interval
+/// before any bisection of the extent or change of starting point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SectionRejection {
+    /// A single section or a derivative could not be solved.
+    Solve {
+        /// Parameter requested.
+        at: f64,
+        /// Error of the section equations.
+        error: pm_numerics::SolveError,
+    },
+    /// Uniqueness of the parameter pair could not be established.
+    Inverse {
+        /// First unresolved pair in the order of [`crate::NurbsSurface::inverse_bounds`].
+        patches: [usize; 2],
+    },
+    /// A spring could not be certified on the fitted strip or its support.
+    Spring {
+        /// The incident support in the orientation of the strip.
+        side: SupportSide,
+        /// The unresolved interval with the evidence gathered on it.
+        failure: crate::UnverifiedContact,
+    },
+    /// The departure of a fitted strip from a support could not be established.
+    Departure {
+        /// The incident wall.
+        side: SupportSide,
+        /// Part of the fitted strip still in question.
+        region: Box2,
+        /// Signed height along the chart direction when available.
+        bounds: Option<Range>,
+    },
+    /// The prescribed section or its motion could not be established.
+    Layout {
+        /// Guide parameter of the missing section.
+        at: f64,
+        /// Evidence from the layout equations and support derivatives.
+        error: crate::LayoutError,
+    },
+    /// The first failed step of an unsuccessful march, in traversal order. When no corrector
+    /// failed, the interval is the remaining request. A settled march reached its minimum
+    /// step. An unsettled one exhausted the step budget.
+    March {
+        /// Last accepted guide parameter before this step.
+        from: f64,
+        /// Parameter sought by this step.
+        to: f64,
+        /// Error reported by the corrector or step control.
+        error: pm_numerics::SolveError,
+        /// Whether the minimum step was reached before exhausting the budget.
+        settled: bool,
+    },
+    /// The march of the rolling centre could not reach its prescribed end.
+    /// No Edge parameter is established for the failed step.
+    Spine {
+        /// Centre at the start of the first failed correction, or the
+        /// last step attempted when only step control stopped the march.
+        centre: Vec3,
+        /// Signed predictor distance along the spine tangent, in model units.
+        step: f64,
+        /// Error of the corrector or step control.
+        error: pm_numerics::SolveError,
+        /// True at the minimum step, false on exhaustion of the attempt budget.
+        settled: bool,
+    },
+    /// A spline solve or refinement failed on the indicated interval. A stalled refinement
+    /// includes the measured maximum of section and contact deviations in model units.
+    Fit {
+        /// Affected span, or the full interval for a global solve.
+        interval: (f64, f64),
+        /// Error reported by interpolation or refinement.
+        error: pm_numerics::SolveError,
+        /// Largest measured discrepancy on the stalled span, if available.
+        deviation: Option<f64>,
+    },
+    /// The construction left the domain of its data.
+    Domain(DomainLimit),
+    /// The guide could not establish a regular correspondence with the Edge.
+    Guide,
+    /// Interpolation of the guide or the fitted Surface failed.
+    Interpolation(crate::NurbsError),
+    /// The contact could not be represented on its support near this Point.
+    Contact(Vec3),
+}
+
+impl SectionStop {
+    /// A geometric limit at the specified guide parameter.
+    ///
+    /// # Parameters
+    /// - `at` locates the end of the regular sections on the guide.
+    ///
+    /// # Returns
+    /// A stop with no pending numerical rejection.
+    ///
+    /// # Preconditions
+    /// The construction established the limit independently of a failed numerical search.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::SectionStop;
+    ///
+    /// // At a known geometric limit there is no unresolved calculation.
+    /// let end = SectionStop::limit(3.0);
+    /// assert_eq!(end.at, 3.0);
+    /// assert!(end.rejection.is_none());
+    /// ```
+    pub fn limit(at: f64) -> Self {
+        Self { at, rejection: None }
+    }
+
+    /// The unresolved calculation with the extent found for trimming.
+    ///
+    /// # Parameters
+    /// - `at` locates the current trimming limit.
+    /// - `rejection` records the first failed calculation.
+    ///
+    /// # Returns
+    /// A stop retaining the evidence independently of the trimming limit.
+    ///
+    /// # Preconditions
+    /// Both refer to the same guide and request.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{SectionRejection, SectionStop};
+    ///
+    /// let end = SectionStop::unresolved(3.0, SectionRejection::Guide);
+    /// // The trimming station alone does not establish a geometric limit.
+    /// assert_eq!(end.rejection, Some(SectionRejection::Guide));
+    /// ```
+    pub fn unresolved(at: f64, rejection: SectionRejection) -> Self {
+        Self {
+            at,
+            rejection: Some(rejection),
+        }
+    }
+}
+
 /// Why a blend surface cannot be built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BlendSurfaceError {
-    /// At t there is no cross section that touches both supports: the edge is more tightly curved than the radius, the
-    /// radius changes faster than the centre moves, or the radius does not fit between the supports. The operation
-    /// turns it into its error `TooBig`.
-    NoSection(f64),
+    /// The requested cross sections could not be supplied. The stop distinguishes a geometric
+    /// limit from a failed calculation and carries the extent available for trimming.
+    NoSection(SectionStop),
     /// At t the contact points of a chord lie closer than the minimum size, or on each other: no band to build. The
     /// operation turns it into its error `TooSmall`.
     TooNarrow(f64),
     /// The procedural surface has no such cross section: a chamfer whose offsets vary, lies on a curve or runs out, or a
     /// conic that does not fold. The operation reports the edge as not supported.
     Unsupported,
+}
+
+impl BlendSurfaceError {
+    /// Failure of a contact fit over a whole guide interval.
+    pub(crate) fn contact_fit(interval: (f64, f64), error: SolveError) -> Self {
+        let fit = SectionRejection::Fit {
+            interval,
+            error,
+            deviation: None,
+        };
+        Self::NoSection(SectionStop::unresolved(interval.0, fit))
+    }
 }
 
 /// A solution of the system of the cross section at u, with its derivatives by u, in the space of the definition.
@@ -1741,6 +1964,42 @@ impl BlendSurface {
         }
     }
 
+    /// Arc length of the path of the fitted section centre M in space. For circular sections of
+    /// constant radius this is the distance travelled by the rolling centre.
+    ///
+    /// # Parameters
+    /// - `start` and `end` bound the interval along the Surface.
+    ///
+    /// # Returns
+    /// The sum of the lengths of its spans, zero on an interval of zero extent.
+    ///
+    /// # Preconditions
+    /// The parameters are finite, ordered and in the domain of the fit.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the quadrature does not reach its target.
+    ///
+    /// # Cost
+    /// One list of the knots and a quadrature of the first derivative over each span.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::BlendSurface;
+    /// # fn length_of_path(surface: &BlendSurface) {
+    /// let (a, b) = surface.range();
+    /// let length = surface.centre_length(a, b).expect("a regular path");
+    /// assert!(length >= 0.0);
+    /// # }
+    /// ```
+    pub fn centre_length(&self, start: f64, end: f64) -> Result<f64, SolveError> {
+        let spans = self.knots(start, end);
+        crate::eval::length_over_spans(
+            &spans,
+            |u| self.placement.apply_point(self.shape_at(u).centre),
+            |u| self.placement.apply_vector(self.shaped(u, 1)[1].centre).length(),
+        )
+    }
+
     /// The fitted cross section at u as a circle in the space of the definition, without the placement: what
     /// [`BlendSurface::circle`] places.
     ///
@@ -1800,40 +2059,81 @@ impl BlendSurface {
             near_u.is_finite(),
             "a cross section is sought from a finite start, got {near_u}"
         );
-        let q = self.placement.inverse().apply_point(p);
         let (t0, t1) = self.range();
-        let (lo, hi) = (t0 - (t1 - t0), t1 + (t1 - t0));
-        // An open edge has data only over their range: an end of the data inside the grown range bounds the search
-        // with its reason. A closed edge repeats its data, and u lies next to `near_u`.
+        let period = t1 - t0;
+        let reach = if self.is_closed() {
+            Range::new(near_u - period / 2.0, near_u + period / 2.0)
+        } else {
+            Range::new(t0 - period, t1 + period)
+        };
+        self.solve_section(p, near_u, reach)
+    }
+
+    /// The forward cross section through a point. On a closed run start at the nearest fitted
+    /// section in the requested interval, independent of the seam. On an open run start at
+    /// the middle of the interval, which may lie on a continuation of the fitted Surface.
+    ///
+    /// # Parameters
+    /// - `p` is the point in space.
+    /// - `range` bounds the search in the parameter along the Surface, including both ends.
+    ///
+    /// # Returns
+    /// The parameter of a section whose plane contains the point within the linear resolution.
+    ///
+    /// # Preconditions
+    /// The interval is finite and has positive length.
+    ///
+    /// # Errors
+    /// As for [`Self::section_through`]. The search ends at `range` or the fitted data, whichever
+    /// ends first. A disjoint range gives [`SolveError::Beyond`].
+    ///
+    /// # Cost
+    /// A Newton solve with first derivatives of the cross section. On a closed run add
+    /// the bounded search of [`Self::nearest`] over the fitted sections.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{BlendSurface, SurfaceEval};
+    /// # use pm_numerics::Range;
+    /// # fn at_middle(surface: &BlendSurface) {
+    /// let (lo, hi) = surface.range();
+    /// let interval = Range::new(lo, hi);
+    /// let p = surface.eval(interval.middle(), 0.0);
+    /// let u = surface.section_through_in(p, interval).expect("a regular section");
+    /// assert!((u - interval.middle()).abs() < pm_numerics::LINEAR_RESOLUTION);
+    /// # }
+    /// ```
+    pub fn section_through_in(&self, p: Vec3, range: Range) -> Result<f64, SectionThroughError> {
+        assert!(
+            range.lo().is_finite() && range.hi().is_finite() && !is_sliver(range.lo(), range.hi()),
+            "a section is sought over a finite interval with extent"
+        );
+        let near = if self.is_closed() {
+            let (v0, v1) = self.profile().place_range().unwrap_or((-PI, PI));
+            let region = Box2::new(Vec2::new(range.lo(), v0), Vec2::new(range.hi(), v1));
+            self.nearest(p, region, LINEAR_RESOLUTION).0.x
+        } else {
+            range.middle()
+        };
+        self.solve_section(p, near, range)
+    }
+
+    /// Inverts the fitted section planes over the part of `requested` supplied by the data.
+    fn solve_section(&self, p: Vec3, near_u: f64, requested: Range) -> Result<f64, SectionThroughError> {
+        let q = self.placement.inverse().apply_point(p);
         let (reach, limits) = if self.is_closed() {
-            let half = (t1 - t0) / 2.0;
-            ((near_u - half, near_u + half), [None, None])
+            (requested.ends(), [None, None])
         } else {
             let (d0, d1) = self.data_range();
-            let inside = |end: f64, bound: f64| {
-                compare_exact(
-                    end,
-                    bound,
-                    "an end of the data against the bound of the search, both as built",
-                ) != Ordering::Equal
-            };
-            let reach = (
-                larger_exact(
-                    d0,
-                    lo,
-                    "the lower end of the data or of the grown range, the later of which bounds",
-                ),
-                smaller_exact(
-                    d1,
-                    hi,
-                    "the upper end of the data or of the grown range, the earlier of which bounds",
-                ),
-            );
+            let reach = requested
+                .meet_exact(Range::new(d0, d1))
+                .ok_or(SectionThroughError::Solve(SolveError::Beyond))?;
+            let ends = self.data.fits.ends;
             let limits = [
-                self.data.fits.ends[0].filter(|_| inside(reach.0, lo)),
-                self.data.fits.ends[1].filter(|_| inside(reach.1, hi)),
+                ends[0].filter(|_| compare_parameters(requested.lo(), d0) == Comparison::Less),
+                ends[1].filter(|_| compare_parameters(requested.hi(), d1) == Comparison::Greater),
             ];
-            (reach, limits)
+            (reach.ends(), limits)
         };
         // X × Y points against the motion of the ball on a circle (Y a quarter turn from X towards e × a, see the
         // build), along it on a chord and a conic (X from the left to the right contact point, Y away from the centre
@@ -2472,7 +2772,7 @@ impl BlendSurface {
         on_blend: impl Fn(f64) -> Result<Vec2, SolveError>,
         on_blend_deviation: impl Fn(f64, Vec2, Vec2) -> f64,
     ) -> Result<(PCurve, f64), BlendSurfaceError> {
-        let failed = BlendSurfaceError::NoSection(u0);
+        let failed = |error| BlendSurfaceError::contact_fit((u0, u1), error);
         let period = self.definition.t1 - self.definition.t0;
         if self.is_closed() && same_parameter(u1 - u0, period) {
             let (curve, error) = Nurbs::fit_closed(
@@ -2481,10 +2781,10 @@ impl BlendSurface {
                 on_blend,
                 on_blend_deviation,
             )
-            .map_err(|_| failed)?;
+            .map_err(failed)?;
             return Ok((PCurve::Nurbs2(Arc::new(curve)), error));
         }
-        let (curve, error) = Nurbs::fit(self.knots(u0, u1), on_blend, on_blend_deviation).map_err(|_| failed)?;
+        let (curve, error) = Nurbs::fit(self.knots(u0, u1), on_blend, on_blend_deviation).map_err(failed)?;
         Ok((ending_with_its_data(curve), error))
     }
 
@@ -2507,7 +2807,7 @@ impl BlendSurface {
         on_blend_deviation: impl Fn(f64, Vec2, Vec2) -> f64,
         on_support: impl Fn(f64) -> Result<Vec2, SolveError>,
     ) -> Result<(PCurve, PCurve, f64, f64), BlendSurfaceError> {
-        let failed = BlendSurfaceError::NoSection(u0);
+        let failed = |error| BlendSurfaceError::contact_fit((u0, u1), error);
         let support = self.support_surface(side.index());
         let period = self.definition.t1 - self.definition.t0;
         let (blend_curve, e1) = self.blend_contact_fit(u0, u1, on_blend, on_blend_deviation)?;
@@ -2524,11 +2824,11 @@ impl BlendSurface {
             };
             support
                 .fit_pcurve(self.knots(u0, u0 + period), Some(on_support_winding), on_support)
-                .map_err(|_| failed)?
+                .map_err(failed)?
         } else {
             let (curve, error) = support
                 .fit_pcurve(self.knots(u0, u1), None, on_support)
-                .map_err(|_| failed)?;
+                .map_err(failed)?;
             let PCurve::Nurbs2(curve) = curve else {
                 unreachable!("a fit in a parameter plane is a NURBS curve");
             };
@@ -2575,6 +2875,250 @@ impl BlendSurface {
             0.0,
             "stored errors, the largest of which bounds all; a tie changes nothing",
         )
+    }
+
+    /// The number of longitudinal intervals proving the signed clearance
+    /// `minimum` of the whole fitted image from `support` in direction `side`.
+    /// A positive level on every rational piece proves the bound, including
+    /// between stations. An inconclusive coefficient gives no evidence that
+    /// a point is on the other side.
+    ///
+    /// # Parameters
+    /// - `region` specifies an interval along the guide and one across the section.
+    /// - `support` defines the signed distance level.
+    /// - `side` chooses the positive direction of the measurement.
+    /// - `minimum` is the required signed clearance in length units.
+    ///
+    /// # Returns
+    /// The number of verified longitudinal intervals covering the requested rectangle.
+    ///
+    /// # Preconditions
+    /// The rectangle is finite, nonempty and in the domain of the Surface.
+    /// The minimum is finite, in model units.
+    ///
+    /// # Errors
+    /// The original longitudinal span on which refinement stopped at
+    /// parameter resolution or at the fit budget. The whole request where
+    /// no such span is available. The returned rectangle needs a different
+    /// bound before either sign can be asserted.
+    ///
+    /// # Cost
+    /// On circles first bound the largest singular value of the two axes
+    /// and one level along the centre per longitudinal span. One cut of
+    /// each span and one level on a quintic by quadratic net per remaining
+    /// span and transverse piece, up to the first unproved level. The level is bounded row by row across the section.
+    /// One list of chunks, one of profile pieces and a stack of pending cuts.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, Curve, Frame};
+    /// # use pm_geometry::{Law, Line, NormalSide, Pieces, Plane, SectionFit, SectionPoint, Surface};
+    /// # use pm_numerics::{Box2, Vec2, Vec3};
+    /// # use std::sync::Arc;
+    /// # let wall = |n| {
+    /// #     let frame = Frame::new(Vec3::ZERO, n, Vec3::Z).expect("perpendicular axes");
+    /// #     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Positive)
+    /// # };
+    /// # let definition = BlendDefinition::new(
+    /// #     wall(Vec3::X), wall(Vec3::Y), Arc::new(BlendSection::circular(Law::Constant(1.0))),
+    /// #     Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), (0.0, 1.0), BlendStart::Edge([Vec2::ZERO; 2]),
+    /// # ).expect("unit round between two planes");
+    /// # let centre = Vec3::X + Vec3::Y;
+    /// # let x = -centre.normalized().expect("nonzero");
+    /// # let start = SectionPoint { centre, x, y: x.cross(Vec3::Z), left: -Vec2::Y, right: Vec2::Y };
+    /// # let zero = start * 0.0;
+    /// # let velocity = SectionPoint { centre: Vec3::Z, left: Vec2::X, right: Vec2::X, ..zero };
+    /// # let fit = Pieces::from_power(vec![0.0, 1.0], vec![[start, velocity, zero, zero, zero, zero]]);
+    /// # let core = SectionFit::new(0.0, 1.0, fit, zero, 0.0, [0.0; 2], None);
+    /// # let band = BlendBuild::new(definition, None).expect("constant size").finished(core);
+    /// let frame = Frame::new(Vec3::Z * -2.0, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let floor = Surface::Plane(Plane::new(frame));
+    /// let support = floor.implicit().expect("signed distance to a plane");
+    /// let region = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.0, 0.5));
+    /// // A section moving from z = 0 to z = 1 stays at least one unit above z = −2.
+    /// let spans = band.clearance_spans(region, support, NormalSide::Positive, 1.0).expect("above the floor");
+    /// assert!(spans > 0);
+    /// let us = pm_numerics::Range::new(0.0, 1.0);
+    /// assert!(band.centre_clearance(us, support, NormalSide::Positive, 1.5).is_ok());
+    /// ```
+    pub fn clearance_spans(
+        &self,
+        region: Box2,
+        support: Implicit<'_>,
+        side: crate::NormalSide,
+        minimum: f64,
+    ) -> Result<usize, Box2> {
+        assert!(
+            region.is_finite() && !region.is_empty() && minimum.is_finite(),
+            "a clearance needs a finite rectangle and minimum"
+        );
+        let across = self.profile().pieces_of::<Range>(region.min.y, region.max.y);
+        if across.is_empty()
+            || across.iter().any(|p| {
+                p.weights.iter().any(|w| {
+                    compare_exact(
+                        w.lo(),
+                        0.0,
+                        "a lower bound on the denominator must be strictly positive",
+                    ) != Ordering::Greater
+                })
+            })
+        {
+            return Err(region);
+        }
+        let sign = side.sign();
+        let mut buffer = [Range::point(0.0); LEVEL_PATCH_POINTS];
+        let scale = matches!(self.profile(), SectionProfile::Circle).then(|| {
+            UpperBound::matrix_norm_over(std::array::from_fn(|i| {
+                Range::coordinates_of(self.placement.linear().column(i))
+            }))
+        });
+        // Signed distance is 1-Lipschitz. On a circle it suffices to
+        // prove the clearance of the centre plus the largest radius.
+        // If that fails the full net still covers the requested arc.
+        let encloses = |rows: &[[Range; SHAPE_COORDINATES]]| {
+            let Some(scale) = scale else {
+                return false;
+            };
+            let radius = SectionShape::radius_over(rows) * scale;
+            let offset = Range::point(minimum).plus(Range::point(radius.value())).hi() * sign;
+            self.centre_level(rows, support, sign, offset)
+        };
+        let mut holds = |piece: &SectionPiece<Range>, rows: &[[Range; SHAPE_COORDINATES]]| {
+            let at = |i: usize| {
+                let control = rows[i / ARC_POINTS];
+                let j = i % ARC_POINTS;
+                let x = piece.xs[j].over(piece.weights[j]);
+                let y = piece.ys[j].over(piece.weights[j]);
+                self.placement.apply_point_over(std::array::from_fn(|k| {
+                    control[k].plus(control[k + 3].times(x)).plus(control[k + 6].times(y))
+                }))
+            };
+            let n = support.level_over_net(
+                (PIECE_DEGREE, ARC_DEGREE),
+                at,
+                |i| piece.weights[i % ARC_POINTS],
+                minimum * sign,
+                &mut buffer,
+            );
+            n.is_some_and(|(count, cols)| {
+                // In u the value is a convex combination of the rows.
+                // Each row is a univariate polynomial in v. Its upper
+                // coefficients enclose it from above at every parameter.
+                let mut upper = [0.0; pm_numerics::BERNSTEIN_BOUND_CAPACITY];
+                buffer[..count].chunks_exact(cols).all(|row| {
+                    for (slot, c) in upper.iter_mut().zip(row) {
+                        *slot = c.scaled(-sign).hi();
+                    }
+                    upper[..cols].iter().all(|c| c.is_finite())
+                        && matches!(
+                            pm_numerics::bernstein_within(&upper[..cols], 0.0),
+                            pm_numerics::BernsteinBound::Within
+                        )
+                })
+            })
+        };
+        self.covered_spans(region, |rows| {
+            encloses(rows) || across.iter().all(|profile| holds(profile, rows))
+        })
+    }
+
+    /// Proves a minimum signed clearance of the fitted centres from a Surface on `side`.
+    /// For a roll of radius r, a lower bound of r keeps every ball on that side.
+    /// Returns the number of accepted intervals.
+    ///
+    /// # Preconditions
+    /// The profile is circular. The interval lies in the fit. All limits are finite.
+    ///
+    /// # Errors
+    /// Returns the first unresolved part of the interval when the bound fails,
+    /// subdivision runs out of resolution or the fitting budget is exhausted.
+    ///
+    /// # Cost
+    /// One level bound per visited interval and a stack of pending intervals,
+    /// bounded by [`crate::FIT_MAX_SPANS`].
+    pub fn centre_clearance(
+        &self,
+        interval: Range,
+        support: Implicit<'_>,
+        side: crate::NormalSide,
+        minimum: f64,
+    ) -> Result<usize, Range> {
+        let region = Box2::new(Vec2::new(interval.lo(), 0.0), Vec2::new(interval.hi(), 0.0));
+        assert!(
+            self.profile().is_circle() && region.is_finite() && minimum.is_finite(),
+            "a centre clearance needs a circular profile, finite interval and finite minimum"
+        );
+        let sign = side.sign();
+        self.covered_spans(region, |rows| self.centre_level(rows, support, sign, minimum * sign))
+            .map_err(|part| Range::new(part.min.x, part.max.x))
+    }
+
+    /// Test the signed level at the whole Bernstein net of the section centres.
+    fn centre_level(&self, rows: &[[Range; SHAPE_COORDINATES]], support: Implicit<'_>, sign: f64, offset: f64) -> bool {
+        let mut level = [Range::point(0.0); LEVEL_PATCH_POINTS];
+        let at = |i: usize| self.placement.apply_point_over(std::array::from_fn(|j| rows[i][j]));
+        offset.is_finite()
+            && support
+                .level_over_net((PIECE_DEGREE, 0), at, |_| Range::point(1.0), offset, &mut level)
+                .is_some_and(|(len, _)| {
+                    level[..len].iter().all(|c| {
+                        compare_exact(
+                            c.scaled(sign).lo(),
+                            0.0,
+                            "lower bound on the centre level over the complete span",
+                        ) != std::cmp::Ordering::Less
+                    })
+                })
+    }
+
+    /// Subdivide only the longitudinal intervals for which the enclosing net
+    /// has yet to establish the required bound.
+    fn covered_spans(
+        &self,
+        region: Box2,
+        mut covers: impl FnMut(&[[Range; SHAPE_COORDINATES]]) -> bool,
+    ) -> Result<usize, Box2> {
+        let us = Range::new(region.min.x, region.max.x);
+        let mut spans = 0;
+        let mut pending = Vec::new();
+        for (fit, shift) in self.chunks_over(region.min.x, region.max.x) {
+            let Some(u) = us.minus(Range::point(shift)).meet_exact(Range::new(fit.lo, fit.hi)) else {
+                continue;
+            };
+            for i in fit.shape.pieces_over(u.lo(), u.hi()) {
+                let piece = fit.ranges_of_piece(i);
+                let original = u.meet_exact(Range::new(piece.range.0, piece.range.1)).ok_or(region)?;
+                let unresolved = || {
+                    let span = original.plus(Range::point(shift));
+                    let section = Box2::new(Vec2::new(span.lo(), region.min.y), Vec2::new(span.hi(), region.max.y));
+                    let part = region.intersection(&section);
+                    if part.is_empty() { region } else { part }
+                };
+                pending.push(original);
+                while let Some(cut) = pending.pop() {
+                    if spans + pending.len() >= crate::FIT_MAX_SPANS {
+                        return Err(unresolved());
+                    }
+                    let mut proven = false;
+                    derivative_coefficient_ranges::<SHAPE_COORDINATES, 1>(
+                        &piece.points,
+                        piece.range,
+                        cut.ends(),
+                        |_, rows| {
+                            proven = covers(rows);
+                        },
+                    );
+                    if proven {
+                        spans += 1;
+                    } else {
+                        let m = cut.resolved_middle().ok_or_else(unresolved)?;
+                        pending.extend([Range::new(m, cut.hi()), Range::new(cut.lo(), m)]);
+                    }
+                }
+            }
+        }
+        (spans > 0).then_some(spans).ok_or(region)
     }
 
     /// The patches in Bernstein form of the surface over `region`: per span of the fit in u and piece of the profile
@@ -3463,6 +4007,31 @@ mod tests {
     pub(super) use crate::test_support::blend_fixtures::{circular, seeds};
 
     #[test]
+    fn the_extent_of_a_section_does_not_replace_the_rejected_station() {
+        let rejection = SectionRejection::Solve {
+            at: 1.0,
+            error: SolveError::Singular,
+        };
+        let limit = SectionStop::limit(0.5);
+        let stopped = SectionStop::unresolved(limit.at, rejection);
+        assert_eq!(stopped.at, limit.at);
+        assert_eq!(limit.rejection, None);
+        assert_eq!(stopped.rejection, Some(rejection));
+        let fit = BlendSurfaceError::contact_fit((0.5, 1.0), SolveError::NotConverged);
+        assert_eq!(
+            fit,
+            BlendSurfaceError::NoSection(SectionStop::unresolved(
+                0.5,
+                SectionRejection::Fit {
+                    interval: (0.5, 1.0),
+                    error: SolveError::NotConverged,
+                    deviation: None,
+                }
+            ))
+        );
+    }
+
+    #[test]
     fn a_cross_section_has_the_higher_derivative_bounds_of_the_span_that_holds_it() {
         // The special case against the general one: a range of u without width against the span around it.
         let s = crate::test_support::blend_fixtures::growing();
@@ -3725,6 +4294,30 @@ mod tests {
     }
 
     #[test]
+    fn a_fitted_normal_uses_both_the_motion_and_the_profile() {
+        let p = SectionPoint {
+            x: Vec3::X,
+            y: Vec3::Y,
+            ..SectionPoint::ZERO
+        };
+        let rate = SectionPoint {
+            centre: Vec3::Z,
+            ..SectionPoint::ZERO
+        };
+        for profile in [SectionProfile::Circle, SectionProfile::Chord] {
+            let at = 0.5;
+            let (a, b) = profile.values(at, 1)[1];
+            let across = Vec3::X * a + Vec3::Y * b;
+            assert_eq!(p.fitted_normal(&rate, profile, at), Vec3::Z.cross(across).normalized());
+            let stationary = SectionPoint {
+                centre: across,
+                ..SectionPoint::ZERO
+            };
+            assert_eq!(p.fitted_normal(&stationary, profile, at), None);
+        }
+    }
+
+    #[test]
     fn the_largest_radius_of_a_section_point_is_that_of_its_circle() {
         let point = |x: Vec3, y: Vec3| SectionPoint {
             centre: Vec3::new(1.0, 2.0, 3.0),
@@ -3733,11 +4326,24 @@ mod tests {
             left: Vec2::ZERO,
             right: Vec2::ZERO,
         };
+        let bound = |p: SectionPoint| {
+            let c = SectionShape {
+                centre: p.centre,
+                x: p.x,
+                y: p.y,
+            }
+            .coordinates()
+            .map(Range::point);
+            SectionShape::radius_over(&[c; PIECE_POINTS]).value()
+        };
+        let circle = point(Vec3::new(0.0, 3.0, 4.0), Vec3::X * 5.0);
+        assert!(bound(circle) >= circle.largest_radius() && bound(circle) < 5.0 + 1e-12);
         // A circle: X ⊥ Y of the same length, the radius.
         assert!((point(Vec3::new(0.0, 3.0, 4.0), Vec3::new(5.0, 0.0, 0.0)).largest_radius() - 5.0).abs() < 1e-14);
         // Perpendicular of different lengths: the longer; oblique: the largest length over a dense walk of angles.
         assert!((point(Vec3::X * 2.0, Vec3::Y * 3.0).largest_radius() - 3.0).abs() < 1e-14);
         let oblique = point(Vec3::new(1.0, 0.5, 0.0), Vec3::new(0.8, 1.0, -0.3));
+        assert!(bound(oblique) >= oblique.largest_radius());
         let walk = (0..20_000)
             .map(|k| {
                 let (s, c) = sin_cos(TAU * k as f64 / 20_000.0);
@@ -3853,6 +4459,44 @@ mod tests {
             let section = closed.section_through(p, 1.2 + k * period).expect("a cross section");
             assert!((section - (1.0 + k * period)).abs() < tol, "period {k}: {section}");
         }
+    }
+
+    #[test]
+    fn the_path_of_the_section_centre_has_its_own_length() {
+        // The ball of radius one on the rim of a cylinder of radius five follows a circle of radius four.
+        let b = fixtures::rim_round();
+        let (a, z) = b.range();
+        let m = (a + z) / 2.0;
+        let length = b.centre_length(a, z).expect("a circular path");
+        assert!((length - 4.0 * (z - a)).abs() < LINEAR_RESOLUTION);
+        let parts = b.centre_length(a, m).unwrap() + b.centre_length(m, z).unwrap();
+        assert!((parts - length).abs() < pm_numerics::MODEL_SPACING);
+        assert_eq!(b.centre_length(m, m), Ok(0.0));
+        let b = fixtures::growing();
+        let (a, z) = b.range();
+        let chord = b.circle(a).centre.dist(b.circle(z).centre);
+        assert!((b.centre_length(a, z).unwrap() - chord).abs() < LINEAR_RESOLUTION);
+    }
+
+    #[test]
+    fn a_section_is_sought_over_the_given_part_of_the_surface_including_its_ends() {
+        let b = fixtures::growing();
+        let (a, z) = b.range();
+        let middle = (a + z) / 2.0;
+        let left = Range::new(a, middle);
+        let right = Range::new(middle, z);
+        let p = b.eval(middle, 0.0);
+        let u = b.section_through(p, middle).expect("section of the whole Surface");
+        for interval in [left, right] {
+            let t = b.section_through_in(p, interval).expect("section at the joint");
+            assert!(b.eval(t, 0.0).dist(b.eval(u, 0.0)) < LINEAR_RESOLUTION);
+        }
+        let p = b.eval(right.middle(), 0.0);
+        assert!(b.section_through_in(p, right).is_ok());
+        assert_eq!(
+            b.section_through_in(p, left),
+            Err(SectionThroughError::Solve(SolveError::Beyond))
+        );
     }
 
     #[test]
@@ -4150,6 +4794,39 @@ mod tests {
             section.x == f64::INFINITY && (section.y - radius).abs() < 1e-9 * radius,
             "{section:?}"
         );
+    }
+
+    #[test]
+    fn clearance_covers_a_moved_closed_band_on_both_sides_of_the_seam() {
+        use crate::NormalSide;
+        let round = fixtures::closed_rim();
+        let (mantle, top, _) = fixtures::rim_parts();
+        let whole = Box2::new(Vec2::new(-TAU / 2.0, -PI), Vec2::new(TAU / 2.0, PI));
+        for placement in [Transform::IDENTITY, motion()] {
+            let Surface::Blend(fit) = round.similar(&placement).unwrap() else {
+                unreachable!()
+            };
+            for support in [&mantle, &top] {
+                let placed = support.similar(&placement).unwrap();
+                let level = placed.implicit().unwrap();
+                for region in [whole, Box2::from_point(Vec2::ZERO)] {
+                    let us = Range::new(region.min.x, region.max.x);
+                    let radius = fit.tube_radius().unwrap();
+                    fit.centre_clearance(us, level, NormalSide::Negative, radius - LINEAR_RESOLUTION)
+                        .unwrap();
+                    let missed = fit
+                        .centre_clearance(us, level, NormalSide::Negative, radius + LINEAR_RESOLUTION)
+                        .unwrap_err();
+                    assert!(missed.lo() >= us.lo() && missed.hi() <= us.hi());
+                    fit.clearance_spans(region, level, NormalSide::Negative, -LINEAR_RESOLUTION)
+                        .unwrap();
+                    let open = fit
+                        .clearance_spans(region, level, NormalSide::Positive, LINEAR_RESOLUTION)
+                        .unwrap_err();
+                    assert!(!open.is_empty() && region.contains(open.min) && region.contains(open.max));
+                }
+            }
+        }
     }
 
     #[test]

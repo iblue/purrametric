@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use pm_geometry::{DomainLimit, PCurve, PCurveEval, Surface, SurfaceEval, SurfaceSide, periods_from};
 use pm_numerics::{
     Box2, Comparison, Integrand, LINEAR_RESOLUTION, MODEL_EXTENT, Quadrature, SolveError, TARGET_DIVISOR, Vec2,
-    classify, compare_exact, larger_exact, same_parameter,
+    classify, compare_exact, larger_exact,
 };
 use pm_topology::{FaceRef, Facing, LaneRef, LoopRef};
 
@@ -74,11 +74,15 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     if l.winding() != (0, 0) {
         return None;
     }
-    let size = l.uv_box().area();
+    let bounds = l.uv_box();
+    let size = bounds.area();
     // An unbounded box (an infinite or NaN size) decides nothing.
     if !size.is_finite() {
         return None;
     }
+    // Translate the closed contour to keep a small Loop far from the
+    // parameter origin at the scale of its own area.
+    let origin = bounds.center().x;
     let mut target = LOOP_SIGN_FIRST_TARGET * size;
     // The targets are refined from the first to the last by the factor, all of the same origin: the last target is the
     // bound of the refinement, and a target at it is still tried. A box without area has no target.
@@ -95,8 +99,8 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     {
         let (area, spans) = around_loop(
             l,
-            |pcurve, spans| area_of_spans(pcurve, spans, target),
-            |from, to| (from.x + to.x) / 2.0 * (to.y - from.y),
+            |pcurve, spans| area_of_spans(pcurve, spans, origin, target),
+            |from, to| ((from.x - origin) + (to.x - origin)) / 2.0 * (to.y - from.y),
         )
         .ok()?;
         // The error of the area is at most the target per span: within it the sign is not certain yet, and the target
@@ -111,9 +115,9 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
     None
 }
 
-/// ∫ u dv over the spans of `pcurve` between consecutive ones of `spans`. Where the curve is a polynomial of degree p on
-/// each ([`PCurve::polynomial_degree`]), the integrand u v′ is one of degree 2p − 1, and the rule exact for it gives the integral up
-/// to rounding ([`Quadrature::polynomial`]); otherwise the adaptive quadrature of each span to `target`.
+/// ∫ (u − origin) dv over the spans of `pcurve` between consecutive ones of `spans`. For a polynomial of degree p
+/// on each span ([`PCurve::polynomial_degree`]), the integrand has degree at most 2p − 1. Its quadrature is exact
+/// up to rounding ([`Quadrature::polynomial`]). Other spans use adaptive quadrature to `target`.
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] if the adaptive quadrature does not converge.
@@ -121,10 +125,10 @@ pub(crate) fn surrounds_face(l: LoopRef<'_>) -> Option<bool> {
 /// # Cost
 /// Per span, p evaluations of the curve with its first derivative for a polynomial of degree p, otherwise an adaptive
 /// quadrature.
-fn area_of_spans(pcurve: &PCurve, spans: &[f64], target: f64) -> Result<f64, SolveError> {
+fn area_of_spans(pcurve: &PCurve, spans: &[f64], origin: f64, target: f64) -> Result<f64, SolveError> {
     let integrand = |t: f64| {
         let d = pcurve.derivatives(t, 1);
-        d.at(0).x * d.at(1).y
+        (d.at(0).x - origin) * d.at(1).y
     };
     match pcurve.polynomial_degree() {
         Some(p) => Ok(Quadrature::polynomial(integrand, spans, 2 * p - 1)),
@@ -149,7 +153,7 @@ fn integral_by_spans<T: Integrand>(f: impl Fn(f64) -> T, spans: &[f64], target: 
 /// See [`OrientedLoopRef::uv_area_centroid`]: by Green's theorem ([`around_loop`]) the area ∮ u dv and the first
 /// moments ∬ u dA = ∮ u²/2 dv and ∬ v dA = −∮ v²/2 du, in coordinates relative to the centre of the box of the loop
 /// and in units of its diagonal, so that all three are of the size of the area, one target bounds them all, and a loop
-/// far from the origin keeps its digits. Along a chord at a pole the integrands are those of a segment in closed form.
+/// far from the origin keeps its digits. On each joining chord the integrands are those of a segment in closed form.
 pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2), SolveError> {
     assert!(
         l.winding() == (0, 0),
@@ -205,7 +209,9 @@ pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2
 /// The integral around the loop `l` in the parameter plane, signed so that the loop runs with the face on its left: of
 /// `along(curve, spans)` over the curve of every lane, with the bounds of its spans over the range of the lane
 /// ([`PCurveEval::spans`]), which integrates span by span so that the integrand is smooth, and of `chord(from, to)` over
-/// the way along a pole between two lanes ([`pole_chord`]). Returns the integral and the number of spans integrated.
+/// the segment at each Vertex from the end of one PCurve to the start of the next. This closes the aligned
+/// non-winding Loop across jumps at poles and gaps inside Vertex tolerance. A ring has no Vertex and its PCurve
+/// already repeats over the range. Returns the integral and the number of spans integrated.
 ///
 /// One walk around the loop for every integral of Green's theorem, the sign of its area and its centroid.
 ///
@@ -213,7 +219,7 @@ pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2
 /// That of `along`.
 ///
 /// # Cost
-/// The spans of each lane and `along` over them; one allocation for the lanes.
+/// One traversal, with `along` over the spans of each Lane and two PCurve evaluations per Vertex visit.
 fn around_loop<T: Integrand>(
     l: LoopRef<'_>,
     along: impl Fn(&PCurve, &[f64]) -> Result<T, SolveError>,
@@ -221,28 +227,20 @@ fn around_loop<T: Integrand>(
 ) -> Result<(T, f64), SolveError> {
     let facing = l.face().facing();
     let (mut sum, mut spans) = (T::ZERO, 0.0);
-    let lanes: Vec<LaneRef<'_>> = l.lanes().collect();
-    for (k, &lane) in lanes.iter().enumerate() {
+    let following = l.lanes().skip(1).chain(l.lanes().take(1));
+    for (lane, next) in l.lanes().zip(following) {
         let e = lane.edge();
         let pcurve = lane.pcurve();
         let bounds = pcurve.spans(e.t0(), e.t1());
         let integral = along(pcurve, &bounds)?;
         spans += bounds.windows(2).len() as f64;
         sum = sum.plus(integral.times(sign::uv_tangent(facing, lane.direction())));
-        let at_pole = pole_chord(lane, lanes[(k + 1) % lanes.len()]).map_or(T::ZERO, |(from, to)| chord(from, to));
-        sum = sum.plus(at_pole.times(sign::normal(facing)));
+        if lane.end_vertex().is_some() {
+            let join = chord(lane.end_uv(), next.start_uv());
+            sum = sum.plus(join.times(sign::normal(facing)));
+        }
     }
     Ok((sum, spans))
-}
-
-/// The way of a loop along a pole from the end of `lane` to the start of `next`, where they lie apart in (u, v) and the
-/// loop has no lane: the chord between them, which a pole that contracts a parameter line makes one point in space;
-/// empty where they meet. On the pole of a sphere or a cone v stays the same along it; a side of a NURBS patch that is
-/// one point runs along v, and without it the area of the wedge came out negative.
-fn pole_chord(lane: LaneRef<'_>, next: LaneRef<'_>) -> Option<(Vec2, Vec2)> {
-    let (from, to) = (lane.end_uv(), next.start_uv());
-    let apart = !(same_parameter(from.x, to.x) && same_parameter(from.y, to.y));
-    (apart && lane.face().surface().is_pole(from, LINEAR_RESOLUTION)).then_some((from, to))
 }
 
 /// Whether a face on `surface` whose loops do not wind surely lies inside one of them, as far as the domain over
@@ -632,7 +630,7 @@ mod tests {
                 d.at(0).x * d.at(1).y
             };
             for span in spans.windows(2) {
-                let area = area_of_spans(&curve, span, TARGET).expect("exact");
+                let area = area_of_spans(&curve, span, 0.0, TARGET).expect("exact");
                 let adaptive = integral_by_spans(integrand, span, TARGET).expect("converges");
                 assert!((area - adaptive).abs() <= 1e-10, "{span:?}: {area} against {adaptive}");
             }

@@ -5,10 +5,9 @@
 use std::f64::consts::{PI, SQRT_2};
 use std::sync::Arc;
 
-use pm_geometry::test_support::blend_fixtures::{box_parts, seeds};
-use pm_geometry::test_support::plane;
+use pm_geometry::test_support::blend_fixtures::{box_parts, oblique_rim, seeds};
 use pm_geometry::*;
-use pm_numerics::{LINEAR_RESOLUTION, TARGET_DIVISOR, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, TARGET_DIVISOR};
 
 use crate::prelude::*;
 
@@ -19,9 +18,9 @@ const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 const SECTION_MATCH: f64 = LINEAR_RESOLUTION / TARGET_DIVISOR;
 
 /// The section of the width `width` with the curve `curve`.
-fn width(width: f64, curve: BallCurve) -> Arc<BlendSection> {
+fn width(width: Law, curve: BallCurve) -> Arc<BlendSection> {
     Arc::new(BlendSection::Ball {
-        size: BallSize::Width(Law::Constant(width)),
+        size: BallSize::Width(width),
         curve,
     })
 }
@@ -50,53 +49,73 @@ fn procedural(
 #[test]
 fn a_width_at_a_right_angle_is_the_circle_of_its_radius() {
     let (front, top, edge) = box_parts();
-    let general = procedural(&front, &top, width(2.0, BallCurve::Arc), &edge, (0.0, 5.0));
-    let special = procedural(
-        &front,
-        &top,
-        Arc::new(BlendSection::circular(Law::Constant(2.0 / SQRT_2))),
-        &edge,
-        (0.0, 5.0),
-    );
-    assert_eq!(general.profile(), SectionProfile::Circle);
-    for u in [0.0, 1.7, 5.0] {
-        let (a, b) = (
-            general.section_at(u).expect("a width"),
-            special.section_at(u).expect("a circle"),
+    let first = Sample { at: 0.0, value: 2.0 };
+    let last = Sample { at: 1.0, value: 3.0 };
+    let length = 5.0;
+    for law in [
+        Law::Constant(first.value),
+        Law::linear(first, last),
+        Law::smooth(first, last),
+    ] {
+        let general = procedural(&front, &top, width(law.clone(), BallCurve::Arc), &edge, (0.0, length));
+        let special = procedural(
+            &front,
+            &top,
+            Arc::new(BlendSection::circular(law.scaled(1.0 / SQRT_2))),
+            &edge,
+            (0.0, length),
         );
-        assert!(a.ball.dist(b.ball) < SECTION_MATCH, "the centre at {u}");
-        for i in 0..2 {
-            assert!(
-                a.contacts[i].position.dist(b.contacts[i].position) < SECTION_MATCH,
-                "the contact {i} at {u}"
+        assert_eq!(general.profile(), SectionProfile::Circle);
+        for u in [0.0, 1.7, length] {
+            let (a, b) = (
+                general.section_at(u).expect("a width"),
+                special.section_at(u).expect("a circle"),
             );
-        }
-        assert!((a.contacts[0].position.dist(a.contacts[1].position) - 2.0).abs() < SECTION_MATCH);
-        for v in [-0.9, -0.3, 0.0, 0.5, 0.9] {
-            assert!(
-                general.eval(u, v).dist(special.eval(u, v)) < FIT_MATCH,
-                "the surface at {u}, {v}"
-            );
+            assert!(a.ball.dist(b.ball) < SECTION_MATCH, "the centre at {u}");
+            for i in 0..2 {
+                assert!(
+                    a.contacts[i].position.dist(b.contacts[i].position) < SECTION_MATCH,
+                    "the contact {i} at {u}"
+                );
+            }
+            let gap = a.contacts[0].position - a.contacts[1].position;
+            let rate = a.contact_rates[0] - a.contact_rates[1];
+            assert!((gap.length() - law.at(u / length)).abs() < SECTION_MATCH);
+            assert!((gap.normalized().unwrap().dot(rate) * length - law.derivative(u / length)).abs() < SECTION_MATCH);
+            for v in [-0.9, -0.3, 0.0, 0.5, 0.9] {
+                assert!(
+                    general.eval(u, v).dist(special.eval(u, v)) < FIT_MATCH,
+                    "the surface at {u}, {v}"
+                );
+            }
         }
     }
 }
 
-/// The rim of a cylinder of radius 5 about z cut by the plane through (0, 0, 3) tilted by [`TILT`] about the y axis,
-/// the material inside and below: the angle between the supports changes along the edge, an ellipse.
-fn oblique_rim() -> (Surface, Surface, Curve) {
-    let mantle = Surface::Cylinder(Cylinder::new(
-        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
-        5.0,
-    ));
-    let (s, c) = pm_numerics::sin_cos(TILT);
-    let normal = Vec3::new(s, 0.0, c);
-    let cut = plane(Vec3::new(0.0, 0.0, 3.0), normal);
-    let frame = Frame::new(Vec3::new(0.0, 0.0, 3.0), normal, Vec3::new(c, 0.0, -s)).expect("a frame");
-    (mantle, cut, Curve::Ellipse(Ellipse::new(frame, 5.0 / c, 5.0)))
+/// Continuing either linear course by the length of the Edge
+/// reaches zero. The regular sections end before the sign changes.
+#[test]
+fn radius_and_width_have_the_same_limit_on_extension() {
+    let (front, top, edge) = box_parts();
+    let length = 5.0;
+    let law = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
+    for section in [
+        width(law.clone(), BallCurve::Arc),
+        Arc::new(BlendSection::circular(law.scaled(1.0 / SQRT_2))),
+    ] {
+        let surface = procedural(&front, &top, section, &edge, (0.0, length));
+        let build = super::Build::of_surface(&surface);
+        let seed = build.first().unwrap();
+        let before = build.solve(-length / 2.0, seed.x).unwrap();
+        assert!((before.radius - 0.5 / SQRT_2).abs() < SECTION_MATCH);
+        for at in [-length, -2.0 * length] {
+            assert!(matches!(
+                build.solve(at, seed.x),
+                Err(pm_numerics::SolveError::NotConverged)
+            ));
+        }
+    }
 }
-
-/// The tilt of the plane of [`oblique_rim`] against the axis of the cylinder.
-const TILT: f64 = 0.35;
 
 #[test]
 fn a_width_on_an_edge_whose_angle_changes_keeps_its_contact_points_the_width_apart() {
@@ -107,7 +126,13 @@ fn a_width_on_an_edge_whose_angle_changes_keeps_its_contact_points_the_width_apa
             rho: Law::Constant(0.6),
         },
     ] {
-        let surface = procedural(&mantle, &cut, width(1.5, curve.clone()), &rim, (0.0, 2.0 * PI));
+        let surface = procedural(
+            &mantle,
+            &cut,
+            width(Law::Constant(1.5), curve.clone()),
+            &rim,
+            (0.0, 2.0 * PI),
+        );
         let mut radii = Vec::new();
         for k in 0..16 {
             let u = 2.0 * PI * k as f64 / 16.0;
@@ -150,7 +175,7 @@ fn a_width_on_an_edge_whose_angle_changes_keeps_its_contact_points_the_width_apa
 #[test]
 fn the_contact_points_of_a_width_before_its_surface_lie_the_width_apart() {
     let (mantle, cut, rim) = oblique_rim();
-    let section = width(1.5, BallCurve::Arc);
+    let section = width(Law::Constant(1.5), BallCurve::Arc);
     let [l, r] = BlendSurface::contact_points(
         BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
         BlendSupport::Surface(cut.clone(), NormalSide::Negative),

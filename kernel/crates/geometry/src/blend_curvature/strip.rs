@@ -1,0 +1,704 @@
+//! Interpolate consecutive curvature strips on a shared transverse basis.
+//! Transfer preceding end sections by knot insertion, including their two
+//! longitudinal derivatives and the matching data on the supports.
+
+use std::sync::Arc;
+
+use super::{CurvatureFit, CurvatureStation};
+use crate::SurfaceEval;
+use crate::{Join, KnotVector, NurbsCurve2, NurbsSurface, Pieces, SectionFit, SectionRejection, SectionSolution};
+use crate::{clamp_ends, refined_points};
+use pm_numerics::{
+    Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, LowerBound, Mat3, Newton, Range, SolveError, UpperBound,
+    Vec2, Vec3, equal_exact,
+};
+
+/// The comparison with a prescribed moving curvature section over
+/// one or more intervals. [`crate::BlendDefinition::curvature_section_error`]
+/// establishes the single-interval bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvatureBounds {
+    /// Maximum displacement in model units at corresponding parameters.
+    /// The fit also includes the displacement of the rolling centres.
+    pub position: UpperBound,
+    /// Lower bounds on the usable lengths beyond the two springs,
+    /// in the normalized transverse coordinate.
+    pub reach: [LowerBound; 2],
+    /// Lower bound on the component of the fitted transverse derivative
+    /// along the unit tangent of the prescribed section.
+    pub forward: LowerBound,
+    /// Number of accepted intervals covering the full strip.
+    pub intervals: usize,
+}
+
+impl CurvatureBounds {
+    /// Combine the checks of adjoining intervals. Both springs
+    /// must keep the indicated reach throughout their common range.
+    ///
+    /// # Preconditions
+    /// The intervals refer to the same transverse coordinate.
+    ///
+    /// # Cost
+    /// Constant time and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn pair(a: pm_geometry::CurvatureBounds, b: pm_geometry::CurvatureBounds) {
+    /// let whole = a.combined(b);
+    /// assert_eq!(whole.intervals, a.intervals + b.intervals);
+    /// # }
+    /// ```
+    pub fn combined(self, other: Self) -> Self {
+        Self {
+            position: self.position.larger(other.position),
+            reach: std::array::from_fn(|i| self.reach[i].smaller(other.reach[i])),
+            forward: self.forward.smaller(other.forward),
+            intervals: self.intervals + other.intervals,
+        }
+    }
+
+    /// Transfer the comparison to a refinement of the same rows.
+    /// For each u control compare the v polynomials and their first
+    /// derivatives. The Bernstein weights in u sum to one throughout.
+    /// A change in the derivative can reduce its component along
+    /// any unit reference tangent by at most the length of the change.
+    fn on_refinement(
+        self,
+        source: &NurbsSurface,
+        joined: &NurbsSurface,
+        rows: impl Iterator<Item = f64>,
+        centre_gap: UpperBound,
+    ) -> Option<Self> {
+        use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
+        use crate::{Patch, Segment};
+        use pm_numerics::compare_exact;
+        let mut position = centre_gap;
+        let mut speed = UpperBound::ZERO;
+        for u in rows {
+            let mut row = source.patch_row(u).peekable();
+            for patch in joined.patch_row(u) {
+                let r = patch.region();
+                let span = Range::new(r.min.y, r.max.y);
+                while compare_exact(row.peek()?.region().max.y, span.lo(), "ordered knots of the refinement")
+                    != std::cmp::Ordering::Greater
+                {
+                    row.next();
+                }
+                let old = row.peek()?;
+                let before = old.region();
+                if !equal_exact(
+                    &(before.min.x, before.max.x),
+                    &(r.min.x, r.max.x),
+                    "preserve each u interval",
+                ) || !equal_exact(
+                    &Range::new(before.min.y, before.max.y).meet_exact(span),
+                    &Some(span),
+                    "each refined patch lies in one original patch",
+                ) {
+                    return None;
+                }
+                for i in 0..=PIECE_DEGREE {
+                    let line = |p: &Patch| {
+                        let rect = p.region();
+                        let points = std::array::from_fn::<_, PIECE_POINTS, _>(|j| p.point(i, j));
+                        Segment::polynomial(rect.min.y, rect.max.y, &points)
+                    };
+                    let [gap, change] =
+                        line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _, _| {});
+                    position = position.larger(gap);
+                    speed = speed.larger(change);
+                }
+            }
+        }
+        let forward = self.forward.minus(speed);
+        let (lo, hi) = joined.v_knots().range();
+        let reach = std::array::from_fn(|i| {
+            let width = Range::point([-lo, hi][i]).minus(Range::point(1.0));
+            self.reach[i].smaller(LowerBound::new(width.lo()))
+        });
+        forward.exceeds(UpperBound::ZERO).then_some(Self {
+            position: self.position + position,
+            forward,
+            reach,
+            ..self
+        })
+    }
+
+    /// Bound a replacement row by its displacement from a checked row.
+    /// Compare all centre coefficients, positions and transverse velocities
+    /// on the new rectangle. The caller still checks both spring images.
+    ///
+    /// # Returns
+    /// The transferred bounds, including any loss of transverse reach, or
+    /// `None` if the rows differ in extent along u, the new transverse grid
+    /// is not a refinement or forward motion cannot be established.
+    ///
+    /// # Preconditions
+    /// Both strips represent the same prescribed section and branch.
+    /// These bounds include the rolling centre and cover the entire
+    /// polynomial row of `source` over `interval`.
+    ///
+    /// # Cost
+    /// A search for each row and one scan of both sets of patches.
+    /// Temporary storage is independent of the number of patches.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{CurvatureBounds, CurvatureStrip};
+    /// # fn check(bounds: CurvatureBounds, old: &CurvatureStrip, new: &CurvatureStrip, span: pm_numerics::Range) {
+    /// let transfer = bounds.on_replacement(old, new, span);
+    /// let fits = transfer.is_some_and(|b| b.position.value() <= pm_numerics::FIT_ACCURACY);
+    /// # }
+    /// ```
+    pub fn on_replacement(self, source: &CurvatureStrip, target: &CurvatureStrip, interval: Range) -> Option<Self> {
+        let row = |path: &Pieces<Vec3>| {
+            let i = path.piece(interval.hi());
+            let breaks = path.breaks();
+            equal_exact(
+                &(breaks[i], breaks[i + 1]),
+                &interval.ends(),
+                "the two knots delimiting this row",
+            )
+            .then(|| path.bezier_ranges::<3>(i))
+        };
+        let mut gap = UpperBound::ZERO;
+        for (a, b) in row(&source.centres)?.into_iter().zip(row(&target.centres)?) {
+            gap = gap.larger(UpperBound::length_over::<3>(std::array::from_fn(|i| a[i].minus(b[i]))));
+        }
+        self.on_refinement(&source.net, &target.net, std::iter::once(interval.lo()), gap)
+    }
+
+    /// The common usable interval in v. Round both limits inwards.
+    ///
+    /// # Preconditions
+    /// These bounds were obtained for a strip with springs at −1 and +1.
+    ///
+    /// # Cost
+    /// Constant time and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn check(bounds: pm_geometry::CurvatureBounds) {
+    /// let range = bounds.transverse_range();
+    /// assert!(range.lo() < -1.0 && range.hi() > 1.0);
+    /// # }
+    /// ```
+    pub fn transverse_range(self) -> Range {
+        let [a, b] = self.reach.map(|r| Range::point(1.0).plus(Range::point(r.value())).lo());
+        Range::new(-a, b)
+    }
+}
+
+/// End data of an open strip in its original coordinates. The three
+/// entries of each jet are the value, velocity and acceleration in u.
+/// [`CurvatureStrip::boundary`] preserves the outer control points.
+pub struct CurvatureBoundary {
+    /// Longitudinal parameter at the join.
+    pub u: f64,
+    /// Common clamped transverse basis of the three rows.
+    pub basis: Arc<KnotVector>,
+    /// Control rows in order of increasing transverse parameter.
+    pub rows: Join<Vec<Vec3>>,
+    /// Centre of the rolling ball and its first two derivatives.
+    pub centre: Join<Vec3>,
+    /// The two spring jets in the support frames of the solve.
+    pub images: [Join<Vec2>; 2],
+}
+
+/// A candidate biquintic Surface, the rolling centres and the two
+/// spring PCurves on the solver supports. [`Self::interpolate`] uses
+/// the same station grid throughout. Agreement between stations
+/// needs a separate check.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurvatureStrip {
+    /// Polynomial Surface with the springs at v = −1 and +1.
+    pub net: Arc<NurbsSurface>,
+    /// Path of the spring ball. The centre may be stationary.
+    pub centres: Arc<Pieces<Vec3>>,
+    /// Fitted support coordinates in order of increasing v. Open
+    /// PCurves end with the data of the strip.
+    pub springs: [Arc<NurbsCurve2>; 2],
+    /// Verified motion on the entire polynomial net, if established.
+    /// Any change to its controls or centres invalidates these bounds.
+    pub motion: Option<CurvatureBounds>,
+}
+
+/// Restrict the continuations and insert knots into the retained region.
+/// The target is a common refinement over the intersection of the domains.
+fn transfer(source: &KnotVector, rows: &mut [Vec<Vec3>], target: &KnotVector) {
+    if source == target {
+        return;
+    }
+    let mut knots = source.knots().to_vec();
+    let mut lines: Vec<Vec<_>> = rows.iter().map(|row| row.iter().map(|&p| (p, 1.0)).collect()).collect();
+    let (lo, hi) = target.range();
+    clamp_ends(source.degree(), &mut knots, &mut lines, lo, hi);
+    let restricted = KnotVector::new(source.degree(), knots, false)
+        .expect("clamping inside the outer spans of a common basis preserves resolved knots");
+    for (row, line) in rows.iter_mut().zip(lines) {
+        row.clear();
+        row.extend(line.into_iter().map(|(p, _)| p));
+        *row = refined_points(&restricted, row, target);
+    }
+}
+
+impl CurvatureStrip {
+    /// Interpolate the sections of one march. Fixed joints share their
+    /// position while keeping the two limiting rates.
+    ///
+    /// # Parameters
+    /// - `solutions` are the distinct stations in increasing u.
+    /// - `sections` supplies the prescribed position and rate at each
+    ///   station, twice at each joint, left limit first.
+    /// - `joints` lists the indices in `solutions` of the shared stations.
+    /// - `closed` uses periodic interpolation, including the winding of the springs.
+    /// - `joins` specifies the lower and upper boundaries held through second order.
+    ///
+    /// # Returns
+    /// One strip between successive ends and joints, in increasing u.
+    /// The common v range retains the continuation available on every
+    /// section and both adjoining boundaries. Firmer bounds on usable
+    /// reach require comparison with the moving sections.
+    ///
+    /// # Preconditions
+    /// At least two stations with resolved spacing. The joint indices
+    /// are strictly increasing and interior. Every boundary is from an
+    /// incident strip at the same parameter and in the same coordinates.
+    /// A closed march covers one period with at least two intervals,
+    /// coincident ends, matching rates and no joints or neighbours.
+    ///
+    /// # Errors
+    /// [`SectionRejection::Fit`] if the common transverse projection
+    /// fails or the longitudinal system cannot be solved. A failed
+    /// spline construction returns [`SectionRejection::Interpolation`].
+    ///
+    /// # Cost
+    /// One [`CurvatureFit::project`] over all sections. For n sections
+    /// and m transverse controls, O(nm) storage and interpolation work
+    /// at fixed degree plus knot insertion for any common refinement.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{CurvatureStrip, CurvatureStation, SectionSolution};
+    /// # fn strips(balls: &[SectionSolution], sections: &[CurvatureStation]) {
+    /// let strips = CurvatureStrip::interpolate(balls, sections, &[], false, [None; 2]).unwrap();
+    /// assert_eq!(strips.len(), 1);
+    /// assert_eq!(strips[0].net.u_knots(), strips[0].springs[0].knots());
+    /// # }
+    /// ```
+    pub fn interpolate(
+        solutions: &[SectionSolution],
+        sections: &[CurvatureStation],
+        joints: &[usize],
+        closed: bool,
+        joins: [Option<&CurvatureBoundary>; 2],
+    ) -> Result<Vec<Self>, SectionRejection> {
+        assert!(solutions.len() >= 2, "a strip needs an interval");
+        assert!(
+            !closed || (solutions.len() >= 3 && joints.is_empty() && joins.iter().all(Option::is_none)),
+            "a periodic strip needs at least two spans and no joins"
+        );
+        let last = solutions.len() - 1;
+        assert!(
+            joints.iter().all(|&index| 0 < index && index < last) && joints.windows(2).all(|w| w[0] < w[1]),
+            "the joints are distinct interior stations in increasing order"
+        );
+        assert_eq!(
+            sections.len(),
+            solutions.len() + joints.len(),
+            "two limits at each joint"
+        );
+        let ts: Vec<_> = solutions.iter().map(|s| s.u).collect();
+        for (neighbour, u) in joins.into_iter().zip([ts[0], ts[last]]) {
+            assert!(
+                neighbour.is_none_or(|b| equal_exact(&b.u, &u, "the adjoining strips use the same end parameter")),
+                "the held boundary must belong to this end"
+            );
+        }
+        let reject = |error| SectionRejection::Fit {
+            interval: (ts[0], ts[last]),
+            error,
+            deviation: None,
+        };
+        let mut fit = CurvatureFit::project(sections).map_err(reject)?;
+        let basis = if joins.iter().all(Option::is_none) {
+            fit.basis
+        } else {
+            let adjacent = joins.into_iter().flatten().map(|b| b.basis.as_ref());
+            let common = fit.common_basis(adjacent).map_err(reject)?;
+            for pair in &mut fit.rows {
+                transfer(&fit.basis, pair, &common);
+            }
+            common
+        };
+        let basis = Arc::new(basis);
+        let mut rows = fit.rows;
+        let neighbours = joins.map(|end| {
+            end.map(|b| {
+                let mut rows = b.rows.clone();
+                transfer(&b.basis, &mut rows, &basis);
+                rows
+            })
+        });
+        let mut strips = Vec::with_capacity(joints.len() + 1);
+        let mut a = 0;
+        for (i, b) in joints.iter().copied().chain([last]).enumerate() {
+            let outer = [a == 0, b == last];
+            let l = a + i;
+            if a != 0 {
+                let (before, after) = rows.split_at_mut(l);
+                after[0][0].clone_from(&before[l - 1][0]);
+            }
+            let held = [0, 1].map(|j| {
+                neighbours[j]
+                    .as_ref()
+                    .filter(|_| outer[j])
+                    .map(|r| r.each_ref().map(Vec::as_slice))
+            });
+            let ts = &ts[a..=b];
+            let net = CurvatureFit::surface(ts, basis.clone(), &rows[l..=b + i], closed, held)?;
+            let spring = |k: usize| {
+                let images = [0, 1].map(|j| joins[j].filter(|_| outer[j]).map(|end| end.images[k]));
+                let curve = SectionFit::spring_pcurve(ts, &solutions[a..=b], k, closed, images)?;
+                let curve = if closed {
+                    curve
+                } else {
+                    curve.bounded([crate::DomainLimit::EndOfData; 2])
+                };
+                Ok::<_, SectionRejection>(Arc::new(curve.on_knots(net.u_knots())))
+            };
+            let ends = [0, 1].map(|j| joins[j].filter(|_| outer[j]).map(|end| end.centre));
+            let path = SectionFit::interpolate(ts, closed.then_some(Vec3::ZERO), ends, |j| {
+                let s = &solutions[a + j];
+                Ok([s.ball, s.ball_rate])
+            })?;
+            strips.push(Self {
+                motion: None,
+                centres: Arc::new(Pieces::from_bezier(ts.to_vec(), &path)),
+                springs: [spring(0)?, spring(1)?],
+                net: Arc::new(net),
+            });
+            a = b;
+        }
+        Ok(strips)
+    }
+
+    /// Extend one open end with a strip fitted against its boundary.
+    /// The common transverse domain is the one of the extension.
+    /// Only the blossom spanning the join needs a new control row.
+    /// This is a candidate for verification, without domain limits.
+    /// If both inputs carry motion bounds, enclose the changes to
+    /// position and transverse speed. The caller must test the new
+    /// bounds against the budget and recheck the support images.
+    ///
+    /// # Preconditions
+    /// Both strips come from [`Self::interpolate`]. The extension
+    /// holds [`Self::boundary`] of this strip at end 0 or 1. Its
+    /// transverse knots refine the retained basis.
+    ///
+    /// # Errors
+    /// [`SectionRejection::Interpolation`] for an unresolved knot
+    /// interval or a singular joined Surface or spring.
+    ///
+    /// # Cost
+    /// O(rows × columns) new controls and the cost of transverse
+    /// knot insertion and the regularity check. Transferring motion
+    /// bounds visits each patch once with fixed-size stack buffers.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn extend(core: &pm_geometry::CurvatureStrip, next: &pm_geometry::CurvatureStrip) {
+    /// let whole = core.continued_by(next, 1).unwrap();
+    /// assert_eq!(whole.net.u_knots().range().1, next.net.u_knots().range().1);
+    /// # }
+    /// ```
+    pub fn continued_by(&self, extension: &Self, end: usize) -> Result<Self, SectionRejection> {
+        use crate::NurbsCurve;
+        use SectionRejection::Interpolation;
+        assert!(end < 2, "one of two ends of the strip");
+        let v = extension.net.v_knots();
+        let source = self.net.v_knots();
+        let mut rows: Vec<_> = self
+            .net
+            .points()
+            .chunks_exact(source.count())
+            .map(<[_]>::to_vec)
+            .collect();
+        transfer(source, &mut rows, v);
+        let old: Vec<_> = rows.into_iter().flatten().collect();
+        let new = extension.net.points();
+        let (first, last, a, b) = if end == 1 {
+            (self, extension, old.as_slice(), new)
+        } else {
+            (extension, self, new, old.as_slice())
+        };
+        let mut breaks = first.centres.breaks().to_vec();
+        let rest = last.centres.breaks();
+        let join = breaks.len() - 1;
+        assert!(
+            equal_exact(
+                &breaks[join],
+                &rest[0],
+                "the held parameter is copied from the preceding strip"
+            ),
+            "the strips meet at the held section"
+        );
+        let width = breaks[join] - breaks[join - 1];
+        let next_width = rest[1] - rest[0];
+        breaks.extend_from_slice(&rest[1..]);
+        let along = Arc::new(KnotVector::c2_quintics(&breaks, false).map_err(Interpolation)?);
+        let count = v.count();
+        let mut controls = Vec::with_capacity(along.count() * count);
+        let keep = a.len() - 2 * count;
+        controls.extend_from_slice(&a[..keep]);
+        for i in keep..keep + count {
+            controls.push(NurbsCurve::across_join(a[i - count], a[i], width, next_width));
+        }
+        controls.extend_from_slice(&b[2 * count..]);
+        let net = NurbsSurface::new(along, v.clone(), controls, Vec::new()).map_err(Interpolation)?;
+        let mut pieces = first.centres.coefficients().to_vec();
+        pieces.extend_from_slice(last.centres.coefficients());
+        let spring = |i: usize| {
+            first.springs[i]
+                .joined(&last.springs[i])
+                .map(Arc::new)
+                .map_err(Interpolation)
+        };
+        let motion = first.motion.zip(last.motion).and_then(|(a, b)| {
+            let carry = |bounds: CurvatureBounds, source: &NurbsSurface| {
+                let rows = source.u_knots().intervals().map(|(_, u, _)| u);
+                bounds.on_refinement(source, &net, rows, UpperBound::ZERO)
+            };
+            Some(carry(a, &first.net)?.combined(carry(b, &last.net)?))
+        });
+        Ok(Self {
+            motion,
+            net: Arc::new(net),
+            centres: Arc::new(Pieces::from_power(breaks, pieces)),
+            springs: [spring(0)?, spring(1)?],
+        })
+    }
+
+    /// Partition a retained longitudinal interval at every knot.
+    /// Each pair gives the full knot span in the original period
+    /// and its retained part in the caller's unrolled coordinates.
+    /// Cuts preserve the original span used for contact budgets.
+    ///
+    /// # Preconditions
+    /// The finite interval has positive length inside the domain.
+    /// Its endpoints may cross the seam of a periodic strip.
+    ///
+    /// # Cost
+    /// One list of spring joints, then a knot search per retained span.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(strip: &pm_geometry::CurvatureStrip) {
+    /// let (lo, hi) = strip.net.u_knots().range();
+    /// let interval = pm_numerics::Range::new(lo, hi);
+    /// assert_eq!(strip.retained_rows(interval).count(), strip.net.u_knots().intervals().count());
+    /// # }
+    /// ```
+    pub fn retained_rows(&self, interval: Range) -> impl Iterator<Item = (Range, Range)> + '_ {
+        let on = &self.springs[0];
+        let inside = on.domain(interval.lo(), interval.hi()).range;
+        assert!(
+            equal_exact(&inside, &Some(interval), "a restriction to the represented spring")
+                && !equal_exact(&interval.lo(), &interval.hi(), "distinct bounds of the retained part"),
+            "a nonempty retained interval of this strip"
+        );
+        let knots = on.knots();
+        let mut lo = interval.lo();
+        on.joints(lo, interval.hi())
+            .into_iter()
+            .map(|(u, _)| u)
+            .chain([interval.hi()])
+            .filter_map(move |hi| {
+                if equal_exact(&lo, &hi, "a cut coincides with a knot of the spring") {
+                    return None;
+                }
+                let part = Range::new(lo, hi);
+                let j = knots.span(knots.reduce(part.middle())) as isize;
+                lo = hi;
+                Some((Range::new(knots.knot(j), knots.knot(j + 1)), part))
+            })
+    }
+
+    /// Check that the fitted strip supplies the station at u. The
+    /// caller keeps the original parameter, including the number
+    /// of turns used by each periodic support PCurve.
+    ///
+    /// # Preconditions
+    /// The requested station is finite.
+    ///
+    /// # Errors
+    /// [`crate::BlendSurfaceError::NoSection`] with
+    /// [`crate::DomainLimit::EndOfData`] outside an open strip.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// # fn ends(strip: &pm_geometry::CurvatureStrip) {
+    /// let (a, b) = strip.net.u_knots().range();
+    /// assert!(strip.check_station(a).is_ok());
+    /// assert!(strip.check_station(b).is_ok());
+    /// # }
+    /// ```
+    pub fn check_station(&self, u: f64) -> Result<(), crate::BlendSurfaceError> {
+        let knots = self.net.u_knots();
+        let (a, b) = knots.range();
+        match pm_numerics::Range::new(a, b).holds(knots.reduce(u)) {
+            pm_numerics::Placement::Within => Ok(()),
+            pm_numerics::Placement::Before | pm_numerics::Placement::Beyond => {
+                let why = SectionRejection::Domain(crate::DomainLimit::EndOfData);
+                Err(crate::BlendSurfaceError::NoSection(crate::SectionStop::unresolved(
+                    u, why,
+                )))
+            }
+        }
+    }
+
+    /// The fitted rolling centre at u, repeated with the Surface on
+    /// a closed strip. No direction of travel is required at the centre.
+    ///
+    /// # Preconditions
+    /// The parameter belongs to the fitted longitudinal interval or
+    /// a periodic copy of it.
+    ///
+    /// # Cost
+    /// A binary search and one quintic evaluation.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn centre(strip: &pm_geometry::CurvatureStrip) {
+    /// let start = strip.net.u_knots().range().0;
+    /// assert_eq!(strip.centre(start), strip.centres.eval(start));
+    /// # }
+    /// ```
+    pub fn centre(&self, u: f64) -> Vec3 {
+        self.centres.eval(self.net.u_knots().reduce(u))
+    }
+
+    /// Find a ray from a rolling centre through the strip to a point.
+    /// The whole Curve at a fixed u participates even when it leaves
+    /// the plane of the prescribed section.
+    ///
+    /// # Parameters
+    /// - `point` is in the coordinates of the Surface.
+    /// - `seed` selects the local branch in `region`.
+    /// - `region` restricts the allowed stations and transverse parameters.
+    ///
+    /// # Returns
+    /// The parameters of the point on the strip and the signed distance
+    /// beyond it along the ray. Both ends of the segment between that
+    /// point and the query must see the same orientation. The search
+    /// makes no uniqueness assertion outside this local branch.
+    ///
+    /// # Preconditions
+    /// A finite region of the fitted Surface containing the seed.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] for an unresolved root,
+    /// [`SolveError::Singular`] for a collapsed or folded frame.
+    ///
+    /// # Cost
+    /// A three variable Newton solve, one Surface and centre evaluation
+    /// with first derivatives per iterate. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{CurvatureStrip, SurfaceEval};
+    /// # fn station(strip: &CurvatureStrip) {
+    /// let region = strip.net.knot_range();
+    /// let uv = region.center();
+    /// let p = strip.net.eval(uv.x, uv.y);
+    /// let (_, gap) = strip.radial_place(p, uv, region).unwrap();
+    /// assert!(gap.abs() <= pm_numerics::LINEAR_RESOLUTION);
+    /// # }
+    /// ```
+    pub fn radial_place(&self, point: Vec3, seed: Vec2, region: Box2) -> Result<(Vec2, f64), SolveError> {
+        assert!(
+            region.is_finite() && region.contains(seed) && self.net.domain(region).is_whole(region),
+            "the starting ray belongs to a finite search region of the strip"
+        );
+        // R = C + t (S − C). The varying column of the Jacobian
+        // after removing the factor t from R_v is affine in t.
+        let frame = |u, v| {
+            let at = self.net.derivatives(u, v, 1);
+            let [centre, rate, ..] = self.centres.derivatives_at(self.net.u_knots().reduce(u), 1);
+            let ray = at.at(0, 0) - centre;
+            let difference = at.at(1, 0) - rate;
+            let along = move |t: f64| rate + difference * t;
+            (centre, ray, along, at.at(0, 1))
+        };
+        let [u, v, t] = Newton::solve(
+            |&[u, v, t]| {
+                let (centre, ray, along, across) = frame(u, v);
+                let d = centre + ray * t - point;
+                let jacobian = Mat3::from_columns(along(t), across * t, ray);
+                (d.into(), std::array::from_fn(|i| jacobian.row(i).into()))
+            },
+            [seed.x, seed.y, 1.0],
+            [region.min.x, region.min.y, 0.0],
+            [region.max.x, region.max.y, f64::INFINITY],
+            CORRECTOR_TARGET,
+        )?;
+        let (centre, ray, along, across) = frame(u, v);
+        if !(centre + ray * t).coincides(point, LINEAR_RESOLUTION) {
+            return Err(SolveError::NotConverged);
+        }
+        let direction = ray.normalized().ok_or(SolveError::Singular)?;
+        let side = |s| -> Result<Comparison, SolveError> {
+            let normal = along(s).cross(across).normalized().ok_or(SolveError::Singular)?;
+            Ok(normal.side_within(direction, ray.length() * s, LINEAR_RESOLUTION))
+        };
+        let start = side(1.0)?;
+        if start == Comparison::Within || start != side(t)? {
+            return Err(SolveError::Singular);
+        }
+        Ok((Vec2::new(u, v), ray.length() * (t - 1.0)))
+    }
+
+    /// Take an end section in the original basis including its two
+    /// longitudinal derivatives and the centre and support jets.
+    ///
+    /// # Parameters
+    /// `end` selects the lower (0) or upper (1) end.
+    ///
+    /// # Preconditions
+    /// An open strip produced by [`Self::interpolate`] and a valid end index.
+    ///
+    /// # Cost
+    /// Linear work and storage in the number of transverse controls.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn upper(strip: &pm_geometry::CurvatureStrip) {
+    /// let join = strip.boundary(1);
+    /// assert_eq!(join.u, strip.net.u_knots().range().1);
+    /// # }
+    /// ```
+    pub fn boundary(&self, end: usize) -> CurvatureBoundary {
+        let along = self.net.u_knots();
+        assert!(end < 2 && !along.is_periodic(), "an end of an open strip");
+        let (lo, hi) = along.range();
+        let u = [lo, hi][end];
+        let index = end * (along.count() - 1);
+        let rows = CurvatureFit::end_rows(&self.net, end);
+        let images = self.springs.each_ref().map(|on| {
+            assert_eq!(on.knots(), along, "both springs use the longitudinal basis");
+            let data = on.derivatives_at(u, 2);
+            [on.points()[index], data[1], data[2]]
+        });
+        let [point, rate, acceleration, _] = self.centres.derivatives_at(u, 2);
+        CurvatureBoundary {
+            centre: [point, rate, acceleration],
+            u,
+            basis: self.net.v_knots().clone(),
+            rows,
+            images,
+        }
+    }
+}

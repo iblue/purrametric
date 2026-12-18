@@ -15,7 +15,7 @@ use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
 use pm_numerics::{
-    Box2, DisjointSets, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
+    DisjointSets, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
     is_tangent_within, larger_exact, largest_tolerance, smaller_exact,
 };
 use pm_oriented_geometry::bounds_from_below;
@@ -842,7 +842,8 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 ///   loop in the parameter plane where the loop runs that way ([`bounds_from_below`]), and the left is
 ///   inside unless the face is seen mirrored in the parameter plane ([`OrientedFaceRef::is_uv_mirrored`]).
 /// - **Disc.** A planned loop that does not wind bounds a disc or its complement; every loop that winds lies in the
-///   complement, so all of them get the answer of the first.
+///   complement. So does a probe outside every copy of the bounding box of the disc.
+///   All these probes are on the same side of the planned Loop.
 /// - **Closed surface.** On a surface periodic in both directions (a torus) a planned loop that winds bounds nothing
 ///   alone, and classifying against it depends on the copy of the parameter plane the middle lies in. It separates
 ///   only a face with loops that wind as well ([`World::cut_ring`]): a band between two of them, which run the
@@ -912,7 +913,7 @@ fn loops_inside(
         let left = above == bounds_from_below(along, turns);
         Some(left != face.is_uv_mirrored())
     };
-    let mut winding_loops: Option<bool> = None;
+    let mut exterior: Option<bool> = None;
     let inside = face
         .loops()
         .filter(|l| Some(l.id()) != except)
@@ -929,13 +930,15 @@ fn loops_inside(
             if let Some(inside) = band(probe) {
                 return inside;
             }
-            let disc = winding == (0, 0) && l.winding() != (0, 0);
-            if disc && let Some(inside) = winding_loops {
+            let outside_disc = winding == (0, 0)
+                && (l.winding() != (0, 0) || reach.is_finite() && !surface.region_holds(reach, probe));
+            if outside_disc && let Some(inside) = exterior {
                 return inside;
             }
-            let inside = against(&region, probe) == Containment::Inside;
-            if disc {
-                winding_loops = Some(inside);
+            let place = against(&region, probe);
+            let inside = place == Containment::Inside;
+            if outside_disc && !matches!(place, Containment::Boundary(..)) {
+                exterior = Some(inside);
             }
             inside
         })
@@ -1266,18 +1269,16 @@ pub(crate) fn try_imprint_face(
 /// lying on that side, a half rim stayed in the ring of its neighbour. A chain on the inserted chain at all its probes
 /// stays where it is.
 ///
-/// Classified is against the piece with fewer lanes, and a probe outside the box of that piece where the box bounds it
-/// ([`FaceAlgorithmsFaceRef::try_lies_within`]) is outside it without classifying: a hole cut into a plate with
-/// thousands of pending holes splits off either the disc or the plate, and only the probes near the disc are
-/// classified, against the disc.
+/// The piece with fewer Lanes supplies the classification. Both new pieces
+/// partition the original bounded Face. Its actual layout includes the full
+/// periods and the ends of the domain wherever the Loops leave a side open.
+/// Only probes with a copy in that layout can lie inside the piece.
 ///
 /// # Errors
-/// [`NoRing`] for a piece without area, whose every path to a probe runs along its lanes: an inserted chain lay on the
-/// loop of the piece, as two contact curves do that meet exactly on a rib twice as wide as their chamfers (library part
-/// 00423125). The net bounds nothing there; a blend reports that as a face it cannot close.
+/// A piece with no decision for a probe leaves the imprint unresolved.
 ///
 /// # Cost
-/// O(lanes of both pieces) to count them, one classification for the box, and one per probe within it.
+/// O(Lanes of both pieces) to count them, one layout, one classification per probe in it.
 fn moved_chains<'a>(
     world: &World,
     piece: FaceId,
@@ -1289,21 +1290,13 @@ fn moved_chains<'a>(
     let against_new = lanes(new) <= lanes(piece);
     let face = world.face(if against_new { new } else { piece });
     let classify = |x: Vec2| face.try_classify(x).ok_or(NoRing(face.id()));
-    let mut reach: Option<Option<Box2>> = None;
+    let mut reach = None;
     let mut moved = Vec::new();
     for &c in pending {
-        let near = match reach {
-            Some(near) => near,
-            None => {
-                let within = face.uv_box();
-                let near = face.try_lies_within(within).ok_or(NoRing(face.id()))?.then_some(within);
-                reach = Some(near);
-                near
-            }
-        };
+        let region = *reach.get_or_insert_with(|| face.uv_box());
         let mut class = Containment::Outside;
         for p in probes(c) {
-            class = if near.is_none_or(|b| b.contains(p)) {
+            class = if !region.is_finite() || face.surface().region_holds(region, p) {
                 classify(p)?
             } else {
                 Containment::Outside
@@ -2230,6 +2223,65 @@ mod tests {
         );
     }
 
+    /// A disc on a cylinder, described in the parameter plane at mid-height.
+    fn disc(world: &mut World, mantle: FaceId, longitude: f64, radius: f64) -> ImprintEdge {
+        let surface = world.face(mantle).surface().clone();
+        let around = pm_geometry::Frame2::new(Vec2::new(longitude, 1.5), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(around, radius));
+        let curve = Curve::Surface(std::sync::Arc::new(pm_geometry::SurfaceCurve::new(
+            surface,
+            pcurve.clone(),
+        )));
+        let edge = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+        ImprintEdge { edge, pcurve }
+    }
+
+    #[test]
+    fn disjoint_and_nested_rims_are_assigned_as_by_classification_in_every_turn() {
+        let mut world = World::new();
+        let mantle = column(&mut world);
+        let holes = [0.0, 2.0, 4.0].map(|u| disc(&mut world, mantle, u, 0.25));
+        let pieces = world.imprint_face(mantle, &holes);
+        let rest = pieces
+            .iter()
+            .copied()
+            .find(|&f| world.face(f).loops().count() == 5)
+            .unwrap();
+        let centre = Vec2::new(0.0, 1.5);
+        let hole = pieces
+            .iter()
+            .copied()
+            .find(|&f| world.face(f).classify(centre) == Containment::Inside)
+            .unwrap();
+        for shift in [-TAU, 0.0, TAU] {
+            let outer = disc(&mut world, rest, shift, 0.5);
+            for direction in [Direction::Along, Direction::Against] {
+                let lanes = vec![LaneSpec {
+                    edge: outer.edge,
+                    direction,
+                    pcurve: outer.pcurve.clone(),
+                }];
+                let kept = loops_inside(&world, rest, &lanes, None).unwrap();
+                assert_eq!(kept, classified(&world, rest, &[LoopSpec { lanes }]));
+                assert!(kept.len() == 1 || kept.len() == 4);
+            }
+            let probes = [0.0, 0.125, -0.125, 0.375, -0.375, 1.0].map(|u| Vec2::new(u + shift, centre.y));
+            let indices: Vec<_> = (0..probes.len()).collect();
+            for (a, b) in [(rest, hole), (hole, rest)] {
+                let moved = moved_chains(&world, a, b, indices.iter(), |i| {
+                    [probes[i]; CHAIN_PROBE_FRACTIONS.len()]
+                })
+                .unwrap();
+                let expected: Vec<_> = indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| world.face(b).classify(probes[i]) == Containment::Inside)
+                    .collect();
+                assert_eq!(moved, expected);
+            }
+        }
+    }
+
     #[test]
     fn every_winding_loop_lies_on_the_side_of_a_disc_the_classification_gives() {
         // A circle in the parameter plane of the mantle bounds a disc on its left, run the other way the rest of the
@@ -2237,13 +2289,7 @@ mod tests {
         let mut world = World::new();
         let mantle = column(&mut world);
         let surface = world.face(mantle).surface().clone();
-        let around = pm_geometry::Frame2::new(Vec2::new(1.0, 1.5), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
-        let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(around, 0.5));
-        let curve = Curve::Surface(std::sync::Arc::new(pm_geometry::SurfaceCurve::new(
-            surface.clone(),
-            pcurve.clone(),
-        )));
-        let edge = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+        let ImprintEdge { edge, pcurve } = disc(&mut world, mantle, 1.0, 0.5);
         for (direction, expected) in [(Direction::Along, 0), (Direction::Against, 2)] {
             let planned = [LaneSpec {
                 edge,

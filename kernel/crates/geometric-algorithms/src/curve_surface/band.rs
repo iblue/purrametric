@@ -41,9 +41,9 @@
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Curve, CurveApproximation, CurveEval, Implicit, LEVEL_POINTS, PIECE_POINTS};
+use pm_geometry::{Curve, CurveApproximation, CurveEval, Implicit, LEVEL_POINTS};
 use pm_numerics::{
-    Band, BandBounds, BandError, BandPart, Box3, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, Vec3, Verdict,
+    Band, BandBounds, BandError, BandPart, Box3, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, Verdict,
     compare_exact, is_sliver, largest_exact, parameter_resolution_at,
 };
 
@@ -324,24 +324,11 @@ impl Gap<'_> {
     fn by_levels(&self, piece: &CurveApproximation, within: Range) -> Option<Verdict> {
         let tau = self.tol;
         let deviation = piece.deviation;
-        // A Taylor piece is polynomial: its Bernstein points are those of its hull, its weights one.
-        let mut points = [Vec3::ZERO; PIECE_POINTS];
-        let mut count = 0;
-        for p in piece.segment.hull() {
-            assert!(
-                count < PIECE_POINTS,
-                "a Taylor piece is at most cubic, within the places of a piece"
-            );
-            points[count] = p;
-            count += 1;
-        }
-        let ones = [1.0; PIECE_POINTS];
-        let (points, weights) = (&points[..count], &ones[..count]);
         let mut level = [Range::point(0.0); LEVEL_POINTS];
         // Whether every coefficient of the level offset by `offset`, a range, satisfies `keep`; empty where the
         // surface has no level along the piece.
         let mut all = |offset: f64, keep: fn(Range) -> bool| -> Option<bool> {
-            let n = self.implicit.level_along(points, weights, offset, &mut level)?;
+            let n = piece.level_along(self.implicit, offset, &mut level)?;
             Some(level[..n].iter().all(|&c| keep(c)))
         };
         let outer = (UpperBound::new(tau) + UpperBound::new(deviation)).value();
@@ -448,7 +435,7 @@ mod tests {
         Circle, Cone, Cylinder, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsSurface, Plane, Sphere, Surface,
         Torus,
     };
-    use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec2, cbrt, sqrt};
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, Transform, Vec2, Vec3, cbrt, sqrt};
 
     use super::super::closed_form;
     use super::*;

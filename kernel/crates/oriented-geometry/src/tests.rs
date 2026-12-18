@@ -480,6 +480,40 @@ fn a_loop_surrounds_its_face_if_it_runs_counterclockwise_with_the_face_on_its_le
     }
 }
 
+/// Shortening the vertical PCurve inside Vertex tolerance leaves the
+/// same rectangle when the walk closes across its gap. The integral of
+/// an open path, in contrast, changes with the parameter origin.
+#[test]
+fn a_gap_at_a_vertex_preserves_the_loop_orientation_and_moments() {
+    const WIDTH: f64 = 100.0 * pm_numerics::LINEAR_RESOLUTION;
+    const GAP: f64 = pm_numerics::LINEAR_RESOLUTION / 4.0;
+    for origin in [-1.0, 0.0, 1.0] {
+        for inside in [true, false] {
+            let mut world = World::new();
+            let plane = Surface::Plane(Plane::new(frame(0.0)));
+            let right = origin + WIDTH;
+            let mut outline = rectangle(
+                &mut world,
+                &plane,
+                (origin, right),
+                (0., WIDTH),
+                |v| Curve::Line(Line::new(Vec3::Y * v, Vec3::X)),
+                |u| Curve::Line(Line::new(Vec3::X * u, Vec3::Y)),
+                inside,
+            );
+            let edge = if inside { 1 } else { 2 };
+            outline.lanes[edge].pcurve = PCurve::Line2(Line2::new(Vec2::X * right, Vec2::Y * (1.0 - GAP / WIDTH)));
+            let id = sheet_face(&mut world, plane, vec![outline]);
+            let outline = world.face(id).loops().next().unwrap();
+            assert_eq!(outline.surrounds_face(), Some(inside));
+            let (area, centre) = outline.uv_area_centroid(EPS).unwrap();
+            let sign = if inside { 1.0 } else { -1.0 };
+            assert!((area - sign * WIDTH * WIDTH).abs() <= EPS * WIDTH);
+            assert!((centre - Vec2::new(origin + WIDTH / 2.0, WIDTH / 2.0)).length() <= EPS);
+        }
+    }
+}
+
 #[test]
 fn the_outer_loop_of_a_face_that_cannot_reach_beyond_its_loops_is_its_only_loop() {
     // The shortcut against the general case: on the plane and on the mantle of a cylinder the single loop is the

@@ -1,31 +1,26 @@
-blend.A | chain of 1 edges, convex, cross section Some(12.0)
-fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 12
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.0, y: -12.0 })
-fold.surface | cylinder r=12
-fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }: reversed false
-blend.B1 | cylinder r=12: normal_reversed false, radius 12, width 12.0000
-blend.B4 | edge over [0.000, 25.000], piece over [-24.000, 49.000]
-blend.B2 | piece 0 side 0 on FaceId(9): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering]
-fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 12
-fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.0, y: -12.0 })
-fold.surface | cylinder r=12
-fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }: reversed false
-blend.B1 | cylinder r=12: normal_reversed false, radius 12, width 12.0000
-blend.B4 | edge over [0.000, 25.000], piece over [-24.000, 162.000]
-blend.B2 | piece 0 side 0 on FaceId(9): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering, Leaving]
-blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(2), FaceId(9)]
-blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
-ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Junction, Junction]
-ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 9 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(7)), piece 0 x Face(FaceId(8)), piece 0 x Face(FaceId(8)), piece 0 x Face(FaceId(47)); 20 points
-blend.C3 | 20 points in 16 groups
-blend.C4 | 2 strips: [FaceId(2), FaceId(50)]
-blend.failed | NoCap(VertexId(21))
+blend.A | chain of 1 edges, convex, cross section Some(21.0); chain of 1 edges, convex, cross section Some(21.0)
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 21
+procedural.march | 52 cross sections through the spans of the edge, stopped None
+procedural.fit | 114 spans, deviation 9.536e-7, of the contact points 9.085e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 21
+procedural.march | 52 cross sections through the spans of the edge, stopped None
+procedural.fit | 138 spans, deviation 8.744e-7, of the contact points 8.491e-7
+blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 21, width 39.8356
+blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 21, width 26.6155
+blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
+blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 21
+procedural.march | 52 cross sections through the spans of the edge, stopped None
+procedural.fit | 114 spans, deviation 9.536e-7, of the contact points 9.085e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 21
+procedural.march | 52 cross sections through the spans of the edge, stopped None
+procedural.fit | 138 spans, deviation 8.744e-7, of the contact points 8.491e-7
+blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 21, width 39.8356
+blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 21, width 26.6155
+blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
+blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
+blend.failed | NoCap(VertexId(19))

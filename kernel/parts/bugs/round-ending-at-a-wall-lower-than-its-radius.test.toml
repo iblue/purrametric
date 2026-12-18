@@ -1,19 +1,18 @@
-description = "A block 100 x 100 x 100 with a notch 10 deep over 50 of its top and a row of pockets in one side, an edge of the top rounded with r = 12 up to the wall of the notch. The wall is lower than the radius, so that it does not cap the round, and the contact curve stays on the side below it. The end at the cross section laid an end face on the wall, and the topology of the result failed its check: a bug. It fails now as no cap ends the round (up to r = 10 the wall caps it): the sheet reaching on along the side and over the notch to the far end of the block does not close either."
+description = "A 100 mm block has a 10 mm deep recess in the top, with a row of pockets in one side. A radius 12 Fillet along 25 mm of the top Edge crosses the wall of the recess and ends below its floor. The exposed part of the end Face lies between the floor and the new contact."
 
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.NoCap"
-
+# The removed section is a square of side r minus a quarter disc. Its centroid measured from
+# the centre of the disc along either axis is r³ divided by six times the removed area.
+# At the recess end the part below the floor adds area where the part above it loses area.
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 31
-edges = 74
-vertices = 48
+faces = 33
+edges = 79
+vertices = 51
 genus = 1
-volume = 924200.0837177185
-area = 68584.6513280236
-centroid = [-50.004169798556674, 50.35180510147288, 48.54178062166003]
+volume = 923427.5171059493
+area = 68394.3080545805
+centroid = [-49.96458433123743, 50.38347303455358, 48.50097167655769]
 
 [budget.time_ms]
 "Fillet 1" = 30

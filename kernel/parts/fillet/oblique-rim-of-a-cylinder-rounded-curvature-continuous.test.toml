@@ -1,22 +1,15 @@
-description = "The rim where the plane x + y = 200, at 45 degrees to the axis, cuts a cylinder of radius 20 about y, rounded curvature continuous with r = 3 and shape 0.5: the angle between the supports changes along the ellipse, so the section changes its shape along the edge and the blend does not fold. The procedural surface has no curvature-continuous section yet: the fillet fails as unsupported at the surface and the cut cylinder stays as it was."
+description = "The plane x + y = 200 cuts the cylinder of radius 20 about y. A curvature-continuous Fillet of radius 3 and shape 0.5 follows the entire ellipse, including the seam. The angle between the supports changes along the Edge."
 
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Surface"
-
-# Checked against the kernel of the earlier application, which builds the same part from its file (the conic of rho
-# 0.5 on this rim is the part test fillet/oblique-rim-of-a-cylinder-rounded-with-a-parabola, 251007.3873885149 in both
-# kernels): the curvature-continuous round of shape 0.5 leaves 250628.98472812737, area 27743.14555926871, centroid
-# (−0.4685933007477427, 99.94448634646673, 0); of shape 0.3 250730.66766751444, area 27776.197788439054. These are the
-# reference of the procedural curvature-continuous section on an edge whose angle between the supports changes.
+# The reference values come from the earlier kernel on the original part. The closed
+# band adds one Face and a second closed spring Edge without introducing a Vertex.
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 3
-edges = 2
+faces = 4
+edges = 3
 vertices = 0
 genus = 0
-volume = 251327.41228718337
-area = 28166.53146541761
-centroid = [-0.5000000000000001, 100.25, 0.0000000000000008291466670158048]
+volume = 250628.98472812737
+area = 27743.14555926871
+centroid = [-0.4685933007477427, 99.94448634646673, 0.0]

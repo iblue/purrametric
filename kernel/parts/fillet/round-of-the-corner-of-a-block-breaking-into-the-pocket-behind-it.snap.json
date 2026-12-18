@@ -1,36 +1,33 @@
 {
   "test": "fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 5,
-    "name": "Fillet 2",
-    "error": "Operation.Blend.Breakthrough"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 13,
-      "edges": 30,
-      "vertices": 20,
+      "faces": 18,
+      "edges": 44,
+      "vertices": 28,
       "genus": 0,
-      "volume": 101777.42782132009,
-      "area": 16937.27063395066,
+      "volume": 101140.11250092062,
+      "area": 16651.79196023555,
       "centroid": [
-        2.1586738820280456,
-        0.45442531930353725,
-        11.838773514703094
+        1.9896361104652778,
+        0.46240947413644484,
+        11.873443618195536
       ],
       "min": [
         -25.7852219901979,
         -45.84418070036919,
-        0.0
+        -4.440892098500626e-16
       ],
       "max": [
-        30.114778009802105,
+        30.1147780098021,
         44.15581929963083,
-        25.0
+        25.000000000000004
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)",
@@ -45,7 +42,12 @@
         "Extrude 2 · Side(Sketch 2 / Line 3)",
         "Extrude 2 · Side(Sketch 2 / Line 4)",
         "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))",
-        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))"
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Right)›)))))"
       ]
     }
   ],
@@ -75,7 +77,7 @@
         "LeafCopies": 30,
         "Projections": 165,
         "RootSteps": 25,
-        "SurfaceEvaluations": 948,
+        "SurfaceEvaluations": 946,
         "SurfaceIntersections": 4
       }
     },
@@ -90,27 +92,27 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 17,
-        "Classifications": 28,
+        "Classifications": 30,
         "CurveEvaluations": 516,
         "CurveSurfaceIntersections": 8,
         "FaceIntersections": 4,
         "LeafCopies": 5,
         "Projections": 108,
-        "SurfaceEvaluations": 341,
+        "SurfaceEvaluations": 343,
         "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 84,
-        "CurveEvaluations": 2617,
+        "Classifications": 107,
+        "CurveEvaluations": 3959,
         "CurveSurfaceIntersections": 73,
         "IsolationParts": 850,
-        "LeafCopies": 37,
-        "Projections": 660,
+        "LeafCopies": 69,
+        "Projections": 737,
         "RootSteps": 208,
-        "SurfaceEvaluations": 1350,
+        "SurfaceEvaluations": 2374,
         "SurfaceIntersections": 6
       }
     }

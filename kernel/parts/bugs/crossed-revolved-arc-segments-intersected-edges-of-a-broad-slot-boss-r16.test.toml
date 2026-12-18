@@ -5,7 +5,7 @@ description = "Bug report 2026-11-01-234358: the crossed revolved circular segme
 
 [fails]
 feature = "Fillet 22"
-error = "Operation.Blend.TooBig"
+error = "Operation.Blend.UnresolvedSection"
 
 [[bodies]]
 name = "Revolve 1 · Body()"

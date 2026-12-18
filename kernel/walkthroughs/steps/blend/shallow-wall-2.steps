@@ -1,0 +1,25 @@
+blend.A | chain of 1 edges, convex, cross section Some(12.0)
+fold.symmetry | Translation(Vec3 { x: 0.0, y: 1.0, z: 0.0 }), both supports keep their shape: plane, plane; r = 12
+fold.section | 1 candidates for the centre, the nearest Some(Vec2 { x: 12.0, y: -12.0 })
+fold.surface | cylinder r=12
+fold.facing | normal Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }, away from the centre Vec3 { x: -0.7071067811865476, y: 0.0, z: 0.7071067811865476 }: reversed false
+blend.B1 | cylinder r=12: normal_reversed false, radius 12, width 12.0000
+blend.B4 | edge over [0.000, 25.000], piece over [-24.000, 49.000]
+ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.B2 | piece 0 side 0 on FaceId(9): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering]
+blend.B6 | 2 pieces, 7 curves, 6 corners, supports [FaceId(2), FaceId(9)]
+blend.C1 | 6 corners became vertices, 4 edges of the body split at them, 7 curves became edges
+ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Boundary(None)]
+ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Boundary(None)]
+blend.C2 | 1 cuts: piece 0 x Face(FaceId(7)); 11 points
+blend.C3 | 11 points in 7 groups
+blend.C4 | 2 strips: [FaceId(2), FaceId(51)]
+blend.C5 | rerouted {FaceId(8), FaceId(47)}, lost {FaceId(2), FaceId(51)}
+blend.C6 | 2 regions, 2 kept
+blend.C7 | 2 new faces
+blend.D | check_topology: 0 errors

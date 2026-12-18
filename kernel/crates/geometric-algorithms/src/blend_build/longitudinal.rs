@@ -1,0 +1,473 @@
+//! Longitudinal sampling of a section family. A fit shares one ordered
+//! table of exact solutions through refinement and coarsening.
+
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use pm_geometry::{FIT_MAX_SPANS, Place, Progress, SectionRejection, SectionSolution};
+use pm_numerics::{
+    FIT_ACCURACY, SolveError, compare_exact, larger_exact, largest_exact, same_parameter, total_order_key,
+};
+
+use super::Build;
+use super::chunks::nearest_solution;
+
+/// How much the deviation of a span of the fit grows when it is merged with its neighbour of the same length into one
+/// twice as long: 2⁶, since the error of the quintic interpolation of a span of length h is O(h⁶). Only the choice of
+/// the nodes a round of the coarsening tries to take out rests on it ([`Trial::coarsened`]); whether one goes, the
+/// deviations at the exact cross sections decide.
+const MERGED_GROWTH: f64 = 64.0;
+
+/// Solutions on one march, keyed by their guide coordinate. [`Stations::new`]
+/// seeds the table with the marched breaks. [`Stations::exact`] adds each
+/// new solution only after marching from the nearest known one.
+pub(super) struct Stations<'a, 's> {
+    build: &'a Build<'s>,
+    /// All successful solutions, including midpoints and retired nodes.
+    pub(super) known: BTreeMap<i64, SectionSolution>,
+}
+
+/// Measured distances at one station, all in model units. Supplied by
+/// the profile on its fitted section and the two support images.
+pub(super) struct Residual {
+    pub(super) section: f64,
+    pub(super) contacts: [f64; 2],
+}
+
+/// Unmet requirements on one interpolant in guide order. The first
+/// rejection justifies the proposed subdivision if the next grid
+/// cannot be represented. Only failed assessments create this value.
+struct Refinement {
+    split: Vec<bool>,
+    first: SectionRejection,
+}
+
+/// One interpolant with a maximum per span and the maximum for the
+/// section alone. [`Trial::record`] maintains these over the tested stations.
+struct Trial<S, R> {
+    spline: S,
+    /// Successful interval checks in order. Only a fully accepted
+    /// trial has one result for every span.
+    checks: Vec<R>,
+    worst: Vec<f64>,
+    error: f64,
+}
+
+/// Whether the measured discrepancy meets the fitting budget. A tie meets it.
+pub(super) fn within(error: f64) -> bool {
+    compare_exact(
+        error,
+        FIT_ACCURACY,
+        "the computed maximum against the inclusive fit budget",
+    ) != Ordering::Greater
+}
+
+impl<S, R> Trial<S, R> {
+    fn new(spline: S, spans: usize) -> Self {
+        Self {
+            spline,
+            checks: Vec::with_capacity(spans),
+            worst: vec![0.0; spans],
+            error: 0.0,
+        }
+    }
+
+    fn record(&mut self, span: usize, residual: Residual) {
+        self.error = larger_exact(
+            self.error,
+            residual.section,
+            "maximum of the measured section discrepancies",
+        );
+        self.worst[span] = largest_exact(
+            residual.contacts,
+            larger_exact(
+                self.worst[span],
+                residual.section,
+                "the largest discrepancy on the span",
+            ),
+            "maximum of the section and contact discrepancies",
+        );
+    }
+
+    /// A candidate must pass all station comparisons before its interval
+    /// checks. An altered knot set changes the interpolant on both sides
+    /// of the change, so no interval result belongs to a later trial.
+    /// Return the spans that need refinement and their first rejection,
+    /// or no refinement for an accepted interpolant.
+    ///
+    /// # Preconditions
+    /// Every sample of this trial has been recorded. The increasing
+    /// `ends` delimit exactly its spans, each checked once per stage.
+    ///
+    /// # Errors
+    /// The first failing span whose refinement has stalled.
+    fn assess(
+        &mut self,
+        ends: &[f64],
+        check: &mut impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+        mut stalled: impl FnMut(usize, f64) -> bool,
+    ) -> Result<Option<Refinement>, SectionRejection> {
+        let mut first = None;
+        let measured = self.worst.iter().copied().all(within);
+        let mut split = Vec::with_capacity(self.worst.len());
+        for (i, &error) in self.worst.iter().enumerate() {
+            let interval = (ends[i], ends[i + 1]);
+            let rejection = if measured {
+                check(&self.spline, interval).map(|bound| self.checks.push(bound)).err()
+            } else {
+                (!within(error)).then_some(SectionRejection::Fit {
+                    interval,
+                    error: SolveError::NotConverged,
+                    deviation: Some(error),
+                })
+            };
+            split.push(rejection.is_some());
+            first = first.or(rejection);
+            if stalled(i, error)
+                && let Some(reason) = rejection
+            {
+                return Err(reason);
+            }
+        }
+        Ok(first.map(|first| Refinement { split, first }))
+    }
+
+    /// Try merges of disjoint neighbouring spans. A round removes only
+    /// free nodes between spans with room for the error growth. Each rejected
+    /// trial restores at least one node, each accepted round removes at
+    /// least one. The last accepted interpolant survives a rejected round.
+    ///
+    /// # Preconditions
+    /// `ts` lists the nodes of this fit. The sorted subset `fixed` separates
+    /// fits with independent derivatives. `solve` measures all known stations.
+    ///
+    /// # Errors
+    /// The interpolation or measurement failure of a trial.
+    ///
+    /// # Cost
+    /// One solve and a scan of all known stations per trial. One binary
+    /// search in `fixed` per candidate in a round. O(n) indices
+    /// for n nodes in addition to the current and trial fits.
+    fn coarsened(
+        mut self,
+        mut ts: Vec<f64>,
+        fixed: &[f64],
+        mut solve: impl FnMut(&[f64]) -> Result<Self, SectionRejection>,
+        mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+    ) -> Result<Self, SectionRejection> {
+        loop {
+            let mut out = vec![false; ts.len()];
+            let mut i = 1;
+            while i + 1 < ts.len() {
+                let free = fixed
+                    .binary_search_by_key(&total_order_key(ts[i]), |&t| total_order_key(t))
+                    .is_err();
+                if free && within(self.worst[i - 1] * MERGED_GROWTH) && within(self.worst[i] * MERGED_GROWTH) {
+                    out[i] = true;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            loop {
+                if !out.contains(&true) {
+                    return Ok(self);
+                }
+                let kept: Vec<_> = ts
+                    .iter()
+                    .zip(&out)
+                    .filter_map(|(&t, &removed)| (!removed).then_some(t))
+                    .collect();
+                let mut trial = solve(&kept)?;
+                let Some(failed) = trial.assess(&kept, &mut check, |_, _| false)? else {
+                    self = trial;
+                    ts = kept;
+                    break;
+                };
+                // Restore the removed nodes in each failing span and its
+                // neighbours. A failure farther away rejects the entire round.
+                let mut inside = vec![None; kept.len() - 1];
+                let mut span = 0;
+                for (j, &removed) in out.iter().enumerate().skip(1) {
+                    if removed {
+                        inside[span] = Some(j);
+                    } else {
+                        span += 1;
+                    }
+                }
+                for (k, &missed) in failed.split.iter().enumerate() {
+                    if !missed {
+                        continue;
+                    }
+                    let mut restored = false;
+                    for &j in inside[k.saturating_sub(1)..(k + 2).min(inside.len())].iter().flatten() {
+                        out[j] = false;
+                        restored = true;
+                    }
+                    if !restored {
+                        return Ok(self);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<'a, 's> Stations<'a, 's> {
+    /// Start a table on a nonempty connected march through the breaks of a chunk.
+    ///
+    /// # Cost
+    /// O(n log n) for n sections and O(n) storage.
+    ///
+    /// # Preconditions
+    /// The solutions belong to `build` and follow a single branch.
+    pub(super) fn new(build: &'a Build<'s>, marched: &[SectionSolution]) -> Self {
+        assert!(!marched.is_empty(), "a station table needs a seed on the branch");
+        let known = marched.iter().map(|s| (total_order_key(s.u), *s)).collect();
+        Self { build, known }
+    }
+
+    /// Obtain one exact section, reusing an existing station at the same coordinate.
+    ///
+    /// # Preconditions
+    /// `u` lies in this chunk's interval.
+    ///
+    /// # Errors
+    /// The first rejection of an unsuccessful march.
+    ///
+    /// # Cost
+    /// O(log n) table lookup plus the march for a new station.
+    pub(super) fn exact(&mut self, u: f64) -> Result<SectionSolution, SectionRejection> {
+        let key = total_order_key(u);
+        if let Some(&s) = self.known.get(&key) {
+            return Ok(s);
+        }
+        let nearest = nearest_solution(&self.known, u);
+        let predicted = self.build.interpolated(&self.known, &nearest, u);
+        let solution = self
+            .build
+            .march_trailed(&nearest, u, None, predicted)
+            .map_err(super::system::Stopped::rejection)?;
+        self.known.insert(key, solution);
+        Ok(solution)
+    }
+
+    /// Fit through the breaks, halving spans that miss at their midpoint.
+    /// Test the profile's interval requirements after meeting the estimates.
+    /// Coarsening tests each trial against all recorded sections and every
+    /// resulting interval, including those next to a removed station.
+    /// Return the fit, the largest measured section discrepancy and
+    /// the checks in span order on that very fit. A failed trial
+    /// contributes neither positions nor checks to a later fit.
+    ///
+    /// # Preconditions
+    /// The breaks are increasing and span the march. `fixed` is the
+    /// sorted subset required in every trial. `solve` interpolates
+    /// exact node values and rates. `measure` returns nonnegative errors.
+    /// `check` tests the profile's additional requirements over a fitted interval.
+    ///
+    /// # Errors
+    /// Propagates solve, march and measurement failures. A stalled refinement
+    /// reports the failing span's discrepancy or its interval rejection.
+    /// If the next grid exceeds the span limit or parameter resolution,
+    /// retain the first rejection that required the refinement.
+    ///
+    /// # Cost
+    /// O(n) storage for n spans, including n check results (no additional
+    /// storage for `()`), besides the station cache and fit. One
+    /// solve and n midpoint checks per round, then [`Trial::coarsened`].
+    pub(super) fn fit<S, R>(
+        &mut self,
+        breaks: &[f64],
+        fixed: &[f64],
+        mut solve: impl FnMut(&[f64], &mut Self) -> Result<S, SectionRejection>,
+        mut measure: impl FnMut(&S, &SectionSolution) -> Result<Residual, SectionRejection>,
+        mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+    ) -> Result<(S, f64, Vec<R>), SectionRejection> {
+        assert!(breaks.len() >= 2, "a longitudinal fit has at least one span");
+        let mut requested = None;
+        let mut places: Vec<_> = (0..breaks.len()).map(Place::start).collect();
+        let mut progress = Progress::new(places.len() - 1);
+        loop {
+            let unresolved = |interval| {
+                requested.unwrap_or(SectionRejection::Fit {
+                    interval,
+                    error: SolveError::NotConverged,
+                    deviation: None,
+                })
+            };
+            let n = places.len() - 1;
+            if n > FIT_MAX_SPANS {
+                return Err(unresolved((breaks[0], breaks[breaks.len() - 1])));
+            }
+            let ts: Vec<_> = places.iter().map(|p| p.t(breaks)).collect();
+            if let Some(w) = ts.windows(2).find(|w| same_parameter(w[0], w[1])) {
+                return Err(unresolved((w[0], w[1])));
+            }
+            let mut trial = Trial::new(solve(&ts, self)?, n);
+            for (i, w) in places.windows(2).enumerate() {
+                let s = self.exact(w[0].middle(w[1]).t(breaks))?;
+                trial.record(i, measure(&trial.spline, &s)?);
+            }
+            let Some(Refinement { split, first }) =
+                trial.assess(&ts, &mut check, |i, error| progress.stalled(i, error))?
+            else {
+                let accepted = trial.coarsened(
+                    ts,
+                    fixed,
+                    |kept| {
+                        let mut trial = Trial::new(solve(kept, self)?, kept.len() - 1);
+                        for s in self.known.values() {
+                            let at = kept.partition_point(|&t| {
+                                compare_exact(t, s.u, "a stored station in the ordered table of knots")
+                                    != Ordering::Greater
+                            });
+                            let span = at.saturating_sub(1).min(kept.len() - 2);
+                            trial.record(span, measure(&trial.spline, s)?);
+                        }
+                        Ok(trial)
+                    },
+                    check,
+                )?;
+                return Ok((accepted.spline, accepted.error, accepted.checks));
+            };
+            requested = Some(first);
+            places = Place::halved(&places, |i| split[i]);
+            progress.halved(&split);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_candidate_passing_every_sample_can_supply_interval_checks() {
+        let knots = [0.0, 1.0, 2.0];
+        let mut trial = Trial::<_, ()>::new((), 2);
+        trial.record(
+            1,
+            Residual {
+                section: 2.0 * FIT_ACCURACY,
+                contacts: [0.0; 2],
+            },
+        );
+        let mut calls = Vec::new();
+        let mut check = |_: &(), span| {
+            calls.push(span);
+            Ok(())
+        };
+        let requested = trial.assess(&knots, &mut check, |_, _| false).unwrap().unwrap();
+        assert_eq!(requested.split, [false, true]);
+        assert_eq!(
+            requested.first,
+            SectionRejection::Fit {
+                interval: (1.0, 2.0),
+                error: SolveError::NotConverged,
+                deviation: Some(2.0 * FIT_ACCURACY),
+            }
+        );
+        assert!(trial.checks.is_empty());
+        let mut accepted = Trial::new((), 2);
+        assert!(accepted.assess(&knots, &mut check, |_, _| false).unwrap().is_none());
+        assert_eq!(calls, [(0.0, 1.0), (1.0, 2.0)]);
+        assert_eq!(accepted.checks.len(), 2);
+    }
+
+    #[test]
+    fn a_refinement_keeps_the_first_unresolved_interval_in_guide_order() {
+        let mut trial = Trial::<_, ()>::new((), 3);
+        let mut check = |_: &(), (a, _)| {
+            Err(SectionRejection::Solve {
+                at: a,
+                error: SolveError::NotConverged,
+            })
+        };
+        let requested = trial
+            .assess(&[0.0, 1.0, 2.0, 3.0], &mut check, |_, _| false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(requested.split, [true; 3]);
+        assert_eq!(
+            requested.first,
+            SectionRejection::Solve {
+                at: 0.0,
+                error: SolveError::NotConverged
+            }
+        );
+    }
+
+    #[test]
+    fn coarsening_preserves_the_joints_between_independent_fits() {
+        let ts = vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+        let initial = Trial::new(ts.clone(), ts.len() - 1);
+        let accepted = initial
+            .coarsened(
+                ts,
+                &[1.0, 4.0],
+                |ts| {
+                    assert!(ts.contains(&1.0) && ts.contains(&4.0));
+                    Ok(Trial::new(ts.to_vec(), ts.len() - 1))
+                },
+                |_, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(accepted.spline, [0.0, 1.0, 4.0, 5.0]);
+    }
+
+    #[test]
+    fn a_rejected_merge_retains_the_original_fit_without_another_solve() {
+        let initial = Trial::new(0, 2);
+        let accepted = initial
+            .coarsened(
+                vec![0.0, 1.0, 2.0],
+                &[],
+                |knots| {
+                    assert_eq!(knots, [0.0, 2.0]);
+                    let mut trial = Trial::new(1, 1);
+                    trial.record(
+                        0,
+                        Residual {
+                            section: 0.0,
+                            contacts: [0.0, 2.0 * FIT_ACCURACY],
+                        },
+                    );
+                    Ok(trial)
+                },
+                |_, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(accepted.spline, 0);
+    }
+
+    #[test]
+    fn a_merge_that_fails_the_interval_check_preserves_the_last_verified_fit() {
+        let initial = Trial::new(0, 4);
+        let mut trials = Vec::new();
+        let accepted = initial
+            .coarsened(
+                vec![0.0, 1.0, 2.0, 3.0, 4.0],
+                &[],
+                |ts| {
+                    trials.push(ts.to_vec());
+                    Ok(Trial::new(trials.len(), ts.len() - 1))
+                },
+                |&fit, span| {
+                    if span.1 - span.0 > 2.0 {
+                        Err(SectionRejection::Fit {
+                            interval: span,
+                            error: SolveError::NotConverged,
+                            deviation: None,
+                        })
+                    } else {
+                        Ok((fit, span))
+                    }
+                },
+            )
+            .unwrap();
+        assert_eq!(accepted.checks, [(1, (0.0, 2.0)), (1, (2.0, 4.0))]);
+        assert_eq!(trials, [vec![0.0, 2.0, 4.0], vec![0.0, 4.0]]);
+        assert_eq!(accepted.spline, 1);
+    }
+}

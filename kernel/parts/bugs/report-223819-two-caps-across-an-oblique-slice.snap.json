@@ -1,0 +1,293 @@
+{
+  "test": "bugs/report-223819-two-caps-across-an-oblique-slice",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 3,
+      "vertices": 2,
+      "genus": 0,
+      "volume": 0.00037347160317508616,
+      "area": 0.07115002423525069,
+      "centroid": [
+        -25.940375908509818,
+        -2.6752785966401924,
+        0.009049954935746006
+      ],
+      "min": [
+        -26.17223565964595,
+        -2.8331911765867908,
+        -0.03523057672210559
+      ],
+      "max": [
+        -25.69819079388008,
+        -2.506547344829227,
+        0.03587986256530052
+      ],
+      "faceNames": [
+        "Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)))›",
+        "Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)) ‹Extrude 1: Piece, Around(Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))›",
+        "Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›)"
+      ]
+    },
+    {
+      "name": "Sweep 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)))›, Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)))›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6))›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2) ‹Extrude 1: Piece, Rank 2›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3) ‹Extrude 1: Piece, Rank 2›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4) ‹Extrude 1: Piece, Rank 2›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6) ‹Extrude 1: Piece, Rank 1›, Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›) ‹Extrude 1: Piece, Around(Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 15,
+      "edges": 39,
+      "vertices": 26,
+      "genus": 0,
+      "volume": 7.206539522549451,
+      "area": 159.15446725384356,
+      "centroid": [
+        4.061760006110005,
+        15.949198197819044,
+        0.050004923285004804
+      ],
+      "min": [
+        -20.956225262002604,
+        -3.6864652338755417,
+        -4.590398386265777
+      ],
+      "max": [
+        28.336833246772297,
+        30.321773738639855,
+        4.6893677630202
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)))›",
+        "Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)))›",
+        "Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)) ‹Extrude 1: Piece, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›",
+        "Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))) ‹Extrude 1: Piece, Rank 1›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)) ‹Extrude 1: Piece, Rank 2›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)) ‹Extrude 1: Piece, Rank 2›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)) ‹Extrude 1: Piece, Rank 2›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)) ‹Extrude 1: Piece, Rank 1›",
+        "Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›) ‹Extrude 1: Piece, Around(Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)))›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6))›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2) ‹Extrude 1: Piece, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3) ‹Extrude 1: Piece, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4) ‹Extrude 1: Piece, Rank 2›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6) ‹Extrude 1: Piece, Rank 1›"
+      ]
+    },
+    {
+      "name": "Sweep 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›, Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6) ‹Extrude 1: Piece, Rank 2›, Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›) ‹Extrude 1: Piece, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)))›, Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))) ‹Extrude 1: Piece, Rank 2›, Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›, Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)) ‹Extrude 1: Piece, Rank 2›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 21,
+      "vertices": 14,
+      "genus": 0,
+      "volume": 3.3473427522838013,
+      "area": 74.12036091717238,
+      "centroid": [
+        23.784334990232015,
+        14.897169276151509,
+        0.04987989685259065
+      ],
+      "min": [
+        13.337414871634188,
+        -0.24380219053795238,
+        -4.093323836109534
+      ],
+      "max": [
+        34.868976361047935,
+        28.22456435538323,
+        4.402235027915886
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›",
+        "Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›",
+        "Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))) ‹Extrude 1: Piece, Rank 2›",
+        "Fillet 6 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›, Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›)›)",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)))›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6)) ‹Extrude 1: Piece, Rank 2›",
+        "Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›) ‹Extrude 1: Piece, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)))›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1) ‹Extrude 1: Piece, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6), Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 6) ‹Extrude 1: Piece, Rank 2›"
+      ]
+    },
+    {
+      "name": "Sweep 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›, Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1) ‹Extrude 1: Piece, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2) ‹Extrude 1: Piece, Rank 1›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3) ‹Extrude 1: Piece, Rank 1›, Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4) ‹Extrude 1: Piece, Rank 1›, Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›) ‹Extrude 1: Twin, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)))›, Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)) ‹Extrude 1: Piece, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 28,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 5.078460778192912,
+      "area": 112.29571000997436,
+      "centroid": [
+        -18.275218765396897,
+        20.646768209207767,
+        0.05010208311543427
+      ],
+      "min": [
+        -34.93634633553094,
+        -0.2705359377416202,
+        -4.567206561505744
+      ],
+      "max": [
+        0.5091671341855727,
+        36.780304489850565,
+        4.158007936990965
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›",
+        "Extrude 1 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›) ‹Extrude 1: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›",
+        "Fillet 5 · Blend(Edge(Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 5) ‹Hollow 4: Twin, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›)) ‹Extrude 1: Piece, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)))›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)) ‹Extrude 1: Piece, Around(Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)))›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2)) ‹Extrude 1: Piece, Rank 1›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3)) ‹Extrude 1: Piece, Rank 1›",
+        "Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4)) ‹Extrude 1: Piece, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1) ‹Extrude 1: Piece, Around(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2), Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›))›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 2) ‹Extrude 1: Piece, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 3) ‹Extrude 1: Piece, Rank 1›",
+        "Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 4) ‹Extrude 1: Piece, Rank 1›",
+        "Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left, Sketch 3 / Line 5 Left, Sketch 3 / Line 6 Left)›) ‹Extrude 1: Twin, Around(Extrude 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Right, Sketch 4 / Line 2 Right, Sketch 4 / Line 3 Right, Sketch 4 / Line 4 Right)›), Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1), Hollow 4 · Offset(Sweep 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 3 / Line 1)))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 72,
+        "MatrixRounds": 1,
+        "NewtonSolves": 2,
+        "NewtonSteps": 6,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {
+        "CurveEvaluations": 13,
+        "MatrixRounds": 1,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 68,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 10084,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 1,
+        "NewtonSolves": 219,
+        "NewtonSteps": 423,
+        "Projections": 418,
+        "QuadratureIntervals": 40,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 2997
+      }
+    },
+    {
+      "feature": "Hollow 4",
+      "counters": {
+        "BandParts": 204,
+        "CandidatePairs": 632,
+        "Classifications": 141,
+        "CurveEvaluations": 424054,
+        "CurveSurfaceIntersections": 260,
+        "FaceIntersections": 40,
+        "IsolationParts": 9252,
+        "LeafCopies": 21,
+        "MarchingSteps": 496,
+        "NewtonSolves": 9337,
+        "NewtonSteps": 16874,
+        "NotConverged": 116,
+        "Projections": 9169,
+        "QuadratureIntervals": 8509,
+        "RootSteps": 3605,
+        "SubdivisionPairs": 11022,
+        "SurfaceEvaluations": 271521,
+        "SurfaceIntersections": 56
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "BlendSections": 3612,
+        "Classifications": 145,
+        "CurveEvaluations": 349380,
+        "CurveSurfaceIntersections": 227,
+        "Fits": 18,
+        "IsolationParts": 480,
+        "LeafCopies": 49,
+        "MarchingSteps": 1424,
+        "MatrixRounds": 8499,
+        "NewtonSolves": 14507,
+        "NewtonSteps": 10664,
+        "NotConverged": 1,
+        "Projections": 4731,
+        "QuadratureIntervals": 6,
+        "RootSteps": 6400,
+        "SurfaceEvaluations": 192155,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "BandParts": 398,
+        "CandidatePairs": 70,
+        "Classifications": 490,
+        "CurveEvaluations": 148308,
+        "CurveSurfaceIntersections": 359,
+        "FaceIntersections": 28,
+        "IsolationParts": 7457,
+        "LeafCopies": 110,
+        "MarchingSteps": 1800,
+        "NewtonSolves": 7711,
+        "NewtonSteps": 8903,
+        "Projections": 8529,
+        "RootSteps": 2682,
+        "SubdivisionPairs": 2394,
+        "SurfaceEvaluations": 102645,
+        "SurfaceIntersections": 28
+      }
+    },
+    {
+      "feature": "Fillet 6",
+      "counters": {
+        "BandParts": 2,
+        "BlendSections": 51,
+        "Classifications": 31,
+        "CurveEvaluations": 30628,
+        "CurveSurfaceIntersections": 24,
+        "Fits": 9,
+        "LeafCopies": 40,
+        "MarchingSteps": 414,
+        "MatrixRounds": 18,
+        "NewtonSolves": 3435,
+        "NewtonSteps": 4785,
+        "Projections": 1919,
+        "RootSteps": 797,
+        "SurfaceEvaluations": 17696,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

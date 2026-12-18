@@ -265,7 +265,8 @@ pub trait OrientedLoopRef {
     /// Whether the face lies inside the loop in (u, v): true for the outer loop of a disc, false for a hole, by the
     /// sign of the area the loop encloses run with the face on its left. Empty for a loop that winds, which encloses
     /// nothing, for a loop whose area is too small for a certain sign (below [`LOOP_SIGN_LAST_TARGET`] of its box,
-    /// degenerate), and if a quadrature does not converge.
+    /// degenerate), and if a quadrature does not converge. The walk
+    /// includes the chord between each pair of successive PCurve ends.
     ///
     /// # Cost
     /// Per span of each lane, where its curve is a polynomial of degree p (a line, a NURBS curve without weights), p
@@ -276,7 +277,7 @@ pub trait OrientedLoopRef {
 
     /// The area the loop encloses in (u, v), run with the face on its left, and the centroid of that area: positive
     /// for the outer loop of a disc, negative for a hole, by Green's theorem over the curves of its lanes and the
-    /// chords along poles between them, as for [`OrientedLoopRef::surrounds_face`]. On a plane, whose parametrization
+    /// chords joining them at Vertices and poles, as for [`OrientedLoopRef::surrounds_face`]. On a plane, whose parametrization
     /// is the frame of the plane, the point of the centroid is the centroid in space, e.g. of the section of a loft.
     ///
     /// # Parameters

@@ -1,0 +1,11 @@
+description = "Two triangular prisms meet at their crests. One pick propagates over the meeting and exposes both halves of each wall on the perpendicular roof. Each wall bounds the round with one arc."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 26
+vertices = 15
+genus = 0
+area = 23661.50759685316
+volume = 193102.44981541557

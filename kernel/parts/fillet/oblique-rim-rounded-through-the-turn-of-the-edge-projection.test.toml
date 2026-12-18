@@ -1,0 +1,12 @@
+description = "A cylinder of radius 20 mm cut by a plane at 60 degrees through the axis at 200 mm. The centre of the 3 mm round travels on an ellipse even where its projection onto the original Edge stops and reverses."
+
+# The volume follows from integrating the outward flux over the cylinder, the plane and the circular sections.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 250455.88153176

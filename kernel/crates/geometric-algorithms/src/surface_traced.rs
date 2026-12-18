@@ -244,7 +244,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Approach, ApproachBuffers, Approximation, BlendSurface, C1_JOINT_ORDER, Curve, CurveEval, DomainLimit, Line2,
-    NurbsError, PCurve, PCurveEval, ParameterAxis, Ribbon, Segment, Singularity, SingularityKind, SupportSide, Surface,
+    NurbsError, PCurve, PCurveEval, ParameterAxis, Ribbon, Segment, SingularityKind, SupportSide, Surface,
     SurfaceCurve, SurfaceEval, SurfaceSide, TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
@@ -8576,39 +8576,6 @@ fn second_order_at([a, b]: [&Surface; 2], uvs: [Vec2; 2], basis: Option<[Vec3; 2
     Some(([e1, e2], [q(e1, e1), q(e1, e2), q(e2, e2)]))
 }
 
-/// The sides of the lines of a surface through `uv` across which its second derivatives may jump (joints of the order
-/// [`C1_JOINT_ORDER`] or below, [`SurfaceEval::singularities`]): per side the place beside `uv` whose second derivatives
-/// are those of the side, and per direction (u, v) the sign of the way to it, where a line lies across that direction.
-/// `uv` alone where none runs through it.
-///
-/// # Cost
-/// The singular lines of the surface at `uv`.
-pub(crate) fn smooth_sides(surface: &Surface, uv: Vec2) -> Vec<(Vec2, [Option<f64>; 2])> {
-    let mut lines: [Option<Singularity>; 2] = [None, None];
-    for line in surface.joints_in(Box2::from_point(uv), C1_JOINT_ORDER) {
-        if same_parameter(line.at, uv.component(line.across())) {
-            lines[line.across()] = Some(line);
-        }
-    }
-    let mut sides = vec![(uv, [None, None])];
-    for (k, line) in lines.into_iter().enumerate() {
-        let Some([below, above]) = line.map(|line| line.sides()) else {
-            continue;
-        };
-        sides = sides
-            .into_iter()
-            .flat_map(|(place, signs)| {
-                [(-1.0, below), (1.0, above)].map(|(sign, beside)| {
-                    let mut signs = signs;
-                    signs[k] = Some(sign);
-                    (place.with_component(k, beside), signs)
-                })
-            })
-            .collect();
-    }
-    sides
-}
-
 /// The half directions of a crossing at `p`: the directions x in the common tangent plane along which the difference of
 /// the surfaces vanishes to second order, Q(x, x) = 0 for the indefinite Q of [`second_order`], in the order of their
 /// angles about the normal of a; each with the length s₀ = √(tol / |Q · x|) at which the band where the surfaces lie
@@ -8616,13 +8583,16 @@ pub(crate) fn smooth_sides(surface: &Surface, uv: Vec2) -> Vec<(Vec2, [Option<f6
 /// the mean of the eigenvalues, r half their difference, α the angle of the first eigenvector), the lines lie at
 /// φ = α ± acos(−m / r) / 2.
 ///
-/// Where lines run through `p` across which the second derivatives of a surface jump ([`smooth_sides`]), the difference
+/// Where lines run through `p` across which the second derivatives of a surface jump ([`Surface::smooth_sides`]), the difference
 /// has a Q per pair of sides, and a direction counts by the Q of the sides it leads to. Four of them where the surfaces
 /// are smooth, two lines each both ways. The difference changes its sign from one direction to the next, so a branch
 /// that runs on through the crossing leaves along the direction half way round ([`crate::branch_through`]). Empty
 /// where Q is not indefinite.
 pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: f64) -> Vec<(Vec3, f64)> {
-    let sides = [smooth_sides(surfaces[0], p.uv_a), smooth_sides(surfaces[1], p.uv_b)];
+    let sides = [
+        surfaces[0].smooth_sides(p.uv_a, C1_JOINT_ORDER),
+        surfaces[1].smooth_sides(p.uv_b, C1_JOINT_ORDER),
+    ];
     if sides.iter().all(|sides| sides.len() == 1) {
         // Smooth surfaces: one Q, and every direction counts.
         let Some(([e1, e2], q)) = second_order(surfaces, p) else {
@@ -8655,16 +8625,16 @@ pub(crate) fn crossing_directions(surfaces: [&Surface; 2], p: &GuidePoint, tol: 
         })
     };
     let mut out: Vec<(f64, Vec3, f64)> = Vec::with_capacity(4);
-    for (at_a, signs_a) in &sides[0] {
-        for (at_b, signs_b) in &sides[1] {
-            let Some((_, q)) = second_order_at(surfaces, [*at_a, *at_b], Some(basis)) else {
+    for (at_a, signs_a) in sides[0].clone() {
+        for (at_b, signs_b) in sides[1].clone() {
+            let Some((_, q)) = second_order_at(surfaces, [at_a, at_b], Some(basis)) else {
                 continue;
             };
             for (angle, length) in null_directions(q, tol) {
                 let (s, c) = sin_cos(angle);
                 let x = e1 * c + e2 * s;
                 let known = |y: &Vec3| x.is_same_direction_within(*y, length, tol);
-                if leads(0, x, signs_a) && leads(1, x, signs_b) && !out.iter().any(|(_, y, _)| known(y)) {
+                if leads(0, x, &signs_a) && leads(1, x, &signs_b) && !out.iter().any(|(_, y, _)| known(y)) {
                     out.push((atan2(s, c), x, length));
                 }
             }

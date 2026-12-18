@@ -20,7 +20,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Curve, CurveEval, Join, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, Surface, SurfaceEval, unroll,
+    C1_JOINT_ORDER, Curve, CurveEval, Join, NurbsCurve, NurbsCurve2, NurbsError, PCurve, PCurveEval, Surface,
+    SurfaceEval, unroll,
 };
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
@@ -32,7 +33,7 @@ use crate::curve_distance::project;
 use crate::march::{GuidePoint, MARCH_MIN_STEP, SurfacePair};
 use crate::result::{BranchEnds, IntersectionBranch, IntersectionError, IntersectionPoint, SurfaceIntersection};
 use crate::surface_surface::Raw;
-use crate::surface_traced::{crossing_directions, smooth_sides};
+use crate::surface_traced::crossing_directions;
 
 /// `branch` of `intersection` run straight on through the first `through` points of the intersection, those of the
 /// hints ([`crate::Hints::through`]): where it ends at one of them it is continued by the half opposite to it, until it
@@ -406,7 +407,7 @@ type Node = (f64, (Join<Vec3>, [Join<Vec2>; 2]));
 /// behind the node before and before the node behind, with the second derivative `bend`: the point with the unit
 /// direction, and the same of the curves in the parameter planes, the parts in the tangent plane of each surface, their
 /// parameters next to `near`. Where a line of a surface runs through the point across which its derivatives jump
-/// ([`smooth_sides`]), two nodes, the linear resolution before the point and as far behind it, each with the rate of the
+/// ([`Surface::smooth_sides`]), two nodes, the linear resolution before the point and as far behind it, each with the rate of the
 /// parameters on its side: between them the curve in the parameter plane turns. Empty where a surface is singular.
 ///
 /// # Cost
@@ -427,8 +428,8 @@ fn nodes_at(
             let at = surfaces[k]
                 .derivatives(uvs[k].x, uvs[k].y, 1)
                 .parameters_of(along * by)?;
-            let side = smooth_sides(surfaces[k], uvs[k])
-                .into_iter()
+            let side = surfaces[k]
+                .smooth_sides(uvs[k], C1_JOINT_ORDER)
                 .find(|(_, signs)| {
                     signs.iter().enumerate().all(|(axis, sign)| {
                         sign.is_none_or(|sign| {
@@ -449,7 +450,7 @@ fn nodes_at(
         };
         Some(([point.position + along * by, along, bend], [on(0)?, on(1)?]))
     };
-    let turns = (0..2).any(|k| smooth_sides(surfaces[k], uvs[k]).len() > 1);
+    let turns = (0..2).any(|k| surfaces[k].smooth_sides(uvs[k], C1_JOINT_ORDER).len() > 1);
     let room = smaller_exact(
         widths[0],
         widths[1],

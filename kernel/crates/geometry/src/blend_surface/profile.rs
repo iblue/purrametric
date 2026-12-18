@@ -24,8 +24,8 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_numerics::{
-    Jet, Polynomial, Range, UpperBound, Vec3, atan2, bernstein_value_and_slope, compare_exact, cos,
-    cos_sin_derivative_of, sin, sin_cos, smaller_exact,
+    Bounded, Jet, Polynomial, Range, UpperBound, Vec3, atan2, bernstein_value_and_slope, compare_exact,
+    cos_sin_derivative_of, sin_cos, smaller_exact,
 };
 
 use crate::blend_conic::ConicArc;
@@ -257,6 +257,11 @@ impl SectionProfile {
     /// # Cost
     /// O(quarters), one allocation.
     pub(super) fn pieces(&self, v0: f64, v1: f64) -> Vec<SectionPiece> {
+        self.pieces_of(v0, v1)
+    }
+
+    /// The same pieces in the arithmetic of the enclosures or of the evaluation.
+    pub(super) fn pieces_of<S: Bounded>(&self, v0: f64, v1: f64) -> Vec<SectionPiece<S>> {
         match *self {
             SectionProfile::Circle => {
                 let end = smaller_exact(
@@ -502,32 +507,37 @@ enum PieceKind {
 /// # Cost
 /// 96 bytes, `Copy`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct SectionPiece {
+pub(super) struct SectionPiece<S = f64> {
     pub(super) start: f64,
     pub(super) end: f64,
-    pub(super) xs: [f64; ARC_POINTS],
-    pub(super) ys: [f64; ARC_POINTS],
-    pub(super) weights: [f64; ARC_POINTS],
+    pub(super) xs: [S; ARC_POINTS],
+    pub(super) ys: [S; ARC_POINTS],
+    pub(super) weights: [S; ARC_POINTS],
     kind: PieceKind,
 }
 
-impl SectionPiece {
+impl<S: Bounded> SectionPiece<S> {
     /// The arc of the circle over [start, end].
     ///
     /// # Preconditions
     /// end − start is at most a quarter of the turn and not negative.
     ///
     /// # Cost
-    /// Three sines and four cosines.
-    pub(super) fn arc(start: f64, end: f64) -> SectionPiece {
-        let half = (end - start) / 2.0;
-        let middle = start + half;
+    /// Two sines and cosines and a square root.
+    pub(super) fn arc(start: f64, end: f64) -> SectionPiece<S> {
+        // The middle numerator points along the sum of the two radii.
+        // Its weight is half the length of that sum, at least 1/√2.
+        let (s, c) = S::sine_cosine(start);
+        let (t, d) = S::sine_cosine(end);
+        let x = c.plus(d).scaled(0.5);
+        let y = s.plus(t).scaled(0.5);
+        let w = x.times(x).plus(y.times(y)).root();
         SectionPiece {
             start,
             end,
-            xs: [cos(start), cos(middle), cos(end)],
-            ys: [sin(start), sin(middle), sin(end)],
-            weights: [1.0, cos(half), 1.0],
+            xs: [c, x.over(w), d],
+            ys: [s, y.over(w), t],
+            weights: [S::constant(1.0), w, S::constant(1.0)],
             kind: PieceKind::Arc,
         }
     }
@@ -541,13 +551,17 @@ impl SectionPiece {
     ///
     /// # Cost
     /// O(1).
-    pub(super) fn chord(start: f64, end: f64) -> SectionPiece {
+    pub(super) fn chord(start: f64, end: f64) -> SectionPiece<S> {
         SectionPiece {
             start,
             end,
-            xs: [start, (start + end) / 2.0, end],
-            ys: [0.0; ARC_POINTS],
-            weights: [1.0; ARC_POINTS],
+            xs: [
+                S::constant(start),
+                S::constant(start).plus(S::constant(end)).scaled(0.5),
+                S::constant(end),
+            ],
+            ys: [S::constant(0.0); ARC_POINTS],
+            weights: [S::constant(1.0); ARC_POINTS],
             kind: PieceKind::Line,
         }
     }
@@ -561,18 +575,23 @@ impl SectionPiece {
     ///
     /// # Cost
     /// O(1).
-    pub(super) fn conic(weight: f64, start: f64, end: f64) -> SectionPiece {
-        let ends = [(start, start), (start, end), (end, end)];
+    pub(super) fn conic(weight: f64, start: f64, end: f64) -> SectionPiece<S> {
+        let (a, b, one) = (S::constant(start), S::constant(end), S::constant(1.0));
+        let ends = [(a, a), (a, b), (b, b)];
+        let bend = ends.map(|(s, t)| one.minus(s.times(t)).scaled(0.5));
+        let change = S::constant(weight).minus(one);
         SectionPiece {
             start,
             end,
-            xs: ends.map(|(s, t)| (s + t) / 2.0),
-            ys: ends.map(|(s, t)| weight * (1.0 - s * t) / 2.0),
-            weights: ends.map(|(s, t)| 1.0 + (weight - 1.0) * (1.0 - s * t) / 2.0),
+            xs: ends.map(|(s, t)| s.plus(t).scaled(0.5)),
+            ys: bend.map(|v| v.scaled(weight)),
+            weights: bend.map(|v| one.plus(change.times(v))),
             kind: PieceKind::Conic,
         }
     }
+}
 
+impl SectionPiece {
     /// Whether the piece is an arc of a circle, whose closed forms of the normal hold.
     pub(super) fn is_arc(&self) -> bool {
         self.kind == PieceKind::Arc
@@ -655,6 +674,7 @@ impl ArcPiece {
 
 #[cfg(test)]
 mod tests {
+    use pm_numerics::{cos, sin};
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;

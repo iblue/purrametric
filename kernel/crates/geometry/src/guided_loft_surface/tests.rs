@@ -810,40 +810,6 @@ fn the_description_names_sections_and_guides() {
     assert_eq!(torus_ring().to_string(), "guided loft sections=2 guides=1");
 }
 
-/// The segment from radius 1 to 3 on the x axis turned a quarter about the z axis onto the y axis, along the two
-/// quarter circles of radius 1 and 3 about it: the quarter of the ring between them.
-fn quarter_turn() -> GuidedLoftSurface {
-    let segment = |from: Vec3, along: Vec3| {
-        LoftSection::new(
-            Curve::Line(Line::new(from, along)),
-            SectionMap::Affine {
-                t_start: 0.0,
-                t_end: 2.0,
-            },
-        )
-    };
-    let loft = LoftSurface::new(
-        vec![segment(Vec3::X, Vec3::X), segment(Vec3::Y, Vec3::Y)],
-        LoftBlend::new(&[0.0, 2.0]),
-    );
-    let quarter = |r: f64| {
-        LoftAnchor::Guide(guide(
-            Curve::Circle(Circle::new(frame(Vec3::ZERO, Vec3::Z, Vec3::X), r)),
-            vec![0.0, FRAC_PI_2],
-        ))
-    };
-    GuidedLoftSurface::new(
-        loft,
-        LoftGuidance::Span {
-            anchors: vec![quarter(1.0), quarter(3.0)],
-            normals: vec![Vec3::Y, -Vec3::X],
-            between: [0, 1],
-            fractions: [0.0, 1.0],
-            map: StretchMap::Affine,
-        },
-    )
-}
-
 #[test]
 fn a_quarter_turn_along_two_guides_is_the_quarter_of_the_ring_and_its_box_stays_close() {
     // The map stretches the chord of the sections, shortened where the loft cuts the corner, back out to the guides:
@@ -1087,12 +1053,32 @@ fn the_bounds_of_the_higher_derivatives_hold_over_small_regions_and_whole_faces(
 
 #[test]
 fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_shrink_with_the_region() {
-    // Every bounded guided loft of the tests over its region within one span and its quarters: those up to the third
-    // order shrink with the region; those of the fourth keep the width of the bounds of the highest orders, which
-    // nothing centres.
+    // Shrinkage through third order holds even for guides with no signed fourth derivative.
     for (s, small) in bounded() {
         check_enclosures_shrink(&s, small, 3);
     }
+}
+
+#[test]
+fn a_turning_guide_preserves_the_sign_of_the_fourth_derivative() {
+    // At fixed u this is the circle of radius 1 + 2u, with angle π v / 4.
+    let s = quarter_turn();
+    let centre = Vec2::new(0.5, 1.0);
+    let half = Vec2::new(1.0, 1.0) * (1.0 / 1024.0);
+    let region = Box2::new(centre - half, centre + half);
+    let enclosure = s.derivative_enclosures(region).unwrap().at(0, 4);
+    let rate = FRAC_PI_2 / 2.0;
+    let factor = (rate * rate) * (rate * rate);
+    for u in [region.min.x, centre.x, region.max.x] {
+        for v in [region.min.y, centre.y, region.max.y] {
+            let (sin, cos) = pm_numerics::sin_cos(rate * v);
+            let fourth = Vec3::new(cos, sin, 0.0) * (factor * (1.0 + 2.0 * u));
+            for (i, bound) in enclosure.iter().enumerate() {
+                assert!(bound.lo() <= fourth.component(i) && fourth.component(i) <= bound.hi());
+            }
+        }
+    }
+    assert!(enclosure[0].lo() > 0.0 && enclosure[1].lo() > 0.0);
 }
 
 #[test]
@@ -1110,7 +1096,45 @@ fn a_guide_across_a_joint_of_its_chain_has_no_bounds_and_alone_on_a_piece_it_has
 const ACROSS_A_JOINT: f64 = 0.05;
 
 #[test]
-fn a_guided_loft_has_no_enclosures_across_a_node_of_its_weights_or_a_joint_of_a_guide() {
+fn the_spring_image_uses_one_signed_expansion_through_linear_weight_nodes() {
+    use crate::{Line2, PCurve, SurfaceCurve};
+    let loft = Surface::GuidedLoft(Arc::new(quarter_turn()));
+    let line = PCurve::Line2(Line2::new(Vec2::X * 0.5, Vec2::Y));
+    let image = Curve::Surface(Arc::new(SurfaceCurve::new(loft, line)));
+    // A circular trace of radius two at angle πv/4 crosses both end nodes.
+    let rate = FRAC_PI_2 / 2.0;
+    for v in [0.0, 2.0] {
+        let (a, b) = (v - ACROSS_A_JOINT, v + ACROSS_A_JOINT);
+        let enclosure = image.derivative_enclosures(a, b).unwrap();
+        for t in [a, v, b] {
+            let (sin, cos) = pm_numerics::sin_cos(rate * t);
+            let mut d = Vec3::new(cos, sin, 0.0) * 2.0;
+            for box_d in &enclosure[..4] {
+                d = Vec3::Z.cross(d) * rate;
+                for (i, c) in box_d.iter().enumerate() {
+                    assert!(c.lo() <= d.component(i) && d.component(i) <= c.hi());
+                }
+            }
+        }
+        assert!(enclosure[3].iter().all(|r| r.lo().is_finite() && r.hi().is_finite()));
+    }
+}
+
+#[test]
+fn both_end_sections_of_a_radial_loft_admit_one_expansion() {
+    let loft = quarter_turn();
+    for &v in loft.loft().blend().nodes() {
+        let across = Box2::new(Vec2::new(0.25, v - ACROSS_A_JOINT), Vec2::new(0.75, v + ACROSS_A_JOINT));
+        let separate = loft.higher_derivative_bounds(across).unwrap();
+        assert!(separate.fourth.iter().all(|b| !b.is_finite()));
+        let together = loft.tight_higher_derivative_bounds(across).unwrap();
+        assert!(together.fourth.iter().all(|b| b.is_finite()));
+        check_derivative_enclosures(&loft, across, 4);
+    }
+}
+
+#[test]
+fn a_guided_loft_has_no_enclosures_across_an_inner_node_or_a_joint_of_a_guide() {
     // Where a third derivative of the weights or of a guide may jump, the enclosures are empty (the contract of
     // `derivative_enclosures`); beside a joint of a guide they hold the derivatives.
     let mut nodes = 0;

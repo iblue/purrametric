@@ -43,6 +43,7 @@ mod create;
 mod curve_curve;
 mod curve_distance;
 mod curve_surface;
+mod departure;
 mod draft;
 #[cfg(test)]
 mod draft_tests;
@@ -95,12 +96,15 @@ mod triangulation;
 pub use align::LoopPiece;
 pub use answers::IntersectionAnswers;
 pub use blend_build::{
-    BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
+    BLEND_MARCH_HALVINGS, ContactContinuation, CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild,
+    GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurvatureStrip,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
+pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft, reference_section};
 pub use curve_curve::{PreparedPCurve, Zone};
 pub use curve_distance::{CurveFoot, PreparedCurve};
+pub use departure::{GeometricAlgorithmsSurfaceGraph, SpringZone};
 pub use draft::{Draft, DraftRefusal};
 pub use enclosed_surface::EnclosedSurface;
 pub use flatten::Flattened;
@@ -128,6 +132,7 @@ pub use meownurbs::{
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use overlay::{Overlay, OverlayCorner, overlay};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
+pub use pm_geometry::{UnverifiedContact, UnverifiedInterval};
 pub use rebuild::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod, Rebuilt, RebuiltCorner, RebuiltPlace};
 pub use result::{
     BranchEnds, BranchGuess, BranchNear, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint,
@@ -144,7 +149,7 @@ pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve, CurveChain,
     CurveContinuation, CurveEval, DomainLimit, Frame, Frame2, Line, NormalSide, NurbsCurve, NurbsSurface, PCurve,
-    Plane, Surface, SweepMotion,
+    Plane, Singularity, Surface, SweepMotion,
 };
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -180,6 +185,25 @@ pub const CONTACT_PROBE_FACTOR: f64 = 2.0;
 /// The extension of the geometric algorithms on [`Curve`]: intersection with another curve, projection, largest
 /// distance, and the creation of geometry that needs a decision with a tolerance.
 pub trait GeometricAlgorithmsCurve {
+    /// Whether the Curve is proved to have signed clearance at least
+    /// `minimum` from the support towards `side` throughout `interval`.
+    /// A failed bound leaves the question open.
+    ///
+    /// # Preconditions
+    /// The finite interval lies on the Curve. The minimum is finite.
+    ///
+    /// # Cost
+    /// A Taylor piece and a signed level per interval, halving up to
+    /// [`pm_geometry::FIT_MAX_SPANS`] intervals at parameter resolution.
+    /// Storage for the spans and a stack proportional to subdivision depth.
+    fn proves_clearance(
+        &self,
+        interval: pm_numerics::Range,
+        support: pm_geometry::Implicit<'_>,
+        side: NormalSide,
+        minimum: f64,
+    ) -> bool;
+
     /// The surface the curve sweeps along `vector`, with the curves in its parameter plane of its rims. A plane for a
     /// line, a cylinder where a circle or an ellipse sweeps one within `tol`, otherwise an extrusion, also for a conic
     /// swept within its plane: that surface lies in the plane and is regular wherever the tangent of the conic does
@@ -1151,6 +1175,59 @@ pub trait GeometricAlgorithmsCurve {
     /// O(1) where they are shared, for a curve on a surface.
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64;
 
+    /// Return a tolerance in `allowed` covering the separation from the PCurve image at every parameter.
+    /// Use a point range to verify a fixed tolerance. When measuring a new tolerance, the result
+    /// exceeds the larger of the lower limit and the measured maximum by at most
+    /// [`pm_numerics::FIT_ACCURACY`]. The upper limit is a hard constraint.
+    /// Identical definitions agree exactly. On the common subdivision of the spans,
+    /// [`Curve::separations`] encloses the discrepancy on each interval. Subdivide
+    /// inconclusive intervals up to the parameter resolution and the span budget of a fit.
+    ///
+    /// # Parameters
+    /// - `surface` carries the second representation.
+    /// - `pcurve` maps the spatial Curve parameter into that Surface.
+    /// - `t0` and `t1` delimit the interval shared by the two representations.
+    /// - `allowed` specifies the minimum and maximum permitted tolerance in length units.
+    ///
+    /// # Returns
+    /// A certified tolerance for the entire requested interval.
+    ///
+    /// # Preconditions
+    /// The requested interval is finite, ordered and in the domain of both Curves.
+    /// The tolerance is finite and nonnegative.
+    ///
+    /// # Errors
+    /// The first unverified interval and its upper bound if available.
+    ///
+    /// # Cost
+    /// A pair of derivative evaluations per interval and the stack of a depth-first traversal.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane, Surface};
+    /// # use pm_numerics::Vec3;
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+    /// use pm_geometry::{Curve, Line, Line2, PCurve};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Range, Vec2};
+    ///
+    /// let curve = Curve::Line(Line::new(Vec3::Y, Vec3::X));
+    /// let path = PCurve::Line2(Line2::new(Vec2::Y, Vec2::X));
+    /// let allowed = Range::point(LINEAR_RESOLUTION);
+    /// // Both descriptions give (t, 1, 0), so the fixed tolerance suffices.
+    /// let tolerance = curve.verified_on_surface(&plane, &path, 0.0, 3.0, allowed).expect("same line");
+    /// assert_eq!(tolerance, LINEAR_RESOLUTION);
+    /// ```
+    fn verified_on_surface(
+        &self,
+        surface: &Surface,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        allowed: pm_numerics::Range,
+    ) -> Result<f64, UnverifiedInterval>;
+
     /// The measure of [`GeometricAlgorithmsCurve::deviation_on_surface`] at the parameters `at` only, with its place:
     /// (the largest distance between curve(t) and surface(pcurve(t)), the t where it is measured, the first of equal
     /// ones), for a check that samples fewer places than the spans ask for and reports where a curve leaves a surface
@@ -1200,6 +1277,65 @@ pub trait GeometricAlgorithmsCurve {
 /// The extension of the geometric algorithms on [`Surface`]: projection, the alignment of a loop on a periodic
 /// surface, and the surface of a blend between two supports.
 pub trait GeometricAlgorithmsSurface {
+    /// Prove that the image of `region` has signed distance at least `minimum`
+    /// from `support`, measured towards `side`. A negative minimum allows
+    /// penetration up to its magnitude. Returns the number of rectangles
+    /// covering the image. Every point counts, including both boundaries.
+    ///
+    /// # Parameters
+    /// - `region` specifies the rectangle on this Surface.
+    /// - `support` supplies the implicit equation of the other Surface.
+    /// - `side` specifies the sign of its normal for the measurement.
+    /// - `minimum` gives the required signed clearance in length units.
+    ///
+    /// # Returns
+    /// The number of rectangles on which the clearance was established.
+    ///
+    /// # Preconditions
+    /// The nonempty finite rectangle lies in the domain of this Surface.
+    /// The minimum is finite, in model units.
+    ///
+    /// # Errors
+    /// [`UnverifiedClearance`] gives the first unresolved rectangle and
+    /// its distance bounds. Only an upper bound below the minimum proves
+    /// a violation on the whole reported rectangle. This can be a single
+    /// point enclosed by the central Taylor coefficient. The proof can also stop without
+    /// an enclosure, at parameter resolution or at [`pm_geometry::FIT_MAX_SPANS`].
+    ///
+    /// # Cost
+    /// On a fitted band first [`BlendSurface::clearance_spans`]. A failed
+    /// level can localize a counterexample to one span. The general
+    /// proof over that span, and over the request where still needed,
+    /// uses one derivative enclosure per initial smooth rectangle and
+    /// at most four per bisection. The breadth-first queue holds at
+    /// most [`pm_geometry::FIT_MAX_SPANS`] rectangles.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane, Surface};
+    /// # use pm_numerics::Vec3;
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// use pm_geometric_algorithms::GeometricAlgorithmsSurface;
+    /// use pm_geometry::NormalSide;
+    /// use pm_numerics::{Box2, Vec2};
+    ///
+    /// let frame = Frame::new(Vec3::Z, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let top = Surface::Plane(Plane::new(frame));
+    /// let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 2.0));
+    /// let base = plane.implicit().expect("signed distance to a plane");
+    /// // The planes are parallel and the upper one is one unit above the base.
+    /// let count = top.verified_clearance(region, base, NormalSide::Positive, 0.5).expect("above the base");
+    /// assert!(count > 0);
+    /// ```
+    fn verified_clearance(
+        &self,
+        region: Box2,
+        support: pm_geometry::Implicit<'_>,
+        side: NormalSide,
+        minimum: f64,
+    ) -> Result<usize, UnverifiedClearance>;
+
     /// The nearest point of the surface over `uv` to `point`: ((u, v), distance). The analytic surfaces in closed form
     /// from their inverse; otherwise [`DISTANCE_SAMPLES`]² start values per span area and Newton, the rim of `uv` as
     /// candidates. On equal distances the lexicographically smallest (u, v).
@@ -2195,6 +2331,49 @@ pub trait GeometricAlgorithmsPCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// Interior parameters where this PCurve meets the specified Surface
+    /// parameter lines. Each isolated crossing or touch contributes its
+    /// parameter. An overlap contributes both ends. Omit meetings within
+    /// parameter resolution of either end of the requested interval.
+    ///
+    /// # Parameters
+    /// - `interval` is the part of this PCurve to intersect.
+    /// - `shift` translates this PCurve into the coordinates of the lines.
+    /// - `lines` are the parameter lines in the target frame.
+    ///
+    /// # Returns
+    /// Increasing parameters of the PCurve. Coincident meetings at parameter
+    /// resolution contribute one cut, even across several lines.
+    ///
+    /// # Preconditions
+    /// The finite, increasing interval lies in the PCurve domain. Its span
+    /// boxes are finite. The PCurve meets the requirements of [`Self::intersect_pcurve`].
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a line intersection fails.
+    ///
+    /// # Cost
+    /// For s spans and m lines, O(sm) box tests and one
+    /// [`Self::intersect_prepared`] per surviving pair. For k meetings,
+    /// O(k log k) to unite overlaps and sort. O(s + m + k) storage.
+    /// No span computation or result allocation without lines.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::GeometricAlgorithmsPCurve;
+    /// use pm_geometry::{Line2, ParameterAxis, PCurve, Singularity, SingularityKind};
+    /// use pm_numerics::Vec2;
+    /// let path = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+    /// let joint = Singularity::new(ParameterAxis::V, 0.5, SingularityKind::Joint(3));
+    /// assert_eq!(path.parameter_crossings((0.0, 1.0), Vec2::ZERO, &[joint]), Ok(vec![0.5]));
+    /// ```
+    fn parameter_crossings(
+        &self,
+        interval: (f64, f64),
+        shift: Vec2,
+        lines: &[Singularity],
+    ) -> Result<Vec<f64>, SolveError>;
+
     /// [`GeometricAlgorithmsPCurve::intersect_pcurve`] of the curve over [t0, t1] with `other` over the range it is
     /// prepared for ([`PreparedPCurve`]), for the many intersections with one curve: the result is the same, and what
     /// `other` keeps (the boxes of its spans, its image in the plane z = 0) is built once for all of them.
@@ -2584,6 +2763,16 @@ pub trait GeometricAlgorithmsChain {
 }
 
 impl GeometricAlgorithmsCurve for Curve {
+    fn proves_clearance(
+        &self,
+        interval: pm_numerics::Range,
+        support: pm_geometry::Implicit<'_>,
+        side: NormalSide,
+        minimum: f64,
+    ) -> bool {
+        check::curve_clearance(self, interval, support, side, minimum)
+    }
+
     fn extrude(&self, vector: Vec3, tol: f64) -> Extruded {
         create::extrude(self, vector, tol)
     }
@@ -2819,6 +3008,17 @@ impl GeometricAlgorithmsCurve for Curve {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
     }
 
+    fn verified_on_surface(
+        &self,
+        surface: &Surface,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        allowed: pm_numerics::Range,
+    ) -> Result<f64, UnverifiedInterval> {
+        check::verified_on_surface(self, surface, pcurve, t0, t1, allowed)
+    }
+
     fn worst_on_surface(&self, surface: &Surface, pcurve: &PCurve, at: &[f64]) -> (f64, f64) {
         check::worst_on_surface(self, surface, pcurve, at)
     }
@@ -2833,6 +3033,16 @@ impl GeometricAlgorithmsCurve for Curve {
 }
 
 impl GeometricAlgorithmsSurface for Surface {
+    fn verified_clearance(
+        &self,
+        region: Box2,
+        support: pm_geometry::Implicit<'_>,
+        side: NormalSide,
+        minimum: f64,
+    ) -> Result<usize, UnverifiedClearance> {
+        check::verified_clearance(self, region, support, side, minimum)
+    }
+
     fn project(&self, point: Vec3, uv: Box2) -> (Vec2, f64) {
         surface_distance::project(self, point, uv)
     }
@@ -3057,6 +3267,64 @@ impl GeometricAlgorithmsPCurve for PCurve {
         curve_curve::intersect_pcurve(self, other, (t0, t1), (s0, s1), tol)
     }
 
+    fn parameter_crossings(
+        &self,
+        (lo, hi): (f64, f64),
+        shift: Vec2,
+        lines: &[Singularity],
+    ) -> Result<Vec<f64>, SolveError> {
+        use pm_geometry::{Line2, PCurveEval};
+        use pm_numerics::{
+            Placement, Range, compare_parameters, parameter_resolution_at, same_parameter, total_order_key,
+        };
+        if lines.is_empty() {
+            return Ok(Vec::new());
+        }
+        // A contact can start or end at a change of polynomial even
+        // when all derivatives through second order agree there.
+        let mut contacts = vec![Vec::new(); lines.len()];
+        for span in self.spans(lo, hi).windows(2) {
+            let (a, b) = (span[0], span[1]);
+            let prepared = PreparedPCurve::new(self.clone(), a, b);
+            let curve = self.bounding_box(a, b);
+            for (joint, on_line) in lines.iter().zip(&mut contacts) {
+                let k = joint.across();
+                let at = joint.at - shift.component(k);
+                let across = Range::new(curve.min.component(k), curve.max.component(k));
+                if across.holds(at) != Placement::Within {
+                    continue;
+                }
+                // A perpendicular crossing can have zero extent
+                // along the line. Enclose its tolerance too.
+                let (origin, along) = if k == 0 {
+                    (Vec2::new(at, 0.0), Vec2::Y)
+                } else {
+                    (Vec2::new(0.0, at), Vec2::X)
+                };
+                let tol = parameter_resolution_at(at);
+                let other = 1 - k;
+                let line = PCurve::Line2(Line2::new(origin, along));
+                let from = Range::around(curve.min.component(other), tol).lo();
+                let to = Range::around(curve.max.component(other), tol).hi();
+                let meets = line
+                    .intersect_prepared(&prepared, from, to, tol)
+                    .map_err(|_| SolveError::NotConverged)?;
+                on_line.extend(meets.points.iter().map(|p| Range::point(p.s)));
+                on_line.extend(meets.overlaps.iter().map(|o| Range::spanning(o.s0, o.s1)));
+            }
+        }
+        let mut out = Vec::new();
+        for mut on_line in contacts {
+            Range::coalesce_parameters(&mut on_line);
+            out.extend(on_line.into_iter().flat_map(|r| [r.lo(), r.hi()]).filter(|&t| {
+                compare_parameters(t, lo) == Comparison::Greater && compare_parameters(t, hi) == Comparison::Less
+            }));
+        }
+        out.sort_unstable_by_key(|&u| total_order_key(u));
+        out.dedup_by(|a, b| same_parameter(*a, *b));
+        Ok(out)
+    }
+
     fn intersect_prepared(
         &self,
         other: &PreparedPCurve,
@@ -3115,8 +3383,10 @@ impl GeometricAlgorithmsChain for CurveChain {
 /// The extensions of this layer, to import with `use pm_geometric_algorithms::prelude::*`.
 pub mod prelude {
     pub use crate::{
-        GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsChain,
-        GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface,
+        GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
+        GeometricAlgorithmsChain, GeometricAlgorithmsCurvatureStrip, GeometricAlgorithmsCurve,
+        GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface, GeometricAlgorithmsSurfaceCurve,
+        GeometricAlgorithmsSurfaceGraph,
     };
 }
 

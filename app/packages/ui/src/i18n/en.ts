@@ -2134,12 +2134,16 @@ export const en = {
   'error.Operation.Blend.Consumed':
     '{o0} vanishes completely under a round or chamfer of the other convexity in the same feature; nothing is left to blend.',
   'error.Operation.Blend.TooBig': 'The radius or offset is too large along {o0}.',
+  'error.Operation.Blend.UnresolvedSection': 'Could not determine the cross section along {o0}.',
   'error.Operation.Blend.Overflow':
     'The round or chamfer along {o0} runs over the edge {o1}, which cannot be kept. Choose another overflow or a smaller size.',
   'error.Operation.Blend.CannotExtend': 'A surface would have to grow beyond its end. Choose a smaller size.',
   'error.Operation.Blend.NoCap': 'The round or chamfer cannot be closed at {o0}.',
   'error.Operation.Blend.CornerFailed': 'The corner at {o0} could not be built.',
   'error.Operation.Blend.IntersectionFailed': 'An intersection of the round or chamfer failed.',
+  'error.Operation.Blend.WrongMaterial':
+    'The profile along {o0} crosses the support face {o1} and changes material on the wrong side.',
+  'error.Operation.Blend.UnverifiedBoundary': 'Could not verify the boundary of the round or chamfer on {o0}.',
   'error.Operation.Blend.ToleranceExceeded': 'The round or chamfer needs a tolerance above the limit.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
   'error.Operation.Blend.Unclosed': 'The face {o0} could not be bounded again.',

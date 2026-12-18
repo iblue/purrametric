@@ -33,24 +33,35 @@ impl World {
     /// # Cost
     /// O(lanes of the face).
     pub fn remove_face(&mut self, face: FaceId) {
-        let loops = self.faces.get(face).loops.clone();
         let mut bare = Vec::new();
+        self.retire_face(face, &mut bare);
+        for edge in bare {
+            self.remove_edge(edge);
+        }
+    }
+
+    /// Retire the Face and its Lanes, deferring the cascade for Edges that
+    /// lose their last Lane until the remaining boundary is installed.
+    pub(crate) fn retire_face(&mut self, face: FaceId, bare: &mut Vec<EdgeId>) {
+        let loops = self.faces.get(face).loops.clone();
         for r#loop in loops.iter() {
             let lanes = self.loops.get(r#loop).lanes.clone();
             for lane in lanes.iter() {
-                let edge = self.lanes.get(lane).edge;
-                self.unlink_lane(lane);
-                self.lanes.remove(lane);
-                self.forget_across(edge);
-                if self.edges.get(edge).lane_count() == 0 {
-                    bare.push(edge);
-                }
+                self.retire_lane(lane, bare);
             }
             self.loops.remove(r#loop);
         }
         self.faces.remove(face);
-        for edge in bare {
-            self.remove_edge(edge);
+    }
+
+    /// Append the Edge exactly when its last old Lane goes.
+    pub(crate) fn retire_lane(&mut self, lane: LaneId, bare: &mut Vec<EdgeId>) {
+        let edge = self.lanes.get(lane).edge;
+        self.unlink_lane(lane);
+        self.lanes.remove(lane);
+        self.forget_across(edge);
+        if self.edges.get(edge).lane_count() == 0 {
+            bare.push(edge);
         }
     }
 

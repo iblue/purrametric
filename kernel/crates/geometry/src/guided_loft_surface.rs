@@ -667,7 +667,9 @@ impl Deviation {
     /// N > 2 and the guide has no bounds of its higher derivatives over the range.
     ///
     /// # Cost
-    /// Boxes of the guide and its bounds over the range; centred, its derivatives at the middle as well.
+    /// Boxes of the guide and its bounds over the range. The centred
+    /// form also takes the derivatives at the middle, a signed enclosure
+    /// of the chain and the derivative hulls of the run.
     fn enclosure<const N: usize>(
         &self,
         weights: &[[Range; N]],
@@ -693,7 +695,7 @@ impl Deviation {
         } else {
             [Vec3::ZERO; 4]
         };
-        let along = std::array::from_fn(|k| match k {
+        let mut along = std::array::from_fn(|k| match k {
             0 => ranges3(&self.chain.bounding_box(t.lo(), t.hi())),
             1 => {
                 let speed = self.run.slope_range(v0, v1);
@@ -707,13 +709,25 @@ impl Deviation {
             ),
             _ => [Range::new(-higher[k - 1], higher[k - 1]); 3],
         });
+        // The signed composition retains the directions of the
+        // derivatives even at the highest order. Intersect with the
+        // bounds from the middle and the derivative lengths.
+        if centred && let Some(chain) = self.chain.enclosed_jet(t.lo(), t.hi()) {
+            let run = self.run.derivative_ranges(v0, v1).expect("a guide run is polynomial");
+            let signed = chain.composed(Jet::new(run));
+            for (k, row) in along.iter_mut().enumerate().skip(2) {
+                for (coordinate, range) in row.iter_mut().zip(signed.ranges(k)) {
+                    *coordinate = coordinate.meet_exact(range).unwrap_or(range);
+                }
+            }
+        }
         Some(Jet3::of_ranges(along).minus(weighted_ranges(weights, &self.through)))
     }
 
     /// Bounds of |(G ∘ t)⁽ᵏ⁾| over [v0, v1] for k = 1 … 4 (entry k − 1), the guide G along its run t: those of the
     /// chain over the range of the run ([`CurveChain::derivative_bounds_to_fourth`]) composed with those of the run
     /// ([`Nurbs::hodograph_bounds`]) by the rule of Faà di Bruno ([`composed_bounds`]); ∞ in the fourth where the run
-    /// passes a node or the chain may jump in its third derivative. Empty where the run passes a joint of the chain
+    /// or the chain may jump in its third derivative. Empty where the run passes a joint of the chain
     /// within the range or the chain has no bounds.
     fn higher_bounds(&self, v0: f64, v1: f64) -> Option<[UpperBound; 4]> {
         let t = self.run.value_range(v0, v1);
@@ -1074,7 +1088,8 @@ enum HigherOrders {
     Symmetric,
     /// The orders 2 and 3 in the centred form ([`Range::centred_coordinates`]), their values at the middle m of the
     /// range within the bound of the next order times the reach from m (the mean value theorem), met with the
-    /// symmetric range; the fourth symmetric, for want of a bound of the fifth. As in the Taylor patches, the error of
+    /// symmetric range. Intersect the orders 2 to 4 with the signed enclosures of the composition
+    /// of the chain with its run where available. As in the Taylor patches, the error of
     /// the evaluation at the middle is not added. Taken for the enclosures of the derivatives of the surface
     /// ([`GuidedLoftSurface::derivative_enclosures`]); its cheap bounds, which the search uses, are symmetric.
     Centred,
@@ -1787,8 +1802,9 @@ impl GuidedLoftSurface {
     }
 
     /// The bounds of the higher derivatives over `region` in one piece ([`SurfaceEval::higher_derivative_bounds`]), and
-    /// whether the fourth ones may be finite at all: no node of the weights and no knot of a guide or of a section
-    /// where a third derivative may jump lies within it. With S = A + M X + c, A = P + δ̄ the anchor after the move, X
+    /// whether the region fits one span of the weights with continuous third derivatives of the guides and
+    /// sections. With S = A + M X + c, A =
+    /// P + δ̄ the anchor after the move, X
     /// = L − P and c linear in u, ∂uⁱ ∂vᵏ S = Σⱼ C(k, j) M⁽ᵏ⁻ʲ⁾ ∂uⁱ ∂vʲ X + δᵢ₀ (A⁽ᵏ⁾ + c⁽ᵏ⁾) + δᵢ₁ ∂u c⁽ᵏ⁾, bounded
     /// term by term: X by the loft about the anchors ([`LoftSurface::relative_derivative_bounds`]), M, A and the rests
     /// by [`GuidedLoftSurface::motion_bounds`]. Empty where a guide or a section has no bounds over the region.
@@ -1838,7 +1854,7 @@ impl GuidedLoftSurface {
     /// [`GuidedLoftSurface::bounds_of_piece`]): ∂uⁱ ∂vʲ S = Σₖ C(j, k) M⁽ʲ⁻ᵏ⁾ ∂uⁱ ∂vᵏ X + δᵢ₀ (A⁽ʲ⁾ + c⁽ʲ⁾) + δᵢ₁ ∂u
     /// c⁽ʲ⁾, every term a range per coordinate: the motion on jets of five ranges ([`GuidedLoftSurface::motion`] with
     /// [`Deviation::enclosure`], centred), X = L − P by its ranges ([`LoftSurface::smooth_derivative_ranges`]). Empty
-    /// where a node of the weights or a joint of a guide lies in the range of v ([`GuidedLoftSurface::row_guides`]) or
+    /// where a third derivative may jump in v ([`GuidedLoftSurface::row_guides`]) or
     /// a section has no bounds of the fourth order over the range of u.
     ///
     /// # Cost
@@ -1999,9 +2015,9 @@ impl GuidedLoftSurface {
         }
     }
 
-    /// Whether the fourth derivatives of the weights and of every guide may be finite over [v0, v1]: no node of the
-    /// weights lies within it ([`LoftBlend::smooth_over`]) and no guide may jump in its third
-    /// derivative there ([`Deviation::higher_bounds`]); empty where a guide has no bounds. Kept per range ([`Rows`]).
+    /// Whether the fourth derivatives of the weights and of every guide may be finite over [v0, v1].
+    /// No third derivative of a weight ([`LoftBlend::smooth_over`]) or guide may jump there
+    /// ([`Deviation::higher_bounds`]); empty where a guide has no bounds. Kept per range ([`Rows`]).
     ///
     /// # Cost
     /// A lookup; per range of v asked the hodographs of a weight and the bounds of each guide once.

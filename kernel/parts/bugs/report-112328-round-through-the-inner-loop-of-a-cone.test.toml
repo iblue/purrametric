@@ -1,0 +1,10 @@
+description = "Fillet 13 crosses the inner Loop of the cone twice. Between the two crossings the cylinder of the boss bounds the band. The circular top of the boss disappears."
+
+# Highest-accuracy mass properties recorded with the supplied reference solid.
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+genus = 0
+volume = 860477.467013
+area = 56554.759861

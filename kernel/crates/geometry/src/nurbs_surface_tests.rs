@@ -431,6 +431,58 @@ fn the_higher_bounds_over_a_region_come_from_those_of_each_piece_and_of_its_part
 }
 
 #[test]
+fn the_fourth_order_remainder_crosses_exactly_the_joins_with_continuous_third_derivatives() {
+    // Quintics with the same break and different knot multiplicity, once in each direction.
+    for multiplicity in 1..=3 {
+        for along_u in [true, false] {
+            let knots = clamped(5, &vec![0.5; multiplicity]);
+            let line = clamped(1, &[]);
+            let (u, v, rows, columns) = if along_u {
+                (knots, line, 6 + multiplicity, 2)
+            } else {
+                (line, knots, 2, 6 + multiplicity)
+            };
+            let points =
+                (0..rows).flat_map(|i| (0..columns).map(move |j| Vec3::new(i as f64, j as f64, ((i + j) % 3) as f64)));
+            let s = NurbsSurface::new(u, v, points.collect(), Vec::new()).expect("regular graph");
+            let bounds = |a, b| {
+                let r = if along_u {
+                    region(a, b, 0.0, 1.0)
+                } else {
+                    region(0.0, 1.0, a, b)
+                };
+                s.higher_derivative_bounds(r).expect("bounded patch")
+            };
+            let both = bounds(0.0, 0.5).larger(bounds(0.5, 1.0));
+            assert!(both.fourth.iter().all(|b| b.is_finite()));
+            let across = bounds(0.0, 1.0);
+            assert_eq!(across.third, both.third);
+            if multiplicity < 3 {
+                assert_eq!(across.fourth, both.fourth);
+            } else {
+                assert!(across.fourth.iter().all(|b| !b.is_finite()));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_fourth_order_remainder_counts_a_periodic_join_only_in_the_interior() {
+    let s = tube();
+    let bounds = |a, b| {
+        s.higher_derivative_bounds(region(a, b, 0.0, 1.0))
+            .expect("bounded patch")
+    };
+    for shift in [-5.0, 0.0, 5.0] {
+        let both = bounds(shift - 1.0, shift).larger(bounds(shift, shift + 1.0));
+        assert!(both.fourth.iter().all(|b| b.is_finite()));
+        let across = bounds(shift - 1.0, shift + 1.0);
+        assert_eq!(across.third, both.third);
+        assert!(across.fourth.iter().all(|b| !b.is_finite()));
+    }
+}
+
+#[test]
 fn the_normals_along_a_line_of_the_parameter_plane_lie_in_a_narrow_cone() {
     // A line has no width in one direction: the cone over it holds the normals along it, and is not much wider than
     // they are spread. Lines along a knot, at the ends of the range and in the middle of an interval, of a bicubic
@@ -683,6 +735,34 @@ fn a_surface_braking_hard_at_its_side_folds_in_its_extension() {
 }
 
 #[test]
+fn each_knot_row_agrees_with_its_individual_patches() {
+    for s in [wave(), quarter_cylinder(), tube()] {
+        for (_, a, b) in s.u_knots().intervals() {
+            let pieces = s.patch_row(a).collect::<Vec<_>>();
+            assert_eq!(pieces.len(), s.v_knots().intervals().count());
+            for (p, (_, c, d)) in pieces.iter().zip(s.v_knots().intervals()) {
+                let r = region(a, b, c, d);
+                assert_eq!(p.region(), r);
+                let q = s.exact_patch(r).unwrap();
+                for u in [a, (a + b) / 2.0, b] {
+                    for v in [c, (c + d) / 2.0, d] {
+                        let at = p.derivatives_at(u, v).0;
+                        assert!(at.dist(q.derivatives_at(u, v).0) < 1e-12);
+                    }
+                }
+            }
+        }
+        let (a, b) = s.u_knots().range();
+        let last = s.patch_row(b).next().unwrap().region();
+        if s.u_knots().is_periodic() {
+            assert_eq!(last.min.x, a);
+        } else {
+            assert_eq!(last.max.x, b);
+        }
+    }
+}
+
+#[test]
 fn parameter_lines_are_curves_of_the_surface() {
     let s = wave();
     let (u, v) = (ParameterAxis::U, ParameterAxis::V);
@@ -793,6 +873,61 @@ fn a_range_a_rounding_beside_a_knot_has_no_sliver_piece() {
 }
 
 #[test]
+fn verified_data_preserve_the_polynomials_and_limit_every_search() {
+    let patch = wave();
+    let data = region(0.125, 0.875, 0.25, 0.75);
+    let limited = patch.clone().limited_to_data(data);
+    assert_ne!(patch, limited);
+    assert_eq!(limited.points(), patch.points());
+    assert_eq!(limited.knot_range(), patch.knot_range());
+    assert_eq!(
+        limited.domain(Box2::unbounded()).limits,
+        [Some(DomainLimit::EndOfData); 4]
+    );
+    let u = Arc::new(limited.u_knots().with_knot(0.3).unwrap());
+    let refined = limited.refined(u, limited.v_knots().clone()).unwrap();
+    let moved = limited.similar(&Transform::from_translation(Vec3::Y)).unwrap();
+    for surface in [
+        Surface::Nurbs(Arc::new(limited.clone())),
+        Surface::Nurbs(Arc::new(refined)),
+        moved,
+    ] {
+        assert_eq!(surface.defined_region(), Some(data));
+        assert_eq!(surface.domain(Box2::unbounded()).range, data);
+        let seed = Box2::from_point(data.center());
+        assert_eq!(surface.bounds_within(seed), data);
+        assert!(surface.domain(region(1.0, 2.0, 0.0, 1.0)).range.is_empty());
+    }
+    let cut = limited.restricted(ParameterAxis::V, 0.5, 1.0).unwrap();
+    assert_eq!(cut.domain(Box2::unbounded()).range, region(0.125, 0.875, 0.5, 0.75));
+    assert_eq!(
+        limited.restricted(ParameterAxis::U, 0.0, 0.125).unwrap_err(),
+        NurbsError::EmptyRange
+    );
+}
+
+#[test]
+fn limiting_a_periodic_fit_keeps_the_entire_turn() {
+    let whole = tube();
+    let part = whole.clone().limited_to_data(region(0.0, 5.0, 0.25, 0.75));
+    let domain = part.domain(region(-10.0, 10.0, -0.5, 1.5));
+    assert_eq!(domain.range, region(-10.0, 10.0, 0.25, 0.75));
+    assert_eq!(
+        domain.limits,
+        [None, None, Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData)]
+    );
+    assert_eq!(part.eval(5.5, 0.5), whole.eval(5.5, 0.5));
+    let across = part.restricted(ParameterAxis::U, 4.0, 6.0).unwrap();
+    assert_eq!(across.domain(Box2::unbounded()).range, region(4.0, 6.0, 0.25, 0.75));
+}
+
+#[test]
+#[should_panic(expected = "cover the whole period")]
+fn a_cut_period_cannot_be_a_data_limit() {
+    tube().limited_to_data(region(0.0, 4.0, 0.25, 0.75));
+}
+
+#[test]
 fn the_knot_range_is_the_range_of_the_knots_one_period_where_periodic() {
     assert_eq!(wave().knot_range(), region(0.0, 1.0, 0.0, 1.0));
     // Periodic in u: one period of the knots. The extension in v reaches beyond the knots, the knot range does not.
@@ -840,6 +975,28 @@ fn the_derivative_bounds_hold_every_kind_of_piece() {
         .expect("bounds");
     assert!(ray.x.is_finite() && ray.y == f64::INFINITY, "{ray:?}");
     assert!(ray.x >= s.derivatives(100.0, 0.3, 1).at(1, 0).length());
+}
+
+#[test]
+fn derivative_bounds_hold_on_points_lines_and_unresolved_parts_at_knots() {
+    let delta = pm_numerics::parameter_resolution_at(1.0) / 2.0;
+    for (s, knot) in [(wave(), 0.5), (quarter_cylinder(), 0.0), (tube(), 5.0)] {
+        for piece in [
+            region(knot, knot, 0.5, 0.5),
+            region(knot - delta, knot + delta, 0.25, 0.75),
+            region(knot, knot + 0.25, 0.5, 0.5 + delta),
+        ] {
+            let upper = s.derivative_bounds(piece).expect("a bounded region");
+            assert!(upper.is_finite(), "{piece:?} yielded {upper:?}");
+            for u in pm_numerics::part_bounds(piece.min.x, piece.max.x, 8) {
+                for v in pm_numerics::part_bounds(piece.min.y, piece.max.y, 8) {
+                    let jet = s.derivatives(u, v, 1);
+                    assert!(jet.at(1, 0).length() <= upper.x + 1e-10, "{piece:?} at {u},{v}");
+                    assert!(jet.at(0, 1).length() <= upper.y + 1e-10, "{piece:?} at {u},{v}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

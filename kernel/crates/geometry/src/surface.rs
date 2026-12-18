@@ -558,6 +558,81 @@ impl Surface {
         lines
     }
 
+    /// The smooth sides incident to `uv` for derivatives through `order`.
+    /// For each side yield a place for evaluating the limiting derivatives
+    /// and the sign of the step from the joint in each affected parameter.
+    /// A direction without a joint has no sign and keeps its coordinate.
+    ///
+    /// The sides are the Cartesian product of the incident intervals in u
+    /// and v, in increasing lexicographic order. Coincident joint lines at
+    /// parameter resolution contribute one pair of outside limits.
+    ///
+    /// # Parameters
+    /// - `uv` is the station in the parameter plane.
+    /// - `order` is the highest requested derivative order.
+    ///
+    /// # Returns
+    /// Each incident evaluation point and the signs of its displacements in u and v.
+    ///
+    /// # Preconditions
+    /// `uv` is a finite place on the Surface and `order` is positive.
+    ///
+    /// # Cost
+    /// One call to [`Surface::joints_in`], then at most four places.
+    /// The iterator holds the two pairs of limits without allocating.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane, Surface};
+    /// # use pm_numerics::Vec3;
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// use pm_numerics::Vec2;
+    ///
+    /// let uv = Vec2::new(1.0, 2.0);
+    /// // A plane has a single smooth neighbourhood, so neither coordinate moves.
+    /// assert_eq!(plane.smooth_sides(uv, 3).collect::<Vec<_>>(), [(uv, [None, None])]);
+    /// ```
+    pub fn smooth_sides(
+        &self,
+        uv: Vec2,
+        order: usize,
+    ) -> impl ExactSizeIterator<Item = (Vec2, [Option<f64>; 2])> + Clone {
+        assert!(order > 0, "a derivative order at a joint is positive");
+        let mut sides = [None; 2];
+        for line in self.joints_in(Box2::from_point(uv), order) {
+            let axis = line.across();
+            if same_parameter(line.at, uv.component(axis)) {
+                let [lo, hi] = line.sides();
+                let limits = sides[axis].get_or_insert([lo, hi]);
+                limits[0] = smaller_exact(
+                    limits[0],
+                    lo,
+                    "lower endpoint of the union of incident parameter intervals",
+                );
+                limits[1] = larger_exact(
+                    limits[1],
+                    hi,
+                    "upper endpoint of the union of incident parameter intervals",
+                );
+            }
+        }
+        let count = 1 << sides.iter().flatten().count();
+        (0..count).map(move |mut index| {
+            let mut place = uv;
+            let mut signs = [None; 2];
+            for (axis, ends) in sides.iter().enumerate().rev() {
+                if let Some(ends) = ends {
+                    let side = index % 2;
+                    index /= 2;
+                    place = place.with_component(axis, ends[side]);
+                    signs[axis] = Some([-1.0, 1.0][side]);
+                }
+            }
+            (place, signs)
+        })
+    }
+
     /// The breaks of a fit of the places `exact` gives on the surface ([`Surface::fit_pcurve`]), `breaks` with those at its
     /// kinks: where the places cross a line across which the first derivatives of the surface jump, a curve that is
     /// smooth in space turns or changes its speed in the parameter plane. At the crossing and [`FIT_ACCURACY`] before and
@@ -662,8 +737,8 @@ impl Surface {
     ///   [`crate::DeviationBounds::EXACT`]); an extrusion of a NURBS curve within one piece of it likewise
     ///   ([`ExtrusionSurface::exact_patch`]).
     /// - Otherwise every type with bounds of its higher derivatives ([`SurfaceEval::higher_derivative_bounds`]): the
-    ///   bicubic patch of its Taylor polynomial about the middle of `region`, of degree 3 where its third derivatives
-    ///   are continuous over `region` and of degree 2 where they may jump; the deviation falls with the fourth or the
+    ///   bicubic patch of its Taylor polynomial about the middle of `region`, of degree 3 with finite bounds on
+    ///   the fourth derivatives and of degree 2 with third order bounds. The deviation falls with the fourth or the
     ///   third power of the size of the region, that of the derivatives one power less (see [`crate::approximation`]).
     ///
     /// With the patch come bounds of the second derivatives of the exact surface and a lower bound of |S_u × S_v| over
@@ -1470,7 +1545,7 @@ impl Surface {
     /// curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
-            Surface::Nurbs(n) => n.held_at_poles(b),
+            Surface::Nurbs(n) => n.held_at_ends(b),
             Surface::Blend(blend) => blend.held_at_ends(b),
             Surface::Extrusion(e) => e.held_at_ends(b),
             Surface::Sweep(s) => s.held_at_ends(b),
@@ -1891,16 +1966,17 @@ impl Implicit<'_> {
     /// homogeneous coordinates (a, b, h, w) in the frame of the surface (ℓ affine, so the coefficients of w · ℓ(C) are
     /// wᵢ · ℓ(Pᵢ)), of degree n: σ · h − c · w for a plane (d − c times w, degree n). With r′ = r + σ · c the radius of
     /// the offset (of the tube for a torus): σ · (|L|² − r′² · w²) for a sphere and σ · (a² + b² − r′² · w²) for a
-    /// cylinder (degree 2n: d − c times w² · (ρ + r′)); for a torus with R > r′, σ · ((|L|² + (R² − r′²) · w²)² − 4R² ·
+    /// cylinder (degree 2n: d − c times w² · (ρ + r′)); for a torus, σ · ((|L|² + (R² − r′²) · w²)² − 4R² ·
     /// w² · (a² + b²)) (degree 4n), which is w⁴ times ((ρ − R)² + h² − r′²) · ((ρ + R)² + h² − r′²), the second factor
-    /// at least R² − r′² > 0. Where r′ ≤ 0 the offset surface is no more than the axis, the centre or the middle circle,
+    /// positive where the lower bound on |L|² + (R² − r′²) · w² is positive. Where r′ ≤ 0 the offset Surface is
+    /// no more than the axis, the centre or the middle circle,
     /// and d − c has the sign σ wherever it does not vanish: the coefficients σ · w² (degree 2n). For a half cone of
     /// the half angle α, d = σ · (cos α · (ρ − R) − sin α · z), the offset is the half cone of the radius R′ = R + σ ·
     /// c / cos α at z = 0, and σ · (cos²α · (a² + b²) − (cos α · R′ · w + sin α · h)²) (degree 2n) is d − c times
     /// σ · w² · cos α · (ρ + R′ + z · tan α); the second factor is positive where the offset half cone has a positive
     /// radius R′ + z · tan α, which holds over the piece where it holds at every point of its hull (the coefficients
     /// cos α · R′ · wᵢ + sin α · hᵢ are positive). Empty for a cone where the piece may reach the other half of its
-    /// quadric, and for a torus whose offset tube reaches its axis (r′ ≥ R).
+    /// quadric, and for a torus where the other factor cannot be excluded on the piece.
     ///
     /// For intersecting a parameter line of a fitted surface that is a polynomial or a rational piece per span (the
     /// lines of a blend surface) with the implicit surface as the roots of a polynomial, exactly on the fit, where a
@@ -1909,9 +1985,9 @@ impl Implicit<'_> {
     ///
     /// Over any arithmetic of [`Bounded`]: over numbers as computed, over ranges ([`Range`]) rounded outward, also the
     /// constants of the cone ([`Bounded::sine_cosine`]), so that each coefficient holds that of the exact level of the
-    /// piece as given, a bound of it after the rounding. The choice of the formula (an offset that leaves no surface, a
-    /// torus whose offset tube reaches its axis) is taken on the numbers; for the cone conservatively: its coefficients
-    /// of the radius of the offset half cone must be positive at their least ([`Bounded::least`]).
+    /// piece as given, a bound of it after the rounding. An offset leaving no Surface is recognized on the numbers.
+    /// For a cone or torus the coefficients used to exclude the other branch must be positive at their least
+    /// ([`Bounded::least`]).
     ///
     /// # Parameters
     /// - `points`: the Bernstein points of the piece, as points of space (not times their weights) also for a
@@ -1966,12 +2042,14 @@ impl Implicit<'_> {
         );
         let n = points.len() - 1;
         self.level_of::<S, PIECE_POINTS, SQUARED_POINTS, LEVEL_POINTS>(
-            (points, weights),
+            |i| [points[i].x, points[i].y, points[i].z].map(S::constant),
+            |i| S::constant(weights[i]),
             offset,
             [n + 1, 2 * n + 1, 4 * n + 1],
             |_, f, g, out| bernstein_product_of(f, g, out),
             out,
         )
+        .map(|fold| fold * n + 1)
     }
 
     /// [`Implicit::level_along`] over a patch: the Bernstein coefficients over the rectangle of `patch`, row by row as
@@ -2035,38 +2113,65 @@ impl Implicit<'_> {
         out: &mut [S; LEVEL_PATCH_POINTS],
     ) -> Option<usize> {
         let (p, q) = patch.degrees();
+        self.level_over_net(
+            (p, q),
+            |k| {
+                let point = patch.point(k / (q + 1), k % (q + 1));
+                [point.x, point.y, point.z].map(S::constant)
+            },
+            |k| S::constant(patch.weights[k]),
+            offset,
+            out,
+        )
+        .map(|(count, _)| count)
+    }
+
+    /// The level over a rational Bernstein net, with the control points
+    /// and weights supplied in the arithmetic of the level. The points
+    /// are projected, with the last index varying fastest. Returns
+    /// the number of coefficients and the number in one row.
+    ///
+    /// # Preconditions
+    /// The two accessors supply (p + 1)(q + 1) entries, all weights positive.
+    ///
+    /// # Cost
+    /// As for [`Self::level_over`]. Each accessor is called at most once per point.
+    pub(crate) fn level_over_net<S: Bounded>(
+        &self,
+        (p, q): (usize, usize),
+        point: impl Fn(usize) -> [S; 3],
+        weight: impl Fn(usize) -> S,
+        offset: f64,
+        out: &mut [S; LEVEL_PATCH_POINTS],
+    ) -> Option<(usize, usize)> {
         if p > PIECE_DEGREE || q > PIECE_DEGREE {
             return None;
         }
         let count = (p + 1) * (q + 1);
-        // The coefficients of the patch as points of space with their weights, row by row as it holds them.
-        let points: [Vec3; PATCH_PIECE_POINTS] = std::array::from_fn(|k| {
-            if k < count {
-                patch.point(k / (q + 1), k % (q + 1))
-            } else {
-                Vec3::ZERO
-            }
-        });
         self.level_of::<S, PATCH_PIECE_POINTS, PATCH_SQUARED_POINTS, LEVEL_PATCH_POINTS>(
-            (&points[..count], &patch.weights[..count]),
+            point,
+            weight,
             offset,
             [count, (2 * p + 1) * (2 * q + 1), (4 * p + 1) * (4 * q + 1)],
             // The factors of a product of the fold k have k · q + 1 coefficients in a row.
             |fold, f, g, out| bernstein_product_over(f, fold * q + 1, g, fold * q + 1, out),
             out,
         )
+        .map(|fold| ((fold * p + 1) * (fold * q + 1), fold * q + 1))
     }
 
     /// The level of [`Implicit::level_along`] and [`Implicit::level_over`], the one place of its formulas: over the
     /// coefficients `points` with their weights, in one variable or row by row in two, with `product(k, f, g, out)`
     /// the product of two polynomials whose degrees are k times those of the piece, and `lengths` the numbers of
     /// coefficients of the piece, of its square and of the square of that.
+    /// Returns the degree multiplier of the level written to the buffer.
     ///
     /// # Preconditions
     /// The points and the weights have `lengths[0]` entries, at most `P`; `lengths[1]` ≤ `Q`, `lengths[2]` ≤ `R`.
     fn level_of<S: Bounded, const P: usize, const Q: usize, const R: usize>(
         &self,
-        (points, weights): (&[Vec3], &[f64]),
+        point: impl Fn(usize) -> [S; 3],
+        weight: impl Fn(usize) -> S,
         offset: f64,
         [base, squared, quartic]: [usize; 3],
         product: impl Fn(usize, &[S], &[S], &mut [S]),
@@ -2077,17 +2182,17 @@ impl Implicit<'_> {
         let number = S::constant;
         // The homogeneous local coordinates w · ((p − o) · e) and the weights as polynomials of degree n, and products
         // of degree 2n, in the arithmetic of S: the same operations as `Frame::local`.
+        let w: [S; P] = std::array::from_fn(|k| if k <= n { weight(k) } else { zero });
         let local = |frame: &Frame| {
             let mut out = [[zero; P]; 3];
-            for (k, (&p, &w)) in points.iter().zip(weights).enumerate() {
-                let local = frame.local_of([p.x, p.y, p.z].map(number));
+            for (k, &weight) in w[..base].iter().enumerate() {
+                let local = frame.local_of(point(k));
                 for (slot, coordinate) in out.iter_mut().zip(local) {
-                    slot[k] = coordinate.times(number(w));
+                    slot[k] = coordinate.times(weight);
                 }
             }
             out
         };
-        let w: [S; P] = std::array::from_fn(|k| if k <= n { number(weights[k]) } else { zero });
         let square = |x: &[S]| {
             let mut out = [zero; Q];
             product(1, x, x, &mut out[..squared]);
@@ -2114,11 +2219,11 @@ impl Implicit<'_> {
             sum
         };
         let degree_two = squared;
-        let write = |out: &mut [S; R], sigma: f64, values: &[S]| {
+        let write_quadratic = |out: &mut [S; R], sigma: f64, values: &[S]| {
             for (slot, &v) in out.iter_mut().zip(values) {
                 *slot = v.scaled(sigma);
             }
-            values.len()
+            2
         };
         // The radius of the offset surface (in the arithmetic and as a number for the choice of the formula), and the
         // level of an offset that leaves no surface: the sign σ times w².
@@ -2142,16 +2247,16 @@ impl Implicit<'_> {
                 for k in 0..=n {
                     out[k] = h[k].scaled(f.sigma()).minus(w[k].scaled(offset));
                 }
-                Some(n + 1)
+                Some(1)
             }
             Implicit::Sphere(sphere) => {
                 let f = sphere.frame();
                 let (r, near) = offset_radius(f, sphere.radius());
                 let w2 = square(&w[..=n]);
                 if gone(near) {
-                    return Some(write(out, f.sigma(), &w2[..degree_two]));
+                    return Some(write_quadratic(out, f.sigma(), &w2[..degree_two]));
                 }
-                Some(write(
+                Some(write_quadratic(
                     out,
                     f.sigma(),
                     &quadric(&w2, &squares(f, 3), 3, r.times(r))[..degree_two],
@@ -2162,9 +2267,9 @@ impl Implicit<'_> {
                 let (r, near) = offset_radius(f, cylinder.radius());
                 let w2 = square(&w[..=n]);
                 if gone(near) {
-                    return Some(write(out, f.sigma(), &w2[..degree_two]));
+                    return Some(write_quadratic(out, f.sigma(), &w2[..degree_two]));
                 }
-                Some(write(
+                Some(write_quadratic(
                     out,
                     f.sigma(),
                     &quadric(&w2, &squares(f, 2), 2, r.times(r))[..degree_two],
@@ -2175,22 +2280,32 @@ impl Implicit<'_> {
                 let (minor, near) = offset_radius(f, torus.minor());
                 let major = torus.major();
                 if gone(near) {
-                    return Some(write(out, f.sigma(), &square(&w[..=n])[..degree_two]));
+                    return Some(write_quadratic(out, f.sigma(), &square(&w[..=n])[..degree_two]));
                 }
+                let big = number(major).times(number(major));
+                let (coordinate_squares, w2) = (squares(f, 3), square(&w[..=n]));
+                let difference = minor.times(minor).minus(big);
+                let s = quadric(&w2, &coordinate_squares, 3, difference);
+                // For an implicit torus R > r > 0, so the second factor
+                // times w² is at least S = |L|² + (R² − r′²) w².
+                // Bound S from below by its Bernstein hull and by the
+                // hull of (R² − r′²) w² alone.
+                let least =
+                    |a, b| pm_numerics::smaller_exact(a, b, "the least Bernstein coefficient, equal bounds coincide");
+                let local = s[..degree_two].iter().map(|x| x.least()).fold(f64::INFINITY, least);
+                let radial = w2[..degree_two]
+                    .iter()
+                    .map(|w| zero.minus(difference).times(*w).least())
+                    .fold(f64::INFINITY, least);
+                let lower = pm_numerics::larger_exact(local, radial, "the stronger lower bound on S");
                 if compare_exact(
-                    near,
-                    major,
-                    "the radius of the offset tube against that of the middle circle: from there on the tube holds the \
-                     axis",
-                ) != Ordering::Less
+                    lower,
+                    0.0,
+                    "the second factor must be strictly positive over the whole piece",
+                ) != Ordering::Greater
                 {
                     return None;
                 }
-                // |L|² + (R² − r²) · w²: the quadric of the sphere of radius √(r² − R²), a negative r² for R > r.
-                let big = number(major).times(number(major));
-                // The squares of the coordinates and of the weights, each once for both quadrics and the product.
-                let (coordinate_squares, w2) = (squares(f, 3), square(&w[..=n]));
-                let s = quadric(&w2, &coordinate_squares, 3, minor.times(minor).minus(big));
                 let across = quadric(&w2, &coordinate_squares, 2, zero);
                 let (mut ss, mut aw) = ([zero; R], [zero; R]);
                 let degree_four = quartic;
@@ -2200,7 +2315,7 @@ impl Implicit<'_> {
                 for k in 0..degree_four {
                     out[k] = ss[k].minus(factor.times(aw[k])).scaled(f.sigma());
                 }
-                Some(degree_four)
+                Some(4)
             }
             Implicit::Cone(cone) => {
                 let f = cone.frame();
@@ -2230,7 +2345,7 @@ impl Implicit<'_> {
                         .minus(squared[k])
                         .scaled(f.sigma());
                 }
-                Some(degree_two)
+                Some(2)
             }
         }
     }
@@ -2917,6 +3032,40 @@ mod tests {
     const THIN_ACROSS: f64 = 1e-13;
 
     #[test]
+    fn smooth_sides_are_the_incident_cells_of_the_requested_order() {
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).unwrap());
+        let points = (0..5)
+            .flat_map(|i| (0..5).map(move |j| Vec3::new(i as f64, j as f64, f64::from(i == 2) + f64::from(j == 2))))
+            .collect();
+        let surface = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(knots.clone(), knots, points, Vec::new()).unwrap(),
+        ));
+        let crossing = Vec2::new(0.5, 0.5);
+        let sides: Vec<_> = surface.smooth_sides(crossing, 3).collect();
+        assert_eq!(sides.len(), 4);
+        for ((at, signs), expected) in sides.iter().zip([[-1.0, -1.0], [-1.0, 1.0], [1.0, -1.0], [1.0, 1.0]]) {
+            assert_eq!(*signs, expected.map(Some));
+            let (dx, dy) = (at.x - crossing.x, at.y - crossing.y);
+            assert!(dx * expected[0] > 0.0 && dy * expected[1] > 0.0);
+            let d = surface.derivatives(at.x, at.y, 3);
+            assert!(d.at(3, 0).z * dx > 0.0 && d.at(0, 3).z * dy > 0.0);
+        }
+        let line = Vec2::new(0.5, 0.25);
+        let one: Vec<_> = surface.smooth_sides(line, 3).collect();
+        assert_eq!(one.len(), 2);
+        for ((at, signs), k) in one.iter().zip([0, 2]) {
+            assert_eq!(*signs, [sides[k].1[0], None]);
+            assert_eq!(*at, Vec2::new(sides[k].0.x, line.y));
+        }
+        for (uv, order) in [(crossing, 2), (Vec2::new(0.25, 0.25), 3)] {
+            assert_eq!(
+                surface.smooth_sides(uv, order).collect::<Vec<_>>(),
+                [(uv, [None, None])]
+            );
+        }
+    }
+
+    #[test]
     fn the_region_about_a_line_stays_on_one_side_of_a_joint_and_in_the_domain() {
         // A bicubic patch over [0, 1]² with a simple knot at u = 1/2, across which the third derivative in u jumps;
         // heights that change the third derivative there.
@@ -3249,7 +3398,7 @@ mod tests {
                 .level_along(&below, &[1.0; 2], 0.0, &mut [0.0; LEVEL_POINTS]),
             None
         );
-        // A torus whose offset tube reaches its axis has none either.
+        // The hull through the axis cannot exclude the other factor of this torus.
         let torus = Surface::Torus(Torus::new(tilted, 3.0, 1.0));
         assert_eq!(
             torus
@@ -3258,6 +3407,40 @@ mod tests {
                 .level_along(&points, &[1.0; 6], 2.5, &mut [0.0; LEVEL_POINTS]),
             None
         );
+    }
+
+    #[test]
+    fn the_level_of_an_offset_torus_requires_the_other_factor_to_stay_positive() {
+        let surface = Surface::Torus(Torus::new(axes(), 3.0, 1.0));
+        let level = surface.implicit().unwrap();
+        let weights = [1.0, 2.0];
+        let offset = 2.5;
+        let mut controls = [Range::point(0.0); LEVEL_POINTS];
+        // The extra factor vanishes at rho = 0.5. The required zero
+        // is on the other side of the middle circle at rho = 6.5.
+        let end = Vec3::X * 8.0;
+        // The positivity argument for the second factor requires
+        // a positive major radius, guaranteed by the implicit Surface.
+        assert!(Surface::Torus(Torus::new(axes(), -1.0, 3.0)).implicit().is_none());
+        assert!(
+            level
+                .level_along(&[Vec3::ZERO, end], &weights, offset, &mut controls)
+                .is_none()
+        );
+        let points = [Vec3::X * 5.0, end];
+        let n = level.level_along(&points, &weights, offset, &mut controls).unwrap();
+        let mut values = [0.0; LEVEL_POINTS];
+        assert_eq!(level.level_along(&points, &weights, offset, &mut values), Some(n));
+        for (c, x) in controls[..n].iter().zip(values) {
+            assert!(c.lo() <= x && x <= c.hi());
+        }
+        for t in [0.0, 0.25, 0.75, 1.0] {
+            let ratio = 2.0 * t / (1.0 + t);
+            let p = points[0] * (1.0 - ratio) + points[1] * ratio;
+            let (d, _) = level.signed_distance(p);
+            let (v, _) = pm_numerics::bernstein_value_and_slope(&values[..n], t);
+            assert_eq!(d > offset, v > 0.0);
+        }
     }
 
     /// The cone with its apex at v = 0: the step in u has the length 0 there, exactly.

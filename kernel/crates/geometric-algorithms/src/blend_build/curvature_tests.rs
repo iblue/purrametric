@@ -5,11 +5,10 @@
 use std::f64::consts::PI;
 use std::sync::Arc;
 
-use pm_geometry::test_support::blend_fixtures::seeds;
+use pm_geometry::test_support::blend_fixtures::{oblique_rim, seeds};
 use pm_geometry::*;
 
 use super::Build;
-use super::conic_tests::oblique_rim;
 use crate::prelude::*;
 
 mod transverse;
@@ -19,6 +18,11 @@ const BALL: f64 = 1.5;
 
 /// The ball between `left` and `right` along `edge` from zero to `end`. The centre is on the negative side of both.
 fn ball_blend(left: &Surface, right: &Surface, edge: &Curve, size: BallSize, end: f64) -> BlendSurface {
+    ball_over(left, right, edge, size, (0.0, end))
+}
+
+/// A ball on an oriented interval of the Edge with the centre on the negative side of both supports.
+fn ball_over(left: &Surface, right: &Surface, edge: &Curve, size: BallSize, (start, end): (f64, f64)) -> BlendSurface {
     BlendSurface::new(
         BlendSupport::Surface(left.clone(), NormalSide::Negative),
         BlendSupport::Surface(right.clone(), NormalSide::Negative),
@@ -27,9 +31,9 @@ fn ball_blend(left: &Surface, right: &Surface, edge: &Curve, size: BallSize, end
             curve: BallCurve::Arc,
         }),
         edge.clone(),
-        0.0,
+        start,
         end,
-        BlendStart::Edge(seeds(left, right, edge, 0.0)),
+        BlendStart::Edge(seeds(left, right, edge, start)),
     )
     .expect("the ball fits")
 }
@@ -120,6 +124,84 @@ fn the_rates_of_a_curvature_station_are_those_of_differences_of_its_neighbours_i
                 );
             }
             assert!(here.rate.lengths()[0].abs() > 1e-3, "{case}: a rate worth testing");
+        }
+    }
+}
+
+/// Two equal perpendicular cylinders meet tangentially at the pole.
+/// The spring ball and both contacts have a common limiting plane.
+/// Only one cylinder curves along X there.
+#[test]
+fn the_two_springs_of_a_fading_joint_have_different_limiting_forms() {
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3, atan2, sqrt};
+
+    // The middle radius at the right angle is half the cylinder radius.
+    const R: f64 = 6.0;
+    const SHAPE: f64 = 0.5;
+    let r = R * curvature_spring_ratio(SHAPE) / 2.0;
+    let a = R - r;
+    let supports = [(-Vec3::Y, Vec3::X), (Vec3::X, Vec3::Y)]
+        .map(|(axis, x)| Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, axis, x).unwrap(), R)));
+    let curvatures = supports.each_ref().map(|cylinder| {
+        let d = cylinder.derivatives(PI / 2.0, 0.0, 2);
+        assert!(d.normal().unwrap().coincides(Vec3::Z, pm_numerics::ANGULAR_RESOLUTION));
+        let direction = d.parameters_of(Vec3::X).unwrap();
+        d.fundamental_forms().unwrap().normal_curvature(direction).abs()
+    });
+    for (got, expected) in curvatures.into_iter().zip([1.0 / R, 0.0]) {
+        assert!((got - expected).abs() * R * R < LINEAR_RESOLUTION);
+    }
+
+    // For a small turn θ the spring curvature tends to k = 1/(2R).
+    // Dividing the sum of the three lengths by θ gives
+    // 1/(κ + k) + 1/(2κ) = r for the limiting middle curvature κ.
+    let k = 1.0 / (2.0 * R);
+    let b = 3.0 - 2.0 * r * k;
+    let middle = (b + sqrt(b * b + 8.0 * r * k)) / (4.0 * r);
+    // Each transition has length θ/(2(κ+k)) with θ ≈ √2 c.
+    let threshold = sqrt(2.0) * (middle + k) * LINEAR_RESOLUTION;
+    for c in [0.5, 2.0 * threshold, threshold / 2.0] {
+        let s = sqrt(1.0 - c * c);
+        let phi = atan2(s, c);
+        let velocity = -c / s;
+        let mut ball = SectionSolution {
+            u: c,
+            x: [phi, -a * c, phi, a * c],
+            rate: [-1.0 / s, -a, -1.0 / s, a],
+            ball: Vec3::new(c, c, s) * a,
+            ball_rate: Vec3::new(1.0, 1.0, velocity) * a,
+            radius: r,
+            radius_rate: 0.0,
+            radius_accel: 0.0,
+            contacts: [Vec3::new(R * c, a * c, R * s), Vec3::new(a * c, R * c, R * s)],
+            contact_rates: [Vec3::new(R, a, R * velocity), Vec3::new(a, R, R * velocity)],
+        };
+        let mut faces = supports.each_ref();
+        for _ in 0..2 {
+            let station = CurvatureStation::at(faces, &ball, SHAPE);
+            if c < threshold {
+                assert!(matches!(station, Err(LayoutError::NoLayout)));
+            } else {
+                let station = station.unwrap();
+                if c <= 2.0 * threshold {
+                    assert!((1.0 / station.arc.middle_radius() - middle).abs() * R * R < LINEAR_RESOLUTION);
+                }
+                // Project the transverse tangent onto the cylinder meridian.
+                // Its squared projection is s²/(1+s²) on both supports.
+                let jet = SpringJet {
+                    curvature: s * s / ((1.0 + s * s) * R),
+                    rate: 0.0,
+                };
+                let expected = CurvatureArc::layout(ball.ball, ball.contacts, [jet; 2], SHAPE, false).unwrap();
+                for (got, want) in station.arc.lengths().into_iter().zip(expected.lengths()) {
+                    assert!((got - want).abs() < LINEAR_RESOLUTION);
+                }
+            }
+            faces.reverse();
+            ball.x.rotate_left(2);
+            ball.rate.rotate_left(2);
+            ball.contacts.reverse();
+            ball.contact_rates.reverse();
         }
     }
 }

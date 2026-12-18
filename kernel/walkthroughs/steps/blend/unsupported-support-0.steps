@@ -37,7 +37,7 @@ ssi.branch | branch 0: nurbs degree 5 with 141 points over [-1.4647, 3.0512], cl
 ssi.skip | start at [6.946793820171841, 2.486969785011497, 10.0] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.B2 | piece 0 side 0 on FaceId(59): [Entering]; piece 0 side 1 on FaceId(40): []; piece 1 side 0 on FaceId(59): []; piece 1 side 1 on FaceId(17): []; piece 2 side 0 on FaceId(59): [Leaving]; piece 2 side 1 on FaceId(40): []
+blend.B2 | piece 0 side 0 on FaceId(59): [Entering]; piece 0 side 1 on FaceId(40): [Leaving]; piece 1 side 0 on FaceId(59): []; piece 1 side 1 on FaceId(17): [Entering, Leaving]; piece 2 side 0 on FaceId(59): [Leaving]; piece 2 side 1 on FaceId(40): [Entering]
 blend.B6 | 3 pieces, 12 curves, 10 corners, supports [FaceId(17), FaceId(40), FaceId(59)]
 blend.C1 | 10 corners became vertices, 3 edges of the body split at them, 12 curves became edges
 blend.C2 | 0 cuts: ; 12 points

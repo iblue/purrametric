@@ -1,0 +1,12 @@
+description = "The 36 mm round joins the two pairs of continued walls across the torus. Each new straight Edge has two wall Lanes and separates the two surviving regions of the torus."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 23
+vertices = 15
+genus = 0
+volume = 384735.78750181134
+area = 34439.27120787548
+centroid = [-4.8663208320721655e-12, -4.843930235047498, 27.746299324175574]

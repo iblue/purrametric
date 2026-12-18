@@ -1,0 +1,9 @@
+description = "At radius 22 the turns on the older round join across one Face. The corner of the top plane disappears."
+
+# The numbers are the kernel's.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 19
+volume = 412935.3980192915
+area = 32516.67778452831

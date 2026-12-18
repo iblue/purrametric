@@ -34,12 +34,14 @@
 //! runs beside it at a fixed distance, the face beyond that edge cuts the band, and the cap point lies outside the
 //! support, on the continuation of the edge walked before beyond its far vertex. The cap leaves the last face of the
 //! way where the edge between that face and the one beyond pierces the band, and runs on outside the body to the cap
-//! point, a free rim ([`SideWay::exit`]).
+//! point, a free rim ([`SideWay::exit`]). Where the wall ends instead, the Face across the exit lies on the far
+//! side of the wall from the support. The same cut continues through material to the foot of the wall inside the
+//! support. The part between exit and foot bounds an end Face on the continued wall.
 //!
 //! The cap is built where the edges walked are sharp, two consecutive faces of the way share one edge at the vertex
 //! where the way turns, each cap point lies inside its edge, at its far vertex (a support as wide as the ball, whose
 //! contact curve runs along the edge there: the vertex is the point), on the continuation of the edge at the vertex
-//! inside the support or beyond the far vertex outside a support narrower than the ball, the turns join the first
+//! inside the support or beyond the far Vertex on the continuation of the last Edge walked, the turns join the first
 //! face of the way to the last in exactly one way, none of them at a vertex of its edge, and each cut runs from one
 //! point to the next without crossing the boundary of its face in between but at its exit ([`cap_points`],
 //! [`PieceCap::traced`]); the mitre where the vertex joins the two blended edges and a third that no round blends, and
@@ -48,6 +50,7 @@
 //! end is decided by the extension of the sheet beyond it.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
@@ -56,15 +59,16 @@ use pm_geometric_algorithms::{
     AtDistance, BranchEnds, Contact, CurveSurfacePoint, IntersectionError, LiftedCurve, LiftedPoint, SearchRegion,
 };
 use pm_geometry::{
-    BlendSection, Carrier, Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceEval, unroll,
+    BlendSection, Carrier, Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
+    unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Vec2, Vec3, capped_tolerance, classify, compare_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, SimplePaths, Vec2, Vec3, capped_tolerance, classify, compare_exact,
     compare_parameters, compare_with_tolerance, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact,
-    larger_tolerance, same_parameter, smaller_exact,
+    larger_tolerance, same_parameter, simple_paths, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LaneRef, VertexId, World};
+use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LaneRef, VertexId, World};
 
 use super::beyond_on_a_support;
 use super::sheet::AcrossTheData;
@@ -79,13 +83,10 @@ use super::{BlendCell, BlendError, SewPartner};
 /// than the step between samples, which bounds the range of the piece behind the cap ([`PieceCap::reach`]).
 const CAP_SAMPLES: usize = 17;
 
-/// A cap point: where the contact curve of one side of a blend leaves its support, the first such place along the
-/// boundary of the support from the vertex where the chain ends; the boundary there is an edge of the support, or the
-/// rim of the band of another blend of the round that ends at the same vertex (a mitre).
+/// A corner at which a cap meets a contact, another cap or a shared section.
 ///
-/// Invariant: `position` lies as `on` says; the ball of the blend centred `beyond` past the vertex along the chain
-/// touches the support of its side there and the other support. Established by [`cap_points`] and
-/// [`PieceCap::mitred`].
+/// Invariant: the point lies at the site described by `on` within `tol`. Established by the
+/// cap walk, the construction of the mitre or the trace of the exposed rim.
 #[derive(Clone, Debug)]
 pub(super) struct CapPoint {
     /// The point.
@@ -94,8 +95,6 @@ pub(super) struct CapPoint {
     pub tol: f64,
     /// Where it lies.
     pub on: CapPointOn,
-    /// How far the centre of the ball there lies beyond the vertex along the chain, a length: negative before it.
-    pub beyond: f64,
 }
 
 impl CapPoint {
@@ -106,7 +105,7 @@ impl CapPoint {
     pub fn edge(&self) -> Option<EdgeId> {
         match &self.on {
             CapPointOn::Edge(edge, _) | CapPointOn::Continued(edge, _, _) | CapPointOn::Over(edge) => Some(*edge),
-            CapPointOn::Vertex(_) | CapPointOn::Mitre => None,
+            CapPointOn::Vertex(_) | CapPointOn::Mitre | CapPointOn::Joint(_) => None,
         }
     }
 }
@@ -114,13 +113,16 @@ impl CapPoint {
 /// Where a cap point lies.
 #[derive(Clone, Debug)]
 pub(super) enum CapPointOn {
+    /// A split of an exposed rim at a shared section, at this fraction of the turning angle
+    /// from the left contact to the right in the coordinates of the piece.
+    Joint(f64),
     /// Inside an edge of the support, at its parameter there.
     Edge(EdgeId, f64),
     /// At a vertex of the support, within its tolerance: the vertex is the point. The width of the blend is a measure
     /// of the part there (a support as wide as the ball, whose contact curve runs along its far edge).
     Vertex(VertexId),
-    /// On the continuation of an edge of the support behind the vertex where the chain ends, inside the support, at
-    /// the parameter of the curve of the continuation: the face beyond the edge grows along it up to the point.
+    /// On the continuation of an Edge inside the support at the given parameter. The foot of the wall behind the
+    /// chain Vertex bounds growth of the wall. Beyond an exit the same foot bounds an end Face.
     Continued(EdgeId, f64, Box<CapContinued>),
     /// Inside the support, where the contact curve meets the blend of another piece whose chain ends at the same
     /// vertex: the contact curve of that blend on the common support, or the cut of that blend with the support.
@@ -132,7 +134,7 @@ pub(super) enum CapPointOn {
     Over(EdgeId),
 }
 
-/// The continuation of an edge of a support behind the vertex where the chain ends, up to a cap point on it.
+/// The continuation of an Edge of a support from one of its Vertices up to a cap point inside the support.
 #[derive(Clone, Debug)]
 pub(super) struct CapContinued {
     /// The parameter of the edge at the vertex.
@@ -156,31 +158,31 @@ pub(super) struct CapJoint {
 /// The cap of an open end of a chain before the piece is built: the way over the faces that cap it and the cap points
 /// of both sides, left and right.
 ///
-/// Invariant: `faces` holds at least one face and no face twice; `joints` holds one joint fewer, the one between
-/// `faces[j]` and `faces[j + 1]` an edge of both. The face beyond the edge of the left cap point is the first, that
-/// beyond the edge of the right one the last. An exit of a side is an edge of the first face (left) or the last one
-/// (right), at a vertex of it, exactly where that side's cap point lies [`CapPointOn::Over`]. Established by
-/// [`cap_points`].
+/// Invariant: one visit per entry of `faces`, at least one, in order from the left to the right cap point.
+/// Each consecutive pair shares the Edge of the corresponding joint. An exit belongs to the first or last
+/// Face and leads to a cap point beyond its boundary. Established by [`cap_points`].
 #[derive(Clone, Debug)]
 pub(super) struct CapEnd {
+    /// Extension of the sheet needed to reach both centres, zero if neither lies past the Vertex.
+    pub need: f64,
     /// The faces of the way, from the cap point on the left to that on the right.
     pub faces: Vec<FaceId>,
     /// The joints between consecutive faces.
     pub joints: Vec<CapJoint>,
     /// The cap points, left and right.
     pub points: [CapPoint; 2],
-    /// Per side, left and right, where the cap leaves the face at its end of the way towards a cap point outside
-    /// the support ([`SideWay::exit`]).
+    /// Per side, left and right, where the cap leaves the face at its end of the way towards a cap point on
+    /// the continued Surface ([`SideWay::exit`]).
     pub exits: [Option<CapJoint>; 2],
     /// The face that the one face of the way is united with at the vertex of the end ([`one_face_of_the_way`]): the
     /// cap runs on the surface of both from the one to the other.
     pub unites: Option<UnitedFaces>,
 }
 
-/// Two faces on one surface that a cap runs over as one face.
+/// Two Faces on one Surface crossed by the same wall section.
 ///
 /// Invariant: the two differ, lie on the same surface with the same facing, and touch at the vertex without an edge
-/// of both there, each with one lane that ends at it. Established by [`one_face_of_the_way`].
+/// of both there, each with one Lane that ends at it. Established by [`UnitedFaces::at`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct UnitedFaces {
     /// The face of the way, which stays.
@@ -191,44 +193,24 @@ pub(super) struct UnitedFaces {
     pub at: VertexId,
 }
 
-impl CapEnd {
-    /// How far the sheet has to reach beyond the vertex along the chain for the cap: the farther of the centres of the
-    /// balls at the two cap points, none before the vertex.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn need(&self) -> f64 {
-        larger_exact(
-            larger_exact(
-                self.points[0].beyond,
-                self.points[1].beyond,
-                "lengths beyond the vertex, the larger of which the sheet needs; a tie changes nothing",
-            ),
-            0.0,
-            "a length beyond the vertex, none before it; a tie changes nothing",
-        )
-    }
-}
-
 /// The way of one side of a cap from the vertex where the chain ends: the cap point, the faces beyond the edges walked
 /// from the vertex outwards, and the joints between them.
 ///
-/// Invariant: `faces` holds at least one face and no face twice, the first beyond the edge of the support at the
-/// vertex; `joints` holds one joint fewer, the one between `faces[j]` and `faces[j + 1]` an edge of both. `exit` is
-/// an edge of the last face at a vertex of it, exactly where the cap point lies [`CapPointOn::Over`]. Established by
-/// [`side_way`].
+/// Invariant: a nonempty walk from the first Face beyond the support at the chain Vertex to the cap point.
+/// Each consecutive pair of visits shares the Edge of the corresponding joint. An exit belongs to the last
+/// Face and leads to a cap point beyond its boundary. Established by [`side_way`].
 #[derive(Clone, Debug)]
 pub(super) struct SideWay {
+    /// Signed distance of the ball centre past the Vertex, along the chain at that end.
+    beyond: f64,
     /// The cap point.
     pub point: CapPoint,
     /// The faces beyond the edges walked, from the vertex outwards.
     pub faces: Vec<FaceId>,
     /// The joints between consecutive faces.
     pub joints: Vec<CapJoint>,
-    /// Where the support is narrower than the ball: the edge between the last face of the way and the face beyond the
-    /// edge of the support the contact curve leaves over, at their common vertex. The band reaches over that edge of
-    /// the support, the face beyond cuts it, and the cap leaves the last face where this edge pierces the band; from
-    /// there it runs on outside the body to the cap point, a free rim.
+    /// Where the cut leaves its last Face, the Edge it crosses and the Vertex it shares with the last Edge walked.
+    /// The cut continues to a point on the foot inside the support or to a free rim outside it.
     pub exit: Option<CapJoint>,
 }
 
@@ -242,13 +224,13 @@ pub(super) struct SideWay {
 /// chain ends, has none, and the support goes on behind that vertex (the inner corner of an L), the continuation of x
 /// behind it runs inside the support: it is the foot of the face beyond x, continued through the support, and the first
 /// place on it at which the ball reaches the other support is the cap point, the way ending at the face beyond x
-/// ([`behind_the_vertex`]). Where x has none otherwise and the lifted curve comes nearer to the offset of the other
+/// ([`continued_point`]). Where x has none otherwise and the lifted curve comes nearer to the offset of the other
 /// support at its far end than where it was entered, by more than the tolerance of x, the walk goes on to the next edge
-/// of the loop, and the way passes the vertex between the two around it, over every face there on the side away from
-/// the support ([`around_between`]); where it keeps its distance along x (a support narrower than the ball) the cap
-/// point lies on the continuation of the edge walked before x beyond its far vertex, outside the support, and the way
-/// leaves its last face there ([`SideWay::exit`]); otherwise there is no cap point on this way. A place
-/// within the tolerances of a vertex of x is a cap point at that vertex, the vertex itself, and the way ends at the
+/// of the Loop and passes over the Faces away from the support ([`around_between`]). Where the distance holds
+/// along x the cap leaves the last Face at the exit ([`SideWay::exit`]). Its cap point lies on the continuation
+/// of the previous Edge beyond its far Vertex. Outside the support this bounds a free rim. Inside the support
+/// it bounds an end Face if the next Face lies on the far side of the wall. Otherwise the way has no cap point.
+/// Within the tolerances of a Vertex of x the cap point is the Vertex itself and the way ends at the
 /// face beyond the edge walked up to that vertex; none where that vertex is the one where the chain ends (the contact
 /// curve meets the edge there: the blend runs out). Around the vertex the way goes from the face beyond the edge of
 /// the left support there over the faces around the vertex to that beyond the edge of the right one. Where the first
@@ -261,7 +243,7 @@ pub(super) struct SideWay {
 ///
 /// # Cost
 /// Per side a walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per
-/// edge), where the first edge has none the continuation behind the vertex ([`behind_the_vertex`]), and the walk
+/// edge), where the first edge has none the continuation behind the vertex ([`continued_point`]), and the walk
 /// around the vertex, O(edges at the vertex · their loops).
 pub(super) fn cap_points(
     world: &World,
@@ -288,15 +270,17 @@ pub(super) fn cap_points(
         faces.extend(part_faces.iter().skip(1));
         joints.extend(part_joints.iter().copied());
     }
-    let distinct = faces.iter().enumerate().all(|(j, f)| !faces[..j].contains(f));
-    let unites = distinct
-        .then(|| one_face_of_the_way(world, v, (&faces, &joints)))
-        .flatten();
+    let unites = one_face_of_the_way(world, v, (&faces, &joints));
     if unites.is_some() {
         faces.truncate(1);
         joints.clear();
     }
-    distinct.then_some(CapEnd {
+    Some(CapEnd {
+        need: pm_numerics::largest_exact(
+            [left.beyond, right.beyond],
+            0.0,
+            "the farther centre bounds the reach of the sheet, a tie changes nothing",
+        ),
         faces,
         joints,
         exits: [left.exit, right.exit],
@@ -320,33 +304,44 @@ pub(super) fn cap_points(
 /// O(lanes of the two faces + edges at the vertex).
 fn one_face_of_the_way(world: &World, v: VertexId, (faces, joints): (&[FaceId], &[CapJoint])) -> Option<UnitedFaces> {
     let (&first, &last) = (faces.first()?, faces.last()?);
-    if faces.len() < 3 || joints.iter().any(|joint| joint.vertex != v) {
+    if joints.iter().any(|joint| joint.vertex != v) {
         return None;
     }
-    let (a, b) = (world.face(first), world.face(last));
-    if a.surface() != b.surface() || a.facing() != b.facing() {
-        return None;
+    UnitedFaces::at(world, v, [first, last])
+}
+
+impl UnitedFaces {
+    /// The two visits have a single wall where their Loops meet at a common
+    /// parameter on the same oriented Surface, without a shared Edge.
+    ///
+    /// # Cost
+    /// One traversal of the two Faces and the Edges at the Vertex.
+    pub(super) fn at(world: &World, v: VertexId, [first, last]: [FaceId; 2]) -> Option<Self> {
+        let (a, b) = (world.face(first), world.face(last));
+        if first == last || a.shell().id() != b.shell().id() || a.surface() != b.surface() || a.facing() != b.facing() {
+            return None;
+        }
+        let shares_an_edge = world
+            .vertex(v)
+            .edges()
+            .any(|e| e.faces().any(|f| f.id() == first) && e.faces().any(|f| f.id() == last));
+        if shares_an_edge {
+            return None;
+        }
+        // The place of the vertex in the parameter plane, by the one lane of the face that ends there.
+        let place = |face: FaceRef<'_>| {
+            let mut ending = face.lanes().filter(|l| l.end_vertex().is_some_and(|w| w.id() == v));
+            let lane = ending.next().filter(|_| ending.next().is_none())?;
+            let (t, _) = lane.edge().leaving(v);
+            Some(lane.pcurve().eval(t))
+        };
+        let (at_a, at_b) = (place(a)?, place(b)?);
+        (same_parameter(at_a.x, at_b.x) && same_parameter(at_a.y, at_b.y)).then_some(UnitedFaces {
+            keep: first,
+            with: last,
+            at: v,
+        })
     }
-    let shares_an_edge = world
-        .vertex(v)
-        .edges()
-        .any(|e| e.faces().any(|f| f.id() == first) && e.faces().any(|f| f.id() == last));
-    if shares_an_edge {
-        return None;
-    }
-    // The place of the vertex in the parameter plane, by the one lane of the face that ends there.
-    let place = |face: FaceRef<'_>| {
-        let mut ending = face.lanes().filter(|l| l.end_vertex().is_some_and(|w| w.id() == v));
-        let lane = ending.next().filter(|_| ending.next().is_none())?;
-        let (t, _) = lane.edge().leaving(v);
-        Some(lane.pcurve().eval(t))
-    };
-    let (at_a, at_b) = (place(a)?, place(b)?);
-    (same_parameter(at_a.x, at_b.x) && same_parameter(at_a.y, at_b.y)).then_some(UnitedFaces {
-        keep: first,
-        with: last,
-        at: v,
-    })
 }
 
 /// The way of the side `side` of the cap of the end `k` (0 at t0, 1 at t1) of the blended `edge`, the ball of which
@@ -363,7 +358,7 @@ fn one_face_of_the_way(world: &World, v: VertexId, (faces, joints): (&[FaceId], 
 ///
 /// # Cost
 /// A walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per edge),
-/// where the first edge has none the continuation behind the vertex ([`behind_the_vertex`]).
+/// and up to two continuations, behind the first Vertex and at the exit ([`continued_point`]).
 pub(super) fn side_way<'a>(
     world: &'a World,
     edge: EdgeId,
@@ -402,9 +397,6 @@ pub(super) fn side_way<'a>(
             // walked and the one beyond this edge.
             Some(walked) if faces.last() != Some(&beyond) => {
                 for (joint, face) in around_between(walked, x, forwards)? {
-                    if faces.contains(&face) {
-                        return None;
-                    }
                     joints.push(CapJoint {
                         edge: joint,
                         vertex: at,
@@ -457,12 +449,8 @@ pub(super) fn side_way<'a>(
                 None => (position, tol, CapPointOn::Edge(x_edge.id(), found.t)),
             };
             return Some(SideWay {
-                point: CapPoint {
-                    position,
-                    tol,
-                    on,
-                    beyond: (found.position - origin).dot(outwards),
-                },
+                point: CapPoint { position, tol, on },
+                beyond: (found.position - origin).dot(outwards),
                 faces,
                 joints,
                 exit: None,
@@ -473,9 +461,13 @@ pub(super) fn side_way<'a>(
         // which the ball reaches the other support is the cap point, whatever the ball does along the edge itself.
         if at == v {
             let ball = (lifted.lift, side_at);
-            if let Some(point) = behind_the_vertex((x, support), ball, along, (v, origin, outwards)) {
+            if let Some((point, beyond)) =
+                continued_point((x, support), ball, along, (world.vertex(v), origin, outwards), 0.0)
+                && matches!(point.on, CapPointOn::Continued(..))
+            {
                 return Some(SideWay {
                     point,
+                    beyond,
                     faces,
                     joints,
                     exit: None,
@@ -490,12 +482,12 @@ pub(super) fn side_way<'a>(
             (Comparison::Less | Comparison::Within | Comparison::Greater, _) => false,
         };
         let nearer = compare_with_tolerance(left.abs(), entered.abs(), tol);
+        let far = if forwards { x.end_vertex() } else { x.start_vertex() }?;
         match (same_side, nearer) {
             (true, Comparison::Less) => {}
-            // The ball keeps its distance from the other support along the edge: the support ends at it while the
-            // contact curve lies beyond it, and the face beyond the edge cuts the band. The way ends at the face of
-            // the edge walked before, which the cap leaves where the edge between that face and the one beyond pierces
-            // the band; the cap point lies beyond, on the continuation of the edge walked before.
+            // Only where the next Edge holds its distance has the walk run out of wall. While the miss
+            // decreases the next Face can itself carry the cap. At an exit the continuation of the last
+            // Edge can run free of the support or bound a new section inside it.
             (true, Comparison::Within) if at != v => {
                 let walked = previous?;
                 let exit = joints.pop().filter(|j| j.vertex == at)?;
@@ -509,11 +501,19 @@ pub(super) fn side_way<'a>(
                 let reach = larger_exact(
                     offsets[0].abs(),
                     offsets[1].abs(),
-                    "the offsets of both supports, the larger of which the ball reaches; a tie changes nothing",
+                    "the larger of the two offsets bounds the reach of the ball on either support",
                 );
-                let point = beyond_the_far_vertex((walked, support), ball, along, (at, origin, outwards), reach)?;
+                let vertex = world.vertex(at);
+                let (point, beyond) =
+                    continued_point((walked, support), ball, along, (vertex, origin, outwards), reach)?;
+                if matches!(point.on, CapPointOn::Continued(..))
+                    && far_side_exit(walked, forwards, vertex, reach) != Some(exit)
+                {
+                    return None;
+                }
                 return Some(SideWay {
                     point,
+                    beyond,
                     faces,
                     joints,
                     exit: Some(exit),
@@ -521,7 +521,7 @@ pub(super) fn side_way<'a>(
             }
             (true, Comparison::Within | Comparison::Greater) | (false, _) => return None,
         }
-        at = if forwards { x.end_vertex() } else { x.start_vertex() }?.id();
+        at = far.id();
         previous = Some(x);
         x = step(x);
     }
@@ -626,25 +626,54 @@ fn box_reach(support: FaceRef<'_>, origin: Vec3) -> f64 {
     })
 }
 
-/// The cap point of the edge of `lane` (of `support`, entered at the vertex where the chain ends) on its continuation
-/// behind that vertex: the first place of the continuation (`beyond_vertex`, as far as the box of the support reaches
-/// from the vertex) lifted by `lift` at the distance of `side_at` ([`LiftedCurve::first_reaching`]), where the
-/// continuation runs inside the support from the vertex up to it, crossing the boundary of the support nowhere in
-/// between. `(v, origin, outwards)` is the vertex, its point and the direction of the chain out of it, from which the
-/// place of the ball is measured. None where the edge has no continuation there, the continuation leaves the support
-/// at the vertex, or the ball does not reach the other support inside it.
+/// The Edge where the wall across `lane` ends at its far Vertex with the next Face on the far side of the wall.
+/// Compare the directions into the two Faces to the wall normal there over the reach of the ball. Only opposite
+/// strict sides establish that the cut continues through material.
 ///
+/// # Cost
+/// O(1), two Lane partners and three directions at the Vertex.
+fn far_side_exit(lane: LaneRef<'_>, forwards: bool, v: pm_topology::VertexRef<'_>, reach: f64) -> Option<CapJoint> {
+    let wall = lane.partner()?;
+    // The partner runs against the walk on a forward Lane. At its start the previous Lane leaves
+    // the support and separates the wall from the next Face around the Vertex.
+    let exit = if forwards { wall.previous() } else { wall.next() };
+    let beyond = exit.partner()?;
+    if beyond.face().id() == lane.face().id() {
+        return None;
+    }
+    let edge = exit.edge().id();
+    let t = lane.edge().leaving(v.id()).0;
+    let normal = wall.normal(t).normalized()?;
+    let into_support = lane.inward(t).normalized()?;
+    let into_beyond = beyond.inward(exit.edge().leaving(v.id()).0).normalized()?;
+    let tol = floored_tolerance(v.tolerance());
+    match (
+        into_support.side_within(normal, reach, tol),
+        into_beyond.side_within(normal, reach, tol),
+    ) {
+        (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => {
+            Some(CapJoint { edge, vertex: v.id() })
+        }
+        (Comparison::Less | Comparison::Greater | Comparison::Within, _) => None,
+    }
+}
+
+/// The first place on the continuation of the Edge of `lane` beyond `v` where the ball reaches the other
+/// support. Search to the box of `support` plus `reach` for an overhang. Measure the position of the centre from
+/// `origin` along `outwards`. A continuation inside the support supplies a foot only if the whole interval lies
+/// inside. A point on the rim belongs to the walk on the actual Edges. None without a resolved continuation.
 /// # Cost
 /// The continuation of the edge, its curve on the support, a walk along it ([`LiftedCurve::first_reaching`]), and where
 /// the walk finds a place, two classifications and the crossings of the continuation up to it with the boundary of the
 /// support.
-fn behind_the_vertex(
+fn continued_point(
     (lane, support): (LaneRef<'_>, FaceRef<'_>),
     ball: (f64, AtDistance<'_>),
     along: &Continuations,
-    (v, origin, outwards): (VertexId, Vec3, Vec3),
-) -> Option<CapPoint> {
-    let continuation = Continuation::of((lane, support), v, box_reach(support, origin), along)?;
+    (v, origin, outwards): (pm_topology::VertexRef<'_>, Vec3, Vec3),
+    reach: f64,
+) -> Option<(CapPoint, f64)> {
+    let continuation = Continuation::of((lane, support), v.id(), box_reach(support, v.point()) + reach, along)?;
     let Continuation {
         ref curve,
         ref pcurve,
@@ -655,73 +684,55 @@ fn behind_the_vertex(
         ..
     } = continuation;
     let found = continuation.first_reaching(support, ball, far)?;
-    // The continuation runs inside the support from the vertex to the point, which lies inside it as well: a point on
-    // its boundary is where the way of the cap goes on over the face beyond.
-    let inside = [(from + found.t) / 2.0, found.t]
-        .iter()
-        .all(|&t| match support.classify(pcurve.eval(t)) {
-            Containment::Inside => true,
-            Containment::Outside | Containment::Boundary(..) => false,
-        });
-    if !inside {
+    let position = curve.eval(found.t);
+    let beyond = (found.position - origin).dot(outwards);
+    match support.classify(pcurve.eval(found.t)) {
+        Containment::Outside => {
+            return Some((
+                CapPoint {
+                    position,
+                    tol,
+                    on: CapPointOn::Over(lane.edge().id()),
+                },
+                beyond,
+            ));
+        }
+        Containment::Boundary(..) => return None,
+        Containment::Inside => {}
+    }
+    if !matches!(
+        support.classify(pcurve.eval((from + found.t) / 2.0)),
+        Containment::Inside
+    ) {
         return None;
     }
     // The walk ends where the continuation leaves the support again, off the vertex: the point is the first place only
     // where the continuation crosses the boundary of the support nowhere between the vertex and it.
     let (lo, hi) = if at_start { (found.t, from) } else { (from, found.t) };
     let crossings = support.crossings(curve, pcurve, lo, hi, tol).ok()?;
-    if crossings
-        .iter()
-        .flat_map(|c| [c.t0, c.t1])
-        .any(|t| !curve.eval(t).coincides(origin, tol + tol))
-    {
+    if crossings.iter().flat_map(|c| [c.t0, c.t1]).any(|t| {
+        !curve
+            .eval(t)
+            .coincides(v.point(), tol + floored_tolerance(v.tolerance()))
+    }) {
         return None;
     }
-    Some(CapPoint {
-        position: curve.eval(found.t),
-        tol,
-        on: CapPointOn::Continued(
-            lane.edge().id(),
-            found.t,
-            Box::new(CapContinued {
-                s_v: from,
-                curve: continuation.curve,
-                beyond_data: continuation.across,
-            }),
-        ),
-        beyond: (found.position - origin).dot(outwards),
-    })
-}
-
-/// The cap point of a side whose support is narrower than the ball: on the continuation of the edge of `lane` (of
-/// `support`, the edge walked last) beyond its far vertex `w`, the first place lifted by `lift` at the distance of
-/// `side_at`, outside the support ([`LiftedCurve::first_reaching`]). The continuation reaches as far as the box of the
-/// support from `w` and the larger offset `reach` of the ball beyond; `(origin, outwards)` is the point of the vertex
-/// where the chain ends and the direction of the chain out of it, from which the place of the ball is measured. None
-/// where the edge has no continuation there or the ball does not reach the other support on it outside the support.
-///
-/// # Cost
-/// The continuation of the edge, its curve on the support, and a walk along it ([`LiftedCurve::first_reaching`]).
-fn beyond_the_far_vertex(
-    (lane, support): (LaneRef<'_>, FaceRef<'_>),
-    ball: (f64, AtDistance<'_>),
-    along: &Continuations,
-    (w, origin, outwards): (VertexId, Vec3, Vec3),
-    reach: f64,
-) -> Option<CapPoint> {
-    let at = lane.edge().vertices().find(|x| x.id() == w)?.point();
-    let continuation = Continuation::of((lane, support), w, box_reach(support, at) + reach, along)?;
-    let found = continuation.first_reaching(support, ball, continuation.far)?;
-    match support.classify(continuation.pcurve.eval(found.t)) {
-        Containment::Outside => {}
-        Containment::Inside | Containment::Boundary(..) => return None,
-    }
-    Some(CapPoint {
-        position: continuation.curve.eval(found.t),
-        tol: continuation.tol,
-        on: CapPointOn::Over(lane.edge().id()),
-        beyond: (found.position - origin).dot(outwards),
-    })
+    Some((
+        CapPoint {
+            position,
+            tol,
+            on: CapPointOn::Continued(
+                lane.edge().id(),
+                found.t,
+                Box::new(CapContinued {
+                    s_v: from,
+                    curve: continuation.curve,
+                    beyond_data: continuation.across,
+                }),
+            ),
+        },
+        beyond,
+    ))
 }
 
 /// The faces around the vertex `v` from the face beyond the edge of the left support of `blend` at `v` to that beyond
@@ -833,7 +844,7 @@ fn at_a_vertex(g: EdgeRef<'_>, position: Vec3, tol: f64) -> bool {
         .any(|w| compare_with_tolerance(position.dist(w.point()), w.tolerance(), tol) != Comparison::Greater)
 }
 
-/// Where the cap leaves its Face at the exit `exit` towards a cap point outside the support ([`SideWay::exit`]): the
+/// Where the cap leaves its Face at `exit` towards a cap point on its continued Surface ([`SideWay::exit`]): the
 /// place where the Edge of the exit pierces the blend surface `surface` of the blended `edge` (sought in `region` of
 /// its parameters), the first from the Vertex of the exit. None where it has no such place inside the Edge, pierces
 /// the blend there only touching it, or lies on it somewhere.
@@ -854,9 +865,8 @@ fn exit_point(
         return Ok(None);
     };
     let from_start = g.start().is_some_and(|w| w.id() == exit.vertex);
-    let first = if from_start { points.first() } else { points.last() };
-    Ok(first
-        .filter(|p| p.contact == Contact::Transversal && !at_a_vertex(g, p.position, tol))
+    Ok(first_piercing(&points, from_start)
+        .filter(|p| !at_a_vertex(g, p.position, tol))
         .map(|p| CapJointPoint {
             position: p.position,
             tol,
@@ -894,7 +904,7 @@ fn first_piercing(points: &[CurveSurfacePoint], from_start: bool) -> Option<&Cur
 
 /// The turn of a cap at the joint `joint` between the Faces `way_faces` of its way (their indices in it are `faces`)
 /// on the Edge of the joint: the place where that Edge pierces the blend of `ball`, the first from the Vertex of the
-/// joint. `Ok(None)` where it has none; `Err(())` where the Edge lies on the blend somewhere.
+/// joint. `Ok(None)` proves a miss. A coincidence, unresolved touch or missing incident Lane gives `Err(())`.
 ///
 /// # Errors
 /// Those of [`edge_piercings`].
@@ -913,11 +923,11 @@ fn turn_on_the_joint(
     };
     let from_start = g.start().is_some_and(|w| w.id() == joint.vertex);
     let Some(p) = first_piercing(&points, from_start) else {
-        return Ok(Ok(None));
+        return Ok(if points.is_empty() { Ok(None) } else { Err(()) });
     };
     let on_face = |f: FaceId| g.lane_in(f).map(|lane| lane.pcurve().eval(p.t));
     let (Some(on_first), Some(on_second)) = (on_face(way_faces[0]), on_face(way_faces[1])) else {
-        return Ok(Ok(None));
+        return Ok(Err(()));
     };
     Ok(Ok(Some(Turn {
         faces,
@@ -1013,7 +1023,7 @@ fn turn_beyond_the_joint(
 /// where the Surfaces have no cut through `v` that can be traced (they touch there).
 ///
 /// # Preconditions
-/// `between` holds at least three Faces.
+/// `last_face` belongs to `between` and differs from its first Face.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the intersection of the cut with the blend surface fails.
@@ -1025,12 +1035,12 @@ fn turns_off_the_edges(
     world: &World,
     (edge, surface, band, width): CapBall<'_>,
     between: &Wall,
-    (v, faces): (VertexId, [usize; 2]),
+    (v, faces, last_face): (VertexId, [usize; 2], FaceId),
     length: f64,
 ) -> Result<Vec<Turn>, BlendError> {
     let vertex = world.vertex(v);
     let origin = vertex.point();
-    let last = between.faces().len() - 1;
+    let last = between.index(last_face);
     let [fa, fb] = [0, last].map(|f| world.face(between.faces()[f]));
     let tol = larger_tolerance(
         floored_tolerance(vertex.tolerance()),
@@ -1106,51 +1116,17 @@ fn turns_off_the_edges(
     Ok(turns)
 }
 
-/// The ways from the first of `faces` Faces to the last over `turns`, each turn a step between its two Faces and no
-/// Face passed twice: the turns of the one way in their order where there is exactly one, `Err(false)` where there is
-/// none and `Err(true)` where there is more than one.
+/// The simple paths between the first and last visits. The graph uses visit indices so different
+/// sectors of the same Face remain distinct. A unique path gives the turns in traversal order.
 ///
 /// # Preconditions
-/// `faces` is at least 1; every turn names two different Faces below `faces`.
+/// `visits` is at least one. Each turn joins two visits below `visits`.
 ///
 /// # Cost
-/// A search over the ways without a repeated Face, which a wall of a handful of Faces bounds.
-fn way_over(faces: usize, turns: &[Turn]) -> Result<Vec<usize>, bool> {
-    fn extend(
-        at: usize,
-        last: usize,
-        turns: &[Turn],
-        seen: &mut Vec<usize>,
-        way: &mut Vec<usize>,
-        found: &mut Vec<Vec<usize>>,
-    ) {
-        if at == last {
-            found.push(way.clone());
-            return;
-        }
-        for (n, turn) in turns.iter().enumerate() {
-            let next = match turn.faces {
-                [a, b] if a == at => b,
-                [a, b] if b == at => a,
-                _ => continue,
-            };
-            if seen.contains(&next) || found.len() > 1 {
-                continue;
-            }
-            seen.push(next);
-            way.push(n);
-            extend(next, last, turns, seen, way, found);
-            way.pop();
-            seen.pop();
-        }
-    }
-    let mut found: Vec<Vec<usize>> = Vec::new();
-    extend(0, faces - 1, turns, &mut vec![0], &mut Vec::new(), &mut found);
-    match found.len() {
-        0 => Err(false),
-        1 => Ok(found.remove(0)),
-        _ => Err(true),
-    }
+/// O(visits + turns) time and space.
+fn way_over(visits: usize, turns: &[Turn]) -> SimplePaths {
+    let edges: Vec<_> = turns.iter().map(|t| Some((t.faces[0], t.faces[1]))).collect();
+    simple_paths(visits, &edges, 0, visits - 1)
 }
 
 /// Where the contact curve of the other side of one round of a mitre meets the blend of the other round
@@ -1191,17 +1167,26 @@ struct MitreCurve {
 
 /// A cap edge on one face of the way, with the parameter of its branch at each exit there, before its right end and
 /// after its left one ([`face_segment`]).
-type FaceCut = (CapSegment, [Option<f64>; 2]);
+struct FaceCut {
+    segment: CapSegment,
+    exits: [Option<f64>; 2],
+    /// Required tolerances at the two stops, in traversal order.
+    tolerances: [f64; 2],
+}
 
 /// The cap edges of a way in its order, with the joints between them ([`way_segments`]).
-type WaySegments = (Vec<CapSegment>, Vec<CapJointPoint>);
+struct WaySegments {
+    segments: Vec<CapSegment>,
+    joints: Vec<CapJointPoint>,
+    tolerances: [f64; 2],
+}
 
 /// The cap edge on the face `face_id` of the blend surface `surface` of the blended `edge` (a band `band` in its
 /// parameters, of the width `width`) between the two points `a` and `b` of the way (each with its tolerance): the
 /// branch of the blend surface and the surface of the face between them that runs across the band
 /// ([`GeometricAlgorithmsSurface::intersect_through`], in the range about the chord; its middle in `band`), running
 /// from a to b where it is `forward`; with the parameter of the branch at each of the `exits` (before b, after a),
-/// where it leaves the face for a cap point outside the support, and beyond which it runs outside the body. Where the
+/// where it leaves the Face and continues on its Surface to a cap point beyond the boundary. Where the
 /// branch runs along the boundary of the face and no exit is asked, the cap edge is the stretch of the Edge there
 /// ([`edge_segment`]). None where no branch runs between them across the band, the branch crosses the boundary of
 /// the face anywhere but at them and at the exits, misses an exit, or runs along the boundary on no one Edge. A
@@ -1263,22 +1248,6 @@ fn face_segment(
         .map_err(failed)?;
     // The cut meets the boundary of the face at its two points and at its exits; anywhere else it leaves the face.
     let at = |t: f64, (q, q_tol): (Vec3, f64)| branch.curve.eval(t).coincides(q, q_tol + branch.tolerance());
-    let at_a_stop = |t: f64| {
-        [(a, a_tol), (b, b_tol)]
-            .into_iter()
-            .chain(exits.into_iter().flatten())
-            .any(|q| at(t, q))
-    };
-    let inner = crossings.iter().any(|c| !at_a_stop(c.t0) || !at_a_stop(c.t1));
-    let mut left: [Option<f64>; 2] = [None, None];
-    for (n, exit) in exits.iter().enumerate() {
-        if let Some(q) = *exit {
-            let Some(c) = crossings.iter().find(|c| at(c.t0, q)) else {
-                return Ok(None);
-            };
-            left[n] = Some(c.t0);
-        }
-    }
     let middle = branch.pcurve_b.eval((branch.t0 + branch.t1) / 2.0);
     let on_boundary = match face.classify(middle) {
         Containment::Inside | Containment::Outside => None,
@@ -1290,7 +1259,47 @@ fn face_segment(
         let supports: Vec<FaceId> = world.edge(edge).faces().map(|f| f.id()).collect();
         return edge_segment((edge, surface, &supports), face.lane_at(lane), [(a, a_tol), (b, b_tol)]);
     }
-    if inner || on_boundary.is_some() {
+    if on_boundary.is_some() {
+        return Ok(None);
+    }
+    // A crossing can reach a stop along a stretch classified on the boundary. All its Lane hits
+    // must be point hits that fit in a single Vertex there. Carry the reach of the hits at that
+    // stop only. A shared interval instead needs the Edge it runs along.
+    let mut tolerances = [a_tol, b_tol];
+    let mut left = [None; 2];
+    for crossing in &crossings {
+        let covers = |q| at(crossing.t0, q) || at(crossing.t1, q);
+        let mut stops = [(a, a_tol), (b, b_tol)]
+            .into_iter()
+            .map(Some)
+            .chain(exits)
+            .enumerate()
+            .filter_map(|(i, q)| q.filter(|&q| covers(q)).map(|q| (i, q)));
+        let Some((i, (point, _))) = stops.next() else {
+            return Ok(None);
+        };
+        if stops.next().is_some() || !crossing.in_a_point() {
+            return Ok(None);
+        }
+        if i < 2 {
+            for span in &crossing.lanes {
+                let gap = branch.curve.eval(span.t0).dist(point);
+                tolerances[i] = larger_tolerance(tolerances[i], gap);
+            }
+            if exceeds_local_tolerance(tolerances[i]) {
+                return Ok(None);
+            }
+        } else {
+            let Some(q) = exits[i - 2] else {
+                unreachable!("only a present exit can be a stop");
+            };
+            let Some(t) = [crossing.t0, crossing.t1].into_iter().find(|&t| at(t, q)) else {
+                return Ok(None);
+            };
+            left[i - 2] = Some(t);
+        }
+    }
+    if exits.iter().zip(left).any(|(q, t)| q.is_some() != t.is_some()) {
         return Ok(None);
     }
     let segment = CapSegment {
@@ -1300,10 +1309,14 @@ fn face_segment(
         t1: branch.t1,
         forward,
         on_blend: branch.pcurve_a.clone(),
-        on_face: branch.pcurve_b.clone(),
+        on_face: Some(branch.pcurve_b.clone()),
         tol: larger_tolerance(tol, branch.tolerance()),
     };
-    Ok(Some((segment, left)))
+    Ok(Some(FaceCut {
+        segment,
+        exits: left,
+        tolerances,
+    }))
 }
 
 /// The cap edge between the points `a` and `b` of the way (each with its tolerance) where the cut of the blend surface
@@ -1346,7 +1359,7 @@ fn edge_segment(
     let forward = compare_exact(ta, tb, "the places of two points on one Edge, apart") == Ordering::Less;
     let (t0, t1) = if forward { (ta, tb) } else { (tb, ta) };
     let (on_blend, deviation) = curve.pcurve_on(surface, t0, t1, false).map_err(failed)?;
-    let off = distance_from(surface, (curve, &on_blend), (t0, t1));
+    let off = curve.deviation_on_surface(surface, &on_blend, t0, t1);
     let segment = CapSegment {
         against: CapAgainst::Edge(along.id()),
         curve: curve.clone(),
@@ -1354,33 +1367,21 @@ fn edge_segment(
         t1,
         forward,
         on_blend,
-        on_face: lane.pcurve().clone(),
+        on_face: Some(lane.pcurve().clone()),
         tol: larger_tolerance(tol, larger_tolerance(a_tol, b_tol)) + deviation + off,
     };
-    Ok(Some((segment, [None, None])))
-}
-
-/// The largest distance of `curve` over [t0, t1] from `surface`, through its curve `on` the surface, at the samples of a
-/// cap edge ([`CAP_SAMPLES`], ends included).
-///
-/// # Cost
-/// [`CAP_SAMPLES`] evaluations of the curve, its curve on the surface and the surface.
-fn distance_from(surface: &Surface, (curve, on): (&Curve, &PCurve), (t0, t1): (f64, f64)) -> f64 {
-    pm_numerics::largest_exact(
-        pm_numerics::part_bounds(t0, t1, CAP_SAMPLES - 1).map(|t| {
-            let uv = on.eval(t);
-            curve.eval(t).dist(surface.eval(uv.x, uv.y))
-        }),
-        0.0,
-        "distances of a curve from its feet, the largest of which bounds it; a tie changes nothing",
-    )
+    Ok(Some(FaceCut {
+        segment,
+        exits: [None, None],
+        tolerances: [a_tol, b_tol],
+    }))
 }
 
 /// The cap edges of the way over `faces` between the points `stops` (each with its tolerance, one more than the faces),
 /// in the order of the way, with the joints `joints` between them; where a side leaves its face at the end of the way
-/// for a cap point outside the support (`exits`, left and right), the cap edge on that face ends at the exit, and the
-/// part of the cut beyond it, outside the body, is a free rim of the cap ([`CapAgainst::Beyond`]) with the exit as a
-/// joint before it. None where a face has no cap edge ([`face_segment`]).
+/// for a cap point on the continued Surface (`exits`, left and right), split the cut at its exit. The part
+/// beyond it ([`CapAgainst::Beyond`]) bounds an end Face or a free rim. None where a Face has no cap Edge
+/// ([`face_segment`]).
 ///
 /// # Preconditions
 /// `stops` holds one point more than `faces`, `joints` one fewer than `faces`.
@@ -1402,15 +1403,24 @@ fn way_segments(
         "a way has a stop more than faces and a joint fewer"
     );
     let last = faces.len() - 1;
+    let mut reach: Vec<_> = stops.iter().map(|&(_, tol)| tol).collect();
     let mut segments: Vec<CapSegment> = Vec::with_capacity(faces.len() + 2);
     for (j, &face) in faces.iter().enumerate() {
         let here = [
             exits[0].as_ref().filter(|_| j == 0).map(|p| (p.position, p.tol)),
             exits[1].as_ref().filter(|_| j == last).map(|p| (p.position, p.tol)),
         ];
-        let Some((segment, at_exits)) = face_segment(world, ball, face, [stops[j], stops[j + 1]], here)? else {
+        let Some(FaceCut {
+            segment,
+            exits: at_exits,
+            tolerances,
+        }) = face_segment(world, ball, face, [stops[j], stops[j + 1]], here)?
+        else {
             return Ok(None);
         };
+        for side in 0..2 {
+            reach[j + side] = larger_tolerance(reach[j + side], tolerances[side]);
+        }
         let [start, end] = segment.ends();
         let mut cut = |from: f64, to: f64, against: CapAgainst| {
             let (t0, t1, forward) = match compare_exact(from, to, "the ends of a part of a cap edge, apart") {
@@ -1438,9 +1448,57 @@ fn way_segments(
     let [exit_left, exit_right] = exits;
     let mut out_joints: Vec<CapJointPoint> = Vec::with_capacity(joints.len() + 2);
     out_joints.extend(exit_left);
-    out_joints.extend(joints);
+    out_joints.extend(joints.into_iter().zip(&reach[1..]).map(|(mut joint, &tol)| {
+        joint.tol = tol;
+        joint
+    }));
     out_joints.extend(exit_right);
-    Ok(Some((segments, out_joints)))
+    Ok(Some(WaySegments {
+        segments,
+        joints: out_joints,
+        tolerances: [reach[0], reach[faces.len()]],
+    }))
+}
+
+/// The wall visits that can still change partner after testing the physical seams. A joint is directed from its
+/// incident Face at its Vertex. Traversing the inverse of an unpierced seam restores the same visit, including
+/// where more unpierced seams have been crossed and retraced in between. A pierced seam always keeps both visits.
+///
+/// Invariant: one more visit than joint, each turn indexed by its two adjacent visits. Established by `push`.
+struct WallWalk {
+    faces: Vec<FaceId>,
+    joints: Vec<CapJoint>,
+    turns: Vec<Turn>,
+}
+
+impl WallWalk {
+    /// Begin on the Face of the left cap point.
+    fn new(first: FaceId) -> Self {
+        Self {
+            faces: vec![first],
+            joints: Vec::new(),
+            turns: Vec::new(),
+        }
+    }
+
+    /// Append the next visit, with its turn where the seam pierces the band. An absent turn proves a miss
+    /// on the entire Edge, hence also at a previous visit from its opposite Vertex.
+    fn push(&mut self, joint: CapJoint, face: FaceId, turn: Option<Turn>) {
+        let j = self.joints.len();
+        if turn.is_none()
+            && let Some(back) = self.joints.last()
+            && back.edge == joint.edge
+            && back.vertex != joint.vertex
+            && self.faces[j - 1] == face
+        {
+            self.joints.pop();
+            self.faces.pop();
+            return;
+        }
+        self.joints.push(joint);
+        self.faces.push(face);
+        self.turns.extend(turn);
+    }
 }
 
 /// The cap edges of the way over `faces` with the joints `joints` between its two ends `ends` (each with its
@@ -1469,8 +1527,7 @@ fn way_segments(
 /// ([`way_segments`]).
 ///
 /// # Preconditions
-/// `faces` holds no Face twice; `joints` holds one joint fewer, the one between `faces[j]` and `faces[j + 1]` an Edge
-/// of both.
+/// `faces` holds at least one visit. Each joint joins two successive visits, on an Edge of both Faces.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where an intersection or the crossings with the boundary of a Face fail.
@@ -1489,6 +1546,24 @@ fn wall_way(
 ) -> Result<Option<WaySegments>, BlendError> {
     assert!(joints.len() + 1 == faces.len(), "a way has a joint fewer than Faces");
     let width = ball.3;
+    let mut walk = WallWalk::new(faces[0]);
+    let mut seen = BTreeSet::new();
+    for (n, &joint) in joints.iter().enumerate() {
+        if !seen.insert((faces[n], joint.edge, joint.vertex)) {
+            return Ok(None);
+        }
+        let j = walk.joints.len();
+        let at = (&joint, [j, j + 1], [faces[n], faces[n + 1]]);
+        let Ok(turn) = turn_on_the_joint(world, ball, at)? else {
+            return Ok(None);
+        };
+        walk.push(joint, faces[n + 1], turn);
+    }
+    let WallWalk {
+        faces,
+        joints,
+        mut turns,
+    } = walk;
     // How far a seam is followed from the Vertex `v`: to the farther end of the way, and one width of the strip
     // beyond, within which the band lies.
     let length_from = |v: VertexId| {
@@ -1508,15 +1583,8 @@ fn wall_way(
             width,
         )
     };
-    let mut turns: Vec<Turn> = Vec::new();
-    for (j, joint) in joints.iter().enumerate() {
-        match turn_on_the_joint(world, ball, (joint, [j, j + 1], [faces[j], faces[j + 1]]))? {
-            Ok(found) => turns.extend(found),
-            Err(()) => return Ok(None),
-        }
-    }
     let mut way = way_over(faces.len(), &turns);
-    if way == Err(false) {
+    if way == SimplePaths::Disconnected {
         for (j, joint) in joints.iter().enumerate() {
             if turns.iter().all(|turn| turn.faces != [j, j + 1]) {
                 let at = (joint, [j, j + 1], [faces[j], faces[j + 1]]);
@@ -1526,19 +1594,25 @@ fn wall_way(
         }
         way = way_over(faces.len(), &turns);
     }
-    if way == Err(false) {
+    if way == SimplePaths::Disconnected {
         for i in 0..faces.len() {
             for j in i + 2..faces.len() {
                 let v = joints[i].vertex;
-                if joints[i..j].iter().all(|joint| joint.vertex == v) {
+                if faces[i] != faces[j] && joints[i..j].iter().all(|joint| joint.vertex == v) {
                     let between = wall_between(i, j);
-                    turns.extend(turns_off_the_edges(world, ball, &between, (v, [i, j]), length_from(v))?);
+                    turns.extend(turns_off_the_edges(
+                        world,
+                        ball,
+                        &between,
+                        (v, [i, j], faces[j]),
+                        length_from(v),
+                    )?);
                 }
             }
         }
         way = way_over(faces.len(), &turns);
     }
-    let Ok(way) = way else {
+    let SimplePaths::Unique(way) = way else {
         return Ok(None);
     };
     if way.iter().any(|&n| turns[n].at_vertex) {
@@ -1579,8 +1653,10 @@ fn wall_way(
         ) else {
             return Ok(None);
         };
-        // Two Faces that are tangent at the turn continue each other, and the cap passes from one onto the other.
-        if j == i + 1 && normal_from.is_parallel_within(normal_to, width, tol) {
+        // At a smooth joint the Faces continue each other by construction. Where no such continuity
+        // is known, the tangent planes at this turn alone can still agree within tolerance.
+        let smooth = turn.point.on_edge.is_some_and(|(edge, _)| world.edge(edge).is_smooth());
+        if j == i + 1 && (smooth || normal_from.is_parallel_within(normal_to, width, tol)) {
             continue;
         }
         let leaving = |normal: Vec3, towards: Vec3| -> Option<Vec3> {
@@ -1598,9 +1674,9 @@ fn wall_way(
             return Ok(None);
         };
         let between = wall_between(i, j);
-        let (a, b) = (from - i, to - i);
+        let (a, b) = (between.index(faces[from]), between.index(faces[to]));
         let sides_with = |of: usize, side: Comparison| -> Vec<Comparison> {
-            (0..=j - i)
+            (0..between.faces().len())
                 .map(|m| {
                     if m == of {
                         side
@@ -1620,10 +1696,7 @@ fn wall_way(
     }
     let way_faces: Vec<FaceId> = over.iter().map(|&f| faces[f]).collect();
     let way_joints: Vec<CapJointPoint> = way.iter().map(|&n| turns[n].point.clone()).collect();
-    let Some((segments, way_joints)) = way_segments(world, ball, (&way_faces, &stops), way_joints, exits)? else {
-        return Ok(None);
-    };
-    Ok(Some((segments, way_joints)))
+    way_segments(world, ball, (&way_faces, &stops), way_joints, exits)
 }
 
 /// The range of the parameters of `surface` about the chord of the points `ends`: the box of their feet in `region`,
@@ -1640,13 +1713,15 @@ fn about_chord(surface: &Surface, region: Box2, ends: [Vec3; 2]) -> Box2 {
 /// What a cap edge is the cut of the blend with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CapAgainst {
+    /// An exposed rim, in the direction inherited from the input sheet.
+    Rim(Direction),
     /// A face of the body.
     Face(FaceId),
     /// The blend of another piece of the round whose chain ends at the same vertex, by its index among the traced
     /// pieces: the cap edge is the mitre of both blends, a cap edge of both pieces.
     Piece(usize),
-    /// The surface of a face of the way beyond its boundary, outside the body: the cut runs on from where it leaves
-    /// the face to a cap point outside the support ([`CapPointOn::Over`]), a free rim of the cap.
+    /// The Surface of a wall beyond its exit. The cut runs to a cap point inside the support on the foot of
+    /// an end Face ([`CapPointOn::Continued`]) or outside the support on a free rim ([`CapPointOn::Over`]).
     Beyond(FaceId),
     /// An Edge of a Face of the way along which the cut of the blend with that Face runs, within the tolerances: the
     /// stretch of the Edge between two points of the way. The blend meets the Face along the Edge, and the Face beyond
@@ -1675,7 +1750,8 @@ pub(super) struct CapSegment {
     /// The curve on the blend surface, in the parameter of `curve`.
     pub on_blend: PCurve,
     /// The curve on the surface of the face, or on the blend surface of the other piece.
-    pub on_face: PCurve,
+    /// Absent on a sheet rim with no opposite Lane.
+    pub on_face: Option<PCurve>,
     /// The largest deviation of the curve from both surfaces, at least the linear resolution.
     pub tol: f64,
 }
@@ -1814,12 +1890,128 @@ pub(super) struct PieceCap {
     pub inner: f64,
     /// 1 or −1: the side of the cap edges on the blend away from the piece, as the factor of n × τ.
     outside: f64,
+    /// Wall visits between the two cap points, including Faces whose interval vanished before the cut.
+    /// Empty for a cap made solely of a mitre.
+    pub wall: Vec<FaceId>,
     /// The face that the one face of its way is united with ([`CapEnd::unites`]): the sewing unites the two before it
     /// reroutes their loop along the cap.
     pub unites: Option<UnitedFaces>,
 }
 
 impl PieceCap {
+    /// Whether this cap follows the exposed boundary of a sheet.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn is_rim(&self) -> bool {
+        matches!(self.segments[0].against, CapAgainst::Rim(_))
+    }
+
+    /// Which end of the rim segment meets the section at `u` in the interior of a run.
+    /// No end on this section if the fragment stops short or lies entirely in it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn rim_end_at(&self, u: f64) -> Option<usize> {
+        let [a, b] = self.places.map(|t| same_parameter(t, u));
+        (self.is_rim() && a != b).then_some(usize::from(b))
+    }
+
+    /// Joins two consecutive stations of a rim on the circular band. Progress across the turning angle is
+    /// proportional to the distance travelled along the path of the centre. The ends belong
+    /// to the same oriented rim, with its direction measured from left to right.
+    ///
+    /// # Preconditions
+    /// The piece has a constant ball radius. The ends lie on contacts or on shared sections.
+    ///
+    /// # Errors
+    /// No cap where the section degenerates. An unresolved fit or length names the selected Edge.
+    ///
+    /// # Cost
+    /// One section for equal stations. Otherwise one fit in the parameter plane and the quadrature
+    /// over the centre path between stations for each sample of a procedural Surface.
+    pub(super) fn rim(
+        piece: &TracedPiece,
+        k: usize,
+        exits: [(CapPoint, f64); 2],
+        direction: Direction,
+    ) -> Result<Option<Self>, BlendError> {
+        let [(left, a), (right, b)] = exits;
+        let blend = &piece.blended;
+        let failure = |_| {
+            BlendError::IntersectionFailed(
+                BlendCell::Blend(piece.edge),
+                SewPartner::Edge(piece.edge),
+                IntersectionError::NotConverged(left.position),
+            )
+        };
+        let tol = larger_tolerance(left.tol, right.tol);
+        let (curve, on_blend, t0, t1, tol) = if same_parameter(a, b) {
+            let u = (a + b) / 2.0;
+            (
+                blend.cross_curve(u),
+                blend.cross(u),
+                piece.rim_place(0, u),
+                piece.rim_place(1, u),
+                tol,
+            )
+        } else {
+            let fraction = |point: &CapPoint, at_contact| match point.on {
+                CapPointOn::Joint(share) => share,
+                _ => at_contact,
+            };
+            let (first, last) = (fraction(&left, 0.0), fraction(&right, 1.0));
+            let length = |u| blend.centre_length(pm_numerics::Range::spanning(a, u));
+            let total = length(b).map_err(failure)?;
+            match classify(total, pm_numerics::MODEL_SPACING) {
+                Comparison::Greater => {}
+                Comparison::Less | Comparison::Within => return Err(failure(pm_numerics::SolveError::Singular)),
+            }
+            let exact = |t: f64| {
+                let u = (1.0 - t) * a + t * b;
+                let travel = length(u)? / total;
+                let share = (1.0 - travel) * first + travel * last;
+                Ok(blend.on_surface(u, piece.at_fraction(u, share)))
+            };
+            let (on, error) = blend.surface.fit_pcurve(vec![0.0, 1.0], None, exact).map_err(failure)?;
+            let curve = SurfaceCurve::new(blend.surface.clone(), on.clone());
+            (
+                Curve::Surface(std::sync::Arc::new(curve)),
+                on,
+                0.0,
+                1.0,
+                larger_tolerance(tol, error),
+            )
+        };
+        if compare_parameters(t0, t1) != Comparison::Less {
+            return Ok(None);
+        }
+        let segment = CapSegment {
+            against: CapAgainst::Rim(direction),
+            curve,
+            on_blend,
+            on_face: None,
+            t0,
+            t1,
+            forward: true,
+            tol,
+        };
+        let mut cap = Self::assembled(
+            (vec![segment], Vec::new()),
+            [left, right],
+            (&blend.surface, piece.width),
+            (|uv| blend.place_of(uv, (a + b) / 2.0).x, &piece.contact(0).curve),
+            k,
+        );
+        // Along a regular path the two stations are the extrema, including a constant station.
+        if let Some(cap) = &mut cap {
+            let ascending = compare_parameters(a, b) == Comparison::Less;
+            (cap.reach, cap.inner) = if ascending == (k == 0) { (a, b) } else { (b, a) };
+            cap.places = [a, b];
+        }
+        Ok(cap)
+    }
+
     /// The cap edges of `end` on the blend of `ball` (the blended Edge, its blend surface, the band of the piece in its
     /// parameters and the width of the strip; the place along the Edge maps by `place`, with the left contact curve
     /// `left_contact` in that place), from the left cap point over the Faces of the way of `end` to the right one
@@ -1855,17 +2047,21 @@ impl PieceCap {
             }
         }
         let ends = [(left.position, left.tol), (right.position, right.tol)];
-        let Some((segments, joints)) = wall_way(world, ball, (&end.faces, &end.joints), ends, exits, along)? else {
+        let Some(WaySegments {
+            segments,
+            joints,
+            tolerances,
+        }) = wall_way(world, ball, (&end.faces, &end.joints), ends, exits, along)?
+        else {
             return Ok(None);
         };
-        let cap = PieceCap::assembled(
-            (segments, joints),
-            end.points.clone(),
-            (surface, width),
-            (place, left_contact),
-            k,
-        );
+        let mut points = end.points.clone();
+        for (point, tol) in points.iter_mut().zip(tolerances) {
+            point.tol = tol;
+        }
+        let cap = PieceCap::assembled((segments, joints), points, (surface, width), (place, left_contact), k);
         Ok(cap.map(|cap| PieceCap {
+            wall: end.faces.clone(),
             unites: end.unites,
             ..cap
         }))
@@ -1942,6 +2138,7 @@ impl PieceCap {
             reach: outwards * (far + step),
             inner: outwards * (near - step),
             outside,
+            wall: Vec::new(),
             unites: None,
         })
     }
@@ -2052,7 +2249,9 @@ impl PieceCap {
         let branch = &section.branches[index];
         let other = &q.piece.blended.surface;
         let (on_other, deviation) = branch.curve.pcurve_on(other, branch.t0, branch.t1, false)?;
-        let off = distance_from(other, (&branch.curve, &on_other), (branch.t0, branch.t1));
+        let off = branch
+            .curve
+            .deviation_on_surface(other, &on_other, branch.t0, branch.t1);
         let mitre_tol = larger_tolerance(tol, branch.tolerance()) + deviation + off;
         if exceeds_local_tolerance(mitre_tol) {
             return Ok(None);
@@ -2072,7 +2271,7 @@ impl PieceCap {
         }))
     }
 
-    /// The caps of the two pieces `ends` whose chains end at the vertex `v` with the meeting of their contact curves
+    /// The caps of the two pieces `ends` whose chains end at a Vertex with the meeting of their contact curves
     /// on their common support at `meeting` (X, with its tolerance, B6): the mitre of both blends runs from X as the
     /// cut of their surfaces up to where it reaches the rim of one band, Y, the place where the contact curve of the
     /// other side of that blend, on its support, meets the band of the other; the band it leaves is that of the
@@ -2120,7 +2319,6 @@ impl PieceCap {
         world: &World,
         ends: [MitreEnd<'_>; 2],
         meeting: (Vec3, f64),
-        v: VertexId,
         along: &Continuations,
     ) -> Result<Option<[PieceCap; 2]>, BlendError> {
         let fail = |p: &MitreEnd<'_>, q: &MitreEnd<'_>| {
@@ -2317,15 +2515,10 @@ impl PieceCap {
         let mut caps: Vec<PieceCap> = Vec::with_capacity(2);
         for (n, p) in ends.iter().enumerate() {
             let q = &ends[1 - n];
-            let e = world.edge(p.piece.edge);
-            let outwards = e.direction_at(v).1.map(|d| -d);
-            let origin = world.vertex(v).point();
-            let beyond = |at: Vec3| outwards.map_or(0.0, |d| (at - origin).dot(d));
             let on_mitre = |position: Vec3, tol: f64| CapPoint {
                 position,
                 tol,
                 on: CapPointOn::Mitre,
-                beyond: beyond(position),
             };
             // The way from X to the cap point of the other side, each segment running that way where `forward`.
             let mut segments = vec![CapSegment {
@@ -2335,7 +2528,7 @@ impl PieceCap {
                 t1: mitre.t1,
                 forward: mitre.from_x,
                 on_blend: mitre.on[n].clone(),
-                on_face: mitre.on[1 - n].clone(),
+                on_face: Some(mitre.on[1 - n].clone()),
                 tol: mitre.tol,
             }];
             let mut joints: Vec<CapJointPoint> = Vec::new();
@@ -2375,30 +2568,43 @@ impl PieceCap {
                             let lane = p.outer.faces.first().and_then(|&f| world.edge(c.edge).lane_in(f));
                             match lane {
                                 Some(lane) if on_it && p.outer.faces.len() == 1 && p.outer.exit.is_none() => {
-                                    edge_segment((p.piece.edge, surface, &p.piece.supports), lane, ends)?
-                                        .map(|(segment, _)| (vec![segment], Vec::new()))
+                                    edge_segment((p.piece.edge, surface, &p.piece.supports), lane, ends)?.map(|cut| {
+                                        WaySegments {
+                                            segments: vec![cut.segment],
+                                            joints: Vec::new(),
+                                            tolerances: cut.tolerances,
+                                        }
+                                    })
                                 }
                                 Some(_) | None => None,
                             }
                         }
                     };
-                    let Some((walked_segments, walked_joints)) = walked else {
+                    let Some(WaySegments {
+                        segments: walked_segments,
+                        joints: walked_joints,
+                        tolerances,
+                    }) = walked
+                    else {
                         return Ok(None);
                     };
                     // Where the cap goes on from Y along an Edge of the body, Y lies on that Edge.
                     let on_edge = walked_segments.first().and_then(|first| match first.against {
                         CapAgainst::Edge(along) => Some((along, first.ends()[0])),
-                        CapAgainst::Face(_) | CapAgainst::Piece(_) | CapAgainst::Beyond(_) => None,
+                        CapAgainst::Face(_) | CapAgainst::Piece(_) | CapAgainst::Beyond(_) | CapAgainst::Rim(_) => None,
                     });
                     joints.push(CapJointPoint {
                         position: y,
-                        tol: y_tol,
+                        tol: tolerances[0],
                         on_edge,
                         seam: None,
                     });
                     joints.extend(walked_joints);
                     segments.extend(walked_segments);
-                    point.clone()
+                    CapPoint {
+                        tol: tolerances[1],
+                        ..point.clone()
+                    }
                 }
             };
             let mut points = [on_mitre(x, x_tol), outer];
@@ -2423,14 +2629,19 @@ impl PieceCap {
             ) else {
                 return Ok(None);
             };
-            caps.push(cap);
+            let wall = if cap.segments.len() > 1 {
+                p.outer.faces.clone()
+            } else {
+                Vec::new()
+            };
+            caps.push(PieceCap { wall, ..cap });
         }
         let [cap_a, cap_b]: [PieceCap; 2] = caps.try_into().expect("one cap per piece");
         Ok(Some([cap_a, cap_b]))
     }
 
     /// The caps of the two pieces `ends` (index, piece, end of its range at the vertex: 0 at its start, 1 at its end)
-    /// whose chains end at the vertex `v` of four edges, where each of the two other edges is a crease between a
+    /// whose chains end at a Vertex of four Edges, where each of the two other edges is a crease between a
     /// support of the one and a support of the other, and the contact curves of both meet on each crease, at
     /// `meetings` (per piece, on its left and its right side): the mitre of both blends runs as the cut of their
     /// surfaces from the meeting on the one crease to that on the other, and it is the cap of both, between their cap
@@ -2450,10 +2661,8 @@ impl PieceCap {
     /// # Cost
     /// The tracing of the cut between two points.
     pub fn mitred_across(
-        world: &World,
         ends: [(usize, &TracedPiece, usize); 2],
         meetings: [[EdgeCrossing; 2]; 2],
-        v: VertexId,
     ) -> Result<Option<[PieceCap; 2]>, BlendError> {
         let [(_, a, _), (_, b, _)] = ends;
         let [x0, x1] = [meetings[0][0].position, meetings[0][1].position];
@@ -2498,10 +2707,6 @@ impl PieceCap {
         let mut caps: Vec<PieceCap> = Vec::with_capacity(2);
         for (n, &(_, p, k)) in ends.iter().enumerate() {
             let other = ends[1 - n].0;
-            let e = world.edge(p.edge);
-            let outwards = e.direction_at(v).1.map(|d| -d);
-            let origin = world.vertex(v).point();
-            let beyond = |at: Vec3| outwards.map_or(0.0, |d| (at - origin).dot(d));
             // The chain runs from the first meeting of the first piece to its second; the cap of each piece runs
             // from its left cap point to its right one.
             let left_first = meetings[n][0]
@@ -2523,7 +2728,7 @@ impl PieceCap {
                         t1: branch.t1,
                         forward: forward == left_first,
                         on_blend: on_p.clone(),
-                        on_face: on_q.clone(),
+                        on_face: Some(on_q.clone()),
                         tol: mitre_tol,
                     }
                 })
@@ -2537,7 +2742,6 @@ impl PieceCap {
                 position: m.position,
                 tol: m.tol,
                 on: CapPointOn::Edge(m.edge, m.t),
-                beyond: beyond(m.position),
             });
             let end = if k == 0 { p.range.0 } else { p.range.1 };
             let place = |uv: Vec2| p.blended.place_of(uv, end).x;
@@ -2708,7 +2912,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
-    use pm_numerics::{Vec3, sqrt};
+    use pm_numerics::{SimplePaths, Vec3, sqrt};
     use pm_topology::{BodyId, EdgeId, World};
 
     use super::super::trace::{
@@ -2877,19 +3081,69 @@ mod tests {
     }
 
     #[test]
+    fn the_two_visits_to_a_seam_turn_from_opposite_vertices_only_where_the_seam_is_pierced() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+        let e = world.body(body).edges().next().expect("an Edge");
+        let mut faces = e.faces();
+        let (a, b) = (
+            faces.next().expect("one Face").id(),
+            faces.next().expect("another Face").id(),
+        );
+        let [v, w] = [e.start(), e.end()].map(|v| v.expect("an end").id());
+        for (start, end) in [(v, w), (w, v)] {
+            let joint = |vertex| super::CapJoint { edge: e.id(), vertex };
+            let mut uninterrupted = super::WallWalk::new(a);
+            uninterrupted.push(joint(start), b, None);
+            uninterrupted.push(joint(end), a, None);
+            assert_eq!(uninterrupted.faces, [a]);
+            assert!(uninterrupted.joints.is_empty());
+            let mut crossed = super::WallWalk::new(a);
+            crossed.push(joint(start), b, Some(turn(0, 1)));
+            crossed.push(joint(end), a, Some(turn(1, 2)));
+            assert_eq!(crossed.faces, [a, b, a]);
+            assert_eq!(crossed.joints, [joint(start), joint(end)]);
+            assert_eq!(
+                super::way_over(crossed.faces.len(), &crossed.turns),
+                SimplePaths::Unique(vec![0, 1])
+            );
+
+            let inner = world.face(b).edges().find(|x| x.id() != e.id()).expect("another seam");
+            let c = inner.faces().find(|f| f.id() != b).expect("its neighbour").id();
+            let [enter, leave] = [inner.start(), inner.end()].map(|v| super::CapJoint {
+                edge: inner.id(),
+                vertex: v.expect("an end").id(),
+            });
+            let mut nested = super::WallWalk::new(a);
+            nested.push(joint(start), b, None);
+            nested.push(enter, c, None);
+            nested.push(leave, b, None);
+            nested.push(joint(end), a, None);
+            assert_eq!(nested.faces, [a]);
+            assert!(nested.joints.is_empty() && nested.turns.is_empty());
+        }
+    }
+
+    #[test]
     fn the_way_over_the_turns_joins_the_first_face_to_the_last_or_tells_why_not() {
         // One Face needs no turn.
-        assert_eq!(super::way_over(1, &[]), Ok(vec![]));
+        assert_eq!(super::way_over(1, &[]), SimplePaths::Unique(vec![]));
         // Turn by turn over every Face, whatever the order the turns are given in.
-        assert_eq!(super::way_over(3, &[turn(1, 2), turn(0, 1)]), Ok(vec![1, 0]));
+        assert_eq!(
+            super::way_over(3, &[turn(1, 2), turn(0, 1)]),
+            SimplePaths::Unique(vec![1, 0])
+        );
         // No turn reaches the last Face.
-        assert_eq!(super::way_over(3, &[turn(0, 1)]), Err(false));
+        assert_eq!(super::way_over(3, &[turn(0, 1)]), SimplePaths::Disconnected);
         // The middle Face is left out where the only turn joins the two beside it.
-        assert_eq!(super::way_over(3, &[turn(0, 2)]), Ok(vec![0]));
+        assert_eq!(super::way_over(3, &[turn(0, 2)]), SimplePaths::Unique(vec![0]));
         // Two ways: over the middle Face and past it.
-        assert_eq!(super::way_over(3, &[turn(0, 1), turn(1, 2), turn(0, 2)]), Err(true));
+        assert_eq!(
+            super::way_over(3, &[turn(0, 1), turn(1, 2), turn(0, 2)]),
+            SimplePaths::Multiple
+        );
         // Two turns of one joint are two ways as well.
-        assert_eq!(super::way_over(2, &[turn(0, 1), turn(0, 1)]), Err(true));
+        assert_eq!(super::way_over(2, &[turn(0, 1), turn(0, 1)]), SimplePaths::Multiple);
     }
 
     /// The caps of both ends of the round of radius [`RADIUS`] of the top edge along y = 0, from x = 0 to `length`, of
@@ -3071,7 +3325,7 @@ mod tests {
             "on the front: {points:?}"
         );
         // The balls there stand at the end of the edge: the sheet needs no length beyond it.
-        assert!(cap.need() < NEAR);
+        assert!(cap.need < NEAR);
         // One face caps the round, the end face x = 10.
         assert_eq!(cap.faces.len(), 1);
         assert!(cap.joints.is_empty());

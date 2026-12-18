@@ -125,7 +125,32 @@ impl BoxTree {
     /// # Cost
     /// O(log n + k log k) for k hits; one allocation for the result.
     pub fn query(&self, region: &Box3) -> Vec<usize> {
-        self.collect(|b| b.intersects(region))
+        let mut found = Vec::new();
+        self.query_into(region, &mut found);
+        found
+    }
+
+    /// Replace `found` by the ascending indices of all boxes that
+    /// intersect `region`, including contacts at the boundary.
+    ///
+    /// # Preconditions
+    /// As for [`Self::query`].
+    ///
+    /// # Cost
+    /// As for [`Self::query`], reusing the result buffer across searches.
+    /// No allocation once its capacity covers all hits.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{Box3, BoxTree, Vec3};
+    /// let bounds = Box3::from_points([Vec3::ZERO, Vec3::X]);
+    /// let tree = BoxTree::new(vec![bounds]);
+    /// let mut hits = vec![1];
+    /// tree.query_into(&bounds, &mut hits);
+    /// assert_eq!(hits, [0]);
+    /// ```
+    pub fn query_into(&self, region: &Box3, found: &mut Vec<usize>) {
+        self.collect(|b| b.intersects(region), found);
     }
 
     /// Indices of all boxes the segment from `a` to `b` touches, ascending.
@@ -133,7 +158,9 @@ impl BoxTree {
     /// # Cost
     /// As [`BoxTree::query`].
     pub fn query_segment(&self, a: Vec3, b: Vec3) -> Vec<usize> {
-        self.collect(|bx| bx.intersects_segment(a, b))
+        let mut found = Vec::new();
+        self.collect(|bx| bx.intersects_segment(a, b), &mut found);
+        found
     }
 
     /// The box with this index in the input, e.g. to stop a search over [`BoxTree::nearest_first`] once the next box
@@ -219,10 +246,10 @@ impl BoxTree {
     }
 
     /// Indices of all boxes for which `hit` holds, visiting only nodes whose bounds `hit` holds for, ascending.
-    fn collect(&self, hit: impl Fn(&Box3) -> bool) -> Vec<usize> {
-        let mut found = Vec::new();
+    fn collect(&self, hit: impl Fn(&Box3) -> bool, found: &mut Vec<usize>) {
+        found.clear();
         if self.nodes.is_empty() {
-            return found;
+            return;
         }
         let mut stack = [0u32; QUERY_STACK];
         let mut pending = 1;
@@ -248,7 +275,6 @@ impl BoxTree {
             }
         }
         found.sort_unstable();
-        found
     }
 }
 
@@ -365,11 +391,19 @@ mod tests {
     fn query_matches_the_brute_force() {
         let boxes = random_boxes(500);
         let tree = BoxTree::new(boxes.clone());
+        let mut hits = Vec::with_capacity(boxes.len());
+        let storage = hits.as_ptr();
         for region in random_boxes(50) {
             let region = region.expanded(3.0);
             let expected: Vec<usize> = (0..boxes.len()).filter(|&i| boxes[i].intersects(&region)).collect();
             assert_eq!(tree.query(&region), expected);
+            tree.query_into(&region, &mut hits);
+            assert_eq!(hits, expected);
+            assert_eq!(hits.as_ptr(), storage);
         }
+        hits.push(0);
+        BoxTree::new(Vec::new()).query_into(&boxes[0], &mut hits);
+        assert!(hits.is_empty());
     }
 
     #[test]

@@ -1138,8 +1138,11 @@ fn the_weights_are_smooth_between_their_nodes_and_not_across_an_inner_one() {
         assert!((before - after).abs() > LEAST_JUMP, "{node}: {before} and {after}");
     }
     assert!(!blend.smooth_over(nodes[0], nodes[3]));
-    // Two nodes: the weights are lines, smooth between them.
-    assert!(LoftBlend::new(&[0.0, 1.0]).smooth_over(0.1, 0.9));
+    // The lines through two nodes continue unchanged on either side.
+    let pair = LoftBlend::new(&[0.0, 1.0]);
+    assert!(pair.smooth_over(0.1, 0.9));
+    assert!(pair.smooth_over(-2.0, 3.0));
+    assert!(!blend.smooth_over(-BESIDE_THE_NODE, BESIDE_THE_NODE));
 }
 
 /// The maps of the sections of two lofts between an arc and a line, over which rounds marched beyond the folds of the

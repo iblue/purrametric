@@ -5,13 +5,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Quadrature, Range, Roots,
-    SolveError, Transform, UpperBound, Vec3, classify, compare_exact, composed, cos_sin_derivative, same_parameter,
-    smaller_exact, sqrt,
+    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, LowerBound, MODEL_EXTENT, Placement, Quadrature, Range,
+    Roots, SolveError, Transform, UpperBound, Vec3, classify, compare_exact, composed, cos_sin_derivative,
+    same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
-use crate::approximation::{CurveApproximation, taylor_segment};
+use crate::approximation::{CurveApproximation, FACTORIALS, taylor_segment};
 use crate::bernstein::length_of;
 use crate::circle::Circle;
 use crate::curves_plane::PlaneHeight;
@@ -312,6 +312,18 @@ macro_rules! each {
             Curve::Surface($c) => $body,
         }
     };
+}
+
+/// Separation at corresponding parameters established by [`Curve::separations`] or [`SurfaceCurve::analytic_separation`].
+/// The two points are evaluated at its middle. The bound, where available, covers the entire interval.
+#[derive(Clone, Copy, Debug)]
+pub struct CurveSeparation {
+    /// The interval covered by the bound, in the parameter of both Curves.
+    pub range: Range,
+    /// The two points in the order of the Curves.
+    pub points: [Vec3; 2],
+    /// The upper bound on the distance, or none without a finite enclosure.
+    pub upper: Option<UpperBound>,
 }
 
 impl CurveEval for Curve {
@@ -777,6 +789,141 @@ impl Curve {
         taylor_segment(self, t0, t1)
     }
 
+    /// Enclose the separation at corresponding parameters over `range`. At displacement s
+    /// from the middle m the Taylor polynomial of the difference D contributes at most
+    /// Σ |D⁽ʲ⁾(m)| |s|ʲ/j! up to j = k − 1. The sum of both bounds of the k-th derivatives
+    /// times |s|ᵏ/k! bounds the remainder. Take the smallest enclosure over all finite orders.
+    /// The first order uses just the speeds and the two points. Without a finite derivative
+    /// bound the diameter of a box enclosing both Curves bounds their separation.
+    ///
+    /// Share the derivative bounds over equal parts. Estimate the number of parts from the
+    /// Taylor remainder alone at `target`, using orders that measure a derivative of the
+    /// difference. A speed bound alone gives no information about cancellation of the
+    /// two velocities across a knot. With no such order or insufficient budget, return
+    /// the enclosure over the whole range for local refinement. Every enclosure includes all
+    /// terms on its actual interval regardless of the estimate. A budget of one requests
+    /// the bound over the whole range, including at a single point.
+    ///
+    /// # Parameters
+    /// - `other` is the second Curve in the common parameter.
+    /// - `range` selects the parameter interval.
+    /// - `target` sets the desired accuracy for choosing the subdivision.
+    /// - `budget` limits the number of intervals returned.
+    ///
+    /// # Returns
+    /// An iterator of intervals with point pairs and, where finite, upper bounds on separation.
+    ///
+    /// # Preconditions
+    /// The interval is finite and within both domains. The target is finite and nonnegative
+    /// and the budget is at least one.
+    ///
+    /// # Cost
+    /// One set of derivative bounds per Curve, O(log budget) scalar work for the division,
+    /// one evaluation through at most third order per Curve per part. Without finite derivative
+    /// bounds, one bounding box per Curve. No allocation for the iterator.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Range, Vec3};
+    ///
+    /// let a = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let b = Curve::Line(Line::new(Vec3::Y, Vec3::X));
+    /// let mut bounds = a.separations(&b, Range::new(0.0, 2.0), LINEAR_RESOLUTION, 1);
+    /// let span = bounds.next().expect("one interval");
+    /// // The y displacement is constant and both velocities agree.
+    /// let distance = span.upper.expect("finite speeds").value();
+    /// assert!(distance >= 1.0 && distance < 1.0 + LINEAR_RESOLUTION);
+    /// ```
+    pub fn separations(
+        &self,
+        other: &impl CurveEval,
+        range: Range,
+        target: f64,
+        budget: usize,
+    ) -> impl ExactSizeIterator<Item = CurveSeparation> {
+        let (t0, t1) = (range.lo(), range.hi());
+        assert!(
+            pm_numerics::is_finite_range(t0, t1) && pm_numerics::is_finite_range(0.0, target) && budget > 0,
+            "a finite interval, finite nonnegative target and positive budget are required"
+        );
+        let mut rates = [UpperBound::INFINITY; 4];
+        if compare_exact(t0, t1, "the ends of the interval as given") == Ordering::Equal {
+            rates[0] = UpperBound::ZERO;
+        } else {
+            if let Some((a, b)) = self
+                .derivative_bounds_to_fourth(t0, t1)
+                .zip(other.derivative_bounds_to_fourth(t0, t1))
+            {
+                rates = std::array::from_fn(|i| a[i] + b[i]);
+            }
+            if !rates[0].is_finite()
+                && let Some((a, b)) = self.derivative_bound(t0, t1).zip(other.derivative_bound(t0, t1))
+            {
+                rates[0] = UpperBound::new(a) + UpperBound::new(b);
+            }
+        }
+        let order = rates.iter().rposition(|b| b.is_finite()).unwrap_or(0);
+        let half = (t1 - t0) / 2.0;
+        let fits = |count: usize| {
+            let h = half / (count as f64);
+            let mut factor = 1.0;
+            rates[..=order].iter().enumerate().any(|(j, rate)| {
+                factor *= h / ((j + 1) as f64);
+                j > 0
+                    && rate.is_finite()
+                    && compare_exact(
+                        rate.value() * factor,
+                        target,
+                        "an estimate for the division only, every resulting interval is checked",
+                    ) == Ordering::Less
+            })
+        };
+        let mut parts = 1;
+        if budget > 1 && !fits(1) && fits(budget) {
+            let mut left = 1;
+            parts = budget;
+            while parts - left > 1 {
+                let middle = left + (parts - left) / 2;
+                if fits(middle) {
+                    parts = middle;
+                } else {
+                    left = middle;
+                }
+            }
+        }
+        (0..parts).map(move |i| {
+            let interval = Range::new(
+                pm_numerics::part_bound(t0, t1, parts, i),
+                pm_numerics::part_bound(t0, t1, parts, i + 1),
+            );
+            let m = interval.middle();
+            let (a, b) = (self.derivatives(m, order), other.derivatives(m, order));
+            let mut sum = UpperBound::ZERO;
+            let mut bound = UpperBound::INFINITY;
+            let h = interval.reach_from(m);
+            let mut factor = UpperBound::new(1.0);
+            for (j, rate) in rates.iter().enumerate().take(order + 1) {
+                sum = sum + UpperBound::distance(a.at(j), b.at(j)) * factor;
+                factor = h.power(j + 1).over(LowerBound::new(FACTORIALS[j + 1]));
+                bound = bound.smaller(sum + *rate * factor);
+            }
+            if !bound.is_finite() {
+                let left = self.bounding_box(interval.lo(), interval.hi());
+                let right = other.bounding_box(interval.lo(), interval.hi());
+                let both = left.union(&right);
+                if !left.is_empty() && !right.is_empty() && both.is_finite() {
+                    bound = UpperBound::distance(both.min, both.max);
+                }
+            }
+            CurveSeparation {
+                range: interval,
+                points: [a.at(0), b.at(0)],
+                upper: bound.is_finite().then_some(bound),
+            }
+        })
+    }
+
     /// True where the searches take the curve over [t0, t1] by its Taylor pieces ([`Curve::approximate`]), as the
     /// searches stand: a line, a conic and a NURBS curve everywhere; a curve on a surface where the searches take its
     /// surface by Taylor patches ([`crate::Surface::has_taylor_patches`]) over the region over which the surface bounds
@@ -1220,8 +1367,9 @@ impl Curve {
     /// symmetric about 0 from its own bound; the first also within the box of the derivative
     /// ([`CurveEval::derivative_box`]), the fifth symmetric about 0 from its bound ([`Curve::fifth_derivative_bound`]).
     /// Where the fifth has no finite bound (a curve on a surface that bounds its derivatives up to the fourth order
-    /// only; a curve across a join where only the fourth or the fifth may jump), the fourth is symmetric about 0 from
-    /// its own bound, which holds it on both sides of such a join, and the fifth is the whole line. As in the Taylor
+    /// only, or a curve across a join where only the fourth or fifth may jump), use the symmetric bound of
+    /// the fourth and the whole line for the fifth. For a SurfaceCurve intersect the fourth with the signed
+    /// chain rule on the Surface and PCurve wherever both have enclosures. As in the Taylor
     /// patches, the error of the evaluations at the middle, some units in the last place, is not added. For the
     /// enclosures of the partial derivatives of the surfaces built on curves
     /// ([`crate::SurfaceEval::derivative_enclosures`]). Empty where a bound up to the fourth order is missing or not
@@ -1240,7 +1388,7 @@ impl Curve {
     ///
     /// # Cost
     /// The derivatives at the middle up to the fourth, the bounds over the range up to the fifth and the box of the
-    /// first; no allocation beyond theirs.
+    /// first. A SurfaceCurve also takes one enclosure of its Surface and PCurve. No allocation beyond theirs.
     ///
     /// # Examples
     /// ```
@@ -1257,6 +1405,13 @@ impl Curve {
     /// ```
     pub fn derivative_enclosures(&self, t0: f64, t1: f64) -> Option<[[Range; 3]; 5]> {
         let [b1, b2, b3, b4] = self.derivative_bounds_to_fourth(t0, t1)?;
+        let signed = match self {
+            Curve::Surface(curve) => curve.signed_fourth(t0, t1),
+            _ => None,
+        };
+        // A composed enclosure can certify the whole interval even
+        // where the per-piece derivative bounds stop at order three.
+        let b4 = signed.map_or(b4, |r| b4.smaller(UpperBound::length_over(r)));
         if ![b2, b3, b4].iter().all(|b| b.is_finite()) {
             return None;
         }
@@ -1274,11 +1429,17 @@ impl Curve {
             let boxed = Range::new(first_box.min.component(k), first_box.max.component(k));
             boxed.meet_exact(around[k]).unwrap_or(boxed)
         });
+        let mut fourth = centred(self.fourth_derivative(m), b4, b5);
+        if let Some(signed) = signed {
+            for (bound, coordinate) in fourth.iter_mut().zip(signed) {
+                *bound = bound.meet_exact(coordinate)?;
+            }
+        }
         Some([
             first,
             centred(Some(d.at(2)), b2, b3),
             centred(Some(d.at(3)), b3, b4),
-            centred(self.fourth_derivative(m), b4, b5),
+            fourth,
             centred(None, b5, UpperBound::new(f64::INFINITY)),
         ])
     }
@@ -1407,6 +1568,44 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn separation_bounds_compare_corresponding_parameters_even_on_a_point() {
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let other = Curve::Line(Line::new(Vec3::Y, Vec3::X));
+        for (a, b) in [(-1.0, 2.0), (1.0, 1.0)] {
+            let bound = line
+                .separations(&other, pm_numerics::Range::new(a, b), 0.0, 1)
+                .next()
+                .expect("one interval")
+                .upper
+                .expect("line bounds")
+                .value();
+            assert!((1.0..1.0 + 1e-14).contains(&bound));
+        }
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let opposite = circle.reversed();
+        let bound = circle
+            .separations(&opposite, pm_numerics::Range::new(0.0, std::f64::consts::PI), 0.0, 1)
+            .next()
+            .expect("one interval")
+            .upper
+            .expect("circle bounds");
+        assert!(bound.value() >= 4.0);
+        let range = pm_numerics::Range::new(0.0, std::f64::consts::PI);
+        let target = 1e-5;
+        let parts = circle.separations(&circle, range, target, crate::FIT_MAX_SPANS);
+        assert!(parts.len() > 1);
+        let mut start = range.lo();
+        for part in parts {
+            assert_eq!(part.range.lo(), start);
+            start = part.range.hi();
+            assert!(part.upper.expect("the fourth derivative is bounded").value() <= target);
+        }
+        assert_eq!(start, range.hi());
+        assert_eq!(circle.separations(&circle, range, target, 2).len(), 1);
     }
 
     #[test]
@@ -1725,7 +1924,7 @@ mod tests {
     /// piece, the fourth too (as the closed form gives it). On the quartic the centred form meets C‴ = 24 t exactly
     /// over [0, 0.1]: C‴(0.05) ± |C⁗| · 0.05 = [0, 2.4], so that a spread taken from the wrong order fails. Across
     /// the knot of a cubic, where its third derivative jumps, there are none. A curve on a torus, without a bound of
-    /// the fifth order, has them up to the fourth, that from its bound.
+    /// the fifth order, has them through fourth order by signed composition.
     #[test]
     fn the_enclosures_of_the_derivatives_hold_them_and_meet_them_on_a_quartic() {
         let frame = Frame::new(Vec3::new(1.0, -0.5, 0.2), Vec3::new(0.2, -0.3, 1.0), Vec3::X).expect("a frame");
@@ -1788,8 +1987,8 @@ mod tests {
         assert_eq!(cubic.derivative_enclosures(0.4, 0.6), None);
         assert!(cubic.derivative_enclosures(0.1, 0.4).is_some());
         // A loxodrome on a torus as a curve on it, which bounds its derivatives up to the fourth order (from the
-        // Taylor patches of the torus) but not the fifth: the fourth from its bound, symmetric, the fifth the whole
-        // line, the rest in the centred form.
+        // Taylor patches of the torus) but not the fifth. The fourth keeps the signs of the partials
+        // along the line. The fifth remains the whole line.
         let torus = Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
         let line = PCurve::Line2(crate::Line2::new(
             pm_numerics::Vec2::new(0.3, -1.0),
@@ -1800,12 +1999,20 @@ mod tests {
         assert_eq!(on.fifth_derivative_bound(t0, t1), None);
         let e = on.derivative_enclosures(t0, t1).expect("bounds up to the fourth order");
         let b4 = on.derivative_bounds_to_fourth(t0, t1).expect("bounds")[3].value();
-        assert_eq!(e[3], [Range::new(-b4, b4); 3]);
+        assert!(e[3].iter().all(|r| r.largest_magnitude() <= b4));
+        assert!(e[3][0].lo() > 0.0 && e[3][1].lo() > 0.0, "{:?}", e[3]);
         assert_eq!(e[4], [Range::ALL; 3]);
         for i in 0..ENCLOSURE_PLACES {
             let t = t0 + (t1 - t0) * i as f64 / (ENCLOSURE_PLACES - 1) as f64;
             let d = on.derivatives(t, MAX_DERIVATIVE_ORDER);
-            for (k, value) in [d.at(1), d.at(2), d.at(3)].iter().enumerate() {
+            // The product 2 cos(v) r(u) equals r(u+v) + r(u−v).
+            // Those harmonics have speeds 3/2 and 1/2 in the tilted frame.
+            let (u, v) = (0.3 + t, -1.0 + 0.5 * t);
+            let fourth = frame.radial(u) * 5.0
+                + frame.radial(u + v) * (81.0 / 16.0)
+                + frame.radial(u - v) * (1.0 / 16.0)
+                + frame.z() * (pm_numerics::sin(v) / 8.0);
+            for (k, value) in [d.at(1), d.at(2), d.at(3), fourth].iter().enumerate() {
                 for (coordinate, range) in e[k].iter().enumerate() {
                     let x = value.component(coordinate);
                     let slack = ENCLOSURE_SLACK * (1.0 + value.length());

@@ -1,20 +1,18 @@
 //! The surface of a blend between two supports: the cross section of a rolling ball, the chord of a chamfer or the
 //! conic arc between the contact points of a ball along an edge, folded to an analytic type (for a conic the extrusion
 //! or the sweep of its arc) where the edge and both supports keep the same shape under a motion along the edge,
-//! otherwise the procedural [`BlendSurface`], with its contact curves and cross curves.
-//!
-//! Not covered: the cross section `Curvature` and the smooth course of a parameter; a chamfer with offsets that vary
-//! and a conic that does not fold fail with [`BlendSurfaceError::Unsupported`].
+//! otherwise a fitted [`BlendSurface`] or a curvature strip with its two spring PCurves.
 
+use crate::{BlendDefinition, CurvatureStrip, SectionStop};
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_EXTENT,
-    Newton, Range, Roots, SolveError, TracedPoints, TracedPolyline, Transform, Vec2, Vec3, atan2, clamp_exact,
-    classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, larger_exact, largest_exact, part_bounds,
-    second_order_reach, sin, sinc, smaller_exact, smallest_exact,
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, JetScalar, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR,
+    MODEL_EXTENT, Newton, Range, Roots, SolveError, TracedPoints, TracedPolyline, Transform, Vec2, Vec3, atan2,
+    clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance, larger_exact, largest_exact,
+    part_bounds, second_order_reach, sin, sinc, smaller_exact, smallest_exact,
 };
 use pm_trace::{Module, Tagged, Trace, TraceValue};
 
@@ -194,8 +192,9 @@ impl Law {
     }
 
     /// The share of the way from `a` to `b` at `fraction`: 0 at `a`, 1 at `b`.
-    fn share(a: &Sample, b: &Sample, fraction: f64) -> f64 {
-        (fraction - a.at) / (b.at - a.at)
+    fn share<T: JetScalar>(a: &Sample, b: &Sample, fraction: T) -> T {
+        let start = T::constant(a.at);
+        fraction.minus(start).over(T::constant(b.at).minus(start))
     }
 
     /// The number at the share `t` of the way from `a` to `b`, measured from the nearer end: exactly `a` at 0, exactly
@@ -225,17 +224,27 @@ impl Law {
     /// # Cost
     /// O(1); one more evaluation for a part.
     pub fn at(&self, fraction: f64) -> f64 {
+        self.value_at(fraction, Self::between)
+    }
+
+    /// The polynomial of the course in the arithmetic of the fraction.
+    /// The caller supplies affine interpolation between two stored samples.
+    pub(crate) fn value_at<T: JetScalar>(&self, fraction: T, between: impl Copy + Fn(f64, f64, T) -> T) -> T {
         match self {
-            Law::Constant(value) => *value,
-            Law::Linear(a, b) => Law::between(a.value, b.value, Law::share(a, b, fraction)),
+            Law::Constant(value) => T::constant(*value),
+            Law::Linear(a, b) => between(a.value, b.value, Law::share(a, b, fraction)),
             Law::Smooth(a, b) => {
                 let t = Law::share(a, b, fraction);
-                Law::between(a.value, b.value, t * t * (3.0 - 2.0 * t))
+                between(
+                    a.value,
+                    b.value,
+                    t.times(t).times(T::constant(3.0).minus(t.scaled(2.0))),
+                )
             }
-            Law::Part(whole, f0, f1) => whole.at(Law::of_whole(*f0, *f1, fraction)),
+            Law::Part(whole, f0, f1) => whole.value_at(between(*f0, *f1, fraction), between),
             Law::Stretch(course, f0, f1) => {
                 let (polynomial, t0, t1) = course.stretch(*f0, *f1);
-                polynomial.at(Law::of_whole(t0, t1, fraction))
+                polynomial.value_at(between(t0, t1, fraction), between)
             }
         }
     }
@@ -952,6 +961,31 @@ impl BlendSection {
         self.ball_radius().filter(|radius| !radius.is_constant())
     }
 
+    /// The constant radius driving the two support offsets, independent
+    /// of the Curve joining the contacts. A varying radius, a chord width
+    /// or a chamfer specifies no constant ball radius.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None. Returns `None` if no constant radius was prescribed.
+    ///
+    /// # Cost
+    /// Constant time and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    /// let section = BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5));
+    /// assert_eq!(section.constant_ball_radius(), Some(2.0));
+    /// assert_eq!(section.constant_size(), None);
+    /// ```
+    pub fn constant_ball_radius(&self) -> Option<f64> {
+        let radius = self.ball_radius()?;
+        radius.is_constant().then(|| radius.at(0.0))
+    }
+
     /// The radius of the ball where the section is its arc ([`BlendSection::is_ball_arc`]) and the radius is the same
     /// along the whole edge; empty for a chamfer, whose two offsets are no radius ([`BlendSection::constant_offsets`]),
     /// and for a curve other than the arc, which is no circle.
@@ -969,8 +1003,7 @@ impl BlendSection {
     /// assert_eq!(BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5)).constant_size(), None);
     /// ```
     pub fn constant_size(&self) -> Option<f64> {
-        let radius = self.ball_radius().filter(|_| self.is_ball_arc())?;
-        radius.is_constant().then(|| radius.at(0.0))
+        self.constant_ball_radius().filter(|_| self.is_ball_arc())
     }
 
     /// The distances of the centre of the cross section from the left and the right support, where they are the same
@@ -995,10 +1028,7 @@ impl BlendSection {
     /// ```
     pub fn constant_offsets(&self) -> Option<[f64; 2]> {
         match self {
-            BlendSection::Ball { .. } => {
-                let radius = self.ball_radius()?;
-                radius.is_constant().then(|| [radius.at(0.0); 2])
-            }
+            BlendSection::Ball { .. } => self.constant_ball_radius().map(|r| [r; 2]),
             BlendSection::Chamfer(left, right) => {
                 (left.is_constant() && right.is_constant()).then(|| [left.at(0.0), right.at(0.0)])
             }
@@ -1437,28 +1467,10 @@ pub(crate) fn foot_on_edge(
         [reach.hi()],
         CORRECTOR_TARGET * speed,
     )?;
-    if is_minimum_of_distance(&edge(x[0]), q) {
+    if edge(x[0]).is_minimum_of_distance(q) {
         Ok(x[0])
     } else {
         Err(SolveError::NotConverged)
-    }
-}
-
-/// Whether the distance of `q` from an edge with the derivatives `d` up to the second at a stationary point has a
-/// minimum there, a foot, not the farthest point: its second derivative by the parameter |C′|² − (q − C) · C″ is
-/// positive. It vanishes where q lies at the centre of curvature; an offset of q by the linear resolution moves
-/// (q − C) · C″ by that times |C″|, and within it the foot is not decided.
-///
-/// # Cost
-/// O(1).
-fn is_minimum_of_distance(d: &CurveDerivatives, q: Vec3) -> bool {
-    match compare_with_tolerance(
-        (q - d.at(0)).dot(d.at(2)),
-        d.at(1).dot(d.at(1)),
-        LINEAR_RESOLUTION * d.at(2).length(),
-    ) {
-        Comparison::Less => true,
-        Comparison::Within | Comparison::Greater => false,
     }
 }
 
@@ -1555,14 +1567,13 @@ pub struct BandApex {
 /// edge.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContactCurve {
-    /// In space: a line or a circle.
+    /// The contact Curve in space at the same parameter as both PCurves.
     pub curve: Curve,
     /// On the surface of the blend: a line of constant place on the cross section.
     pub on_blend: PCurve,
-    /// On the support: a line of constant parameter, on a plane its line or circle in the coordinates of its frame, on
-    /// a sphere about another axis the fit through the parameters of its points.
+    /// The corresponding PCurve in the original frame of the support.
     pub on_support: PCurve,
-    /// The largest deviation between the three curves: 0 where all are exact, otherwise that of the fits.
+    /// The deviation allowance between the three Curves, zero when all three are exact.
     pub deviation: f64,
 }
 
@@ -1594,7 +1605,7 @@ impl ContactCurve {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blended {
     /// Folded a cylinder, torus or sphere for a circle, a plane, cone or cylinder for a chord, the extrusion or sweep of
-    /// its arc for a conic; otherwise a blend surface.
+    /// its arc for a conic. A fitted band uses a blend surface or the NURBS of a curvature strip.
     pub surface: Surface,
     /// The normal of `surface` points against the normal of the blend (away from the centre of the cross section).
     pub normal_reversed: bool,
@@ -1631,11 +1642,13 @@ enum CrossShape {
         /// The range of v that [`Blended::section_range`] gives, the arc with its reach.
         range: (f64, f64),
     },
-    /// The curvature-continuous curve between the contact points ([`CurvatureArc`]); v is its parameter, the lengths of
-    /// its pieces, ∓half their sum at the contact points.
+    /// The curvature-continuous curve between the contact points ([`CurvatureArc`]).
+    /// Folded v measures the piece lengths. Fitted v is normalized to ±1 at the springs.
     Curvature {
         /// The curve at the reference.
         arc: Box<CurvatureArc>,
+        /// The spring solve and its fitted data when no symmetry carries the section.
+        fit: Option<Arc<(BlendDefinition, CurvatureStrip)>>,
         /// The radius of the ball whose feet are the contact points, the springs.
         radius: f64,
         /// The range of v that [`Blended::section_range`] gives, the band with its reach.
@@ -2208,7 +2221,10 @@ impl Surface {
         opening: Option<Vec3>,
     ) -> Option<Result<f64, BlendSurfaceError>> {
         let cut = FoldCut::of(left, right, edge, t0, opening, None).ok()?;
-        Some(cut.radius_of_width(width).ok_or(BlendSurfaceError::NoSection(t0)))
+        Some(
+            cut.radius_of_width(width)
+                .ok_or(BlendSurfaceError::NoSection(SectionStop::limit(t0))),
+        )
     }
 
     /// The folded blend of `Surface::blend`, or empty where it does not fold (why is drawn as the step
@@ -2287,7 +2303,7 @@ impl Surface {
             return Err(NotFolded::CourseNotConstant);
         }
         let (left_surface, right_surface) = (left.surface(), right.surface());
-        let no_section = Ok(Err(BlendSurfaceError::NoSection(t0)));
+        let no_section = Ok(Err(BlendSurfaceError::NoSection(SectionStop::limit(t0))));
         // The ball of a width is the ball of the radius solved in the plane of the cross section, the same along the
         // whole edge, since the motion keeps the supports.
         let resolved;
@@ -2562,7 +2578,7 @@ impl Surface {
         t0: f64,
         t1: f64,
     ) -> Result<Blended, BlendSurfaceError> {
-        let no_section = Err(BlendSurfaceError::NoSection(t0));
+        let no_section = Err(BlendSurfaceError::NoSection(SectionStop::limit(t0)));
         let [mut cl, mut cr] = cross.feet;
         // About an axis a contact point on it is a pole, and beyond it there is no section.
         if let Symmetry::Rotation(_) = cross.symmetry {
@@ -2761,7 +2777,7 @@ impl Surface {
         // fold.
         let rotation = matches!(cross.symmetry, Symmetry::Rotation(_));
         let off_axis = |p: Vec3| classify(plane.coordinates(p).x, ON_AXIS) == Comparison::Greater;
-        let no_section = Ok(Err(BlendSurfaceError::NoSection(t0)));
+        let no_section = Ok(Err(BlendSurfaceError::NoSection(SectionStop::limit(t0))));
         let (shape, curve, toward, places) = match cross.curve {
             ProfileCurve::Conic { rho } => {
                 let Some(arc) = ConicArc::of_ball(centre, left, right, rho) else {
@@ -2790,6 +2806,7 @@ impl Surface {
                 };
                 let shape = CrossShape::Curvature {
                     arc: Box::new(arc),
+                    fit: None,
                     radius: cross.radius,
                     range: arc.place_range(),
                 };
@@ -2928,6 +2945,53 @@ fn contact_point(support: &Surface, position: Vec3, e: Vec3, v: f64) -> ContactP
 }
 
 impl Blended {
+    /// Distance travelled by the centre of the section over the part of its path in `span`.
+    /// A translation has unit speed. A rotation carries the centre on its own circle.
+    ///
+    /// # Parameters
+    /// - `span` selects the interval of the blend parameter.
+    ///
+    /// # Returns
+    /// The nonnegative length of the corresponding centre path in world coordinates.
+    ///
+    /// # Preconditions
+    /// The span is finite and lies in the domain of the blend.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] when the quadrature on a fitted path fails.
+    ///
+    /// # Cost
+    /// O(1) on a folded blend, otherwise a quadrature over the spans of the fit.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::Blended;
+    /// # use pm_numerics::Range;
+    /// # fn measure(blend: &Blended, a: f64, b: f64) {
+    /// let length = blend.centre_length(Range::spanning(a, b)).expect("a regular path");
+    /// assert!(length >= 0.0);
+    /// # }
+    /// ```
+    pub fn centre_length(&self, span: Range) -> Result<f64, SolveError> {
+        if let Some(surface) = self.procedural() {
+            return surface.centre_length(span.lo(), span.hi());
+        }
+        if let Some((_, strip, _)) = self.curvature() {
+            let region = Box2::new(Vec2::new(span.lo(), -1.0), Vec2::new(span.hi(), 1.0));
+            let (spans, _) = strip.net.spans(region);
+            return crate::eval::length_over_spans(
+                &spans,
+                |u| strip.centre(u),
+                |u| strip.centres.derivatives_at(strip.net.u_knots().reduce(u), 1)[1].length(),
+            );
+        }
+        let speed = match self.folded() {
+            Symmetry::Translation(_) => 1.0,
+            Symmetry::Rotation(frame) => frame.local(self.centre).radial_distance(),
+        };
+        Ok((span.hi() - span.lo()) * speed)
+    }
+
     /// The length of the blended edge `edge` over [t0, t1] as the blend reads it: for a blend surface along its course,
     /// continued beyond the data of the curve of the edge ([`BlendSurface::edge_length`]); for a folded one, whose
     /// edge goes on as it is, along the curve.
@@ -3036,7 +3100,126 @@ impl Blended {
         values
     }
 
-    /// The blend surface of a blend that does not fold; empty for a folded one.
+    /// The fitted ball course, its curvature strip and the profile
+    /// at the lower end of the selection, when present.
+    /// The strip uses the solver frames in the definition. Its net
+    /// shares storage with the Surface of the blend.
+    ///
+    /// # Cost
+    /// O(1), without copying any geometry.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(b: &pm_geometry::Blended) {
+    /// if let Some((d, strip, _)) = b.curvature() {
+    ///     assert!(strip.check_station(d.t0()).is_ok());
+    ///     assert!(strip.check_station(d.t1()).is_ok());
+    /// }
+    /// # }
+    /// ```
+    pub fn curvature(&self) -> Option<(&BlendDefinition, &CurvatureStrip, &CurvatureArc)> {
+        if let CrossShape::Curvature { fit, arc, .. } = &self.shape {
+            let (definition, strip) = fit.as_deref()?;
+            return Some((definition, strip, arc));
+        }
+        None
+    }
+
+    /// Assemble a curvature band from the fitted net and its spring solve.
+    /// Both reference contacts use the support frames supplied by the caller.
+    ///
+    /// # Parameters
+    /// - `definition` supplies the rolling ball, Edge and solver frames.
+    /// - `strip` is the accepted fit over the selected interval.
+    /// - `arc` is the reference profile at the lower end.
+    ///
+    /// # Preconditions
+    /// The strip covers the entire selection. The moving section,
+    /// centre, spring images and inverse have been checked. The net
+    /// is limited to the verified reach. Its two regular supports
+    /// and the Edge use the coordinates of the definition.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] when the radial direction at the left
+    /// spring does not resolve the orientation of the band.
+    ///
+    /// # Cost
+    /// Two net evaluations and one normal. One allocation for the
+    /// shared data and one for the reference section.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Blended, BlendDefinition, CurvatureArc, CurvatureStrip};
+    /// # fn band(d: BlendDefinition, strip: CurvatureStrip, arc: CurvatureArc) {
+    /// let b = Blended::with_curvature(d, strip, arc).unwrap();
+    /// assert_eq!(b.contact_places(), (-1.0, 1.0));
+    /// assert!(b.symmetry.is_none());
+    /// # }
+    /// ```
+    pub fn with_curvature(
+        definition: BlendDefinition,
+        strip: CurvatureStrip,
+        arc: CurvatureArc,
+    ) -> Result<Self, SolveError> {
+        let t_ref = definition.t0();
+        let selected = Range::new(t_ref, definition.t1());
+        let (a, b) = strip.net.u_knots().range();
+        assert!(
+            pm_numerics::equal_exact(
+                &Range::new(a, b).meet_exact(selected),
+                &Some(selected),
+                "the selection must be contained in the fit"
+            ),
+            "the curvature strip spans the selected interval"
+        );
+        let surface = Surface::Nurbs(strip.net.clone());
+        let domain = surface.domain(strip.net.knot_range()).range;
+        let range = (domain.min.y, domain.max.y);
+        let supports = [0, 1].map(|i| definition.given_support(i).surface().clone());
+        let centre = strip.centre(t_ref);
+        let contact_ref = [0, 1].map(|i| {
+            let v = [-1.0, 1.0][i];
+            let uv = definition.given_place(i, strip.springs[i].eval(t_ref));
+            ContactPoint {
+                position: surface.eval(t_ref, v),
+                uv,
+                v,
+            }
+        });
+        let ray = contact_ref[0].position - centre;
+        let radius = ray.length();
+        let outward = ray.normalized().ok_or(SolveError::Singular)?;
+        let normal_reversed = match surface
+            .normal(t_ref, -1.0)
+            .side_within(outward, radius, LINEAR_RESOLUTION)
+        {
+            Comparison::Less => true,
+            Comparison::Greater => false,
+            Comparison::Within => return Err(SolveError::Singular),
+        };
+        let shoulder = (arc.shoulder() - centre).normalized().ok_or(SolveError::Singular)?;
+        Ok(Self {
+            surface,
+            normal_reversed,
+            symmetry: None,
+            t_ref,
+            contact_ref,
+            supports,
+            centre,
+            shoulder,
+            shape: CrossShape::Curvature {
+                arc: Box::new(arc),
+                fit: Some(Arc::new((definition, strip))),
+                radius,
+                range,
+            },
+            map: PlaceMap::Same,
+            beta: 0.0,
+        })
+    }
+
+    /// The procedural Surface of a circle, chord or conic. A fitted
+    /// curvature band exposes its own data through [`Self::curvature`].
     ///
     /// # Cost
     /// O(1).
@@ -3151,7 +3334,7 @@ impl Blended {
     /// # Cost
     /// O(1).
     pub fn folded_band_folds(&self, u0: f64) -> Option<f64> {
-        assert!(self.procedural().is_none(), "the closed form of a folded blend");
+        assert!(self.symmetry.is_some(), "the closed form of a folded blend");
         // A chord, a conic and a curvature-continuous curve fold only where they stay off the axis, so their bands
         // never fold over it.
         if let CrossShape::Chord { .. } | CrossShape::Conic { .. } | CrossShape::Curvature { .. } = self.shape {
@@ -3183,7 +3366,7 @@ impl Blended {
     /// # Cost
     /// O(1).
     pub fn folded_centre_at(&self, u: f64) -> Vec3 {
-        assert!(self.procedural().is_none(), "the closed form of a folded blend");
+        assert!(self.symmetry.is_some(), "the closed form of a folded blend");
         self.folded().motion(u - self.t_ref).apply_point(self.centre)
     }
 
@@ -3197,7 +3380,7 @@ impl Blended {
     /// # Cost
     /// An inversion of each support at the moved contact point.
     pub fn folded_start_places(&self, u: f64) -> Option<[Vec2; 2]> {
-        assert!(self.procedural().is_none(), "the closed form of a folded blend");
+        assert!(self.symmetry.is_some(), "the closed form of a folded blend");
         let at = |side: SupportSide| {
             let reference = &self.contact_ref[side.index()];
             self.supports[side.index()].uv_of(self.folded_contact_at(side, u), reference.uv)
@@ -3214,7 +3397,7 @@ impl Blended {
     /// # Cost
     /// O(1).
     pub fn folded_contact_at(&self, side: SupportSide, u: f64) -> Vec3 {
-        assert!(self.procedural().is_none(), "the closed form of a folded blend");
+        assert!(self.symmetry.is_some(), "the closed form of a folded blend");
         self.folded()
             .motion(u - self.t_ref)
             .apply_point(self.contact_ref[side.index()].position)
@@ -3236,7 +3419,7 @@ impl Blended {
     /// O(1), or the fit on a sphere about another axis.
     pub fn folded_contact(&self, side: SupportSide, u0: f64) -> Result<ContactCurve, BlendSurfaceError> {
         assert!(
-            self.procedural().is_none() && self.pole(side).is_none(),
+            self.symmetry.is_some() && self.pole(side).is_none(),
             "the closed form of a folded blend, of a side without a pole"
         );
         let point = self.contact_ref[side.index()];
@@ -3281,12 +3464,15 @@ impl Blended {
                     unreachable!("a contact curve about an axis is a circle")
                 };
                 // u runs about the axis of the sphere: from the contact point on, by the winding per turn.
-                let winding = sphere.winding_of(circle).ok_or(BlendSurfaceError::NoSection(u0))?;
+                let winding = sphere.winding_of(circle).ok_or_else(|| {
+                    let rejected = crate::SectionRejection::Contact(circle.eval(u0));
+                    BlendSurfaceError::NoSection(SectionStop::unresolved(u0, rejected))
+                })?;
                 let near = |t: f64| Vec2::new(point.uv.x + winding * (t - self.t_ref) / TAU, point.uv.y);
                 let exact = |t: f64| support.uv_of(circle.eval(t), near(t)).ok_or(SolveError::NotConverged);
                 let (pcurve, error) = support
                     .fit_pcurve(vec![u0, u0 + TAU], Some(Vec2::new(winding, 0.0)), exact)
-                    .map_err(|_| BlendSurfaceError::NoSection(u0))?;
+                    .map_err(|error| BlendSurfaceError::contact_fit((u0, u0 + TAU), error))?;
                 deviation = error;
                 pcurve
             }
@@ -3485,7 +3671,10 @@ impl Blended {
     /// the cross section of the fit at u (the line and the conic) or the radius of the exact ball; folded the cross
     /// section at the reference moved along the edge.
     ///
-    /// Which side of the sheet a point lies on, in the cross section, for every kind.
+    /// # Preconditions
+    /// The section is planar. For a fitted curvature strip
+    /// [`CurvatureStrip::radial_place`] gives the distance together
+    /// with the station.
     ///
     /// # Parameters
     /// - `x`: the point, anywhere in space.
@@ -3532,6 +3721,10 @@ impl Blended {
     /// assert!(chord.beyond_section(centre, 2.0, centre, left) < 0.0);
     /// ```
     pub fn beyond_section(&self, x: Vec3, u: f64, centre: Vec3, left: Vec3) -> f64 {
+        assert!(
+            self.curvature().is_none(),
+            "a planar section has a distance at a given station"
+        );
         match &self.shape {
             CrossShape::Arc { .. } => (x - centre).length() - (left - centre).length(),
             CrossShape::Chord { middle, .. } => match self.procedural() {
@@ -3556,7 +3749,6 @@ impl Blended {
                     arc.transformed(&motion).beyond(x, centre)
                 }
             },
-            // A curvature-continuous curve folds always as well.
             CrossShape::Curvature { arc, .. } => {
                 let motion = self.folded().motion(u - self.t_ref);
                 arc.transformed(&motion).beyond(x)
@@ -3871,8 +4063,10 @@ impl Blended {
     /// v_right.
     ///
     /// # Preconditions
-    /// `p` lies on the surface.
+    /// This blend folds and `p` lies on its Surface. For a fitted
+    /// Surface use its parameter pair directly in [`Self::place_of`].
     pub fn place(&self, p: Vec3, near_u: f64) -> Vec2 {
+        assert!(self.symmetry.is_some(), "a closed form place requires a folded blend");
         // The extrusion and the sweep of a conic or a curvature-continuous curve have no inversion in closed form of
         // their own: the cross section through p by the motion, and the place on the curve of p moved back into the
         // reference.
@@ -3881,7 +4075,7 @@ impl Blended {
             (u, self.folded().motion(self.t_ref - u).apply_point(p))
         };
         match &self.shape {
-            CrossShape::Conic { arc, .. } if self.procedural().is_none() => {
+            CrossShape::Conic { arc, .. } if self.symmetry.is_some() => {
                 let (u, back) = through();
                 return Vec2::new(u, arc.place_of(back));
             }
@@ -4107,8 +4301,25 @@ impl Blended {
     /// For a blend surface those of [`BlendSurface::section_through`]; none for a folded blend.
     ///
     /// # Cost
-    /// Folded O(1); otherwise that of [`BlendSurface::section_through`].
+    /// Folded O(1). A fitted strip solves [`CurvatureStrip::radial_place`],
+    /// returning the station of the ray through the point. Other profiles
+    /// use [`BlendSurface::section_through`].
     pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
+        if let Some((_, strip, _)) = self.curvature() {
+            let (start, end) = strip.net.u_knots().range();
+            let (lo, hi) = self.section_range();
+            let region = self.surface_region((start, end), (lo, hi));
+            let u = clamp_exact(
+                strip.net.u_knots().reduce(near_u),
+                start,
+                end,
+                "clip the seed to the search",
+            );
+            let (uv, _) = strip
+                .radial_place(p, Vec2::new(u, 0.0), region)
+                .map_err(SectionThroughError::Solve)?;
+            return Ok(self.place_of(uv, near_u).x);
+        }
         match self.procedural() {
             Some(b) => b.section_through(p, near_u),
             None => Ok(self.folded_section_through(p, near_u)),
@@ -4157,6 +4368,15 @@ impl Blended {
     /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge, and where the foot lies beyond
     /// the data the pieces of the continuation up to that end of the grown range, on first use.
     pub fn ball_through(&self, centre: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
+        if let Some((definition, strip, _)) = self.curvature() {
+            let edge = definition.edge();
+            let (a, b) = strip.net.u_knots().range();
+            let range = Range::new(a, b);
+            let seed = strip.net.u_knots().reduce(near_u);
+            let u =
+                foot_on_edge(|t| edge.derivatives(t, 2), centre, seed, range).map_err(SectionThroughError::Solve)?;
+            return Ok(self.place_of(Vec2::new(u, 0.0), near_u).x);
+        }
         if let Some(b) = self.procedural() {
             let q = b.placement().inverse().apply_point(centre);
             let (t0, t1) = b.range();
@@ -4216,8 +4436,7 @@ impl Blended {
             // where it does not converge, that end is the foot (the one nearer to the start where both are).
             let foot_at_end = || {
                 let feet = (0..2).filter(|&k| {
-                    slopes[k] == Some(Comparison::Within)
-                        && is_minimum_of_distance(&b.edge().derivatives(ends[k], 2), q)
+                    slopes[k] == Some(Comparison::Within) && b.edge().derivatives(ends[k], 2).is_minimum_of_distance(q)
                 });
                 feet.min_by(|&i, &j| {
                     compare_exact(
@@ -4327,7 +4546,7 @@ impl Blended {
     /// The curve to the cross curve on the surface, which the geometry has no general way to build. For a
     /// blend surface the curve on it along the line u = const, exactly on the surface.
     pub fn cross_curve(&self, u: f64) -> Curve {
-        if self.procedural().is_some() {
+        if self.symmetry.is_none() {
             return Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), self.cross(u))));
         }
         match &self.shape {
@@ -4610,14 +4829,21 @@ mod tests {
     fn a_section_knows_its_sizes_over_both_courses_and_a_chamfer_has_no_radius() {
         let round = BlendSection::circular(Law::Constant(2.0));
         assert_eq!(round.constant_size(), Some(2.0));
+        let conic = BlendSection::conic(Law::Constant(2.0), Law::Constant(0.5));
+        assert_eq!(conic.constant_ball_radius(), round.constant_ball_radius());
+        assert_eq!(conic.constant_ball_radius(), Some(2.0));
+        assert_eq!(conic.constant_size(), None);
+        assert_eq!(conic.constant_offsets(), round.constant_offsets());
         assert_eq!(round.constant_offsets(), Some([2.0, 2.0]));
         let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 4.0 });
         let round_growing = BlendSection::circular(growing.clone());
         assert_eq!(round_growing.constant_offsets(), None);
+        assert_eq!(round_growing.constant_ball_radius(), None);
         let chord = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(3.0));
         assert_eq!(chord.constant_size(), None, "two offsets are no radius");
         assert_eq!(chord.constant_offsets(), Some([2.0, 3.0]));
         let same = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0));
+        assert_eq!(same.constant_ball_radius(), None);
         assert_eq!(same.constant_size(), None, "not even where they are equal");
         assert_eq!((chord.min_size(), chord.max_size()), (2.0, 3.0));
         let beyond = BlendSection::Chamfer(Law::Constant(-0.5), Law::Constant(3.0));
@@ -4850,8 +5076,13 @@ mod tests {
     fn a_width_has_no_radius_of_its_own_until_its_ball_is_solved() {
         let width = chord_width(2.0);
         assert_eq!(
-            (width.ball_radius(), width.constant_size(), width.constant_offsets()),
-            (None, None, None)
+            (
+                width.ball_radius(),
+                width.constant_ball_radius(),
+                width.constant_size(),
+                width.constant_offsets()
+            ),
+            (None, None, None, None)
         );
         assert_eq!((width.min_size(), width.max_size()), (2.0, 2.0));
         let solved = width.with_ball_radius(3.0);

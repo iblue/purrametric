@@ -656,34 +656,51 @@ impl<'s> Gap<'s> {
         decided
     }
 
-    /// [`Gap::banded`] by one certificate of the derivatives of a signed distance over the rectangle, for any surface
-    /// P: the certificate holds the function between its least and its most over the rectangle ([`Proof::least`],
-    /// [`Proof::most`]), widened by what it misses of the gap. Its remainder, a bound of the fourth derivatives of the
-    /// gap by intervals, grows with the fourth power of the rectangle and does not see that the gap is flat where the
-    /// surfaces lie on each other: on a cylinder of radius 8 it holds a rectangle of a quarter of a millimetre.
+    /// Enclosures of the oriented gap over the rectangle and at its centre,
+    /// in that order. Both come from the same signed distance certificate.
+    /// Its Taylor remainder is needed only for the whole rectangle. Empty
+    /// where P has no ribbon or distances are measured at individual feet.
     ///
     /// # Preconditions
-    /// The gap is a signed distance.
+    /// The rectangle is bounded and lies in the domain of P.
     ///
     /// # Cost
     /// A ribbon of P over the rectangle and its certificate ([`Gap::enclosure`]).
-    fn banded_by_derivatives(&self, piece: Box2, tol: f64) -> Banded {
+    pub(crate) fn distance_bounds(&self, piece: Box2) -> Option<(Range, Range)> {
+        if matches!(self.other, Other::Foot(..)) {
+            return None;
+        }
         let half = (piece.max - piece.min) * 0.5;
-        let Some(ribbon) = Ribbon::of(
+        let ribbon = Ribbon::of(
             self.surface,
             piece.center(),
             Vec2::new(half.x, 0.0),
             Vec2::new(0.0, half.y),
-        ) else {
-            return Banded::Unknown;
-        };
-        let Some(enclosure) = self.enclosure(&ribbon, None) else {
-            return Banded::Unknown;
-        };
+        )?;
+        let enclosure = self.enclosure(&ribbon, None)?;
         let proof = enclosure.certificate.proof();
         let missed = Range::point(enclosure.missed.over_whole());
         let lo = Range::point(proof.least()).minus(missed).lo();
         let hi = Range::point(proof.most()).plus(missed).hi();
+        Some((
+            Range::new(lo, hi),
+            enclosure.certificate.centre.derivative(0).derivative(0),
+        ))
+    }
+
+    /// The smooth spans over which the gap is bounded.
+    pub(crate) fn span_regions(&self, region: Box2) -> impl ExactSizeIterator<Item = Box2> {
+        self.surface.span_regions(region)
+    }
+
+    /// [`Gap::banded`] by the signed bounds from [`Gap::distance_bounds`].
+    /// The fourth-order remainder grows with the size of the rectangle
+    /// even where the surfaces coincide.
+    fn banded_by_derivatives(&self, piece: Box2, tol: f64) -> Banded {
+        let Some((range, _)) = self.distance_bounds(piece) else {
+            return Banded::Unknown;
+        };
+        let (lo, hi) = range.ends();
         let against = |bound: f64, level: f64| {
             compare_exact(
                 bound,
@@ -696,7 +713,7 @@ impl<'s> Gap<'s> {
         } else if against(lo, tol) == Ordering::Greater || against(hi, -tol) == Ordering::Less {
             Banded::Beyond
         } else {
-            Banded::Open(Range::new(lo, hi))
+            Banded::Open(range)
         }
     }
 
@@ -2659,8 +2676,7 @@ impl<'s> Crest<'s> {
         let stops: Vec<f64> = nodes.iter().map(|n| n.s).collect();
         let values: Vec<Vec2> = nodes.iter().map(|n| self.uv(n.s, n.t)).collect();
         let rates: Vec<Vec2> = nodes.iter().map(|n| self.uv(1.0, n.turn)).collect();
-        let (pieces, _) = Pieces::interpolating(&stops, &values, &rates, SplineEnds::Open([None, None])).ok()?;
-        let points: Vec<_> = (0..stops.len() - 1).map(|i| pieces.bezier(i)).collect();
+        let (points, _) = Pieces::interpolating_bezier(&stops, &values, &rates, SplineEnds::Open([None, None])).ok()?;
         let curve = NurbsCurve2::from_c2_quintics(&stops, &points, None).ok()?;
         Some(PCurve::Nurbs2(Arc::new(curve)))
     }

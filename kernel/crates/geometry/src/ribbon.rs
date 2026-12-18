@@ -332,6 +332,41 @@ impl Ribbon {
     /// # Cost
     /// Some sixty operations on ranges; no allocation.
     pub fn points(&self, i: usize, j: usize, across: Range) -> [[Range; 3]; RIBBON_POINTS] {
+        let terms = self.coefficients(i, j, across, |d| d);
+        let widening = Range::around(0.0, self.deviation(i, j).value());
+        terms.map(|p| p.map(|x| x.plus(widening)))
+    }
+
+    /// Subtract a constant displacement before projecting the polynomial.
+    /// The derivatives and the enclosure of the remainder are unchanged.
+    pub(crate) fn displaced(mut self, d: [Range; 3]) -> Self {
+        let p = self.derivatives[0][0];
+        self.derivatives[0][0] = std::array::from_fn(|i| p[i].minus(d[i]));
+        self
+    }
+
+    /// Enclose the scalar product with every vector in `axis`. Project
+    /// the Taylor coefficients before ranging over the parameters. The
+    /// projected remainder is bounded by the product of the two norms.
+    ///
+    /// # Preconditions
+    /// As for [`Self::points`].
+    pub(crate) fn projected_over(&self, i: usize, j: usize, across: Range, axis: [Range; 3]) -> Range {
+        let terms = self.coefficients(i, j, across, |d| [pm_numerics::dot_of_ranges(d, axis)]);
+        let hull = terms[1..].iter().fold(terms[0][0], |h, [x]| h.union(*x));
+        let error = self.deviation(i, j) * UpperBound::length_over(axis);
+        hull.plus(Range::around(0.0, error.value()))
+    }
+
+    /// Bernstein coefficients of the Taylor polynomial under a fixed
+    /// linear map. The caller supplies the corresponding remainder.
+    fn coefficients<const K: usize>(
+        &self,
+        i: usize,
+        j: usize,
+        across: Range,
+        map: impl Fn([Range; 3]) -> [Range; K],
+    ) -> [[Range; K]; RIBBON_POINTS] {
         assert!(
             compare_exact(
                 across.lo(),
@@ -345,11 +380,10 @@ impl Ribbon {
                 ) != Ordering::Greater,
             "a range across a ribbon lies in [−1, 1], got {across:?}"
         );
-        let widening = Range::around(0.0, self.deviation(i, j).value());
         let zero = Range::point(0.0);
         // The sum of the terms of the cubic per point, of the coefficients of the powers of s times the weights of
         // the powers at the point. A derivative of an order above the degree of the polynomial has none.
-        let mut sums = [[zero; 3]; RIBBON_POINTS];
+        let mut sums = [[zero; K]; RIBBON_POINTS];
         if let Some(rest) = (self.order - 1).checked_sub(i + j) {
             // tᵇ over the range across.
             let mut powers = [Range::point(1.0); RIBBON_POINTS];
@@ -363,9 +397,9 @@ impl Ribbon {
             for a in 0..=rest {
                 // The a-th derivative along s at s = 0 of the derivative of the polynomial, as a polynomial along t
                 // over the range: Σ_b d[a + i][b + j] · tᵇ / b!.
-                let mut along = [zero; 3];
+                let mut along = [zero; K];
                 for b in 0..=rest - a {
-                    let term = self.derivatives[a + i][b + j];
+                    let term = map(self.derivatives[a + i][b + j]);
                     for (c, value) in along.iter_mut().zip(term) {
                         *c = c.plus(value.times(powers[b]).over(Range::point(FACTORIALS[b])));
                     }
@@ -384,7 +418,7 @@ impl Ribbon {
             }
         }
         let three = Range::point(3.0);
-        sums.map(|sum| sum.map(|c| c.over(three).plus(widening)))
+        sums.map(|sum| sum.map(|c| c.over(three)))
     }
 }
 
@@ -674,9 +708,20 @@ mod tests {
             let at = exact(&surface, centre, along, across, i, j);
             assert!(holds(ribbon.at_centre(i, j), at), "{name}: ∂s{i} ∂t{j} at the centre");
             let whole = ribbon.over(i, j, Range::new(-1.0, 1.0));
+            let displacement = Vec3::new(1.0, -0.5, -1.0);
+            let shifted = ribbon.displaced(Range::coordinates_of(displacement));
+            let axis = [Range::new(0.5, 1.0), Range::point(-1.0), Range::point(2.0)];
+            let projection = shifted.projected_over(i, j, Range::new(-1.0, 1.0), axis);
             for (s, t) in [(-1.0, -1.0), (1.0, 1.0), (0.3, -0.7), (0.0, 0.0), (-0.5, 1.0)] {
                 let d = exact(&surface, centre + along * s + across * t, along, across, i, j);
                 assert!(holds(whole, d), "{name}: ∂s{i} ∂t{j} at ({s}, {t})");
+                let p = if i + j == 0 { d - displacement } else { d };
+                for x in [0.5, 0.75, 1.0] {
+                    let direction = Vec3::new(x, -1.0, 2.0);
+                    let value = direction.dot(p);
+                    let error = direction.length() * slack(d);
+                    assert!(projection.lo() - error <= value && value <= projection.hi() + error);
+                }
             }
         }
     }

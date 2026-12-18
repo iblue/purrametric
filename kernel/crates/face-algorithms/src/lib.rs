@@ -212,18 +212,55 @@ pub enum Transition {
     Touching,
 }
 
-/// A place where a curve meets the boundary of a face or lies on it for a while.
+/// A connected place where a Curve meets the boundary of a Face. Established by
+/// [`FaceAlgorithmsFaceRef::crossings`]. The ordered bounds include stretches classified on the
+/// boundary within tolerance. The individual Lane spans retain the measured hits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crossing {
     /// The parameter of the curve where the place begins.
     pub t0: f64,
-    /// Where it ends: equal to `t0` for a hit in a point, larger where the curve lies on the boundary in between.
+    /// Where this place ends. See [`Crossing::in_a_point`] for the extent of the hits themselves.
     pub t1: f64,
     /// The lanes met, in the order along the curve: one in the interior of a lane, two at a vertex, a chain where the
     /// curve runs along the boundary across a vertex.
     pub lanes: Vec<LaneSpan>,
     /// From the side before `t0` to the side after `t1`.
     pub kind: Transition,
+}
+
+impl Crossing {
+    /// Whether every Lane met here was hit in a point. The bounds of the crossing can still be apart
+    /// where hits join at a Vertex or a stretch reaches a Curve end within tolerance.
+    ///
+    /// # Preconditions
+    /// The spans are those of the original Curve intersections.
+    ///
+    /// # Returns
+    /// True exactly when none of the Lane spans follows the boundary over an interval.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// O(number of Lane spans), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(hit: &pm_face_algorithms::Crossing) {
+    /// if hit.in_a_point() {
+    ///     assert!(hit.lanes.iter().all(|span| span.t0 == span.t1));
+    /// }
+    /// # }
+    /// ```
+    pub fn in_a_point(&self) -> bool {
+        self.lanes.iter().all(|span| {
+            pm_numerics::compare_exact(
+                span.t1,
+                span.t0,
+                "the ends of a Lane span are equal by construction for a hit in a point",
+            ) == std::cmp::Ordering::Equal
+        })
+    }
 }
 
 /// Where a line crosses the boundary of a solid ([`FaceAlgorithmsBodyRef::line_crossings`]).

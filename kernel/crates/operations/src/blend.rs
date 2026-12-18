@@ -24,8 +24,8 @@
 //! ([`plain_blend`]). Where it still fails on an older round in the way of its ball, that round is taken out and built
 //! again after the new one, as one more round ([`reblend`]).
 //!
-//! The body keeps its ID and name. A failure is found after parts of the body were written, on the working copy of
-//! the feature, which the failed feature discards.
+//! The Body keeps its ID and name. The operation retains the input World until the final round succeeds.
+//! Every failed attempt leaves the caller with that same version, including after partial writes in sewing.
 //!
 //! # Limits
 //!
@@ -75,7 +75,7 @@
 //!   ends at its apex on the axis and the blends beside it meet each other below it (`trace::trimmed_folds`). Where
 //!   those blends do not meet, fold themselves or change their support on the side of the fold,
 //!   [`BlendUnsupported::Fold`]; a fold at the end of a chain or around a ring edge, where no blend takes over, and
-//!   every fold of a procedural blend surface stay [`BlendError::TooBig`].
+//!   every fold of a procedural blend surface stay [`BlendError::NoSection`].
 //! - **Creases across a chain:** where an edge goes on almost along itself at a vertex and both of its faces end there
 //!   in a slight crease (a twisted sweep at a jump of the curvature of its path), the contact curves of both sides
 //!   cross the edges of the crease at different places. At a valley the blends and the faces cut each other in curves
@@ -112,8 +112,8 @@ use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_face_algorithms::pair_tolerance;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::CurveEval;
 use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, SectionStop};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
 use pm_oriented_geometry::OrientedFaceRef;
@@ -199,7 +199,7 @@ pub enum Propagation {
 pub const WIDE_KINK: f64 = std::f64::consts::PI / 36.0;
 
 /// The largest kink of a chain at a vertex over which every other blend goes on along the next edge, in radians: a
-/// tenth of a degree.
+/// tenth of a degree, whatever the radius; beyond it the round ends at the vertex, capped by the faces there.
 pub const NARROW_KINK: f64 = std::f64::consts::PI / 1800.0;
 
 impl Propagation {
@@ -391,6 +391,9 @@ pub struct BlendResult {
 pub struct BlendFailure {
     /// Why the blend failed, as reported.
     pub error: BlendError,
+    /// Where the overflow policy also tried a notch, the original rejection before that change of
+    /// arrangement. Both errors refer to the same input World. Numerical retries keep their first error.
+    pub before_notch: Option<Box<BlendError>>,
     /// Whether the failure may come from an older round in the way of a chain: the error may
     /// ([`BlendError::may_reach_an_older_round`]) and the body has such a round ([`reblend`]). Only then is the
     /// rebuild of [`OlderRounds::Rebuild`] worth a run; without such a round it fails at once. Under
@@ -408,6 +411,7 @@ impl BlendFailure {
     fn unexplained(error: BlendError) -> BlendFailure {
         BlendFailure {
             error,
+            before_notch: None,
             may_come_from_an_older_round: false,
             met_opposite_round: false,
         }
@@ -429,36 +433,38 @@ struct Met {
 /// Runs `run`, a run of a blend with `options` whose passes of phase B note in `met` what they met, and where it fails
 /// after keeping the edge of a support the ball never stood on ([`Met::kept_beyond`]), runs it once more on the world
 /// as it was, with the notch there ([`BlendOptions::notch_beyond`]): the table of overflows keeps such an edge only
-/// where the blend can be built with it. The failure of the second run stands.
+/// where the blend can be built with it. Preserve both failures if neither arrangement succeeds.
+/// On failure restore the caller's World, including smooth flags and any partial writes in sewing.
 ///
 /// # Errors
 /// Those of `run`.
 ///
 /// # Cost
 /// A clone of the world, O(1); a second run only after such a failure, counted as [`Counter::BlendReruns`].
-fn notching_beyond_where_kept_fails<T, E>(
+fn notching_beyond_where_kept_fails<T>(
     world: &mut World,
-    options: BlendOptions,
+    mut options: BlendOptions,
     met: &Met,
-    mut run: impl FnMut(&mut World, BlendOptions) -> Result<T, E>,
-) -> Result<T, E> {
+    mut run: impl FnMut(&mut World, BlendOptions) -> Result<T, BlendFailure>,
+) -> Result<T, BlendFailure> {
     let before = world.clone();
-    let retry = !options.notch_beyond;
-    let notching = BlendOptions {
-        notch_beyond: true,
-        ..options.clone()
-    };
-    match run(world, options) {
-        Err(_) if retry && met.kept_beyond.get() => {
-            *world = before;
+    let first = run(world, options.clone());
+    let result = match first {
+        Err(original) if !options.notch_beyond && met.kept_beyond.get() => {
+            *world = before.clone();
+            options.notch_beyond = true;
             Trace::count(Counter::BlendReruns, 1);
-            run(world, notching)
+            run(world, options).map_err(|failure| BlendFailure {
+                before_notch: Some(Box::new(original.error)),
+                ..failure
+            })
         }
         result => result,
-    }
+    };
+    result.inspect_err(|_| *world = before)
 }
 
-/// With what a piece of a sheet was cut, for the message.
+/// The participant carrying a boundary or meeting a piece of the sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SewPartner {
     /// A face of the body.
@@ -535,10 +541,9 @@ pub enum BlendError {
     ChainConflict(VertexId),
     /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
     Consumed(EdgeId),
-    /// No ball of the radius fits at t: the edge is more tightly curved than the radius, or the radius does not fit
-    /// between the faces. Not where the band of a folded blend folds beyond its axis between two joints of its chain:
-    /// it is trimmed there, and the blends beside it take over.
-    TooBig(EdgeId, f64),
+    /// The requested cross sections could not be built along the Edge. The stop
+    /// distinguishes a geometric size limit from an unresolved calculation.
+    NoSection(EdgeId, SectionStop),
     /// The contact curve does not reach the rim of its support near the vertex, where the face that caps the blend
     /// would cut it.
     NoCap(VertexId),
@@ -551,17 +556,22 @@ pub enum BlendError {
     /// A corner of the sheet, a group of points or an edge of the sewing would need this tolerance, above the largest
     /// local tolerance.
     ToleranceExceeded(Vec3, f64),
+    /// Agreement between a boundary Curve and its PCurve on the participant could not be established.
+    UnverifiedBoundary(SewPartner, Box<pm_geometric_algorithms::UnverifiedInterval>),
     /// Two vertices of the body fall into one group of the sewing: the body has a detail below the minimum size.
     BelowMinimumSize(VertexId, VertexId),
-    /// For a gap in the rim of a crossing face there is no single path along its cuts with the sheet, or the face
-    /// would be lost and rerouted at once; or its cut with a face of the blend crosses the cut of another face of the
-    /// body with it, where the two would need a new edge between them. The face is one of the body the round was given:
-    /// of a support split by its contact curves in the sewing, the support.
-    Unclosed(FaceId),
+    /// The boundary of this Face has no unique continuation with the required material
+    /// and partner. Names the Face in the original Body. For an unresolved interval,
+    /// the two points delimit the opening on the wall or the cut that lost its partner.
+    Unclosed(FaceId, Option<Box<[Vec3; 2]>>),
     /// The sheet passes through the face inside it, where both stay: the faces of the result would pass through each
     /// other. The blend breaks into a feature that does not border its strip: a bore just below the edge and parallel
     /// to it, or a cavity of the body.
     Breakthrough(FaceId),
+    /// The retained profile lies on the wrong side of the original solid
+    /// at an interior point. The Edge, its support, the point and the range
+    /// of signed clearances there, positive towards the ball centre.
+    WrongMaterial(EdgeId, FaceId, Vec3, pm_numerics::Range),
     /// Every face of the body is lost to the blend along the edge: its strips, the faces it consumes and what hangs on
     /// them only. No face of the body is left to bound the result; the radius does not fit the body.
     ///
@@ -609,17 +619,17 @@ impl BlendError {
     /// of its own (a blend that consumes the body) or says nothing about the shape (an intersection that did not
     /// converge).
     pub fn is_unsewn(&self) -> bool {
-        matches!(self, BlendError::Unclosed(_) | BlendError::NotManifold(_))
+        matches!(self, BlendError::Unclosed(..) | BlendError::NotManifold(_))
     }
 
-    /// The place on its edge where a ball does not fit ([`BlendError::TooBig`], [`BlendError::CannotRunOut`]), where
+    /// The place on its edge where a ball does not fit ([`BlendError::NoSection`], [`BlendError::CannotRunOut`]), where
     /// the curve of the edge is defined there: a blend along the data of an intersection can fail on their continuation
     /// beyond them, which the edge does not hold. Empty for other failures and for an edge no longer in `world`.
     ///
     /// # Cost
     /// The domain of the curve at the place and one evaluation.
     pub fn place_on_edge(&self, world: &World) -> Option<Vec3> {
-        let (BlendError::TooBig(e, t) | BlendError::CannotRunOut(e, t)) = self else {
+        let (BlendError::NoSection(e, SectionStop { at: t, .. }) | BlendError::CannotRunOut(e, t)) = self else {
             return None;
         };
         world.edges().try_get(*e)?;
@@ -636,7 +646,7 @@ impl BlendError {
             || matches!(
                 self,
                 BlendError::Breakthrough(_)
-                    | BlendError::TooBig(..)
+                    | BlendError::NoSection(..)
                     | BlendError::NoCap(_)
                     | BlendError::CornerFailed(_)
                     | BlendError::Overflow(..)
@@ -647,11 +657,11 @@ impl BlendError {
 }
 
 /// The step of a failed blend: the world as it stands, and the objects and places the error names.
-fn step_failed(world: &World, e: &BlendError) {
+fn step_failed(world: &World, step: &'static str, e: &BlendError) {
     use pm_geometric_algorithms::TracedCurve;
     use pm_numerics::TracedPoints;
     use pm_trace::{Tagged, TraceValue};
-    Trace::step(Module::Operations, "blend.failed", || {
+    Trace::step(Module::Operations, step, || {
         let (mut edges, mut vertices, mut faces, mut points) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         match e {
             BlendError::LaminarEdge(x)
@@ -663,7 +673,7 @@ fn step_failed(world: &World, e: &BlendError) {
             | BlendError::SplitsBody(x)
             | BlendError::CourseWithoutLength(x) => edges.push(*x),
             BlendError::ControlOffRun(_) | BlendError::ControlsCoincide(..) => {}
-            BlendError::TooBig(x, _) | BlendError::CannotRunOut(x, _) => {
+            BlendError::NoSection(x, _) | BlendError::CannotRunOut(x, _) => {
                 edges.push(*x);
                 points.extend(e.place_on_edge(world));
             }
@@ -674,8 +684,20 @@ fn step_failed(world: &World, e: &BlendError) {
                 ExtendTarget::Face(f) => faces.push(*f),
             },
             BlendError::ToleranceExceeded(p, _) => points.push(*p),
+            BlendError::UnverifiedBoundary(_, interval) => points.push(interval.point),
             BlendError::BelowMinimumSize(a, b) => vertices.extend([*a, *b]),
-            BlendError::Unclosed(f) | BlendError::Breakthrough(f) => faces.push(*f),
+            BlendError::Unclosed(f, gap) => {
+                faces.push(*f);
+                if let Some(ends) = gap {
+                    points.extend(ends.iter().copied());
+                }
+            }
+            BlendError::Breakthrough(f) => faces.push(*f),
+            BlendError::WrongMaterial(x, f, p, _) => {
+                edges.push(*x);
+                faces.push(*f);
+                points.push(*p);
+            }
             BlendError::NotManifold(at) => points.extend(at.iter().copied()),
             BlendError::IntersectionFailed(_, _, why) => points.push(why.near()),
             BlendError::Unsupported(u) => match u {
@@ -753,7 +775,10 @@ pub(crate) fn blend(
     });
     // The rebuild is a last attempt after failures already told: its own failure tells nothing new.
     if !rebuilding && let Err(failure) = &result {
-        step_failed(world, &failure.error);
+        if let Some(first) = &failure.before_notch {
+            step_failed(world, "blend.before-notch", first);
+        }
+        step_failed(world, "blend.failed", &failure.error);
     }
     result
 }
@@ -817,6 +842,7 @@ fn blend_rounds(
         let pieces = as_pieces(specs, &splits);
         let failure = |error: BlendError, rounds: &[FaceId]| BlendFailure {
             error: lineage.error(error, &chains),
+            before_notch: None,
             may_come_from_an_older_round: !rounds.is_empty(),
             met_opposite_round: met.opposite_round.get(),
         };
@@ -980,12 +1006,16 @@ fn plain_blend(
         }
         Err(error) if single && error.is_unsewn() => {
             // The blends of two chains on one surface each reach over the other, and one round cannot tell their
-            // pieces apart: first the chain of one of them, then the others on the result, as two features would.
+            // pieces apart: apply the two components separately, retaining every shared rim.
             let Some(alone) = on_common_surface else {
                 return Err(error);
             };
             *world = input.clone();
-            let (first, rest): (Vec<_>, Vec<_>) = chains.iter().cloned().enumerate().partition(|&(c, _)| c == alone);
+            let (first, rest): (Vec<_>, Vec<_>) = chains
+                .iter()
+                .cloned()
+                .enumerate()
+                .partition(|&(c, _)| alone.contains(&c));
             let first: Vec<Chain> = first.into_iter().map(|(_, c)| c).collect();
             let rest: Vec<Chain> = rest.into_iter().map(|(_, c)| c).collect();
             let rounds = vec![first, rest];
@@ -1306,7 +1336,9 @@ pub(crate) fn blend_again(
                 &mut None,
                 &met,
             )
-        })?;
+            .map_err(BlendFailure::unexplained)
+        })
+        .map_err(|failure| failure.error)?;
         reblend::name_parts(world, &input, &result.faces, spines);
         merge_passed_vertices(world, body, &input);
         Ok(result)
@@ -1326,18 +1358,39 @@ pub(crate) fn end_in_input(
     input.edges().try_get(e).is_some().then_some(BlendCell::End(e, old))
 }
 
-/// The index of a chain with a piece on the surface of a piece of another chain, the lowest such; none if the chains
-/// of `traced` have no surface in common.
-///
-/// # Cost
-/// O(pieces²) comparisons of surfaces, for a round that failed.
-fn chain_on_a_common_surface(traced: &Traced) -> Option<usize> {
-    let pieces = &traced.pieces;
-    (0..pieces.len())
-        .find(|&i| {
-            (i + 1..pieces.len()).any(|j| pieces[i].chain != pieces[j].chain && on_one_surface(&pieces[i], &pieces[j]))
-        })
-        .map(|i| pieces[i].chain)
+impl Traced {
+    /// A connected component of the sheet with a band on the Surface of
+    /// another component. The pieces of a chain and both uses of each Curve
+    /// must stay together when the chains are applied in separate rounds.
+    ///
+    /// # Cost
+    /// O(P²) comparisons of Surfaces and O(P + R) space for P pieces and R rims,
+    /// only after a failed round.
+    fn separable_chains(&self) -> Option<BTreeSet<usize>> {
+        let mut sets = pm_numerics::DisjointSets::new(self.sheet.pieces.len());
+        let mut chains = BTreeMap::new();
+        for (i, piece) in self.pieces.iter().enumerate() {
+            if let Some(other) = chains.insert(piece.chain, i) {
+                sets.union(i, other);
+            }
+        }
+        for rim in &self.rims {
+            if let [Some((a, _)), Some((b, _))] = rim.uses {
+                sets.union(a, b);
+            }
+        }
+        let components = sets.labels();
+        let component = (0..self.pieces.len()).find(|&i| {
+            (i + 1..self.pieces.len())
+                .any(|j| components[i] != components[j] && on_one_surface(&self.pieces[i], &self.pieces[j]))
+        })?;
+        Some(
+            chains
+                .into_iter()
+                .filter_map(|(chain, i)| (components[i] == components[component]).then_some(chain))
+                .collect(),
+        )
+    }
 }
 
 /// Whether the bands of two pieces lie on one surface: the corners and the middle of the band of `a`, each within the
@@ -1380,7 +1433,7 @@ impl Rounds {
 }
 
 /// Phases B to D of the rounds of a blend, in their order. Where the sewing of the first round fails,
-/// `on_common_surface` receives [`chain_on_a_common_surface`] of its sheet; `met` notes what the passes of phase B
+/// `on_common_surface` receives [`Traced::separable_chains`] of its sheet; `met` notes what the passes of phase B
 /// met ([`phase_b`]).
 ///
 /// # Errors
@@ -1397,7 +1450,7 @@ fn run_rounds(
     Rounds { mut rounds, own }: Rounds,
     input: &World,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
-    on_common_surface: &mut Option<usize>,
+    on_common_surface: &mut Option<BTreeSet<usize>>,
     met: &Met,
 ) -> Result<BlendResult, BlendError> {
     let traced = match phase_b(world, &rounds[0], &later_edges(&rounds[1..]), options, met)? {
@@ -1421,7 +1474,7 @@ fn run_rounds(
         .collect();
     let chamfer_corners = chamfer_corner::chamfer_corners(world, &rounds[0], options)?;
     let first = phase_c(world, &traced, names).inspect_err(|_| {
-        *on_common_surface = chain_on_a_common_surface(&traced);
+        *on_common_surface = traced.separable_chains();
     })?;
     let mut faces = first.faces;
     chamfer_corner::cut_corners(world, body, &chamfer_corners, &mut faces, &mut |_: &World, cell| {
@@ -1463,7 +1516,7 @@ fn run_rounds(
     let first = rounds[0][0].edges[0];
     match crossed_rims(world, &faces) {
         Ok(None) => Ok(BlendResult { faces }),
-        Ok(Some(crossing)) => Err(BlendError::Unclosed(crossing)),
+        Ok(Some(crossing)) => Err(BlendError::Unclosed(crossing, None)),
         Err((beyond, why)) => Err(BlendError::IntersectionFailed(
             BlendCell::Blend(first),
             SewPartner::Face(beyond),
@@ -1560,7 +1613,9 @@ fn phase_b(
 /// says; the retries by arrangement (`BlendError::is_unsewn`) then do not run.
 fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
-        stitch::sew(world, traced, names).map_err(|failure| traced.reached_farther.clone().unwrap_or(failure))
+        stitch::boundary(world, traced, names)
+            .and_then(stitch::Boundary::sew)
+            .map_err(|failure| traced.first_rejection.clone().unwrap_or(failure))
     })
 }
 
@@ -1952,6 +2007,11 @@ impl Lineage {
         let e = |x: EdgeId| self.edge(x).unwrap_or(x);
         let v = |x: VertexId| self.vertex(x).unwrap_or(x);
         let cell = |c: BlendCell| self.cell(c, chains).unwrap_or(c);
+        let participant = |partner| match partner {
+            SewPartner::Edge(x) => SewPartner::Edge(e(x)),
+            SewPartner::Sheet(other) => SewPartner::Sheet(cell(other)),
+            SewPartner::Face(f) => SewPartner::Face(f),
+        };
         match error {
             BlendError::LaminarEdge(x) => BlendError::LaminarEdge(e(x)),
             BlendError::SlitEdge(x) => BlendError::SlitEdge(e(x)),
@@ -1961,7 +2021,8 @@ impl Lineage {
             BlendError::Consumed(x) => BlendError::Consumed(e(x)),
             BlendError::ConsumesBody(x) => BlendError::ConsumesBody(e(x)),
             BlendError::SplitsBody(x) => BlendError::SplitsBody(e(x)),
-            BlendError::TooBig(x, t) => BlendError::TooBig(e(x), t),
+            BlendError::NoSection(x, t) => BlendError::NoSection(e(x), t),
+            BlendError::WrongMaterial(x, f, p, bounds) => BlendError::WrongMaterial(e(x), f, p, bounds),
             BlendError::CannotRunOut(x, t) => BlendError::CannotRunOut(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
@@ -1970,15 +2031,12 @@ impl Lineage {
                 BlendError::CannotExtend(ExtendTarget::Edge(e(x)), why)
             }
             BlendError::BelowMinimumSize(a, b) => BlendError::BelowMinimumSize(v(a), v(b)),
-            BlendError::IntersectionFailed(c, partner, why) => BlendError::IntersectionFailed(
-                cell(c),
-                match partner {
-                    SewPartner::Edge(x) => SewPartner::Edge(e(x)),
-                    SewPartner::Sheet(other) => SewPartner::Sheet(cell(other)),
-                    SewPartner::Face(f) => SewPartner::Face(f),
-                },
-                why,
-            ),
+            BlendError::IntersectionFailed(c, partner, why) => {
+                BlendError::IntersectionFailed(cell(c), participant(partner), why)
+            }
+            BlendError::UnverifiedBoundary(partner, interval) => {
+                BlendError::UnverifiedBoundary(participant(partner), interval)
+            }
             BlendError::Unsupported(reason) => BlendError::Unsupported(match reason {
                 BlendUnsupported::RunOut(x) => BlendUnsupported::RunOut(e(x)),
                 BlendUnsupported::Surface(x) => BlendUnsupported::Surface(e(x)),
@@ -1995,7 +2053,7 @@ impl Lineage {
             | BlendError::ControlOffRun(_)
             | BlendError::ControlsCoincide(..)
             | BlendError::ToleranceExceeded(..)
-            | BlendError::Unclosed(_)
+            | BlendError::Unclosed(..)
             | BlendError::Breakthrough(_)
             | BlendError::NotManifold(_) => error,
         }
@@ -2043,6 +2101,32 @@ mod tests {
     }
 
     #[test]
+    fn both_attempts_start_from_the_input_and_leave_their_own_rejections() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let edge = world.body(body).edges().next().expect("a cube has Edges").id();
+        let before = world.clone();
+        let initial = BlendError::NoSection(edge, SectionStop::limit(world.edge(edge).t0()));
+        let next = BlendError::Unsupported(BlendUnsupported::Surface(edge));
+        for keep in [false, true] {
+            let met = Met::default();
+            let failure = notching_beyond_where_kept_fails(&mut world, BlendOptions::default(), &met, |w, options| {
+                assert!(w.same_version(&before));
+                w.edge_mut(edge).set_smooth(true);
+                if keep {
+                    met.kept_beyond.set(true);
+                }
+                let error = if options.notch_beyond { &next } else { &initial };
+                Err::<(), _>(BlendFailure::unexplained(error.clone()))
+            })
+            .expect_err("neither attempt closes");
+            assert!(world.same_version(&before));
+            assert_eq!(failure.before_notch.as_deref(), keep.then_some(&initial));
+            assert_eq!(&failure.error, if keep { &next } else { &initial });
+        }
+    }
+
+    #[test]
     fn the_sewing_failures_are_the_ones_another_arrangement_may_resolve() {
         assert!(BlendError::NotManifold(Vec::new()).is_unsewn());
         assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).is_unsewn());
@@ -2072,7 +2156,10 @@ mod tests {
         let face = world.edge(ends[0]).faces().next().expect("an edge of a face").id();
         let older = reblend::older_rounds(&world, &chains);
         assert!(!older.is_empty(), "the rim is in the way");
-        assert_eq!(rounds_to_rebuild(&world, &chains, &BlendError::Unclosed(face)), older);
+        assert_eq!(
+            rounds_to_rebuild(&world, &chains, &BlendError::Unclosed(face, None)),
+            older
+        );
         // An error that says nothing about the shape rebuilds nothing, older rounds or not.
         let error = BlendError::ToleranceExceeded(Vec3::ZERO, 0.0);
         assert!(!error.may_reach_an_older_round());
@@ -2088,7 +2175,7 @@ mod tests {
             .id();
         let chains = chains_of(&plain, body, &[edge], 5.0);
         let face = plain.edge(edge).faces().next().expect("an edge of a face").id();
-        assert!(rounds_to_rebuild(&plain, &chains, &BlendError::Unclosed(face)).is_empty());
+        assert!(rounds_to_rebuild(&plain, &chains, &BlendError::Unclosed(face, None)).is_empty());
     }
 
     #[test]

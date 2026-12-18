@@ -66,4 +66,4 @@ ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(
 ssi.closed-form | cylinder r=12 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.B2 | piece 0 side 0 on FaceId(3): []; piece 0 side 1 on FaceId(6): []
-blend.failed | TooBig(EdgeId(12), 5.0)
+blend.failed | NoSection(EdgeId(12), SectionStop { at: 5.0, rejection: None })

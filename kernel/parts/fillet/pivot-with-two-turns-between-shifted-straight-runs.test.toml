@@ -1,0 +1,12 @@
+description = "The two narrow turns of the five-Edge round meet the straight bands at their displaced contacts. The earlier pivot solid measures 137133.814223 cubic millimetres."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 26
+vertices = 16
+genus = 0
+area = 16147.286990453544
+centroid = [0.8754174047502794, 18.16201300943117, 0.0]
+volume = 137133.81422272508

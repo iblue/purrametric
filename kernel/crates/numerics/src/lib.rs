@@ -81,13 +81,13 @@ mod twist2;
 mod vector;
 
 pub use accuracy::{
-    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, CORRECTOR_TARGET, DISPLACEMENT_FACTOR, FIT_ACCURACY,
-    LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT,
+    ANGULAR_RESOLUTION, CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, CORRECTOR_TARGET, ContactBudget, DISPLACEMENT_FACTOR,
+    FIT_ACCURACY, LINEAR_RESOLUTION, MAX_IMPORT_TOL, MAX_LOCAL_TOL, MEASURE_ACCURACY, MIN_FEATURE_FACTOR, MODEL_EXTENT,
     MODEL_SPACING, NORMAL_ROUNDING, PARAMETER_RESOLUTION, RESIDUAL_ROUNDING, SKETCH_LENGTH_ACCURACY, TARGET_DIVISOR,
-    TENTH, UMBILIC_RESOLUTION, agrees_to_order_within, ball_half_angle, capped_tolerance, compare_parameters,
-    exceeds_local_tolerance, first_order_reach, floored_tolerance, is_regular_within, is_same_curvature_within,
-    is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance, nth_order_reach,
-    parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter, second_order_angle,
+    TENTH, TRANSVERSE_FIT_ACCURACY, UMBILIC_RESOLUTION, agrees_to_order_within, ball_half_angle, capped_tolerance,
+    compare_parameters, exceeds_local_tolerance, first_order_reach, floored_tolerance, is_regular_within,
+    is_same_curvature_within, is_same_normal_within, is_sliver, is_tangent_within, larger_tolerance, largest_tolerance,
+    nth_order_reach, parameter_resolution_at, parameter_step, residual_rounding_at, same_parameter, second_order_angle,
     second_order_reach, second_order_step, single_precision_rounding, total_order_key, touch_zone,
 };
 pub use antiderivative::Antiderivative;
@@ -110,7 +110,7 @@ pub use conjugate::{CgSolution, ConjugateGradient};
 pub use constrained::{ConstrainedAccuracy, ConstrainedLeastSquares, ConstrainedSolution, LinearInequality};
 pub use extremum::{EXTREMUM_MAX_STEPS, Extremum};
 pub use freedom::{ANALYSIS_RATIO, Freedom};
-pub use graphs::bridges;
+pub use graphs::{SimplePaths, bridges, directed_paths, first_chord, simple_paths, simple_rings};
 pub use hasher::{SplitMix64, StableHasher};
 pub use integrals::hypotenuse_integral;
 pub use jet::{Bounded, Jet, Jet3, JetScalar, composed};

@@ -1,0 +1,9 @@
+description = "At radius 32 the band crosses the older round above the remaining top corner. The old plane contributes no interval between the cap points."
+
+# The numbers are the kernel's.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 19
+volume = 413088.95366433007
+area = 32266.130073247023

@@ -1416,11 +1416,19 @@ impl Pair<'_> {
                 kept.push(p);
             }
         }
+        // A zone owns the whole meeting, including any duplicate candidates
+        // merged into its representative. Closed forms also pass through here.
+        kept.retain(|p| !self.in_zone(p.position));
         kept.sort_by(by_t);
         CurveIntersection {
             points: kept,
             overlaps: merged,
         }
+    }
+
+    /// The caller already owns a meeting at this position.
+    fn in_zone(&self, position: Vec3) -> bool {
+        self.zones.iter().any(|zone| zone.holds(position))
     }
 
     /// Two lines. Parallel if they deviate over the shorter range by at most the tolerance (angle times length); then
@@ -1922,7 +1930,7 @@ impl Pair<'_> {
             {
                 continue;
             }
-            if self.zones.iter().any(|zone| zone.holds(position)) {
+            if self.in_zone(position) {
                 left_out.push(position);
                 continue;
             }
@@ -3397,6 +3405,41 @@ mod tests {
     }
 
     #[test]
+    fn parameter_lines_split_crossings_touches_and_overlaps_in_the_original_coordinate() {
+        use crate::GeometricAlgorithmsPCurve;
+        use pm_geometry::{Singularity, SingularityKind};
+        use pm_numerics::{Vec2, same_parameter};
+        let guide = |heights: [f64; 4]| {
+            // The first coordinate is t. The height has zero first
+            // and second derivatives at the joins.
+            let spans = [0, 1, 2].map(|i| {
+                let t = i as f64;
+                let controls = [0, 1, 2, 3, 4, 5].map(|j| Vec2::new(t + j as f64 / 5.0, heights[i + j / 3]));
+                pm_geometry::Segment::polynomial(t, t + 1.0, &controls)
+            });
+            PCurve::Nurbs2(Arc::new(NurbsCurve2::from_joined_pieces(&spans, 3).unwrap()))
+        };
+        let joint = |axis, at| Singularity::new(axis, at, SingularityKind::Joint(3));
+        for (heights, expected) in [
+            ([-1.0, 1.0, 1.0, 1.0], vec![0.5]),
+            ([1.0, 0.0, 1.0, 1.0], vec![1.0]),
+            ([1.0, 0.0, 0.0, 1.0], vec![1.0, 2.0]),
+            ([0.0; 4], vec![]),
+        ] {
+            let path = guide(heights);
+            let cuts = |shift, lines: &[Singularity]| path.parameter_crossings((0.0, 3.0), shift, lines).unwrap();
+            assert!(cuts(Vec2::ZERO, &[]).is_empty());
+            for offset in [0.0, 2.0] {
+                let got = cuts(Vec2::Y * offset, &[joint(ParameterAxis::U, offset)]);
+                assert_eq!(got.len(), expected.len(), "{got:?} for {heights:?}");
+                assert!(got.iter().zip(&expected).all(|(&a, &b)| same_parameter(a, b)));
+            }
+            let ends = [0.0, 3.0].map(|u| joint(ParameterAxis::V, u));
+            assert!(cuts(Vec2::ZERO, &ends).is_empty());
+        }
+    }
+
+    #[test]
     fn two_lines_cross_once() {
         let a = line(at(0.0, 0.0), dir(1.0, 0.0));
         let b = line(at(2.0, -1.0), dir(0.0, 1.0));
@@ -3866,6 +3909,30 @@ mod tests {
         assert!(missing.points.is_empty());
         let swapped = intersect(&e, &line(at(-50.0, 2.5), dir(1.0, 0.0)), full, (0.0, 100.0));
         assert_eq!(swapped, crossing.swapped());
+    }
+
+    #[test]
+    fn known_zones_remove_only_the_named_meeting_in_the_closed_forms() {
+        let horizontal = line(at(-2.0, 0.5), dir(1.0, 0.0));
+        let vertical = line(at(0.0, -2.0), dir(0.0, 1.0));
+        let ring = circle(0.0, 0.0, 1.0);
+        let other = circle(1.0, 0.0, 1.0);
+        let span = (0.0, 4.0);
+        let turn = (0.0, TAU);
+        for (a, ra, b, rb, n) in [
+            (&horizontal, span, &vertical, span, 1),
+            (&horizontal, span, &ring, turn, 2),
+            (&ring, turn, &horizontal, span, 2),
+            (&ring, turn, &other, turn, 2),
+            (&horizontal, span, &ellipse(0.0, 0.0, 1.0, 1.0), turn, 2),
+        ] {
+            let all = intersect(a, b, ra, rb);
+            assert_eq!(all.points.len(), n);
+            let zone = Zone::new(all.points[0].position, TOL);
+            let rest =
+                intersect_curve_knowing(a, b, ra, rb, TOL, [&nothing_beyond; 2], &[zone]).expect("regular crossing");
+            assert_eq!(rest.points, all.points[1..]);
+        }
     }
 
     #[test]

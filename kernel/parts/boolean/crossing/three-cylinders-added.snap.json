@@ -69,16 +69,15 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 1,
-        "Classifications": 17,
-        "CurveEvaluations": 3584,
+        "Classifications": 11,
+        "CurveEvaluations": 1570,
         "FaceIntersections": 1,
         "IsolationParts": 32,
-        "LeafCopies": 5,
-        "NewtonSolves": 245,
-        "NewtonSteps": 162,
-        "Projections": 443,
-        "RootSteps": 106,
-        "SurfaceEvaluations": 2649,
+        "LeafCopies": 6,
+        "NewtonSolves": 73,
+        "Projections": 189,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 413,
         "SurfaceIntersections": 1
       }
     },

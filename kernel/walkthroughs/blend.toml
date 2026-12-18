@@ -196,6 +196,14 @@ part = "fillet/edge-of-a-block-rounded-with-a-chord-width"
 stops = [[2.0, "Built"], [7.0710678118654755, "Built"]]
 
 [[case]]
+id = "shallow-wall"
+title = "A round reaches the floor of a recess"
+group = "ladder"
+why = "The wall of the recess is 10 mm high. The contact reaches the Vertex at that height. Beyond it the cut continues through material and exposes an end Face below the floor."
+part = "bugs/round-ending-at-a-wall-lower-than-its-radius"
+stops = [[9.0, "Built"], [10.0, "Built"], [12.0, "Built"]]
+
+[[case]]
 id = "too-small"
 title = "Radius below the minimum size"
 group = "error"
@@ -210,6 +218,14 @@ group = "error"
 why = "The contact curve would lie beyond the far side of the face: no support left to touch."
 part = "fillet/round-of-an-edge-of-a-cube-r12"
 stops = [[6.0, "Built"], [12.0, "Operation.Blend.TooBig"]]
+
+[[case]]
+id = "unresolved-section"
+title = "Roll along the foot of a slot boss"
+group = "error"
+why = "The rolling contact reaches a cliff Edge. The solver cannot establish the remaining section. The location used to trim the band is distinct from the step that failed."
+part = "bugs/crossed-revolved-arc-segments-intersected-edges-of-a-broad-slot-boss-r16"
+stops = [[16.0, "Operation.Blend.UnresolvedSection"]]
 
 [[case]]
 id = "smooth-edge"
@@ -287,7 +303,7 @@ stops = [[150.0, "Operation.Blend.CannotExtend"]]
 id = "unclosed"
 title = "Round of a rim and of the inner face of a notch"
 group = "error"
-why = "The extensions of a chain reach a face from both ends, on continuations of the round before it: the face finds no single path along its cuts."
+why = "The notch loses its last anchor on one wall. No cut replaces its Loop, yet an interior point lies outside every removed sector. The wall cannot be discarded."
 part = "bugs/round-of-the-rim-and-the-inner-face-of-a-notch-in-a-ring-revolved-by-324-degrees-r3"
 stops = [[3.0, "Operation.Blend.Unclosed"]]
 
@@ -325,19 +341,35 @@ stops = [[1.0, "Built"], [0.5, "Operation.Blend.Unsupported.Support"]]
 
 [[case]]
 id = "no-cap"
-title = "No face caps the end of a round"
+title = "Two rounds need a common ridge"
 group = "error"
-why = "The contact curve stays on its support beyond the vertex where the chain ends, and neither a face nor the continuation of an edge ends it there."
-part = "bugs/round-ending-at-a-wall-lower-than-its-radius"
-stops = [[9.0, "Built"], [12.0, "Operation.Blend.NoCap"]]
+why = "The continued Edge of the earlier round cannot close the band. The two bands would have to meet at a ridge across the middle."
+part = "bugs/round-of-two-spheres-cut-by-a-revolved-arc-r18"
+stops = [[18.0, "Operation.Blend.NoCap"], [21.0, "Operation.Blend.NoCap"]]
+
+[[case]]
+id = "pocket-rim"
+title = "Round entering a pocket"
+group = "ladder"
+why = "At 3.5 mm both end cuts stay on the end Face. At 5 mm one cut passes through the inner Loop, down the first wall, across the pocket floor and up the second wall."
+part = "fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it"
+stops = [[3.5, "Built"], [5.0, "Built"]]
+
+[[case]]
+id = "wall-above-a-step"
+title = "Wall above a low step"
+group = "ladder"
+why = "The second Fillet needs a corner beyond the wall cut. Both regions on one interval of the cut reach a temporary end. Neither can supply the opposite Lane."
+part = "fillet/library-part-00225097-whose-round-ends-above-a-low-step"
+stops = [[2.0, "Built"], [5.08, "Operation.Blend.Unclosed"]]
 
 [[case]]
 id = "breakthrough"
-title = "Round breaks into a pocket"
+title = "Round entering a closed cavity"
 group = "error"
-why = "The round of an outer corner reaches the corner of the pocket behind a thin rim: the sheet cuts the floor of the pocket, a face that no strip borders."
-part = "fillet/round-of-the-corner-of-a-block-breaking-into-the-pocket-behind-it"
-stops = [[3.5, "Built"], [5.0, "Operation.Blend.Breakthrough"]]
+why = "The 2 mm walls meet at a right angle. The band enters the cavity when the far corner is beyond the ball, at a radius greater than 4 + 2√2 mm."
+part = "fillet/round-entering-a-closed-cavity"
+stops = [[6.82, "Built"], [6.83, "Operation.Blend.Breakthrough"], [8.0, "Operation.Blend.Breakthrough"]]
 
 [[case]]
 id = "ring-meeting-another-contact-curve"
@@ -378,6 +410,10 @@ group = "error"
 why = "A ball runs out where its supports become tangent, a chord there has no depth: the chamfer of the edge between two crossed cylinders fails."
 part = "chamfer/tangent-end-of-two-crossed-cylinders"
 stops = [[1.0, "Operation.Blend.CannotRunOut"]]
+
+[[uncovered]]
+error = "Operation.Blend.UnverifiedBoundary"
+reason = "The unit tests construct a displaced joint and a PCurve that leaves its tolerance between samples. No saved feature currently generates an unverified boundary."
 
 [[uncovered]]
 error = "Operation.Blend.Unsupported.RunOut"

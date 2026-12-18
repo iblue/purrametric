@@ -89,7 +89,9 @@ pub(crate) fn join(world: &mut World, stamped: &Stamped) -> Joined {
             }
             let counts = [a, b].map(|e| world.edge(e).data().lane_count());
             if counts == [2, 2] && paired_by_participant(world, pair) == Some(false) {
-                joined.at.extend(merge_ends(world, pair));
+                joined
+                    .at
+                    .extend(merge_ends(world, pair.edges, pair.opposite).into_iter().flatten());
                 let second = pair_anew(world, stamped, pair, &mut moved);
                 joined.apart.push([a, second]);
                 joined.anew.push(second);
@@ -103,7 +105,9 @@ pub(crate) fn join(world: &mut World, stamped: &Stamped) -> Joined {
             if lanes < 2 {
                 continue;
             }
-            joined.at.extend(merge_ends(world, pair));
+            joined
+                .at
+                .extend(merge_ends(world, pair.edges, pair.opposite).into_iter().flatten());
             merge_pair(world, stamped, pair, [a, b], &mut moved);
         }
         for face in moved {
@@ -165,18 +169,77 @@ pub(crate) fn separate_fans(world: &mut World, at: &BTreeSet<VertexId>) -> Resul
     Ok(fans)
 }
 
-/// Merges the vertices at the ends of the second edge of `pair` into those of the first, the tolerance enclosing both
+/// An Edge and its exact copy, with one retained Lane in each direction.
+/// Established by [`CopyJoin::between`]. Both Lanes can be on the copy when
+/// the first Edge was created to carry the common Curve.
+pub(crate) struct CopyJoin {
+    edges: [EdgeId; 2],
+    /// In order along and against the common Curve.
+    pub(crate) lanes: [LaneId; 2],
+    tangential: bool,
+}
+
+impl CopyJoin {
+    /// Bind the two retained Lanes. An absent Edge or an open boundary
+    /// leaves no pair to join.
+    ///
+    /// # Preconditions
+    /// The two Edges have the same Curve, direction, parameter interval and
+    /// corresponding ends. Selection is complete and no direction is occupied twice.
+    ///
+    /// # Cost
+    /// Two Edge lookups and at most two Lanes. No allocation.
+    pub(crate) fn between(world: &World, edges: [EdgeId; 2], tangential: bool) -> Option<Self> {
+        let mut uses = [None; 2];
+        for edge in edges {
+            for id in world.edges().try_get(edge)?.lanes() {
+                let lane = world.lane(id);
+                let slot = &mut uses[lane.direction().ordered(0, 1).0];
+                if let Some(other) = slot.replace(id) {
+                    inconsistent(
+                        [lane, world.lane(other)].map(|l| l.face().name().clone()).into(),
+                        format!("two retained Lanes in the same direction on {edges:?}"),
+                    );
+                }
+            }
+        }
+        Some(Self {
+            edges,
+            lanes: [uses[0]?, uses[1]?],
+            tangential,
+        })
+    }
+
+    /// Join the assigned Lanes on the first Edge. Each keeps its PCurve.
+    ///
+    /// # Preconditions
+    /// The Edges and Lanes are unchanged since binding, except for joining
+    /// corresponding end Vertices on neighbouring Edges.
+    ///
+    /// # Cost
+    /// One Edge merge and up to two Vertex merges per pair.
+    pub(crate) fn apply(world: &mut World, pairs: impl IntoIterator<Item = Self>) {
+        Trace::span(Span::ArrangementJoin, Module::Operations, || {
+            for pair in pairs {
+                merge_ends(world, pair.edges, false);
+                merge_curves(world, pair.edges, false, Vec::new(), 0.0, pair.tangential);
+                debug_assert!(pair.lanes.iter().all(|&l| world.lane(l).edge().id() == pair.edges[0]));
+            }
+        });
+    }
+}
+
+/// Merges the vertices at the ends of the second Edge into those of the first, the tolerance enclosing both
 /// points, and returns the kept vertices; none for ring edges.
-fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
-    let [a, b] = pair.edges;
+fn merge_ends(world: &mut World, [a, b]: [EdgeId; 2], opposite: bool) -> Option<[VertexId; 2]> {
     let ends = |e: EdgeId| {
         let e = world.edge(e);
         e.start().zip(e.end()).map(|(s, t)| (s.id(), t.id()))
     };
     let (Some((sa, ta)), Some((sb, tb))) = (ends(a), ends(b)) else {
-        return Vec::new();
+        return None;
     };
-    let (sb, tb) = if pair.opposite { (tb, sb) } else { (sb, tb) };
+    let (sb, tb) = if opposite { (tb, sb) } else { (sb, tb) };
     for (keep, remove) in [(sa, sb), (ta, tb)] {
         if keep == remove || world.vertices().try_get(remove).is_none() {
             continue;
@@ -185,7 +248,7 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
         let tol = larger_tolerance(k.tolerance(), r.tolerance() + k.point().dist(r.point()));
         world.merge_vertices(keep, remove, tol);
     }
-    vec![sa, ta]
+    Some([sa, ta])
 }
 
 /// Merges `edges[1]` of the second participant (or of the first, for a cut between two of its faces), whose ends are
@@ -198,7 +261,7 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
 /// whose sketches lie 1.1 · 10⁻⁵ apart, within the sum of their tolerances, became an edge of tolerance 10⁻⁵ off the
 /// face of a boolean's tool.
 fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [EdgeId; 2], moved: &mut BTreeSet<FaceId>) {
-    let [a, b] = edges;
+    let [_, b] = edges;
     let pcurves: Vec<PCurve> = if pair.pcurves.is_empty() {
         Vec::new()
     } else {
@@ -223,11 +286,24 @@ fn merge_pair(world: &mut World, stamped: &Stamped, pair: &EdgePair, edges: [Edg
     if !pcurves.is_empty() {
         moved.extend(world.edge(b).faces().map(|f| f.id()));
     }
-    let tol = largest_tolerance([world.edge(a).tolerance(), world.edge(b).tolerance(), pair.deviation]);
-    world.merge_edges(a, b, pair.opposite, pcurves, tol);
+    merge_curves(world, edges, pair.opposite, pcurves, pair.deviation, pair.tangential);
+}
+
+/// Apply a correspondence with coincident ends. Keep the first Curve with
+/// a tolerance enclosing both Edges and the deviation between them.
+fn merge_curves(
+    world: &mut World,
+    [a, b]: [EdgeId; 2],
+    opposite: bool,
+    pcurves: Vec<PCurve>,
+    deviation: f64,
+    tangential: bool,
+) {
+    let tol = largest_tolerance([world.edge(a).tolerance(), world.edge(b).tolerance(), deviation]);
+    world.merge_edges(a, b, opposite, pcurves, tol);
     // The edge lies between other faces now: what it stored for its faces before says nothing about them. The contact
     // curve of a round on a wall, cut off along it by a plane, stayed smooth and refused the next round.
-    world.edge_mut(a).set_smooth(pair.tangential);
+    world.edge_mut(a).set_smooth(tangential);
 }
 
 /// The direction of a lane at `pair` relative to the edge of the first participant: that of a lane of the second
@@ -1096,9 +1172,24 @@ mod tests {
             lonely: BTreeMap::new(),
             beyond: Vec::new(),
         };
+        let mut by_copy = world.clone();
+        let bound = CopyJoin::between(&by_copy, [first, second], false).expect("two opposite Lanes");
+        let lanes = bound.lanes;
+        assert_eq!(
+            lanes.map(|l| world.lane(l).direction()),
+            [Direction::Along, Direction::Against]
+        );
+        CopyJoin::apply(&mut by_copy, [bound]);
+        assert!(CopyJoin::between(&by_copy, [first, second], false).is_none());
+        assert_eq!(lanes.map(|l| by_copy.lane(l).edge().id()), [first, first]);
+        assert_eq!(by_copy.check_topology(CheckScope::Operation), vec![]);
         let joined = join(&mut world, &stamped);
         assert!(joined.apart.is_empty() && joined.anew.is_empty());
         assert!(world.edges().try_get(second).is_none(), "the second edge goes");
+        assert_eq!(
+            by_copy.edge(first).data().lanes().collect::<Vec<_>>(),
+            world.edge(first).data().lanes().collect::<Vec<_>>()
+        );
         let at: BTreeSet<FaceId> = world.edge(first).faces().map(|f| f.id()).collect();
         assert_eq!(at, faces, "the first edge holds the lanes of both");
         assert_eq!(world.check_topology(CheckScope::Operation), vec![]);

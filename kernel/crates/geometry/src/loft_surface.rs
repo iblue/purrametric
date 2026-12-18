@@ -1983,10 +1983,11 @@ impl LoftBlend {
             .ok()
     }
 
-    /// Whether the third derivatives of the weights are continuous over [v0, v1]: no node lies inside it, where they
-    /// jump (cubics with simple knots at the nodes, C²), as the bound of the fourth derivative of a weight over the
-    /// range is finite only then. The weights share their knots, so the first tells. For the enclosures of the
-    /// derivatives of a loft and of a guided loft, which must be empty where a third derivative may jump.
+    /// Whether every weight has continuous third derivatives over [v0, v1].
+    /// The weights share their degree, knots and continuation. A finite
+    /// fourth derivative bound on the first weight establishes the
+    /// required order at every join. The two linear weights continue
+    /// unchanged through both end nodes.
     ///
     /// # Preconditions
     /// v0 ≤ v1, both finite.
@@ -2011,7 +2012,7 @@ impl LoftBlend {
     }
 
     /// Per weight the ranges of its derivatives through order N − 1 over [v0, v1]. The fourth derivative is
-    /// unbounded where a node lies inside.
+    /// unbounded across a possible jump of the third derivative.
     ///
     /// # Preconditions
     /// v0 ≤ v1, both finite and 1 ≤ N ≤ 5.
@@ -2096,6 +2097,12 @@ impl WeightTerms {
             }
         }
         bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
+        // The separate polynomials bound the weights through order
+        // three across their structural joins. Only a single weight
+        // span supplies the pure fourth order term in v.
+        if self.pieces.len() > 1 {
+            bounds[0][NEXT_DERIVATIVE_ORDER] = UpperBound::INFINITY;
+        }
         let mut ranged = [[UpperBound::ZERO; 5]; 5];
         for weights in &self.pieces {
             let x = summed_ranges(sections, weights);
@@ -2461,11 +2468,14 @@ impl LoftSurface {
     ///   costs up to a factor √3 here. Over each piece of the weights in v on its own ([`LoftBlend::spans`]), within
     ///   which the derivatives of all weights are those of one polynomial and their ranges move together; over pieces
     ///   taken together they would not. The largest over the pieces bounds the orders up to the third over the region,
-    ///   whose derivatives are bounded on either side of a node (the third ones jump there, and their bound is the
-    ///   Lipschitz constant of the second ones); the fourth order only where the region lies within one piece.
+    ///   whose derivatives are bounded on either side of a node. Their third order bounds are Lipschitz
+    ///   constants for the second derivatives.
     ///
-    /// The fourth derivatives of the weights are ∞ where a node lies within the range of v, of a piece where its curve
-    /// or map may jump in its third derivative; a bound of ∞ stays in the entries it enters. Every bound rounded up
+    /// The pure fourth derivative in v has an infinite bound across spans of the weights. A single expansion
+    /// across the spans needs a separate proof of smoothness over the union, as in
+    /// [`SurfaceEval::tight_higher_derivative_bounds`]. A Curve or map whose third derivative may jump also
+    /// gives an infinite bound for its fourth derivative.
+    /// A bound of ∞ stays in the entries it enters. Every bound rounded up
     /// ([`UpperBound`]), the boxes of Pⱼ − aⱼ on ranges rounded outward. Empty where a curve has no bounds.
     ///
     /// The bounds of the higher derivatives of the loft (`about` the origin) and of a guided loft, which
@@ -2519,7 +2529,7 @@ impl LoftSurface {
     /// 1), so that a wide range of a weight multiplies only the spread of the sections. As in the Taylor patches, the
     /// error of the evaluations at the middle is not added. Unbounded ([`Range::ALL`]) where a factor is: an order of a
     /// section whose bound over the range of u is ∞ (where its derivative of that order or one below may jump), the
-    /// fourth derivatives of the weights where a node lies inside the range of v. Empty where a section has no bounds
+    /// fourth derivatives of the weights across a possible third derivative jump. Empty where a section has no bounds
     /// over the region.
     ///
     /// The bounds of the derivatives of a loft by ranges ([`LoftSurface::relative_derivative_bounds`]), and its
@@ -3175,8 +3185,8 @@ impl SurfaceEval for LoftSurface {
     /// The entries of the third and the fourth order of [`LoftSurface::relative_derivative_bounds`] about the origin:
     /// for i = 0 about the middle of the box of section 0, so that the bound does not grow with the distance from the
     /// origin, and by ranges where what the sections share cancels. The weights are cubic or linear on every span and
-    /// their fourth derivative vanishes there; it is ∞ where a node lies within the range of v. Empty where a curve has
-    /// no bounds.
+    /// their fourth derivative vanishes there. Its bound from the separate spans is infinite across spans.
+    /// Empty where a Curve has no bounds.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
         let b = self.relative_derivative_bounds(region, |_| Vec3::ZERO)?;
         Some(HigherDerivativeBounds {

@@ -11,11 +11,12 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Continuation, Curve, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{
-    Box2, Comparison, Vec3, compare_exact, compare_parameters, larger_exact, largest_tolerance, smaller_exact,
+    Box2, Comparison, Vec3, compare_exact, compare_parameters, floored_tolerance, larger_exact, larger_tolerance,
+    largest_tolerance, smaller_exact,
 };
 use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
-use super::BlendCell;
+use super::{BlendCell, BlendError, SewPartner};
 
 /// The sheet of one call: all pieces of all chains with the curves of their rims, before they are in the body.
 ///
@@ -36,7 +37,137 @@ pub(super) struct Sheet {
     pub supports: Vec<FaceId>,
 }
 
+/// Uses of one rim in the order of the pieces, prepared by [`Sheet::verified_rims`].
+/// Each use has a PCurve verified on its Surface. An extension carries a PCurve for each
+/// original Lane in Lane order, preserved by splitting the Edge.
+#[derive(Clone, Debug, Default)]
+pub(super) struct RimUses {
+    /// At most two pieces bound one Curve of the sheet.
+    pub uses: [Option<(usize, Direction)>; 2],
+    /// For an extended Edge, its Lanes continued up to the sheet. Empty for other rims.
+    pub continued: Box<[PCurve]>,
+}
+
+impl RimUses {
+    /// The piece responsible for extending an Edge, or the first piece for an extension inside the sheet.
+    ///
+    /// # Preconditions
+    /// The sheet has a piece.
+    pub(super) fn extension_cell(&self, sheet: &Sheet) -> BlendCell {
+        sheet.pieces[self.uses[0].map_or(0, |(p, _)| p)].cell
+    }
+}
+
+impl SewPartner {
+    /// Check agreement over the entire interval on this participant and return its verified tolerance.
+    ///
+    /// # Preconditions
+    /// The Curve and PCurve cover the same finite, ordered range. The tolerance is finite and nonnegative.
+    ///
+    /// # Errors
+    /// [`BlendError::ToleranceExceeded`] if a point is farther away than the largest local tolerance.
+    /// [`BlendError::UnverifiedBoundary`] names this participant and the first unverified interval otherwise.
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::verified_on_surface`].
+    pub(super) fn verify(
+        self,
+        curve: &Curve,
+        surface: &Surface,
+        pcurve: &PCurve,
+        (a, b): (f64, f64),
+        allowed: pm_numerics::Range,
+    ) -> Result<f64, BlendError> {
+        curve
+            .verified_on_surface(surface, pcurve, a, b, allowed)
+            .map_err(|why| {
+                if pm_numerics::exceeds_local_tolerance(why.measured) {
+                    BlendError::ToleranceExceeded(why.point, why.measured)
+                } else {
+                    BlendError::UnverifiedBoundary(self, Box::new(why))
+                }
+            })
+    }
+}
+
 impl Sheet {
+    /// Index the oriented uses of each Curve and verify every PCurve on the sheet and the body.
+    /// The PCurves on the continuation of an Edge are built once, before the Edge can be split.
+    ///
+    /// # Preconditions
+    /// The sheet has a piece. Each Curve bounds at most two pieces. Its supporting Faces and
+    /// Edges still belong to `world` and have their original Lanes.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if a Lane cannot be continued, or
+    /// [`BlendError::UnverifiedBoundary`] for the first unverified interval of a boundary.
+    ///
+    /// # Cost
+    /// One pass over Curves and uses plus the continuation and agreement checks.
+    /// Two slots per Curve and storage for the PCurves of the continued Lanes.
+    pub(super) fn verified_rims(&self, world: &World) -> Result<Vec<RimUses>, BlendError> {
+        let mut rims = vec![RimUses::default(); self.curves.len()];
+        for (p, piece) in self.pieces.iter().enumerate() {
+            for u in piece.loops.iter().flatten() {
+                let slot = rims[u.curve]
+                    .uses
+                    .iter_mut()
+                    .find(|x| x.is_none())
+                    .expect("at most two Lanes on an Edge");
+                *slot = Some((p, u.direction));
+                let c = &self.curves[u.curve];
+                SewPartner::Sheet(piece.cell).verify(
+                    &c.curve,
+                    &piece.surface,
+                    &u.pcurve,
+                    (c.t0, c.t1),
+                    pm_numerics::Range::point(floored_tolerance(c.tol)),
+                )?;
+            }
+        }
+        for (c, rim) in self.curves.iter().zip(&mut rims) {
+            let on_face = |f, pcurve: &PCurve, tol| {
+                SewPartner::Face(f).verify(
+                    &c.curve,
+                    world.face(f).surface(),
+                    pcurve,
+                    (c.t0, c.t1),
+                    pm_numerics::Range::point(tol),
+                )
+            };
+            let tol = floored_tolerance(c.tol);
+            for (f, on) in c.kind.faces_on(world) {
+                if let Some(pcurve) = on {
+                    on_face(f, pcurve, tol)?;
+                }
+            }
+            if let SheetCurveKind::OnEdge(e) = c.kind {
+                let edge = world.edge(e);
+                let stored = larger_tolerance(tol, edge.tolerance());
+                for lane in edge.lanes() {
+                    on_face(lane.face().id(), lane.pcurve(), stored)?;
+                }
+            }
+            if let SheetCurveKind::Extension(e) = c.kind {
+                rim.continued = world
+                    .edge(e)
+                    .lanes()
+                    .enumerate()
+                    .map(|(k, lane)| {
+                        let pcurve = c
+                            .continued_lane(&self.corners, lane.face().surface(), (lane.pcurve(), k))
+                            .map_err(|why| {
+                                BlendError::IntersectionFailed(rim.extension_cell(self), SewPartner::Edge(e), why)
+                            })?;
+                        on_face(lane.face().id(), &pcurve, tol)?;
+                        Ok(pcurve)
+                    })
+                    .collect::<Result<_, BlendError>>()?;
+            }
+        }
+        Ok(rims)
+    }
+
     /// The cross curves in the loops of the piece `piece`, as indices into the curves of the sheet: the curves along
     /// which it is joined to its neighbours in its chain ([`SheetCurveKind::Cross`]). Two pieces that share one are
     /// joined there.
@@ -145,6 +276,8 @@ impl AcrossTheData {
 /// What a curve of the sheet is.
 #[derive(Clone, Debug)]
 pub(super) enum SheetCurveKind {
+    /// An exposed end of an internal blend on a sheet, with the direction of its single Lane.
+    Rim(Direction),
     /// The blend touches the face along it tangentially: on that face with its curve there.
     Contact(FaceId, PCurve),
     /// A cross section of a blend: between two blends of a chain, or between a blend and a corner face.
@@ -176,8 +309,7 @@ pub(super) enum SheetCurveKind {
     /// up to the sheet of the other blend, and the contact curve of its own blend beyond that edge bounds the growth.
     /// A piece at such a rim stays only where the face borders it.
     Off(FaceId, PCurve),
-    /// The cross section of a blend at the end of its chain where no face of the body caps it: the edge between the
-    /// blend and the planar end face that closes it there, sharp.
+    /// The sharp Edge of the band and an end Face, along a cross section or the cut beyond a wall exit.
     Section,
     /// The cap edge of a blend at the end of its chain (`super::cap`): the cut of the blend with the face of the body
     /// that caps it there, from one cap point to the other, on that face with its curve there, sharp. The face ends
@@ -187,7 +319,7 @@ pub(super) enum SheetCurveKind {
     /// meeting of their contact curves on their common support to where it reaches the rim of one band, sharp. A cap
     /// edge of both pieces, which end at it and are joined along it.
     Mitre,
-    /// The rim of an end face on a support of its blend, from the vertex where the chain ends to the contact curve:
+    /// The rim of an end Face on a support, from the Vertex of the chain or the wall exit to the contact Curve:
     /// on that face with its curve there, it ends the strip on it; sharp.
     EndOn(FaceId, PCurve),
     /// The cross section of a blend where it runs out with one contact curve on its edge: from the vertex where that
@@ -198,6 +330,31 @@ pub(super) enum SheetCurveKind {
 }
 
 impl SheetCurve {
+    /// A rim in the parameter of its Curve between the two supplied corners, in either traversal direction.
+    ///
+    /// # Preconditions
+    /// The parameters are distinct and the Curve runs through the corners within `tol`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn between(curve: Curve, [(a, i), (b, j)]: [(f64, usize); 2], tol: f64, kind: SheetCurveKind) -> Self {
+        let (t0, t1, start, end) = match compare_exact(a, b, "two distinct places on the same rim in traversal order") {
+            Ordering::Less => (a, b, i, j),
+            Ordering::Greater => (b, a, j, i),
+            Ordering::Equal => unreachable!("a rim joins distinct places"),
+        };
+        Self {
+            curve,
+            t0,
+            t1,
+            start: Some(start),
+            end: Some(end),
+            tol,
+            kind,
+            beyond_data: None,
+        }
+    }
+
     /// The curve on `surface` of this continuation of an edge ([`SheetCurveKind::Extension`]), from `lane`, the curve
     /// of the `k`-th lane of that edge (or of a piece of it) in a face on `surface`: the joined curve of that lane
     /// where the continuation extends the edge across the end of its data ([`AcrossTheData`]); otherwise continued over
@@ -245,6 +402,15 @@ impl SheetCurve {
 }
 
 impl SheetCurveKind {
+    /// Whether this is a bound of the band carried by the Body, on the interior of a Face
+    /// or along an existing Edge. Either supplies a Lane at a turn onto a wall.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn on_support(&self) -> bool {
+        matches!(self, Self::Contact(..) | Self::OnEdge(_))
+    }
+
     /// The face of the body on whose surface the curve lies, where it is known: the support of a contact curve, inside
     /// it or beyond it, the support on which the rim of an end face lies, the support on which the cross section
     /// of a blend that runs out lies, and the face of a cap edge.
@@ -262,6 +428,7 @@ impl SheetCurveKind {
             | SheetCurveKind::ExtensionAcross(..)
             | SheetCurveKind::Seam(_)
             | SheetCurveKind::Free
+            | SheetCurveKind::Rim(_)
             | SheetCurveKind::Section => None,
         }
     }
@@ -282,6 +449,7 @@ impl SheetCurveKind {
             | SheetCurveKind::ExtensionAcross(..)
             | SheetCurveKind::Seam(_)
             | SheetCurveKind::Free
+            | SheetCurveKind::Rim(_)
             | SheetCurveKind::Section => None,
         }
     }
@@ -585,6 +753,24 @@ mod tests {
     use crate::boolean_tests::block;
 
     #[test]
+    fn a_rim_keeps_both_corner_parameters_in_either_traversal_direction() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 4.0));
+        let e = world.body(body).edges().next().expect("an Edge");
+        let (a, b) = ((e.t0(), 0), (e.t1(), 1));
+        for ends in [[a, b], [b, a]] {
+            let rim = super::SheetCurve::between(
+                e.curve().clone(),
+                ends,
+                LINEAR_RESOLUTION,
+                SheetCurveKind::OnEdge(e.id()),
+            );
+            assert_eq!((rim.start, rim.end), (Some(0), Some(1)));
+            assert_eq!((rim.t0, rim.t1), (a.0, b.0));
+        }
+    }
+
+    #[test]
     fn a_corner_has_one_parameter_on_an_edge() {
         // On a line of a block: a corner inside the edge at its parameter there, at a vertex at that end; on another
         // edge or on nothing the place it is asked near. On a closed circle, whose one vertex is both its ends, the
@@ -736,6 +922,7 @@ mod tests {
         for kind in [
             SheetCurveKind::Cross,
             SheetCurveKind::Free,
+            SheetCurveKind::Rim(pm_topology::Direction::Along),
             SheetCurveKind::Section,
             SheetCurveKind::Mitre,
         ] {
@@ -791,6 +978,9 @@ mod tests {
             edge.lanes().next().expect("an edge of a block has lanes").face().id(),
         );
         let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        assert!(SheetCurveKind::Contact(f, pcurve.clone()).on_support());
+        assert!(SheetCurveKind::OnEdge(e).on_support());
+        assert!(!SheetCurveKind::Off(f, pcurve.clone()).on_support());
         assert_eq!(SheetCurveKind::Contact(f, pcurve.clone()).touched(), Some(f));
         assert_eq!(SheetCurveKind::Off(f, pcurve.clone()).touched(), Some(f));
         // The cross section where a contact curve alone meets the edge lies on the other support within the tolerance.
@@ -804,6 +994,7 @@ mod tests {
             SheetCurveKind::OnEdge(e),
             SheetCurveKind::Extension(e),
             SheetCurveKind::Free,
+            SheetCurveKind::Rim(pm_topology::Direction::Along),
             SheetCurveKind::Section,
         ] {
             assert_eq!(kind.touched(), None, "{kind:?}");

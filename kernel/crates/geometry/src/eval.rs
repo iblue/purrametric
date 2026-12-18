@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
-    SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_parameters,
+    SolveError, Transform, UpperBound, Vec2, Vec3, binomial, clamp_exact, classify, compare_exact, compare_parameters,
     equal_exact, is_sliver, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter,
     smaller_exact,
 };
@@ -19,7 +19,8 @@ use crate::bernstein::Patch;
 use crate::chart::Chart;
 use crate::curve::Curve;
 use crate::derivatives::{
-    CurveDerivatives, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, PCurveDerivatives, SurfaceDerivatives,
+    CurveDerivatives, FIFTH_DERIVATIVES, FOURTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER, PCurveDerivatives,
+    SurfaceDerivatives,
 };
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
@@ -471,6 +472,28 @@ pub trait SurfaceEval {
     /// `region` is bounded in every direction whose spans are angles.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>);
 
+    /// Partition `region` by [`SurfaceEval::spans`] in the order of
+    /// [`SurfaceEval::span_boxes`]. A single parameter in either direction
+    /// gives one interval of zero width there.
+    ///
+    /// # Preconditions
+    /// Those of [`SurfaceEval::spans`].
+    ///
+    /// # Cost
+    /// Stores the two lists of boundaries. O(1) per rectangle.
+    fn span_regions(&self, region: Box2) -> impl ExactSizeIterator<Item = Box2> {
+        let (us, vs) = self.spans(region);
+        let nu = (us.len() - 1).max(1);
+        let nv = (vs.len() - 1).max(1);
+        (0..nu * nv).map(move |k| {
+            let (i, j) = (k / nv, k % nv);
+            Box2::new(
+                Vec2::new(us[i], vs[j]),
+                Vec2::new(us[(i + 1).min(us.len() - 1)], vs[(j + 1).min(vs.len() - 1)]),
+            )
+        })
+    }
+
     /// The boxes of the span areas of `region`: per pair of neighbouring boundaries of [`SurfaceEval::spans`] in u, and
     /// within it in v, the box of that area, as [`SurfaceEval::bounding_box`] gives it; for a range of one value in a
     /// direction the one area of no width there. For the general projection, which visits the areas nearest first.
@@ -481,19 +504,8 @@ pub trait SurfaceEval {
     /// # Cost
     /// A box per area; a type that builds its boxes from patches over its spans builds them once.
     fn span_boxes(&self, region: Box2) -> Vec<Box3> {
-        let (us, vs) = self.spans(region);
-        let pairs = |spans: &[f64]| -> Vec<(f64, f64)> {
-            match spans {
-                [a] => vec![(*a, *a)],
-                _ => spans.windows(2).map(|w| (w[0], w[1])).collect(),
-            }
-        };
-        let (pu, pv) = (pairs(&us), pairs(&vs));
-        pu.iter()
-            .flat_map(|&(u0, u1)| {
-                pv.iter()
-                    .map(move |&(v0, v1)| self.bounding_box(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))))
-            })
+        self.span_regions(region)
+            .map(|piece| self.bounding_box(piece))
             .collect()
     }
 
@@ -1239,6 +1251,69 @@ impl DerivativeEnclosures {
         UpperBound::length_over(self.at(i, j))
     }
 
+    /// The signed fourth derivative of a Surface along a PCurve.
+    /// Use the fourth order chain rule on intervals, grouping the
+    /// factors of each mixed partial before multiplying.
+    ///
+    /// # Preconditions
+    /// The four pairs in `rates` enclose the first four derivatives
+    /// of the PCurve. Its image lies in the region of these partials.
+    ///
+    /// The rule is gathered by partial derivative: (S ∘ a)⁗ = Σ ∂uⁱ ∂vʲ S · Fᵢⱼ with Fᵢⱼ the sum of the products of the
+    /// rates of a that the terms put on it, a range of numbers; then one product of ranges per partial and coordinate.
+    /// The sums of the factors come first, which on ranges is never wider than a product per term (A·p + B·p ⊇
+    /// (A + B)·p) and takes fewer products.
+    ///
+    /// # Cost
+    /// Some 25 products for the factors, from the powers of the rates, and 42 products and sums for the 14 partial
+    /// derivatives in three coordinates; no allocation.
+    pub(crate) fn fourth_along(&self, rates: &[[Range; 2]; NEXT_DERIVATIVE_ORDER]) -> [Range; 3] {
+        const ORDERS: usize = NEXT_DERIVATIVE_ORDER + 1;
+        let [g1, g2, g3, g4] = *rates;
+        // F[i][j], the factor of ∂uⁱ ∂vʲ S.
+        let mut factors = [[Range::point(0.0); ORDERS]; ORDERS];
+        // A form Dᵐ S on groups of equal vectors, (rates, count), times `weight`: per group the choices counted by k,
+        // the number of u in it, with the multiplicity C(count, k) and the powers of the two rates computed once.
+        let mut add = |groups: &[([Range; 2], usize)], weight: f64| {
+            let powers = |rate: Range, count: usize| {
+                let mut p = [Range::point(1.0); ORDERS];
+                for k in 1..=count {
+                    p[k] = p[k - 1].times(rate);
+                }
+                p
+            };
+            let m: usize = groups.iter().map(|(_, count)| count).sum();
+            let choices: usize = groups.iter().map(|(_, count)| count + 1).product();
+            let mut table = [[[Range::point(1.0); ORDERS]; 2]; 2];
+            for (g, (rate, count)) in groups.iter().enumerate() {
+                table[g] = [powers(rate[0], *count), powers(rate[1], *count)];
+            }
+            for choice in 0..choices {
+                let (mut factor, mut us, mut rest) = (Range::point(weight), 0, choice);
+                for (g, (_, count)) in groups.iter().enumerate() {
+                    let k = rest % (count + 1);
+                    rest /= count + 1;
+                    let product = table[g][0][k].times(table[g][1][count - k]);
+                    factor = factor.times(product).scaled(binomial(*count, k));
+                    us += k;
+                }
+                factors[us][m - us] = factors[us][m - us].plus(factor);
+            }
+        };
+        add(&[(g1, 4)], 1.0);
+        add(&[(g1, 2), (g2, 1)], 6.0);
+        add(&[(g2, 2)], 3.0);
+        add(&[(g1, 1), (g3, 1)], 4.0);
+        add(&[(g4, 1)], 1.0);
+        std::array::from_fn(|c| {
+            (1..ORDERS)
+                .flat_map(|order| (0..=order).map(move |i| (i, order - i)))
+                .fold(Range::point(0.0), |sum, (i, j)| {
+                    sum.plus(self.at(i, j)[c].times(factors[i][j]))
+                })
+        })
+    }
+
     /// `bounds` narrowed by these enclosures: per entry the smaller of the bound and the length of the enclosure
     /// ([`DerivativeEnclosures::length`]), so never above `bounds`. The one place where the two meet, for
     /// [`SurfaceEval::tight_higher_derivative_bounds`] and for consumers that take the enclosures themselves as well.
@@ -1267,6 +1342,42 @@ impl DerivativeEnclosures {
             fourth: std::array::from_fn(|i| bounds.fourth[i].smaller(self.length(i, 4 - i))),
         }
     }
+}
+
+/// Integrates the speed of a regular path over its smooth spans with a length target per chord.
+///
+/// # Preconditions
+/// The breaks are ordered. Each span with identical endpoints has zero length.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if the quadrature fails to meet the target on a span.
+///
+/// # Cost
+/// Two point evaluations and one adaptive quadrature per span, no intermediate path allocation.
+pub(crate) fn length_over_spans(
+    spans: &[f64],
+    point: impl Fn(f64) -> Vec3,
+    speed: impl Fn(f64) -> f64,
+) -> Result<f64, SolveError> {
+    let mut length = 0.0;
+    for w in spans.windows(2) {
+        let chord = point(w[0]).dist(point(w[1]));
+        if compare_exact(
+            chord,
+            0.0,
+            "a length as computed: only a span whose ends are one point is skipped, a short one has the floor",
+        ) == Ordering::Equal
+        {
+            continue;
+        }
+        let target = larger_exact(
+            PARAMETER_RESOLUTION * chord,
+            MODEL_SPACING,
+            "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
+        );
+        length += Quadrature::integrate(&speed, w[0], w[1], target)?;
+    }
+    Ok(length)
 }
 
 /// A curve t → (x, y, z).
@@ -1577,26 +1688,7 @@ pub trait CurveEval {
     /// One allocation for the spans, the evaluations of the derivative that the quadrature needs per span.
     fn quadrature_length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
         let spans = self.spans(t0, t1);
-        let mut length = 0.0;
-        for w in spans.windows(2) {
-            let chord = self.eval(w[0]).dist(self.eval(w[1]));
-            if compare_exact(
-                chord,
-                0.0,
-                "a length as computed: only a span whose ends are one point is skipped, a short one has the floor",
-            ) == Ordering::Equal
-            {
-                continue;
-            }
-            let speed = |t: f64| self.derivative(t).length();
-            let target = larger_exact(
-                PARAMETER_RESOLUTION * chord,
-                MODEL_SPACING,
-                "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
-            );
-            length += Quadrature::integrate(speed, w[0], w[1], target)?;
-        }
-        Ok(length)
+        length_over_spans(&spans, |t| self.eval(t), |t| self.derivative(t).length())
     }
 
     /// The arc length over [t0, t1] and the first moment of the arc about the origin, ∫ C·|C′| dt: the centroid of the
@@ -1951,6 +2043,25 @@ mod tests {
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn span_regions_cover_the_rectangle_and_its_parameter_lines_in_box_order() {
+        let s = Cylinder::new(frame(), 1.0);
+        let quarter = Vec2::new(FRAC_PI_2, 0.0);
+        let start = -quarter;
+        for height in [0.0, 1.0] {
+            let rise = Vec2::Y * height;
+            let region = Box2::new(start, quarter + rise);
+            let areas = s.span_regions(region).collect::<Vec<_>>();
+            assert_eq!(areas, [Box2::new(start, rise), Box2::new(Vec2::ZERO, quarter + rise)]);
+            assert_eq!(
+                s.span_boxes(region),
+                areas.iter().map(|r| s.bounding_box(*r)).collect::<Vec<_>>()
+            );
+            let line = Box2::new(start, start + rise);
+            assert_eq!(s.span_regions(line).collect::<Vec<_>>(), [line]);
+        }
     }
 
     #[test]

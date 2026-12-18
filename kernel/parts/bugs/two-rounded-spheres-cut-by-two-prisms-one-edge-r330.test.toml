@@ -1,11 +1,15 @@
-description = "Bug report 2026-10-30-005728: two overlapping spheres (circles of radius 71.8 and 78.1 revolved about their diameters) united, the edge between them rounded with r = 7, intersected with a prism and cut by a second; the edge between the sides of the two prisms rounded with r = 330 (Fillet 25). The round loses every face of the body: its strips and every face it consumes. It aborted with Internal.Check (an empty body after the blend); expected is the clean failure that the radius does not fit the body. The contact curve of one side lies beyond a smooth edge of its support over the whole edge, and the ball stands on the face beyond it there, so it does touch the body; the sheet of that ball closes nowhere, and the round fails in the sewing (Unclosed). The check that a blend loses every face of the body (ConsumesBody) stays the second defence."
+description = "Bug report 2026-10-30-005728. Two spheres of radii 71.8 and 78.1 are joined, rounded at their intersection and cut by two prisms. A 330 mm round between the prism sides loses one whole contact to the trimming walls. Two of those Faces each meet the band twice. One tangent contact and five wall cuts close the retained band."
 
-# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
-# them so that a change shows.
-
-[fails]
-feature = "Fillet 25"
-error = "Operation.Blend.Unclosed"
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 5
+edges = 9
+vertices = 6
+genus = 0
+volume = 506758.5126894187
+area = 49592.13812667121
+centroid = [-24.41275960168899, -99.74695694502824, 74.68753340629497]
 
 [budget.time_ms]
 "Fillet 11" = 30

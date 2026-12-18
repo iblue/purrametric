@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 6,
     "name": "Fillet 22",
-    "error": "Operation.Blend.TooBig"
+    "error": "Operation.Blend.UnresolvedSection"
   },
   "bodies": [
     {

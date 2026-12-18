@@ -9,6 +9,7 @@
 //! fits, their joins) is its precondition; what is cheap to check (ranges, order, the joints of the chunks, the places
 //! of the run-outs) is checked here.
 
+use crate::SectionStop;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -63,7 +64,7 @@ impl BlendBuild {
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<BlendBuild, BlendSurfaceError> {
         let (t0, t1) = (definition.t0, definition.t1);
-        let measured = definition.section.varying_ball().is_some();
+        let measured = !definition.section.is_constant();
         let mut build = BlendBuild {
             definition,
             data: BlendData {
@@ -76,7 +77,10 @@ impl BlendBuild {
         if measured {
             build.data.length = super::BlendCourse::of(&build.definition, &build.data)
                 .length(t0, t1)
-                .map_err(|_| BlendSurfaceError::NoSection(t0))?;
+                .map_err(|error| {
+                    let failure = crate::SectionRejection::Solve { at: t0, error };
+                    BlendSurfaceError::NoSection(SectionStop::unresolved(t0, failure))
+                })?;
         }
         Ok(build)
     }
@@ -416,20 +420,26 @@ mod tests {
     use pm_numerics::{Vec2, Vec3, VectorSpace};
 
     use super::*;
-    use crate::blend::{BlendSection, BlendSupport, Law, NormalSide, Sample};
+    use crate::blend::{BallCurve, BallSize, BlendSection, BlendSupport, Law, NormalSide, Sample};
     use crate::blend_surface::{BlendRunOuts, RunOutEnd, RunOutStart, SectionSolution};
     use crate::eval::SurfaceEval;
     use crate::pieces::PIECE_POINTS;
     use crate::test_support::blend_fixtures::box_parts;
 
+    /// The constant radius of the rounds in the assembly tests.
+    const SIZE: BallSize = BallSize::Radius(Law::Constant(2.0));
+
     /// The definition of the round of the front y = 0 and the top z = 10 of a box along their edge over [0, 10], with
-    /// the radius `law` along it and the start `start`.
-    fn box_definition(law: Law, start: BlendStart) -> BlendDefinition {
+    /// the given `size` along it and the start `start`.
+    fn box_definition(size: BallSize, start: BlendStart) -> BlendDefinition {
         let (front, top, edge) = box_parts();
         BlendDefinition::new(
             BlendSupport::Surface(front, NormalSide::Negative),
             BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::circular(law)),
+            Arc::new(BlendSection::Ball {
+                size,
+                curve: BallCurve::Arc,
+            }),
             edge,
             (0.0, 10.0),
             start,
@@ -468,24 +478,25 @@ mod tests {
     #[test]
     fn a_build_begins_as_a_hull_with_the_arc_length_of_a_varying_course_only() {
         let start = BlendStart::Edge([Vec2::ZERO; 2]);
-        let constant = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        let constant = BlendBuild::new(box_definition(SIZE, start), None).expect("a hull");
         assert_eq!(constant.data().length(), 0.0);
         assert!(constant.data().chunks().is_empty());
         assert!(constant.data().run_outs().iter().all(Option::is_none));
         assert!(!constant.data().continues());
         assert_eq!(constant.definition().t1(), 10.0);
         let growing = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
-        let varying = BlendBuild::new(box_definition(growing, start), None).expect("a hull");
-        assert!((varying.data().length() - 10.0).abs() < 1e-12);
+        let flat = Law::linear(Sample { at: 0.0, value: 2.0 }, Sample { at: 1.0, value: 2.0 });
+        for (law, length) in [(flat, 0.0), (growing, 10.0)] {
+            for size in [BallSize::Radius(law.clone()), BallSize::Width(law)] {
+                let build = BlendBuild::new(box_definition(size, start), None).unwrap();
+                assert!((build.data().length() - length).abs() < 1e-12);
+            }
+        }
     }
 
     #[test]
     fn a_finished_build_holds_its_core_and_ends_where_nobody_asked_beyond_it() {
-        let build = BlendBuild::new(
-            box_definition(Law::Constant(2.0), BlendStart::Edge([Vec2::ZERO; 2])),
-            None,
-        )
-        .expect("a hull");
+        let build = BlendBuild::new(box_definition(SIZE, BlendStart::Edge([Vec2::ZERO; 2])), None).expect("a hull");
         let surface = build.finished(zero_chunk(0.0, 10.0));
         assert_eq!(surface.data_range(), (0.0, 10.0));
         assert_eq!(surface.data().core(), 0);
@@ -507,7 +518,7 @@ mod tests {
             start: RunOutStart::Grown(5.0, [Vec2::ZERO; 2]),
             ends,
         });
-        let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        let mut build = BlendBuild::new(box_definition(SIZE, start), None).expect("a hull");
         build.set_run_out(0, limit_at(0.0));
         assert!(build.data().run_outs()[0].is_some_and(|l| l.solution.u == 0.0));
         let surface = build.finished(zero_chunk(0.0, 10.0));
@@ -525,7 +536,7 @@ mod tests {
             start: RunOutStart::Grown(5.0, [Vec2::ZERO; 2]),
             ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
         });
-        let build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        let build = BlendBuild::new(box_definition(SIZE, start), None).expect("a hull");
         let _ = build.finished(zero_chunk(0.0, 10.0));
     }
 
@@ -539,22 +550,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "a blend runs out once at an end its start names")]
     fn a_limit_at_an_end_the_start_does_not_name_is_a_violated_precondition() {
-        let mut build = BlendBuild::new(
-            box_definition(Law::Constant(2.0), BlendStart::Edge([Vec2::ZERO; 2])),
-            None,
-        )
-        .expect("a hull");
+        let mut build = BlendBuild::new(box_definition(SIZE, BlendStart::Edge([Vec2::ZERO; 2])), None).expect("a hull");
         build.set_run_out(0, limit_at(0.0));
     }
 
     #[test]
     #[should_panic(expected = "the core of a blend lies over [0, 10]")]
     fn a_core_over_another_range_is_a_violated_precondition() {
-        let build = BlendBuild::new(
-            box_definition(Law::Constant(2.0), BlendStart::Edge([Vec2::ZERO; 2])),
-            None,
-        )
-        .expect("a hull");
+        let build = BlendBuild::new(box_definition(SIZE, BlendStart::Edge([Vec2::ZERO; 2])), None).expect("a hull");
         let _ = build.finished(zero_chunk(0.0, 5.0));
     }
 
@@ -567,22 +570,14 @@ mod tests {
 
     #[test]
     fn a_build_reads_the_supports_of_its_definition() {
-        let build = BlendBuild::new(
-            box_definition(Law::Constant(2.0), BlendStart::Edge([Vec2::ZERO; 2])),
-            None,
-        )
-        .expect("a hull");
+        let build = BlendBuild::new(box_definition(SIZE, BlendStart::Edge([Vec2::ZERO; 2])), None).expect("a hull");
         let p = build.definition().support_position(1, Vec2::new(1.0, 2.0));
         assert_eq!(p, build.definition().right().surface().eval(1.0, 2.0));
     }
 
     /// The round of the box over [0, 10] with the zero core, finished: the data an extension starts from.
     fn finished_box() -> BlendSurface {
-        let build = BlendBuild::new(
-            box_definition(Law::Constant(2.0), BlendStart::Edge([Vec2::ZERO; 2])),
-            None,
-        )
-        .expect("a hull");
+        let build = BlendBuild::new(box_definition(SIZE, BlendStart::Edge([Vec2::ZERO; 2])), None).expect("a hull");
         build.finished(zero_chunk(0.0, 10.0))
     }
 
@@ -670,7 +665,7 @@ mod tests {
             start: RunOutStart::Grown(5.0, [Vec2::ZERO; 2]),
             ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
         });
-        let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        let mut build = BlendBuild::new(box_definition(SIZE, start), None).expect("a hull");
         build.set_run_out(0, limit_at(0.0));
         build.set_run_out(0, limit_at(0.0));
     }
@@ -682,7 +677,7 @@ mod tests {
             start: RunOutStart::Grown(5.0, [Vec2::ZERO; 2]),
             ends: [Some(RunOutEnd::Tangent([Vec2::ZERO; 2])), None],
         });
-        let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        let mut build = BlendBuild::new(box_definition(SIZE, start), None).expect("a hull");
         build.set_run_out(0, limit_at(1.0));
     }
 

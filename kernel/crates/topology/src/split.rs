@@ -11,6 +11,9 @@
 //! loops that move come from the caller. The exception are the windings in [`World::cut_ring`], read from the ends of
 //! the curves in the parameter plane, a property of the stored data.
 
+mod reroute;
+pub use reroute::{LoopReroute, OccupiedLane};
+
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
@@ -468,78 +471,22 @@ impl World {
     /// faces on the other side of the replaced lanes are rebuilt too, which the caller does.
     ///
     /// # Preconditions
-    /// `from` and `to` lie in the same loop of `face`; `path` is not empty, chained, and every edge of it has at most
-    /// one lane; it begins at the start of `from` and ends at the end of `to`, or is closed if the run is the whole
-    /// loop. Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    /// The run and its new Lanes meet the preconditions of [`World::try_reroute_loops`].
+    /// Each replacement Lane has a free direction on its Edge after the run is removed.
+    /// Otherwise [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Errors
+    /// None.
     ///
     /// # Cost
-    /// O(length of K + length of `path`); one lane per lane of `path`.
+    /// For L Lanes in the Loop and K in the path, O((L + K) log(K + 1)) time
+    /// and O(L + K) space.
     pub fn reroute_loop(&mut self, face: FaceId, from: LaneId, to: LaneId, path: Vec<LaneSpec>) {
-        let k = self.lanes.get(from).r#loop;
-        let fail =
-            |world: &World, detail: &str| -> ! { local_invariant([&world.faces.get(face).name], detail.to_string()) };
-        if self.loops.get(k).face != face || self.lanes.get(to).r#loop != k {
-            fail(self, "a rerouted run of lanes lies in one loop of the face");
-        }
-        let (Some(first), Some(last)) = (path.first(), path.last()) else {
-            fail(self, "a rerouted run is replaced by at least one edge");
-        };
-        for (i, lane) in path.iter().enumerate() {
-            if self.edges.get(lane.edge).lane_count() > 1 {
-                fail(self, "the edges of a new boundary have at most one lane yet");
-            }
-            if let Some(next) = path.get(i + 1)
-                && lane.end_vertex(self) != next.start_vertex(self)
-            {
-                fail(
-                    self,
-                    "in a new boundary each edge ends at the vertex at which the next begins",
-                );
-            }
-        }
-        let lanes = self.loops.get(k).lanes.clone();
-        let n = lanes.len();
-        let i = self.position(k, from);
-        let j = self.position(k, to);
-        let count = (j + n - i) % n + 1;
-        let whole = count == n;
-        let ring = path.len() == 1 && self.edges.get(first.edge).is_ring();
-        let closed = ring || last.end_vertex(self) == first.start_vertex(self);
-        let attached = self.lane_start(from) == first.start_vertex(self) && self.lane_end(to) == last.end_vertex(self);
-        if (whole && !closed) || (!whole && (!attached || ring)) {
-            fail(
-                self,
-                "a new boundary begins and ends where the rerouted run does, or replaces a whole loop closed",
+        if let Err(conflict) = self.try_reroute_loops(vec![LoopReroute { face, from, to, path }], &BTreeSet::new()) {
+            local_invariant(
+                &self.edges.get(conflict.edge).name,
+                "a new Lane has a free direction on its Edge".to_string(),
             );
-        }
-        let replaced: Vec<LaneId> = (0..count).map(|m| lanes.get((i + m) % n)).collect();
-        // The path takes the place of the run, so that the kept lanes stay in their order and the chain of the pcurves
-        // keeps its jump by a period, if the loop winds about one, where it was: at the end of the list. A run that
-        // wraps over the end of the list holds that end; the path follows the kept lanes then.
-        let (before, after): (Vec<LaneId>, Vec<LaneId>) = if i + count <= n {
-            (
-                (0..i).map(|m| lanes.get(m)).collect(),
-                (i + count..n).map(|m| lanes.get(m)).collect(),
-            )
-        } else {
-            ((j + 1..i).map(|m| lanes.get(m)).collect(), Vec::new())
-        };
-        let mut bare = Vec::new();
-        for lane in replaced {
-            let edge = self.lanes.get(lane).edge;
-            self.unlink_lane(lane);
-            self.lanes.remove(lane);
-            self.forget_across(edge);
-            if self.edges.get(edge).lane_count() == 0 {
-                bare.push(edge);
-            }
-        }
-        let mut list = before;
-        list.extend(path.into_iter().map(|spec| self.create_lane(k, spec)));
-        list.extend(after);
-        self.loops.get_mut(k).lanes = SmallList::from_slice(&list);
-        for edge in bare {
-            self.remove_edge(edge);
         }
     }
 
@@ -604,14 +551,24 @@ impl World {
     /// Checks that `path`, to be inserted into `face`, is a chain: not empty, each edge ending at the vertex at which
     /// the next begins, and without lanes. Returns its first and its last lane.
     fn check_chain<'p>(&self, face: FaceId, path: &'p [LaneSpec]) -> (&'p LaneSpec, &'p LaneSpec) {
+        let ends = self.chain_ends(face, path);
+        if path.iter().any(|lane| self.edges.get(lane.edge).lane_count() != 0) {
+            local_invariant(
+                [&self.faces.get(face).name],
+                "the edges of a chain have no lanes yet".to_string(),
+            );
+        }
+        ends
+    }
+
+    /// The ends of a nonempty chain, checking adjacency independently of
+    /// whether the Lanes on its Edges are still present.
+    fn chain_ends<'p>(&self, face: FaceId, path: &'p [LaneSpec]) -> (&'p LaneSpec, &'p LaneSpec) {
         let fail = |detail: &str| -> ! { local_invariant([&self.faces.get(face).name], detail.to_string()) };
         let (Some(first), Some(last)) = (path.first(), path.last()) else {
             fail("a chain has at least one edge");
         };
         for (i, lane) in path.iter().enumerate() {
-            if self.edges.get(lane.edge).lane_count() != 0 {
-                fail("the edges of a chain have no lanes yet");
-            }
             if let Some(next) = path.get(i + 1)
                 && lane.end_vertex(self) != next.start_vertex(self)
             {

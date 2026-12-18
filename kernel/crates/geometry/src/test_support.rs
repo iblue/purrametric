@@ -20,7 +20,63 @@ use crate::{
     MAX_DERIVATIVE_ORDER, NormalCone, Nurbs, NurbsCurve, NurbsCurve2, PCurve, Plane, Surface, SurfaceDerivatives,
 };
 
+pub use crate::blend_curvature::moving::{PolynomialSections, rim_section_error};
+
 pub mod blend_fixtures;
+
+/// A guided loft of the radial segment from 1 to 3 through a
+/// quarter turn about z. Radius 1 + 2u, angle πv/4 and height 0.
+///
+/// # Preconditions
+/// None.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::{SurfaceEval, test_support::{quarter_turn, same_vector}};
+/// use pm_numerics::Vec3;
+///
+/// assert!(same_vector(quarter_turn().eval(0.5, 2.0), Vec3::Y * 2.0));
+/// ```
+pub fn quarter_turn() -> crate::GuidedLoftSurface {
+    use crate::{
+        GuidedLoftSurface, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, SectionMap,
+        StretchMap,
+    };
+    use std::f64::consts::FRAC_PI_2;
+
+    let segment = |from: Vec3, along: Vec3| {
+        LoftSection::new(
+            Curve::Line(Line::new(from, along)),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: 2.0,
+            },
+        )
+    };
+    let loft = LoftSurface::new(
+        vec![segment(Vec3::X, Vec3::X), segment(Vec3::Y, Vec3::Y)],
+        LoftBlend::new(&[0.0, 2.0]),
+    );
+    let quarter = |r: f64| {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+        let circle = Curve::Circle(Circle::new(frame, r));
+        LoftAnchor::Guide(LoftGuide {
+            chain: CurveChain::single(circle, 0.0, FRAC_PI_2),
+            parameters: vec![0.0, FRAC_PI_2],
+            alone: None,
+        })
+    };
+    GuidedLoftSurface::new(
+        loft,
+        LoftGuidance::Span {
+            anchors: vec![quarter(1.0), quarter(3.0)],
+            normals: vec![Vec3::Y, -Vec3::X],
+            between: [0, 1],
+            fractions: [0.0, 1.0],
+            map: StretchMap::Affine,
+        },
+    )
+}
 
 /// The tolerances of a folded blend that the tests of the build check against, not part of the API of the kernel:
 /// where a centre or a contact point lies on the axis of the edge, and the margin of the range of a chord.
@@ -1160,8 +1216,8 @@ pub(crate) fn check_tight_not_above_cheap(s: &impl SurfaceEval, region: Box2) {
 /// per quartering: they shrink with the region to the values at a point. Over each region the tight bounds are never
 /// above the cheap ones ([`check_tight_not_above_cheap`]). Those of the orders 1 to `through`: a type
 /// whose highest order is built from bounds of lengths that nothing centres passes 3: the sweep, whose fourth takes
-/// the fifth derivative of the spine symmetric about 0; the loft and the guided loft, whose fourth takes that of their
-/// sections or guides symmetric, for want of a bound of the fifth.
+/// the fifth derivative of the spine symmetric about 0. A loft may also lack signed fourth derivatives
+/// on its sections or guides.
 #[cfg(test)]
 pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2, through: usize) {
     let mut region = region;

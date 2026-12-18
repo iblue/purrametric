@@ -218,19 +218,24 @@ impl BlendDefinition {
     /// the parameters of the contact points there, which is solved with the full radius.
     ///
     /// # Preconditions
-    /// The cross section is a circle of constant radius, at least one support is a surface, the edge is open and the
-    /// blend starts at a cross section: one that runs out from there, whose spine is a curve through the centres of
-    /// balls of one radius that touch both supports and ends where the blend ends, or one that continues on other
-    /// supports a blend over `spine` from a cross section of it (a change of support), whose balls lie in the planes
-    /// of that blend. `spine` is defined over [t0, t1].
+    /// The section uses a ball of constant radius with at least one Surface support. The blend
+    /// starts at a known cross section. The normal planes of `spine` carry the centres of the
+    /// connected branch over [t0, t1]. On a closed run the guide is periodic over that interval
+    /// and both contacts return on the same supports.
+    ///
+    /// # Errors
+    /// None. The builder checks the section equations and fit separately.
     ///
     /// # Cost
     /// O(1).
     pub fn guided_by_spine(mut self, spine: Curve) -> BlendDefinition {
         assert!(
-            self.section.constant_size().is_some()
+            self.section.constant_ball_radius().is_some()
                 && (matches!(self.left, BlendSupport::Surface(..)) || matches!(self.right, BlendSupport::Surface(..)))
-                && self.edge.period().is_none()
+                && (!self.is_closed()
+                    || spine
+                        .period()
+                        .is_some_and(|p| pm_numerics::same_parameter(self.t0 + p, self.t1)))
                 && matches!(
                     self.start,
                     BlendStart::RunOuts(BlendRunOuts {
@@ -238,7 +243,7 @@ impl BlendDefinition {
                         ..
                     }) | BlendStart::Section(..)
                 ),
-            "a spine guides a ball of one radius along an open edge from a cross section, with a support that is a \
+            "a spine guides a ball of one radius along a compatible guide from a cross section, with a support that is a \
              surface, got {:?} from {:?}",
             self.section,
             self.start
@@ -581,6 +586,14 @@ mod tests {
             .expect("a circle")
         };
         assert!(over(TAU).is_closed());
+        let spine = Curve::Circle(Circle::new(
+            Frame::new(Vec3::Z * 2.0, Vec3::Z, Vec3::X).expect("a frame"),
+            4.0,
+        ));
+        let start = BlendStart::Section(TAU, [Vec2::new(TAU, 2.0), Vec2::new(4.0, 0.0)]);
+        let guided = over(TAU).restarted(start).expect("a known end").guided_by_spine(spine);
+        assert!(guided.is_closed());
+        assert_eq!(*guided.start(), start);
         assert!(!over(3.0).is_closed());
     }
 
@@ -639,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a spine guides a ball of one radius along an open edge from a cross section")]
+    #[should_panic(expected = "a spine guides a ball of one radius along a compatible guide from a cross section")]
     fn a_spine_of_a_blend_started_at_its_edge_is_a_violated_precondition() {
         let d = box_definition(BlendSection::circular(Law::Constant(2.0))).expect("a circle");
         let _ = d.guided_by_spine(Curve::Line(Line::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X)));

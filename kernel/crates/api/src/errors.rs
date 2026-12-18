@@ -1305,8 +1305,12 @@ impl Coded for BlendError {
             BlendError::CannotRunOut(..) => {
                 data.segment("CannotRunOut");
             }
-            BlendError::TooBig(..) => {
-                data.segment("TooBig");
+            BlendError::NoSection(_, stop) => {
+                data.segment(if stop.rejection.is_some() {
+                    "UnresolvedSection"
+                } else {
+                    "TooBig"
+                });
             }
             BlendError::NoCap(_) => {
                 data.segment("NoCap");
@@ -1323,14 +1327,20 @@ impl Coded for BlendError {
             BlendError::CannotExtend(..) => {
                 data.segment("CannotExtend");
             }
+            BlendError::UnverifiedBoundary(..) => {
+                data.segment("UnverifiedBoundary");
+            }
             BlendError::ToleranceExceeded(_, needed) => {
                 data.segment("ToleranceExceeded").number(*needed);
             }
             BlendError::BelowMinimumSize(..) => {
                 data.segment("BelowMinimumSize");
             }
-            BlendError::Unclosed(_) => {
+            BlendError::Unclosed(..) => {
                 data.segment("Unclosed");
+            }
+            BlendError::WrongMaterial(..) => {
+                data.segment("WrongMaterial");
             }
             BlendError::Breakthrough(_) => {
                 data.segment("Breakthrough");
@@ -2822,6 +2832,57 @@ mod tests {
             (view.code.as_str(), view.objects),
             ("Parameter.GuidesBranch", vec![names.id(&guide), names.id(&line)])
         );
+    }
+
+    #[test]
+    fn a_profile_crossing_a_wall_names_both_participants_at_the_violation() {
+        let edge = Name::numbered(None, Token::Line, 3);
+        let point = Vec3::new(1.0, 2.0, 3.0);
+        let error = BlendError::WrongMaterial(
+            <pm_topology::EdgeId as pm_arena::Id>::from_index(3),
+            <pm_topology::FaceId as pm_arena::Id>::from_index(4),
+            point,
+            pm_numerics::Range::new(-2.0, -1.0),
+        );
+        let failure = OperationFailure {
+            operation: OperationKind::Blend,
+            error: OperationError::Blend(Box::new(error)),
+            objects: vec![edge.clone(), face()],
+            position: Some(point),
+        };
+        let mut names = NameTable::new();
+        let view = error_view(&FeatureError::Operation(failure), &mut names);
+        assert_eq!(view.code, "Operation.Blend.WrongMaterial");
+        assert_eq!(view.objects, vec![names.id(&edge), names.id(&face())]);
+        assert_eq!(view.position, Some([1.0, 2.0, 3.0]));
+    }
+
+    #[test]
+    fn an_unverified_boundary_does_not_claim_a_tolerance_violation() {
+        let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
+        let interval = pm_geometric_algorithms::UnverifiedInterval {
+            range: pm_numerics::Range::new(0.0, 1.0),
+            point: Vec3::ZERO,
+            measured: 0.0,
+            upper: None,
+            tolerance: pm_numerics::LINEAR_RESOLUTION,
+        };
+        let error = BlendError::UnverifiedBoundary(pm_operations::SewPartner::Edge(edge), Box::new(interval));
+        assert_eq!(error_view(&error, &mut NameTable::new()).code, "UnverifiedBoundary");
+    }
+
+    #[test]
+    fn an_unresolved_section_does_not_report_a_size_limit() {
+        use pm_geometry::{SectionRejection, SectionStop};
+        let edge = <pm_topology::EdgeId as pm_arena::Id>::from_index(3);
+        let mut names = NameTable::new();
+        let mut code = |stop| error_view(&BlendError::NoSection(edge, stop), &mut names).code;
+        let failure = SectionRejection::Solve {
+            at: 1.0,
+            error: pm_numerics::SolveError::Singular,
+        };
+        assert_eq!(code(SectionStop::limit(0.75)), "TooBig");
+        assert_eq!(code(SectionStop::unresolved(0.75, failure)), "UnresolvedSection");
     }
 
     #[test]

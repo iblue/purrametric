@@ -3,7 +3,7 @@
 //! C6 every piece that its cuts split is replaced by the faces of its regions. Every edge of the sheet has a
 //! counterpart, the edge of the same curve on the other side (an edge of the curves of the sheet the sewing made among
 //! the edges of the body, the edge of a cut on the face it cuts, or the edge of a cut on the other piece); after the
-//! choice the two are joined ([`crate::arrangement::join::join`]), as the boolean joins its operands. An edge never
+//! choice [`SheetBody::attachments`] binds the retained Lanes to each other. An edge never
 //! holds more than two lanes, so a piece cannot share an edge with the faces of the body before the choice: a contact
 //! curve imprinted into its support has both lanes there.
 //!
@@ -26,7 +26,7 @@ use pm_trace::Module;
 
 use super::sheet::{Sheet, SheetCurveKind};
 use super::stitch::pieces_of;
-use crate::arrangement::stamp::{EdgePair, Stamped};
+use crate::arrangement::join::CopyJoin;
 use crate::imprint::{EdgePieces, EdgeSplit, split_edges};
 
 /// The sheet as a body of kind sheet, from C1 of the sewing to its assembly.
@@ -55,11 +55,15 @@ pub(super) struct SheetBody {
     twins: BTreeMap<VertexId, VertexId>,
     /// The splits of the edges of the sheet, in the order they happened ([`pieces_of`] follows them).
     splits: Vec<EdgePieces>,
-    /// Per edge of the sheet its key.
-    keys: BTreeMap<EdgeId, EdgeId>,
-    /// The pairs of an edge and its counterpart: of a curve its piece among the edges of the body and on the sheet;
-    /// of a cut its edge on the face (or on the other piece) and on its piece.
-    pairs: Vec<EdgePair>,
+    /// Per Edge of the sheet the registration of its Curve.
+    keys: BTreeMap<EdgeId, Counterpart>,
+}
+
+/// The Edge at which the Lanes on this Curve are counted, in the same
+/// direction. Registered when splitting a Curve or adding a cut.
+struct Counterpart {
+    key: EdgeId,
+    tangential: bool,
 }
 
 /// The place of a use of a curve of the sheet: its piece, the loop in the piece and its place in the loop.
@@ -129,7 +133,6 @@ impl SheetBody {
             faces: Vec::with_capacity(sheet.pieces.len()),
             twins: BTreeMap::new(),
             keys: BTreeMap::new(),
-            pairs: Vec::new(),
         };
         // The edge of the sheet of every use, and per edge of the side of the body its copies.
         let mut of_use: BTreeMap<UsePlace, EdgeId> = BTreeMap::new();
@@ -442,7 +445,7 @@ impl SheetBody {
         match key {
             Some(key) => self.pair(key, edge, false),
             None => {
-                self.keys.insert(edge, edge);
+                self.pair(edge, edge, false);
             }
         }
         edge
@@ -450,14 +453,7 @@ impl SheetBody {
 
     /// Pairs the edge `edge` of the sheet with its counterpart `key`.
     fn pair(&mut self, key: EdgeId, edge: EdgeId, tangential: bool) {
-        self.keys.insert(edge, key);
-        self.pairs.push(EdgePair {
-            edges: [key, edge],
-            opposite: false,
-            pcurves: Vec::new(),
-            tangential,
-            deviation: 0.0,
-        });
+        self.keys.insert(edge, Counterpart { key, tangential });
     }
 
     /// The key of the edge `edge` of the sheet, the edge of its place as the choice counts it: its counterpart.
@@ -465,9 +461,9 @@ impl SheetBody {
     /// # Preconditions
     /// `edge` is an edge of the sheet with a key.
     pub(super) fn key(&self, edge: EdgeId) -> EdgeId {
-        *self
-            .keys
+        self.keys
             .get(&edge)
+            .map(|p| p.key)
             .unwrap_or_else(|| panic!("{edge:?} is an edge of the sheet with a key"))
     }
 
@@ -477,37 +473,26 @@ impl SheetBody {
     /// # Preconditions
     /// `edge` is an edge of the sheet without lanes.
     pub(super) fn discard(&mut self, world: &mut World, edge: EdgeId) {
-        self.forget(edge);
+        self.keys.remove(&edge);
         world.remove_edge(edge);
     }
 
-    /// Takes the edge `edge` of the sheet out of the pairs and keys, before it is removed.
-    fn forget(&mut self, edge: EdgeId) {
-        self.keys.remove(&edge);
-        self.pairs.retain(|p| !p.edges.contains(&edge));
-    }
-
-    /// What joining reads: the pairs, the root of every face of the participants (`root`: a support split by its
-    /// imprint to the support, a region to itself, the faces it does not name to themselves), and per group the vertex
-    /// of each side (`groups`, the vertices of the groups on the side of the body). The pairs carry no curves of their
-    /// own, so joining reads the roots of no face.
+    /// Bind each occupied copy to the two directed Lanes retained on its Curve.
+    /// A key is registered on both sides of a cut between pieces. Only the
+    /// second side is a copy. A single Lane at a free rim stays on its own Edge.
+    ///
+    /// # Preconditions
+    /// All dropped regions and lost Faces have been removed. The choice
+    /// accounts for every Lane on each Curve, including exposed rims.
     ///
     /// # Cost
-    /// O(pairs + faces + groups), cloning the pairs.
-    pub(super) fn stamped(&self, root: BTreeMap<FaceId, FaceId>, groups: &[VertexId]) -> Stamped {
-        let body: BTreeMap<usize, VertexId> = groups.iter().copied().enumerate().collect();
-        let sheet: BTreeMap<usize, VertexId> = groups
+    /// O(K + J log J) for K registered Edges and J joins, O(J) storage.
+    pub(super) fn attachments(&self, world: &World) -> BTreeMap<EdgeId, CopyJoin> {
+        self.keys
             .iter()
-            .enumerate()
-            .filter_map(|(g, v)| self.twins.get(v).map(|&t| (g, t)))
-            .collect();
-        Stamped {
-            pairs: self.pairs.clone(),
-            root,
-            group_vertex: vec![body, sheet],
-            lonely: BTreeMap::new(),
-            beyond: Vec::new(),
-        }
+            .filter(|(edge, p)| **edge != p.key)
+            .filter_map(|(&edge, p)| CopyJoin::between(world, [p.key, edge], p.tangential).map(|pair| (edge, pair)))
+            .collect()
     }
 
     /// The last step of C7, after the pairs are joined: every twin whose vertex is still there and apart from it
@@ -518,7 +503,7 @@ impl SheetBody {
     /// a face was removed or the edge was joined to its counterpart.
     ///
     /// # Preconditions
-    /// The regions the choice drops are removed and the pairs joined ([`crate::arrangement::join::join`]).
+    /// The regions the choice drops are removed and the pairs joined ([`CopyJoin::apply`]).
     ///
     /// # Cost
     /// O(twins) merges at most; O(faces of the world) to find the faces of the sheet. The iterator consumes the
@@ -721,11 +706,7 @@ mod tests {
         for e in on_a.iter().chain(&on_b) {
             assert_eq!(world.edge(*e).lanes().count(), 1);
         }
-        assert_eq!(
-            sheet_body.stamped(BTreeMap::new(), &[]).pairs.len(),
-            0,
-            "no splits, no cuts yet"
-        );
+        assert_eq!(sheet_body.keys.len(), 0, "no splits, no cuts yet");
     }
 
     #[test]
@@ -742,7 +723,9 @@ mod tests {
         let diagonal = corner(2) - corner(0);
         let line = Curve::Line(Line::new(corner(0), diagonal.normalized().expect("not zero")));
         let ends = [Some(vertices[0]), Some(vertices[2])];
-        let cut = sheet_body.add_cut(&mut world, (&line, 0.0, diagonal.length()), ends, 3e-5, None);
+        let curve = (&line, 0.0, diagonal.length());
+        let key = sheet_body.add_cut(&mut world, curve, ends, 3e-5, None);
+        let cut = sheet_body.add_cut(&mut world, curve, ends, 3e-5, Some(key));
         let across = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 1.0) * (1.0 / diagonal.length())));
         let lane = |edge: EdgeId, direction: Direction, pcurve: PCurve| LaneSpec {
             edge,
@@ -770,6 +753,16 @@ mod tests {
         for e in copies {
             assert_eq!(world.edge(e).lanes().count(), 1, "the rim keeps its edges");
         }
+        let joins = sheet_body.attachments(&world);
+        assert_eq!(joins.len(), 1);
+        let uses = joins[&cut].lanes;
+        assert_eq!(uses.map(|l| world.lane(l).face().id()), [regions[1], regions[0]]);
+        let curves = uses.map(|l| world.lane(l).pcurve().clone());
+        CopyJoin::apply(&mut world, joins.into_values());
+        assert_eq!(uses.map(|l| world.lane(l).edge().id()), [key, key]);
+        assert_eq!(uses.map(|l| world.lane(l).pcurve().clone()), curves);
+        assert!(world.edges().try_get(cut).is_none());
+        assert!(sheet_body.attachments(&world).is_empty());
     }
 
     #[test]
@@ -844,21 +837,17 @@ mod tests {
         for (b, s) in theirs.into_iter().zip(mine) {
             assert_eq!(sheet_body.key(s), b);
         }
-        let stamped = sheet_body.stamped(BTreeMap::new(), &[middle]);
-        assert_eq!(
-            stamped.pairs.len(),
-            5,
-            "the two pieces of the split edge and the three others"
-        );
-        assert!(stamped.pairs.iter().all(|p| !p.opposite && !p.tangential));
-        assert_eq!(
-            stamped.group_vertex,
-            vec![BTreeMap::from([(0, middle)]), BTreeMap::from([(0, twin)])]
+        let copies: Vec<_> = sheet_body.keys.keys().copied().collect();
+        assert_eq!(copies.len(), 5, "the two pieces of the split Edge and the three others");
+        assert!(sheet_body.keys.values().all(|p| !p.tangential));
+        assert_eq!(sheet_body.twins.get(&middle), Some(&twin));
+        assert!(
+            sheet_body.attachments(&world).is_empty(),
+            "single Lanes on an open sheet"
         );
         let shell = world.body(body).shells().next().expect("a shell").id();
         let registered: Vec<_> = sheet_body.dissolve(&mut world, shell).collect();
-        assert_eq!(registered.len(), stamped.pairs.len());
-        assert!(stamped.pairs.iter().all(|pair| registered.contains(&pair.edges[1])));
+        assert_eq!(registered, copies);
     }
 
     #[test]
@@ -876,11 +865,11 @@ mod tests {
         let e = world.edge(second);
         assert_eq!([e.start().map(|v| v.id()), e.end().map(|v| v.id())], twins);
         assert_eq!(e.tol(), Some(3e-5), "the tolerance of the cut");
-        let pairs = |b: &SheetBody| b.stamped(BTreeMap::new(), &[]).pairs;
-        assert!(pairs(&sheet_body).iter().any(|p| p.edges == [first, second]));
+        assert!(sheet_body.attachments(&world).is_empty(), "unused copies");
         sheet_body.discard(&mut world, second);
         assert!(world.edges().try_get(second).is_none());
-        assert!(!pairs(&sheet_body).iter().any(|p| p.edges.contains(&second)));
+        assert!(!sheet_body.keys.contains_key(&second));
+        assert_eq!(sheet_body.key(first), first);
     }
 
     #[test]
@@ -894,6 +883,7 @@ mod tests {
         let first = sheet_body.add_cut(&mut world, range, ends, tol, None);
         let second = sheet_body.add_cut(&mut world, range, ends, tol, Some(first));
         world.remove_edge(first);
+        assert!(sheet_body.attachments(&world).is_empty());
         let shell = world.body(body).shells().next().expect("a shell").id();
         let registered: Vec<_> = sheet_body.dissolve(&mut world, shell).collect();
         assert_eq!(registered, [first, second]);

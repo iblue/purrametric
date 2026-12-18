@@ -434,6 +434,33 @@ pub(crate) enum Reach {
     Unbounded,
 }
 
+impl KnotVector {
+    /// The clamped or periodic basis of [`Nurbs::c2_quintic_controls`].
+    ///
+    /// # Preconditions
+    /// The breaks ascend and define at least one piece, at least two for a period.
+    ///
+    /// # Errors
+    /// [`NurbsError::KnotsTooClose`] for unresolved breaks.
+    ///
+    /// # Cost
+    /// O(n) work and one knot array for n pieces.
+    pub(crate) fn c2_quintics(breaks: &[f64], closed: bool) -> Result<Self, NurbsError> {
+        assert!(
+            breaks.len() >= if closed { 3 } else { 2 },
+            "one interval or at least two in a period"
+        );
+        let n = breaks.len() - 1;
+        let first = if closed { JOIN_MULTIPLICITY } else { PIECE_POINTS };
+        let last = if closed { 1 } else { PIECE_POINTS };
+        let mut knots = Vec::with_capacity(first + JOIN_MULTIPLICITY * (n - 1) + last);
+        knots.extend(std::iter::repeat_n(breaks[0], first));
+        knots.extend(breaks[1..n].iter().flat_map(|&b| [b; JOIN_MULTIPLICITY]));
+        knots.extend(std::iter::repeat_n(breaks[n], last));
+        Self::new(PIECE_DEGREE, knots, closed)
+    }
+}
+
 impl<P: InnerProductSpace> Nurbs<P> {
     /// The curve with `knots`, `points` and `weights` (empty: not rational), checked.
     ///
@@ -857,53 +884,106 @@ impl<P: InnerProductSpace> Nurbs<P> {
         pieces: &[Coefficients<P>],
         winding: Option<P>,
     ) -> Result<Nurbs<P>, NurbsError> {
+        let (knots, points) = Self::c2_quintic_controls(breaks, pieces, winding)?;
+        match winding {
+            Some(w) => Nurbs::wound(Arc::new(knots), points, Vec::new(), w),
+            None => Nurbs::new(Arc::new(knots), points, Vec::new()),
+        }
+    }
+
+    /// The knot vector and control points of C2 quintic pieces, including
+    /// constant or stationary control trajectories of a tensor product.
+    /// The latter acquire their regularity check as part of the full Surface.
+    ///
+    /// # Parameters
+    /// - `breaks` gives the strictly increasing endpoints of all pieces.
+    /// - `pieces` gives the six Bernstein controls per span.
+    /// - `winding` is the displacement over a period, absent for an open spline.
+    ///
+    /// # Returns
+    /// A basis and its controls in the order used by the spline evaluator.
+    ///
+    /// # Preconditions
+    /// The same breaks, joins and optional winding as [`Nurbs::from_c2_quintics`].
+    /// The pieces may have vanishing first derivatives.
+    ///
+    /// # Errors
+    /// [`NurbsError::KnotsTooClose`] if the breaks are not resolved.
+    ///
+    /// # Cost
+    /// O(n) work and storage for n pieces, two allocations.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NurbsCurve;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let stationary = [[Vec3::Z; 6]];
+    /// let (knots, points) = NurbsCurve::c2_quintic_controls(&[0.0, 2.0], &stationary, None)
+    ///     .expect("one resolved span");
+    /// // On a single clamped span the Bernstein controls already form the spline controls.
+    /// assert_eq!(knots.count(), 6);
+    /// assert_eq!(points, stationary[0]);
+    /// ```
+    pub fn c2_quintic_controls(
+        breaks: &[f64],
+        pieces: &[Coefficients<P>],
+        winding: Option<P>,
+    ) -> Result<(KnotVector, Vec<P>), NurbsError> {
+        let knots = KnotVector::c2_quintics(breaks, winding.is_some())?;
+        let mut points = Vec::with_capacity(knots.count());
+        Self::write_c2_quintics(breaks, pieces, winding, |p| points.push(p));
+        Ok((knots, points))
+    }
+
+    /// Blossom at (a, b, b, b, c) given the fourth and fifth
+    /// Bézier controls of the quintic on [a,b]. Both widths are
+    /// positive and the following span starts at b with the same jet.
+    pub(crate) fn across_join(q3: P, q4: P, width: f64, next_width: f64) -> P {
+        q4 + (q4 - q3) * (next_width / width)
+    }
+
+    /// The controls of [`Self::c2_quintic_controls`] in knot order.
+    ///
+    /// # Preconditions
+    /// The breaks and winding define a [`KnotVector::c2_quintics`] basis.
+    /// One quintic per interval with identical end jets at each join.
+    ///
+    /// # Cost
+    /// O(n) for n pieces, no allocation.
+    pub(crate) fn write_c2_quintics(
+        breaks: &[f64],
+        pieces: &[Coefficients<P>],
+        winding: Option<P>,
+        mut write: impl FnMut(P),
+    ) {
         let n = pieces.len();
-        assert!(
-            breaks.len() == n + 1 && n >= if winding.is_some() { 2 } else { 1 },
-            "a curve of {n} pieces has {} breaks, and a closed one at least two pieces",
-            breaks.len()
-        );
+        assert_eq!(breaks.len(), n + 1, "one quintic per interval");
         // Blossom at (a, b, b, b, c) at the end b of piece i before the next one.
         let beyond = |i: usize, next_width: f64| {
             let q = &pieces[i];
-            q[4] + (q[4] - q[3]) * (next_width / (breaks[i + 1] - breaks[i]))
+            Self::across_join(q[3], q[4], breaks[i + 1] - breaks[i], next_width)
         };
-        let mut knots = Vec::with_capacity(3 * n + PIECE_POINTS + 1);
-        let mut points = Vec::with_capacity(3 * n + 3);
-        let inner = breaks[1..n].iter().flat_map(|&b| [b; JOIN_MULTIPLICITY]);
+        if winding.is_none() {
+            write(pieces[0][0]);
+            write(pieces[0][1]);
+            write(pieces[0][2]);
+        }
+        for i in 0..n {
+            write(pieces[i][3]);
+            if i + 1 < n {
+                write(beyond(i, breaks[i + 2] - breaks[i + 1]));
+                write(pieces[i + 1][2]);
+            }
+        }
         match winding {
             Some(w) => {
-                knots.extend([breaks[0]; JOIN_MULTIPLICITY]);
-                knots.extend(inner);
-                knots.push(breaks[n]);
-                let width = |i: usize| breaks[i + 1] - breaks[i];
-                for i in 0..n {
-                    points.push(pieces[i][3]);
-                    if i + 1 < n {
-                        points.push(beyond(i, width(i + 1)));
-                        points.push(pieces[i + 1][2]);
-                    } else {
-                        points.push(beyond(i, width(0)));
-                        points.push(pieces[0][2] + w);
-                    }
-                }
-                let knots = KnotVector::new(PIECE_DEGREE, knots, true)?;
-                Nurbs::wound(Arc::new(knots), points, Vec::new(), w)
+                write(beyond(n - 1, breaks[1] - breaks[0]));
+                write(pieces[0][2] + w);
             }
             None => {
-                knots.extend([breaks[0]; PIECE_POINTS]);
-                knots.extend(inner);
-                knots.extend([breaks[n]; PIECE_POINTS]);
-                points.extend_from_slice(&pieces[0][..2]);
-                for i in 0..n {
-                    points.extend_from_slice(&pieces[i][2..4]);
-                    if i + 1 < n {
-                        points.push(beyond(i, breaks[i + 2] - breaks[i + 1]));
-                    }
-                }
-                points.extend_from_slice(&pieces[n - 1][4..]);
-                let knots = KnotVector::new(PIECE_DEGREE, knots, false)?;
-                Nurbs::new(Arc::new(knots), points, Vec::new())
+                write(pieces[n - 1][4]);
+                write(pieces[n - 1][5]);
             }
         }
     }
@@ -1651,12 +1731,26 @@ impl<P: InnerProductSpace> Nurbs<P> {
         bound
     }
 
+    /// The axis for derivative jumps. Only the bend C″ at an end
+    /// contributes a term beyond the tangent in the extension. When
+    /// its order exceeds the polynomial degree, every continued piece
+    /// is the same affine function. A rational denominator can produce
+    /// derivatives of every order.
+    fn joint_axis(&self) -> Axis<'_> {
+        let mut axis = self.axis();
+        if !self.is_rational() && self.knots.degree() < 2 {
+            axis.transition = [None, None];
+        }
+        axis
+    }
+
     /// Bounds of |C⁽ᵏ⁾| for k = 0 … K − 1 over [t0, t1] in the seminorm `norm` of the ranges of the
     /// coordinates of a vector, rounded up: per piece of the range
     /// ([`Nurbs::whole_pieces`]) its bounds ([`Segment::derivative_bounds_over`]: the coefficients of the hodographs of
-    /// the whole piece cut to the range, by the rule of Leibniz for a rational piece); the value moved by the winding of its period; ∞ for the value where a ray
-    /// reaches to infinity. The last entry, k = K − 1, is ∞ where the range holds more than one piece: at a join the
-    /// derivative below it may jump (for K = 5 the third, see [`CurveEval::derivative_bounds_to_fourth`]). A range
+    /// the whole piece cut to the range, by the rule of Leibniz for a rational piece). The value is shifted
+    /// by the winding of its period and unbounded where a ray reaches infinity. The last entry, k = K − 1,
+    /// is unbounded where the derivative below it may jump (for K = 5 the third, see
+    /// [`CurveEval::derivative_bounds_to_fourth`]). A range
     /// within the parameter resolution is taken as the span that holds it, whose bounds hold at its point.
     ///
     /// # Preconditions
@@ -1674,13 +1768,13 @@ impl<P: InnerProductSpace> Nurbs<P> {
         P: Coordinates<D>,
     {
         assert!(K >= 2, "bounds of the value and of a derivative at least");
+        let smooth = self.joint_axis().continuous_below(K - 1, t0, t1);
         let (t0, t1) = if same_parameter(t0, t1) {
             self.span_at((t0 + t1) / 2.0)
         } else {
             (t0, t1)
         };
         let mut bounds = [UpperBound::ZERO; K];
-        let mut wide_pieces = 0_usize;
         let reach = self.whole_pieces(t0, t1, |whole, (a, b), shift| {
             let wide = compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less;
             let piece: [UpperBound; K] = whole.derivative_bounds_over((a, b), shift, norm);
@@ -1688,7 +1782,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
             if !wide {
                 return;
             }
-            wide_pieces += 1;
             for (bound, &b) in bounds.iter_mut().zip(&piece).skip(1) {
                 *bound = bound.larger(b);
             }
@@ -1696,7 +1789,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
         if matches!(reach, Reach::Unbounded) {
             bounds[0] = UpperBound::INFINITY;
         }
-        if wide_pieces > 1 {
+        if !smooth {
             bounds[K - 1] = UpperBound::INFINITY;
         }
         bounds
@@ -1712,10 +1805,11 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self.axis().spans(t0, t1)
     }
 
-    /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
-    /// of the lowest such derivative: the knots (p − m + 1 for a knot of multiplicity m in the degree p, at least 3 by
-    /// the invariant of the knots) and, where the curve is continued, the ends of its range and of the transitions of
-    /// its extension ([`crate::C2_JOINT_ORDER`]). A periodic curve in every period.
+    /// The structural joins in [t0, t1] (closed) in ascending order, each with the first derivative order the
+    /// construction permits to jump. The order is p − m + 1 for a knot of multiplicity m in degree p and
+    /// [`crate::C2_JOINT_ORDER`] at the ends of the knot range and the transitions of the extension.
+    /// The list retains the divisions into pieces even where the actual map continues smoothly.
+    /// A periodic Curve reports the joins in every period.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
@@ -1920,7 +2014,7 @@ impl Nurbs<f64> {
     /// assert_eq!(f.value_range(0.0, 1.0), Range::new(1.0, 3.0));
     /// ```
     pub fn value_range(&self, t0: f64, t1: f64) -> Range {
-        let ([value], _, reach) = self.coefficient_hulls::<1>(t0, t1);
+        let ([value], reach) = self.coefficient_hulls::<1>(t0, t1);
         match reach {
             Reach::Bounded => value,
             Reach::Unbounded => Range::ALL,
@@ -1929,22 +2023,18 @@ impl Nurbs<f64> {
 
     /// The hulls of the ranges of the Bernstein coefficients of f and of its derivatives up to the order N − 1 over the
     /// pieces of [t0, t1] (entry k the k-th, the value moved by the winding of its period), each derived whole and cut
-    /// to its part ([`derivative_coefficient_ranges`], rounded outward), with the count of the pieces of positive width
-    /// and whether a ray reaches to infinity: they hold f⁽ᵏ⁾ over the range.
+    /// to its part ([`derivative_coefficient_ranges`], rounded outward), and whether a ray reaches to infinity.
+    /// They hold f⁽ᵏ⁾ over the range.
     ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite; the function is not rational ([`Nurbs::function`]); 1 ≤ N ≤ 6.
     ///
     /// # Cost
     /// As [`Nurbs::pieces`], O(N · degree²) operations on ranges per piece; no allocation.
-    fn coefficient_hulls<const N: usize>(&self, t0: f64, t1: f64) -> ([Range; N], usize, Reach) {
+    fn coefficient_hulls<const N: usize>(&self, t0: f64, t1: f64) -> ([Range; N], Reach) {
         assert!(!self.is_rational(), "a function of one variable is not rational");
         let mut hulls: [Option<Range>; N] = [None; N];
-        let mut wide = 0_usize;
         let reach = self.whole_pieces(t0, t1, |whole, (a, b), shift| {
-            if compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less {
-                wide += 1;
-            }
             let mut points = [[Range::point(0.0)]; SEGMENT_CAPACITY];
             for (slot, &c) in points.iter_mut().zip(&whole.points[..=whole.degree]) {
                 *slot = [Range::point(c)];
@@ -1962,13 +2052,13 @@ impl Nurbs<f64> {
                 hulls[k] = Some(hulls[k].map_or(hull, |h| h.union(hull)));
             });
         });
-        (hulls.map(|h| h.expect("a range has a piece at least")), wide, reach)
+        (hulls.map(|h| h.expect("a range has a piece at least")), reach)
     }
 
     /// Ranges of f and of its derivatives up to the order N − 1 over [t0, t1] (entry k the k-th): the hulls of the
     /// coefficients of the hodographs of the pieces derived whole and cut to the range, rounded outward, as for
-    /// [`Nurbs::value_range`] and [`Nurbs::slope_range`]; unbounded in the fourth where the range holds more than one
-    /// piece, and in the value where a ray reaches to infinity. For interval arithmetic on jets in the parameter, e.g.
+    /// [`Nurbs::value_range`] and [`Nurbs::slope_range`]; unbounded in the fourth where the third may jump
+    /// inside the range, and in the value where a ray reaches to infinity. For interval arithmetic on jets in the parameter, e.g.
     /// the weights of a loft and the runs of its guides over a range of v.
     ///
     /// # Parameters
@@ -2008,11 +2098,11 @@ impl Nurbs<f64> {
         if self.is_rational() {
             return None;
         }
-        let (mut ranges, wide, reach) = self.coefficient_hulls::<N>(t0, t1);
+        let (mut ranges, reach) = self.coefficient_hulls::<N>(t0, t1);
         if matches!(reach, Reach::Unbounded) {
             ranges[0] = Range::ALL;
         }
-        if N == 5 && wide > 1 {
+        if N == 5 && !self.joint_axis().continuous_below(N - 1, t0, t1) {
             ranges[4] = Range::ALL;
         }
         Some(ranges)
@@ -3037,6 +3127,48 @@ mod tests {
     }
 
     #[test]
+    fn derivative_bounds_follow_the_first_possible_jump() {
+        use crate::bernstein::magnitude_of;
+        let check = |f: &Nurbs<f64>, a, b, smooth| {
+            let fourth = f.derivative_ranges::<5>(a, b).unwrap()[4];
+            let bounds: [UpperBound; 5] = f.hodograph_bounds(a, b, magnitude_of);
+            assert_eq!(fourth.lo().is_finite() && fourth.hi().is_finite(), smooth);
+            assert_eq!(bounds[4].is_finite(), smooth);
+        };
+        // One simple interior knot. Degree four permits a jump in
+        // the fourth derivative itself, degree three in its predecessor.
+        for degree in [3, 4, 5] {
+            let knots = Arc::new(KnotVector::clamped_uniform(degree, 2).unwrap());
+            let mut points = vec![0.0; knots.count()];
+            points[0] = 1.0;
+            let f = Nurbs::function(knots, points).unwrap();
+            assert_eq!(f.joints(0.25, 0.75), vec![(0.5, degree)]);
+            check(&f, 0.25, 0.5, true);
+            check(&f, 0.5, 0.75, true);
+            check(&f, 0.25, 0.75, degree >= 4);
+            check(&f, 0.5_f64.next_down(), 0.5_f64.next_up(), degree >= 4);
+            let bounds: [UpperBound; 6] = f.hodograph_bounds(0.25, 0.75, magnitude_of);
+            assert_eq!(bounds[5].is_finite(), degree >= 5);
+            check(&f, -0.25, 0.25, false);
+        }
+        let knots = Arc::new(KnotVector::clamped_uniform(1, 1).unwrap());
+        let f = Nurbs::function(knots.clone(), vec![2.0, -3.0]).unwrap();
+        // Crossing a structural join and losing smoothness are independent.
+        assert_eq!(f.joints(-0.25, 0.25), vec![(0.0, 3)]);
+        check(&f, -2.0, 3.0, true);
+        let [value, slope, ..] = f.derivative_ranges::<5>(-2.0, 3.0).unwrap();
+        for t in [-2.0, -1.0, 0.0, 0.5, 1.0, 2.0, 3.0] {
+            let [p, d, ..] = f.derivatives_at(t, 3);
+            assert!(value.lo() <= p && p <= value.hi());
+            assert!(slope.lo() <= d && d <= slope.hi());
+        }
+        // A straight image can still have a non-affine parameter.
+        let rational = NurbsCurve::new(knots, vec![Vec3::ZERO, Vec3::X], vec![1.0, 2.0]).unwrap();
+        assert_eq!(rational.joints(-0.25, 0.25), vec![(0.0, 3)]);
+        assert!(!rational.derivative_bounds_to_fourth(-0.25, 0.25).unwrap()[3].is_finite());
+    }
+
+    #[test]
     fn the_ranges_of_a_function_hold_its_values_and_slopes() {
         let f = wavy();
         for (t0, t1) in [(0.0, 4.0), (0.3, 1.7), (2.6, 2.9), (-1.0, 0.5), (3.5, 9.0)] {
@@ -3469,6 +3601,28 @@ mod tests {
 
     fn bezier_pieces(p: &Pieces<Vec2>) -> Vec<Coefficients<Vec2>> {
         (0..p.breaks().len() - 1).map(|i| p.bezier(i)).collect()
+    }
+
+    #[test]
+    fn a_stationary_column_and_a_regular_column_use_the_same_quintic_basis() {
+        let ts = [0.0, 0.3, 1.0];
+        let constant = [[Vec2::Y; PIECE_POINTS]; 2];
+        for winding in [None, Some(Vec2::ZERO)] {
+            let (knots, points) = NurbsCurve2::c2_quintic_controls(&ts, &constant, winding).unwrap();
+            let moving = quintic_pieces(
+                winding.map_or(SplineEnds::Open([None, None]), SplineEnds::Periodic),
+                &ts,
+                |t| {
+                    (
+                        Vec2::new(cos(TAU * t), sin(TAU * t)),
+                        Vec2::new(-sin(TAU * t), cos(TAU * t)) * TAU,
+                    )
+                },
+            );
+            let curve = NurbsCurve2::from_c2_quintics(&ts, &bezier_pieces(&moving), winding).unwrap();
+            assert_eq!(knots, **curve.knots());
+            assert_eq!(points, vec![Vec2::Y; curve.points().len()]);
+        }
     }
 
     #[test]

@@ -1,0 +1,116 @@
+{
+  "test": "fillet/closed-pyramid-with-a-roll-between-two-triple-contacts",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 24,
+      "vertices": 14,
+      "genus": 0,
+      "volume": 96069.99879689324,
+      "area": 13754.209871880648,
+      "centroid": [
+        7.742454427853424e-16,
+        19.253900395541336,
+        1.3721837253292014e-16
+      ],
+      "min": [
+        -25.188794017441225,
+        -0.585150984884848,
+        -37.49964988809035
+      ],
+      "max": [
+        25.188794017441225,
+        70.71514385362266,
+        37.49964988809036
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2))))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2))))",
+        "Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2))) ‹Fillet 1: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 2), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2)))›",
+        "Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Line 2))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2)))))›",
+        "Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2))) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 2 · Side(Sketch 2 / Line 2))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2)))))›",
+        "Mirror 1 · Copy(Extrude 2 · Side(Sketch 2 / Line 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 33
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 288,
+        "SurfaceEvaluations": 198
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 33,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 54,
+        "Classifications": 66,
+        "CurveEvaluations": 2584,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 10,
+        "LeafCopies": 18,
+        "Projections": 1242,
+        "SurfaceEvaluations": 300,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 66,
+        "Classifications": 79,
+        "CurveEvaluations": 1151,
+        "CurveSurfaceIntersections": 29,
+        "FaceIntersections": 12,
+        "LeafCopies": 22,
+        "Projections": 534,
+        "SurfaceEvaluations": 377,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 56,
+        "CurveEvaluations": 9276,
+        "CurveSurfaceIntersections": 72,
+        "Fits": 6,
+        "IsolationParts": 1953,
+        "LeafCopies": 48,
+        "MatrixRounds": 306,
+        "NewtonSolves": 616,
+        "NewtonSteps": 836,
+        "Projections": 1131,
+        "RootSteps": 756,
+        "SurfaceEvaluations": 5179,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

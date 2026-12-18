@@ -50,15 +50,42 @@ enum Refused {
     Failed(SolveError),
 }
 
-/// A march that ended before its aim ([`Build::march_trailed`]).
-#[derive(Clone, Copy)]
-pub(super) struct Stopped {
-    /// Why it ended: what [`Build::march`] returns as its error.
+/// A march that ended before its aim. The location is an interval on
+/// the guide or a signed step from a centre in model space. The marcher
+/// supplies the first failed correction and the final extent separately.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Stopped<I = (f64, f64)> {
+    /// Error of the correction or step control.
     pub(super) error: SolveError,
-    /// Whether the march ended because no step towards the aim is left to try: the step fell to a thousandth of the
-    /// way or to the parameter resolution, so that no cross section follows the last kept within that; not so where
-    /// it used up its [`BLEND_MARCH_STEPS`] attempts.
+    /// The failed step in the marcher's coordinates.
+    pub(super) interval: I,
+    /// True if the minimum step was reached before the attempt budget ran out.
     pub(super) settled: bool,
+}
+
+impl<I> Stopped<I> {
+    /// Preserve the first rejected calculation over all step reductions.
+    /// Where only step control failed, report the unresolved step itself.
+    pub(super) fn new(first: Option<(I, SolveError)>, unresolved: I, settled: bool) -> Self {
+        let (interval, error) = first.unwrap_or((unresolved, SolveError::NotConverged));
+        Self {
+            error,
+            interval,
+            settled,
+        }
+    }
+}
+
+impl Stopped {
+    /// Evidence of this march, before a search for the extent of the available sections.
+    pub(super) fn rejection(self) -> pm_geometry::SectionRejection {
+        pm_geometry::SectionRejection::March {
+            from: self.interval.0,
+            to: self.interval.1,
+            error: self.error,
+            settled: self.settled,
+        }
+    }
 }
 
 /// The centres of the balls on both supports at the unknowns of a cross section, and the derivatives of their
@@ -186,32 +213,40 @@ impl Build<'_> {
     /// value′ = value″ = 0 exactly.
     ///
     /// # Errors
-    /// Those of the arc length of the edge.
+    /// Those of the arc length of the Edge. A varying course with zero
+    /// recorded length returns [`SolveError::Singular`]. A size at or
+    /// below linear resolution returns [`SolveError::NotConverged`].
     ///
     /// # Cost
     /// O(1) for a constant course; one arc length from t0 otherwise.
     fn course_at(&self, law: &Law, u: f64) -> Result<[f64; 3], SolveError> {
-        if let Law::Constant(r) = law {
-            return Ok([*r, 0.0, 0.0]);
+        let size = if law.is_constant() {
+            [law.at(0.0), 0.0, 0.0]
+        } else {
+            let length = self.data.length();
+            if compare_exact(
+                length,
+                0.0,
+                "zero as the stored divisor cannot define a fraction of travel",
+            ) == Ordering::Equal
+            {
+                return Err(SolveError::Singular);
+            }
+            let [s, speed, speed_rate, _] = self.edge_course().arc_length_from(self.definition.t0(), u, 2)?;
+            let (f, rate) = (s / length, speed / length);
+            let (slope, bend) = (law.derivative(f), law.second_derivative(f));
+            [
+                law.at(f),
+                slope * rate,
+                bend * (rate * rate) + slope * speed_rate / length,
+            ]
+        };
+        // Continuing the polynomial beyond a control can take either
+        // size through zero. A regular ball requires a positive size.
+        match classify(size[0], LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => Err(SolveError::NotConverged),
+            Comparison::Greater => Ok(size),
         }
-        if compare_exact(
-            self.data.length(),
-            0.0,
-            "the stored length, exactly zero where the course is constant and the arc length is skipped",
-        ) == Ordering::Equal
-        {
-            return Ok([law.at(0.0), 0.0, 0.0]);
-        }
-        let [s, speed, speed_rate, _] = self.edge_course().arc_length_from(self.definition.t0(), u, 2)?;
-        let length = self.data.length();
-        let f = s / length;
-        let (slope, bend) = (law.derivative(f), law.second_derivative(f));
-        let rate = speed / length;
-        Ok([
-            law.at(f),
-            slope * rate,
-            bend * (rate * rate) + slope * speed_rate / length,
-        ])
     }
 
     /// The centres of the balls of radius `r` on both supports at the unknowns x, with the derivatives of their
@@ -643,10 +678,8 @@ impl Build<'_> {
         let (_, at) = self.solve_at_radius(s.u, s.x, [s.radius, s.radius_rate, 0.0])?;
         let response = self.radius_response(s, &at)?;
         let contact_accel = |side: usize| -> Result<Vec3, SolveError> {
-            let (point, bend) = self
-                .support_bent(side, s.x[2 * side], s.x[2 * side + 1])
-                .ok_or(SolveError::Singular)?;
-            let w = Vec2::new(s.rate[2 * side], s.rate[2 * side + 1]);
+            let [uv, w] = s.on_support(side);
+            let (point, bend) = self.support_bent(side, uv.x, uv.y).ok_or(SolveError::Singular)?;
             Ok(point.su * accel[2 * side] + point.sv * accel[2 * side + 1] + bend.along(&point, w, [0.0; 3]))
         };
         let d = s.contacts[0] - s.contacts[1];
@@ -764,7 +797,7 @@ impl Build<'_> {
         let mut at = *from;
         let mut h = u - from.u;
         let shortest = h.abs() / f64::from(1u32 << BLEND_MARCH_HALVINGS);
-        let mut error = SolveError::NotConverged;
+        let mut first = None;
         let mut refused = false;
         for _ in 0..BLEND_MARCH_STEPS {
             let rest = u - at.u;
@@ -777,7 +810,7 @@ impl Build<'_> {
             // A step within the parameter resolution reaches no other place: the solve there gives the solution before
             // (beside a run-out its limit), and the march would stand still.
             if !last && same_parameter(at.u, next) {
-                return Err(Stopped { error, settled: true });
+                return Err(Stopped::new(first, (at.u, u), true));
             }
             match self.step(&at, next, predicted.take()) {
                 Ok(s) => {
@@ -811,7 +844,7 @@ impl Build<'_> {
                 }
                 Err(Refused::Failed(e)) => {
                     refused = true;
-                    error = e;
+                    first.get_or_insert(((at.u, next), e));
                     h /= 2.0;
                     if compare_exact(
                         h.abs(),
@@ -819,12 +852,12 @@ impl Build<'_> {
                         "a step halved or aimed from the way against the way halved as often as allowed",
                     ) == Ordering::Less
                     {
-                        return Err(Stopped { error, settled: true });
+                        return Err(Stopped::new(first, (at.u, u), true));
                     }
                 }
             }
         }
-        Err(Stopped { error, settled: false })
+        Err(Stopped::new(first, (at.u, u), false))
     }
 
     /// The cross section at u solved from the predictor of `from` (or from `predicted`, where the caller knows a
@@ -1116,10 +1149,8 @@ impl Build<'_> {
         let r = [s.radius, s.radius_rate, s.radius_accel];
         let (_, jacobian, _, _) = self.system(s.u, &s.x, r).ok_or(SolveError::Singular)?;
         let bend = |side: usize| -> Result<(SupportPoint, Vec3), SolveError> {
-            let (point, bend) = self
-                .support_bent(side, s.x[2 * side], s.x[2 * side + 1])
-                .ok_or(SolveError::Singular)?;
-            let w = Vec2::new(s.rate[2 * side], s.rate[2 * side + 1]);
+            let [uv, w] = s.on_support(side);
+            let (point, bend) = self.support_bent(side, uv.x, uv.y).ok_or(SolveError::Singular)?;
             let sigma = self.sigma(side);
             let q = bend.along(&point, w, r.map(|v| v * sigma));
             Ok((point, q))

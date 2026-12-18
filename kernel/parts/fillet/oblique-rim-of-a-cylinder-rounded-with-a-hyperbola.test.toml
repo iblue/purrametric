@@ -1,20 +1,24 @@
-description = "The rim of fillet/oblique-rim-of-a-cylinder-rounded-with-a-parabola rounded with a conic of radius 3 and rho 0.8: the procedural surface of a hyperbola, its shoulder near the apex where the tangents of the ball at its contact points meet."
+description = "The prescribed hyperbola on the oblique cylinder at radius 3 and rho 0.8 puts material outside the wall. The unchanged cylinder survives the failed Fillet."
 
-# Checked against the kernel of the earlier application on the same part: volume 251268.99641914427, area
-# 28060.958108658637, centroid (−0.4975244495180967, 100.22431290961927, 0), within 8·10⁻¹² of the volume and
-# 1.3·10⁻¹¹ of the area. The hyperbola takes less off than the parabola of rho 0.5 (251007.387), which takes less off
-# than the circle (250822.596).
+# At the side of the centre ellipse the two normals are perpendicular.
+# At 1/8 from the cylinder spring the rational quadratic of weight 4
+# gives x = 1.140710 and z = 19.971698, radius 20.004248 mm.
+# The original Solid extends to y = 200 - x over the disc of radius 20.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.WrongMaterial"
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 4
-edges = 3
+faces = 3
+edges = 2
 vertices = 0
 genus = 0
-volume = 251268.99642096186
-area = 28060.958108320367
-centroid = [-0.4975244496222026, 100.22431291169356, 0.000000000000043304348323339995]
+volume = 251327.41228718346
+area = 28166.53146541761
+centroid = [-0.5, 100.25, 0.0]
 
 [budget.time_ms]
 "Fillet 1" = 30

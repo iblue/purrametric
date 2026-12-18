@@ -480,6 +480,23 @@ fn variable(
     controls: impl FnOnce(&Reference, &[Reference; 2]) -> Vec<FilletControl>,
     transition: Transition,
 ) -> (usize, Result<(), FeatureError>) {
+    insert_top_edge_fillet(
+        part,
+        SizeKind::Radius,
+        FilletCrossSection::Circular,
+        transition,
+        controls,
+    )
+}
+
+/// A Fillet on the upper Edge, with controls located by the Edge and its two Vertices.
+fn insert_top_edge_fillet(
+    part: &mut Part,
+    kind: SizeKind,
+    section: FilletCrossSection,
+    transition: Transition,
+    controls: impl FnOnce(&Reference, &[Reference; 2]) -> Vec<FilletControl>,
+) -> (usize, Result<(), FeatureError>) {
     let (edge, vertices) = top_edge_and_its_vertices(part, 1);
     let set = FilletSet {
         targets: vec![edge.clone()],
@@ -487,7 +504,10 @@ fn variable(
         controls: controls(&edge, &vertices),
     };
     let name = part.new_feature_name(Token::Fillet);
-    let feature = FilletFeature::new(name, vec![set], true).with_transition(transition);
+    let feature = FilletFeature::new(name, vec![set], true)
+        .with_size_kind(kind)
+        .with_cross_section(section)
+        .with_transition(transition);
     let at = part.insert(Feature::Fillet(feature));
     let result = part.regenerate(at).map_err(|f| f.error);
     (at, result)
@@ -510,23 +530,31 @@ fn a_radius_from_one_vertex_to_the_other_removes_the_integral_of_its_spandrel() 
         (Transition::Straight, 7.0 / 3.0),
         (Transition::Smooth, 2.0 + 13.0 / 35.0),
     ] {
-        let mut block = block();
-        let (at, result) = variable(
-            &mut block.part,
-            |_, [a, b]| {
-                vec![
-                    control(ControlPlace::Vertex(a.clone()), 1.0),
-                    control(ControlPlace::Vertex(b.clone()), 2.0),
-                ]
-            },
-            transition,
-        );
-        result.expect("the variable fillet regenerates");
-        let removed = 1000.0 - volume(&block.part, at);
-        assert!(
-            (removed - spandrel(1.0) * 20.0 * integral).abs() < 1e-6,
-            "{transition:?}: {removed}"
-        );
+        // A right angle has chord width √2 times the radius.
+        for (kind, factor) in [
+            (SizeKind::Radius, 1.0),
+            (SizeKind::ChordWidth, std::f64::consts::SQRT_2),
+        ] {
+            let mut block = block();
+            let (at, result) = insert_top_edge_fillet(
+                &mut block.part,
+                kind,
+                FilletCrossSection::Circular,
+                transition,
+                |_, [a, b]| {
+                    vec![
+                        control(ControlPlace::Vertex(a.clone()), factor),
+                        control(ControlPlace::Vertex(b.clone()), 2.0 * factor),
+                    ]
+                },
+            );
+            result.expect("the variable fillet regenerates");
+            let removed = 1000.0 - volume(&block.part, at);
+            assert!(
+                (removed - spandrel(1.0) * 20.0 * integral).abs() < 1e-6,
+                "{kind:?} {transition:?} {removed}"
+            );
+        }
     }
 }
 
@@ -900,19 +928,9 @@ fn top_edge_fillet(
     section: FilletCrossSection,
     controls: impl FnOnce(&[Reference; 2]) -> Vec<FilletControl>,
 ) -> (usize, Result<(), FeatureError>) {
-    let (edge, vertices) = top_edge_and_its_vertices(part, 1);
-    let set = FilletSet {
-        targets: vec![edge],
-        size: 1.0,
-        controls: controls(&vertices),
-    };
-    let name = part.new_feature_name(Token::Fillet);
-    let feature = FilletFeature::new(name, vec![set], true)
-        .with_size_kind(kind)
-        .with_cross_section(section);
-    let at = part.insert(Feature::Fillet(feature));
-    let result = part.regenerate(at).map_err(|f| f.error);
-    (at, result)
+    insert_top_edge_fillet(part, kind, section, Transition::default(), |_, vertices| {
+        controls(vertices)
+    })
 }
 
 #[test]
@@ -1014,9 +1032,8 @@ fn a_curvature_fillet_lists_and_sets_its_shape() {
 #[test]
 fn the_markers_show_the_size_as_the_fillet_measures_it_and_the_rho_of_a_conic() {
     // The blend rolls the spring ball of a curvature section; its markers show the radius of the middle as typed. A
-    // conic shows its rho at each place as well, a circle none. The markers are placed before the build: a course of
-    // a section other than the circle does not fold and its procedural surface is not built, so that fillet fails,
-    // and its markers show all the same.
+    // conic shows its rho at each place as well, a circle none. Markers precede the build, so the unsupported
+    // varying conic retains its markers too.
     let markers = |section: FilletCrossSection, rhos: [Option<f64>; 2]| {
         let mut block = block();
         let (at, result) = top_edge_fillet(&mut block.part, SizeKind::Radius, section, |[a, b]| {
@@ -1038,21 +1055,21 @@ fn the_markers_show_the_size_as_the_fillet_measures_it_and_the_rho_of_a_conic() 
         markers.sort_by(|a, b| a.point.x.total_cmp(&b.point.x));
         (markers.iter().map(|m| (m.size, m.rho)).collect::<Vec<_>>(), result)
     };
-    let procedural = |built: Result<(), FeatureError>| {
-        let error = built.expect_err("a course of a section other than the circle needs the procedural surface");
+    let unsupported = |built: Result<(), FeatureError>| {
+        let error = built.expect_err("the varying profile has no Surface");
         assert!(
             matches!(&error, FeatureError::Operation(failure) if matches!(&failure.error, OperationError::Blend(e) if matches!(**e, pm_operations::BlendError::Unsupported(pm_operations::BlendUnsupported::Surface(_))))),
             "{error:?}"
         );
     };
     let (curvature, built) = markers(FilletCrossSection::Curvature { shape: 0.5, g3: false }, [None; 2]);
-    procedural(built);
+    built.expect("the fitted G2 band regenerates with both end controls");
     assert_eq!(curvature.len(), 2, "{curvature:?}");
     for ((size, rho), want) in curvature.iter().zip([1.0, 2.0]) {
         assert!((size - want).abs() < 1e-12 && rho.is_none(), "{curvature:?}");
     }
     let (conic, built) = markers(FilletCrossSection::Conic { rho: 0.5 }, [Some(0.3), Some(0.6)]);
-    procedural(built);
+    unsupported(built);
     assert_eq!(conic, [(1.0, Some(0.3)), (2.0, Some(0.6))]);
     let (circle, built) = markers(FilletCrossSection::Circular, [None; 2]);
     built.expect("the circular fillet regenerates");

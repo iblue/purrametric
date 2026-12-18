@@ -64,6 +64,7 @@ pub use objects::{
     Vertex,
 };
 pub use spec::{LanePos, LaneSpec, LoopSpec};
+pub use split::{LoopReroute, OccupiedLane};
 pub use transform::ImageError;
 pub use world::World;
 

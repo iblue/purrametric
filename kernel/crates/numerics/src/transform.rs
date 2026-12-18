@@ -12,6 +12,7 @@ use crate::accuracy::{ANGULAR_RESOLUTION, PARAMETER_RESOLUTION, total_order_key}
 use crate::compare::{Comparison, classify, compare_with_tolerance};
 use crate::math::{atan2, sin_cos};
 use crate::matrix3::Mat3;
+use crate::range::{Range, dot_of_ranges};
 use crate::vector::Vec3;
 
 /// A similarity transform: `p ↦ linear · p + translation`.
@@ -285,6 +286,38 @@ impl Transform {
         self.linear * p + self.translation
     }
 
+    /// Enclose [`Transform::apply_point`] over three coordinate ranges.
+    /// All arithmetic rounds outwards, including the translation.
+    ///
+    /// # Parameters
+    /// - `point` encloses the original x, y and z coordinates.
+    ///
+    /// # Returns
+    /// A box enclosing every transformed point in the input box.
+    ///
+    /// # Preconditions
+    /// The coordinates are finite.
+    ///
+    /// # Cost
+    /// Three dot products over ranges and three additions.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, Transform, Vec3};
+    ///
+    /// let shift = Transform::from_translation(Vec3::X);
+    /// let input = [Range::new(1.0, 2.0), Range::point(0.0), Range::point(0.0)];
+    /// let [x, _, _] = shift.apply_point_over(input);
+    /// // Translating one unit along x moves both ends.
+    /// assert!(x.lo() <= 2.0 && x.hi() >= 3.0 && x.lo() > 1.0);
+    /// ```
+    pub fn apply_point_over(&self, point: [Range; 3]) -> [Range; 3] {
+        std::array::from_fn(|i| {
+            dot_of_ranges(Range::coordinates_of(self.linear.row(i)), point)
+                .plus(Range::point(self.translation.component(i)))
+        })
+    }
+
     /// `linear · v`, without translation.
     #[inline]
     pub fn apply_vector(&self, v: Vec3) -> Vec3 {
@@ -427,6 +460,25 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
     use super::*;
+
+    #[test]
+    fn the_image_over_coordinate_ranges_encloses_the_images_of_the_corners() {
+        let turns = Transform::from_rotation_about(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.7);
+        let box3 = crate::Box3::new(Vec3::new(-1.0, 2.0, 3.0), Vec3::new(1.0, 4.0, 5.0));
+        for motion in [Transform::IDENTITY, turns, turns.then(&Transform::from_scale(-2.0))] {
+            for b in [box3, crate::Box3::from_point(box3.center())] {
+                let over = motion.apply_point_over(std::array::from_fn(|i| {
+                    Range::new(b.min.component(i), b.max.component(i))
+                }));
+                for p in b.corners() {
+                    let mapped = motion.apply_point(p);
+                    for (i, bound) in over.iter().enumerate() {
+                        assert!(bound.lo() <= mapped.component(i) && mapped.component(i) <= bound.hi());
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_key_of_a_transform_tells_transforms_apart_by_their_bits() {

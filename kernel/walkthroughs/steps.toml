@@ -360,7 +360,7 @@ key = "blend.B2"
 title = "B2 · Contact curves"
 text = "The contact curves over the range of the piece, cut against the loops of their supports. Every crossing later becomes a corner of the sheet."
 file = "operations/src/blend/trace.rs"
-anchor = "let (crossed, overlapping, stretch_ends, rim_mitres) = builder.crossed(&traced, &ends)?;"
+anchor = "let (crossed, overlapping, stretch_ends) = builder.crossed(&traced, &ends)?;"
 before = 8
 after = 5
 
@@ -430,7 +430,7 @@ after = 9
 [[step]]
 key = "blend.C6"
 title = "C6 · Choice"
-text = "Every piece is split by its cuts into regions. A region at a free rim goes, and from there every edge asks for exactly two lanes."
+text = "The cuts divide the sheet into regions. Each retained Lane needs its partner in the opposite direction, except at an open sheet rim. The boundary records the pairs to join."
 file = "operations/src/blend/stitch.rs"
 anchor = "let chosen = choose("
 before = 0
@@ -439,11 +439,11 @@ after = 15
 [[step]]
 key = "blend.C7"
 title = "C7 · Assembly"
-text = "The lost faces are removed, the chosen regions added, the edges nobody uses removed, and the tangential edges marked smooth."
+text = "Join the Lane pairs from the boundary, remove the lost Faces and transfer the retained regions to the Body. Close collapsed Faces before checking the surviving material for crossings."
 file = "operations/src/blend/stitch.rs"
-anchor = "// C7: assembly."
-before = 0
-after = 8
+anchor = "CopyJoin::apply(world, joins.into_values())"
+before = 2
+after = 10
 
 [[step]]
 key = "blend.D"
@@ -453,6 +453,11 @@ file = "operations/src/blend.rs"
 anchor = "let errors = world.check_topology(CheckScope::Operation);"
 before = 2
 after = 9
+
+[[step]]
+key = "blend.before-notch"
+title = "First attempt"
+text = "Keeping the Edge failed here. The next attempt allowed a notch and failed too. Each step reports the reason for its own attempt."
 
 [[step]]
 key = "blend.failed"

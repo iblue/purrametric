@@ -7,7 +7,7 @@
 //! **Construction.** A NURBS surface over a region within one of its pieces is that piece, cut to the region, exact
 //! ([`crate::NurbsSurface`]); an extrusion of a NURBS curve within one piece of it likewise. Every other surface with
 //! bounds of its higher derivatives ([`SurfaceEval::higher_derivative_bounds`]) gets the Taylor polynomial of degree
-//! n − 1 about the middle of the region, n = 4 where its third derivatives are continuous over the region and n = 3
+//! n − 1 about the middle of the region, n = 4 with finite bounds on the fourth derivatives and n = 3
 //! otherwise, as a bicubic patch ([`taylor_patch`]). The patches of neighbouring regions do not join; the subdivision
 //! uses each one alone.
 //!
@@ -721,9 +721,10 @@ pub(crate) fn composed_surface_bounds(partials: [[UpperBound; 5]; 4], inner: [Ve
     let [g1, g2, g3, g4] = inner;
     let form = |m: usize, w: &[Vec2]| form_bound(&partials[m - 1][..=m], w);
     let n = UpperBound::new;
+    let (one, two) = composed_rates(&partials[0][..2], &partials[1][..3], g1, g2);
     [
-        form(1, &[g1]),
-        form(2, &[g1, g1]) + form(1, &[g2]),
+        one,
+        two,
         form(3, &[g1, g1, g1]) + n(3.0) * form(2, &[g1, g2]) + form(1, &[g3]),
         form(4, &[g1, g1, g1, g1])
             + n(6.0) * form(3, &[g1, g1, g2])
@@ -731,6 +732,20 @@ pub(crate) fn composed_surface_bounds(partials: [[UpperBound; 5]; 4], inner: [Ve
             + n(4.0) * form(2, &[g1, g3])
             + form(1, &[g4]),
     ]
+}
+
+/// Speed and acceleration bounds for a Surface or a partial derivative along a PCurve.
+/// `first` and `second` bound the next two orders of partials in increasing order of u.
+pub(crate) fn composed_rates(
+    first: &[UpperBound],
+    second: &[UpperBound],
+    speed: Vec2,
+    acceleration: Vec2,
+) -> (UpperBound, UpperBound) {
+    (
+        form_bound(first, &[speed]),
+        form_bound(second, &[speed, speed]) + form_bound(first, &[acceleration]),
+    )
 }
 
 /// A bound of |DᵐS[w₁, …, wₘ]| with m = `w.len()` from the bounds `partials` of the partial derivatives of the order m
@@ -829,6 +844,65 @@ pub struct CurveApproximation {
     pub deviation: f64,
     /// The bound of |C′ − F′| over the range, in mm per unit of the parameter.
     pub slope_deviation: f64,
+}
+
+impl CurveApproximation {
+    /// Bernstein coefficients of the signed distance level of `support`
+    /// at `offset` along the polynomial segment, with outward rounding.
+    /// The caller accounts for the approximation error in the choice of
+    /// offset. Returns the number of coefficients written or None where
+    /// the support has no such level.
+    ///
+    /// # Parameters
+    /// - `support` provides the implicit equation.
+    /// - `offset` is the requested signed distance in length units.
+    /// - `out` receives the coefficient intervals in ascending Bernstein index.
+    ///
+    /// # Returns
+    /// The size of the written prefix, or `None` when the level cannot be bounded this way.
+    ///
+    /// # Preconditions
+    /// The offset is finite. The segment is the polynomial Taylor piece
+    /// from [`crate::Curve::approximate`].
+    ///
+    /// # Cost
+    /// As for [`crate::Implicit::level_along`] up to a cubic. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane, Surface};
+    /// # use pm_numerics::Vec3;
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// use pm_geometry::{Curve, LEVEL_POINTS, Line};
+    /// use pm_numerics::Range;
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::Z, Vec3::X));
+    /// let fit = line.approximate(0.0, 2.0).expect("a straight segment");
+    /// let mut bounds = [Range::point(0.0); LEVEL_POINTS];
+    /// let support = plane.implicit().expect("a plane has a signed distance");
+    /// let n = fit.level_along(support, 0.5, &mut bounds).expect("plane level");
+    /// // The line is one unit above the plane, above the requested half-unit offset.
+    /// assert!(n > 0 && bounds[..n].iter().all(|b| b.lo() > 0.0));
+    /// ```
+    pub fn level_along(
+        &self,
+        support: crate::Implicit<'_>,
+        offset: f64,
+        out: &mut [Range; crate::LEVEL_POINTS],
+    ) -> Option<usize> {
+        let mut points = [Vec3::ZERO; TAYLOR_DEGREE + 1];
+        let count = self.segment.degree() + 1;
+        assert!(
+            count <= points.len() && !self.segment.is_rational(),
+            "a polynomial Taylor piece up to a cubic"
+        );
+        for (point, p) in points.iter_mut().zip(self.segment.hull()) {
+            *point = p;
+        }
+        let weights = [1.0; TAYLOR_DEGREE + 1];
+        support.level_along(&points[..count], &weights[..count], offset, out)
+    }
 }
 
 /// The cubic Taylor piece of `curve` over [t0, t1] about its middle with the certified bound of its deviation: the
@@ -1178,6 +1252,26 @@ mod tests {
             bounds_over_halves(whole, 6, &jumping).expect("bounds").fourth,
             [UpperBound::INFINITY; 5]
         );
+    }
+
+    #[test]
+    fn levels_on_a_taylor_piece_use_the_polynomial_before_its_error() {
+        use crate::{Curve, Frame, Line, Sphere, Surface};
+        let line = Curve::Line(Line::new(Vec3::Y, Vec3::X));
+        let support = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), 1.0));
+        let level = support.implicit().unwrap();
+        let piece = line.approximate(-1., 1.).unwrap();
+        let mut out = [Range::point(0.0); crate::LEVEL_POINTS];
+        let n = piece.level_along(level, -0.5, &mut out).unwrap();
+        assert!(out[..n].iter().all(|c| c.lo() > 0.0));
+        let n = piece.level_along(level, -2.0, &mut out).unwrap();
+        assert!(out[..n].iter().all(|c| c.lo() > 0.0));
+        let torus = Surface::Torus(crate::Torus::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(),
+            2.0,
+            1.0,
+        ));
+        assert!(piece.level_along(torus.implicit().unwrap(), 1.5, &mut out).is_none());
     }
 
     #[test]

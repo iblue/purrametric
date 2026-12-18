@@ -95,6 +95,26 @@ impl Wall {
         }
     }
 
+    /// The index of a visited Face in the material calculation. Every visit to it has this same index.
+    ///
+    /// # Parameters
+    /// - `face` identifies the participating Face across all its visits.
+    ///
+    /// # Returns
+    /// The zero-based index of its shared material record.
+    ///
+    /// # Preconditions
+    /// `face` belongs to the wall.
+    ///
+    /// # Cost
+    /// O(number of distinct Faces).
+    pub fn index(&self, face: FaceId) -> usize {
+        self.faces
+            .iter()
+            .position(|&f| f == face)
+            .expect("a visit names a Face of the wall")
+    }
+
     /// The Faces of the wall, each once.
     ///
     /// # Cost
@@ -363,6 +383,7 @@ mod tests {
         let (x, y, joint) = corner_of_a_block(&mut world);
         let wall = Wall::new(&world, &[x, y, x], [joint], REACH);
         assert_eq!(wall.faces(), &[x, y]);
+        assert_eq!([wall.index(x), wall.index(y), wall.index(x)], [0, 1, 0]);
     }
 
     #[test]

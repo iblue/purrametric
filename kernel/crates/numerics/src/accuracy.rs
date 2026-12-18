@@ -15,6 +15,7 @@ use std::cmp::Ordering;
 
 use crate::compare::{Comparison, classify, compare_exact, compare_with_tolerance, larger_exact};
 use crate::math::{asin, pow, sqrt};
+use crate::{LowerBound, UpperBound};
 
 /// Every coordinate of every body lies in [−`MODEL_EXTENT`, `MODEL_EXTENT`], in mm.
 ///
@@ -71,6 +72,10 @@ pub const SKETCH_LENGTH_ACCURACY: f64 = CONSTRAINT_RESOLUTION / TENTH;
 /// like the resolution of the sketch: no tolerance falls below the linear resolution, so a fit does not raise the
 /// tolerance of an edge.
 pub const FIT_ACCURACY: f64 = LINEAR_RESOLUTION / TENTH;
+
+/// Maximum positional contribution of the transverse fit to a fitted section.
+/// Half the fit allowance leaves an equal share for interpolation along the strip.
+pub const TRANSVERSE_FIT_ACCURACY: f64 = FIT_ACCURACY / 2.0;
 
 /// The target of the corrector that pulls a point onto two surfaces (a node of a traced intersection, an exact point
 /// it is measured against, a cross section of a blend), in mm: Newton stops when every residual is below it.
@@ -134,7 +139,8 @@ pub const MAX_LOCAL_TOL: f64 = MAX_LOCAL_TOL_FACTOR * LINEAR_RESOLUTION;
 /// (`pm_topology::World::tolerance_bound`). Depends on [`MAX_LOCAL_TOL`] and [`MIN_FEATURE_FACTOR`].
 pub const MAX_IMPORT_TOL: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
-/// Factor of [`MAX_LOCAL_TOL`] over [`LINEAR_RESOLUTION`].
+/// Factor of [`MAX_LOCAL_TOL`] over [`LINEAR_RESOLUTION`]: local operations allow tolerant edges up to a hundred times
+/// the resolution.
 const MAX_LOCAL_TOL_FACTOR: f64 = 100.0;
 
 /// Factor of the minimum size of an edge, a face or a distance over its tolerance (at least over
@@ -531,10 +537,10 @@ pub fn nth_order_reach(order: u32, difference: f64, tol: f64) -> f64 {
 /// changes of them: 2.
 ///
 /// A surface moved by d along its normals keeps them and has the curvatures κ / (1 − d κ) ≈ κ + d κ²; moved by d in
-/// another direction, its gap along the normal is d · cos θ, whose slope is at most d κ and whose curvature about d κ².
-/// Measured over the pairs of the matrix of touches: a bicubic graph against its copy moved by 0.9 tolerances reaches
-/// 1.34 τ κ², every pair that touches along a curve at least 9,700 τ κ². Decided with the user on 2026-11-16; depends
-/// on nothing else.
+/// another direction, its gap along the normal is d · cos θ, whose slope is at most d κ and whose curvature about
+/// d κ². Measured over the pairs of the matrix of touches: a bicubic graph against its copy moved by 0.9 tolerances
+/// reaches 1.34 τ κ², every pair that touches along a curve at least 9,700 τ κ². For a shaft in a bore this multiple is
+/// the clearance in tolerances. Depends on nothing else.
 pub const DISPLACEMENT_FACTOR: f64 = 2.0;
 
 /// True if a surface with the largest principal curvature `curvature` is regular at the scale of the tolerance `tol`:
@@ -732,16 +738,243 @@ pub fn agrees_to_order_within(order: u32, mismatch: f64, lever: f64, tol: f64) -
         "a lever and a tolerance are finite and not negative, got {lever} and {tol}"
     );
     assert!(!mismatch.is_nan(), "a mismatch is a number");
-    let (power, factorial) = (1..=order).fold((1.0, 1.0), |(power, factorial), k| {
-        (power * lever, factorial * f64::from(k))
-    });
+    let (power, factorial) = order_scale(order, lever, 1.0, std::ops::Mul::mul);
     mismatch.abs() * power / factorial <= tol
+}
+
+/// Numerator and denominator of the Taylor factor for an ordinary length
+/// or an outward-rounded bound. The factorial is exact through order three.
+fn order_scale<T: Copy>(order: u32, lever: T, one: T, product: impl Fn(T, T) -> T) -> (T, f64) {
+    (1..=order).fold((one, 1.0), |(power, factorial), k| {
+        (product(power, lever), factorial * f64::from(k))
+    })
+}
+
+/// Equal length allowances for the position, normal and second fundamental
+/// form of a contact. Constructed by [`ContactBudget::over`]. The lever is a
+/// bound for the shorter of the two resolved lengths in the tangent plane.
+/// Subdivision to prove the bounds keeps that same lever.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactBudget {
+    lever: UpperBound,
+    share: f64,
+    curvature: bool,
+}
+
+impl ContactBudget {
+    /// Splits `tolerance` into three shares, rounded down, and takes the
+    /// shorter of the two length bounds. Their minimum bounds the local
+    /// minimum even where the order changes within the interval.
+    ///
+    /// # Parameters
+    /// - `lengths` bounds the two tangent travels in length units.
+    /// - `tolerance` is the available length tolerance for the contact.
+    ///
+    /// # Returns
+    /// A second-order budget if the shorter travel bound supplies a finite, resolved lever.
+    ///
+    /// # Preconditions
+    /// The tolerance is finite and nonnegative. The lengths bound travel
+    /// in two independent tangent directions over the interval being fitted.
+    ///
+    /// # Errors
+    /// Returns `None` if the lever is unbounded or cannot exceed the tolerance.
+    /// A finite upper bound alone does not establish a regular tangent basis.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
+    ///
+    /// let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// // A collapsed direction cannot establish a tangent comparison.
+    /// assert!(ContactBudget::over([lengths[0], UpperBound::ZERO], LINEAR_RESOLUTION).is_none());
+    /// assert!(budget.accepts(UpperBound::ZERO, UpperBound::ZERO));
+    /// ```
+    pub fn over(lengths: [UpperBound; 2], tolerance: f64) -> Option<Self> {
+        assert!(
+            tolerance.is_finite() && tolerance >= 0.0,
+            "a length tolerance is finite and nonnegative"
+        );
+        let lever = lengths[0].smaller(lengths[1]);
+        if !lever.is_finite() || lever.value() <= tolerance {
+            return None;
+        }
+        let share = crate::bound::quotient_down(tolerance, 3.0).max(0.0);
+        Some(Self {
+            lever,
+            share,
+            curvature: true,
+        })
+    }
+
+    /// Restrict this contact to position and oriented normal agreement.
+    /// The lever and their two allowances stay unchanged. The curvature
+    /// share is unused, even for an unbounded curvature residual.
+    ///
+    /// # Returns
+    /// The same budget with the second-order check disabled.
+    ///
+    /// # Preconditions
+    /// None beyond a constructed budget.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
+    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// let tangent = budget.first_order();
+    /// // Parallel normals suffice here even when curvature is unknown.
+    /// assert!(tangent.accepts(UpperBound::ZERO, UpperBound::INFINITY));
+    /// assert!(!budget.accepts(UpperBound::ZERO, UpperBound::INFINITY));
+    /// ```
+    pub fn first_order(self) -> Self {
+        Self {
+            curvature: false,
+            ..self
+        }
+    }
+
+    /// The positional tolerance. A separate bound of the position difference
+    /// must meet this allowance at corresponding parameters.
+    ///
+    /// # Returns
+    /// The share reserved for position, in length units.
+    ///
+    /// # Preconditions
+    /// None beyond a constructed budget.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
+    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// // Rounding down keeps all three shares within the original tolerance.
+    /// assert!(budget.position() > 0.0);
+    /// assert!(3.0 * budget.position() <= LINEAR_RESOLUTION);
+    /// ```
+    pub fn position(self) -> f64 {
+        self.share
+    }
+
+    /// Whether the normal difference and second form difference meet
+    /// their required length allowances under [`agrees_to_order_within`].
+    /// The Taylor terms round upwards. An unbounded required term cannot
+    /// certify contact. [`Self::first_order`] requires only the normal here.
+    ///
+    /// # Parameters
+    /// - `normal` is the upper bound on the normal difference.
+    /// - `curvature` is the upper bound on the curvature difference in inverse length units.
+    ///
+    /// # Returns
+    /// Whether the upper bounds certify every required differential order.
+    ///
+    /// # Preconditions
+    /// `normal` bounds the difference of the oriented unit normals, `curvature`
+    /// the operator norm of the difference of the forms on a common basis.
+    ///
+    /// # Cost
+    /// Constant work and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, UpperBound};
+    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// // A 2 mm lever turns both errors into at most one half of a share.
+    /// let error = UpperBound::new(budget.position() / 4.0);
+    /// assert!(budget.accepts(error, error));
+    /// ```
+    pub fn accepts(self, normal: UpperBound, curvature: UpperBound) -> bool {
+        let meets = |order, difference: UpperBound| {
+            let (power, factorial) = order_scale(order, self.lever, UpperBound::new(1.0), std::ops::Mul::mul);
+            (difference * power).over(LowerBound::new(factorial)).value() <= self.share
+        };
+        meets(1, normal) && (!self.curvature || meets(2, curvature))
+    }
+
+    /// Whether a mismatch is proved to exceed its allowance at the chosen
+    /// lever. A negative answer need not mean that the upper bounds fit.
+    ///
+    /// # Parameters
+    /// - `normal` is the lower bound on the normal difference.
+    /// - `curvature` is the lower bound on the curvature difference in inverse length units.
+    ///
+    /// # Returns
+    /// Whether at least one required order provably exceeds its share.
+    ///
+    /// # Preconditions
+    /// Both arguments bound the same quantities as [`ContactBudget::accepts`]
+    /// from below over the interval being checked.
+    ///
+    /// # Cost
+    /// Constant work and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_numerics::{ContactBudget, LINEAR_RESOLUTION, LowerBound, UpperBound};
+    /// # let lengths = [2.0, 5.0].map(UpperBound::new);
+    /// # let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).expect("two resolved lengths");
+    /// // Even with identical normals, the second-order displacement exceeds a share.
+    /// let curvature = LowerBound::new(budget.position());
+    /// assert!(budget.excludes(LowerBound::ZERO, curvature));
+    /// assert!(!budget.first_order().excludes(LowerBound::ZERO, curvature));
+    /// ```
+    pub fn excludes(self, normal: LowerBound, curvature: LowerBound) -> bool {
+        let exceeds = |order, difference: LowerBound| {
+            let lever = LowerBound::new(self.lever.value());
+            let (power, factorial) = order_scale(order, lever, LowerBound::new(1.0), LowerBound::times);
+            difference
+                .times(power)
+                .exceeds(UpperBound::new(self.share).scaled(factorial))
+        };
+        exceeds(1, normal) || self.curvature && exceeds(2, curvature)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{SplitMix64, Vec3};
+
+    #[test]
+    fn a_contact_uses_the_shorter_direction_for_both_orders_and_keeps_a_share_for_position() {
+        let length = UpperBound::new;
+        let tol = LINEAR_RESOLUTION;
+        let lever = 4.0;
+        for pair in [[lever, 2.0 * lever], [2.0 * lever, lever]] {
+            let budget = ContactBudget::over(pair.map(length), tol).unwrap();
+            let share = budget.position();
+            assert!(3.0 * share <= tol && 3.0 * share >= tol.next_down().next_down());
+            let normal = share / lever;
+            let curvature = 2.0 * share / (lever * lever);
+            for (n, c) in [(0.99, 0.99), (1.01, 0.0), (0.0, 1.01)] {
+                let too_large = budget.excludes(LowerBound::new(n * normal), LowerBound::new(c * curvature));
+                assert_eq!(too_large, n > 1.0 || c > 1.0);
+                let tangent = budget.first_order();
+                assert_eq!(tangent.position(), share);
+                assert_eq!(
+                    tangent.accepts(length(n * normal), UpperBound::INFINITY),
+                    budget.accepts(length(n * normal), UpperBound::ZERO)
+                );
+                assert_eq!(
+                    tangent.excludes(LowerBound::new(n * normal), LowerBound::new(c * curvature)),
+                    budget.excludes(LowerBound::new(n * normal), LowerBound::ZERO)
+                );
+                assert_eq!(
+                    budget.accepts(length(n * normal), length(c * curvature)),
+                    agrees_to_order_within(1, n * normal, lever, share)
+                        && agrees_to_order_within(2, c * curvature, lever, share)
+                );
+            }
+            assert!(!budget.excludes(LowerBound::new(normal), LowerBound::new(curvature)));
+            assert!(!budget.accepts(UpperBound::ZERO, UpperBound::INFINITY));
+        }
+        assert!(ContactBudget::over([length(tol), length(lever)], tol).is_none());
+        assert!(ContactBudget::over([UpperBound::INFINITY; 2], tol).is_none());
+        let exact = ContactBudget::over([length(lever); 2], 0.0).unwrap();
+        assert!(exact.accepts(UpperBound::ZERO, UpperBound::ZERO));
+    }
 
     #[test]
     fn the_rule_of_continuity_at_order_one_is_the_tangency_rule_of_directions() {

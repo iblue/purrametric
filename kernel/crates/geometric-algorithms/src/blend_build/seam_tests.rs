@@ -3,6 +3,7 @@
 //! ([`BlendSurface::with_chunks`], the closures of [`BlendSurface::band_folds_with`] and
 //! [`BlendSurface::contact_pcurves_with`]), and the closed forms of a folded blend against the general way.
 
+use pm_geometry::SectionStop;
 use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::box_parts;
@@ -103,7 +104,7 @@ fn the_closures_of_the_build_are_asked_where_the_evaluation_needs_an_exact_cross
     // Where the build has no cross section, nothing is said to fold.
     let b = box_round();
     assert_eq!(
-        b.band_folds_with(0.0, 10.0, |u| Err(BlendSurfaceError::NoSection(u))),
+        b.band_folds_with(0.0, 10.0, |u| Err(BlendSurfaceError::NoSection(SectionStop::limit(u)))),
         None
     );
     // The contact curves the fit carries ask for no exact contact point; where its chunks carry the contact points

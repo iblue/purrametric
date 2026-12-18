@@ -1,0 +1,9 @@
+description = "At radius 15 each of four bands meets the seam of the older round and the top plane twice. A stretch of the plane survives between the two visits."
+
+# The numbers are the kernel's.
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 23
+volume = 411704.57467581483
+area = 32195.451009633904

@@ -19,8 +19,8 @@ use crate::periodic::periods_up_to;
 /// The order of the derivatives that may jump at a join of two pieces of a composite type whose pieces join C2: a
 /// piece of a fit (the cubic splines of the fit of a blend surface), a node of the quintic pieces of an intersection
 /// curve (Hermite in position, first and second derivative), a knot of the weights of a loft, the extension of a NURBS
-/// at the end of its knots and at the end of its transition. The fourth bounds of those types are ∞ across such a join
-/// ([`crate::HigherDerivativeBounds`]). Follows from the continuity of the constructions.
+/// at the end of its knots and at the end of its transition. Fourth derivative bounds across such a join need an
+/// independent guarantee of continuity through order three. Follows from the continuity of the constructions.
 pub const C2_JOINT_ORDER: usize = 3;
 
 /// The order of the derivatives that may jump where a guide of a guided loft passes a join of the pieces of its chain:
@@ -90,8 +90,8 @@ impl Singularity {
             && compare_parameters(self.at, region.max.component(k)) == Comparison::Less
     }
 
-    /// True for a joint across which a derivative up to the third may jump: the cubic Taylor patch of a region across
-    /// it has no certificate, and the approximation there is of degree 2 or none ([`crate::Surface::approximate`]). A
+    /// True for a structural joint across which a derivative up to the third may jump. The search approximation
+    /// across the joint is of degree 2 or absent ([`crate::Surface::approximate`]). A
     /// region within the pieces on either side has its patch of degree 3, or the exact piece of a NURBS. A joint of a
     /// higher order, a pole and a seam do not limit a patch this way.
     pub fn limits_patches(&self) -> bool {

@@ -1,0 +1,1 @@
+description = "Round the internal Edge of a trimmed Sweep. Both ends of the contact meet the same continuous stretch of sheet rim. Walk from each chain Vertex to its first transverse exit."

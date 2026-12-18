@@ -3159,8 +3159,8 @@ pub trait OperationsWorld {
     ///
     /// Where the ball rolls along the edge of a support narrower than its reach along the whole piece, which the table
     /// of overflows keeps where the blend can be built with it, and the blend fails, it runs once more from the start
-    /// with the notch there ([`BlendOptions::notch_beyond`]), and the failure of that run stands. The same holds for
-    /// the older rounds a rebuild builds again.
+    /// with the notch there ([`BlendOptions::notch_beyond`]). If both fail, the notch failure is reported
+    /// with the original rejection in [`BlendFailure::before_notch`]. The same retry applies to rebuilt rounds.
     ///
     /// `name` gives the name of every new face from what it arises from ([`BlendCell`]), an object of the body
     /// before the operation also in the second round; the world before the operation is passed to read the names of
@@ -3185,8 +3185,7 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// A [`BlendFailure`]: why it failed ([`BlendError`]), and which other arrangement of the same blend can still
-    /// change that. A failure found while sewing leaves parts of the body written, on the working copy of the feature,
-    /// which the failed feature discards (see the module of the blend).
+    /// change that. On failure every arena of the World has its input version, including after sewing.
     ///
     /// # Cost
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their

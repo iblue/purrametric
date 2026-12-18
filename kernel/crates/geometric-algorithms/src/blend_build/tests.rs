@@ -1,6 +1,7 @@
 //! The tests of the build of a blend surface: its cross sections, its march and run-outs, its fit in chunks and their
 //! extension, and the evaluation of the surfaces it builds.
 
+use pm_geometry::SectionStop;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -68,6 +69,21 @@ fn compare_with_folded(
     let Surface::Blend(b) = &general.surface else {
         panic!("a blend surface, got {:?}", general.surface)
     };
+    let span = pm_numerics::Range::new(t0, t1);
+    for u in [t0, span.middle(), t1] {
+        let (centre, contact) = general.ball_and_contacts(u).expect("the general cross section");
+        let (exact, feet) = folded.ball_and_contacts(u).expect("a symmetry");
+        assert!(centre.dist(exact) < SECTION_MATCH);
+        for (i, p) in contact.iter().enumerate() {
+            assert!(p.dist(feet[i]) < SECTION_MATCH);
+        }
+    }
+    let exact = folded.centre_length(span).expect("a closed form");
+    let fitted = general.centre_length(span).expect("a fitted centre path");
+    assert!(
+        (exact - fitted).abs() < SECTION_MATCH,
+        "centre lengths {exact} and {fitted}"
+    );
     let b = b.extended(
         us.iter().fold(t0, |a, &u| a.min(u)),
         us.iter().fold(t1, |a, &u| a.max(u)),
@@ -340,7 +356,7 @@ fn a_ball_between_supports_that_touch_along_the_edge_has_no_contact_offsets() {
         1.0,
         s,
     );
-    assert_eq!(found, Err(BlendSurfaceError::NoSection(1.0)));
+    assert_eq!(found, Err(super::unsolved(1.0)(pm_numerics::SolveError::Singular)));
 }
 
 #[test]
@@ -449,7 +465,7 @@ pub(crate) fn tubes_in_a_t_definition(tube: f64, edge: Curve, r: f64) -> BlendDe
 /// ([`super::guide::spine_guides`]): the build of the run-out along the edge, which a blend of a radius that varies
 /// takes, on a fixture of constant radius.
 pub(crate) fn along_the_edge(definition: BlendDefinition) -> BlendSurface {
-    super::built(BlendBuild::new(definition, None).expect("a build")).expect("a ball fits along the whole edge")
+    super::built(BlendBuild::new(definition, None).expect("a build"), None).expect("a ball fits along the whole edge")
 }
 
 /// The blend of r = `r` between two tubes of radius `tube` in a T along `edge`, a quarter of their ellipse
@@ -1647,16 +1663,24 @@ fn a_radius_too_large_for_a_circle_has_no_section() {
         Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
         2.0,
     ));
-    let result = BlendSurface::new(
-        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
-        BlendSupport::Surface(top.clone(), NormalSide::Negative),
-        circular(Law::Constant(3.0)),
-        rim.clone(),
-        0.0,
-        2.0 * PI,
-        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
-    );
-    assert_eq!(result.err(), Some(BlendSurfaceError::NoSection(0.0)));
+    // The centre travels on the other side of the axis. Orienting
+    // the centre path along the Edge makes the mantle spring run
+    // backwards. Open and closed guides must preserve the first stop.
+    for end in [PI, 2.0 * PI] {
+        let result = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(3.0)),
+            rim.clone(),
+            0.0,
+            end,
+            BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+        );
+        assert_eq!(
+            result.err(),
+            Some(super::unsolved(0.0)(pm_numerics::SolveError::NotConverged))
+        );
+    }
 }
 
 /// The blend of the box edge with the radius growing linearly from 1 to 3 over the edge of length 10.
@@ -1804,7 +1828,10 @@ fn a_cross_section_beyond_the_window_is_marched_as_its_extension_fits_it() {
         ended.domain(Box2::unbounded()).limit(SurfaceSide::UMin),
         Some(DomainLimit::NoSection)
     );
-    assert_eq!(ended.section_at(-5.5).err(), Some(BlendSurfaceError::NoSection(-5.5)));
+    assert_eq!(
+        ended.section_at(-5.5).err(),
+        Some(BlendSurfaceError::NoSection(SectionStop::limit(-5.5)))
+    );
 }
 
 #[test]
@@ -2537,7 +2564,11 @@ fn a_blend_across_a_fold_ends_within_the_precision_of_the_march_before_it() {
         panic!("the cross sections end at the fold");
     };
     let reach = 4.75 / f64::from(1u32 << BLEND_MARCH_HALVINGS);
-    assert!(end < 4.0 && 4.0 - end <= reach, "the end is {end}");
+    assert!(end.at < 4.0 && 4.0 - end.at <= reach, "the end is {end:?}");
+    let Some(pm_geometry::SectionRejection::March { from, to, settled, .. }) = end.rejection else {
+        panic!("the step that failed before bisection is retained: {end:?}");
+    };
+    assert!(settled && from < 4.0 && to == 4.75, "{end:?}");
 }
 
 #[test]
@@ -2651,7 +2682,11 @@ fn there_is_no_cross_section_where_the_edge_is_not_defined() {
         .hi();
     assert!(b.section_at(0.5).is_ok());
     for u in [end + 0.25, end + 100.0] {
-        assert_eq!(b.section_at(u).err(), Some(BlendSurfaceError::NoSection(u)), "at {u}");
+        assert_eq!(
+            b.section_at(u).err(),
+            Some(BlendSurfaceError::NoSection(SectionStop::limit(u))),
+            "at {u}"
+        );
     }
 }
 
@@ -2690,7 +2725,10 @@ fn a_ball_on_a_curve_that_ends_stays_within_its_reach() {
     assert_eq!((lower[3], upper[3]), (f64::NEG_INFINITY, f64::INFINITY));
     assert!(blend.section_at(2.5).is_ok());
     let blend = blend.extended(-100.0, 100.0);
-    assert_eq!(blend.section_at(100.0).err(), Some(BlendSurfaceError::NoSection(100.0)));
+    assert_eq!(
+        blend.section_at(100.0).err(),
+        Some(BlendSurfaceError::NoSection(SectionStop::limit(100.0)))
+    );
     let d = blend.domain(Box2::new(Vec2::new(-100.0, -1.0), Vec2::new(100.0, 1.0)));
     assert!(d.range.max.x < 30.0 && d.range.min.x > -30.0, "{d:?}");
 }
@@ -3123,4 +3161,26 @@ fn beside_a_run_out_the_amplification_is_the_inverse_of_the_opening() {
             "at {u}: {amplification} against {inverse}"
         );
     }
+}
+
+/// Compare two fitted bands across an end. The longitudinal parameters may
+/// differ across a periodic seam. The transverse parameter is shared.
+pub(super) fn tangent_sections(
+    (left, from): (&Surface, Range),
+    (right, to): (&Surface, Range),
+    intervals: impl Iterator<Item = Range>,
+) -> Result<usize, crate::UnverifiedContact> {
+    use crate::GeometricAlgorithmsSurfaceCurve;
+    let at = |s: &Surface, u: f64| SurfaceCurve::new(s.clone(), PCurve::Line2(Line2::new(Vec2::X * u, Vec2::Y)));
+    let (before, after) = (at(left, from.hi()), at(right, to.lo()));
+    let mut spans = 0;
+    for span in intervals {
+        let steps = |along: Range| [along.reach_from(along.lo()), UpperBound::new(1.0)];
+        let start = before.tangent_lengths(span, steps(from)).unwrap();
+        let end = after.tangent_lengths(span, steps(to)).unwrap();
+        let lengths = std::array::from_fn(|i| start[i].larger(end[i]));
+        let budget = ContactBudget::over(lengths, LINEAR_RESOLUTION).unwrap().first_order();
+        spans += before.verified_contact(&after, NormalSide::Positive, span, budget)?;
+    }
+    Ok(spans)
 }

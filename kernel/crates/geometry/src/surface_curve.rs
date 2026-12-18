@@ -5,6 +5,9 @@
 //! geometric algorithms fold it when they create it; what remains are curves without such an image, e.g. a side of an
 //! intersection curve carried onto a plane to be intersected there.
 
+mod contact;
+pub(crate) use contact::Form;
+pub use contact::{ContactBounds, UnverifiedContact, UnverifiedInterval};
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::fmt;
@@ -305,6 +308,84 @@ impl SurfaceCurve {
         &self.pcurve
     }
 
+    /// Bound the separation at corresponding parameters when both Curves satisfy
+    /// C‴ + ω² C′ = 0 for the same ω. Empty without that identity.
+    ///
+    /// The difference D satisfies the same equation. At displacement s from the middle,
+    /// D = D₀ + sin(ωs)/ω D′₀ + (1 − cos(ωs))/ω² D″₀. The factors are bounded by
+    /// |s| and s²/2, including their limits at ω = 0. The reduction establishes the
+    /// frequency alone. Both jets come from the original expressions.
+    ///
+    /// # Parameters
+    /// - `curve` is the spatial Curve with which to compare this image.
+    /// - `t0` and `t1` delimit their common parameter interval.
+    ///
+    /// # Returns
+    /// A separation bound for matched frequencies, or `None` if the reduction is unavailable.
+    ///
+    /// # Preconditions
+    /// The range is finite, ordered and lies within both domains.
+    ///
+    /// # Cost
+    /// One analytic reduction and two evaluations through second order. No subdivision.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Frame, Plane, Surface};
+    /// # use pm_numerics::Vec3;
+    /// # let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// # use pm_geometry::{Line2, PCurve, SurfaceCurve};
+    /// # use pm_numerics::Vec2;
+    /// let path = PCurve::Line2(Line2::new(Vec2::Y, Vec2::X));
+    /// let image = SurfaceCurve::new(plane, path);
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::LINEAR_RESOLUTION;
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::Y, Vec3::X));
+    /// let bound = image.analytic_separation(&line, 0.0, 4.0).expect("both lines");
+    /// // The image of (t, 1) on the xy plane is the line (t, 1, 0).
+    /// assert!(bound.upper.expect("finite interval").value() < LINEAR_RESOLUTION);
+    /// ```
+    pub fn analytic_separation(&self, curve: &Curve, t0: f64, t1: f64) -> Option<crate::CurveSeparation> {
+        assert!(is_finite_range(t0, t1), "the interval must be finite and ordered");
+        if !curve.is_analytic() || !self.pcurve.is_analytic() {
+            return None;
+        }
+        // A swept profile is rigid at a fixed v. Along v the motion itself must establish
+        // the equation, since a point near the axis can reduce to a path on the axis.
+        let exact = match &self.surface {
+            Surface::Sweep(s) => {
+                equal_exact(&self.straight()?.y, &0.0, "an exactly fixed sweep parameter")
+                    || s.motion().has_conic_paths()
+            }
+            surface => surface.has_conic_parameter_lines(),
+        };
+        if !exact {
+            return None;
+        }
+        let (image, scale, _) = self.pcurve.analytic_on(&self.surface)?;
+        let frequency = |c: &Curve, step: f64| if matches!(c, Curve::Line(_)) { 0.0 } else { step.abs() };
+        if !equal_exact(
+            &frequency(curve, 1.0),
+            &frequency(&image, scale),
+            "stored steps in the two analytic definitions must give the same differential equation",
+        ) {
+            return None;
+        }
+        let range = Range::new(t0, t1);
+        let m = range.middle();
+        let h = range.reach_from(m);
+        let a = curve.derivatives(m, 2);
+        let b = self.derivatives(m, 2);
+        let difference = |order| UpperBound::distance(a.at(order), b.at(order));
+        Some(crate::CurveSeparation {
+            range,
+            points: [a.at(0), b.at(0)],
+            upper: Some(difference(0) + h * (difference(1) + h * difference(2).scaled(0.5))),
+        })
+    }
+
     /// The direction (Δu, Δv) of the curve in the parameter plane where it is a line ([`PCurve::Line2`]): then the curve
     /// is the surface along a straight line, and its derivatives of every order are those of the surface along it.
     fn straight(&self) -> Option<Vec2> {
@@ -553,7 +634,7 @@ impl SurfaceCurve {
     }
 
     /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box of the curve
-    /// in the parameter plane, widened where it has no width in a direction ([`SurfaceEval::region_about_line`]). The
+    /// in the parameter plane within the Surface domain, widened where it has no width in a direction ([`SurfaceEval::region_about_line`]). The
     /// one choice of that region, for the bounds of the higher derivatives of the curve
     /// ([`CurveEval::derivative_bounds_to_fourth`]) and for whether the searches take it by Taylor pieces
     /// ([`Curve::has_taylor_pieces`]), so that both ask the surface over the same region.
@@ -566,7 +647,7 @@ impl SurfaceCurve {
     /// the plane, [`NoRegion::BeyondDomain`] for a line outside the domain or without room in it.
     ///
     /// # Cost
-    /// The box of the curve in the parameter plane; where it is a line, one domain and the singular lines of the
+    /// The box of the PCurve and its Surface domain. A line also takes the singular lines of the
     /// surface over the widened box.
     ///
     /// # Examples
@@ -580,7 +661,13 @@ impl SurfaceCurve {
     /// assert_eq!(c.bounds_region(0.0, 2.0), Ok(Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 3.0))));
     /// ```
     pub fn bounds_region(&self, t0: f64, t1: f64) -> Result<Box2, NoRegion> {
-        self.surface.region_about_line(self.pcurve.bounding_box(t0, t1))
+        // The hull can extend beyond the Surface even when every point is in its domain.
+        // Only spans of the domain carry the Curve and admit derivative evaluations.
+        let region = self.surface.domain(self.pcurve.bounding_box(t0, t1)).range;
+        if region.is_empty() {
+            return Err(NoRegion::BeyondDomain);
+        }
+        self.surface.region_about_line(region)
     }
 
     /// How many spans of the surface the curve in the parameter plane crosses over [s0, s1], the larger number of u
@@ -1105,6 +1192,22 @@ impl SurfaceCurve {
         Some(Range::new(edge(lo), edge(hi)))
     }
 
+    /// Enclose the signed fourth derivative by composing the partials
+    /// on the image box with the derivatives in the parameter plane.
+    /// Empty where either operand has no signed enclosure.
+    ///
+    /// # Preconditions
+    /// The finite interval [t0, t1] is ordered and in the domain.
+    ///
+    /// # Cost
+    /// One PCurve box and derivative enclosure and one enclosure
+    /// of all partials through order four over that box.
+    pub(crate) fn signed_fourth(&self, t0: f64, t1: f64) -> Option<[Range; 3]> {
+        let region = self.bounds_region(t0, t1).ok()?;
+        let rates = self.pcurve.derivative_enclosures(t0, t1)?;
+        Some(self.surface.derivative_enclosures(region)?.fourth_along(&rates))
+    }
+
     /// The bounds of the derivatives up to the fourth over [t0, t1], computed anew. By the chain rule in two variables
     /// ([`composed_surface_bounds`]) from the bounds of the curve in the parameter plane per coordinate
     /// ([`PCurveEval::derivative_bounds_to_fourth`]) and those of the surface over the box of that curve: of the first
@@ -1401,10 +1504,124 @@ mod tests {
     };
     use crate::{Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
 
+    #[test]
+    fn analytic_separation_requires_the_same_frequency_in_the_actual_parameter() {
+        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let cylinder = Surface::Cylinder(Cylinder::new(f, 2.0));
+        let rim = |rate| SurfaceCurve::new(cylinder.clone(), PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X * rate)));
+        let around = crate::Curve::Circle(crate::Circle::new(f, 2.0));
+        let reverse = around.reversed();
+        let line = crate::Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::X));
+        let along = SurfaceCurve::new(
+            Surface::Plane(Plane::new(f)),
+            PCurve::Line2(Line2::new(Vec2::Y, Vec2::X * 2.0)),
+        );
+        for (c, on) in [
+            (&around, rim(1.0)),
+            (&reverse, rim(-1.0)),
+            (&around, rim(-1.0)),
+            (&line, along),
+        ] {
+            let bound = on
+                .analytic_separation(c, -PI, PI)
+                .expect("same frequency")
+                .upper
+                .expect("finite");
+            for t in pm_numerics::part_bounds(-PI, PI, 64) {
+                assert!(c.eval(t).dist(on.eval(t)) <= bound.value() + 1e-14);
+            }
+            if c == &reverse {
+                assert!(bound.value() < 1e-14);
+                assert!(
+                    c.separations(&on, pm_numerics::Range::new(-PI, PI), 0.0, 1)
+                        .next()
+                        .expect("one range")
+                        .upper
+                        .expect("general bound")
+                        .value()
+                        >= bound.value()
+                );
+            }
+        }
+        assert!(rim(1.0 + f64::EPSILON).analytic_separation(&around, 0.0, TAU).is_none());
+        assert!(rim(1.0).analytic_separation(&line, 0.0, 1.0).is_none());
+        assert!(helix().analytic_separation(&around, 0.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn analytic_separation_on_a_sweep_requires_the_motion_of_the_actual_point() {
+        use crate::{Circle, Line, SweepSurface, Twist};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let profile = Curve::Line(Line::new(Vec3::X * 2.0, Vec3::Z));
+        let carried = |rate, u| {
+            let surface = SweepSurface::new(profile.clone(), circle.clone(), Vec3::Z, 0.0, Twist::Rate(rate));
+            SurfaceCurve::new(
+                Surface::Sweep(Arc::new(surface)),
+                PCurve::Line2(Line2::new(Vec2::X * u, Vec2::Y)),
+            )
+        };
+        let offset = pm_numerics::LINEAR_RESOLUTION / 2.0;
+        let path = carried(0.0, offset);
+        let bound = path
+            .analytic_separation(&circle, 0.0, TAU)
+            .expect("a single rotation")
+            .upper
+            .expect("finite");
+        assert!((bound.value() - offset).abs() < 1e-12);
+        for part in circle.separations(&path, Range::new(0.0, TAU), 1e-5, crate::FIT_MAX_SPANS) {
+            assert!(part.upper.expect("the rotation has bounded derivatives").value() >= offset);
+        }
+        assert!(carried(1.0, offset).analytic_separation(&circle, 0.0, TAU).is_none());
+    }
+
+    #[test]
+    fn a_full_turn_without_a_velocity_enclosure_has_a_position_enclosure() {
+        use crate::{Circle, Line, SweepSurface, Twist};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let circle = Curve::Circle(Circle::new(frame, 2.0));
+        let profile = Curve::Line(Line::new(Vec3::X * 2.0, Vec3::Z));
+        let tilted = (Vec3::Z + Vec3::X).normalized().expect("a direction");
+        let sweep = SweepSurface::new(profile, circle.clone(), tilted, 0.0, Twist::Rate(0.0));
+        let lane = SurfaceCurve::new(
+            Surface::Sweep(Arc::new(sweep)),
+            PCurve::Line2(Line2::new(Vec2::X, Vec2::Y)),
+        );
+        assert!(lane.derivative_bound(0.0, TAU).is_none());
+        let range = Range::new(0.0, TAU);
+        let separation = circle.separations(&lane, range, 0.0, 1).next().expect("one turn");
+        let diameter = separation.upper.expect("the orbit is bounded");
+        for t in pm_numerics::part_bounds(0.0, TAU, 64) {
+            assert!(circle.eval(t).dist(lane.eval(t)) <= diameter.value());
+        }
+        let short = Range::new(0.0, 0.01);
+        assert!(lane.derivative_bound(short.lo(), short.hi()).is_some());
+        let upper = circle
+            .separations(&lane, short, 0.0, 1)
+            .next()
+            .expect("one arc")
+            .upper
+            .expect("finite");
+        assert!(upper.value() < diameter.value());
+    }
+
     fn helix() -> SurfaceCurve {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
         SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), line)
+    }
+
+    #[test]
+    fn tangent_lengths_scale_the_surface_partials_in_both_parameters() {
+        let curve = helix();
+        let span = Range::new(0.0, 0.5);
+        let lengths = curve.tangent_lengths(span, [0.5, 3.0].map(UpperBound::new)).unwrap();
+        for (bound, exact) in lengths.into_iter().zip([1.0, 3.0]) {
+            assert!(bound.value() >= exact);
+            assert!(bound.value() - exact < pm_numerics::CORRECTOR_TARGET);
+        }
+        let zero = curve.tangent_lengths(span, [UpperBound::ZERO; 2]).unwrap();
+        assert!(zero.iter().all(|length| length.value() == 0.0));
     }
 
     /// Bounds asked again over a range are those computed anew, also on a clone and beside other ranges kept.
@@ -2257,6 +2474,26 @@ mod tests {
         let bounds = across.derivative_bounds_to_fourth(0.0, 1.0).expect("bounds");
         assert!(bounds[1].is_finite() && !bounds[2].is_finite(), "{bounds:?}");
         check_curve_bounds_to_fourth(&across, 0.0, 1.0);
+        // A Taylor remainder cannot span the knot. The speed still bounds separation
+        // from a Line, including on the interval across the jump.
+        let line = crate::Curve::Line(crate::Line::new(across.eval(0.0), Vec3::X));
+        assert!(crate::approximation::taylor_segment(&across, 0.0, 1.0).is_none());
+        let parts = line.separations(&across, Range::new(0.0, 1.0), 0.1, crate::FIT_MAX_SPANS);
+        assert_eq!(
+            parts.len(),
+            1,
+            "a speed bound alone leaves the knot for local refinement"
+        );
+        let bound = line
+            .separations(&across, pm_numerics::Range::new(0.0, 1.0), 0.0, 1)
+            .next()
+            .expect("one interval")
+            .upper
+            .expect("bounded speed across the knot");
+        assert!(bound.is_finite());
+        for t in pm_numerics::part_bounds(0.0, 1.0, 64) {
+            assert!(line.eval(t).dist(across.eval(t)) <= bound.value());
+        }
         for (t0, t1) in [(0.0, 1.0), (0.4, 0.45)] {
             check_curve_derivative_box(&across, t0, t1);
         }
@@ -2276,8 +2513,8 @@ mod tests {
 
     #[test]
     fn a_line_along_u_needs_no_bound_of_the_surface_across_it() {
-        // A bilinear NURBS patch: its box over a line of constant v has no width in v, where the patches carry no
-        // derivative (∞); the line does not move in v, so only S_u = (2, 0, 1) counts.
+        // On this bilinear patch the line has constant v. Its speed depends only on S_u = (2, 0, 1).
+        // Even on the unbounded continuation where the transverse bound is infinite, the speed stays bounded.
         let k = std::sync::Arc::new(crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
         let points = vec![
             Vec3::new(0.0, 0.0, 0.0),
@@ -2290,9 +2527,17 @@ mod tests {
         let surface = Surface::Nurbs(Arc::new(patch));
         assert_eq!(
             surface.derivative_bounds(line.bounding_box(0.2, 0.8)).map(|b| b.y),
+            Some(1.0)
+        );
+        assert_eq!(
+            surface
+                .derivative_bounds(line.bounding_box(0.2, f64::INFINITY))
+                .map(|b| b.y),
             Some(f64::INFINITY)
         );
         let on = SurfaceCurve::new(surface, line);
+        let ray = on.derivative_bound(0.2, f64::INFINITY).expect("a bound along the ray");
+        assert!(ray.is_finite() && ray >= pm_numerics::sqrt(5.0));
         let bound = check_curve_derivative_bound(&on, 0.2, 0.8, 1.0 + 1e-12);
         assert!((bound - pm_numerics::sqrt(5.0)).abs() < 1e-14, "{bound}");
     }
@@ -2501,6 +2746,30 @@ mod tests {
     /// over u = x in [0, 10] alone, where they end: beyond them it is not evaluated.
     fn round_with_data_over_ten() -> Surface {
         Surface::Blend(Arc::new(crate::test_support::blend_fixtures::box_round()))
+    }
+
+    #[test]
+    fn bounds_use_only_the_domain_even_when_the_control_hull_crosses_its_end() {
+        let surface = round_with_data_over_ten();
+        for (u, s) in [(0.0, 1.0), (10.0, -1.0)] {
+            // u + s(t − 1/2)² has a control point beyond the end at u.
+            let pcurve = PCurve::Nurbs2(Arc::new(
+                NurbsCurve2::bezier(vec![
+                    Vec2::new(u + s * 0.25, -0.5),
+                    Vec2::new(u - s * 0.25, 0.0),
+                    Vec2::new(u + s * 0.25, 0.5),
+                ])
+                .expect("v is strictly increasing"),
+            ));
+            let hull = pcurve.bounding_box(0.0, 1.0);
+            let clipped = surface.domain(hull).range;
+            assert_ne!(hull, clipped);
+            let on = SurfaceCurve::new(surface.clone(), pcurve);
+            assert_eq!(on.bounds_region(0.0, 1.0), Ok(clipped));
+            for (a, b) in [(0.0, 1.0), (0.0, 0.5), (0.5, 1.0)] {
+                check_curve_bounds_to_fourth(&on, a, b);
+            }
+        }
     }
 
     /// The line of constant v in the middle of the round of [`round_with_data_over_ten`], as the round gives it.

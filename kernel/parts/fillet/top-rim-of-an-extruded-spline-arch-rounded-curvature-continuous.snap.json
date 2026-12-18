@@ -1,42 +1,40 @@
 {
   "test": "fillet/top-rim-of-an-extruded-spline-arch-rounded-curvature-continuous",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 2,
-    "name": "Fillet 1",
-    "error": "Operation.Blend.Unsupported.Surface"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 4,
-      "edges": 6,
-      "vertices": 4,
+      "faces": 5,
+      "edges": 9,
+      "vertices": 6,
       "genus": 0,
-      "volume": 13956.24948490279,
-      "area": 3746.552549595885,
+      "volume": 13800.228937026237,
+      "area": 3642.1404670933853,
       "centroid": [
-        0.8847028665956983,
-        10.0,
-        -8.017580052558483
+        0.8866404012256404,
+        9.895664946705981,
+        -7.973999469334165
       ],
       "min": [
-        -25.00001,
+        -25.00001000059662,
         -0.00001,
         -19.42939509915282
       ],
       "max": [
-        25.00001,
-        20.000010000000003,
-        0.00001
+        25.000010000437943,
+        20.00001000063584,
+        2.1960960946665202
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / InterpolatingSpline 1 Right)›)",
         "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)",
         "Extrude 1 · Side(Sketch 1 / Line 1)",
-        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / InterpolatingSpline 1 Right)›)"
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / InterpolatingSpline 1 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / InterpolatingSpline 1 Right)›)))"
       ]
     }
   ],
@@ -66,10 +64,22 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "CurveEvaluations": 89,
-        "NewtonSolves": 3,
-        "NewtonSteps": 12,
-        "SurfaceEvaluations": 32
+        "BandParts": 52,
+        "BlendSections": 812,
+        "Classifications": 31,
+        "CurveEvaluations": 169570,
+        "CurveSurfaceIntersections": 23,
+        "IsolationParts": 206,
+        "LeafCopies": 19,
+        "MarchingSteps": 249,
+        "MatrixRounds": 7574,
+        "NewtonSolves": 24628,
+        "NewtonSteps": 32744,
+        "NotConverged": 1,
+        "Projections": 1099,
+        "RootSteps": 345,
+        "SurfaceEvaluations": 328060,
+        "SurfaceIntersections": 2
       }
     }
   ]

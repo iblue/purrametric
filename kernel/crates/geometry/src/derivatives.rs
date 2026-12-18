@@ -32,7 +32,7 @@ pub const FOURTH_DERIVATIVES: usize = NEXT_DERIVATIVE_ORDER + 1;
 pub const FIFTH_DERIVATIVES: usize = FOURTH_DERIVATIVES + 1;
 
 /// The slot of ∂^(i+j)S / ∂u^i ∂v^j: ordered by i + j and then by falling i.
-fn slot(i: usize, j: usize) -> usize {
+pub(crate) const fn slot(i: usize, j: usize) -> usize {
     let k = i + j;
     k * (k + 1) / 2 + j
 }
@@ -1250,6 +1250,48 @@ impl CurveDerivatives {
         self.values[k]
     }
 
+    /// Whether a stationary distance to a point has a resolved minimum.
+    ///
+    /// The second derivative of half the squared distance is
+    /// |C′|² − (q − C) · C″. Moving q by one linear resolution changes it
+    /// by at most that resolution times |C″|.
+    ///
+    /// # Parameters
+    /// `q` is the point whose distance is stationary at this parameter.
+    ///
+    /// # Returns
+    /// True for positive curvature of the squared distance beyond that
+    /// uncertainty. An unresolved stationary point gives false.
+    ///
+    /// # Preconditions
+    /// The order is at least two.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// Constant time without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::CurveDerivatives;
+    /// use pm_numerics::Vec3;
+    /// let mut circle = CurveDerivatives::new(2);
+    /// circle.set(0, Vec3::X);
+    /// circle.set(1, Vec3::Y);
+    /// circle.set(2, -Vec3::X);
+    /// assert!(circle.is_minimum_of_distance(Vec3::X * 2.0));
+    /// assert!(!circle.is_minimum_of_distance(Vec3::ZERO));
+    /// ```
+    pub fn is_minimum_of_distance(&self, q: Vec3) -> bool {
+        let v = self.at(1);
+        let a = self.at(2);
+        match compare_with_tolerance((q - self.at(0)).dot(a), v.dot(v), LINEAR_RESOLUTION * a.length()) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        }
+    }
+
     /// The curvature vector (C″ − (C″ · T) T) / |C′|² with T = C′ / |C′|; empty where C′ vanishes.
     ///
     /// # Preconditions
@@ -1702,6 +1744,12 @@ mod tests {
         d.set(1, Vec3::new(0.0, 3.0, 0.0));
         d.set(2, Vec3::new(-3.0, 0.0, 0.0));
         assert_eq!(d.squared_distance_derivatives(Vec3::new(5.0, 0.0, 0.0)), (0.0, 15.0));
+        for offset in [-1.0, 0.0, LINEAR_RESOLUTION / 2.0, 2.0 * LINEAR_RESOLUTION, 5.0] {
+            let p = Vec3::X * offset;
+            assert_eq!(d.is_minimum_of_distance(p), offset > LINEAR_RESOLUTION);
+        }
+        d.set(2, Vec3::ZERO);
+        assert!(d.is_minimum_of_distance(Vec3::ZERO));
         assert_eq!(d.squared_distance_derivatives(Vec3::new(3.0, 1.0, 0.0)).0, -3.0);
     }
 

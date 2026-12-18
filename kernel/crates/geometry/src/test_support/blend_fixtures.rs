@@ -58,8 +58,8 @@ use crate::Sample;
 use crate::test_support::{StraightContinuation, plane, straight_data};
 use crate::{
     BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Circle2, Curve,
-    CurveEval, CurveSupport, Cylinder, DomainLimit, FitPoint, Frame, Law, Line, NormalSide, NurbsCurve, PCurve,
-    PIECE_POINTS, Pieces, SectionFit, SectionPoint, SplineEnds, Surface,
+    CurveEval, CurveSupport, Cylinder, DomainLimit, Ellipse, FitPoint, Frame, Law, Line, NormalSide, NurbsCurve,
+    PCurve, PIECE_POINTS, Pieces, SectionFit, SectionPoint, SplineEnds, Surface,
 };
 
 /// The radius of the round of [`round_and_hole`].
@@ -98,6 +98,34 @@ pub fn box_parts() -> (Surface, Surface, Curve) {
     let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
     let front = plane(Vec3::ZERO, -Vec3::Y);
     (front, top, Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)))
+}
+
+/// The oblique rim of radius 5 at height 3, with slope angle 0.35 radians.
+/// Both supports vary in relative orientation without approaching tangency.
+///
+/// # Preconditions
+/// None.
+pub fn oblique_rim() -> (Surface, Surface, Curve) {
+    inclined_cylinder(5.0, 3.0, 0.35)
+}
+
+/// A cylinder about z cut by a plane through (0, 0, height), tilted
+/// by `tilt` radians about y, and the ellipse of intersection. The
+/// material is inside the cylinder and below the plane.
+///
+/// # Preconditions
+/// Positive radius, finite height, 0 ≤ tilt < π/2.
+pub fn inclined_cylinder(radius: f64, height: f64, tilt: f64) -> (Surface, Surface, Curve) {
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        radius,
+    ));
+    let (s, c) = sin_cos(tilt);
+    let origin = Vec3::Z * height;
+    let normal = Vec3::new(s, 0.0, c);
+    let cut = plane(origin, normal);
+    let frame = Frame::new(origin, normal, Vec3::new(c, 0.0, -s)).expect("a frame");
+    (mantle, cut, Curve::Ellipse(Ellipse::new(frame, radius / c, radius)))
 }
 
 /// The mantle of radius 5 of a cylinder about z, its top z = 3 and the rim between them.
@@ -523,4 +551,25 @@ pub fn tubes_of(surfaces: [BlendSurface; 4]) -> Vec<(BlendSurface, Range, Vec<f6
         .zip(asked)
         .map(|(s, (us, places))| (s, us, places))
         .collect()
+}
+
+#[cfg(test)]
+mod inclined_tests {
+    use super::*;
+    use crate::SurfaceEval;
+    use pm_numerics::{LINEAR_RESOLUTION, part_bounds};
+    use std::f64::consts::TAU;
+
+    #[test]
+    fn the_ellipse_is_the_common_rim_including_a_horizontal_cut() {
+        for (mantle, cut, rim) in [oblique_rim(), inclined_cylinder(5.0, 3.0, 0.0)] {
+            for t in part_bounds(0.0, TAU, 16) {
+                let p = rim.eval(t);
+                for surface in [&mantle, &cut] {
+                    let uv = surface.uv_of(p, Vec2::ZERO).unwrap();
+                    assert!(p.dist(surface.eval(uv.x, uv.y)) <= LINEAR_RESOLUTION);
+                }
+            }
+        }
+    }
 }

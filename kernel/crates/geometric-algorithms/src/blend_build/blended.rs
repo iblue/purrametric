@@ -4,12 +4,16 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError,
-    Blended, ContactCurve, Continuation, Curve, CurveEval, RunOutStart, SupportSide, Surface, SurfaceCurve,
+    BallCurve, BlendBuild, BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport,
+    BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, CurveEval, RunOutStart, SectionStop,
+    SupportSide, Surface, SurfaceCurve,
 };
 use pm_numerics::{Vec2, Vec3, same_parameter};
 
-use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsSurface};
+use crate::{
+    GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurvatureStrip,
+    GeometricAlgorithmsSurface,
+};
 
 /// The body of [`GeometricAlgorithmsSurface::blend_opening`](crate::GeometricAlgorithmsSurface::blend_opening),
 /// which documents it.
@@ -30,6 +34,33 @@ pub(crate) fn blend_opening(
 ) -> Result<Blended, BlendSurfaceError> {
     if let Some(folded) = Surface::folded_blend(left, right, section, edge, (t0, t1), on_supports, start, opening) {
         return folded;
+    }
+    if let BlendSection::Ball {
+        size,
+        curve: BallCurve::Curvature { shape, g3: false },
+    } = section.as_ref()
+    {
+        if matches!(start, BlendStart::RunOuts(_))
+            || !matches!((left, right), (BlendSupport::Surface(..), BlendSupport::Surface(..)))
+        {
+            return Err(BlendSurfaceError::Unsupported);
+        }
+        // Only the size enters the offset equations. The section between
+        // their feet is supplied by the curvature layout at each station.
+        let spring = Arc::new(BlendSection::Ball {
+            size: size.clone(),
+            curve: BallCurve::Arc,
+        });
+        let definition = BlendDefinition::new(left.clone(), right.clone(), spring, edge.clone(), (t0, t1), start)?;
+        let build = BlendBuild::new(super::frames::framed(definition), continuation)?;
+        let fit = build
+            .fitted_curvature_strips(*shape, &[])
+            .map_err(|why| BlendSurfaceError::NoSection(SectionStop::unresolved(t0, why)))?
+            .pop()
+            .expect("a single interval gives one curvature strip");
+        let reference = fit.reference;
+        return Blended::with_curvature(build.definition().clone(), fit.into_data(), reference)
+            .map_err(super::unsolved(t0));
     }
     let surface = BlendSurface::new_continued(
         left.clone(),
@@ -99,7 +130,9 @@ pub trait GeometricAlgorithmsBlended {
     /// Those of [`BlendSurface::extended`]: w0 ≤ w1, both finite.
     ///
     /// # Cost
-    /// That of [`BlendSurface::extended`]; O(1) folded.
+    /// O(1) folded. Each new curvature span requires a fit and a
+    /// check of the combined net. Other profiles have the cost
+    /// of [`BlendSurface::extended`].
     fn extended(&self, w0: f64, w1: f64) -> Blended;
 
     /// The first u in [u0, u1] at which the band between the contact curves folds over itself (a swallowtail): a point
@@ -112,12 +145,58 @@ pub trait GeometricAlgorithmsBlended {
     /// on the circle of the torus), and touches it in a pole where that is 0 within the linear resolution, no fold. A
     /// folded chord never folds: its contact points lie on one side of the axis, and a line between them stays there.
     ///
-    /// The check of the operation for the second self-intersection over the whole band, not only at its
-    /// contact curves.
+    /// A curvature strip must already have passed the inverse check
+    /// over its complete represented domain.
     ///
     /// # Cost
     /// A blend surface: an exact cross section and the first derivatives of its fit per knot. Folded: O(1).
     fn band_folds(&self, u0: f64, u1: f64) -> Option<f64>;
+
+    /// Returns the rolling centre and both contact points in world coordinates
+    /// at one station, ordered left then right. All three share one cross section.
+    ///
+    /// # Parameters
+    /// - `u` locates the cross section on the guide.
+    ///
+    /// # Returns
+    /// The centre and the left and right points of contact in the same placement.
+    /// On a curvature strip the fitted centre and contacts share the
+    /// station and the verified position budget.
+    ///
+    /// # Preconditions
+    /// The station is finite and in the parameter of the blend.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] if the station cannot be reached or solved.
+    ///
+    /// # Cost
+    /// On a curvature strip one centre evaluation and the two
+    /// parameter lines of the net. One exact solve on a procedural
+    /// Surface, constant work under a symmetry.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// # use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide};
+    /// # use pm_geometry::{Plane, Surface};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+    /// # let wall = |n| {
+    /// #     let frame = Frame::new(Vec3::ZERO, n, Vec3::X).expect("perpendicular axes");
+    /// #     BlendSupport::Surface(Surface::Plane(Plane::new(frame)), NormalSide::Negative)
+    /// # };
+    /// # let band = Surface::blend(
+    /// #     &wall(-Vec3::Y), &wall(Vec3::Z), &Arc::new(BlendSection::circular(Law::Constant(2.0))),
+    /// #     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 5.0, true,
+    /// #     BlendStart::Edge([Vec2::ZERO; 2]),
+    /// # ).expect("perpendicular supports");
+    /// // The radius-two ball travels along x, touching the planes y = 0 and z = 0.
+    /// let (centre, [front, top]) = band.ball_and_contacts(3.0).expect("regular section");
+    /// assert!(centre.dist(Vec3::new(3.0, 2.0, -2.0)) < LINEAR_RESOLUTION);
+    /// assert!(front.dist(Vec3::new(3.0, 0.0, -2.0)) < LINEAR_RESOLUTION);
+    /// assert!(top.dist(Vec3::new(3.0, 2.0, 0.0)) < LINEAR_RESOLUTION);
+    /// ```
+    fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError>;
 
     /// The centre of the cross section at u.
     ///
@@ -130,8 +209,9 @@ pub trait GeometricAlgorithmsBlended {
     /// Empty where there is no cross section, or on a folded blend whose support holds no such parameters.
     fn start_places(&self, u: f64) -> Option<[Vec2; 2]>;
 
-    /// The contact point with the support `side` at u: of the exact cross section of a blend surface, or the contact
-    /// point of the reference moved by the symmetry.
+    /// Contact point with the support `side` at u. A curvature strip
+    /// supplies its fitted point on the corresponding spring. Other
+    /// profiles solve the section or move the reference by symmetry.
     ///
     /// It gives the width of the strip at a place without fitting a contact curve over a range.
     ///
@@ -216,6 +296,14 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn extended(&self, w0: f64, w1: f64) -> Blended {
+        if let Some((definition, core, arc)) = self.curvature() {
+            let build = BlendBuild::new(definition.clone(), None)
+                .expect("the accepted strip has a regular guide on the selection");
+            if let Some(strip) = super::Build::of(&build).extend_curvature(core, *arc, [w0, w1]) {
+                return Blended::with_curvature(definition.clone(), strip, *arc).unwrap_or_else(|_| self.clone());
+            }
+            return self.clone();
+        }
         match &self.surface {
             Surface::Blend(b) => self.with_extension(b.extended(w0, w1)),
             _ => self.clone(),
@@ -226,19 +314,48 @@ impl GeometricAlgorithmsBlended for Blended {
         if let Surface::Blend(b) = &self.surface {
             return b.band_folds(u0, u1);
         }
-        self.folded_band_folds(u0)
+        // The inverse of a fitted curvature strip has already been
+        // certified over the complete net including its extensions.
+        self.symmetry.and_then(|_| self.folded_band_folds(u0))
     }
 
-    fn centre_at(&self, u: f64) -> Vec3 {
-        match self.procedural() {
-            Some(b) => b
-                .section_at(u)
-                .map_or(self.reference_centre(), |c| b.placement().apply_point(c.ball)),
-            None => self.folded_centre_at(u),
+    fn ball_and_contacts(&self, u: f64) -> Result<(Vec3, [Vec3; 2]), BlendSurfaceError> {
+        if let Some((_, strip, _)) = self.curvature() {
+            use pm_geometry::SurfaceEval;
+            strip.check_station(u)?;
+            let contacts = [-1.0, 1.0].map(|v| strip.net.eval(u, v));
+            return Ok((strip.centre(u), contacts));
+        }
+        if let Some(b) = self.procedural() {
+            let c = b.section_at(u)?;
+            let placed = |p| b.placement().apply_point(p);
+            Ok((placed(c.ball), c.contacts.map(|p| placed(p.position))))
+        } else {
+            Ok((
+                self.folded_centre_at(u),
+                [SupportSide::Left, SupportSide::Right].map(|s| self.folded_contact_at(s, u)),
+            ))
         }
     }
 
+    fn centre_at(&self, u: f64) -> Vec3 {
+        if let Some((_, strip, _)) = self.curvature() {
+            return strip
+                .check_station(u)
+                .map_or(self.reference_centre(), |()| strip.centre(u));
+        }
+        if self.symmetry.is_some() {
+            return self.folded_centre_at(u);
+        }
+        self.ball_and_contacts(u)
+            .map_or(self.reference_centre(), |(centre, _)| centre)
+    }
+
     fn start_places(&self, u: f64) -> Option<[Vec2; 2]> {
+        if let Some((definition, strip, _)) = self.curvature() {
+            strip.check_station(u).ok()?;
+            return Some([0, 1].map(|i| definition.given_place(i, strip.springs[i].eval(u))));
+        }
         match self.procedural() {
             Some(b) => {
                 let c = b.section_at(u).ok()?;
@@ -250,12 +367,10 @@ impl GeometricAlgorithmsBlended for Blended {
     }
 
     fn contact_at(&self, side: SupportSide, u: f64) -> Result<Vec3, BlendSurfaceError> {
-        match self.procedural() {
-            Some(b) => Ok(b
-                .placement()
-                .apply_point(b.section_at(u)?.contacts[side.index()].position)),
-            None => Ok(self.folded_contact_at(side, u)),
+        if self.symmetry.is_some() {
+            return Ok(self.folded_contact_at(side, u));
         }
+        Ok(self.ball_and_contacts(u)?.1[side.index()])
     }
 
     fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError> {
@@ -263,6 +378,9 @@ impl GeometricAlgorithmsBlended for Blended {
             self.pole(side).is_none(),
             "the contact curve of a side whose contact point is a pole is a point, which the callers leave out"
         );
+        if let Some((definition, strip, _)) = self.curvature() {
+            return strip.verified_spring(definition, side, pm_numerics::Range::new(u0, u1));
+        }
         if let Some(b) = self.procedural() {
             let (on_blend, on_support, deviation) = b.contact_pcurves(side, u0, u1)?;
             return Ok(ContactCurve {

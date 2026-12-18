@@ -1,29 +1,23 @@
 //! The fit of the cross sections of a blend in chunks: the march through the breaks of the edge, the quintic fit
 //! refined where a span deviates, the core over [t0, t1] and the chunks beyond it, each joined C2 to the one before.
 
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendStart, BlendSupport, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit,
-    SectionPoint, SectionProfile, SectionSolution, SplineEnds,
+    BlendStart, BlendSupport, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, SectionFit, SectionPoint,
+    SectionProfile, SectionRejection, SectionSolution, SectionStop,
 };
 use pm_numerics::{
-    Box2, Comparison, Placement, Range, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters,
-    larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
+    Box2, Comparison, Placement, Range, TracedPolyline, VectorSpace, compare_exact, compare_parameters, larger_exact,
+    largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
 use super::Build;
+use super::longitudinal::{Residual, Stations};
 use super::system::BLEND_MARCH_HALVINGS;
-
-/// How much the deviation of a span of the fit grows when it is merged with its neighbour of the same length into one
-/// twice as long: 2⁶, since the error of the quintic interpolation of a span of length h is O(h⁶). Only the choice of
-/// the nodes a round of the coarsening tries to take out rests on it ([`Build::coarsened`]); whether one goes, the
-/// deviations at the exact cross sections decide.
-const MERGED_GROWTH: f64 = 64.0;
 
 /// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
 /// gives: the spline with its winding, its largest deviation and that of the contact points it carries, per side.
@@ -42,6 +36,7 @@ struct Fitted {
 #[derive(Debug)]
 pub(super) struct Stop {
     pub(super) limit: DomainLimit,
+    pub(super) rejection: SectionRejection,
     trail: Vec<SectionSolution>,
     settled: bool,
 }
@@ -223,15 +218,17 @@ impl Build<'_> {
     fn counted_march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, Stop> {
         let mut trail = Vec::new();
         match self.march_trailed(from, u, Some(&mut trail), None) {
-            Ok(s) => self.section_end(&s).map_or(Ok(s), |limit| {
+            Ok(s) => self.section_end(&s).map_or(Ok(s), |(limit, rejection)| {
                 Err(Stop {
                     limit,
+                    rejection,
                     trail,
                     settled: false,
                 })
             }),
             Err(stopped) => Err(Stop {
                 limit: DomainLimit::NoSection,
+                rejection: stopped.rejection(),
                 trail,
                 settled: stopped.settled,
             }),
@@ -267,17 +264,17 @@ impl Build<'_> {
     /// ([`Self::deviation`]) and by that of the contact points the fit carries ([`Self::contact_deviation`]), both at
     /// most [`pm_numerics::FIT_ACCURACY`]; a span above it is split at its middle, which becomes a node, and the spline
     /// is solved again. Once every span meets the accuracy, neighbouring spans are merged as long as the spline still
-    /// meets it at every exact cross section known ([`Self::coarsened`]). The places are dyadic fractions of the spans
-    /// of the edge ([`Place`]), so that an exact cross section of one round serves every later one. Every exact cross
+    /// meets it at every exact cross section known ([`Stations::fit`]). The places are dyadic fractions of the spans
+    /// of the edge ([`pm_geometry::Place`]), so that an exact cross section of one round serves every later one. Every exact cross
     /// section is marched from the nearest one known, in the deterministic order of the fit; the solutions `marched`
     /// through the breaks ([`Self::march_breaks`]) are known from the start, so that no march goes further than to the
     /// nearest break.
     ///
-    /// The error of the quintic interpolation of a span between two nodes is f⁽⁶⁾ / 720 · ((u − a)(u − b))³ inside,
-    /// largest at the middle, so one check per span bounds it; the underestimation of a maximum measured at a place is
-    /// carried by the margin of [`pm_numerics::FIT_ACCURACY`] to the linear resolution. Where the fit joins a chunk
+    /// The factor ((u − a)(u − b))³ in a quintic Hermite remainder is largest in magnitude at the
+    /// middle. The midpoint discrepancy is an estimate, since the sixth derivative need not be constant.
+    /// The contact checks on the returned Curves use the full intervals. Where the fit joins a chunk
     /// before it, the joined end takes the value and the first two derivatives of the chunk before, so that both join
-    /// C2; a free end has a vanishing fourth derivative ([`SplineEnds`]). A closed fit is periodic over one period, its
+    /// C2; a free end has a vanishing fourth derivative ([`pm_geometry::SplineEnds`]). A closed fit is periodic over one period, its
     /// parameters on periodic supports wound by the march once around.
     ///
     /// With the fit, the largest distance of the contact points it carries from the exact ones
@@ -291,7 +288,7 @@ impl Build<'_> {
     ///
     /// # Preconditions
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
-    /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
+    /// span (a march through breaks); for a closed fit through all breaks of [lo, hi] in either direction.
     ///
     /// The end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
     /// points) has not fallen over [`pm_geometry::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the
@@ -304,9 +301,9 @@ impl Build<'_> {
     /// stalls that long (see the constant).
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`pm_geometry::FIT_MAX_SPANS`] spans would be needed, the halving
+    /// [`pm_numerics::SolveError::NotConverged`] if more than [`pm_geometry::FIT_MAX_SPANS`] spans would be needed, the halving
     /// brings two nodes within the parameter resolution or stalls at a span (see above); the error of an exact cross
-    /// section or of its derivatives where they fail; [`SolveError::Singular`] where the system of the spline has no
+    /// section or of its derivatives where they fail; [`pm_numerics::SolveError::Singular`] where the system of the spline has no
     /// solution.
     ///
     /// # Cost
@@ -321,41 +318,20 @@ impl Build<'_> {
         marched: &[SectionSolution],
         join: Option<(Join<SectionPoint>, bool)>,
         closed: bool,
-    ) -> Result<Fitted, SolveError> {
+    ) -> Result<Fitted, SectionRejection> {
+        let solve_error = |at| move |error| SectionRejection::Solve { at, error };
         Trace::count(Counter::Fits, 1);
-        let known: RefCell<BTreeMap<i64, SectionSolution>> = RefCell::new(BTreeMap::new());
-        for s in marched {
-            known.borrow_mut().insert(total_order_key(s.u), *s);
-        }
-        let exact = |u: f64| -> Result<SectionSolution, SolveError> {
-            let cached = known.borrow().get(&total_order_key(u)).copied();
-            match cached {
-                Some(s) => Ok(s),
-                None => {
-                    let (nearest, predicted) = {
-                        let known = known.borrow();
-                        let nearest = nearest_solution(&known, u);
-                        (nearest, self.interpolated(&known, &nearest, u))
-                    };
-                    let s = self
-                        .march_trailed(&nearest, u, None, predicted)
-                        .map_err(|stopped| stopped.error)?;
-                    known.borrow_mut().insert(total_order_key(u), s);
-                    Ok(s)
-                }
-            }
-        };
+        let mut stations = Stations::new(self, marched);
         let mut nodes: BTreeMap<i64, [SectionPoint; 2]> = BTreeMap::new();
         let breaks = self.course().spans(lo, hi);
-        let (start_join, end_join) = match join {
-            Some((j, true)) => (Some(j), None),
-            Some((j, false)) => (None, Some(j)),
-            None => (None, None),
-        };
+        let mut joins = [None; 2];
+        if let Some((jet, at_start)) = join {
+            joins[usize::from(!at_start)] = Some(jet);
+        }
         let winding = if closed {
             // The march once around gives the winding of the parameters on periodic supports.
-            let first = self.fit_point(&exact(lo)?)?;
-            let end = self.fit_point(&marched[marched.len() - 1])?;
+            let first = self.fit_point(&stations.exact(lo)?).map_err(solve_error(lo))?;
+            let end = self.fit_point(&stations.exact(hi)?).map_err(solve_error(hi))?;
             SectionPoint {
                 left: end.left - first.left,
                 right: end.right - first.right,
@@ -364,238 +340,46 @@ impl Build<'_> {
         } else {
             SectionPoint::ZERO
         };
-        let ends = if closed {
-            SplineEnds::Periodic(winding)
-        } else {
-            SplineEnds::Open([start_join.map(|j| j[2]), end_join.map(|j| j[2])])
-        };
-        let mut places: Vec<Place> = (0..breaks.len()).map(Place::start).collect();
-        let mut progress = Progress::new(breaks.len() - 1);
-        loop {
-            let n = places.len() - 1;
-            if n > pm_geometry::FIT_MAX_SPANS {
-                return Err(SolveError::NotConverged);
-            }
-            let ts: Vec<f64> = places.iter().map(|p| p.t(&breaks)).collect();
-            if ts.windows(2).any(|w| same_parameter(w[0], w[1])) {
-                return Err(SolveError::NotConverged);
-            }
-            let count = if closed { n } else { n + 1 };
-            let (mut values, mut rates) = (Vec::with_capacity(count), Vec::with_capacity(count));
-            for (i, &u) in ts.iter().enumerate().take(count) {
-                let joined = match (i, start_join, end_join) {
-                    (0, Some(j), _) => Some(j),
-                    (i, _, Some(j)) if i == n => Some(j),
-                    _ => None,
-                };
-                let [value, rate] = match joined {
-                    Some([value, rate, _]) => [value, rate],
-                    None => match nodes.get(&total_order_key(u)) {
-                        Some(&node) => node,
-                        None => {
-                            let s = exact(u)?;
-                            let node = self.node(&s)?;
-                            nodes.insert(total_order_key(u), node);
-                            node
+        let (spline, error, _) = stations.fit(
+            &breaks,
+            &[],
+            |ts, stations| {
+                let columns = SectionFit::interpolate(ts, closed.then_some(winding), joins, |i| {
+                    let u = ts[i];
+                    let entry = nodes.entry(total_order_key(u));
+                    Ok(*match entry {
+                        std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(e) => {
+                            let s = stations.exact(u)?;
+                            e.insert(self.node(&s).map_err(solve_error(u))?)
                         }
-                    },
-                };
-                values.push(value);
-                rates.push(rate);
-            }
-            let (spline, _) = Pieces::interpolating(&ts, &values, &rates, ends)?;
-            let (mut error, mut bad) = (0.0_f64, Vec::with_capacity(n));
-            let mut worst_of: Vec<f64> = Vec::with_capacity(n);
-            for w in places.windows(2) {
-                let u = w[0].middle(w[1]).t(&breaks);
-                let s = exact(u)?;
-                let fitted = spline.eval(u);
-                let deviation = self.section_deviation(fitted, &s)?;
-                let [left, right] = self.contact_deviation(&fitted, &s);
-                error = larger_exact(
-                    error,
-                    deviation,
-                    "deviations of one fit, the largest of which is its error; a tie changes nothing",
-                );
-                // A deviation at the accuracy meets it: the accuracy is the decision, and the refinement has no third
-                // answer.
-                let meets = |e: f64| {
-                    compare_exact(
-                        e,
-                        pm_numerics::FIT_ACCURACY,
-                        "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
-                    ) != Ordering::Greater
-                };
-                let failed = !(meets(deviation) && meets(left) && meets(right));
-                let worst = largest_exact(
-                    [left, right],
-                    deviation,
-                    "deviations of one span, the largest of which is its error; a tie changes nothing",
-                );
-                if progress.stalled(bad.len(), worst) && failed {
-                    return Err(SolveError::NotConverged);
-                }
-                bad.push(failed);
-                worst_of.push(worst);
-            }
-            if bad.iter().all(|&b| !b) {
-                let solve = |ts: &[f64]| -> Result<Pieces<SectionPoint>, SolveError> {
-                    let last = ts.len() - 1;
-                    let count = if closed { last } else { last + 1 };
-                    let (mut values, mut rates) = (Vec::with_capacity(count), Vec::with_capacity(count));
-                    for (i, &u) in ts.iter().enumerate().take(count) {
-                        let [value, rate] = match (i, start_join, end_join) {
-                            (0, Some([value, rate, _]), _) => [value, rate],
-                            (i, _, Some([value, rate, _])) if i == last => [value, rate],
-                            _ => *nodes
-                                .get(&total_order_key(u))
-                                .expect("every node kept by the coarsening was a node of the refined fit"),
-                        };
-                        values.push(value);
-                        rates.push(rate);
-                    }
-                    Ok(Pieces::interpolating(ts, &values, &rates, ends)?.0)
-                };
-                let (spline, error) = self.coarsened(&ts, &worst_of, (spline, error), &solve, &known.borrow())?;
-                let contact_error = self.contact_error(&spline, &known.borrow());
-                return Ok(Fitted {
-                    spline,
-                    winding,
-                    error,
-                    contact_error,
-                });
-            }
-            places = Place::halved(&places, |i| bad[i]);
-            progress.halved(&bad);
-        }
-    }
-
-    /// The fit `spline` (with its error) through the nodes `ts` with neighbouring spans merged while it still meets the
-    /// accuracy at every exact cross section known (`known`): the refinement halves a span until it meets the
-    /// accuracy, and its halves may meet it with a wide margin, as may the spans of the edge it starts from. A round
-    /// takes out, from left to right, every inner node both of whose spans deviate by at most
-    /// [`pm_numerics::FIT_ACCURACY`] / [`MERGED_GROWTH`] (`worst` per span) and whose left span the round has not
-    /// merged already, solves the spline through the rest again (`solve`) and measures it at every exact cross section
-    /// known, by the deviation of the circle and of the contact points as the refinement measures a span; a merged
-    /// span that misses the accuracy at one of them gets its node back, and the spline is solved again, until none
-    /// misses. A span the round did not merge that misses (the spline moves beside a merge) gives back the nodes taken
-    /// out of its neighbours, and where they kept theirs, every node of the round. The rounds end when no node can be
-    /// taken out. Every span of the result meets the accuracy at every exact cross section known within it: a merged
-    /// span at least at three, its old node and the middles of its halves, where the refinement measured one.
-    ///
-    /// # Errors
-    /// Those of `solve` and of the deviation of an exact cross section.
-    ///
-    /// # Cost
-    /// Per round a solve of the spline and per exact cross section known an evaluation of it with the deviations,
-    /// again after each return of nodes; about log₂ of the ratio between the accuracy and the error of the spans, by
-    /// [`MERGED_GROWTH`] per round, rounds. No new exact cross section.
-    fn coarsened(
-        &self,
-        ts: &[f64],
-        worst: &[f64],
-        (spline, error): (Pieces<SectionPoint>, f64),
-        solve: &impl Fn(&[f64]) -> Result<Pieces<SectionPoint>, SolveError>,
-        known: &BTreeMap<i64, SectionSolution>,
-    ) -> Result<(Pieces<SectionPoint>, f64), SolveError> {
-        let within = |e: f64| {
-            compare_exact(
-                e,
-                pm_numerics::FIT_ACCURACY,
-                "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
-            ) != Ordering::Greater
-        };
-        let (mut ts, mut worst, mut spline, mut error) = (ts.to_vec(), worst.to_vec(), spline, error);
-        loop {
-            // The nodes to take out: both spans with room for the growth of a merge, the left one not merged already.
-            let mut out: Vec<bool> = vec![false; ts.len()];
-            let mut i = 1;
-            while i + 1 < ts.len() {
-                if within(worst[i - 1] * MERGED_GROWTH) && within(worst[i] * MERGED_GROWTH) {
-                    out[i] = true;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
-            if !out.iter().any(|&o| o) {
-                return Ok((spline, error));
-            }
-            loop {
-                let kept: Vec<f64> = ts.iter().zip(&out).filter(|(_, o)| !**o).map(|(&t, _)| t).collect();
-                let trial = solve(&kept)?;
-                // The largest deviation per span of the trial at the exact cross sections known within it.
-                let mut per_span = vec![0.0_f64; kept.len() - 1];
-                let mut circle = 0.0_f64;
-                for s in known.values() {
-                    let at = kept.partition_point(|&t| {
-                        compare_exact(
-                            t,
-                            s.u,
-                            "a node against the place of an exact cross section, both as computed",
-                        ) != Ordering::Greater
-                    });
-                    let span = at.saturating_sub(1).min(kept.len() - 2);
-                    let fitted = trial.eval(s.u);
-                    let [left, right] = self.contact_deviation(&fitted, s);
-                    let of_circle = self.section_deviation(fitted, s)?;
-                    circle = larger_exact(
-                        circle,
-                        of_circle,
-                        "deviations of one fit, the largest of which is its error; a tie changes nothing",
-                    );
-                    let deviation = largest_exact(
-                        [left, right],
-                        of_circle,
-                        "deviations at one exact cross section, the largest of which counts; a tie changes nothing",
-                    );
-                    per_span[span] = larger_exact(
-                        per_span[span],
-                        deviation,
-                        "deviations of one span, the largest of which is its error; a tie changes nothing",
-                    );
-                }
-                // A span that misses gets back the node taken out of it and those taken out of its neighbours, whose
-                // merges moved it; one that misses with neither gets them all back, the spline before the round.
-                let mut inside: Vec<Option<usize>> = vec![None; kept.len() - 1];
-                let mut span = 0;
-                for (j, &o) in out.iter().enumerate().skip(1) {
-                    if o {
-                        inside[span] = Some(j);
-                    } else {
-                        span += 1;
-                    }
-                }
-                let mut returned = false;
-                for (k, &e) in per_span.iter().enumerate() {
-                    if within(e) {
-                        continue;
-                    }
-                    let near = [k.checked_sub(1), Some(k), (k + 1 < inside.len()).then_some(k + 1)];
-                    let back: Vec<usize> = near.iter().flatten().filter_map(|&m| inside[m]).collect();
-                    if back.is_empty() {
-                        out.iter_mut().for_each(|o| *o = false);
-                    }
-                    for j in back {
-                        out[j] = false;
-                    }
-                    returned = true;
-                }
-                if returned {
-                    continue;
-                }
-                if out.iter().any(|&o| o) {
-                    error = circle;
-                    spline = trial;
-                    ts = kept;
-                    worst = per_span;
-                }
-                break;
-            }
-            if ts.len() == out.len() {
-                return Ok((spline, error));
-            }
-        }
+                    })
+                })?;
+                Ok(Pieces::from_bezier(ts.to_vec(), &columns))
+            },
+            |spline, solution| {
+                let fitted = spline.eval(solution.u);
+                let section = self
+                    .section_deviation(fitted, solution)
+                    .map_err(solve_error(solution.u))?;
+                // On an independent roll the two contact normals are
+                // the radii of the exact ball. A small centre speed can
+                // amplify the slope error of a positionally accurate fit.
+                let rate = self.regular_spine().then(|| spline.derivatives_at(solution.u, 1)[1]);
+                Ok(Residual {
+                    section,
+                    contacts: self.contact_residual(&fitted, solution, rate),
+                })
+            },
+            |_, _| Ok(()),
+        )?;
+        let contact_error = self.contact_error(&spline, &stations.known);
+        Ok(Fitted {
+            spline,
+            winding,
+            error,
+            contact_error,
+        })
     }
 
     /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
@@ -655,6 +439,13 @@ impl Build<'_> {
     /// Per side an evaluation of the support and an arc tangent; on a support by a curve its window about the exact
     /// place, built by the search for it.
     pub(crate) fn contact_deviation(&self, p: &SectionPoint, s: &SectionSolution) -> [f64; 2] {
+        self.contact_residual(p, s, None)
+    }
+
+    /// Distances of the two springs from their targets. For a regular
+    /// roll with a prescribed rate also include the distance of each
+    /// exact radius vector from the fitted normal line.
+    fn contact_residual(&self, p: &SectionPoint, s: &SectionSolution, rate: Option<SectionPoint>) -> [f64; 2] {
         std::array::from_fn(|side| {
             let place = if side == 0 { p.left } else { p.right };
             let evaluated = match self.definition.support_at(side) {
@@ -672,10 +463,14 @@ impl Build<'_> {
             }
             let (carried, on_circle) = self.definition.carried_contact(p, side);
             let exact = s.contacts[side];
-            larger_exact(
-                carried.position.dist(exact),
-                on_circle.dist(exact),
-                "distances, the largest of which bounds all; a tie changes nothing",
+            let tilt = rate.map_or(0.0, |d| {
+                p.fitted_normal(&d, self.definition.profile(), carried.v)
+                    .map_or(f64::INFINITY, |n| n.cross(exact - s.ball).length())
+            });
+            largest_exact(
+                [carried.position.dist(exact), on_circle.dist(exact)],
+                tilt,
+                "upper bound on the displacement at the contact, the same at a tie",
             )
         })
     }
@@ -700,15 +495,22 @@ impl Build<'_> {
         worst
     }
 
-    /// The chunk over [t0, t1], or the parameter where it has no cross section.
-    pub(super) fn core(&self) -> Result<SectionFit, f64> {
-        let at = match *self.definition.start() {
+    /// The explicitly seeded station, or the start of the selected Edge.
+    pub(super) fn start_parameter(&self) -> f64 {
+        match *self.definition.start() {
             BlendStart::Edge(_) => self.definition.t0(),
             BlendStart::Section(u, _) => u,
             BlendStart::RunOuts(r) => r.start.at(),
-        };
-        let first = self.first().map_err(|_| at)?;
-        self.cross_section(&first).map_err(|_| at)?;
+        }
+    }
+
+    /// The chunk over [t0, t1], or the first rejected calculation and the extent
+    /// available to a caller that can trim the requested interval.
+    pub(super) fn core(&self) -> Result<SectionFit, SectionStop> {
+        let at = self.start_parameter();
+        let failed = |error| SectionStop::unresolved(at, SectionRejection::Solve { at, error });
+        let first = self.first().map_err(failed)?;
+        self.cross_section(&first).map_err(failed)?;
         let breaks = self.course().spans(self.definition.t0(), self.definition.t1());
         let (marched, stop) = match *self.definition.start() {
             BlendStart::RunOuts(_) => self.march_both_ways(&breaks, first),
@@ -734,8 +536,9 @@ impl Build<'_> {
         });
         if let Some(bad) = stop {
             let good = marched[marched.len() - 1];
+            let rejection = bad.1.rejection;
             let end = self.bisected_section((good.u, good), bad, EndFor::Position);
-            return Err(end.0.map_or(good.u, |(t, _)| t));
+            return Err(SectionStop::unresolved(end.0.map_or(good.u, |(t, _)| t), rejection));
         }
         let closed = self.definition.is_closed();
         match self.fit_over(self.definition.t0(), self.definition.t1(), &marched, None, closed) {
@@ -765,12 +568,13 @@ impl Build<'_> {
                     None,
                 ))
             }
-            Err(_) => {
+            Err(rejection) => {
                 let to = match compare_exact(at, self.definition.t0(), "the start as given, at t0 or t1 itself") {
                     Ordering::Equal => self.definition.t1(),
                     Ordering::Less | Ordering::Greater => self.definition.t0(),
                 };
-                Err(self.last_section(at, to, first).0.map_or(at, |(t, _)| t))
+                let extent = self.last_section(at, to, first).0.map_or(at, |(t, _)| t);
+                Err(SectionStop::unresolved(extent, rejection))
             }
         }
     }
@@ -857,7 +661,7 @@ impl Build<'_> {
         for s in &stop.trail {
             match self.section_end(s) {
                 None => counted.push(*s),
-                Some(why) => {
+                Some((why, _)) => {
                     bad = (s.u, why);
                     all_count = false;
                     break;

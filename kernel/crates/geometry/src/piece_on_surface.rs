@@ -79,7 +79,7 @@ use pm_numerics::{
 use crate::approximation::{composed_surface_bounds, second_derivative_bounds};
 use crate::bernstein::{PATCH_CAPACITY, Patch, derivative_coefficient_ranges};
 use crate::derivatives::SurfaceDerivatives;
-use crate::eval::{DerivativeEnclosures, NoRegion, SurfaceEval};
+use crate::eval::{NoRegion, SurfaceEval};
 use crate::nurbs::{NotC2Quintics, NurbsCurve, NurbsCurve2};
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 
@@ -635,8 +635,13 @@ impl PieceOnSurface {
         let curve_fourth = space
             .iter()
             .fold(UpperBound::ZERO, |l, c| l.larger(UpperBound::length_over(*c)));
-        let curve = std::array::from_fn(|d| space[0][d].union(space[1][d]));
-        let signed_fourth = enclosures.map(|e| UpperBound::length_over(self.signed_fourth(&e, &rates, curve)));
+        let curve = [0, 1, 2].map(|d| space[0][d].union(space[1][d]));
+        // Subtract coordinate by coordinate before taking the length
+        // so matching fourth derivatives cancel up to their variation.
+        let signed_fourth = enclosures.map(|e| {
+            let along = e.fourth_along(&rates);
+            UpperBound::length_over([0, 1, 2].map(|i| along[i].minus(curve[i])))
+        });
         // Both bound |E⁗|; the smaller holds.
         let fourth = signed_fourth.map_or(surface_fourth + curve_fourth, |signed| {
             signed.smaller(surface_fourth + curve_fourth)
@@ -649,76 +654,6 @@ impl PieceOnSurface {
                 curve_fourth,
                 signed_fourth,
             }),
-        })
-    }
-
-    /// An enclosure of E⁗ = (S ∘ a)⁗ − C⁗ over the piece in s, per coordinate, with signs: (S ∘ a)⁗ by the rule of Faà
-    /// di Bruno, D⁴S[a′⁴] + 6 D³S[a′, a′, a″] + 3 D²S[a″, a″] + 4 D²S[a′, a‴] + DS[a⁗], each form expanded over the
-    /// choices of the coordinate u or v of each vector as with bounds ([`composed_surface_bounds`]), but on ranges: the
-    /// partial derivatives over the box from `enclosures`, the derivatives of a per coordinate as the hulls of the
-    /// coefficients of its hodographs, `rates` ([`PieceOnSurface::plane_ranges`]); then `curve` ∋ C⁗, the hull of the
-    /// coefficients of the fourth hodograph of the curve in space, subtracted coordinate by coordinate before any
-    /// length is taken. So the
-    /// two cancel up to their variation over the piece, where bounds of their lengths add; every operation rounded
-    /// outward.
-    ///
-    /// The rule is gathered by partial derivative: (S ∘ a)⁗ = Σ ∂uⁱ ∂vʲ S · Fᵢⱼ with Fᵢⱼ the sum of the products of the
-    /// rates of a that the terms put on it, a range of numbers; then one product of ranges per partial and coordinate.
-    /// The sums of the factors come first, which on ranges is never wider than a product per term (A·p + B·p ⊇
-    /// (A + B)·p) and takes fewer products.
-    ///
-    /// # Cost
-    /// Some 25 products for the factors, from the powers of the rates, and 42 products and sums for the 14 partial
-    /// derivatives in three coordinates; no allocation.
-    fn signed_fourth(
-        &self,
-        enclosures: &DerivativeEnclosures,
-        rates: &[[Range; 2]; ORDERS - 1],
-        curve: [Range; 3],
-    ) -> [Range; 3] {
-        let [g1, g2, g3, g4] = *rates;
-        // F[i][j], the factor of ∂uⁱ ∂vʲ S.
-        let mut factors = [[Range::point(0.0); ORDERS]; ORDERS];
-        // A form Dᵐ S on groups of equal vectors, (rates, count), times `weight`: per group the choices counted by k,
-        // the number of u in it, with the multiplicity C(count, k) and the powers of the two rates computed once.
-        let mut add = |groups: &[([Range; 2], usize)], weight: f64| {
-            let powers = |rate: Range, count: usize| {
-                let mut p = [Range::point(1.0); ORDERS];
-                for k in 1..=count {
-                    p[k] = p[k - 1].times(rate);
-                }
-                p
-            };
-            let m: usize = groups.iter().map(|(_, count)| count).sum();
-            let choices: usize = groups.iter().map(|(_, count)| count + 1).product();
-            let mut table = [[[Range::point(1.0); ORDERS]; 2]; 2];
-            for (g, (rate, count)) in groups.iter().enumerate() {
-                table[g] = [powers(rate[0], *count), powers(rate[1], *count)];
-            }
-            for choice in 0..choices {
-                let (mut factor, mut us, mut rest) = (Range::point(weight), 0, choice);
-                for (g, (_, count)) in groups.iter().enumerate() {
-                    let k = rest % (count + 1);
-                    rest /= count + 1;
-                    let product = table[g][0][k].times(table[g][1][count - k]);
-                    factor = factor.times(product).scaled(binomial(*count, k));
-                    us += k;
-                }
-                factors[us][m - us] = factors[us][m - us].plus(factor);
-            }
-        };
-        add(&[(g1, 4)], 1.0);
-        add(&[(g1, 2), (g2, 1)], 6.0);
-        add(&[(g2, 2)], 3.0);
-        add(&[(g1, 1), (g3, 1)], 4.0);
-        add(&[(g4, 1)], 1.0);
-        std::array::from_fn(|c| {
-            (1..ORDERS)
-                .flat_map(|order| (0..=order).map(move |i| (i, order - i)))
-                .fold(Range::point(0.0), |sum, (i, j)| {
-                    sum.plus(enclosures.at(i, j)[c].times(factors[i][j]))
-                })
-                .minus(curve[c])
         })
     }
 

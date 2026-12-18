@@ -273,6 +273,11 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendCell::Blend(e) => world.edge_name(e),
         BlendCell::Corner(v) | BlendCell::End(_, v) => world.vertex_name(v),
     };
+    let participant = |partner| match partner {
+        SewPartner::Face(f) => world.face_name(f),
+        SewPartner::Edge(e) => world.edge_name(e),
+        SewPartner::Sheet(other) => cell(other),
+    };
     let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
         BlendError::LaminarEdge(e)
         | BlendError::SlitEdge(e)
@@ -287,17 +292,12 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         BlendError::ChainConflict(v) | BlendError::NoCap(v) | BlendError::CornerFailed(v) => {
             (vec![world.vertex_name(*v)], None)
         }
-        BlendError::TooBig(e, _) | BlendError::CannotRunOut(e, _) => {
+        BlendError::NoSection(e, _) | BlendError::CannotRunOut(e, _) => {
             (vec![world.edge_name(*e)], error.place_on_edge(world))
         }
-        BlendError::IntersectionFailed(c, partner, why) => {
-            let partner = match *partner {
-                SewPartner::Face(f) => world.face_name(f),
-                SewPartner::Edge(e) => world.edge_name(e),
-                SewPartner::Sheet(other) => cell(other),
-            };
-            (vec![cell(*c), partner], Some(why.near()))
-        }
+        BlendError::IntersectionFailed(c, partner, why) => (vec![cell(*c), participant(*partner)], Some(why.near())),
+        BlendError::WrongMaterial(edge, face, p, _) => (vec![world.edge_name(*edge), world.face_name(*face)], Some(*p)),
+        BlendError::UnverifiedBoundary(partner, interval) => (vec![participant(*partner)], Some(interval.point)),
         BlendError::Overflow(e, x) => (vec![world.edge_name(*e), world.edge_name(*x)], None),
         BlendError::CannotExtend(what, _) => (
             vec![match *what {
@@ -308,7 +308,8 @@ pub(crate) fn blend_failure(world: &World, error: BlendError) -> FeatureError {
         ),
         BlendError::ToleranceExceeded(p, _) => (Vec::new(), Some(*p)),
         BlendError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
-        BlendError::Unclosed(f) | BlendError::Breakthrough(f) => (vec![world.face_name(*f)], None),
+        BlendError::Unclosed(f, gap) => (vec![world.face_name(*f)], gap.as_ref().map(|ends| ends[0])),
+        BlendError::Breakthrough(f) => (vec![world.face_name(*f)], None),
         BlendError::NotManifold(at) => (Vec::new(), at.first().copied()),
         BlendError::Unsupported(reason) => match *reason {
             BlendUnsupported::RunOut(e)

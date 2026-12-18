@@ -1,0 +1,19 @@
+description = "The oblique cylinder rounded with a hyperbola at radius 3 and rho 0.55. Each section stays inside the cylinder and below the plane even near the cylinder spring."
+
+# The centre ellipse projects to radius 17. Integrating the prescribed
+# rational quadratic over this ellipse gives the four quantities below.
+# The ratio of the middle weight to an end weight is 11/9.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 251058.88070779
+area = 27916.42049629
+centroid = [-0.48921124384, 100.13316160947, 0.0]
+
+[budget.time_ms]
+"Fillet 1" = 30

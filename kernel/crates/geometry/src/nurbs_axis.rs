@@ -397,6 +397,44 @@ impl Axis<'_> {
         }
     }
 
+    /// The bound on derivative k controls the variation of its predecessor
+    /// if every join between the pieces has order at least k. Use the same
+    /// pieces as the hodographs, including the treatment of slivers. The
+    /// joints of a complete period include the seam when crossed.
+    ///
+    /// # Preconditions
+    /// The range is ordered and finite on a periodic direction.
+    ///
+    /// # Cost
+    /// One pass over the pieces in at most one period and one knot
+    /// lookup per join. No allocations.
+    pub(crate) fn continuous_below(&self, k: usize, t0: f64, t1: f64) -> bool {
+        let mut holds = true;
+        let mut check = |a, b| self.visit_joints(a, b, |_, order| holds &= order >= k);
+        let full = self.knots.period().is_some_and(|p| {
+            compare_exact(
+                t1,
+                t0 + p,
+                "the next copy of the lower end strictly inside the given interval",
+            ) == Ordering::Greater
+        });
+        if full {
+            let (lo, hi) = self.range();
+            check(lo, hi);
+        } else {
+            let mut first = true;
+            self.pieces(t0, t1, |piece| {
+                if compare_exact(piece.lo, piece.hi, "the ends of a piece as cut from the range") == Ordering::Less {
+                    if !first {
+                        check(piece.lo, piece.lo);
+                    }
+                    first = false;
+                }
+            });
+        }
+        holds
+    }
+
     /// The joins of the pieces of the direction in [t0, t1] (closed, exact), ascending, each with the order of the
     /// derivatives that may jump there: every inner knot of an open direction and every knot of a periodic one (in
     /// every period the range meets) with p − m + 1, the B-spline of degree p being C^(p − m) at a knot of multiplicity
@@ -410,6 +448,17 @@ impl Axis<'_> {
     /// # Cost
     /// O(knots + joins in the range), one allocation for the result.
     pub(crate) fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        let mut out = Vec::new();
+        self.visit_joints(t0, t1, |k, order| out.push((k, order)));
+        out
+    }
+
+    /// The same joints as [`Axis::joints`], in order, without allocating
+    /// the result. Search the relevant range of distinct knots in each period.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1. Both ends are finite on a periodic direction.
+    pub(crate) fn visit_joints<F: FnMut(f64, usize)>(&self, t0: f64, t1: f64, mut visit: F) {
         let p = self.knots.degree();
         let knots = self.knots.knots();
         let same = |a: f64, b: f64| {
@@ -419,64 +468,42 @@ impl Axis<'_> {
                 "knots of one vector, exact: equal knots are one knot of higher multiplicity",
             ) == Ordering::Equal
         };
-        let within = |x: f64| {
-            compare_exact(t0, x, "a join of the definition against the ends of a range as given") != Ordering::Greater
-                && compare_exact(x, t1, "a join of the definition against the ends of a range as given")
-                    != Ordering::Greater
+        let before = |x: f64, y: f64| {
+            compare_exact(x, y, "a join of the definition against an end of the range as given") == Ordering::Less
         };
-        // The distinct knots of `part` with their multiplicities, the wrap of a period joined to its first knot.
-        let distinct = |part: &[f64], wrapped: usize| {
-            let mut groups: Vec<(f64, usize)> = Vec::new();
-            for &k in part {
-                match groups.last_mut() {
-                    Some((value, m)) if same(*value, k) => *m += 1,
-                    _ => groups.push((k, 1)),
-                }
+        let distinct = |part: &[f64], wrapped: usize, shift: f64, visit: &mut F| {
+            let start = part.partition_point(|&k| before(k + shift, t0));
+            let end = part.partition_point(|&k| !before(t1, k + shift));
+            for group in part[start..end].chunk_by(|&a, &b| same(a, b)) {
+                let m = group.len() + if same(group[0], part[0]) { wrapped } else { 0 };
+                visit(group[0] + shift, p + 1 - m);
             }
-            if let Some(first) = groups.first_mut() {
-                first.1 += wrapped;
-            }
-            groups
         };
-        let mut out = Vec::new();
         if let Some(period) = self.knots.period() {
             let n = knots.len() - 1;
             // The knots equal to k_N at the end of the period are the knot k_0 one period on.
             let wrapped = knots[..n].iter().rev().take_while(|&&k| same(k, knots[n])).count();
-            let groups = distinct(&knots[..n - wrapped], wrapped);
             let (k0, _) = self.range();
             let mut turn = periods_up_to(k0, t0, period);
-            while compare_exact(
-                k0 + turn * period,
-                t1,
-                "the start of a period against the end of a range as given",
-            ) != Ordering::Greater
-            {
-                out.extend(
-                    groups
-                        .iter()
-                        .map(|&(k, m)| (k + turn * period, p + 1 - m))
-                        .filter(|&(k, _)| within(k)),
-                );
+            while !before(t1, k0 + turn * period) {
+                distinct(&knots[..n - wrapped], wrapped, turn * period, &mut visit);
                 turn += 1.0;
             }
-            return out;
+            return;
         }
-        let count = self.knots.count();
         let (lo, hi) = self.range();
+        let within = |&x: &f64| !before(x, t0) && !before(t1, x);
         if let Some(l) = self.transition[End::Min.index()] {
-            out.extend([(lo - l, C2_JOINT_ORDER), (lo, C2_JOINT_ORDER)]);
+            for at in [lo - l, lo].into_iter().filter(within) {
+                visit(at, C2_JOINT_ORDER);
+            }
         }
-        out.extend(
-            distinct(&knots[p + 1..count], 0)
-                .into_iter()
-                .map(|(k, m)| (k, p + 1 - m)),
-        );
+        distinct(&knots[p + 1..self.knots.count()], 0, 0.0, &mut visit);
         if let Some(l) = self.transition[End::Max.index()] {
-            out.extend([(hi, C2_JOINT_ORDER), (hi + l, C2_JOINT_ORDER)]);
+            for at in [hi, hi + l].into_iter().filter(within) {
+                visit(at, C2_JOINT_ORDER);
+            }
         }
-        out.retain(|&(k, _)| within(k));
-        out
     }
 
     /// The boundaries of the spans in [t0, t1], ascending, with t0 and t1: the knot intervals divided into

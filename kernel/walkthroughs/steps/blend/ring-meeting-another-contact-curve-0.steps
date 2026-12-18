@@ -68,7 +68,7 @@ ssi.guide | ahead: 15 nodes, step width 0.350 .. 0.352, ended by Boundary { t: 4
 ssi.guide | behind: 7 nodes, step width 0.000 .. 0.011, ended by Singular(-0.01623625194637011, Vec3 { x: 10.246294645973865, y: 24.438973915201256, z: 20.0 })
 ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-blend.B2 | piece 0 side 0 on FaceId(3): [Entering]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): []; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(2): []; piece 4 side 1 on FaceId(7): []; piece 5 side 0 on FaceId(2): []; piece 5 side 1 on FaceId(8): []
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(4): [Entering, Leaving]; piece 1 side 1 on FaceId(2): []; piece 2 side 0 on FaceId(2): []; piece 2 side 1 on FaceId(5): [Entering, Leaving]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): []; piece 4 side 0 on FaceId(2): []; piece 4 side 1 on FaceId(7): []; piece 5 side 0 on FaceId(2): []; piece 5 side 1 on FaceId(8): []
 blend.B6 | 6 pieces, 16 curves, 8 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(7), FaceId(8)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 16 curves became edges
 ssi.no-closed-form | cylinder r=3.5 x cylinder r=30: no closed form applies to this position

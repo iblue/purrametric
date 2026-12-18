@@ -1,0 +1,156 @@
+{
+  "test": "bugs/report-215202-round-on-a-thickened-freeform-sheet-before-hollow",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 48,
+      "vertices": 32,
+      "genus": 1,
+      "volume": 80408.87586600258,
+      "area": 81174.1437380193,
+      "centroid": [
+        -25.37119699406774,
+        -5.533219276768598e-10,
+        3.3456372370966
+      ],
+      "min": [
+        -324.86157513195275,
+        -48.75479942975258,
+        -84.08901012645462
+      ],
+      "max": [
+        288.4386908546469,
+        48.754799429749426,
+        56.316939609010234
+      ],
+      "faceNames": [
+        "Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))",
+        "Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))",
+        "Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Hollow 3 · Offset(Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Hollow 3 · Offset(Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))",
+        "Hollow 3 · Offset(Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Hollow 3 · Offset(Fillet 4 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))",
+        "Hollow 3 · Offset(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))",
+        "Hollow 3 · Offset(Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))",
+        "Hollow 3 · Offset(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)))",
+        "Hollow 3 · Offset(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)))",
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)",
+        "Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 132,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 317,
+        "LeafCopies": 4,
+        "MatrixRounds": 36,
+        "NewtonSolves": 25,
+        "Projections": 66,
+        "SurfaceEvaluations": 885
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 2240,
+        "LeafCopies": 7,
+        "NewtonSolves": 142,
+        "NewtonSteps": 12,
+        "Projections": 334,
+        "QuadratureIntervals": 28,
+        "SurfaceEvaluations": 3906
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 32216,
+        "Fits": 1,
+        "IsolationParts": 1772,
+        "LeafCopies": 46,
+        "MarchingSteps": 302,
+        "MatrixRounds": 15,
+        "NewtonSolves": 2328,
+        "NewtonSteps": 4265,
+        "NotConverged": 385,
+        "Projections": 394,
+        "QuadratureIntervals": 204,
+        "RootSteps": 290,
+        "SurfaceEvaluations": 95932,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "BlendSections": 1972,
+        "Classifications": 80,
+        "CurveEvaluations": 122923,
+        "CurveSurfaceIntersections": 98,
+        "Fits": 12,
+        "IsolationParts": 690,
+        "LeafCopies": 49,
+        "MarchingSteps": 956,
+        "MatrixRounds": 3254,
+        "NewtonSolves": 10394,
+        "NewtonSteps": 9013,
+        "NotConverged": 72,
+        "Projections": 4539,
+        "RootSteps": 2775,
+        "SurfaceEvaluations": 240226,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Hollow 3",
+      "counters": {
+        "BlendSections": 3988,
+        "Classifications": 145,
+        "CurveEvaluations": 1362625,
+        "FaceIntersections": 16,
+        "Fits": 18,
+        "IsolationParts": 3748,
+        "LeafCopies": 17,
+        "MarchingSteps": 1080,
+        "MatrixRounds": 20868,
+        "NewtonSolves": 15178,
+        "NewtonSteps": 10163,
+        "NotConverged": 6,
+        "Projections": 16687,
+        "QuadratureIntervals": 2532,
+        "RootSteps": 2345,
+        "SubdivisionPairs": 1282,
+        "SurfaceEvaluations": 3274145,
+        "SurfaceIntersections": 32
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+description = "Fillet 12 runs between two planes and crosses a chamfered boss. The end of the band follows the cone, the wall of the boss and the cone again."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+genus = 0

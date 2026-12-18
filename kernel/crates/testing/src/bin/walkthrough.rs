@@ -53,8 +53,8 @@ use pm_naming::{Name, Token};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
 use pm_operations::prelude::*;
 use pm_operations::{
-    BlendChainSpec, BlendError, BlendOptions, BlendUnsupported, BoundaryEdge, BoundaryFace, BoundarySolid,
-    BoundarySpec, OverflowPolicy, Propagation, SectionCourses,
+    BlendChainSpec, BlendOptions, BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, OverflowPolicy, Propagation,
+    SectionCourses,
 };
 use pm_testing::{BugFiles, IntersectionTest};
 use pm_topology::{BodyId, Direction, EdgeId, Facing, World};
@@ -89,47 +89,8 @@ struct Uncovered {
     reason: String,
 }
 
-/// Every code a blend can fail with. The match has no default arm: a new variant does not compile until it is listed.
-fn blend_code(e: &BlendError) -> &'static str {
-    match e {
-        BlendError::LaminarEdge(_) => "Operation.Blend.LaminarEdge",
-        BlendError::SlitEdge(_) => "Operation.Blend.SlitEdge",
-        BlendError::SmoothEdge(_) => "Operation.Blend.SmoothEdge",
-        BlendError::TooSmall(_) => "Operation.Blend.TooSmall",
-        BlendError::ChainConflict(_) => "Operation.Blend.ChainConflict",
-        BlendError::Consumed(_) => "Operation.Blend.Consumed",
-        BlendError::TooBig(..) => "Operation.Blend.TooBig",
-        BlendError::CannotRunOut(..) => "Operation.Blend.CannotRunOut",
-        BlendError::NoCap(_) => "Operation.Blend.NoCap",
-        BlendError::CornerFailed(_) => "Operation.Blend.CornerFailed",
-        BlendError::Overflow(..) => "Operation.Blend.Overflow",
-        BlendError::CannotExtend(..) => "Operation.Blend.CannotExtend",
-        BlendError::ToleranceExceeded(..) => "Operation.Blend.ToleranceExceeded",
-        BlendError::BelowMinimumSize(..) => "Operation.Blend.BelowMinimumSize",
-        BlendError::Unclosed(_) => "Operation.Blend.Unclosed",
-        BlendError::Breakthrough(_) => "Operation.Blend.Breakthrough",
-        BlendError::ConsumesBody(_) => "Operation.Blend.ConsumesBody",
-        BlendError::SplitsBody(_) => "Operation.Blend.SplitsBody",
-        BlendError::NotManifold(_) => "Operation.Blend.NotManifold",
-        BlendError::IntersectionFailed(..) => "Operation.Blend.IntersectionFailed",
-        BlendError::ControlOffRun(_) => "Operation.Blend.ControlOffRun",
-        BlendError::ControlsCoincide(..) => "Operation.Blend.ControlsCoincide",
-        BlendError::CourseWithoutLength(_) => "Operation.Blend.CourseWithoutLength",
-        BlendError::Unsupported(u) => match u {
-            BlendUnsupported::RunOut(_) => "Operation.Blend.Unsupported.RunOut",
-            BlendUnsupported::Surface(_) => "Operation.Blend.Unsupported.Surface",
-            BlendUnsupported::Overflow(..) => "Operation.Blend.Unsupported.Overflow",
-            BlendUnsupported::Support(..) => "Operation.Blend.Unsupported.Support",
-            BlendUnsupported::Ring(_) => "Operation.Blend.Unsupported.Ring",
-            BlendUnsupported::Vertex(_) => "Operation.Blend.Unsupported.Vertex",
-            BlendUnsupported::Strip(_) => "Operation.Blend.Unsupported.Strip",
-            BlendUnsupported::Fold(_) => "Operation.Blend.Unsupported.Fold",
-            BlendUnsupported::Crease(_) => "Operation.Blend.Unsupported.Crease",
-        },
-    }
-}
-
-const BLEND_CODES: [&str; 32] = [
+/// Blend failures for which a walkthrough or an explanation must be present.
+const BLEND_CODES: [&str; 34] = [
     "Operation.Blend.LaminarEdge",
     "Operation.Blend.SlitEdge",
     "Operation.Blend.SmoothEdge",
@@ -137,12 +98,14 @@ const BLEND_CODES: [&str; 32] = [
     "Operation.Blend.ChainConflict",
     "Operation.Blend.Consumed",
     "Operation.Blend.TooBig",
+    "Operation.Blend.UnresolvedSection",
     "Operation.Blend.CannotRunOut",
     "Operation.Blend.NoCap",
     "Operation.Blend.CornerFailed",
     "Operation.Blend.Overflow",
     "Operation.Blend.CannotExtend",
     "Operation.Blend.ToleranceExceeded",
+    "Operation.Blend.UnverifiedBoundary",
     "Operation.Blend.BelowMinimumSize",
     "Operation.Blend.Unclosed",
     "Operation.Blend.Breakthrough",
@@ -959,7 +922,13 @@ fn run_blend_model(parts: &Path, model: &str, r: f64, timing_runs: usize) -> Opt
     let q = Quality::of(size);
     let (actual, detail) = match &result {
         Ok(Ok(_)) => ("Built".to_string(), String::new()),
-        Ok(Err(failure)) => (blend_code(&failure.error).to_string(), format!("{:?}", failure.error)),
+        Ok(Err(failure)) => (
+            format!(
+                "Operation.Blend.{}",
+                error_view(&failure.error, &mut NameTable::new()).code
+            ),
+            format!("{:?}", failure.error),
+        ),
         Err(_) => ("Panic".to_string(), "panic".to_string()),
     };
     let data = json!({

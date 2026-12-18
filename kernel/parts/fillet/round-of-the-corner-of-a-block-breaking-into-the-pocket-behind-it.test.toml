@@ -1,19 +1,12 @@
-description = "A block 90 x 56 x 25 with two edges rounded with r = 20.5, a pocket 3.8 deep in its underside with a rim about 1.2 wide, and the outer edges of that side rounded with r = 5. From r = 4.17 the pocket corner lies beyond the round of the outer corner: the sheet runs through the pocket and cuts its floor, a face beside its strip that has no gap to take the cut. Up to r = 3.5 it builds."
+description = "The 5 mm outer round crosses the inner Loop of the pocketed block. Its rim visits both walls of the pocket and the intervening floor before returning to the top Face."
 
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Breakthrough"
-
+# Integrate the inward offsets of the end profile, accounting once for the volume shared with the pocket.
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 13
-edges = 30
-vertices = 20
+faces = 18
 genus = 0
-volume = 101777.42782132012
-area = 16937.27063395066
-centroid = [2.1586738820280487, 0.4544253193035337, 11.838773514703092]
+volume = 101140.112500921
 
 [budget.time_ms]
 "Fillet 1" = 30

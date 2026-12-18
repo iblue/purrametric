@@ -1,0 +1,151 @@
+{
+  "test": "fillet/four-rounds-on-an-open-loft-followed-by-thicken",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 40,
+      "edges": 80,
+      "vertices": 40,
+      "genus": 1,
+      "volume": 4071.096649155896,
+      "area": 4352.545048811813,
+      "centroid": [
+        5.582710482020298,
+        10.727398609098449,
+        -4.4356613889903527e-11
+      ],
+      "min": [
+        -69.63597777883938,
+        -59.137015615905014,
+        -20.290205306877308
+      ],
+      "max": [
+        77.39996432030706,
+        83.94474042570585,
+        20.29020530687729
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›))",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›",
+        "Thicken 1 · Back(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)))",
+        "Thicken 1 · Back(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)))",
+        "Thicken 1 · Back(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)))",
+        "Thicken 1 · Back(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)",
+        "Thicken 1 · Back(Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›))) ‹Fillet 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›))) ‹Fillet 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›))) ‹Fillet 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›))) ‹Fillet 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›))) ‹Fillet 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›))) ‹Fillet 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›))) ‹Fillet 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›))) ‹Fillet 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 2))",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)›)",
+        "Thicken 1 · Side(Loft 1 · EndEdge(Sketch 2 / Line 4))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 2) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)›)",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 2) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)›)",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 4) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4))›)›)",
+        "Thicken 1 · Side(Loft 1 · StartEdge(Sketch 1 / Line 4) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1) ‹Loft 1: Twin, Around(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))›)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 6827,
+        "NewtonSolves": 126,
+        "NewtonSteps": 333,
+        "Projections": 280,
+        "QuadratureIntervals": 8,
+        "RootSteps": 20,
+        "SurfaceEvaluations": 1379
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1266,
+        "Classifications": 60,
+        "CurveEvaluations": 177085,
+        "CurveSurfaceIntersections": 96,
+        "Fits": 28,
+        "LeafCopies": 61,
+        "MatrixRounds": 1200,
+        "NewtonSolves": 4674,
+        "NewtonSteps": 5774,
+        "NotConverged": 12,
+        "Projections": 2241,
+        "QuadratureIntervals": 105,
+        "RootSteps": 2239,
+        "SurfaceEvaluations": 48074
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "BlendSections": 792,
+        "CurveEvaluations": 309476,
+        "Fits": 8,
+        "IsolationParts": 1888,
+        "LeafCopies": 15,
+        "MarchingSteps": 223,
+        "MatrixRounds": 272,
+        "NewtonSolves": 6142,
+        "NewtonSteps": 8474,
+        "NotConverged": 6,
+        "Projections": 2325,
+        "QuadratureIntervals": 341,
+        "RootSteps": 396,
+        "SurfaceEvaluations": 134902,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}

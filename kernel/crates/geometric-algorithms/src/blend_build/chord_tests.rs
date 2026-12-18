@@ -114,11 +114,30 @@ fn check_row(folded: &Blended, general: &Blended, section: &Arc<BlendSection>, u
 
 #[test]
 fn the_edge_of_a_box_gives_the_plane_of_the_fold() {
-    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-    let front = plane(Vec3::ZERO, -Vec3::Y);
-    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    let (front, top, edge) = pm_geometry::test_support::blend_fixtures::box_parts();
     let us = [0.0, 1.3, 5.0, 7.5, -3.0];
     for section in [chamfer(2.0, 2.0), chamfer(1.0, 3.0), chamfer(3.0, 1.0)] {
+        let fit = BlendSurface::new(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            section.clone(),
+            edge.clone(),
+            0.0,
+            5.0,
+            BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+        )
+        .unwrap();
+        let region = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(5.0, 1.0));
+        let band = Surface::Blend(Arc::new(fit.clone()));
+        for wall in [&front, &top] {
+            use crate::surface_crest::{Gap, Other};
+            let level = wall.implicit().unwrap();
+            fit.clearance_spans(region, level, NormalSide::Negative, -FIT_MATCH)
+                .unwrap();
+            Gap::new(&band, Other::Distance(level), -1.0)
+                .clearance_by_derivatives(region, -FIT_MATCH)
+                .unwrap();
+        }
         assert_eq!(
             compare(&front, &top, &section, &edge, (0.0, 5.0), &us),
             2,

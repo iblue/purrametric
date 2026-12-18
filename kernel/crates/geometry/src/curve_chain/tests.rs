@@ -502,6 +502,31 @@ fn items_that_share_ends_link_into_chains_in_the_order_given() {
     );
 }
 
+#[test]
+fn the_signed_derivatives_follow_the_fractional_parameter_in_both_orientations() {
+    let ellipse = line_ellipse_line();
+    for chain in [&ellipse, &ellipse.reversed()] {
+        let joints = chain.joints();
+        let middle = (joints[0] + joints[1]) / 2.0;
+        let half = (joints[1] - joints[0]) / 64.0;
+        let (lo, hi) = (middle - half, middle + half);
+        let enclosure = chain.enclosed_jet(lo, hi).expect("one regular piece");
+        for s in pm_numerics::part_bounds(lo, hi, 16) {
+            let at = chain.jet::<5>(s).unwrap();
+            for (k, derivative) in at.iter().enumerate() {
+                for (i, range) in enclosure.ranges(k).into_iter().enumerate() {
+                    let x = derivative.component(i);
+                    assert!(
+                        range.lo() - ROUNDING <= x && x <= range.hi() + ROUNDING,
+                        "{s} {k} {i} {x} {range:?}"
+                    );
+                }
+            }
+        }
+        assert!(chain.enclosed_jet(joints[0] - half, joints[0] + half).is_none());
+    }
+}
+
 /// The bounds of the derivatives of `chain` over [s0, s1] hold at samples: the first three against the evaluated
 /// derivatives, the fourth against central differences of the third.
 fn check_bounds_to_fourth(chain: &CurveChain, s0: f64, s1: f64) {

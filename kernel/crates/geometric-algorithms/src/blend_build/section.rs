@@ -22,7 +22,7 @@ use super::Build;
 struct SectionCircleOf {
     /// The centre of the circle.
     centre: Vec3,
-    /// The shoulder direction: towards the edge, at place 0.
+    /// The shoulder direction at place 0.
     e: Vec3,
     /// The direction at place π/2.
     across: Vec3,
@@ -33,6 +33,15 @@ struct SectionCircleOf {
 }
 
 impl Build<'_> {
+    /// A regular roll guided by its centres. Both contact directions
+    /// determine its angular coordinate independently of the Edge.
+    pub(super) fn regular_spine(&self) -> bool {
+        matches!(
+            (self.definition.guide(), self.definition.start()),
+            (BlendGuide::Spine(_), BlendStart::Section(..))
+        )
+    }
+
     /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the vectors X
     /// and Y and the parameters of the contact points, in closed form from the solution: of the great circle of the
     /// ball through both contact points with its second order ([`Self::accelerations`], [`Self::circle_rate`]; for a
@@ -121,7 +130,8 @@ impl Build<'_> {
     /// `ball_accel` the second derivative of its ball. The circle is the great circle of the ball through both contact
     /// points ([`Self::circle_of`]): its centre M is the centre of the ball, M′ = B′, its radius r with r′, and its
     /// plane lies across a = N / |N|, N = B′ − r′·w ([`Self::lean`]), with N′ = B″ − r″·w − r′·w′ and
-    /// a′ = (N′ − a (a·N′)) / |N|. The shoulder direction e = q / |q| with q = (E − M) − a (a·(E − M)) has
+    /// a′ = (N′ − a (a·N′)) / |N|. For E the reference point of [`Self::circle_of`],
+    /// the shoulder direction e = q / |q| with q = (E − M) − a (a·(E − M)) has
     /// e′ = (q′ − e (e·q′)) / |q|; X = r·e, Y = r·(e × a). The parameters move by the rates of the solution, dx/du.
     ///
     /// # Preconditions
@@ -139,11 +149,18 @@ impl Build<'_> {
         let a = n * (1.0 / length);
         let a_rate = (n_rate - a * a.dot(n_rate)) * (1.0 / length);
         let (centre, centre_rate) = (s.ball, s.ball_rate);
-        let ed = self.edge_course().derivatives(s.u, 1);
-        let (to_edge, to_edge_rate) = (ed.at(0) - centre, ed.at(1) - centre_rate);
-        let along = a.dot(to_edge);
-        let q = to_edge - a * along;
-        let q_rate = to_edge_rate - a_rate * along - a * (a_rate.dot(to_edge) + a.dot(to_edge_rate));
+        let (radial, rate) = if self.regular_spine() {
+            (
+                Self::mid_radius(s.contacts, centre),
+                Self::mid_radius(s.contact_rates, centre_rate),
+            )
+        } else {
+            let ed = self.edge_course().derivatives(s.u, 1);
+            (ed.at(0) - centre, ed.at(1) - centre_rate)
+        };
+        let along = a.dot(radial);
+        let q = radial - a * along;
+        let q_rate = rate - a_rate * along - a * (a_rate.dot(radial) + a.dot(rate));
         let length = q.length();
         let e = q * (1.0 / length);
         let e_rate = (q_rate - e * e.dot(q_rate)) * (1.0 / length);
@@ -295,7 +312,7 @@ impl Build<'_> {
         let centre = (s.contacts[0] + s.contacts[1]) * 0.5;
         let contact = |side: usize, v: f64| ContactPoint {
             position: s.contacts[side],
-            uv: Vec2::new(s.x[2 * side], s.x[2 * side + 1]),
+            uv: s.on_support(side)[0],
             v,
         };
         Ok(CrossSection {
@@ -334,7 +351,7 @@ impl Build<'_> {
         let y = w.normalized().ok_or(SolveError::NotConverged)?;
         let contact = |side: usize, v: f64| ContactPoint {
             position: s.contacts[side],
-            uv: Vec2::new(s.x[2 * side], s.x[2 * side + 1]),
+            uv: s.on_support(side)[0],
             v,
         };
         Ok(CrossSection {
@@ -445,15 +462,21 @@ impl Build<'_> {
         Ok(circle.places.map(|v| v * circle.rho))
     }
 
+    /// From the ball centre to the middle of the chord. The same
+    /// linear combination gives its rate from the three velocities.
+    fn mid_radius([left, right]: [Vec3; 2], centre: Vec3) -> Vec3 {
+        ((left - centre) + (right - centre)) * 0.5
+    }
+
     /// The circle of the cross section at the solution `s`, before its contact points are checked against the shoulder
     /// ([`Self::cross_section`]): the great circle of the ball through both contact points, about the centre of the
     /// ball with its radius r, in the plane of the centre and the contact points, the cross section of the constant
     /// blend with the radius at that place. That plane lies across N = B′ − r′·w ([`Self::lean`]), the motion of the
     /// ball without its part along the contact normals, and across the motion itself where the radius does not change.
-    /// The shoulder direction e is the part of edge(u) − centre across N, also where a spine guides the cross sections
-    /// ([`BlendGuide::Spine`]), so that the cross sections of a blend that runs over its spine have the places v of those
-    /// of the blend along the edge, at a joint as anywhere; the place of a contact point is its angle about the centre
-    /// from e, growing towards e × N. The ball moves forward along the curve that guides the cross sections.
+    /// Project the direction from the centre to the reference point into the section plane.
+    /// On a regular spine the middle of the chord gives the bisector of the two radii.
+    /// On the Edge and at a tangent run-out the reference is the point of the Edge at u.
+    /// The contact angles grow from this direction e towards e × N.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where there is no circle: the radius lies within the linear resolution of zero or
@@ -480,7 +503,19 @@ impl Build<'_> {
             return Err(SolveError::NotConverged);
         }
         let a = n * (1.0 / speed);
-        let Some(tangent) = self.course().derivative(s.u).normalized() else {
+        // The normal planes of a guide transport a constant ball forward
+        // only at a minimum of the distance from the guide to its centre.
+        // At a stationary inflection a fitted speed can have either sign.
+        let velocity = if self.definition.section().constant_ball_radius().is_some() {
+            let d = self.course().derivatives(s.u, 2);
+            if !d.is_minimum_of_distance(s.ball) {
+                return Err(SolveError::NotConverged);
+            }
+            d.at(1)
+        } else {
+            self.course().derivative(s.u)
+        };
+        let Some(tangent) = velocity.normalized() else {
             return Err(SolveError::NotConverged);
         };
         // The plane moves forward along the edge by more than the linear resolution over the radius, the extent of
@@ -490,8 +525,12 @@ impl Build<'_> {
             Comparison::Less | Comparison::Within => return Err(SolveError::NotConverged),
         }
         let centre = s.ball;
-        let to_edge = self.edge_course().eval(s.u) - centre;
-        let e = (to_edge - a * a.dot(to_edge))
+        let radial = if self.regular_spine() {
+            Self::mid_radius(s.contacts, centre)
+        } else {
+            self.edge_course().eval(s.u) - centre
+        };
+        let e = (radial - a * a.dot(radial))
             .normalized()
             .ok_or(SolveError::NotConverged)?;
         let across = e.cross(a);
@@ -573,18 +612,24 @@ impl Build<'_> {
     /// sections. Every body lies in the model space, so nothing beyond it is asked of a blend: the range ends there, as
     /// a branch of an intersection curve does. Measured in the space of the definition, because the fits are shared
     /// with the moved copies (see the module).
-    pub(super) fn section_end(&self, s: &SectionSolution) -> Option<DomainLimit> {
+    pub(super) fn section_end(&self, s: &SectionSolution) -> Option<(DomainLimit, pm_geometry::SectionRejection)> {
         if compare_exact(
             s.ball.max_norm(),
             MODEL_EXTENT,
             "a coordinate against the edge of the model space, a bound and no measurement",
         ) == Ordering::Greater
         {
-            Some(DomainLimit::ModelExtent)
-        } else if self.cross_section(s).is_err() {
-            Some(DomainLimit::NoSection)
+            Some((
+                DomainLimit::ModelExtent,
+                pm_geometry::SectionRejection::Domain(DomainLimit::ModelExtent),
+            ))
         } else {
-            None
+            self.cross_section(s).err().map(|error| {
+                (
+                    DomainLimit::NoSection,
+                    pm_geometry::SectionRejection::Solve { at: s.u, error },
+                )
+            })
         }
     }
 }

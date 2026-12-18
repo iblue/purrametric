@@ -562,127 +562,240 @@ impl<P: FitPoint> Pieces<P> {
         rates: &[P],
         ends: SplineEnds<P>,
     ) -> Result<(Pieces<P>, Vec<P>), SolveError> {
+        let (points, seconds) = Self::interpolating_bezier(ts, values, rates, ends)?;
+        Ok((Pieces::from_bezier(ts.to_vec(), &points), seconds))
+    }
+
+    /// The Bézier control polygons and node accelerations of [`Self::interpolating`].
+    /// Each polygon starts and ends with the supplied values exactly. At
+    /// the last end of a periodic spline the value is the first plus the winding.
+    ///
+    /// # Parameters
+    /// - `ts` lists the increasing node parameters, including the end of a period.
+    /// - `values` and `rates` provide the positions and first derivatives at the distinct nodes.
+    /// - `ends` specifies any end accelerations or the periodic displacement.
+    ///
+    /// # Returns
+    /// One polygon per interval and the acceleration at each distinct node.
+    ///
+    /// # Preconditions
+    /// As for [`Self::interpolating`]. The values and rates of a periodic
+    /// spline omit the last node.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] for a failed decomposition as in [`Self::interpolating`].
+    ///
+    /// # Cost
+    /// The same linear solve and storage as [`Self::interpolating`], saving
+    /// the conversion to power coefficients and the storage for them.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Pieces, SplineEnds};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let values = [Vec3::ZERO, Vec3::X];
+    /// let (polygons, accelerations) = Pieces::interpolating_bezier(
+    ///     &[0.0, 1.0], &values, &[Vec3::X; 2], SplineEnds::Open([None, None]),
+    /// ).expect("two distinct nodes");
+    /// // Uniform motion along x interpolates both ends without acceleration.
+    /// assert_eq!(polygons[0][0], values[0]);
+    /// assert_eq!(polygons[0][5], values[1]);
+    /// assert_eq!(accelerations, [Vec3::ZERO; 2]);
+    /// ```
+    pub fn interpolating_bezier(
+        ts: &[f64],
+        values: &[P],
+        rates: &[P],
+        ends: SplineEnds<P>,
+    ) -> Result<(Vec<Coefficients<P>>, Vec<P>), SolveError> {
+        let mut grid = QuinticGrid::new(ts, ends.layout())?;
+        grid.interpolate(values, rates, ends);
+        Ok((grid.polygons, grid.seconds))
+    }
+}
+
+impl<P: Copy> SplineEnds<P> {
+    /// The end conditions determining the matrix independently of the data.
+    fn layout(self) -> SplineEnds<()> {
+        match self {
+            Self::Open(pair) => SplineEnds::Open(pair.map(|p| p.map(|_| ()))),
+            Self::Periodic(_) => SplineEnds::Periodic(()),
+        }
+    }
+
+    /// Prescribed end data at a node, if any.
+    ///
+    /// # Preconditions
+    /// The node index i lies between zero and the interval count n.
+    pub(crate) fn fixed(self, i: usize, n: usize) -> Option<P> {
+        match self {
+            Self::Open([first, _]) if i == 0 => first,
+            Self::Open([_, last]) if i == n => last,
+            Self::Periodic(_) | Self::Open(_) => None,
+        }
+    }
+}
+
+/// One factorization of the acceleration equations on a station grid.
+/// The breaks and end conditions determine the matrix. [`Self::new`]
+/// allocates all buffers for repeated solves in the same point space.
+pub(crate) struct QuinticGrid<'a, P> {
+    ts: &'a [f64],
+    ends: SplineEnds<()>,
+    matrix: pm_numerics::Cholesky,
+    rhs: Vec<Vector>,
+    coordinates: Vec<f64>,
+    seconds: Vec<P>,
+    polygons: Vec<Coefficients<P>>,
+}
+
+impl<'a, P: FitPoint> QuinticGrid<'a, P> {
+    /// Factor the equations for [`Pieces::interpolating_bezier`].
+    ///
+    /// # Preconditions
+    /// The grid spans at least one interval and ascends strictly.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] when the system has no positive pivot.
+    ///
+    /// # Cost
+    /// O(n) work and storage for n nodes at fixed coordinate count.
+    pub(crate) fn new(ts: &'a [f64], ends: SplineEnds<()>) -> Result<Self, SolveError> {
+        assert!(ts.len() >= 2, "an interpolation needs at least one interval");
         let n = ts.len() - 1;
         let closed = matches!(ends, SplineEnds::Periodic(_));
-        let nodes = if closed { n } else { n + 1 };
-        assert!(
-            n >= 1 && values.len() == nodes && rates.len() == nodes,
-            "a spline through {} nodes takes {nodes} values and rates, got {} and {}",
-            n + 1,
-            values.len(),
-            rates.len()
-        );
-        // The value, the rate and the length of piece j between node j and j + 1 (of a closed spline, node n is node 0
-        // moved by the winding).
-        let at = |i: usize| -> (P, P) {
-            match ends {
-                SplineEnds::Periodic(winding) if i == n => (values[0] + winding, rates[0]),
-                _ => (values[i], rates[i]),
-            }
-        };
-        let index = |i: usize| if closed { i % n } else { i };
-        let fixed: [Option<P>; 2] = match ends {
-            SplineEnds::Open(fixed) => fixed,
-            SplineEnds::Periodic(_) => [None, None],
-        };
-        let fixed_at = |i: usize| match (i, closed) {
-            (_, true) => None,
-            (0, false) => fixed[0],
-            (i, false) if i == n => fixed[1],
-            _ => None,
-        };
+        let nodes = ts.len() - usize::from(closed);
         let mut first: Vec<usize> = (0..nodes).map(|i| i.saturating_sub(1)).collect();
         if closed {
             first[nodes - 1] = 0;
         }
         let mut matrix = SymmetricEnvelope::zeros(first);
-        let mut rhs = vec![Vector::zeros(nodes); P::COORDINATES];
-        let add_rhs = |rhs: &mut Vec<Vector>, i: usize, p: P| {
-            for (k, side) in rhs.iter_mut().enumerate() {
-                side[i] += p.coordinate(k);
+        for j in 0..n {
+            let h = ts[j + 1] - ts[j];
+            let (i0, i1) = (j, (j + 1) % nodes);
+            let left = ends.fixed(j, n).is_some();
+            let right = ends.fixed(j + 1, n).is_some();
+            // The free end has half the diagonal of an interior node.
+            // Fixed accelerations have their own unit equations.
+            if !left {
+                matrix.add(i0, i0, if !closed && j == 0 { 1.5 / h } else { 3.0 / h });
+            }
+            if !right {
+                matrix.add(i1, i1, if !closed && j + 1 == n { 1.5 / h } else { 3.0 / h });
+            }
+            if !left && !right {
+                if i0 == i1 {
+                    matrix.add(i0, i0, -2.0 / h);
+                } else {
+                    matrix.add(i0.max(i1), i0.min(i1), -1.0 / h);
+                }
+            }
+        }
+        for i in [0, n] {
+            if ends.fixed(i, n).is_some() {
+                matrix.add(i, i, 1.0);
+            }
+        }
+        Ok(Self {
+            ts,
+            ends,
+            matrix: matrix.cholesky()?,
+            rhs: vec![Vector::zeros(nodes); P::COORDINATES],
+            coordinates: vec![0.0; P::COORDINATES],
+            seconds: Vec::with_capacity(nodes),
+            polygons: Vec::with_capacity(n),
+        })
+    }
+
+    /// Interpolate new data with the factored grid. The returned polygons
+    /// remain valid until the next solve.
+    ///
+    /// # Preconditions
+    /// One value and rate per distinct node. The open ends have fixed
+    /// accelerations in exactly the places chosen by [`Self::new`].
+    /// The closing value of a periodic grid is implied by its winding.
+    ///
+    /// # Cost
+    /// O(n) for n nodes at fixed coordinate count, no allocation.
+    pub(crate) fn interpolate(&mut self, values: &[P], rates: &[P], ends: SplineEnds<P>) -> &[Coefficients<P>] {
+        assert_eq!(self.ends, ends.layout(), "the factorization fixes the end conditions");
+        let ts = self.ts;
+        let n = ts.len() - 1;
+        let closed = matches!(ends, SplineEnds::Periodic(_));
+        let nodes = ts.len() - usize::from(closed);
+        assert!(
+            values.len() == nodes && rates.len() == nodes,
+            "a spline through {} nodes takes {nodes} values and rates, got {} and {}",
+            n + 1,
+            values.len(),
+            rates.len()
+        );
+        let at = |i: usize| match ends {
+            SplineEnds::Periodic(winding) if i == n => (values[0] + winding, rates[0]),
+            _ => (values[i], rates[i]),
+        };
+        for b in &mut self.rhs {
+            b.values_mut().fill(0.0);
+        }
+        let mut add_rhs = |i: usize, p: P| {
+            for (k, b) in self.rhs.iter_mut().enumerate() {
+                b[i] += p.coordinate(k);
             }
         };
         for j in 0..n {
             let h = ts[j + 1] - ts[j];
             let ((p0, d0), (p1, d1)) = (at(j), at(j + 1));
             let delta = p1 - p0;
-            let (i0, i1) = (index(j), index(j + 1));
-            let free_start = !closed && j == 0 && fixed[0].is_none();
-            let free_end = !closed && j + 1 == n && fixed[1].is_none();
-            // Node j as the start of piece j.
-            if free_start {
-                matrix.add(i0, i0, 1.5 / h);
-                add_rhs(
-                    &mut rhs,
-                    i0,
-                    (delta * 15.0 - d0 * (8.0 * h) - d1 * (7.0 * h)) * (1.0 / (h * h * h)),
-                );
-            } else {
-                matrix.add(i0, i0, 3.0 / h);
-                add_rhs(
-                    &mut rhs,
-                    i0,
-                    (delta * 60.0 - d0 * (36.0 * h) - d1 * (24.0 * h)) * (1.0 / (3.0 * h * h * h)),
-                );
-            }
-            // Node j + 1 as the end of piece j.
-            if free_end {
-                matrix.add(i1, i1, 1.5 / h);
-                add_rhs(
-                    &mut rhs,
-                    i1,
-                    (delta * 15.0 - d0 * (7.0 * h) - d1 * (8.0 * h)) * (-1.0 / (h * h * h)),
-                );
-            } else {
-                matrix.add(i1, i1, 3.0 / h);
-                add_rhs(
-                    &mut rhs,
-                    i1,
-                    (delta * 60.0 - d0 * (24.0 * h) - d1 * (36.0 * h)) * (-1.0 / (3.0 * h * h * h)),
-                );
-            }
-            // The coupling of both nodes, −1 / h; a node of fixed second derivative moves it to the side of the other.
-            match (fixed_at(j), fixed_at(j + 1)) {
-                (Some(a0), Some(a1)) => {
-                    add_rhs(&mut rhs, i1, a0 * (1.0 / h));
-                    add_rhs(&mut rhs, i0, a1 * (1.0 / h));
+            let (i0, i1) = (j, (j + 1) % nodes);
+            let (left, right) = (ends.fixed(j, n), ends.fixed(j + 1, n));
+            if left.is_none() {
+                let rhs = if !closed && j == 0 {
+                    (delta * 15.0 - d0 * (8.0 * h) - d1 * (7.0 * h)) * (1.0 / (h * h * h))
+                } else {
+                    (delta * 60.0 - d0 * (36.0 * h) - d1 * (24.0 * h)) * (1.0 / (3.0 * h * h * h))
+                };
+                add_rhs(i0, rhs);
+                if let Some(a) = right {
+                    add_rhs(i0, a * (1.0 / h));
                 }
-                (Some(a0), None) => add_rhs(&mut rhs, i1, a0 * (1.0 / h)),
-                (None, Some(a1)) => add_rhs(&mut rhs, i0, a1 * (1.0 / h)),
-                (None, None) if i0 == i1 => matrix.add(i0, i0, -2.0 / h),
-                (None, None) => matrix.add(i0.max(i1), i0.min(i1), -1.0 / h),
             }
-        }
-        // A node of fixed second derivative is its own equation, decoupled from the others: a = the value, whose
-        // bits are taken as given after the solve.
-        for (i, value) in [(0, fixed[0]), (n, fixed[1])] {
-            if let (Some(a), false) = (value, closed) {
-                let diagonal = matrix.at(i, i);
-                matrix.add(i, i, 1.0 - diagonal);
-                for (k, side) in rhs.iter_mut().enumerate() {
-                    side[i] = a.coordinate(k);
+            if right.is_none() {
+                let rhs = if !closed && j + 1 == n {
+                    (delta * 15.0 - d0 * (7.0 * h) - d1 * (8.0 * h)) * (-1.0 / (h * h * h))
+                } else {
+                    (delta * 60.0 - d0 * (24.0 * h) - d1 * (36.0 * h)) * (-1.0 / (3.0 * h * h * h))
+                };
+                add_rhs(i1, rhs);
+                if let Some(a) = left {
+                    add_rhs(i1, a * (1.0 / h));
                 }
             }
         }
-        let cholesky = matrix.cholesky()?;
-        let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();
-        let seconds: Vec<P> = (0..nodes)
-            .map(|i| match fixed_at(i) {
-                Some(a) => a,
-                None => {
-                    let c: Vec<f64> = solved.iter().map(|x| x[i]).collect();
-                    P::from_coordinates(&c)
+        // Fixed nodes are decoupled and read directly, preserving their bits.
+        for b in &mut self.rhs {
+            self.matrix.solve_in_place(b.values_mut());
+        }
+        self.seconds.clear();
+        for i in 0..nodes {
+            let a = ends.fixed(i, n).unwrap_or_else(|| {
+                for (coordinate, b) in self.coordinates.iter_mut().zip(&self.rhs) {
+                    *coordinate = b[i];
                 }
-            })
-            .collect();
-        let points: Vec<Coefficients<P>> = (0..n)
-            .map(|j| {
-                let ((p0, d0), (p1, d1)) = (at(j), at(j + 1));
-                let (a0, a1) = (seconds[index(j)], seconds[index(j + 1)]);
-                hermite_points(ts[j + 1] - ts[j], [p0, d0, a0], [p1, d1, a1])
-            })
-            .collect();
-        Ok((Pieces::from_bezier(ts.to_vec(), &points), seconds))
+                P::from_coordinates(&self.coordinates)
+            });
+            self.seconds.push(a);
+        }
+        self.polygons.clear();
+        for j in 0..n {
+            let ((p0, d0), (p1, d1)) = (at(j), at(j + 1));
+            self.polygons.push(hermite_points(
+                ts[j + 1] - ts[j],
+                [p0, d0, self.seconds[j]],
+                [p1, d1, self.seconds[(j + 1) % nodes]],
+            ));
+        }
+        &self.polygons
     }
 }
 
@@ -956,6 +1069,31 @@ mod tests {
         let values: Vec<Vec3> = t[..count].iter().map(|&t| helix(t)[0]).collect();
         let rates: Vec<Vec3> = t[..count].iter().map(|&t| helix(t)[1]).collect();
         Pieces::interpolating(&t, &values, &rates, ends).expect("a regular system")
+    }
+
+    #[test]
+    fn the_bezier_spline_has_the_exact_shared_values_and_the_same_accelerations() {
+        let t = nodes(6, TAU);
+        for ends in [
+            SplineEnds::Open([None, None]),
+            SplineEnds::Periodic(helix(TAU)[0] - helix(0.0)[0]),
+        ] {
+            let count = t.len() - usize::from(matches!(ends, SplineEnds::Periodic(_)));
+            let values: Vec<_> = t[..count].iter().map(|&u| helix(u)[0]).collect();
+            let rates: Vec<_> = t[..count].iter().map(|&u| helix(u)[1]).collect();
+            let (polygons, accelerations) = Pieces::interpolating_bezier(&t, &values, &rates, ends).unwrap();
+            let (pieces, expected) = Pieces::interpolating(&t, &values, &rates, ends).unwrap();
+            assert_eq!(accelerations, expected);
+            assert_eq!(pieces, Pieces::from_bezier(t.clone(), &polygons));
+            for (i, polygon) in polygons.iter().enumerate() {
+                let end = match ends {
+                    SplineEnds::Periodic(winding) if i + 1 == count => values[0] + winding,
+                    _ => values[i + 1],
+                };
+                assert_eq!(polygon[0], values[i]);
+                assert_eq!(polygon[PIECE_DEGREE], end);
+            }
+        }
     }
 
     #[test]

@@ -27,18 +27,25 @@ use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use pm_numerics::{
-    CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, PARAMETER_RESOLUTION, Roots, Transform, Vec2, Vec3, atan2,
-    classify, compare_exact, gauss_legendre, larger_exact, nth_order_reach, sin_cos, solve_small,
+    CORRECTOR_TARGET, Comparison, JetScalar, LINEAR_RESOLUTION, LowerBound, Newton, PARAMETER_RESOLUTION, Range, Roots,
+    Transform, UpperBound, Vec2, Vec3, atan2, classify, compare_exact, gauss_legendre, larger_exact, nth_order_reach,
+    parameter_resolution_at, sin_cos, smaller_exact, solve_small,
 };
 
 use crate::bernstein::Segment;
 use crate::blend_conic::{CONIC_REACH, CONIC_REACH_HALVINGS};
 use crate::blend_surface::SectionSolution;
 use crate::curve::Curve;
-use crate::derivatives::MAX_DERIVATIVE_ORDER;
+use crate::derivatives::{MAX_DERIVATIVE_ORDER, SurfaceDerivatives};
 use crate::eval::SurfaceEval;
 use crate::nurbs::NurbsCurve;
 use crate::surface::Surface;
+
+pub(crate) mod moving;
+mod projection;
+mod strip;
+pub use projection::{CurvatureFit, SectionResidual};
+pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip};
 
 /// The nodes of the Gauss–Legendre rule over a transition. The tangent of a transition turns by at most shape · θ < π
 /// over it, a quadratic of the arc length, and a rule of 16 nodes integrates the sine and the cosine of such a
@@ -50,10 +57,6 @@ pub const CURVATURE_LAYOUT_NODES: usize = 16;
 /// ([`CONIC_REACH`]). A polynomial continued by half its interval grows its coefficients by at most 1.5 to the power
 /// of its degree, and the transition stays near its support there.
 pub const CURVATURE_REACH: f64 = CONIC_REACH;
-
-/// The least length of the middle arc relative to the band below which it is dropped and the transitions meet: the
-/// parameter resolution, below which the middle would be a sliver of the knots ([`pm_numerics::is_sliver`]).
-const MIDDLE_SLIVER: f64 = PARAMETER_RESOLUTION;
 
 /// What the layout needs of a support at its spring: its trace in the plane of the cross section.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,7 +80,8 @@ pub enum LayoutError {
     /// rate there ([`CurvatureArc::rate`]).
     Folds,
     /// A support has no normal at its spring or does not resolve the tangent of the section there
-    /// ([`crate::SurfaceDerivatives::normal_curvature_motion`]): its trace has no curvature to take.
+    /// ([`crate::SurfaceDerivatives::normal_curvature_motion`]), or the two joints of the middle
+    /// do not resolve forward motion across it.
     Unresolved,
 }
 
@@ -244,14 +248,185 @@ impl CurvatureStation {
     /// # Cost
     /// The derivatives of both supports up to the third order, a layout and its rate.
     pub fn at(supports: [&Surface; 2], s: &SectionSolution, shape: f64) -> Result<CurvatureStation, LayoutError> {
+        let derivatives = [0, 1].map(|i| {
+            let uv = s.on_support(i)[0];
+            supports[i].derivatives(uv.x, uv.y, MAX_DERIVATIVE_ORDER)
+        });
+        Self::from_derivatives(derivatives.each_ref(), s, shape)
+    }
+
+    /// Section and velocity at a stored station of one smooth interval.
+    /// At either end take the limit from inside the interval. An end
+    /// shared with another interval has its own velocity on each side.
+    ///
+    /// # Parameters
+    /// - `supports` are the two Surfaces in the coordinates of the solve.
+    /// - `s` is the ball solution at the requested station.
+    /// - `shape` is the transition share of the curvature layout.
+    /// - `interval` gives the first and last station keys of this fit.
+    ///
+    /// # Preconditions
+    /// The interval has resolved length and contains the station. The
+    /// end keys come from the same table as `s.u`. The hypotheses of
+    /// [`Self::toward`] apply at each end and of [`Self::at`] inside.
+    ///
+    /// # Errors
+    /// Those of [`Self::at`] or [`Self::toward`], including an unresolved
+    /// incident cell at an end.
+    ///
+    /// # Cost
+    /// One station evaluation. Only the ends query incident cells.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{CurvatureStation, SectionSolution, Surface};
+    /// # use pm_numerics::Range;
+    /// # fn first(walls: [&Surface; 2], start: &SectionSolution, end: f64) {
+    /// let interval = Range::new(start.u, end);
+    /// let section = CurvatureStation::on_interval(walls, start, 0.5, interval).unwrap();
+    /// assert_eq!(section, CurvatureStation::toward(walls, start, 0.5, end).unwrap());
+    /// # }
+    /// ```
+    pub fn on_interval(
+        supports: [&Surface; 2],
+        s: &SectionSolution,
+        shape: f64,
+        interval: Range,
+    ) -> Result<CurvatureStation, LayoutError> {
+        let (lo, hi) = interval.ends();
+        assert!(
+            !pm_numerics::same_parameter(lo, hi) && interval.holds(s.u) == pm_numerics::Placement::Within,
+            "a resolved interval containing the section station"
+        );
+        for (end, other) in [(lo, hi), (hi, lo)] {
+            if pm_numerics::equal_exact(&s.u, &end, "station keys of the same interpolation table") {
+                return Self::toward(supports, s, shape, other);
+            }
+        }
+        Self::at(supports, s, shape)
+    }
+
+    /// Evaluate [`Self::at`] with the support derivatives on the side
+    /// entered by the springs as u moves toward `other`. Both velocities
+    /// remain derivatives in increasing u on either side of the joint.
+    ///
+    /// # Parameters
+    /// `other` is the opposite end of the prescribed smooth interval.
+    /// The signed displacement predicted over this interval determines
+    /// the incident side of each crossed parameter line.
+    ///
+    /// # Preconditions
+    /// As for [`Self::at`]. The solution is shared through first order.
+    /// The supports are C2 at the station and smooth up to third order
+    /// on the incident cells. The interval has resolved length.
+    ///
+    /// # Errors
+    /// As for [`Self::at`]. [`LayoutError::Unresolved`] also covers a
+    /// spring whose velocity cannot identify a unique incident cell.
+    ///
+    /// # Cost
+    /// The joint query and at most four incident cells per support,
+    /// followed by the derivatives and one layout as in [`Self::at`].
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{CurvatureStation, SectionSolution, Surface};
+    /// # fn right(walls: [&Surface; 2], start: &SectionSolution, end: f64) {
+    /// let limit = CurvatureStation::toward(walls, start, 0.5, end).unwrap();
+    /// assert!(limit.normalized_pieces().count() >= 2);
+    /// # }
+    /// ```
+    pub fn toward(
+        supports: [&Surface; 2],
+        s: &SectionSolution,
+        shape: f64,
+        other: f64,
+    ) -> Result<CurvatureStation, LayoutError> {
+        assert!(!pm_numerics::same_parameter(s.u, other), "a resolved incident interval");
+        let jet = |i: usize| {
+            let [uv, rate] = s.on_support(i);
+            let travel = rate * (other - s.u);
+            let mut incident = supports[i]
+                .smooth_sides(uv, crate::C2_JOINT_ORDER)
+                .filter(|(_, signs)| {
+                    signs.iter().enumerate().all(|(axis, sign)| {
+                        sign.is_none_or(|side| {
+                            let resolution = parameter_resolution_at(uv.component(axis).abs());
+                            match classify(side * travel.component(axis), resolution) {
+                                Comparison::Greater => true,
+                                Comparison::Within | Comparison::Less => false,
+                            }
+                        })
+                    })
+                });
+            let (place, _) = incident.next().ok_or(LayoutError::Unresolved)?;
+            if incident.next().is_some() {
+                return Err(LayoutError::Unresolved);
+            }
+            Ok(supports[i].derivatives(place.x, place.y, crate::C2_JOINT_ORDER))
+        };
+        Self::from_derivatives([&jet(0)?, &jet(1)?], s, shape)
+    }
+
+    /// The section and motion of [`Self::at`] using the given support derivatives.
+    /// At a joint, use the limits from one incident cell of each support
+    /// ([`Surface::smooth_sides`]). The ball, springs and their velocities
+    /// stay at the station itself.
+    ///
+    /// # Parameters
+    /// - `derivatives` contains the support jets in left and right order.
+    /// - `s` supplies the rolling ball, spring locations and rates.
+    /// - `shape` sets the fraction of the total turn contributed by the two transitions.
+    ///
+    /// # Returns
+    /// The curvature-matched section and its rate at the given station.
+    ///
+    /// # Preconditions
+    /// The solution and the support derivatives through third order apply to
+    /// the same side of each spring in the same coordinates. 0 < `shape` ≤ 1.
+    ///
+    /// # Errors
+    /// As for [`Self::at`]. Existence of a layout on one side implies
+    /// neither existence nor agreement on the other side.
+    ///
+    /// # Cost
+    /// Two normal curvature derivatives, one layout and its rate.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurvatureStation, Frame, Plane, SectionSolution, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A unit ball moves along z between the planes x = 1 and y = 1.
+    /// # let wall = |n| Plane::new(Frame::new(n, n, Vec3::Z).expect("orthogonal axes"));
+    /// let jets = [Vec3::X, Vec3::Y].map(|n| wall(n).derivatives(0.0, 0.0, 3));
+    /// let s = SectionSolution {
+    ///     u: 0.0, x: [0.0; 4], rate: [1.0, 0.0, 1.0, 0.0],
+    ///     ball: Vec3::ZERO, ball_rate: Vec3::Z,
+    ///     radius: 1.0, radius_rate: 0.0, radius_accel: 0.0,
+    ///     contacts: [Vec3::X, Vec3::Y], contact_rates: [Vec3::Z; 2],
+    /// };
+    /// let station = CurvatureStation::from_derivatives(jets.each_ref(), &s, 0.5).expect("a right angle");
+    /// // Two transitions enclose a middle piece when the shape is one half.
+    /// assert_eq!(station.normalized_pieces().count(), 3);
+    /// ```
+    pub fn from_derivatives(
+        derivatives: [&SurfaceDerivatives; 2],
+        s: &SectionSolution,
+        shape: f64,
+    ) -> Result<CurvatureStation, LayoutError> {
+        assert!(
+            derivatives.iter().all(|d| d.order() >= MAX_DERIVATIVE_ORDER),
+            "the rate of normal curvature requires third derivatives on both supports"
+        );
         let plane = SectionPlane::new(s.ball, s.contacts).ok_or(LayoutError::NoLayout)?;
         let rate = plane.rate(s.ball_rate, s.contact_rates);
         let z = plane.x.cross(plane.y);
         let dz = rate.x.cross(plane.y) + plane.x.cross(rate.y);
         let mut traces = [(0.0, 0.0); 2];
         for (side, trace) in traces.iter_mut().enumerate() {
-            let d = supports[side].derivatives(s.x[2 * side], s.x[2 * side + 1], MAX_DERIVATIVE_ORDER);
-            let motion = Vec2::new(s.rate[2 * side], s.rate[2 * side + 1]);
+            let d = derivatives[side];
+            let motion = s.on_support(side)[1];
             let support = d.oriented_normal_by(1.0).ok_or(LayoutError::Unresolved)?;
             let sign = match classify(support.n.dot(s.ball - s.contacts[side]), LINEAR_RESOLUTION) {
                 Comparison::Less => -1.0,
@@ -287,7 +462,7 @@ impl CurvatureStation {
 ///
 /// Invariant: `x` and `y` are perpendicular unit vectors; the lengths of the transitions and the curvature of the
 /// middle are positive; the nodes and the lengths solve the equations of the layout for the springs, the curvatures
-/// of the springs and `shape` ([`LayoutSystem`]); the middle has a length above the sliver of [`MIDDLE_SLIVER`] or
+/// of the springs and `shape` ([`LayoutSystem`]); the middle exceeds the resolution of the full length or
 /// none, and then both joints are one node; 0 ≤ `reach` ≤ [`CURVATURE_REACH`]; the pieces over the reach form a
 /// regular B-spline. Established by [`CurvatureArc::layout`], narrowed by [`CurvatureArc::within`], kept by
 /// [`CurvatureArc::transformed`].
@@ -326,14 +501,12 @@ struct Transition {
     per_support: Vec2,
 }
 
-/// The Gauss–Legendre rule of [`CURVATURE_LAYOUT_NODES`] nodes over [0, 1]: nodes and weights.
-fn layout_rule() -> (Vec<f64>, Vec<f64>) {
+/// The same Gauss–Legendre nodes and weights over [0, 1] for the
+/// section solve, its derivative and the interval enclosure.
+static LAYOUT_RULE: std::sync::LazyLock<[(f64, f64); CURVATURE_LAYOUT_NODES]> = std::sync::LazyLock::new(|| {
     let (nodes, weights) = gauss_legendre(CURVATURE_LAYOUT_NODES);
-    (
-        nodes.iter().map(|x| (x + 1.0) / 2.0).collect(),
-        weights.iter().map(|w| w / 2.0).collect(),
-    )
-}
+    std::array::from_fn(|i| ((nodes[i] + 1.0) / 2.0, weights[i] / 2.0))
+});
 
 /// The index of the piece of `pieces` that holds the place v: the first that does not end before it, the last beyond
 /// the end; at a break both pieces agree.
@@ -350,25 +523,62 @@ fn piece_of(pieces: &[Segment<Vec2>], v: f64) -> usize {
         .unwrap_or(pieces.len() - 1)
 }
 
-/// The integrals of [`Transition`] for the heading `heading` at the spring, the direction `sign` (+1 from A forward,
-/// −1 from B backward), the curvature `k` of the support, the curvature `kappa` of the middle and the length.
-fn transition(rule: &(Vec<f64>, Vec<f64>), heading: f64, sign: f64, k: f64, kappa: f64, length: f64) -> Transition {
-    let mut out = Transition {
-        integral: Vec2::ZERO,
-        per_length: Vec2::ZERO,
-        per_curvature: Vec2::ZERO,
-        per_support: Vec2::ZERO,
-    };
-    for (&xi, &w) in rule.0.iter().zip(&rule.1) {
-        let turned = k * xi + (kappa - k) * xi * xi / 2.0;
-        let (sin, cos) = sin_cos(heading + sign * length * turned);
-        let (e, normal) = (Vec2::new(cos, sin), Vec2::new(-sin, cos));
-        out.integral = out.integral + e * w;
-        out.per_length = out.per_length + normal * (w * turned);
-        out.per_curvature = out.per_curvature + normal * (w * xi * xi / 2.0);
-        out.per_support = out.per_support + normal * (w * (xi - xi * xi / 2.0));
+/// One end of a transition in the section plane. The direction is
+/// measured from the first spring, even on the backward transition.
+/// The integral is over a unit interval before scaling by the length.
+struct Joint<S> {
+    point: [S; 2],
+    heading: S,
+    turn: S,
+    integral: [S; 2],
+}
+
+impl<S: JetScalar> Joint<S> {
+    /// Integrate one transition. The observer accumulates the partial
+    /// derivatives in the same pass when the scalar solve needs them.
+    fn at(
+        (point, heading): ([S; 2], S),
+        (k, kappa): (S, S),
+        (length, sign): (S, f64),
+        direction: impl Fn(S) -> [S; 2],
+        mut observe: impl FnMut([S; 2], S, f64, f64),
+    ) -> Self {
+        let travel = length.scaled(sign);
+        let mut integral = [S::constant(0.0); 2];
+        for &(xi, w) in LAYOUT_RULE.iter() {
+            let turned = k.scaled(xi).plus(kappa.minus(k).scaled(xi).scaled(xi).scaled(0.5));
+            let e = direction(heading.plus(travel.times(turned)));
+            for i in 0..2 {
+                integral[i] = integral[i].plus(e[i].scaled(w));
+            }
+            observe(e, turned, xi, w);
+        }
+        let turn = length.times(k.plus(kappa)).scaled(0.5);
+        Self {
+            point: std::array::from_fn(|i| point[i].plus(integral[i].times(travel))),
+            heading: heading.plus(turn.scaled(sign)),
+            turn,
+            integral,
+        }
     }
-    out
+
+    /// The two components of the gap of the centres in units of the
+    /// middle radius, and the difference from the prescribed turn.
+    fn residual(joints: &[Self; 2], [e0, e1]: [[S; 2]; 2], kappa: S, target: S) -> [S; 3] {
+        let [a, b] = joints;
+        let gap = |i: usize| a.point[i].minus(b.point[i]).times(kappa);
+        [
+            gap(0).minus(e0[1]).plus(e1[1]),
+            gap(1).plus(e0[0]).minus(e1[0]),
+            a.turn.plus(b.turn).minus(target),
+        ]
+    }
+}
+
+/// Direction in the section plane at the given heading.
+fn direction_at(heading: f64) -> [f64; 2] {
+    let (sin, cos) = sin_cos(heading);
+    [cos, sin]
 }
 
 /// The plane of a section about the centre of the ball, in directions from it: `x` towards the spring A, `y`
@@ -436,8 +646,6 @@ impl SectionPlane {
 ///
 /// Invariant: `turn` is the angle of `end`, in (0, π) for a layout.
 struct LayoutSystem {
-    /// The Gauss–Legendre rule over a transition ([`layout_rule`]).
-    rule: (Vec<f64>, Vec<f64>),
     start: Vec2,
     end: Vec2,
     turn: f64,
@@ -458,15 +666,13 @@ struct LayoutInputRates {
 struct Transitions {
     first: Transition,
     second: Transition,
-    joints: [Vec2; 2],
-    headings: [f64; 2],
+    joints: [Joint<f64>; 2],
 }
 
 impl LayoutSystem {
     /// The system for the springs `start` and `end` in the plane, the curvatures `curvatures` there and `shape`.
     fn new(start: Vec2, end: Vec2, curvatures: [f64; 2], shape: f64) -> LayoutSystem {
         LayoutSystem {
-            rule: layout_rule(),
             start,
             end,
             turn: atan2(end.y, end.x),
@@ -484,13 +690,34 @@ impl LayoutSystem {
     fn transitions(&self, [l0, l1, kappa]: [f64; 3]) -> Transitions {
         let [h0, h1] = self.spring_headings();
         let [k0, k1] = self.curvatures;
-        let first = transition(&self.rule, h0, 1.0, k0, kappa, l0);
-        let second = transition(&self.rule, h1, -1.0, k1, kappa, l1);
+        let integrate = |p: Vec2, heading, k, length, sign| {
+            let mut t = Transition {
+                integral: Vec2::ZERO,
+                per_length: Vec2::ZERO,
+                per_curvature: Vec2::ZERO,
+                per_support: Vec2::ZERO,
+            };
+            let joint = Joint::at(
+                ([p.x, p.y], heading),
+                (k, kappa),
+                (length, sign),
+                direction_at,
+                |[x, y], turned, xi, w| {
+                    let normal = Vec2::new(-y, x);
+                    t.per_length = t.per_length + normal * (w * turned);
+                    t.per_curvature = t.per_curvature + normal * (w * xi * xi / 2.0);
+                    t.per_support = t.per_support + normal * (w * (xi - xi * xi / 2.0));
+                },
+            );
+            t.integral = Vec2::new(joint.integral[0], joint.integral[1]);
+            (t, joint)
+        };
+        let (first, a) = integrate(self.start, h0, k0, l0, 1.0);
+        let (second, b) = integrate(self.end, h1, k1, l1, -1.0);
         Transitions {
-            joints: [self.start + first.integral * l0, self.end - second.integral * l1],
-            headings: [h0 + l0 * (k0 + kappa) / 2.0, h1 - l1 * (k1 + kappa) / 2.0],
             first,
             second,
+            joints: [a, b],
         }
     }
 
@@ -499,21 +726,17 @@ impl LayoutSystem {
         let [l0, l1, kappa] = x;
         let [k0, k1] = self.curvatures;
         let t = self.transitions(x);
-        let [e0, e1] = t.headings.map(|h| {
-            let (sin, cos) = sin_cos(h);
-            Vec2::new(cos, sin)
-        });
-        let gap = (t.joints[0] - t.joints[1]) * kappa + e0.perpendicular() - e1.perpendicular();
-        let turned = l0 * (k0 + kappa) / 2.0 + l1 * (k1 + kappa) / 2.0 - self.shape * self.turn;
+        let directions = t.joints.each_ref().map(|j| direction_at(j.heading));
+        let [e0, e1] = directions.map(|[x, y]| Vec2::new(x, y));
+        let [p0, p1] = t.joints.each_ref().map(|j| Vec2::new(j.point[0], j.point[1]));
         // ∂J₀/∂L₀ = I₀ + L₀ K₀, ∂J₁/∂L₁ = −I₁ + L₁ K₁, ∂Jᵢ/∂κ = Lᵢ² Mᵢ; ∂mᵢ/∂hᵢ = −e(hᵢ).
         let d_l0 = (t.first.integral + t.first.per_length * l0) * kappa - e0 * ((k0 + kappa) / 2.0);
         let d_l1 = (t.second.integral - t.second.per_length * l1) * kappa - e1 * ((k1 + kappa) / 2.0);
-        let d_kappa = (t.joints[0] - t.joints[1])
-            + (t.first.per_curvature * (l0 * l0) - t.second.per_curvature * (l1 * l1)) * kappa
+        let d_kappa = (p0 - p1) + (t.first.per_curvature * (l0 * l0) - t.second.per_curvature * (l1 * l1)) * kappa
             - e0 * (l0 / 2.0)
             - e1 * (l1 / 2.0);
         (
-            [gap.x, gap.y, turned],
+            Joint::residual(&t.joints, directions, kappa, self.shape * self.turn),
             [
                 [d_l0.x, d_l1.x, d_kappa.x],
                 [d_l0.y, d_l1.y, d_kappa.y],
@@ -528,10 +751,8 @@ impl LayoutSystem {
     fn input_rate(&self, x: [f64; 3], rates: &LayoutInputRates) -> [f64; 3] {
         let [l0, l1, kappa] = x;
         let t = self.transitions(x);
-        let [e0, e1] = t.headings.map(|h| {
-            let (sin, cos) = sin_cos(h);
-            Vec2::new(cos, sin)
-        });
+        let directions = t.joints.each_ref().map(|j| direction_at(j.heading));
+        let [e0, e1] = directions.map(|[x, y]| Vec2::new(x, y));
         let [k0_rate, k1_rate] = rates.curvatures;
         let gap = Vec2::new(rates.start * kappa, 0.0) - rates.end * kappa
             + (t.second.integral.perpendicular() * (kappa * l1) + e1) * rates.turn
@@ -564,7 +785,8 @@ impl CurvatureArc {
     /// [`LayoutError::NoLayout`] where the springs do not span a turn in (0, π) about the centre, where Newton does not
     /// converge, where a length of a transition is not above the linear resolution or the curvature of the middle not
     /// above the parameter resolution over the size of the ball, or where the curve of the band itself is not a
-    /// regular B-spline.
+    /// regular B-spline. [`LayoutError::Unresolved`] where the middle has a length but its derivative
+    /// cannot be proved to point along the chord throughout.
     ///
     /// # Cost
     /// Newton on three unknowns, a few steps of two transitions over [`CURVATURE_LAYOUT_NODES`] nodes each, and the
@@ -598,12 +820,19 @@ impl CurvatureArc {
             Comparison::Less | Comparison::Within => return Err(LayoutError::NoLayout),
         }
         let circle = shape * turn * size;
+        // The closure in units of the middle radius and the turn in radians are dimensionless.
+        // Resolve both at the scale of the normalized knots before forming the Hermite pieces.
+        let target = smaller_exact(
+            CORRECTOR_TARGET / size,
+            PARAMETER_RESOLUTION,
+            "the layout must meet both the spatial and normalized targets",
+        );
         let [l0, l1, kappa] = Newton::solve(
             |x: &[f64; 3]| system.equations(*x),
             [circle, circle, 1.0 / size],
             [0.0; 3],
             [f64::INFINITY; 3],
-            CORRECTOR_TARGET / size,
+            target,
         )
         .map_err(|_| LayoutError::NoLayout)?;
         let positive = |value: f64, tol: f64| classify(value, tol) == Comparison::Greater;
@@ -631,11 +860,12 @@ impl CurvatureArc {
         };
         let middle = (1.0 - shape) * turn / kappa;
         let band = l0 + middle + l1;
-        let j1 = joint(transitions.joints[1], transitions.headings[1]);
-        // A middle within the sliver of the band is dropped: the first transition ends at the second joint, which lies
-        // within that sliver of the first.
-        let (j0, middle) = match classify(middle, MIDDLE_SLIVER * band) {
-            Comparison::Greater => (joint(transitions.joints[0], transitions.headings[0]), middle),
+        let at_joint = |j: &Joint<f64>| joint(Vec2::new(j.point[0], j.point[1]), j.heading);
+        let j1 = at_joint(&transitions.joints[1]);
+        // The two knots must be distinct across the full parameter interval, even
+        // on a short section. Unresolved joints share the second node and its jet.
+        let (j0, middle) = match classify(middle, parameter_resolution_at(band)) {
+            Comparison::Greater => (at_joint(&transitions.joints[0]), middle),
             Comparison::Less | Comparison::Within => (j1, 0.0),
         };
         let arc = CurvatureArc {
@@ -653,7 +883,35 @@ impl CurvatureArc {
             g3,
             reach: CURVATURE_REACH,
         };
+        if arc.has_middle() {
+            // The chord of the circular middle points along the bisector of its end tangents.
+            // Project the unscaled control differences before division by the span. Closure
+            // error relative to a short span can otherwise reverse the middle of the Curve.
+            let (sin, cos) = sin_cos((transitions.joints[0].heading + transitions.joints[1].heading) / 2.0);
+            let piece = arc.plane_piece([1, 2]);
+            let advances = piece.points[..=piece.degree()].windows(2).all(|pair| {
+                let x = Range::point(pair[1].x).minus(Range::point(pair[0].x));
+                let y = Range::point(pair[1].y).minus(Range::point(pair[0].y));
+                let projection = x.scaled(cos).plus(y.scaled(sin));
+                LowerBound::new(projection.lo()).exceeds(UpperBound::ZERO)
+            });
+            if !advances {
+                return Err(LayoutError::Unresolved);
+            }
+        }
         arc.within(|_| true).ok_or(LayoutError::NoLayout)
+    }
+
+    /// The fraction of the turn assigned to both transitions together.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn fraction(section: &pm_geometry::CurvatureArc) {
+    /// assert!((0.0..=1.0).contains(&section.shape()));
+    /// # }
+    /// ```
+    pub fn shape(&self) -> f64 {
+        self.shape
     }
 
     /// The radius of the middle arc, 1/κ.
@@ -693,8 +951,8 @@ impl CurvatureArc {
     /// `motion` is finite.
     ///
     /// # Cost
-    /// The two transitions twice over [`CURVATURE_LAYOUT_NODES`] nodes, a solution of three equations; a few
-    /// allocations for the rule.
+    /// The two transitions twice over [`CURVATURE_LAYOUT_NODES`] nodes and a solve of three equations.
+    /// The shared rule allocates only on first use.
     ///
     /// # Examples
     /// ```
@@ -917,22 +1175,21 @@ impl CurvatureArc {
         self.centre + self.x * q.x + self.y * q.y
     }
 
-    /// The pieces of the curve in the plane, over the band: the Hermite polynomials between the jets of the nodes,
-    /// each over its interval of v ([`CurvatureArc::spans`]). Two where the middle is dropped, three otherwise.
-    fn plane_pieces(&self) -> Vec<Segment<Vec2>> {
+    /// One Hermite polynomial between consecutive nodes in the plane of the section.
+    fn plane_piece(&self, [from, to]: [usize; 2]) -> Segment<Vec2> {
         let derivatives = if self.g3 { G2_JET + 1 } else { G2_JET };
         let breaks = self.breaks();
-        self.spans()
-            .iter()
-            .map(|&[from, to]| {
-                Segment::hermite(
-                    breaks[from],
-                    breaks[to],
-                    &self.nodes[from].jet()[..derivatives],
-                    &self.nodes[to].jet()[..derivatives],
-                )
-            })
-            .collect()
+        Segment::hermite(
+            breaks[from],
+            breaks[to],
+            &self.nodes[from].jet()[..derivatives],
+            &self.nodes[to].jet()[..derivatives],
+        )
+    }
+
+    /// The pieces of the Curve over the band in its plane. Two where the middle is dropped.
+    fn plane_pieces(&self) -> Vec<Segment<Vec2>> {
+        self.spans().iter().map(|&span| self.plane_piece(span)).collect()
     }
 
     /// The places v of the nodes: the spring A, the joints J₀ and J₁ (one place where the middle is dropped) and the
@@ -1472,6 +1729,88 @@ mod tests {
     }
 
     #[test]
+    fn one_transverse_basis_preserves_both_layouts_of_a_translating_section() {
+        let motion = LayoutMotion {
+            centre: Vec3::Z,
+            springs: [Vec3::Z; 2],
+            curvatures: [0.0; 2],
+        };
+        let stations = [0.5, 1.0].map(|shape| {
+            let arc = wedge(PI / 2.0, [PLANE; 2], shape, false);
+            CurvatureStation {
+                arc,
+                rate: arc.rate(&motion).unwrap(),
+            }
+        });
+        let both = CurvatureFit::project(&stations).unwrap();
+        assert!(!both.error.unresolved_orientation);
+        assert!(both.error.position <= pm_numerics::TRANSVERSE_FIT_ACCURACY);
+        assert!(both.error.velocity <= pm_numerics::CORRECTOR_TARGET);
+        let reversed = CurvatureFit::project(&[stations[1], stations[0]]).unwrap();
+        assert_eq!(both.basis, reversed.basis);
+        for (i, s) in stations.iter().enumerate() {
+            assert_eq!(both.rows[i], reversed.rows[1 - i]);
+            let exact = s.arc.curve();
+            let scale = s.arc.contact_places().1;
+            for [position, velocity] in both.pieces(i) {
+                let (l, h) = position.range();
+                for v in [l, (l + h) / 2.0, h] {
+                    let p = exact.eval(v * scale);
+                    assert!(p.dist(position.value(v)) <= pm_numerics::TRANSVERSE_FIT_ACCURACY);
+                    assert!(velocity.value(v).dist(Vec3::Z) <= pm_numerics::CORRECTOR_TARGET);
+                }
+            }
+        }
+        let [a, b] = stations.map(|s| CurvatureFit::project(&[s]).unwrap());
+        assert_eq!(a.common_basis([]).unwrap(), a.basis);
+        let common = a.common_basis([&b.basis]).unwrap();
+        assert_eq!(common, b.common_basis([&a.basis]).unwrap());
+        assert_eq!(common.range(), both.basis.range());
+        for source in [&a.basis, &b.basis] {
+            for (_, v, _) in source.intervals().skip(1) {
+                assert!(common.intervals().any(|(_, t, _)| t == v));
+            }
+        }
+    }
+
+    #[test]
+    fn a_section_between_stations_is_checked_on_the_delivered_net() {
+        let station = |u, shape| {
+            let motion = LayoutMotion {
+                centre: Vec3::Z,
+                springs: [Vec3::Z; 2],
+                curvatures: [0.0; 2],
+            };
+            let centre = Vec3::Z * u;
+            let contacts = springs(PI / 2.0).map(|p| p + centre);
+            let arc = CurvatureArc::layout(centre, contacts, [PLANE; 2], shape, false).unwrap();
+            CurvatureStation {
+                arc,
+                rate: arc.rate(&motion).unwrap(),
+            }
+        };
+        let ts = [0.0, 0.5, 1.0];
+        for shape in [0.5, 1.0] {
+            let fit = CurvatureFit::project(&ts.map(|u| station(u, shape))).unwrap();
+            let band = CurvatureFit::surface(&ts, Arc::new(fit.basis), &fit.rows, false, [None; 2]).unwrap();
+            for u in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let bound = station(u, shape).residual(&band, u);
+                assert!(!bound.unresolved_orientation);
+                assert!(bound.position <= pm_numerics::TRANSVERSE_FIT_ACCURACY);
+                assert!(bound.velocity <= pm_numerics::CORRECTOR_TARGET);
+                let shifted = station(u + 1.0, shape).residual(&band, u);
+                assert!(shifted.position >= 1.0);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "at least one station")]
+    fn a_transverse_projection_requires_a_station() {
+        let _ = CurvatureFit::project(&[]);
+    }
+
+    #[test]
     fn the_rates_of_a_section_are_those_of_differences_of_its_layouts_in_both_directions() {
         // For each shape (with a middle, and shape 1 without), the rates of the lengths, of κ and of the points at
         // fixed normalized places, beyond the springs too, against central differences of the layouts at u ± h. The
@@ -1581,6 +1920,54 @@ mod tests {
     }
 
     #[test]
+    fn strip_limits_and_held_boundaries_preserve_the_same_translation() {
+        use crate::{Frame, Plane};
+        let walls = [Vec3::X, Vec3::Y].map(|n| Plane::new(Frame::new(n, n, Vec3::Z).unwrap()));
+        let jets = walls.map(|p| p.derivatives(0.0, 0.0, 3));
+        let balls = [0.0, 1.0, 2.0].map(|u| {
+            let centre = Vec3::Z * u;
+            SectionSolution {
+                u,
+                rate: [1.0, 0.0, 1.0, 0.0],
+                ball_rate: Vec3::Z,
+                contact_rates: [Vec3::Z; 2],
+                ..at_rest(centre, [centre + Vec3::X, centre + Vec3::Y], [u, 0.0, u, 0.0])
+            }
+        });
+        let sections = balls.map(|s| CurvatureStation::from_derivatives(jets.each_ref(), &s, 0.5).unwrap());
+        let [a, m, b] = sections;
+        let whole = CurvatureStrip::interpolate(&balls, &sections, &[], false, [None; 2])
+            .unwrap()
+            .pop()
+            .unwrap();
+        let halves = CurvatureStrip::interpolate(&balls, &[a, m, m, b], &[1], false, [None; 2]).unwrap();
+        assert_eq!(halves.len(), 2);
+        for i in [0, 1] {
+            let held = halves[1 - i].boundary(i);
+            let mut ends = [None; 2];
+            ends[1 - i] = Some(&held);
+            let added = CurvatureStrip::interpolate(&balls[i..=i + 1], &sections[i..=i + 1], &[], false, ends)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let join = added.boundary(1 - i);
+            assert_eq!(join.u, 1.0);
+            assert_eq!(join.rows[0], held.rows[0]);
+            for side in [0, 1] {
+                assert_eq!(join.images[side][0], Vec2::X);
+                assert!((join.images[side][1] - Vec2::X).length() < CORRECTOR_TARGET);
+                assert!(join.images[side][2].length() < CORRECTOR_TARGET);
+            }
+            for strip in [&halves[i], &added] {
+                let u = i as f64 + 0.5;
+                for v in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                    assert!(strip.net.eval(u, v).dist(whole.net.eval(u, v)) < CORRECTOR_TARGET);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_station_needs_a_plane_of_its_springs_and_supports_that_resolve_their_tangents() {
         use crate::{Cone, Frame, test_support::plane};
         // The corner of the planes z = 0 and x = 0 with the ball of radius 1 in it: a station at rest, its springs the
@@ -1591,6 +1978,18 @@ mod tests {
         let x = [0, 1].map(|k| [&floor, &wall][k].uv_of(contacts[k], Vec2::ZERO).expect("on the plane"));
         let s = at_rest(ball, contacts, [x[0].x, x[0].y, x[1].x, x[1].y]);
         let station = CurvatureStation::at([&floor, &wall], &s, 0.5).expect("a station");
+        for other in [-1.0, 1.0] {
+            assert_eq!(
+                CurvatureStation::toward([&floor, &wall], &s, 0.5, other).unwrap(),
+                station
+            );
+        }
+        for interval in [Range::new(-1.0, 0.0), Range::new(-1.0, 1.0), Range::new(0.0, 1.0)] {
+            assert_eq!(
+                CurvatureStation::on_interval([&floor, &wall], &s, 0.5, interval),
+                Ok(station)
+            );
+        }
         assert!(station.arc.point_normalized(-1.0).dist(contacts[0]) < 1e-12);
         assert!((station.arc.middle_radius() * curvature_spring_ratio(0.5) - 1.0).abs() < 1e-9);
         assert!(station.rate.lengths().iter().all(|l| l.abs() < 1e-12), "at rest");
@@ -1701,6 +2100,84 @@ mod tests {
             assert!(curve.eval(v).dist(arc.point(v)) < 1e-12, "at {v}");
         }
         assert!(arc.point(a).dist(springs(2.0)[0]) < 1e-15 && arc.point(b).dist(springs(2.0)[1]) < 1e-12);
+    }
+
+    #[test]
+    fn the_short_middle_runs_towards_the_second_spring_in_both_orientations() {
+        // The middle turns by the remaining share of the angle. A closure error small
+        // compared to the ball can reverse a span whose length is of that same order.
+        for (turn, curvature) in [(0.1, -0.5), (FRAC_PI_2, 1.0 / 3.0), (2.8, 0.1)] {
+            for size in [1.0, 100.0] {
+                for reverse in [false, true] {
+                    let mut contacts = springs(turn).map(|p| p * size);
+                    let mut jets = [
+                        SpringJet {
+                            curvature: curvature / size,
+                            rate: 0.0,
+                        },
+                        PLANE,
+                    ];
+                    if reverse {
+                        contacts.reverse();
+                        jets.reverse();
+                    }
+                    for g3 in [false, true] {
+                        // Hold the middle turn fixed across the different angles at the springs.
+                        for angle in [1e-6, 1e-8, 1e-10, 1e-11, 0.0] {
+                            let fraction = angle / turn;
+                            let arc = CurvatureArc::layout(Vec3::ZERO, contacts, jets, 1.0 - fraction, g3)
+                                .expect("a regular layout up to the join");
+                            let [_, a, b, _] = arc.breaks();
+                            let mid = (a + b) / 2.0;
+                            let curve = arc.curve();
+                            assert!(curve.eval(mid).dist(arc.point(mid)) < CORRECTOR_TARGET);
+                            let along = contacts[1] - contacts[0];
+                            assert!(curve.derivative(mid).dot(along) > 0.0);
+                            assert_eq!(arc.has_middle(), fraction != 0.0);
+                            if arc.has_middle() {
+                                let forward = arc.nodes[1].tangent + arc.nodes[2].tangent;
+                                assert!(arc.plane_piece([1, 2]).hodograph().hull().all(|v| v.dot(forward) > 0.0));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_resolution_of_the_whole_section_separates_the_two_middle_knots() {
+        let turn = 0.1;
+        for (size, separate) in [(1.0, false), (100.0, true)] {
+            let mut points = springs(turn).map(|p| p * size);
+            let mut jets = [
+                SpringJet {
+                    curvature: -0.5 / size,
+                    rate: 0.0,
+                },
+                PLANE,
+            ];
+            for _ in 0..2 {
+                for g3 in [false, true] {
+                    let section = |shape| {
+                        CurvatureArc::layout(Vec3::ZERO, points, jets, shape, g3).expect("regular short section")
+                    };
+                    let arc = section(1.0 - 1e-11);
+                    assert_eq!(arc.has_middle(), separate);
+                    let limit = section(1.0);
+                    let curve = arc.curve();
+                    let [start, a, b, end] = arc.breaks();
+                    assert_eq!(a < b, separate);
+                    for t in [start, a, (a + b) / 2.0, b, end] {
+                        assert!(curve.eval(t).dist(arc.point(t)) < CORRECTOR_TARGET);
+                        assert!(curve.eval(t).dist(limit.point(t)) < CORRECTOR_TARGET);
+                        assert!(curve.derivative(t).dot(points[1] - points[0]) > 0.0);
+                    }
+                }
+                points.reverse();
+                jets.reverse();
+            }
+        }
     }
 
     #[test]

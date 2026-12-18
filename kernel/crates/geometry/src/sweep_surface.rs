@@ -1517,6 +1517,15 @@ impl SweepMotion {
         }
     }
 
+    /// Whether every carried point follows an affine line or a single circular motion in
+    /// the spine parameter, including a stationary point. A fixed binormal on a circle
+    /// carries the entire frame by the rotation of the spine.
+    pub(crate) fn has_conic_paths(&self) -> bool {
+        self.untwisted()
+            && (matches!(self.spine, Curve::Line(_))
+                || (matches!(self.spine, Curve::Circle(_)) && self.binormal == Binormal::Fixed))
+    }
+
     /// True if the twist is none at all: a rate of exactly 0 or no whole turn.
     pub fn untwisted(&self) -> bool {
         match self.twist {

@@ -1,0 +1,518 @@
+//! Compare a fitted strip on two smooth support charts with its moving
+//! prescription, retaining the longitudinal interval of a failed proof.
+
+use super::{BLEND_MARCH_HALVINGS, Build, curvature_fit::Ends, longitudinal::within};
+use pm_geometry::{
+    BlendBuild, BlendGuide, BlendStart, CurvatureStrip, NurbsSurface, Patch, SectionRejection, SectionSolution,
+};
+use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, equal_exact};
+
+pub use pm_geometry::CurvatureBounds;
+
+/// A fitted strip and the checks on its accepted polynomial rows.
+/// [`GeometricAlgorithmsBlendBuild::fitted_curvature_strips`] obtains
+/// both from one trial. Only [`CurvatureBounds::transverse_range`]
+/// has verified reach, even where the polynomial net continues farther.
+pub struct FittedCurvatureStrip {
+    /// Prescribed section at the lower end approached from inside.
+    pub reference: pm_geometry::CurvatureArc,
+    /// The polynomial Surface and PCurves on the two solver supports.
+    pub strip: CurvatureStrip,
+    /// Position and reach over the entire longitudinal interval.
+    pub bounds: CurvatureBounds,
+}
+
+impl FittedCurvatureStrip {
+    /// Confine the fitted Surface to its proven common reach after
+    /// checking the complete polynomial rows. The PCurves are unchanged.
+    ///
+    /// # Returns
+    /// A strip whose open sides stop searches at the ends of the data.
+    /// The polynomial pieces and all parameter values remain unchanged.
+    ///
+    /// # Preconditions
+    /// The strip and bounds are one result of
+    /// [`GeometricAlgorithmsBlendBuild::fitted_curvature_strips`].
+    ///
+    /// # Cost
+    /// Constant time with sole ownership of the net. If the Surface
+    /// is shared, cloning it copies the control points and its caches.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn check(fit: pm_geometric_algorithms::FittedCurvatureStrip) {
+    /// use pm_geometry::SurfaceEval;
+    /// use pm_numerics::Box2;
+    /// let range = fit.bounds.transverse_range();
+    /// let strip = fit.into_data();
+    /// let domain = strip.net.domain(Box2::unbounded());
+    /// assert_eq!(domain.range.min.y,range.lo());
+    /// assert_eq!(domain.range.max.y,range.hi());
+    /// # }
+    /// ```
+    pub fn into_data(self) -> CurvatureStrip {
+        let CurvatureStrip {
+            net, centres, springs, ..
+        } = self.strip;
+        let mut region = net.knot_range();
+        let range = self.bounds.transverse_range();
+        region.min.y = range.lo();
+        region.max.y = range.hi();
+        let limited = std::sync::Arc::unwrap_or_clone(net).limited_to_data(region);
+        CurvatureStrip {
+            motion: Some(self.bounds),
+            net: limited.into(),
+            centres,
+            springs,
+        }
+    }
+}
+
+/// Checks that need the ball solve and the definition, independent of the
+/// representation of the fitted Surface.
+pub trait GeometricAlgorithmsBlendBuild {
+    /// Fit curvature-continuous sections and both support PCurves over
+    /// the selected Edge. Check the prescribed motion and both solver
+    /// contacts over each complete row, including after coarsening.
+    ///
+    /// # Parameters
+    /// - `shape` is the transition share of the curvature layout.
+    /// - `joints` lists the interior guide parameters at support changes
+    ///   where one-sided section velocities are required.
+    ///
+    /// # Returns
+    /// One candidate per smooth interval in increasing u. Adjacent
+    /// candidates share their end Curve on a common basis and have a
+    /// single inverse over the fitted domains, modulo a period. The result
+    /// still needs the checks on the given supports, on the shared
+    /// sections and on the material retained after trimming.
+    ///
+    /// # Preconditions
+    /// As for [`Self::verified_curvature_strip`] with a regular ball.
+    /// The interior joints are strictly increasing and resolved. At
+    /// each joint the ball solution is C1 and the supports are C2 with
+    /// smooth incident cells. A periodic selection has no interior
+    /// joints and covers one smooth period with at least two spans.
+    ///
+    /// # Errors
+    /// [`SectionRejection::Layout`] identifies the first unresolved
+    /// station and its layout failure. [`SectionRejection::Inverse`]
+    /// gives the first unresolved pair of patches. [`SectionRejection::Spring`]
+    /// identifies a failed contact check, with its interval and evidence.
+    /// Other rejections identify a failed march, interpolation or motion check.
+    ///
+    /// # Cost
+    /// One [`CurvatureStrip::interpolate`] and a scan of all candidate
+    /// rows per trial. Station solves are cached across trials. In addition
+    /// to the current and trial nets, store the marched stations and one
+    /// row of patches for the comparison with the moving section,
+    /// plus one set of bounds per fitted row of each trial.
+    /// The final inverse check uses [`NurbsSurface::inverse_bounds`].
+    ///
+    /// # Examples
+    /// ```
+    /// # fn fit(build: &pm_geometry::BlendBuild) {
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendBuild;
+    /// let strips = build.fitted_curvature_strips(0.5, &[]).expect("one regular strip");
+    /// assert_eq!(strips.len(), 1);
+    /// # }
+    /// ```
+    fn fitted_curvature_strips(
+        &self,
+        shape: f64,
+        joints: &[f64],
+    ) -> Result<Vec<FittedCurvatureStrip>, SectionRejection>;
+
+    /// Check the entire fitted strip against the moving curvature section
+    /// on the two solver supports. Repeat the ball march at the knots and
+    /// bisect the proof intervals until their enclosures suffice.
+    ///
+    /// # Parameters
+    /// - `net` is the candidate strip in the space of the definition.
+    /// - `shape` is the transition share of the curvature layout.
+    ///
+    /// # Returns
+    /// Bounds on the represented polynomial pieces including their
+    /// continuations. Only the common reach on each side is certified
+    /// usable. Contact continuity and material side need separate proofs.
+    ///
+    /// # Preconditions
+    /// An Edge-guided ball between two regular Surface supports, with
+    /// the size of the spring ball, no run-outs and 0 < shape ≤ 1.
+    /// The polynomial biquintic net covers the full selected interval
+    /// in u and at least the two springs v = ±1. The guide and support
+    /// charts satisfy [`pm_geometry::BlendDefinition::curvature_section_error`].
+    ///
+    /// # Errors
+    /// [`SectionRejection`] retains the first failed solve or march,
+    /// or the interval where position, forward motion or continuation
+    /// could not be established. Exhaustion establishes no size limit.
+    ///
+    /// # Cost
+    /// For n rows and m transverse patches per row, store n station
+    /// solutions and one row of m patches. Each trial interval needs
+    /// one march to its midpoint and one comparison against all m patches.
+    /// The bisection stack is bounded by [`BLEND_MARCH_HALVINGS`].
+    ///
+    /// # Examples
+    /// ```
+    /// # fn check(build: &pm_geometry::BlendBuild, strip: &pm_geometry::NurbsSurface) {
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendBuild;
+    /// let checked = build.verified_curvature_strip(strip, 0.5).expect("a regular fitted strip");
+    /// assert!(checked.position.value() <= pm_numerics::FIT_ACCURACY);
+    /// # }
+    /// ```
+    fn verified_curvature_strip(&self, net: &NurbsSurface, shape: f64) -> Result<CurvatureBounds, SectionRejection>;
+}
+
+impl GeometricAlgorithmsBlendBuild for BlendBuild {
+    fn fitted_curvature_strips(
+        &self,
+        shape: f64,
+        joints: &[f64],
+    ) -> Result<Vec<FittedCurvatureStrip>, SectionRejection> {
+        let build = Build::of(self);
+        let definition = self.definition();
+        let mut ends = Vec::with_capacity(joints.len() + 2);
+        ends.push(definition.t0());
+        ends.extend_from_slice(joints);
+        ends.push(definition.t1());
+        assert!(
+            ends.windows(2)
+                .all(|p| match pm_numerics::compare_parameters(p[0], p[1]) {
+                    pm_numerics::Comparison::Less => true,
+                    pm_numerics::Comparison::Within | pm_numerics::Comparison::Greater => false,
+                }),
+            "interior joints divide the selection into ordered intervals"
+        );
+        let limits = Ends::initial(definition.is_closed());
+        let (nets, checks) = build.fit_and_check(shape, limits, &ends)?;
+        let surfaces: Vec<_> = nets.iter().map(|n| n.spline()).collect();
+        NurbsSurface::inverse_bounds(&surfaces).map_err(|(first, second)| SectionRejection::Inverse {
+            patches: [first, second],
+        })?;
+        let mut rows = checks.into_iter();
+        let strips = nets
+            .into_iter()
+            .map(|net| {
+                let count = net.stations.len() - 1;
+                let bounds = rows
+                    .by_ref()
+                    .take(count)
+                    .reduce(CurvatureBounds::combined)
+                    .expect("each accepted strip covers at least one checked row");
+                FittedCurvatureStrip {
+                    reference: net.reference,
+                    strip: net.strip,
+                    bounds,
+                }
+            })
+            .collect();
+        assert_eq!(rows.len(), 0, "every verified row belongs to one strip");
+        Ok(strips)
+    }
+
+    fn verified_curvature_strip(&self, net: &NurbsSurface, shape: f64) -> Result<CurvatureBounds, SectionRejection> {
+        let build = Build::of(self);
+        let definition = self.definition();
+        let range = (definition.t0(), definition.t1());
+        assert!(
+            equal_exact(
+                &net.u_knots().range(),
+                &range,
+                "the represented interval must equal the selected interval"
+            ),
+            "the strip must cover the entire selection"
+        );
+        build.check_rows(net, shape, None)
+    }
+}
+
+/// Bounds from a single interpolant, indexed by its centre pieces.
+/// Only fully checked rows have an entry. The stations come from
+/// the same exact table for every trial on one smooth interval.
+struct CheckedRows {
+    strip: CurvatureStrip,
+    rows: Vec<Option<CurvatureBounds>>,
+}
+
+impl CheckedRows {
+    fn new(strip: &CurvatureStrip) -> Self {
+        Self {
+            strip: strip.clone(),
+            rows: vec![None; strip.centres.coefficients().len()],
+        }
+    }
+
+    fn transfer(&self, strip: &CurvatureStrip, span: Range) -> Option<CurvatureBounds> {
+        let i = self.strip.centres.piece(span.hi());
+        let next = self.rows[i]?.on_replacement(&self.strip, strip, span)?;
+        Self::accepts(&next).then_some(next)
+    }
+
+    /// The common error and reach budgets for a complete row or any part of it.
+    fn accepts(bounds: &CurvatureBounds) -> bool {
+        within(bounds.position.value())
+            && bounds
+                .reach
+                .iter()
+                .all(|length| length.exceeds(UpperBound::new(PARAMETER_RESOLUTION)))
+    }
+}
+
+/// Adjacent trials of one smooth interval. Retain two shared nets
+/// and O(rows) bounds, independent of the number of refinements.
+#[derive(Default)]
+struct Trials {
+    previous: Option<CheckedRows>,
+    current: Option<CheckedRows>,
+}
+
+impl Trials {
+    fn check(
+        &mut self,
+        strip: &CurvatureStrip,
+        span: Range,
+        verify: impl FnOnce() -> Result<CurvatureBounds, SectionRejection>,
+    ) -> Result<CurvatureBounds, SectionRejection> {
+        if self
+            .current
+            .as_ref()
+            .is_none_or(|c| !std::sync::Arc::ptr_eq(&c.strip.net, &strip.net))
+        {
+            self.previous = self.current.replace(CheckedRows::new(strip));
+        }
+        let bounds = match self.previous.as_ref().and_then(|p| p.transfer(strip, span)) {
+            Some(moved) => moved,
+            None => verify()?,
+        };
+        let row = strip.centres.piece(span.hi());
+        self.current.as_mut().expect("the current net has a row table").rows[row] = Some(bounds);
+        Ok(bounds)
+    }
+}
+
+impl Build<'_> {
+    /// Fit a core or continuation with the same row and spring checks.
+    fn fit_and_check(
+        &self,
+        shape: f64,
+        limits: Ends<'_>,
+        ends: &[f64],
+    ) -> Result<(Vec<super::curvature_fit::Net>, Vec<CurvatureBounds>), SectionRejection> {
+        let mut row = Vec::new();
+        let mut trials = std::collections::BTreeMap::new();
+        let (nets, checks) = self.curvature_fit(shape, limits, ends, |net, interval| {
+            let at = pm_numerics::total_order_key(net.strip.centres.range().0);
+            let one = trials.entry(at).or_insert_with(Trials::default);
+            one.check(&net.strip, Range::new(interval.0, interval.1), || {
+                net.verify_motion(self, interval, &mut row, |patches, samples| {
+                    self.definition
+                        .curvature_section_error(patches, shape, samples, Some(&net.strip.centres), within)
+                })
+            })
+        })?;
+        Ok((nets, checks))
+    }
+
+    /// Check the final controls after any change of basis or of domain.
+    fn check_rows(
+        &self,
+        net: &NurbsSurface,
+        shape: f64,
+        centres: Option<&pm_geometry::Pieces<pm_numerics::Vec3>>,
+    ) -> Result<CurvatureBounds, SectionRejection> {
+        let mut breaks = vec![net.u_knots().range().0];
+        breaks.extend(net.u_knots().intervals().map(|(_, _, b)| b));
+        let stations = self.curvature_stations(&breaks)?;
+        let mut all: Option<CurvatureBounds> = None;
+        let mut row = Vec::new();
+        for pair in stations.windows(2) {
+            row.clear();
+            row.extend(net.patch_row(pair[0].u));
+            let bounds = self.verify_row(
+                &row,
+                [pair[0], pair[1]],
+                |r, samples| {
+                    self.definition
+                        .curvature_section_error(r, shape, samples, centres, |_| true)
+                },
+                |_, _| {},
+            )?;
+            all = Some(all.map_or(bounds, |previous| previous.combined(bounds)));
+        }
+        Ok(all.expect("the selected interval has at least one row"))
+    }
+
+    /// March from the original spring solve, hold the outer jet, then
+    /// check the actual controls of the union, including the old rows.
+    fn continued_strip(
+        &self,
+        strip: &CurvatureStrip,
+        reference: pm_geometry::CurvatureArc,
+        end: usize,
+        ends: [f64; 2],
+    ) -> Result<CurvatureStrip, pm_geometry::BlendSurfaceError> {
+        use super::GeometricAlgorithmsCurvatureStrip;
+        use pm_geometry::{BlendSurfaceError, SectionStop, SupportSide};
+        let boundary = strip.boundary(end);
+        let mut limits = Ends::initial(false);
+        limits.joins[1 - end] = Some(&boundary);
+        let failed = |why| BlendSurfaceError::NoSection(SectionStop::unresolved(boundary.u, why));
+        let shape = reference.shape();
+        let (mut spans, checks) = self.fit_and_check(shape, limits, &ends).map_err(failed)?;
+        let mut span = spans.pop().expect("a single interval gives one span");
+        span.strip.motion = checks.into_iter().reduce(CurvatureBounds::combined);
+        let strip = strip.continued_by(&span.strip, end).map_err(failed)?;
+        NurbsSurface::inverse_bounds(&[strip.net.as_ref()])
+            .map_err(|(a, b)| failed(SectionRejection::Inverse { patches: [a, b] }))?;
+        let bounds = match strip.motion.filter(CheckedRows::accepts) {
+            Some(bounds) => bounds,
+            None => self
+                .check_rows(&strip.net, shape, Some(&strip.centres))
+                .map_err(failed)?,
+        };
+        let data = FittedCurvatureStrip {
+            reference,
+            strip,
+            bounds,
+        }
+        .into_data();
+        let (lo, hi) = data.net.u_knots().range();
+        for side in [SupportSide::Left, SupportSide::Right] {
+            data.verified_spring(self.definition, side, Range::new(lo, hi))?;
+        }
+        Ok(data)
+    }
+
+    /// Advance in the prescribed chunks while both the guide and the
+    /// verified strip continue. A failed trial leaves the previous
+    /// verified end available to the caller.
+    pub(super) fn extend_curvature(
+        &self,
+        core: &CurvatureStrip,
+        reference: pm_geometry::CurvatureArc,
+        window: [f64; 2],
+    ) -> Option<CurvatureStrip> {
+        use pm_geometry::CurveEval;
+        if self.definition.is_closed() {
+            return None;
+        }
+        let mut result = None;
+        for (end, wanted) in window.into_iter().enumerate() {
+            let ahead = end == 1;
+            for k in 1.. {
+                let current = result.as_ref().unwrap_or(core);
+                let (lo, hi) = current.net.u_knots().range();
+                let at = [lo, hi][end];
+                if !super::needs_extension(ahead, wanted, at) {
+                    break;
+                }
+                let target = self.definition.chunk_end(ahead, k);
+                if !super::needs_extension(ahead, target, at) {
+                    continue;
+                }
+                let span = Range::spanning(at, target);
+                let Some(range) = self.definition.edge().domain(span.lo(), span.hi()).range else {
+                    break;
+                };
+                let next = [range.lo(), range.hi()][end];
+                if !super::needs_extension(ahead, next, at) {
+                    break;
+                }
+                let Ok(strip) = self.continued_strip(current, reference, end, [range.lo(), range.hi()]) else {
+                    break;
+                };
+                result = Some(strip);
+                if !equal_exact(&next, &target, "the guide clipped the requested chunk") {
+                    break;
+                }
+            }
+        }
+        result
+    }
+
+    /// March a regular Edge-guided chunk from the prescribed starting
+    /// end. Return the stations in increasing u for interpolation and proof.
+    pub(super) fn curvature_stations(&self, breaks: &[f64]) -> Result<Vec<SectionSolution>, SectionRejection> {
+        let definition = self.definition;
+        assert!(
+            matches!(definition.guide(), BlendGuide::Edge) && !matches!(definition.start(), BlendStart::RunOuts(_)),
+            "a regular strip uses the normal planes of the selected Edge"
+        );
+        let at = self.start_parameter();
+        let from_end = equal_exact(
+            &at,
+            &definition.t1(),
+            "the prescribed start at the upper end marches in reverse",
+        );
+        let first = self.first().map_err(|error| SectionRejection::Solve { at, error })?;
+        let initial = breaks[if from_end { breaks.len() - 1 } else { 0 }];
+        let start = if equal_exact(&at, &initial, "a core starts at the prescribed station itself") {
+            first
+        } else {
+            self.march_trailed(&first, initial, None, None)
+                .map_err(|failure| failure.rejection())?
+        };
+        let (mut stations, stop) = self.march_breaks(breaks, start);
+        if let Some((_, failure)) = stop {
+            return Err(failure.rejection);
+        }
+        if from_end {
+            stations.reverse();
+        }
+        Ok(stations)
+    }
+
+    /// Bisect only the proof interval. Its original patches stay fixed.
+    /// Each accepted interval contributes once to the aggregate bounds.
+    ///
+    /// # Preconditions
+    /// The ordered station pair bounds one polynomial row.
+    ///
+    /// # Errors
+    /// The first failed march or a remaining unverified interval.
+    pub(super) fn verify_row(
+        &self,
+        row: &[Patch],
+        [start, end]: [SectionSolution; 2],
+        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+        mut accepted: impl FnMut([SectionSolution; 3], CurvatureBounds),
+    ) -> Result<CurvatureBounds, SectionRejection> {
+        let mut all: Option<CurvatureBounds> = None;
+        // The next left end is always the last accepted right end.
+        // Each split saves just the right sibling above that depth.
+        let mut pending = [(end, 0); BLEND_MARCH_HALVINGS + 1];
+        let mut count = 1;
+        let mut l = start;
+        while count != 0 {
+            count -= 1;
+            let (h, depth) = pending[count];
+            let range = Range::new(l.u, h.u);
+            let reject = |deviation| SectionRejection::Fit {
+                interval: range.ends(),
+                error: SolveError::NotConverged,
+                deviation,
+            };
+            let at = range.resolved_middle().ok_or_else(|| reject(None))?;
+            let m = self
+                .march_trailed(&l, at, None, None)
+                .map_err(|failure| failure.rejection())?;
+            let samples = [l, m, h];
+            let bounds = enclose(row, samples);
+            if let Some(part) = bounds.filter(CheckedRows::accepts) {
+                all = Some(all.map_or(part, |previous| previous.combined(part)));
+                accepted(samples, part);
+                l = h;
+            } else {
+                if depth == BLEND_MARCH_HALVINGS {
+                    return Err(reject(bounds.map(|b| b.position.value())));
+                }
+                pending[count] = (h, depth + 1);
+                pending[count + 1] = (m, depth + 1);
+                count += 2;
+            }
+        }
+        Ok(all.expect("the accepted row covers at least one proof interval"))
+    }
+}

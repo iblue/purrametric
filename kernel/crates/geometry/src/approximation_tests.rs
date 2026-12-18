@@ -324,6 +324,26 @@ const ALONG_THE_SECTIONS: (f64, f64) = (0.1, 0.3);
 const ABOUT_THE_NODE: (f64, f64) = (0.3, 0.01);
 
 #[test]
+fn the_ends_of_linear_loft_weights_divide_the_search_without_a_loss_of_smoothness() {
+    let sections = loft().sections()[..2].to_vec();
+    let surface = Surface::Loft(Arc::new(LoftSurface::new(sections, LoftBlend::new(&[0.0, 1.0]))));
+    let (a, b) = ALONG_THE_SECTIONS;
+    let (reach, _) = ABOUT_THE_NODE;
+    for node in [0.0, 1.0] {
+        let over = region(a, b, node - reach, node + reach);
+        let lines = surface.singularities(over);
+        assert!(lines.iter().any(|line| line.limits_patches() && line.at == node));
+        check_derivative_enclosures(&surface, over, 4);
+        let separate = surface.higher_derivative_bounds(over).unwrap();
+        assert!(!separate.fourth[0].is_finite());
+        let tight = surface.tight_higher_derivative_bounds(over).unwrap();
+        assert!(tight.fourth.iter().all(|d| d.is_finite()));
+        let crossing = surface.approximate(over).unwrap();
+        assert!(crossing.deviation.position.is_finite());
+    }
+}
+
+#[test]
 fn a_loft_has_no_enclosures_across_a_node_of_its_weights_and_has_them_beside_it() {
     // Across the node the third derivatives of the weights and with them ∂v³ S may jump: no enclosures (the contract
     // of `derivative_enclosures`); on either side they hold the derivatives.
@@ -923,8 +943,12 @@ fn the_fifth_derivative_bound_holds_the_differences_of_the_fourth() {
         (ellipse, 0.3, 2.0),
         (quintic.clone(), 0.1, 0.4),
         (quintic.clone(), 0.6, 0.9),
+        // The simple knot has continuous fourth derivatives. The
+        // fifth derivative bounds differences across it as well.
+        (quintic.clone(), 0.3, 0.7),
     ] {
         let bound = c.fifth_derivative_bound(t0, t1).expect("a bound");
+        assert!(bound.is_finite());
         for k in 0..=40 {
             let t = t0 + step + (t1 - t0 - 2.0 * step) * k as f64 / 40.0;
             let fourth = |t: f64| c.fourth_derivative(t).expect("a closed form");
@@ -939,8 +963,16 @@ fn the_fifth_derivative_bound_holds_the_differences_of_the_fourth() {
         Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).fifth_derivative_bound(0.0, 1.0),
         Some(0.0)
     );
-    // Across the join of the pieces the fourth derivative of the quintic may jump.
-    assert_eq!(quintic.fifth_derivative_bound(0.3, 0.7), Some(f64::INFINITY));
+    // With a double knot the fourth derivative itself jumps.
+    let points = (0..8)
+        .map(|k| Vec3::new(k as f64, if k == 1 { 1.0 } else { 0.0 }, 0.0))
+        .collect();
+    let joined = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(clamped(5, &[0.5, 0.5]), points, Vec::new()).expect("a regular quintic"),
+    ));
+    let fourth = |t| joined.fourth_derivative(t).unwrap();
+    assert!(fourth(0.5 - step).dist(fourth(0.5 + step)) > 1.0);
+    assert_eq!(joined.fifth_derivative_bound(0.3, 0.7), Some(f64::INFINITY));
 }
 
 #[test]

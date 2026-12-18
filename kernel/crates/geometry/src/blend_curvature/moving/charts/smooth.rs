@@ -1,0 +1,375 @@
+//! A local comparison on the original smooth supports and Edge. The
+//! highest partials supply interval coefficients in Taylor's formula.
+//! Every value in the domain is covered by a polynomial in this family.
+
+use super::*;
+use crate::derivatives::NEXT_DERIVATIVE_ORDER;
+use crate::{CurveDerivatives, CurveEval};
+use pm_numerics::Box2;
+
+/// Point and derivatives through the order of the remainder.
+const TERMS: usize = NEXT_DERIVATIVE_ORDER + 1;
+type Derivatives = Jet<Range, TERMS>;
+
+/// A rectangle containing the entire prediction and correction.
+/// Both representations use the same local scale for the unknowns.
+struct Local {
+    region: Box2,
+    levers: [f64; 2],
+    map: Map,
+}
+
+/// The polynomial on a known patch or the family enclosing all
+/// values and partials over the correction box.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only two local charts per proof interval, kept on the stack throughout subdivision"
+)]
+enum Map {
+    Polynomial(super::polynomial::Chart),
+    Enclosed(Taylor),
+}
+
+/// The six required partials share one expansion point.
+struct Taylor {
+    centre: Vec2,
+    derivatives: SurfaceDerivatives,
+    order: usize,
+    remainder: [[Range; 3]; TERMS],
+    side: NormalSide,
+}
+
+impl Local {
+    /// Propose the two excursions about the middle plus the width of
+    /// the correction tube. The complete argument is tested at every use.
+    fn new(surface: &Surface, side: NormalSide, [a, centre, b]: [Vec2; 3]) -> Option<Self> {
+        let derivatives = surface.derivatives(centre.x, centre.y, MAX_DERIVATIVE_ORDER);
+        let levers = [derivatives.at(1, 0).length(), derivatives.at(0, 1).length()];
+        let extent = |i: usize| {
+            let travel = |p: Vec2| Range::point(p.component(i)).reach_from(centre.component(i));
+            let correction = Range::point(2.0 * LINEAR_RESOLUTION).over(Range::point(levers[i]));
+            let half = travel(a) + travel(b) + UpperBound::new(correction.hi());
+            Range::around(centre.component(i), half.value())
+        };
+        let [x, y] = [0, 1].map(extent);
+        let region = Box2::new(Vec2::new(x.lo(), y.lo()), Vec2::new(x.hi(), y.hi()));
+        if !region.is_finite() || !surface.domain(region).is_whole(region) {
+            return None;
+        }
+        let map = match super::polynomial::Chart::over(surface, side, region) {
+            Some(chart) => Map::Polynomial(chart),
+            None => Map::Enclosed(Taylor::new(surface, side, region, centre, derivatives)?),
+        };
+        Some(Self { region, levers, map })
+    }
+}
+
+impl Taylor {
+    fn new(
+        surface: &Surface,
+        side: NormalSide,
+        region: Box2,
+        centre: Vec2,
+        derivatives: SurfaceDerivatives,
+    ) -> Option<Self> {
+        // A common remainder order supplies the six partials and
+        // their first derivatives in the interval Jacobian. At a C2
+        // joint the third derivatives bound the variation of the
+        // continuous Hessian even when their two limits differ.
+        let separate = surface.higher_derivative_bounds(region)?;
+        let signed = surface.derivative_enclosures(region);
+        let bounds = signed.as_ref().map_or(separate, |e| e.narrow(separate));
+        let highest = bounds.remainder_order()?;
+        let order = highest.len() - 1;
+        let mut remainder = [[Range::point(0.0); 3]; TERMS];
+        for (i, b) in highest.iter().enumerate() {
+            let bounds = Range::new(-b.value(), b.value());
+            remainder[i] = [bounds; 3];
+            if let Some(signed) = &signed {
+                for (bound, coordinate) in remainder[i].iter_mut().zip(signed.at(i, order - i)) {
+                    *bound = bounds.meet_exact(coordinate)?;
+                }
+            }
+        }
+        Some(Self {
+            centre,
+            derivatives,
+            order,
+            remainder,
+            side,
+        })
+    }
+}
+
+/// Divided powers xⁱ/i! for the bivariate Taylor polynomial.
+fn powers<const N: usize>(x: Jet<Range, N>) -> [Jet<Range, N>; TERMS] {
+    let mut result = [Jet::constant(Range::point(1.0)); TERMS];
+    for i in 1..TERMS {
+        result[i] = result[i - 1].times(x).over(Jet::constant(Range::point(i as f64)));
+    }
+    result
+}
+
+impl Support for Local {
+    fn levers(&self) -> [f64; 2] {
+        self.levers
+    }
+
+    fn at<const N: usize>(&self, uv: [Jet<Range, N>; 2]) -> Option<(Jet3<Range, N>, Form<N>)> {
+        let [u, v] = uv.map(|s| s.value());
+        if !self.region.contains(Vec2::new(u.lo(), v.lo())) || !self.region.contains(Vec2::new(u.hi(), v.hi())) {
+            return None;
+        }
+        match &self.map {
+            Map::Polynomial(chart) => chart.at(uv),
+            Map::Enclosed(taylor) => taylor.at(uv),
+        }
+    }
+}
+
+impl Taylor {
+    fn at<const N: usize>(&self, uv: [Jet<Range, N>; 2]) -> Option<(Jet3<Range, N>, Form<N>)> {
+        let [x, y] = [0, 1].map(|i| powers(uv[i].minus(Jet::constant(Range::point(self.centre.component(i))))));
+        // The highest mixed partials take their bounds on the whole
+        // rectangle. Different arguments can use different values.
+        // Differentiation by one coordinate gives the expansion of
+        // the next partial with the same range of remainders.
+        let partial = |a, b| {
+            let order = self.order - a - b;
+            let mut sum = Jet3::constant([Range::point(0.0); 3]);
+            for (i, &p) in x.iter().take(order + 1).enumerate() {
+                for (j, &q) in y.iter().take(order + 1 - i).enumerate() {
+                    let coefficient = if i + j == order {
+                        self.remainder[a + i]
+                    } else {
+                        Range::coordinates_of(self.derivatives.at(a + i, b + j))
+                    };
+                    sum = sum.plus(Jet3::constant(coefficient).times(p.times(q)));
+                }
+            }
+            sum
+        };
+        let form = Form::from_partials(
+            [
+                partial(1, 0),
+                partial(0, 1),
+                partial(2, 0),
+                partial(1, 1),
+                partial(0, 2),
+            ],
+            self.side,
+        )?;
+        Some((partial(0, 0), form))
+    }
+}
+
+/// Data for one interval of the original guide. Point, tangent and
+/// distance travelled have separate Taylor remainders over the interval.
+struct Guide<'a> {
+    curve: &'a Curve,
+    middle: f64,
+    derivatives: CurveDerivatives,
+    bounds: [[Range; 3]; TERMS],
+}
+
+impl<'a> Guide<'a> {
+    fn new(curve: &'a Curve, interval: Range) -> Option<Self> {
+        let data = curve.domain(interval.lo(), interval.hi()).range?;
+        if !pm_numerics::equal_exact(
+            &data,
+            &interval,
+            "the guide must supply every point of the proof interval",
+        ) {
+            return None;
+        }
+        let middle = interval.middle();
+        let bounds = curve.derivative_enclosures(interval.lo(), interval.hi())?;
+        let derivatives = curve.derivatives(middle, MAX_DERIVATIVE_ORDER);
+        Some(Self {
+            curve,
+            middle,
+            derivatives,
+            bounds,
+        })
+    }
+
+    /// The length derivatives through third order use the tangent
+    /// and its first two derivatives at the midpoint. The fourth
+    /// uses all four enclosures over the entire interval.
+    fn distances(&self, value: Range) -> [Derivatives; 2] {
+        let zero = [Range::point(0.0); 3];
+        let [a, b, c] = [1, 2, 3].map(|k| Range::coordinates_of(self.derivatives.at(k)));
+        let centre = Jet3::of_ranges([a, b, c, zero, zero]);
+        let [first, second, third, fourth, _] = self.bounds;
+        let over = Jet3::of_ranges([first, second, third, fourth, zero]);
+        [centre, over].map(|tangent| primitive(tangent, value))
+    }
+}
+
+/// Evaluate the polynomial with the derivative ranges held fixed.
+/// Different points may require different coefficients from those ranges.
+fn evaluate<const K: usize, const N: usize>(
+    at: Jet<Range, K>,
+    over: Jet<Range, K>,
+    offset: Jet<Range, N>,
+) -> Jet<Range, N> {
+    let lift = |jet: Jet<Range, K>| Jet::new(jet.derivatives().map(Jet::constant));
+    lift(at).taylor_over(offset, lift(over))
+}
+
+impl Course for Guide<'_> {
+    fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2] {
+        let delta = u.minus(Jet::constant(Range::point(self.middle)));
+        let coordinate = |i: usize| {
+            let [p, a, b, c] = [0, 1, 2, 3].map(|k| Range::point(self.derivatives.at(k).component(i)));
+            let fourth = self.bounds[NEXT_DERIVATIVE_ORDER - 1][i];
+            let point = Jet::new([p, a, b, c, fourth]);
+            let tangent = Jet::new([a, b, c, fourth]);
+            [evaluate(point, point, delta), evaluate(tangent, tangent, delta)]
+        };
+        let coordinates = [0, 1, 2].map(coordinate);
+        [0, 1].map(|k| Jet3::new(coordinates.map(|pair| pair[k])))
+    }
+
+    fn divisions(&self, a: f64, b: f64) -> Vec<f64> {
+        self.curve.spans(a, b)
+    }
+
+    fn travel(&self, a: f64, b: f64, at: [f64; 3], domain: Range) -> Option<Travel> {
+        let length = |end| {
+            self.distance(a, end, |interval| {
+                Some(Self::new(self.curve, interval)?.distances(Range::point(0.0)))
+            })
+        };
+        let total = length(b)?;
+        let [mid, whole] = self.distances(length(self.middle)?);
+        let at_offset = |u: Range| evaluate(mid, whole, Scalar::variable(u.minus(Range::point(self.middle))));
+        let samples = at.map(|s| at_offset(Range::point(s)));
+        Some(Travel {
+            total,
+            samples,
+            over: at_offset(domain),
+        })
+    }
+}
+
+impl BlendDefinition {
+    /// Bound a row of a curvature-continuous band against the original
+    /// Surface derivatives and the original guide over a smooth interval.
+    ///
+    /// # Parameters
+    /// - `patches` cover one row of the net, including both continuations.
+    /// - `shape` is the share of the turn in the spring transitions.
+    /// - `solutions` are the two end stations and their midpoint, in increasing order.
+    /// - `centres` optionally supplies the fitted centre path. The position
+    ///   bound then includes its error against the moving spring ball.
+    /// - `within` accepts a position bound. Once it rejects an upper
+    ///   bound, every larger one must also fail. Pass `|_| true` to
+    ///   measure the complete row independently of a fit budget.
+    ///
+    /// # Returns
+    /// An upper bound for position and lower bounds on both usable
+    /// continuations in normalized coordinates. None if an enclosure,
+    /// continuation, layout or orientation cannot be established
+    /// or if the accumulated position bound fails `within`.
+    ///
+    /// # Preconditions
+    /// The definition supplies the ball, two regular Surface supports and
+    /// a regular Edge guide. The station coordinates use the solver frames
+    /// of [`Self::left`] and [`Self::right`]. The two ends and their exact
+    /// midpoint lie on the regular guide in increasing order.
+    /// The row consists of contiguous polynomial biquintics containing
+    /// the interval and covering both springs. The size is positive and
+    /// 0 < shape ≤ 1. When supplied, one centre piece covers the interval.
+    ///
+    /// # Cost
+    /// One fourth order enclosure per support and one on the Edge,
+    /// plus the fixed size layout solve and the comparisons on each
+    /// patch. A varying size also takes length integrals over the guide.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Patch, BlendDefinition, SectionSolution};
+    /// # fn compare(row: &[Patch], d: &BlendDefinition, data: [SectionSolution; 3]) {
+    /// use pm_numerics::FIT_ACCURACY;
+    ///
+    /// if let Some(bound) = d.curvature_section_error(row, 0.5, data, None, |_| true) {
+    ///     let _accepted = bound.position.value() <= FIT_ACCURACY && bound.reach.iter().all(|r| r.value() > 0.0);
+    /// }
+    /// # }
+    /// ```
+    pub fn curvature_section_error(
+        &self,
+        patches: &[Patch],
+        shape: f64,
+        solutions: [SectionSolution; 3],
+        centres: Option<&crate::Pieces<Vec3>>,
+        within: impl Fn(f64) -> bool,
+    ) -> Option<CurvatureBounds> {
+        assert!(
+            matches!(self.guide(), crate::BlendGuide::Edge),
+            "the section plane uses the Edge tangent"
+        );
+        let chart = |i: usize| {
+            let BlendSupport::Surface(surface, side) = self.support_at(i) else {
+                panic!("the ball has two Surface supports")
+            };
+            let positions = solutions.map(|s| s.on_support(i)[0]);
+            Local::new(surface, *side, positions)
+        };
+        let pair = Pair([chart(0)?, chart(1)?]);
+        let guide = Guide::new(self.edge(), Range::new(solutions[0].u, solutions[2].u))?;
+        Motion::new(self, pair, guide, shape).check(patches, solutions, centres, within)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{KnotVector, NurbsSurface};
+    use std::sync::Arc;
+
+    #[test]
+    fn the_polynomial_map_and_the_taylor_chart_enclose_the_same_spring_data() {
+        // A saddle, including the mixed term in its curvature.
+        let knots = Arc::new(KnotVector::new(1, vec![-1.0, -1.0, 1.0, 1.0], false).unwrap());
+        let points = [-1.0, 1.0]
+            .into_iter()
+            .flat_map(|x| [-1.0, 1.0].map(|y| Vec3::new(x, y, x * y)))
+            .collect();
+        let wall = Surface::Nurbs(NurbsSurface::new(knots.clone(), knots, points, vec![]).unwrap().into());
+        let c = Vec2::new(0.25, -0.125);
+        let step = Vec2::new(0.03125, 0.015625);
+        for side in [NormalSide::Negative, NormalSide::Positive] {
+            let chart = Local::new(&wall, side, [c - step, c, c + step]).unwrap();
+            assert!(matches!(chart.map, Map::Polynomial(_)));
+            let derivatives = wall.derivatives(c.x, c.y, MAX_DERIVATIVE_ORDER);
+            let general = Taylor::new(&wall, side, chart.region, c, derivatives).unwrap();
+            for point in [c - step, c, c + step] {
+                for variable in 0..2 {
+                    let uv = [0, 1].map(|i| {
+                        let value = Range::point(point.component(i));
+                        if i == variable {
+                            Jet::<_, 2>::variable(value)
+                        } else {
+                            Jet::constant(value)
+                        }
+                    });
+                    let data =
+                        |(p, f): (Jet3<Range, 2>, Form<2>)| [p, f.normal, f.columns[0], f.columns[1], f.columns[2]];
+                    let direct = data(chart.at(uv).unwrap());
+                    let reference = data(general.at(uv).unwrap());
+                    for (a, b) in direct.into_iter().zip(reference) {
+                        for i in 0..2 {
+                            for (x, y) in a.ranges(i).into_iter().zip(b.ranges(i)) {
+                                assert!(x.meet_exact(y).is_some(), "{x:?} {y:?}");
+                            }
+                        }
+                    }
+                }
+            }
+            let outside = Jet::<_, 2>::constant(Range::point(1.0));
+            assert!(chart.at([outside; 2]).is_none());
+        }
+    }
+}

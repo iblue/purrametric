@@ -6,7 +6,7 @@
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 use std::sync::Arc;
 
-use pm_geometry::test_support::blend_fixtures::seeds;
+use pm_geometry::test_support::blend_fixtures::{inclined_cylinder, oblique_rim, seeds};
 use pm_geometry::test_support::plane;
 use pm_geometry::*;
 use pm_numerics::{Box2, Vec2, Vec3};
@@ -253,23 +253,6 @@ fn the_procedural_conic_about_the_rim_of_a_cylinder_is_its_sweep() {
     compare_with_the_fold(&mantle, &top, &rim, (0.0, 2.0 * PI), &[0.0, 1.0, 3.0]);
 }
 
-/// The rim of a cylinder of radius 5 about z cut by the plane through (0, 0, 3) tilted by [`TILT`] about the y axis,
-/// the material inside and below: the edge is an ellipse, along which the blend has no symmetry.
-pub(super) fn oblique_rim() -> (Surface, Surface, Curve) {
-    let mantle = Surface::Cylinder(Cylinder::new(
-        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
-        5.0,
-    ));
-    let (s, c) = pm_numerics::sin_cos(TILT);
-    let normal = Vec3::new(s, 0.0, c);
-    let cut = plane(Vec3::new(0.0, 0.0, 3.0), normal);
-    let frame = Frame::new(Vec3::new(0.0, 0.0, 3.0), normal, Vec3::new(c, 0.0, -s)).expect("a frame");
-    (mantle, cut, Curve::Ellipse(Ellipse::new(frame, 5.0 / c, 5.0)))
-}
-
-/// The tilt of the plane of [`oblique_rim`] against the axis of the cylinder.
-const TILT: f64 = 0.35;
-
 #[test]
 fn a_conic_on_an_edge_without_symmetry_touches_its_supports_with_its_shoulder_at_rho() {
     let (mantle, cut, rim) = oblique_rim();
@@ -473,4 +456,142 @@ fn a_conic_whose_rho_varies_has_no_procedural_surface() {
         start,
     );
     assert!(matches!(built, Err(BlendSurfaceError::Unsupported)));
+}
+
+/// At the side of the centre ellipse the two normals are perpendicular.
+/// At the cylinder spring the quadratic term in the squared radial excess
+/// changes sign when 2 w² r sin² α = R.
+#[test]
+fn the_contact_ball_can_fit_while_the_shoulder_leaves_the_material() {
+    use std::f64::consts::{FRAC_PI_3, TAU};
+    const RADIUS: f64 = 20.0;
+    const HEIGHT: f64 = 200.0;
+    const RHO: f64 = 0.9;
+    let (mantle, cut, rim) = inclined_cylinder(RADIUS, HEIGHT, FRAC_PI_3);
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    let (s, c) = pm_numerics::sin_cos(FRAC_PI_3);
+    let w = RHO / (1.0 - RHO);
+    let critical = RADIUS / (2.0 * w * w * s * s);
+    for r in [critical / 2.0, 2.0] {
+        let centre = Vec3::new(0.0, RADIUS - r, HEIGHT - r / c);
+        let u = rim.foot_near(centre, 0.0, PI, FRAC_PI_2).t;
+        let support = |s| BlendSupport::Surface(s, NormalSide::Negative);
+        for (profile, escapes) in [(circle(r), false), (conic(r, RHO), r > critical)] {
+            let surface = BlendSurface::new(
+                support(mantle.clone()),
+                support(cut.clone()),
+                profile,
+                rim.clone(),
+                0.0,
+                TAU,
+                start,
+            )
+            .unwrap();
+            let cross = surface.section_at(u).unwrap();
+            assert!(cross.ball.dist(centre) < SECTION_MATCH, "{:?}, {centre:?}", cross.ball);
+            let [a, b] = cross.contacts;
+            assert!(a.position.dist(centre + Vec3::Y * r) < SECTION_MATCH);
+            assert!(b.position.dist(centre + Vec3::new(s, 0.0, c) * r) < SECTION_MATCH);
+            let cylinder = mantle.implicit().unwrap();
+            let plane = cut.implicit().unwrap();
+            for support in [cylinder, plane] {
+                assert!((support.signed_distance(centre).0 + r).abs() < SECTION_MATCH);
+            }
+            // One per cent along the delivered profile from each contact.
+            let fraction = 0.01;
+            let near_wall = surface.eval(u, a.v + (b.v - a.v) * fraction);
+            let near_cut = surface.eval(u, b.v + (a.v - b.v) * fraction);
+            let gap = cylinder.signed_distance(near_wall).0;
+            assert!(gap.abs() > FIT_MATCH);
+            assert_eq!(gap > 0.0, escapes, "r {r}, distance {gap}");
+            assert!(plane.signed_distance(near_cut).0 < -FIT_MATCH);
+            let vspan = if surface.profile().is_circle() { PI } else { 1.0 };
+            let whole = Box2::new(Vec2::new(0.0, -vspan), Vec2::new(TAU, vspan));
+            assert!(
+                surface
+                    .clearance_spans(whole, plane, NormalSide::Negative, -FIT_MATCH)
+                    .is_ok()
+            );
+            assert_eq!(
+                surface
+                    .clearance_spans(whole, cylinder, NormalSide::Negative, -FIT_MATCH)
+                    .is_err(),
+                escapes
+            );
+            let band = Surface::Blend(Arc::new(surface));
+            let global = band.verified_clearance(whole, cylinder, NormalSide::Negative, -FIT_MATCH);
+            if escapes {
+                assert!(global.unwrap_err().bounds.unwrap().hi() < -FIT_MATCH);
+            } else {
+                global.unwrap();
+            }
+            // Prove the side over a neighbourhood of the whole transverse
+            // interval at this station. For the escaping profile prove the
+            // opposite side over the strip centred at the probe.
+            let half_angle = 0.005;
+            let region = |lo, hi| Box2::new(Vec2::new(u - half_angle, lo), Vec2::new(u + half_angle, hi));
+            let full = region(a.v, b.v);
+            let inside = |support| {
+                use crate::surface_crest::{Gap, Other};
+                let general =
+                    Gap::new(&band, Other::Distance(support), -1.0).clearance_by_derivatives(full, -FIT_MATCH);
+                let result = band.verified_clearance(full, support, NormalSide::Negative, -FIT_MATCH);
+                assert_eq!(general.is_ok(), result.is_ok());
+                result
+            };
+            inside(plane).unwrap();
+            if escapes {
+                let v = |share| a.v + (b.v - a.v) * share;
+                let strip = region(v(fraction / 2.0), v(fraction * 1.5));
+                band.verified_clearance(strip, cylinder, NormalSide::Positive, pm_numerics::LINEAR_RESOLUTION)
+                    .unwrap();
+                let evidence = inside(cylinder).unwrap_err();
+                assert!(evidence.bounds.unwrap().hi() < -FIT_MATCH, "{evidence:?}");
+            } else {
+                inside(cylinder).unwrap();
+            }
+        }
+    }
+}
+
+/// A ball past the turn of the Edge projection. The guide and the
+/// contacts are independent of the profile in the normal plane.
+#[test]
+fn the_conic_and_the_circle_follow_the_same_independent_centres() {
+    use std::f64::consts::{FRAC_PI_3, TAU};
+    const RADIUS: f64 = 20.0;
+    const HEIGHT: f64 = 200.0;
+    const BALL: f64 = 3.0;
+    const INTERVALS: usize = 64;
+    let (mantle, cut, rim) = inclined_cylinder(RADIUS, HEIGHT, FRAC_PI_3);
+    let start = BlendStart::Edge(seeds(&mantle, &cut, &rim, 0.0));
+    let (s, c) = pm_numerics::sin_cos(FRAC_PI_3);
+    let [arc, shoulder] = [circle(BALL), conic(BALL, 0.9)].map(|profile| {
+        let band = BlendSurface::new(
+            BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+            BlendSupport::Surface(cut.clone(), NormalSide::Negative),
+            profile,
+            rim.clone(),
+            0.0,
+            TAU,
+            start,
+        )
+        .unwrap();
+        assert!(matches!(band.definition().guide(), BlendGuide::Spine(_)));
+        band
+    });
+    for u in pm_numerics::part_bounds(0.0, TAU, INTERVALS) {
+        let circle = arc.section_at(u).unwrap();
+        let conic = shoulder.section_at(u).unwrap();
+        let d = Vec3::new(circle.ball.x, circle.ball.y, 0.0).normalized().unwrap();
+        let centre = d * (RADIUS - BALL) + Vec3::Z * (HEIGHT - (BALL + s * d.x * (RADIUS - BALL)) / c);
+        for (band, section) in [(&arc, circle), (&shoulder, conic)] {
+            assert!(section.ball.dist(centre) < SECTION_MATCH);
+            for (p, n) in section.contacts.into_iter().zip([d, Vec3::new(s, 0.0, c)]) {
+                let expected = centre + n * BALL;
+                assert!(p.position.dist(expected) < SECTION_MATCH);
+                assert!(band.eval(u, p.v).dist(expected) < FIT_MATCH);
+            }
+        }
+    }
 }

@@ -17,11 +17,12 @@
 //! the start comes into the solver's frame in [`pm_geometry::BlendDefinition::solved_in`], a place goes back in
 //! [`pm_geometry::BlendDefinition::given_place`], and a contact curve in [`given_curve`].
 
+use pm_geometry::SectionStop;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendDefinition, BlendSupport, BlendSurface, BlendSurfaceError, Curve, CurveEval, DomainLimit, PCurve, Sphere,
-    SupportSide, Surface, SurfaceCurve,
+    BlendDefinition, BlendSupport, BlendSurfaceError, Curve, CurveEval, DomainLimit, PCurve, Sphere, SupportSide,
+    Surface, SurfaceCurve,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, part_bounds, same_parameter,
@@ -44,11 +45,16 @@ const FRAME_EDGE_PARTS: usize = 24;
 /// closed form ([`in_band`]); where a pole lies in the band, [`FRAME_EDGE_PARTS`] + 1 points of the edge, the chooser
 /// over them and the same test of its two poles.
 pub(crate) fn framed(definition: BlendDefinition) -> BlendDefinition {
-    let frames = [0, 1].map(|side| solver_frame(&definition, side));
+    let frames = solver_frames(&definition);
     if frames.iter().all(Option::is_none) {
         return definition;
     }
     definition.solved_in(frames)
+}
+
+/// Frames shared by both prescribed terminal contacts of one roll.
+pub(super) fn solver_frames(definition: &BlendDefinition) -> [Option<Sphere>; 2] {
+    [0, 1].map(|side| solver_frame(definition, side))
 }
 
 /// The sphere of the support `side` (0 left, 1 right) in the frame the solver takes for it, where that is not the
@@ -178,36 +184,34 @@ fn towards_centre(support: &BlendSupport, p: Vec3) -> Option<f64> {
     }
 }
 
-/// The contact curve `on_support` on the support `side` of `surface` over [u0, u1], in the parameters of the solver,
+/// The contact Curve `on_support` on the support `side` of `definition` over [u0, u1], in the solver parameters,
 /// taken into the parameter plane of the support as its caller gave it, where the solver parametrizes it in a frame of
 /// its own ([`BlendDefinition::reframes`]): the curve in space on the solver's sphere, fitted on the given one with the
 /// same parameter ([`GeometricAlgorithmsCurve::pcurve_on`]), periodic over a period of a closed edge, ending with its
-/// data otherwise as the contact curves of a blend do. With the deviation of that fit.
+/// data otherwise as the contact Curves of a blend do. With the deviation of that fit.
+/// When the frames agree, keep the input PCurve with zero added error.
 ///
 /// # Preconditions
-/// The solver parametrizes the support `side` in a frame of its own; `on_support` is a contact curve on its support
-/// over [u0, u1].
+/// `on_support` is a contact PCurve on the solver support over [u0, u1].
 ///
 /// # Errors
 /// [`BlendSurfaceError::NoSection`] at u0 where the fit does not converge, as where the curve passes through a pole of
 /// the given frame.
 ///
 /// # Cost
-/// That of [`GeometricAlgorithmsCurve::pcurve_on`] over [u0, u1].
+/// O(1) in the same frame and that of [`GeometricAlgorithmsCurve::pcurve_on`] otherwise.
 pub(super) fn given_curve(
-    surface: &BlendSurface,
+    definition: &BlendDefinition,
     side: SupportSide,
     on_support: PCurve,
     (u0, u1): (f64, f64),
 ) -> Result<(PCurve, f64), BlendSurfaceError> {
-    let definition = surface.definition();
-    assert!(
-        definition.reframes(side.index()),
-        "a contact curve is taken to the support as given where the solver has a frame of its own"
-    );
+    if !definition.reframes(side.index()) {
+        return Ok((on_support, 0.0));
+    }
     let solver = definition.support_at(side.index()).surface().clone();
     let period = definition.t1() - definition.t0();
-    let closed = surface.is_closed() && same_parameter(u1 - u0, period);
+    let closed = definition.is_closed() && same_parameter(u1 - u0, period);
     // Over a period of a closed edge the contact curve closes on the sphere by its construction.
     let curve = Curve::Surface(Arc::new(if closed {
         SurfaceCurve::closing(solver, on_support, period)
@@ -215,9 +219,10 @@ pub(super) fn given_curve(
         SurfaceCurve::new(solver, on_support)
     }));
     let given = definition.given_support(side.index()).surface();
-    let (pcurve, deviation) = curve
-        .pcurve_on(given, u0, u1, closed)
-        .map_err(|_| BlendSurfaceError::NoSection(u0))?;
+    let (pcurve, deviation) = curve.pcurve_on(given, u0, u1, closed).map_err(|error| {
+        let failure = pm_geometry::SectionRejection::Contact(error.near());
+        BlendSurfaceError::NoSection(SectionStop::unresolved(u0, failure))
+    })?;
     let pcurve = match pcurve {
         PCurve::Nurbs2(fit) if !closed => {
             PCurve::Nurbs2(Arc::new(Arc::unwrap_or_clone(fit).bounded([DomainLimit::EndOfData; 2])))
@@ -228,12 +233,12 @@ pub(super) fn given_curve(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::f64::consts::TAU;
 
     use pm_geometry::{
-        AnalyticSurface, BlendSection, BlendStart, Blended, Circle, ExtrusionSurface, Frame, Law, Line, NormalSide,
-        PCurveEval, SurfaceEval,
+        AnalyticSurface, BlendSection, BlendStart, BlendSurface, Blended, Circle, ExtrusionSurface, Frame, Law, Line,
+        NormalSide, PCurveEval, SurfaceEval,
     };
     use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, cos, sin, sqrt};
 
@@ -352,23 +357,27 @@ mod tests {
         assert!(framed(given.clone()) == given);
     }
 
+    /// The same round in two frames of the given sphere. The first
+    /// arrangement requires a change of frame on the way to contact.
+    pub(in crate::blend_build) fn sphere_on_plate(near_pole: bool, range: (f64, f64)) -> BlendSurface {
+        let sphere = ball(if near_pole { IN_THE_BAND } else { 0.0 });
+        let d = round(sphere, plate(), range);
+        BlendSurface::new(
+            d.left().clone(),
+            d.right().clone(),
+            d.section().clone(),
+            d.edge().clone(),
+            range.0,
+            range.1,
+            *d.start(),
+        )
+        .expect("a ball fits between the ball and the plate")
+    }
+
     #[test]
     fn a_round_by_a_pole_is_the_round_of_the_ball_in_another_frame_on_the_given_sphere() {
-        let build = |sphere: Sphere| {
-            let d = round(sphere, plate(), (0.0, TAU));
-            BlendSurface::new(
-                d.left().clone(),
-                d.right().clone(),
-                d.section().clone(),
-                d.edge().clone(),
-                0.0,
-                TAU,
-                *d.start(),
-            )
-            .expect("a ball fits between the ball and the plate")
-        };
-        let by_the_pole = build(ball(IN_THE_BAND));
-        let general = build(ball(0.0));
+        let by_the_pole = sphere_on_plate(true, (0.0, TAU));
+        let general = sphere_on_plate(false, (0.0, TAU));
         assert!(by_the_pole.definition().reframes(0) && !general.definition().reframes(0));
         let given = ball(IN_THE_BAND);
         assert_eq!(by_the_pole.left().surface(), &Surface::Sphere(given));

@@ -35,13 +35,14 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use pm_numerics::{
-    Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
+    Box3, Comparison, Jet, Jet3, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
     compare_parameters, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
+use crate::analytic_box::ranges3;
 use crate::approximation::composed_bounds;
 use crate::curve::Curve;
-use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
+use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
 use crate::eval::CurveEval;
 use crate::periodic::{periods_up_to, representative_from};
 
@@ -958,11 +959,30 @@ impl CurveChain {
         let part = self.bounded_part(s0, s1)?;
         let (t0, t1) = self.curve_range(part);
         let curve = self.pieces[part.piece].curve.derivative_bounds_to_fourth(t0, t1)?;
-        let (lo, hi) = (
-            self.map_derivative_bounds(part.piece, part.lo),
-            self.map_derivative_bounds(part.piece, part.hi),
-        );
-        Some(composed_bounds(curve, std::array::from_fn(|k| lo[k].larger(hi[k]))))
+        let inner = self.map_ranges(part).map(|d| UpperBound::new(d.largest_magnitude()));
+        Some(composed_bounds(curve, inner))
+    }
+
+    /// Enclose the point and signed derivatives through order four on
+    /// one smooth piece. Compose the Curve enclosures with the ranges
+    /// of the fractional linear parameter map, including its orientation.
+    /// Empty across a joint or without fourth order enclosures.
+    ///
+    /// # Preconditions
+    /// The finite interval [s0, s1] is ordered and in the domain.
+    ///
+    /// # Cost
+    /// One bounding box and derivative enclosure of the active Curve,
+    /// plus the search for the piece and a fixed size composition.
+    pub(crate) fn enclosed_jet(&self, s0: f64, s1: f64) -> Option<Jet3<Range, { NEXT_DERIVATIVE_ORDER + 1 }>> {
+        let part = self.bounded_part(s0, s1)?;
+        let (a, b) = self.curve_range(part);
+        let curve = &self.pieces[part.piece].curve;
+        let [first, second, third, fourth, _] = curve.derivative_enclosures(a, b)?;
+        let position = ranges3(&curve.bounding_box(a, b));
+        let outer = Jet3::of_ranges([position, first, second, third, fourth]);
+        let [d1, d2, d3, d4] = self.map_ranges(part);
+        Some(outer.composed(Jet::new([Range::new(a, b), d1, d2, d3, d4])))
     }
 
     /// True where the searches take the chain over [s0, s1] by Taylor pieces, as they take its curve there
@@ -1025,33 +1045,31 @@ impl CurveChain {
         }
     }
 
-    /// Bounds of |t⁽ᵏ⁾(s)| for k = 1 … 4 (entry k − 1) of the map of piece `i` at the parameter `s` of the chain
-    /// ([`CurveChain::map_jet`]), on ranges rounded outward: |t_end − t_start| ρ h / D² for the first, each next one
-    /// (k + 1) |1 − ρ| h / D times the one before. Each falls with D, which is linear in s, so the larger of the values at
-    /// the ends of a part bounds it over the part.
-    fn map_derivative_bounds(&self, i: usize, s: f64) -> [UpperBound; 4] {
-        let (p, m) = (&self.pieces[i], self.maps[i]);
-        if m.identity {
-            return [
-                UpperBound::new(1.0),
-                UpperBound::ZERO,
-                UpperBound::ZERO,
-                UpperBound::ZERO,
-            ];
-        }
+    /// Signed derivatives of the map through fourth order. Every
+    /// derivative is a constant divided by a power of the positive
+    /// affine denominator, so its range is the hull of its end values.
+    fn map_ranges(&self, part: Part) -> [Range; NEXT_DERIVATIVE_ORDER] {
+        let (p, m) = (&self.pieces[part.piece], self.maps[part.piece]);
         let point = Range::point;
+        if m.identity {
+            return [1.0, 0.0, 0.0, 0.0].map(point);
+        }
         let (start, end) = (p.start_parameter(), p.end_parameter());
-        let sigma = point(s).minus(point(m.from)).over(point(m.width));
         let rho = point(m.ratio);
         let rest = point(1.0).minus(rho);
-        let d = rho.plus(rest.times(sigma));
         let h = point(1.0).over(point(m.width));
-        let mut value = point(end).minus(point(start)).times(rho).times(h).over(d.times(d));
-        std::array::from_fn(|k| {
-            let bound = UpperBound::new(value.largest_magnitude());
-            value = value.times(point((k + 2) as f64)).times(rest).times(h).over(d);
-            bound
-        })
+        let at = |s| -> [Range; NEXT_DERIVATIVE_ORDER] {
+            let sigma = point(s).minus(point(m.from)).over(point(m.width));
+            let d = rho.plus(rest.times(sigma));
+            let mut value = point(end).minus(point(start)).times(rho).times(h).over(d.times(d));
+            std::array::from_fn(|k| {
+                let current = value;
+                value = value.scaled(-((k + 2) as f64)).times(rest).times(h).over(d);
+                current
+            })
+        };
+        let [lo, hi] = [part.lo, part.hi].map(at);
+        std::array::from_fn(|k| lo[k].union(hi[k]))
     }
 
     /// The boundaries of the spans of the chain in [s0, s1], ascending, with s0 and s1 (once for a range of no width):

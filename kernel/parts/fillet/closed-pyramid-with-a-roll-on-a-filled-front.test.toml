@@ -1,0 +1,10 @@
+description = "All four sides of a pyramid rounded at 10 mm. The two spherical ends meet a curved band between the rear plane and the filled front. The volume is a regression measurement of the rolling closure."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 24
+vertices = 14
+genus = 0
+volume = 131761.691164

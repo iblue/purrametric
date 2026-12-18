@@ -1505,6 +1505,7 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
         .crossings(&line, &pcurve, 0.0, 3.0, LINEAR_RESOLUTION)
         .expect("lines");
     let kinds: Vec<Transition> = places.iter().map(|c| c.kind).collect();
+    assert!(places.iter().all(|c| c.in_a_point()));
     assert_eq!(kinds, vec![Transition::Entering, Transition::Leaving]);
     assert!((places[0].t0 - 1.0).abs() < 1e-12 && (places[1].t0 - 2.0).abs() < 1e-12);
     let through_corner = Curve::Line(Line::new(
@@ -1517,7 +1518,7 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
         .crossings(&through_corner, &pcurve, 0.0, 4.0, LINEAR_RESOLUTION)
         .expect("lines");
     assert_eq!(places.len(), 2, "each corner is one place with two lanes");
-    assert!(places.iter().all(|c| c.lanes.len() == 2));
+    assert!(places.iter().all(|c| c.lanes.len() == 2 && c.in_a_point()));
     assert_eq!(places[0].kind, Transition::Entering);
     for place in &places {
         for span in &place.lanes {
@@ -1601,6 +1602,7 @@ fn a_curve_that_begins_on_a_lane_within_its_tolerance_crosses_it_from_its_start(
     assert_eq!(places.len(), 1, "{places:?}");
     assert_eq!(places[0].t0, 0.0, "the place reaches back to the start of the range");
     assert!(places[0].t1 > 0.0, "{:?}", places[0]);
+    assert!(places[0].in_a_point());
     assert_eq!(places[0].kind, Transition::Entering);
 }
 
@@ -1629,6 +1631,7 @@ fn a_ring_on_the_rim_of_a_face_meets_its_lane_all_round() {
         .expect("two circles");
     assert_eq!(places.len(), 1, "{places:?}");
     assert_eq!(places[0].lanes.len(), 1);
+    assert!(!places[0].in_a_point());
     let span = places[0].lanes[0];
     assert!(span.t0.abs() < 1e-12 && (span.t1 - TAU).abs() < 1e-12, "{span:?}");
     for face in [bottom, mantle] {

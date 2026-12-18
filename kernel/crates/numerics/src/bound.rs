@@ -456,16 +456,48 @@ impl UpperBound {
                 gram[j][i] = entry;
             }
         }
+        Self::matrix_norm_from_gram(gram)
+    }
+
+    /// Bound the operator norm of a matrix from ranges of the entries
+    /// of its Gram matrix. In a family of matrices the dot products
+    /// can vary much less than the coordinates of the columns.
+    /// The square of the norm is at most the trace and also at most
+    /// the largest absolute row sum. Keep the smaller upper bound.
+    ///
+    /// # Parameters
+    /// - `gram` encloses all pairwise dot products of the N columns.
+    ///
+    /// # Returns
+    /// An upper bound on the largest singular value of the original matrix.
+    ///
+    /// # Preconditions
+    /// Each entry encloses that dot product of the columns of the
+    /// same matrix. The Gram matrix itself is positive semidefinite.
+    ///
+    /// # Cost
+    /// O(N²) operations and no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, UpperBound};
+    ///
+    /// let gram = [[4.0, 0.0], [0.0, 9.0]].map(|row| row.map(Range::point));
+    /// let norm = UpperBound::matrix_norm_from_gram(gram);
+    /// // Orthogonal columns of lengths two and three stretch any unit vector by at most three.
+    /// assert!(norm.value() >= 3.0 && norm.value() < 4.0);
+    /// ```
+    pub fn matrix_norm_from_gram<const N: usize>(gram: [[Range; N]; N]) -> UpperBound {
         // The diagonal of G is a sum of squares, so its upper ends are not negative.
         let diagonal = |i: usize| UpperBound(gram[i][i].hi().max(0.0));
-        let gershgorin = (0..3)
+        let gershgorin = (0..N)
             .map(|i| {
-                (0..3)
+                (0..N)
                     .filter(|&j| j != i)
                     .fold(diagonal(i), |sum, j| sum + UpperBound(gram[i][j].largest_magnitude()))
             })
             .fold(UpperBound::ZERO, UpperBound::larger);
-        let trace = diagonal(0) + diagonal(1) + diagonal(2);
+        let trace = (0..N).map(diagonal).fold(UpperBound::ZERO, std::ops::Add::add);
         gershgorin.smaller(trace).root()
     }
 }
@@ -541,6 +573,23 @@ impl LowerBound {
         self.0
     }
 
+    /// The smaller lower bound holds for both quantities, including
+    /// the minimum over two adjoining intervals. Selection is exact.
+    ///
+    /// # Cost
+    /// One comparison.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::LowerBound;
+    /// let a = LowerBound::new(-1.0);
+    /// assert_eq!(a.smaller(LowerBound::ZERO), a);
+    /// ```
+    #[inline]
+    pub fn smaller(self, other: LowerBound) -> LowerBound {
+        if other.0 < self.0 { other } else { self }
+    }
+
     /// The bound less an upper bound of what is subtracted, rounded down: a lower bound of the difference.
     #[inline]
     pub fn minus(self, other: UpperBound) -> LowerBound {
@@ -607,6 +656,28 @@ mod tests {
 
     /// The number of entries of a 3 × 3 matrix: each takes one end of its range in a corner of the box of matrices.
     const ENTRIES: usize = 9;
+
+    #[test]
+    fn a_gram_bound_accepts_motion_of_the_coordinate_frame() {
+        let c = Range::point;
+        let zero = [c(0.0); 3];
+        let bound = UpperBound::matrix_norm_from_gram([[c(4.0), c(0.0)], [c(0.0), c(4.0)]]);
+        for x in [zero, [c(2.0), c(0.0), c(0.0)], [c(1.2), c(1.6), c(0.0)]] {
+            let y = [x[1].scaled(-1.0), x[0], x[2]];
+            let gram = [
+                [dot_of_ranges(x, x), dot_of_ranges(x, y)],
+                [dot_of_ranges(y, x), dot_of_ranges(y, y)],
+            ];
+            let local = UpperBound::matrix_norm_from_gram(gram);
+            let fixed = UpperBound::matrix_norm_over([x, y, zero]);
+            assert!((local.value() - fixed.value()).abs() < 1e-12);
+            assert!(local.value() <= bound.value() + 1e-12);
+        }
+        let shear =
+            UpperBound::matrix_norm_from_gram([[c(1.0), Range::new(-1.0, 1.0)], [Range::new(-1.0, 1.0), c(1.0)]]);
+        assert!(shear.value() >= crate::sqrt(2.0));
+        assert!(bound.value() >= 2.0 && bound.value() < 2.0 + 1e-12);
+    }
 
     #[test]
     fn the_norm_of_a_matrix_over_ranges_bounds_every_matrix_of_them_and_a_rotation_by_its_scale() {
@@ -706,6 +777,16 @@ mod tests {
         // The exact product is positive below the smallest number: it rounds to 0, its bounds lie on both sides.
         assert_eq!(tiny * 0.25, 0.0);
         assert!(product_down(tiny, 0.25) < 0.0 && product_up(tiny, 0.25) > 0.0);
+    }
+
+    #[test]
+    fn the_common_lower_bound_includes_ties_and_unbounded_intervals() {
+        for low in [f64::NEG_INFINITY, -1.0, 0.0, 1.0] {
+            let a = LowerBound::new(low);
+            let b = LowerBound::new(1.0);
+            assert_eq!(a.smaller(b), a);
+            assert_eq!(b.smaller(a), a);
+        }
     }
 
     #[test]

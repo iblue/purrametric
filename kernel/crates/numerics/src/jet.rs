@@ -198,6 +198,26 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
         Jet::new(derivatives)
     }
 
+    /// The independent variable with the given value, unit slope and
+    /// vanishing higher derivatives.
+    ///
+    /// # Preconditions
+    /// N ≥ 1. With only one entry the jet holds the value alone.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Jet;
+    ///
+    /// assert_eq!(Jet::<_, 3>::variable(4.0).derivatives(), [4.0, 1.0, 0.0]);
+    /// ```
+    pub fn variable(value: T) -> Self {
+        let mut jet = Self::constant(value);
+        if N > 1 {
+            jet.derivatives[1] = T::constant(1.0);
+        }
+        jet
+    }
+
     /// The value.
     pub fn value(&self) -> T {
         self.derivatives[0]
@@ -251,9 +271,100 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
         }))
     }
 
+    /// Prepare a repeated affine interpolation between two moving vectors.
+    /// The weight is the scalar function represented by this jet. Its value
+    /// can lie outside [0, 1]. Each result includes the motion of the weight.
+    ///
+    /// # Returns
+    /// A function of two vector jets P and Q giving (1 − t) P + t Q.
+    /// For each derivative of t of positive order it multiplies the
+    /// corresponding derivative of Q − P just once. The common motion
+    /// of the two ends then cancels before multiplication.
+    ///
+    /// # Preconditions
+    /// All input jets have the same independent variable and evaluation
+    /// domain. As for [`Jet::times`], all needed binomials must be exact.
+    ///
+    /// # Cost
+    /// O(N²) time to prepare and N² + 2 scalars of storage. Each
+    /// interpolation takes O(N²) operations with no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Jet, Jet3, Vec3};
+    ///
+    /// let at = Jet::new([0.5, 1.0]).vector_interpolator();
+    /// let p = Jet3::of([Vec3::ZERO, Vec3::X]);
+    /// let q = Jet3::of([Vec3::Y, Vec3::X]);
+    /// assert_eq!(at(p, q).at(1), Vec3::X + Vec3::Y);
+    /// ```
+    pub fn vector_interpolator(self) -> impl Fn(Jet3<T, N>, Jet3<T, N>) -> Jet3<T, N> {
+        let t = self.value();
+        let other = T::constant(1.0).minus(t);
+        // Row n, column j multiplies Q⁽ʲ⁾ − P⁽ʲ⁾. The term j = n
+        // uses the two values separately to preserve exact endpoints.
+        let mut weights = [[T::constant(0.0); N]; N];
+        for (n, row) in weights.iter_mut().enumerate() {
+            for (j, weight) in row[..n].iter_mut().enumerate() {
+                *weight = self.derivative(n - j).scaled(binomial(n, j));
+            }
+        }
+        move |p, q| {
+            let change = q.minus(p);
+            Jet3::new(std::array::from_fn(|i| {
+                let (a, b, delta) = (p.coordinate(i), q.coordinate(i), change.coordinate(i));
+                Jet::new(std::array::from_fn(|n| {
+                    let direct = a.derivative(n).times(other).plus(b.derivative(n).times(t));
+                    weights[n][..n]
+                        .iter()
+                        .enumerate()
+                        .fold(direct, |value, (j, &w)| value.plus(delta.derivative(j).times(w)))
+                }))
+            }))
+        }
+    }
+
     /// The jet of the product with the number `factor`.
     pub fn scaled(self, factor: f64) -> Jet<T, N> {
         Jet::new(self.derivatives.map(|d| d.scaled(factor)))
+    }
+
+    /// Differentiate the sine and cosine of a varying angle by the identities
+    /// s′ = c a′ and c′ = −s a′, where a is this jet.
+    ///
+    /// # Parameters
+    /// - `values` gives the sine and cosine of the value of the angle, in that order.
+    ///
+    /// # Returns
+    /// The sine and cosine jets with the given values and derivatives through order N − 1.
+    ///
+    /// # Preconditions
+    /// The values must enclose the sine and cosine over the entire input.
+    /// The binomial coefficients through row N − 2 must be exactly representable.
+    ///
+    /// # Cost
+    /// O(N²) scalar operations and two arrays of N scalars on the stack.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Jet;
+    ///
+    /// // The angle x² at x = 0.
+    /// let angle = Jet::new([0.0, 0.0, 2.0]);
+    /// let (s, c) = angle.sin_cos_from((0.0, 1.0));
+    /// assert_eq!(s.derivative(2), 2.0);
+    /// assert_eq!(c.derivative(2), 0.0);
+    /// ```
+    pub fn sin_cos_from(self, values: (T, T)) -> (Self, Self) {
+        let (mut s, mut c) = (Self::constant(values.0), Self::constant(values.1));
+        for n in 1..N {
+            for k in 0..n {
+                let rate = self.derivatives[n - k].scaled(binomial(n - 1, k));
+                s.derivatives[n] = s.derivatives[n].plus(c.derivatives[k].times(rate));
+                c.derivatives[n] = c.derivatives[n].minus(s.derivatives[k].times(rate));
+            }
+        }
+        (s, c)
     }
 
     /// The jet of the reciprocal: from r · g = 1, r⁽ⁿ⁾ = −Σₖ₍ₖ<ₙ₎ C(n, k) r⁽ᵏ⁾ g⁽ⁿ⁻ᵏ⁾ / g.
@@ -321,6 +432,46 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
             s[n] = f[n].minus(sum).over(twice);
         }
         Jet::new(s)
+    }
+
+    /// Evaluate Taylor's formula about the station of this jet.
+    /// Use the derivative of order N − 1 over the whole interval in the
+    /// remainder. Subtracting jets before evaluation preserves cancellation.
+    ///
+    /// # Parameters
+    /// - `offset` gives the signed displacement from the station.
+    /// - `over` supplies the highest derivative in the remainder.
+    ///
+    /// # Returns
+    /// The polynomial in `offset`, with the last coefficient taken from `over`.
+    /// With N = 1 this is the given value from `over`. With interval
+    /// coefficients it encloses the function if the remainder encloses
+    /// the highest derivative over the whole interval. A jet argument
+    /// differentiates the polynomial with those coefficients held fixed.
+    ///
+    /// # Preconditions
+    /// N ≥ 1. For a Taylor enclosure the jets describe the same function,
+    /// differentiable through order N − 1 on the interval including the station.
+    ///
+    /// # Cost
+    /// O(N) scalar operations, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Jet, Range};
+    ///
+    /// // A stationary function vanishing at zero with |f″| ≤ 2.
+    /// let centre = Jet::new([Range::point(0.0); 3]);
+    /// let over = Jet::new([Range::ALL, Range::ALL, Range::new(-2.0, 2.0)]);
+    /// let bound = centre.taylor_over(Range::new(-0.1, 0.1), over);
+    /// assert!(bound.largest_magnitude() < 0.011);
+    /// ```
+    pub fn taylor_over(self, offset: T, over: Self) -> T {
+        let mut sum = over.derivatives[N - 1];
+        for i in (1..N).rev() {
+            sum = self.derivatives[i - 1].plus(sum.times(offset).over(T::constant(i as f64)));
+        }
+        sum
     }
 }
 
@@ -420,6 +571,36 @@ impl<T: JetScalar, const N: usize> Jet3<T, N> {
         self.coordinates[k]
     }
 
+    /// Compose this vector function with a scalar function, retaining
+    /// signed derivatives through order N − 1 as in [`composed`].
+    ///
+    /// # Preconditions
+    /// 1 ≤ N ≤ 5. This jet is evaluated at the value of `inner` or
+    /// encloses the derivatives over its entire value range.
+    ///
+    /// # Cost
+    /// A fixed number of products and sums per component, without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Jet, Jet3, Vec3};
+    ///
+    /// // A line with direction Y along a parameter with speed −2.
+    /// let line = Jet3::of([Vec3::X, Vec3::Y]);
+    /// let along = line.composed(Jet::new([0.0, -2.0]));
+    /// assert_eq!(along.at(1), Vec3::Y * -2.0);
+    /// ```
+    pub fn composed(self, inner: Jet<T, N>) -> Self {
+        let outer = std::array::from_fn(|k| self.coordinates.map(|c| c.derivative(k)));
+        let result = chain_rule(
+            outer,
+            inner.derivatives(),
+            |x, f| x.map(|p| p.times(f)),
+            |x, y| std::array::from_fn(|i| x[i].plus(y[i])),
+        );
+        Self::new(std::array::from_fn(|i| Jet::new(result.map(|v| v[i]))))
+    }
+
     /// The jet of the sum.
     pub fn plus(self, other: Jet3<T, N>) -> Jet3<T, N> {
         Jet3::new(std::array::from_fn(|k| self.coordinates[k].plus(other.coordinates[k])))
@@ -489,6 +670,35 @@ fn unbounded<T: JetScalar, const N: usize>() -> [Jet3<T, N>; 3] {
 }
 
 impl<T: Bounded, const N: usize> Jet3<T, N> {
+    /// The jet of the reciprocal of the Euclidean length. Over ranges,
+    /// encloses the same derivatives at every represented point.
+    ///
+    /// # Returns
+    /// The scalar jet of the inverse length through the same derivative order, when resolved.
+    ///
+    /// # Preconditions
+    /// The jet has at least one entry. Its components are finite.
+    ///
+    /// # Errors
+    /// Returns `None` if the squared length cannot be separated from zero.
+    ///
+    /// # Cost
+    /// O(N²) arithmetic, O(N) space on the stack.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Jet3, Vec3};
+    ///
+    /// // The length of (2 + t, 0, 0) near zero is 2 + t.
+    /// let vector = Jet3::<f64, 2>::of([Vec3::X * 2.0, Vec3::X]);
+    /// let inverse = vector.reciprocal_length().expect("nonzero length");
+    /// assert_eq!(inverse.derivatives(), [0.5, -0.25]);
+    /// ```
+    pub fn reciprocal_length(self) -> Option<Jet<T, N>> {
+        let square = self.dot(self);
+        positive(square).then(|| square.root().reciprocal())
+    }
+
     /// The columns of the similarity M that turns this vector d into the vector `to` = e, as jets, column i the image of
     /// the axis i: the rotation by the smallest angle that takes the direction of d to that of e, times the scale
     /// |e| / |d|, so that M d = e. A formula written once on jets: over numbers M and its derivatives, over ranges their
@@ -662,29 +872,40 @@ impl<const N: usize> Jet3<Range, N> {
 /// assert_eq!(composed([4.0, 4.0, 2.0, 0.0], [2.0, 2.0, 0.0, 0.0]), [4.0, 8.0, 8.0, 0.0]);
 /// ```
 pub fn composed<P: VectorSpace, const N: usize>(outer: [P; N], inner: [f64; N]) -> [P; N] {
+    chain_rule(outer, inner, |x, f| x * f, |x, y| x + y)
+}
+
+/// Faà di Bruno with the same grouping for values and enclosures.
+/// Each term scales one outer derivative by a scalar polynomial
+/// in the inner derivatives.
+fn chain_rule<P: Copy, T: JetScalar, const N: usize>(
+    outer: [P; N],
+    f: [T; N],
+    scale: impl Fn(P, T) -> P,
+    add: impl Fn(P, P) -> P,
+) -> [P; N] {
     assert!(
         (1..=5).contains(&N),
-        "the chain rule is written out up to the order 4, asked for {}",
-        N - 1
+        "the chain rule takes one to five entries, got {N}"
     );
-    let mut d = [P::ZERO; N];
-    d[0] = outer[0];
+    let mut d = outer;
     if N > 1 {
-        d[1] = outer[1] * inner[1];
+        d[1] = scale(outer[1], f[1]);
     }
     if N > 2 {
-        d[2] = outer[2] * (inner[1] * inner[1]) + outer[1] * inner[2];
-    }
-    if N > 3 {
-        d[3] =
-            outer[3] * (inner[1] * inner[1] * inner[1]) + outer[2] * (3.0 * inner[1] * inner[2]) + outer[1] * inner[3];
-    }
-    if N > 4 {
-        let square = inner[1] * inner[1];
-        d[4] = outer[4] * (square * square)
-            + outer[3] * (6.0 * square * inner[2])
-            + outer[2] * (3.0 * inner[2] * inner[2] + 4.0 * inner[1] * inner[3])
-            + outer[1] * inner[4];
+        let square = f[1].times(f[1]);
+        d[2] = add(scale(outer[2], square), scale(outer[1], f[2]));
+        if N > 3 {
+            let third = scale(outer[3], square.times(f[1]));
+            let second = scale(outer[2], f[1].scaled(3.0).times(f[2]));
+            d[3] = add(add(third, second), scale(outer[1], f[3]));
+        }
+        if N > 4 {
+            let fourth = scale(outer[4], square.times(square));
+            let third = scale(outer[3], square.scaled(6.0).times(f[2]));
+            let weight = f[2].scaled(3.0).times(f[2]).plus(f[1].scaled(4.0).times(f[3]));
+            d[4] = add(add(add(fourth, third), scale(outer[2], weight)), scale(outer[1], f[4]));
+        }
     }
     d
 }
@@ -692,6 +913,72 @@ pub fn composed<P: VectorSpace, const N: usize>(outer: [P; N], inner: [f64; N]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rotating_direction_differentiates_with_the_speed_of_the_turn() {
+        let angle = Jet::new([0.0, 2.0, 2.0, 0.0, 0.0]);
+        let (s, c) = angle.sin_cos_from((0.0, 1.0));
+        assert_eq!(s.derivatives(), [0.0, 2.0, 2.0, -8.0, -48.0]);
+        assert_eq!(c.derivatives(), [1.0, 0.0, -4.0, -12.0, 4.0]);
+        let interval = Range::new(-1.0, 1.0);
+        let all = Jet::new([
+            interval,
+            Range::point(2.0),
+            Range::point(2.0),
+            Range::point(0.0),
+            Range::point(0.0),
+        ]);
+        let (sin, cos) = all.sin_cos_from((interval, interval));
+        for a in [-0.5, 0.0, 1.0] {
+            let at = Jet::new([a, 2.0, 2.0, 0.0, 0.0]);
+            let (s, c) = at.sin_cos_from(sin_cos(a));
+            for (bound, point) in [(sin, s), (cos, c)] {
+                for (b, p) in bound.derivatives().into_iter().zip(point.derivatives()) {
+                    assert!(b.lo() <= p && p <= b.hi());
+                }
+            }
+        }
+        let fixed = Jet::new([0.0]);
+        assert_eq!(fixed.sin_cos_from((0.0, 1.0)), (fixed, Jet::new([1.0])));
+    }
+
+    #[test]
+    fn an_independent_variable_has_unit_rate_in_every_order_that_includes_it() {
+        let v = Range::new(0.1, 0.3);
+        assert_eq!(Jet::<_, 1>::variable(v).derivatives(), [v]);
+        assert_eq!(
+            Jet::<_, 3>::variable(v).derivatives(),
+            [v, Range::point(1.0), Range::point(0.0)]
+        );
+    }
+
+    #[test]
+    fn a_taylor_polynomial_on_a_jet_differentiates_with_fixed_coefficients() {
+        let quadratic = Jet::new([2.0, 3.0, 4.0]);
+        let at = Jet::variable(2.0);
+        let lifted = Jet::new(quadratic.derivatives().map(Jet::<f64, 3>::constant));
+        let result = lifted.taylor_over(at, lifted);
+        assert_eq!(result.derivatives(), [16.0, 11.0, 4.0]);
+        assert_eq!(result.value(), quadratic.taylor_over(at.value(), quadratic));
+    }
+
+    #[test]
+    fn the_taylor_remainder_uses_the_derivative_over_the_whole_interval() {
+        let cube = |r| {
+            let x = Jet::new([r, Range::point(1.0), Range::point(0.0)]);
+            x.times(x).times(x)
+        };
+        let centre = cube(Range::point(0.0));
+        let offset = Range::new(-0.25, 0.5);
+        let over = cube(offset);
+        let bound = centre.taylor_over(offset, over);
+        assert!(bound.lo() <= -0.015625 && bound.hi() >= 0.125);
+        assert!(bound.largest_magnitude() < 0.38);
+        assert_eq!(
+            Jet::constant(Range::point(0.0)).taylor_over(offset, Jet::<_, 1>::new([over.value()])),
+            over.value()
+        );
+    }
 
     /// The jet of xᵖ at x, up to the third derivative.
     fn power(p: i32, x: f64) -> Jet<f64, 4> {
@@ -800,6 +1087,68 @@ mod tests {
             Range::new(-2.0, 1.5),
             "an exact difference"
         );
+    }
+
+    #[test]
+    fn reciprocal_length_requires_a_resolved_direction() {
+        let v = Jet3::<f64, 2>::of([Vec3::X * 2.0, Vec3::X]);
+        assert_eq!(v.reciprocal_length().expect("nonzero").derivatives(), [0.5, -0.25]);
+        let ranges = |x: Range| {
+            Jet3::<Range, 2>::of_ranges([
+                [x, Range::point(0.0), Range::point(0.0)],
+                Range::coordinates_of(Vec3::X),
+            ])
+        };
+        assert!(ranges(Range::new(-1.0, 2.0)).reciprocal_length().is_none());
+        let inverse = ranges(Range::new(1.0, 2.0)).reciprocal_length().expect("positive");
+        for x in [1.0, 1.5, 2.0] {
+            let jet = Jet3::<f64, 2>::of([Vec3::X * x, Vec3::X])
+                .reciprocal_length()
+                .expect("nonzero");
+            for k in 0..2 {
+                let bound = inverse.derivative(k);
+                assert!(bound.lo() <= jet.derivative(k) && jet.derivative(k) <= bound.hi());
+            }
+        }
+    }
+
+    #[test]
+    fn a_moving_weight_interpolates_all_derivatives_of_both_ends() {
+        let p = Jet3::of([Vec3::Z, Vec3::X, Vec3::Y, Vec3::Y, Vec3::ZERO]);
+        let q = Jet3::of([Vec3::X * 2.0, Vec3::Y, Vec3::Y, Vec3::Z, Vec3::X]);
+        for w in [-1.0, 0.0, 0.25, 1.0, 2.0] {
+            let at = Jet::new([w, 0.5, 1.5, 0.0, -1.0]);
+            let expected = p.plus(q.minus(p).times(at));
+            let interpolate = at.vector_interpolator();
+            assert_eq!(interpolate(p, q), expected);
+            assert_eq!(interpolate(q, q), q);
+        }
+        let at = Jet::new([0.75]).vector_interpolator();
+        assert_eq!(at(Jet3::of([Vec3::ZERO]), Jet3::of([Vec3::X])).at(0), Vec3::X * 0.75);
+    }
+
+    #[test]
+    fn the_rate_of_a_weight_multiplies_only_relative_motion() {
+        let a = Vec3::new(0.1, 0.25, 3.0);
+        let b = Vec3::new(0.6, -0.75, 4.0);
+        let at = Jet::new([Range::point(0.5), Range::new(-1.0, 1.0), Range::point(0.0)]);
+        let apply = at.vector_interpolator();
+        let lift = |p| Jet3::of_ranges([p, Vec3::Z, Vec3::X].map(Range::coordinates_of));
+        let result = apply(lift(a), lift(b));
+        let general = lift(a)
+            .times(Jet::constant(Range::point(1.0)).minus(at))
+            .plus(lift(b).times(at));
+        assert!(result.ranges(1)[2].lo() > general.ranges(1)[2].lo());
+        for v in [-1.0, 0.0, 1.0] {
+            let point = |p| Jet3::of([p, Vec3::Z, Vec3::X]);
+            let expected = point(a).plus(point(b).minus(point(a)).times(Jet::new([0.5, v, 0.0])));
+            for n in 0..3 {
+                for (i, r) in result.ranges(n).into_iter().enumerate() {
+                    let x = expected.at(n).component(i);
+                    assert!(r.lo() <= x && x <= r.hi());
+                }
+            }
+        }
     }
 
     #[test]
@@ -1101,6 +1450,30 @@ mod tests {
             composed(outer, [2.0, 3.0, 5.0, 7.0, 11.0])[4],
             24.0 * 81.0 + 54.0 * 270.0 + 60.0 * (75.0 + 84.0) + 44.0 * 11.0
         );
+    }
+
+    #[test]
+    fn a_vector_composition_encloses_every_order_including_a_reversed_map() {
+        let outer = [Vec3::Y, Vec3::X, -Vec3::Z, Vec3::Y, -Vec3::X];
+        let field = Jet3::of_ranges(outer.map(Range::coordinates_of));
+        let inner = [2.0, -3.0, 5.0, -7.0, 11.0];
+        let mut ranges = inner.map(Range::point);
+        ranges[1] = Range::new(-3.0, -2.0);
+        let bounds = field.composed(Jet::new(ranges));
+        for speed in [-3.0, -2.5, -2.0] {
+            let mut f = inner;
+            f[1] = speed;
+            let exact = composed(outer, f);
+            let vector = Jet3::of(outer).composed(Jet::new(f));
+            for (k, p) in exact.iter().enumerate() {
+                assert_eq!(vector.at(k), *p);
+                for (i, range) in bounds.ranges(k).into_iter().enumerate() {
+                    assert!(range.lo() <= p.component(i) && p.component(i) <= range.hi());
+                }
+            }
+        }
+        assert!(bounds.ranges(1)[0].hi() < 0.0);
+        assert_eq!(Jet3::of([Vec3::Z]).composed(Jet::new([2.0])).at(0), Vec3::Z);
     }
 
     /// (a · b − c) / a, written once over any arithmetic.

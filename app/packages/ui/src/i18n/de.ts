@@ -2233,12 +2233,17 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Blend.Consumed':
     '{o0} verschwindet unter einer Verrundung oder Fase der anderen Konvexität desselben Features vollständig; es bleibt nichts zu bearbeiten.',
   'error.Operation.Blend.TooBig': 'Der Radius oder Abstand ist entlang {o0} zu groß.',
+  'error.Operation.Blend.UnresolvedSection': 'Der Querschnitt entlang {o0} konnte nicht bestimmt werden.',
   'error.Operation.Blend.Overflow':
     'Die Verrundung oder Fase entlang {o0} läuft über die Kante {o1}, die sich nicht erhalten lässt. Einen anderen Überlauf oder ein kleineres Maß wählen.',
   'error.Operation.Blend.CannotExtend': 'Eine Fläche müsste über ihr Ende hinaus wachsen. Ein kleineres Maß wählen.',
   'error.Operation.Blend.NoCap': 'Die Verrundung oder Fase lässt sich bei {o0} nicht abschließen.',
   'error.Operation.Blend.CornerFailed': 'Die Ecke bei {o0} ließ sich nicht bauen.',
   'error.Operation.Blend.IntersectionFailed': 'Ein Schnitt der Verrundung oder Fase ist gescheitert.',
+  'error.Operation.Blend.WrongMaterial':
+    'Das Profil entlang {o0} durchstößt die Stützfläche {o1} und ändert den Körper auf der falschen Seite.',
+  'error.Operation.Blend.UnverifiedBoundary':
+    'Die Grenze der Verrundung oder Fase an {o0} konnte nicht geprüft werden.',
   'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung oder Fase bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
   'error.Operation.Blend.Unclosed': 'Die Fläche {o0} ließ sich nicht neu beranden.',

@@ -1,0 +1,10 @@
+description = "All four side Edges of a rectangular pyramid, at 3 mm. The integrated envelope of feasible rolling balls has two spherical ends and a short cylinder between them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 24
+vertices = 14
+genus = 0
+volume = 96069.998797

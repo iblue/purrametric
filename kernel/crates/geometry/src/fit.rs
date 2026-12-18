@@ -342,9 +342,10 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// 0 for the first), the unknowns it weighs with their coefficients; `point_unknowns` and `length_unknowns` give the
 /// first unknown of every free point and the unknown of every length; `cholesky` decomposes the normal equations of
 /// those rows, and is empty only where nothing is unknown. Established by [`Design::new`].
-struct Design<'l, P> {
-    /// The control points as affine combinations of the free ones and the lengths.
-    points: &'l [Affine<P>],
+struct Design<P> {
+    /// Affine controls in the order of the basis, including the periodic prefix.
+    points: Vec<Affine<P>>,
+    samples: usize,
     /// The offset of the index of the first control point in `points`.
     offset: isize,
     /// The degree of the spline.
@@ -369,7 +370,7 @@ struct Design<'l, P> {
     cholesky: Option<Cholesky>,
 }
 
-impl<'l, P: FitPoint> Design<'l, P> {
+impl<P: FitPoint> Design<P> {
     /// The least squares of the free points and the unknown lengths of `points` over knots of `degree` whose basis at
     /// a parameter `basis` gives, at the parameters `ts` of the samples. `unknowns` are the offset of the index of the
     /// first control point in `points`, the number of free points and the number of lengths.
@@ -389,19 +390,20 @@ impl<'l, P: FitPoint> Design<'l, P> {
     fn new(
         degree: usize,
         basis: impl Fn(f64) -> Basis,
-        points: &'l [Affine<P>],
+        points: Vec<Affine<P>>,
         (offset, free, lengths): (isize, usize, usize),
         ts: &[f64],
-    ) -> Result<Design<'l, P>, SolveError> {
+    ) -> Result<Self, SolveError> {
         let coupled = lengths > 0;
         let (point_unknowns, length_unknowns, unknowns) = if coupled {
-            unknowns_along(points, free, lengths)
+            unknowns_along(&points, free, lengths)
         } else {
             ((0..free).collect(), Vec::new(), free)
         };
         let rows_per_sample = if coupled { P::COORDINATES } else { 1 };
         let mut design = Design {
             points,
+            samples: ts.len(),
             offset,
             degree,
             coupled,
@@ -426,13 +428,18 @@ impl<'l, P: FitPoint> Design<'l, P> {
                 let begin = design.entries.len();
                 for r in 0..=degree {
                     let n = basis.at(0, r);
-                    let point = design.point(basis.first(), r);
+                    let point = &design.points[design.control(basis.first(), r)];
                     for &(i, c) in &point.terms {
                         let unknown = design.point_unknowns[i] + if coupled { coordinate } else { 0 };
-                        design.add_entry(begin, unknown, n * c);
+                        Self::add_entry(&mut design.entries, begin, unknown, n * c);
                     }
                     for &(l, d) in &point.lengths {
-                        design.add_entry(begin, design.length_unknowns[l], n * d.coordinate(coordinate));
+                        Self::add_entry(
+                            &mut design.entries,
+                            begin,
+                            design.length_unknowns[l],
+                            n * d.coordinate(coordinate),
+                        );
                     }
                 }
                 let row = &design.entries[begin..];
@@ -461,17 +468,16 @@ impl<'l, P: FitPoint> Design<'l, P> {
     }
 
     /// Adds `value` at `unknown` to the row that begins at `begin` in the entries, the last row.
-    fn add_entry(&mut self, begin: usize, unknown: usize, value: f64) {
-        match self.entries[begin..].iter_mut().find(|(j, _)| *j == unknown) {
+    fn add_entry(entries: &mut Vec<(usize, f64)>, begin: usize, unknown: usize, value: f64) {
+        match entries[begin..].iter_mut().find(|(j, _)| *j == unknown) {
             Some(e) => e.1 += value,
-            None => self.entries.push((unknown, value)),
+            None => entries.push((unknown, value)),
         }
     }
 
     /// The control point r of the span whose first basis function is `first`.
-    fn point(&self, first: isize, r: usize) -> &'l Affine<P> {
-        let points: &'l [Affine<P>] = self.points;
-        &points[(first + r as isize + self.offset) as usize]
+    fn control(&self, first: isize, r: usize) -> usize {
+        (first + r as isize + self.offset) as usize
     }
 
     /// The free control points and the lengths of the least squares on the exact points `exact`, one per sample in
@@ -485,24 +491,23 @@ impl<'l, P: FitPoint> Design<'l, P> {
     /// points of an open fit (one solve of all coordinates where coupled); allocations of the right-hand sides and the
     /// result.
     fn solve(&self, exact: &[P]) -> (Vec<P>, Vec<f64>) {
+        assert_eq!(
+            exact.len(),
+            self.samples,
+            "one exact point per sample of the least squares"
+        );
         let Some(cholesky) = &self.cholesky else {
             return (Vec::new(), Vec::new());
         };
-        assert_eq!(
-            exact.len(),
-            self.firsts.len(),
-            "one exact point per sample of the least squares"
-        );
         let sides = if self.coupled { 1 } else { P::COORDINATES };
         let mut rhs = vec![Vector::zeros(self.unknowns); sides];
         let mut ends = self.ends.iter();
         let mut begin = 0;
         for (s, (&first, &point)) in self.firsts.iter().zip(exact).enumerate() {
             let values = &self.values[s * (self.degree + 1)..(s + 1) * (self.degree + 1)];
-            let target = values
-                .iter()
-                .enumerate()
-                .fold(point, |target, (r, &n)| target - self.point(first, r).constant * n);
+            let target = values.iter().enumerate().fold(point, |target, (r, &n)| {
+                target - self.points[self.control(first, r)].constant * n
+            });
             if self.coupled {
                 for k in 0..P::COORDINATES {
                     let end = *ends.next().expect("a row per sample and coordinate");
@@ -522,15 +527,14 @@ impl<'l, P: FitPoint> Design<'l, P> {
             }
         }
         let solved: Vec<Vector> = rhs.iter().map(|b| cholesky.solve(b)).collect();
+        let mut c = vec![0.0; P::COORDINATES];
         let points = self
             .point_unknowns
             .iter()
             .map(|&u| {
-                let c: Vec<f64> = if self.coupled {
-                    (0..P::COORDINATES).map(|k| solved[0][u + k]).collect()
-                } else {
-                    solved.iter().map(|x| x[u]).collect()
-                };
+                for (k, v) in c.iter_mut().enumerate() {
+                    *v = if self.coupled { solved[0][u + k] } else { solved[k][u] };
+                }
                 P::from_coordinates(&c)
             })
             .collect();
@@ -672,18 +676,12 @@ fn refine<P: FitPoint>(
                 sample_ts.push(places.t(p));
                 samples.push(places.exact(p)?);
             }
-            let design = Design::new(
-                FIT_DEGREE,
-                |t| knots.basis(t, 0),
-                &points,
-                (offset, free, 0),
-                &sample_ts,
-            )?;
+            let design = Design::new(FIT_DEGREE, |t| knots.basis(t, 0), points, (offset, free, 0), &sample_ts)?;
             // Held before anything is measured, so that the deviation of the spline that is returned holds the move.
             let solved: Vec<P> = design.solve(&samples).0.into_iter().map(&hold).collect();
             let spline = match layout {
                 Layout::Open | Layout::Ended(_) => {
-                    let control: Vec<P> = laid_values(&points, &solved);
+                    let control: Vec<P> = laid_values(&design.points, &solved);
                     Nurbs::new(knots, control, Vec::new())
                 }
                 Layout::Periodic(winding) => Nurbs::wound(knots, solved, Vec::new(), winding),
@@ -745,8 +743,11 @@ fn refine<P: FitPoint>(
 /// resolution ([`NurbsError::KnotsTooClose`]), or the least squares gave a spline that is not regular
 /// ([`NurbsError::Singular`]; the fit of a smooth curve is regular, so it would not converge either). Both mean that
 /// the refinement cannot reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
-/// fit builds its knots ascending without multiple knots, its control points by count and without weights.
-fn refinement_failed(error: NurbsError) -> SolveError {
+/// fit builds ordered knots with admissible multiplicities and the corresponding number of control points.
+///
+/// # Preconditions
+/// The error arises from a fit with valid control counts, degrees and multiplicities.
+pub(crate) fn refinement_failed(error: NurbsError) -> SolveError {
     match error {
         NurbsError::KnotsTooClose(_) | NurbsError::Singular(_) => SolveError::NotConverged,
         other => panic!("a fit builds valid knots and control points, got {other:?}"),
@@ -1284,7 +1285,7 @@ impl NurbsSurface {
                 let rows_along_u = Design::new(
                     FIT_DEGREE,
                     |t| u_knots.basis(t, 0),
-                    &u_points,
+                    u_points,
                     (u_offset, u_free, 0),
                     &tu_samples,
                 )?;
@@ -1298,7 +1299,7 @@ impl NurbsSurface {
                 let columns_along_v = Design::new(
                     FIT_DEGREE,
                     |t| v_knots.basis(t, 0),
-                    &v_points,
+                    v_points,
                     (v_offset, v_free, 0),
                     &tv_samples,
                 )?;
@@ -1314,12 +1315,12 @@ impl NurbsSurface {
                 let laid_rows: Vec<(usize, Vec<Vec3>)> = rows
                     .iter()
                     .enumerate()
-                    .map(|(m, row)| (sample(m), laid_values(&u_points, row)))
+                    .map(|(m, row)| (sample(m), laid_values(&rows_along_u.points, row)))
                     .chain(
                         rows_between
                             .iter()
                             .enumerate()
-                            .map(|(m, row)| (between(m), laid_values(&u_points, row))),
+                            .map(|(m, row)| (between(m), laid_values(&rows_along_u.points, row))),
                     )
                     .collect();
                 let mut along_u = vec![0.0; nu];
@@ -1334,8 +1335,10 @@ impl NurbsSurface {
                         );
                     }
                 }
-                let laid_columns: Vec<Vec<Vec3>> =
-                    columns.iter().map(|column| laid_values(&v_points, column)).collect();
+                let laid_columns: Vec<Vec<Vec3>> = columns
+                    .iter()
+                    .map(|column| laid_values(&columns_along_v.points, column))
+                    .collect();
                 let mut along_v = vec![0.0; nv];
                 for (m, (&t, row)) in tv_between.iter().zip(&rows_between).enumerate() {
                     let (j, basis) = (m / FIT_SAMPLES_PER_SPAN, v_knots.basis(t, 0));
@@ -1522,18 +1525,76 @@ impl SplineData {
         exact: &[Vec3],
     ) -> Result<(SplineData, Vec<f64>), SolveError> {
         assert_eq!(ts.len(), exact.len(), "one exact point per sample");
+        Ok(SplineProjection::new(degree, knots, periodic, layings, ts)?.solve(exact))
+    }
+}
+
+/// The factored normal equations for samples of one spline space. The knots,
+/// sample parameters, free indices and directions are fixed by [`Self::new`].
+/// Moving a held point changes the right hand sides, including those of any
+/// controls constrained to lines through that point.
+pub struct SplineProjection {
+    layout: SplineData,
+    design: Design<Vec3>,
+    /// Indices in the original order, before repeating controls.
+    held: Vec<usize>,
+    /// Pairs of a constrained control and the control its line passes through.
+    along: Vec<(usize, usize)>,
+}
+
+impl SplineProjection {
+    /// Factors one layout of [`SplineData::least_squares`] for repeated solves.
+    ///
+    /// # Parameters
+    /// - `degree`, `knots` and `periodic` specify the basis as in [`SplineData::new`].
+    /// - `layings` specify each control and the initial positions of held controls.
+    /// - `ts` are the fixed sample parameters.
+    ///
+    /// # Returns
+    /// A projection reusable for any number of rows with the same constraints.
+    ///
+    /// # Preconditions
+    /// The basis and control count are valid, the samples lie in its domain
+    /// and each constrained line starts at a free or held control.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if the samples do not determine the unknowns.
+    ///
+    /// # Cost
+    /// The factorization cost of [`SplineData::least_squares`] once. For an
+    /// open spline of fixed degree and local constraints, linear storage in
+    /// samples and controls.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ControlLaying, SplineProjection};
+    /// let fit = SplineProjection::new(1, vec![0., 0., 1., 1.], false,
+    ///     &[ControlLaying::Free; 2], &[0., 1.]).expect("two distinct samples");
+    /// ```
+    pub fn new(
+        degree: usize,
+        knots: Vec<f64>,
+        periodic: bool,
+        layings: &[ControlLaying],
+        ts: &[f64],
+    ) -> Result<Self, SolveError> {
         let n = layings.len();
         // The data with every point at the origin, which checks the knots and gives their basis.
         let layout = SplineData::new(degree, knots, periodic, vec![Vec3::ZERO; n], Vec::new());
         let (mut free, mut lengths) = (0, 0);
         let mut laid: Vec<Affine<Vec3>> = Vec::with_capacity(n);
-        for laying in layings {
+        let mut held = Vec::new();
+        let mut along = Vec::new();
+        for (i, laying) in layings.iter().enumerate() {
             laid.push(match *laying {
                 ControlLaying::Free => {
                     free += 1;
                     Affine::free(free - 1)
                 }
-                ControlLaying::Held(point) => Affine::held(point),
+                ControlLaying::Held(point) => {
+                    held.push(i);
+                    Affine::held(point)
+                }
                 // Laid once the point it lies along is.
                 ControlLaying::Along { .. } => Affine::held(Vec3::ZERO),
             });
@@ -1546,20 +1607,130 @@ impl SplineData {
                 );
                 laid[i] = laid[of].along(lengths, direction);
                 lengths += 1;
+                along.push((i, of));
             }
         }
-        // The points in the order of the basis of the data: of periodic data from index −degree on.
-        let around: Vec<Affine<Vec3>> = match periodic {
-            false => laid.clone(),
-            true => (0..n + degree).map(|i| laid[(i + n - degree) % n].clone()).collect(),
-        };
-        let design = Design::new(degree, |t| layout.unrolled_basis(t, 0), &around, (0, free, lengths), ts)?;
-        let (solved, lengths) = design.solve(exact);
-        let points = laid.iter().map(|p| p.value(&solved, &lengths)).collect();
-        let data = layout
+        // The unrolled basis starts before control zero on a ring.
+        if periodic {
+            laid.extend_from_within(n - degree..);
+            laid.rotate_right(degree);
+        }
+        let design = Design::new(degree, |t| layout.unrolled_basis(t, 0), laid, (0, free, lengths), ts)?;
+        Ok(Self {
+            layout,
+            design,
+            held,
+            along,
+        })
+    }
+
+    /// Replaces all held positions before the next solve.
+    ///
+    /// # Parameters
+    /// - `position` supplies the point at each held index in the original control order.
+    ///   Each such index is visited once, even on a periodic spline.
+    ///
+    /// # Returns
+    /// Updates the projection in place, retaining its factorization.
+    ///
+    /// # Preconditions
+    /// Every supplied position is finite.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// Linear in held and line-constrained controls plus the degree, without allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ControlLaying, SplineProjection};
+    /// use pm_numerics::Vec3;
+    /// let mut fit = SplineProjection::new(1, vec![0., 0., 1., 1.], false,
+    ///     &[ControlLaying::Held(Vec3::ZERO), ControlLaying::Free], &[1.]).expect("one free point");
+    /// fit.set_held(|_| Vec3::Y);
+    /// assert_eq!(fit.solve(&[Vec3::X]).0.points(), &[Vec3::Y, Vec3::X]);
+    /// ```
+    pub fn set_held(&mut self, mut position: impl FnMut(usize) -> Vec3) {
+        let n = self.layout.points().len();
+        let offset = self.design.points.len() - n;
+        let (prefix, points) = self.design.points.split_at_mut(offset);
+        for &i in &self.held {
+            points[i].constant = position(i);
+        }
+        for &(i, of) in &self.along {
+            points[i].constant = points[of].constant;
+        }
+        for (i, p) in prefix.iter_mut().enumerate() {
+            p.constant = points[n - self.layout.degree() + i].constant;
+        }
+    }
+
+    /// Projects one row using the current held positions.
+    ///
+    /// # Parameters
+    /// - `exact` supplies one point per sample in the order given to [`Self::new`].
+    ///
+    /// # Returns
+    /// The least-squares spline and the signed lengths in control order.
+    ///
+    /// # Preconditions
+    /// The sample count must match and every point must be finite.
+    ///
+    /// # Errors
+    /// None. Construction checked the rank of the system.
+    ///
+    /// # Cost
+    /// The right hand sides and substitutions cost linear work and storage
+    /// for fixed degree, open knots and local constraints.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ControlLaying, SplineProjection};
+    /// use pm_numerics::Vec3;
+    /// let fit = SplineProjection::new(1, vec![0., 0., 1., 1.], false,
+    ///     &[ControlLaying::Free; 2], &[0., 1.]).expect("linear basis");
+    /// for end in [Vec3::X, Vec3::Y] {
+    ///     let (line, lengths) = fit.solve(&[Vec3::ZERO, end]);
+    ///     assert_eq!(line.points()[1], end);
+    ///     assert!(lengths.is_empty());
+    /// }
+    /// ```
+    pub fn solve(&self, exact: &[Vec3]) -> (SplineData, Vec<f64>) {
+        let (points, lengths) = self.solve_points(exact);
+        let data = self
+            .layout
             .with_points(points, Vec::new())
             .expect("data without weights have no weight to refuse");
-        Ok((data, lengths))
+        (data, lengths)
+    }
+
+    /// The control points and signed lengths of [`Self::solve`] on the
+    /// existing basis. Rows of a tensor product can share the knot vector.
+    ///
+    /// # Preconditions
+    /// `exact` contains one finite point per sample in the order of [`Self::new`].
+    ///
+    /// # Errors
+    /// None. Construction checked the rank of the system.
+    ///
+    /// # Cost
+    /// As [`Self::solve`] without copying the knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ControlLaying, SplineProjection};
+    /// use pm_numerics::Vec3;
+    /// let fit = SplineProjection::new(1, vec![0., 0., 1., 1.], false,
+    ///     &[ControlLaying::Free; 2], &[0., 1.]).expect("linear basis");
+    /// let row = [Vec3::Y, Vec3::X];
+    /// assert_eq!(fit.solve_points(&row).0, row);
+    /// ```
+    pub fn solve_points(&self, exact: &[Vec3]) -> (Vec<Vec3>, Vec<f64>) {
+        let (solved, lengths) = self.design.solve(exact);
+        let laid = &self.design.points[self.design.points.len() - self.layout.points().len()..];
+        let points = laid.iter().map(|p| p.value(&solved, &lengths)).collect();
+        (points, lengths)
     }
 }
 
@@ -2075,6 +2246,62 @@ mod tests {
             .expect("enough samples");
         let from = free_start.points()[1] - free_start.points()[0];
         assert!(from.cross(tangent).length() < 1e-9, "{from:?}");
+    }
+
+    #[test]
+    fn one_factorization_moves_held_controls_and_their_tangent_lines() {
+        // The last three controls also appear at the start of the
+        // periodic basis. The line starts at a later held point.
+        for (periodic, knots) in [
+            (false, [vec![0.; 4], vec![0.25, 0.75], vec![1.; 4]].concat()),
+            (true, vec![0., 0.2, 0.3, 0.55, 0.7, 0.9, 1.]),
+        ] {
+            let (ts, samples) = sampled(80, |t| helix(TAU * t));
+            let mut layings = [ControlLaying::Free; 6];
+            layings[0] = ControlLaying::Held(Vec3::ZERO);
+            layings[4] = ControlLaying::Along {
+                of: 5,
+                direction: Vec3::Y,
+            };
+            layings[5] = ControlLaying::Held(Vec3::ZERO);
+            let mut projection = SplineProjection::new(3, knots.clone(), periodic, &layings, &ts).unwrap();
+            for shift in [Vec3::X, Vec3::Y, Vec3::ZERO] {
+                let mut held = Vec::new();
+                projection.set_held(|index| {
+                    held.push(index);
+                    let p = helix(index as f64) + shift;
+                    layings[index] = ControlLaying::Held(p);
+                    p
+                });
+                assert_eq!(held, [0, 5]);
+                let row: Vec<_> = samples.iter().map(|&p| p + shift).collect();
+                let (data, lengths) = projection.solve(&row);
+                let (points, signed) = projection.solve_points(&row);
+                assert_eq!(points, data.points());
+                assert_eq!(signed, lengths);
+                let (fresh, individual) =
+                    SplineData::least_squares(3, knots.clone(), periodic, &layings, &ts, &row).unwrap();
+                assert_eq!(data.points(), fresh.points());
+                assert_eq!(lengths, individual);
+                assert_eq!(data.points()[4], data.points()[5] + Vec3::Y * lengths[0]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fully_held_layout_needs_no_samples_and_has_no_unknowns() {
+        let knots = vec![0., 0., 1., 1.];
+        let held = [ControlLaying::Held(Vec3::ZERO); 2];
+        let mut projection = SplineProjection::new(1, knots.clone(), false, &held, &[]).unwrap();
+        projection.set_held(|i| [Vec3::X, Vec3::Z][i]);
+        let (data, lengths) = projection.solve(&[]);
+        assert_eq!(projection.solve_points(&[]), (vec![Vec3::X, Vec3::Z], Vec::new()));
+        assert!(lengths.is_empty());
+        assert_eq!(data.points(), &[Vec3::X, Vec3::Z]);
+        assert!(matches!(
+            SplineProjection::new(1, knots, false, &[ControlLaying::Free; 2], &[]),
+            Err(SolveError::Singular)
+        ));
     }
 
     #[test]

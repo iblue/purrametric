@@ -244,7 +244,7 @@ impl Build<'_> {
         }
         beside.reverse();
         let place = |side: usize| {
-            let near = Vec2::new(beside[0].x[2 * side], beside[0].x[2 * side + 1]);
+            let near = beside[0].on_support(side)[0];
             self.support_unrolled(side, seeds[side], near)
         };
         let (a_uv, b_uv) = (place(0), place(1));

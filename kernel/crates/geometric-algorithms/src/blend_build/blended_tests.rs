@@ -1,6 +1,7 @@
 //! The tests of the blends built on their surfaces: the folded forms against the blend surface, the questions to a
 //! blend that need an exact cross section, and the blends of the operation along edges of every kind.
 
+use pm_geometry::SectionStop;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
@@ -363,7 +364,10 @@ fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
     // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
     // section, while just beyond it the lemon folds.
     let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
-    assert_eq!(blend(radius + 0.5 * minimum), Err(BlendSurfaceError::NoSection(0.0)));
+    assert_eq!(
+        blend(radius + 0.5 * minimum),
+        Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
+    );
     assert!(with(radius + 2.0 * minimum).apex().is_some());
 }
 
@@ -1298,7 +1302,7 @@ fn edge_case_1_a_nearly_flat_edge_gives_a_narrow_chord_and_below_the_minimum_siz
     let (left, right, edge) = opened_planes(0.0);
     assert_eq!(
         fold_convex(&left, &right, &edge, [1.0, 1.0]),
-        Err(BlendSurfaceError::NoSection(0.0))
+        Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
     );
 }
 
@@ -1314,7 +1318,7 @@ fn edge_case_2_a_blade_has_no_section_instead_of_a_huge_centre_of_noise() {
     let (left, right, edge) = opened_planes(PI - 1e-4);
     assert_eq!(
         fold_convex(&left, &right, &edge, [1.0, 1.0]),
-        Err(BlendSurfaceError::NoSection(0.0))
+        Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
     );
     // Exactly antiparallel: the offsets never meet.
     let (left, right, edge) = (
@@ -1324,7 +1328,7 @@ fn edge_case_2_a_blade_has_no_section_instead_of_a_huge_centre_of_noise() {
     );
     assert_eq!(
         fold_convex(&left, &right, &edge, [1.0, 1.0]),
-        Err(BlendSurfaceError::NoSection(0.0))
+        Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0)))
     );
 }
 
@@ -1410,7 +1414,7 @@ fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_
     for w in [radius + 1.1 * ON_AXIS, radius + 0.1, 2.0 * radius] {
         assert_eq!(
             fold_convex(&mantle, &top, &rim, [w, w]),
-            Err(BlendSurfaceError::NoSection(0.0)),
+            Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0))),
             "w = {w}"
         );
     }
@@ -1443,7 +1447,11 @@ fn edge_case_5_an_offset_past_the_radius_of_a_bore_has_no_section() {
     // The offset of the wall inward has the radius 4 − w: it misses the offset of the plane from w = 2 on, and
     // from w = 4 on it is no circle.
     for w in [2.1, radius, 6.0] {
-        assert_eq!(fold(w), Err(BlendSurfaceError::NoSection(0.0)), "w = {w}");
+        assert_eq!(
+            fold(w),
+            Err(BlendSurfaceError::NoSection(SectionStop::limit(0.0))),
+            "w = {w}"
+        );
     }
 }
 

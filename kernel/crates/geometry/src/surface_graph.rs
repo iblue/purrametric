@@ -1,0 +1,520 @@
+//! Departure from a support which is a graph in a given direction.
+//! The chart is one-to-one on its whole rectangle. Each test cell
+//! encloses its own lift into that same chart.
+
+use std::cmp::Ordering;
+
+use pm_numerics::{
+    Box2, CORRECTOR_TARGET, Mat3, Newton, Range, Vec2, Vec3, compare_exact, cross_of_ranges, dot_of_ranges, is_sliver,
+    part_bound,
+};
+
+use crate::{FIT_MAX_SPANS, Ribbon, Surface, SurfaceDerivatives, SurfaceEval};
+
+type Vector = [Range; 3];
+
+/// A Taylor enclosure over a coordinate rectangle. Recover the
+/// derivatives in the original coordinates by undoing the two
+/// half widths. Only second derivatives of the wall are used.
+struct Cell {
+    ribbon: Ribbon,
+    half: Vec2,
+}
+
+impl Cell {
+    fn new(surface: &impl SurfaceEval, region: Box2) -> Option<Self> {
+        if !region.is_finite() || is_sliver(region.min.x, region.max.x) || is_sliver(region.min.y, region.max.y) {
+            return None;
+        }
+        let at = region.center();
+        let size = |i| {
+            Range::new(region.min.component(i), region.max.component(i))
+                .reach_from(at.component(i))
+                .value()
+        };
+        let half = Vec2::new(size(0), size(1));
+        let covered = Box2::new(at - half, at + half);
+        if !surface.domain(covered).is_whole(covered) {
+            return None;
+        }
+        let ribbon = Ribbon::of(surface, at, Vec2::X * half.x, Vec2::Y * half.y)?;
+        Some(Self { ribbon, half })
+    }
+
+    fn at(&self, i: usize, j: usize) -> Vector {
+        let d = self.ribbon.over(i, j, Range::new(-1.0, 1.0));
+        let scale = (0..i).fold(Range::point(1.0), |s, _| s.scaled(self.half.x));
+        let scale = (0..j).fold(scale, |s, _| s.scaled(self.half.y));
+        d.map(|r| r.over(scale))
+    }
+}
+
+/// Inverse of [A B e] for all A and B in the two derivative boxes.
+/// This includes the two partials averaged over any straight segment.
+struct FrameBounds {
+    rows: [Vector; 3],
+    determinant: Range,
+}
+
+impl FrameBounds {
+    /// Hull the two partials separately. Regularity of each cell
+    /// alone would leave the projected chords between cells untested.
+    fn over(wall: &Surface, bounds: Box2, e: Vec3) -> Option<Self> {
+        // Take the hull in the dual frame at the centre. Averaging
+        // commutes with any fixed linear map C. A nonsingular
+        // enclosure of C [A B e] certifies both factors, even with
+        // rounding in the choice of C.
+        let at = bounds.center();
+        let d = wall.derivatives(at.x, at.y, 1);
+        let c = Mat3::from_columns(d.at(1, 0), d.at(0, 1), e).inverse()?;
+        let map = |v| std::array::from_fn(|i| dot_of_ranges(Range::coordinates_of(c.row(i)), v));
+        let axis = map(Range::coordinates_of(e));
+        let mut n = 1;
+        while n * n <= FIT_MAX_SPANS {
+            let mut hull: Option<crate::nurbs_inverse::Tangents> = None;
+            let x = |k| part_bound(bounds.min.x, bounds.max.x, n, k);
+            let y = |k| part_bound(bounds.min.y, bounds.max.y, n, k);
+            for i in 0..n {
+                for j in 0..n {
+                    let region = Box2::new(Vec2::new(x(i), y(j)), Vec2::new(x(i + 1), y(j + 1)));
+                    let partials = Cell::new(wall, region)?;
+                    let pair = crate::nurbs_inverse::Tangents([partials.at(1, 0), partials.at(0, 1)].map(map));
+                    hull = Some(match hull {
+                        None => pair,
+                        Some(prev) => prev.union(pair),
+                    });
+                }
+            }
+            if let Some(mut frame) = Self::new(hull?.0, axis) {
+                // Express (C [A B e])⁻¹ C on displacements in space.
+                frame.rows = frame
+                    .rows
+                    .map(|row| std::array::from_fn(|i| dot_of_ranges(row, Range::coordinates_of(c.column(i)))));
+                return Some(frame);
+            }
+            n *= 2;
+        }
+        None
+    }
+    fn new([a, b]: [Vector; 2], e: Vector) -> Option<Self> {
+        let rows = [cross_of_ranges(b, e), cross_of_ranges(e, a), cross_of_ranges(a, b)];
+        let determinant = dot_of_ranges(rows[2], e);
+        determinant
+            .meet_exact(Range::point(0.0))
+            .is_none()
+            .then_some(Self { rows, determinant })
+    }
+
+    fn component(&self, d: Vector, i: usize) -> Range {
+        dot_of_ranges(self.rows[i], d).over(self.determinant)
+    }
+}
+
+/// Bounds from [`SurfaceGraph::height`]. Both boundary lines and
+/// the interior use the same lift to a single certified chart.
+#[derive(Clone, Copy, Debug)]
+pub struct GraphHeights {
+    /// Signed height over the entire rectangle.
+    pub height: Range,
+    /// Derivative of the height with respect to the first parameter u.
+    pub along: Range,
+    /// Derivative of the height with respect to the second parameter v.
+    pub rate: Range,
+    /// Heights at the lower and upper limits of v, each over all of u.
+    pub ends: [Range; 2],
+}
+
+/// Along every line parallel to the unit vector e the chart has at
+/// most one point. A zero projected chord would contradict the
+/// determinant bound for the mean partials on that chord.
+/// [`Self::new`] establishes that bound throughout the rectangle.
+pub struct SurfaceGraph<'s> {
+    wall: &'s Surface,
+    bounds: Box2,
+    e: Vec3,
+    frame: FrameBounds,
+}
+
+impl<'s> SurfaceGraph<'s> {
+    /// Certify that the restriction of `wall` to `bounds` is a graph along `e`.
+    ///
+    /// # Parameters
+    /// - `wall` supplies the chart.
+    /// - `bounds` limits the chart in its parameter plane.
+    /// - `e` is the direction in which heights increase.
+    ///
+    /// # Returns
+    /// A one-to-one projection onto the plane normal to `e`. Returns
+    /// `None` if the chart or its interval inverse cannot be established.
+    ///
+    /// # Preconditions
+    /// `e` is a unit vector.
+    ///
+    /// # Cost
+    /// O(n) Taylor enclosures for n cells in the final grid, at most
+    /// [`FIT_MAX_SPANS`] cells in a grid. Constant auxiliary storage.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface, SurfaceGraph};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+    /// let chart = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// assert!(SurfaceGraph::new(&wall, chart, Vec3::Z).is_some());
+    /// assert!(SurfaceGraph::new(&wall, chart, Vec3::X).is_none());
+    /// ```
+    pub fn new(wall: &'s Surface, bounds: Box2, e: Vec3) -> Option<Self> {
+        assert!(e.is_unit(), "a height is measured along a unit vector");
+        if !bounds.is_finite() || !wall.domain(bounds).is_whole(bounds) {
+            return None;
+        }
+        let frame = FrameBounds::over(wall, bounds, e)?;
+        Some(Self { wall, bounds, e, frame })
+    }
+
+    /// Whether a closed parameter rectangle has a lift wholly inside
+    /// this chart, including its boundary. Translate the rectangle by
+    /// one fixed number of periods per axis. The translation and the
+    /// resulting bounds are enclosed with outward rounding.
+    ///
+    /// # Parameters
+    /// - `region` is a rectangle on the same support in any turn.
+    ///
+    /// # Returns
+    /// False leaves coverage open, including a tie at the limit of
+    /// the chart that cannot be resolved after translation.
+    ///
+    /// # Preconditions
+    /// The rectangle is finite and nonempty.
+    ///
+    /// # Cost
+    /// Constant time and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface, SurfaceGraph};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+    /// let bounds = Box2::new(Vec2::ZERO, Vec2::new(1.0,1.0));
+    /// let graph = SurfaceGraph::new(&wall, bounds, Vec3::Z).unwrap();
+    /// assert!(graph.covers(bounds));
+    /// assert!(!graph.covers(Box2::new(-Vec2::X, Vec2::Y)));
+    /// ```
+    pub fn covers(&self, region: Box2) -> bool {
+        assert!(region.is_finite() && !region.is_empty(), "a finite part of the support");
+        let (u, v) = self.wall.periods();
+        let in_chart = |axis: usize, period: Option<f64>| {
+            let from = region.center().component(axis);
+            let to = self.bounds.center().component(axis);
+            let shift = period.map_or(Range::point(0.0), |p| {
+                Range::point(p).scaled(crate::periods_between(from, to, p))
+            });
+            let lifted = Range::new(region.min.component(axis), region.max.component(axis)).plus(shift);
+            let extent = Range::new(self.bounds.min.component(axis), self.bounds.max.component(axis));
+            pm_numerics::equal_exact(
+                &extent.meet_exact(lifted),
+                &Some(lifted),
+                "the complete translated enclosure must fit within the chart",
+            )
+        };
+        in_chart(0, u) && in_chart(1, v)
+    }
+
+    /// Bound the absolute height of any point with a lift to this
+    /// chart that lies within `distance` of any point of the chart.
+    ///
+    /// The difference from the second point is a linear combination
+    /// of the two mean partials between it and the lift, plus e times
+    /// the height. The last row of the inverse recovers this height.
+    ///
+    /// # Preconditions
+    /// The distance is a nonnegative length. Both parameter pairs
+    /// belong to this same graph.
+    ///
+    /// # Cost
+    /// Constant time and storage.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface, SurfaceGraph};
+    /// use pm_numerics::{Box2, UpperBound, Vec2, Vec3};
+    ///
+    /// let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+    /// let chart = Box2::new(Vec2::ZERO, Vec2::new(1.0,1.0));
+    /// let graph = SurfaceGraph::new(&wall, chart, Vec3::Z).unwrap();
+    /// assert!(graph.height_within(UpperBound::new(1.0)).value() >= 1.0);
+    /// ```
+    pub fn height_within(&self, distance: pm_numerics::UpperBound) -> pm_numerics::UpperBound {
+        let row = self.frame.rows[2].map(|x| x.over(self.frame.determinant));
+        pm_numerics::UpperBound::length_over(row) * distance
+    }
+
+    /// The affine predictor w for the lift of P to S in direction e.
+    /// No accuracy of this approximation is assumed in the proof.
+    fn predictor(&self, band: &SurfaceDerivatives) -> Option<(Vec2, Vec2, Vec2, f64)> {
+        let p = band.at(0, 0);
+        let frame = |at: &SurfaceDerivatives| Mat3::from_columns(at.at(1, 0), at.at(0, 1), self.e);
+        let centre = self.bounds.center();
+        let [u, v, height] = Newton::solve(
+            |&[u, v, h]| {
+                let at = self.wall.derivatives(u, v, 1);
+                let d = at.at(0, 0) + self.e * h - p;
+                let matrix = frame(&at);
+                (d.into(), std::array::from_fn(|i| matrix.row(i).into()))
+            },
+            [centre.x, centre.y, 0.0],
+            [self.bounds.min.x, self.bounds.min.y, f64::NEG_INFINITY],
+            [self.bounds.max.x, self.bounds.max.y, f64::INFINITY],
+            CORRECTOR_TARGET,
+        )
+        .ok()?;
+        let inverse = frame(&self.wall.derivatives(u, v, 1)).inverse()?;
+        let lift = |d| {
+            let v: Vec3 = inverse * d;
+            Vec2::new(v.x, v.y)
+        };
+        Some((Vec2::new(u, v), lift(band.at(1, 0)), lift(band.at(0, 1)), height))
+    }
+
+    /// Bound the signed height of a second Surface over this graph and
+    /// both its partial derivatives in the parameters of that Surface.
+    ///
+    /// With D = P − S(w) − e h at a predicted height h, solve
+    /// D = A δu + B δv + e (g − h) for the correction δ and height g. A and B are the mean partials
+    /// from w to w+δ. Along the path from zero to D the bound on
+    /// the correction keeps the solution in the chart interior.
+    ///
+    /// # Parameters
+    /// - `band` is the Surface to compare with the graph.
+    /// - `r` is the parameter rectangle on `band`.
+    ///
+    /// # Returns
+    /// Enclosures of height and rate throughout the rectangle. Returns
+    /// `None` for unresolved widths, unavailable Taylor bounds or a lift
+    /// that cannot be enclosed in the interior of this chart.
+    ///
+    /// # Preconditions
+    /// The two Surfaces are in the same coordinate system.
+    ///
+    /// # Cost
+    /// One local Newton solve and three Taylor enclosures, constant storage.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface, SurfaceGraph};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = |p| Surface::Plane(Plane::new(Frame::new(p, Vec3::Z, Vec3::X).unwrap()));
+    /// let chart = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// let wall = plane(Vec3::ZERO);
+    /// let graph = SurfaceGraph::new(&wall, chart, Vec3::Z).unwrap();
+    /// let cell = Box2::new(Vec2::new(0.25, 0.25), Vec2::new(0.75, 0.75));
+    /// let h = graph.height(&plane(Vec3::Z), cell).unwrap();
+    /// assert!(h.height.lo() > 0.0 && h.rate.lo() <= 0.0 && h.rate.hi() >= 0.0);
+    /// ```
+    pub fn height(&self, band: &impl SurfaceEval, r: Box2) -> Option<GraphHeights> {
+        let source = Cell::new(band, r)?;
+        let at = r.center();
+        let (w, u, v, height) = self.predictor(&band.derivatives(at.x, at.y, 1))?;
+        let (a, b) = (source.half.x, source.half.y);
+        let (s, t) = (u * a, v * b);
+        let whole = Range::new(-1.0, 1.0);
+        let image = |i: usize| {
+            Range::point(w.component(i))
+                .plus(whole.scaled(s.component(i)))
+                .plus(whole.scaled(t.component(i)))
+        };
+        let inside = |i: usize, x: Range| {
+            let below = |a, b| {
+                compare_exact(
+                    a,
+                    b,
+                    "the outward-rounded enclosure must stay strictly inside the certified chart",
+                ) == Ordering::Less
+            };
+            below(self.bounds.min.component(i), x.lo()) && below(x.hi(), self.bounds.max.component(i))
+        };
+        if !(0..2).all(|i| inside(i, image(i))) {
+            return None;
+        }
+        let target = Ribbon::of(self.wall, w, s, t)?;
+        // The inverse maps e to (0, 0, 1). Remove a common nominal
+        // height before taking interval products so its uncertainty
+        // cannot widen the correction to the chart coordinates.
+        let shift = Range::point(height);
+        let direction = Range::coordinates_of(self.e);
+        let apart = source
+            .ribbon
+            .minus(&target)
+            .displaced(direction.map(|x| x.times(shift)));
+        let d = apart.over(0, 0, whole);
+        let corrected = |i: usize| image(i).plus(Range::new(0.0, 1.0).times(self.frame.component(d, i)));
+        let (x, y) = (corrected(0), corrected(1));
+        if !inside(0, x) || !inside(1, y) {
+            return None;
+        }
+        let region = Box2::new(Vec2::new(x.lo(), y.lo()), Vec2::new(x.hi(), y.hi()));
+        let partials = Cell::new(self.wall, region)?;
+        let local = FrameBounds::new([partials.at(1, 0), partials.at(0, 1)], direction)?;
+        let axis = local.rows[2];
+        let height = |across| {
+            apart
+                .projected_over(0, 0, across, axis)
+                .over(local.determinant)
+                .plus(shift)
+        };
+        // P_t − S'(w+δ)t = D_t − S″[δ,t] in mean value form.
+        // Projecting along the normal removes all tangent terms.
+        let [dx, dy] = [0, 1].map(|i| local.component(d, i));
+        let [uu, uv, vv] = [partials.at(2, 0), partials.at(1, 1), partials.at(0, 2)];
+        let derivative = |i, j, t: Vec2, scale| {
+            let rate = apart.projected_over(i, j, whole, axis);
+            let change = std::array::from_fn(|i| {
+                uu[i]
+                    .times(dx.scaled(t.x))
+                    .plus(uv[i].times(dx.scaled(t.y).plus(dy.scaled(t.x))))
+                    .plus(vv[i].times(dy.scaled(t.y)))
+            });
+            rate.minus(dot_of_ranges(change, axis))
+                .over(local.determinant)
+                .over(Range::point(scale))
+        };
+        // Each stored limit may fall just inside the outward-rounded
+        // ribbon. Enclose its actual coordinate before taking the line.
+        let line = |v| {
+            let at_v = Range::point(v).minus(Range::point(at.y)).over(Range::point(b));
+            Some(height(at_v.meet_exact(whole)?))
+        };
+        Some(GraphHeights {
+            height: height(whole),
+            along: derivative(1, 0, s, a),
+            rate: derivative(0, 1, t, b),
+            ends: [line(r.min.y)?, line(r.max.y)?],
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsCurve, Plane};
+    use std::f64::consts::PI;
+    use std::sync::Arc;
+
+    #[test]
+    fn the_chart_and_the_lift_require_two_resolved_intervals() {
+        let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+        let corner = Vec2::new(1.0, 1.0);
+        let bounds = Box2::new(-corner, corner);
+        let graph = SurfaceGraph::new(&wall, bounds, Vec3::Z).unwrap();
+        for r in [Box2::from_point(Vec2::ZERO), Box2::new(-Vec2::Y, Vec2::Y)] {
+            assert!(SurfaceGraph::new(&wall, r, Vec3::Z).is_none());
+            assert!(graph.height(&wall, r).is_none());
+        }
+        assert!(graph.covers(bounds));
+        assert!(!graph.covers(Box2::new(-corner, corner * 2.0)));
+        assert!(graph.height(&wall, bounds).is_none());
+        let interior = Box2::new(-corner * 0.5, corner * 0.5);
+        let h = graph.height(&wall, interior).unwrap();
+        for bound in [h.height, h.along, h.rate, h.ends[0], h.ends[1]] {
+            assert!(bound.lo() <= 0.0 && bound.hi() >= 0.0);
+        }
+    }
+
+    #[test]
+    fn height_near_a_graph_accounts_for_an_oblique_projection() {
+        let wall = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap()));
+        let chart = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        for z in [1.0, 0.8, -0.8] {
+            let axis = Vec3::new(0.0, pm_numerics::sqrt(1.0 - z * z), z);
+            let graph = SurfaceGraph::new(&wall, chart, axis).unwrap();
+            let gap = pm_numerics::LINEAR_RESOLUTION;
+            let bound = graph.height_within(pm_numerics::UpperBound::new(gap));
+            assert!(bound.value() >= gap / z.abs());
+            // The inverse recovers the normal component to angular resolution.
+            assert!(z.abs() - gap / bound.value() < pm_numerics::ANGULAR_RESOLUTION);
+        }
+    }
+
+    /// The plane (x, v, u) over the positive x branch of the cylinder.
+    /// Its exact height is x − √(r² − v²). The derivative is v / √(r² − v²).
+    #[test]
+    fn the_height_and_its_rate_enclose_the_cylindrical_graph_in_both_directions() {
+        let radius = 4.0;
+        let cylinder = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), radius));
+        let bounds = |angle: f64| Box2::new(Vec2::new(-angle, -1.0), Vec2::new(angle, 1.0));
+        let sector = bounds(PI / 4.0);
+        let patch = SurfaceGraph::new(&cylinder, sector, Vec3::X).unwrap();
+        for turns in [-2.0, 0.0, 1.0] {
+            let shift = Vec2::X * (turns * 2.0 * PI);
+            let around = |a| Box2::new(shift + bounds(a).min, shift + bounds(a).max);
+            assert!(patch.covers(around(PI / 8.0)));
+            assert!(!patch.covers(around(PI / 2.0)));
+        }
+        assert!(SurfaceGraph::new(&cylinder, bounds(PI), Vec3::X).is_none());
+        assert!(SurfaceGraph::new(&cylinder, sector, Vec3::Z).is_none());
+        let cell = Box2::new(Vec2::new(-0.25, 0.5), Vec2::new(0.25, 1.0));
+        for sign in [-1.0, 1.0] {
+            let graph = SurfaceGraph::new(&cylinder, sector, Vec3::X * sign).unwrap();
+            for x in [radius - 0.5, radius + 0.5] {
+                let plane = Surface::Plane(Plane::new(Frame::new(Vec3::X * x, -Vec3::X, Vec3::Z).unwrap()));
+                let GraphHeights {
+                    height: g,
+                    along,
+                    rate,
+                    ends,
+                } = graph.height(&plane, cell).unwrap();
+                assert!(along.lo() <= 0.0 && along.hi() >= 0.0);
+                for (v, end) in [cell.min.y, cell.max.y].into_iter().zip(ends) {
+                    let expected = sign * (x - pm_numerics::sqrt(radius * radius - v * v));
+                    assert!(end.lo() <= expected && expected <= end.hi());
+                }
+                assert!(g.scaled(sign * (x - radius)).lo() > 0.0 && rate.scaled(sign).lo() > 0.0);
+                for v in [cell.min.y, cell.center().y, cell.max.y] {
+                    let root = pm_numerics::sqrt(radius * radius - v * v);
+                    let height = sign * (x - root);
+                    let slope = sign * v / root;
+                    assert!(g.lo() <= height && height <= g.hi());
+                    assert!(rate.lo() <= slope && slope <= rate.hi());
+                }
+                let outside = Box2::new(Vec2::new(-2.0, 0.5), Vec2::new(0.25, 1.0));
+                assert!(graph.height(&plane, outside).is_none());
+            }
+        }
+    }
+
+    /// The wall is z = max(0,u−1)³. The end ordinates of the profile
+    /// differ only in its last control. Its third derivative jumps at 1.
+    #[test]
+    fn the_height_is_bounded_across_a_jump_in_the_third_derivative() {
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).unwrap());
+        // The Greville abscissae reproduce the identity u.
+        let mut points = vec![
+            Vec3::ZERO,
+            Vec3::X * (1.0 / 3.0),
+            Vec3::X,
+            Vec3::X * (5.0 / 3.0),
+            Vec3::X * 2.0,
+        ];
+        points[4].z = 1.0;
+        let profile = Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, vec![]).unwrap()));
+        let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Y)));
+        let chart = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(2.0, 1.0));
+        assert!(wall.derivative_enclosures(chart).is_none());
+        let graph = SurfaceGraph::new(&wall, chart, Vec3::Z).unwrap();
+        // P(s,t) = (1+t,−s,1). Its height varies with t alone.
+        let plane = Surface::Plane(Plane::new(Frame::new(Vec3::X + Vec3::Z, Vec3::Z, -Vec3::Y).unwrap()));
+        let radius = 0.25;
+        let span = Vec2::new(radius, radius);
+        let GraphHeights { height, rate, .. } = graph.height(&plane, Box2::new(-span, span)).unwrap();
+        assert!(height.lo() > 0.0 && height.hi().is_finite());
+        for v in [0.0, radius] {
+            let expected = 1.0 - v * v * v;
+            let slope = -3.0 * v * v;
+            assert!(height.lo() <= expected && expected <= height.hi());
+            assert!(rate.lo() <= slope && slope <= rate.hi());
+        }
+    }
+}

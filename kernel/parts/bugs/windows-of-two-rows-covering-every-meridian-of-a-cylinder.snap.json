@@ -90,15 +90,15 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 8,
-        "Classifications": 44,
-        "CurveEvaluations": 1910,
+        "Classifications": 34,
+        "CurveEvaluations": 845,
         "CurveSurfaceIntersections": 4,
         "FaceIntersections": 4,
         "IsolationParts": 662,
-        "LeafCopies": 3,
-        "Projections": 433,
+        "LeafCopies": 5,
+        "Projections": 122,
         "RootSteps": 12,
-        "SurfaceEvaluations": 892,
+        "SurfaceEvaluations": 474,
         "SurfaceIntersections": 4
       }
     }

@@ -1,0 +1,19 @@
+description = "An 8 mm round on the front of a 20 × 10 × 10 block breaks into the closed cavity behind its 2 mm walls."
+
+# The centre is at (y, z) = (8, 2). The far corner of the cavity at (2, 8)
+# is 6√2 mm from it. The near corner at (8, 2) is inside the ball.
+# The intact Body has volume 2000 − 16 · 6² and area 1000 + 2 · (2 · 16 · 6 + 6²).
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Breakthrough"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 12
+edges = 24
+vertices = 16
+genus = 0
+volume = 1424.0
+area = 1456.0
+centroid = [10.0, 5.0, 5.0]

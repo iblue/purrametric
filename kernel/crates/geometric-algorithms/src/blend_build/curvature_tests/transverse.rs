@@ -2,10 +2,10 @@
 
 use std::time::Instant;
 
-use pm_geometry::{
-    ControlLaying, CurvatureStation, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, KnotVector, NurbsError, Segment, SplineData,
+use pm_geometry::SectionResidual as Error;
+use pm_numerics::{
+    FIT_ACCURACY, LowerBound, Range, TRANSVERSE_FIT_ACCURACY as POSITION, UpperBound, Vec3, dot_of_ranges, part_bound,
 };
-use pm_numerics::{FIT_ACCURACY, Vec3, part_bound};
 
 use super::*;
 
@@ -14,179 +14,16 @@ const JET: usize = 3;
 const DEGREE: usize = 2 * JET - 1;
 const MULTIPLICITY: usize = DEGREE - (JET - 1);
 
-/// Equal shares for the fits across and along the band.
-const POSITION: f64 = FIT_ACCURACY / 2.0;
-
 /// One interval of position and velocity at fixed normalized place, both in the same basis.
 type Piece = [Segment<Vec3>; 2];
 
-/// The common grid. First and last spans are contained in the corresponding transitions at every station.
-struct Grid {
-    breaks: Vec<f64>,
-    reach: [f64; 2],
-}
-
-impl Grid {
-    fn new(references: &[Vec<Piece>], shape: f64, reach: [f64; 2]) -> Self {
-        let wedge = 2.0 * shape / (1.0 + shape);
-        let mut width = wedge / 2.0;
-        for pieces in references {
-            let outer = (1.0 + pieces[0][0].range().1).min(1.0 - pieces.last().unwrap()[0].range().0);
-            while width > outer {
-                width /= 2.0;
-            }
-        }
-        let mut breaks = vec![-1.0, -1.0 + width, -1.0 + wedge, 1.0 - wedge, 1.0 - width, 1.0];
-        breaks.dedup();
-        Self { breaks, reach }
-    }
-
-    fn knots(&self) -> Result<KnotVector, NurbsError> {
-        let mut knots = vec![-1.0; DEGREE + 1];
-        for &v in &self.breaks[1..self.breaks.len() - 1] {
-            knots.extend(std::iter::repeat_n(v, MULTIPLICITY));
-        }
-        knots.extend([1.0; DEGREE + 1]);
-        KnotVector::new(DEGREE, knots, false)
-    }
-
-    /// The blossom fixes the whole end polynomial, including the continuation. Interior samples are fixed
-    /// in v, independent of the motion of the reference joints, so differentiation commutes with the fit.
-    fn project(&self, basis: &KnotVector, reference: &[Piece]) -> Vec<Piece> {
-        let knots = basis.knots();
-        let count = knots.len() - DEGREE - 1;
-        let samples = FIT_SAMPLES_PER_SPAN * (self.breaks.len() - 1);
-        let mut ts = Vec::with_capacity(samples);
-        let mut values = [0, 1].map(|_| Vec::with_capacity(samples));
-        for span in self.breaks.windows(2) {
-            for j in 0..FIT_SAMPLES_PER_SPAN {
-                let t = part_bound(span[0], span[1], 2 * FIT_SAMPLES_PER_SPAN, 2 * j + 1);
-                let r = reference.iter().find(|r| r[0].range().1 >= t).unwrap();
-                ts.push(t);
-                for k in 0..2 {
-                    values[k].push(r[k].value(t));
-                }
-            }
-        }
-        let data = [0, 1].map(|k| {
-            let mut layings = vec![ControlLaying::Free; count];
-            for i in 0..=DEGREE {
-                for (j, end) in [
-                    (i, reference.first().unwrap()),
-                    (count - 1 - i, reference.last().unwrap()),
-                ] {
-                    layings[j] = ControlLaying::Held(end[k].blossom(&knots[j + 1..=j + DEGREE]));
-                }
-            }
-            SplineData::least_squares(DEGREE, knots.to_vec(), false, &layings, &ts, &values[k])
-                .unwrap()
-                .0
-        });
-        basis
-            .intervals()
-            .map(|(i, _, _)| {
-                [0, 1].map(|k| Segment::extracted(basis, i, |j| data[k].points()[j as usize], |_| 1.0, false))
-            })
-            .collect()
-    }
-}
-
-/// Supremum bounds for the position, first two transverse derivatives and the longitudinal derivative.
-/// Differentiate before restricting to an overlap, so a nearly coincident knot cannot amplify roundoff.
-#[derive(Debug, Default, Clone, Copy)]
-struct Error {
-    position: f64,
-    tangent: f64,
-    second: f64,
-    velocity: f64,
-    unresolved_orientation: bool,
-}
-
-impl Error {
-    fn include(&mut self, p: &Piece, q: &Piece, a: f64, b: f64) -> f64 {
-        let residual = |x: &Segment<Vec3>, y: &Segment<Vec3>| {
-            x.continued_over(a, b)
-                .hull()
-                .zip(y.continued_over(a, b).hull())
-                .map(|(s, t)| s.dist(t))
-                .fold(0.0, f64::max)
-        };
-        let (x, y) = (p[0].hodograph(), q[0].hodograph());
-        let position = residual(&p[0], &q[0]);
-        self.position = self.position.max(position);
-        self.tangent = self.tangent.max(residual(&x, &y));
-        // Both tangents lie in the convex hulls of their respective control vectors. A positive
-        // scalar product on every pair proves forward motion relative to the reference on the overlap.
-        let reference = y.continued_over(a, b);
-        self.unresolved_orientation |= x
-            .continued_over(a, b)
-            .hull()
-            .any(|u| reference.hull().any(|v| u.dot(v) <= 0.0));
-        self.second = self.second.max(residual(&x.hodograph(), &y.hodograph()));
-        self.velocity = self.velocity.max(residual(&p[1], &q[1]));
-        position
-    }
-}
-
-/// A position fit and its independent measurements, including any unresolved derivative test.
-struct Candidate {
-    grid: Grid,
-    fits: Vec<Vec<Piece>>,
-    error: Error,
-}
-
-/// The fitted stations all use this same grid. Each marked span contributes its midpoint once.
-fn fit(stations: &[CurvatureStation], shape: f64) -> Result<Candidate, NurbsError> {
-    assert!(!stations.is_empty());
-    let references: Vec<Vec<_>> = stations.iter().map(|s| s.normalized_pieces().collect()).collect();
-    let mut reach = [f64::INFINITY; 2];
-    for s in stations {
-        let half = s.arc.contact_places().1;
-        let (a, b) = s.arc.place_range();
-        reach[0] = reach[0].min(-a / half - 1.0);
-        reach[1] = reach[1].min(b / half - 1.0);
-    }
-    let mut grid = Grid::new(&references, shape, reach);
-    loop {
-        assert!(grid.breaks.len() <= FIT_MAX_SPANS + 1);
-        let basis = grid.knots()?;
-        let mut split = vec![false; grid.breaks.len() - 1];
-        let mut error = Error::default();
-        let mut fits = Vec::with_capacity(references.len());
-        for r in &references {
-            let pieces = grid.project(&basis, r);
-            for (i, p) in pieces.iter().enumerate() {
-                let (lo, hi) = p[0].range();
-                for q in r {
-                    let (l, h) = q[0].range();
-                    let (a, b) = (lo.max(l), hi.min(h));
-                    if a < b {
-                        split[i] |= error.include(p, q, a, b) > POSITION;
-                    }
-                }
-            }
-            for (i, j, a, b) in [
-                (0, 0, -1.0 - grid.reach[0], -1.0),
-                (pieces.len() - 1, r.len() - 1, 1.0, 1.0 + grid.reach[1]),
-            ] {
-                error.include(&pieces[i], &r[j], a, b);
-            }
-            fits.push(pieces);
-        }
-        if !split.contains(&true) {
-            assert!(error.position <= POSITION, "continuation {error:?}");
-            return Ok(Candidate { grid, fits, error });
-        }
-        let mut finer = vec![-1.0];
-        for (span, refine) in grid.breaks.windows(2).zip(split) {
-            if refine {
-                let mid = (span[0] + span[1]) / 2.0;
-                finer.push(mid);
-            }
-            finer.push(span[1]);
-        }
-        grid.breaks = finer;
-    }
+/// Signed Bernstein coefficients of the difference on a common interval.
+fn differences(
+    x: impl ExactSizeIterator<Item = [Range; 3]>,
+    y: impl ExactSizeIterator<Item = [Range; 3]>,
+) -> impl Iterator<Item = [Range; 3]> {
+    assert_eq!(x.len(), y.len());
+    x.zip(y).map(|(a, b)| std::array::from_fn(|i| a[i].minus(b[i])))
 }
 
 /// The upper-bound test is independent of the fit. At either spring the first three Bernstein
@@ -194,42 +31,40 @@ fn fit(stations: &[CurvatureStation], shape: f64) -> Result<Candidate, NurbsErro
 /// coefficients determine the side of departure. Across the spring the cubic factor changes sign.
 fn check_side(piece: &Segment<Vec3>, support: &Surface, spring: f64) {
     let (a, b) = piece.range();
-    let mut gap: Vec<f64> = match support {
-        Surface::Plane(plane) => {
-            let frame = plane.frame();
-            piece.hull().map(|p| (p - frame.origin()).dot(frame.z())).collect()
+    let surface = support.implicit().unwrap();
+    let points: Vec<_> = piece.hull().collect();
+    assert!(!piece.is_rational());
+    let mut coefficients = [Range::point(0.0); LEVEL_POINTS];
+    let mut level = |offset| {
+        let n = surface
+            .level_along(&points, &[1.0; DEGREE + 1], offset, &mut coefficients)
+            .unwrap();
+        if b == spring {
+            coefficients[..n].reverse();
         }
-        Surface::Cylinder(c) => {
-            // (r² - R²) / (2 R) has the sign of the distance and unit gradient at the cylinder.
-            let frame = c.frame();
-            let mut gap = vec![-c.radius() / 2.0; 2 * DEGREE + 1];
-            for axis in [frame.x(), frame.y()] {
-                let x: Vec<_> = piece.hull().map(|p| (p - frame.origin()).dot(axis)).collect();
-                let mut squared = [0.0; 2 * DEGREE + 1];
-                pm_numerics::bernstein_product(&x, &x, &mut squared);
-                for (g, x2) in gap.iter_mut().zip(squared) {
-                    *g += x2 / (2.0 * c.radius());
-                }
-            }
-            gap
-        }
-        _ => unreachable!("the test uses a plane and a cylinder"),
+        coefficients[..n].to_vec()
     };
-    if b == spring {
-        gap.reverse();
-    }
     let held = if a == spring || b == spring { JET } else { 0 };
-    assert!(
-        gap[..held].iter().all(|v| v.abs() <= pm_numerics::CORRECTOR_TARGET),
-        "at {spring}, {gap:?}"
-    );
+    if held > 0 {
+        assert!(
+            level(-pm_numerics::CORRECTOR_TARGET)[..held]
+                .iter()
+                .all(|v| v.lo() > 0.0)
+        );
+        assert!(
+            level(pm_numerics::CORRECTOR_TARGET)[..held]
+                .iter()
+                .all(|v| v.hi() < 0.0)
+        );
+    }
+    let gap = level(0.0);
     let sign = if a >= 1.0 && spring == 1.0 || b <= -1.0 && spring == -1.0 {
         1.0
     } else {
         -1.0
     };
     assert!(
-        gap[held..].iter().all(|v| sign * v > 0.0),
+        gap[held..].iter().all(|v| v.scaled(sign).lo() > 0.0),
         "at {spring}, interval [{a}, {b}], {gap:?}"
     );
 }
@@ -251,15 +86,14 @@ fn check_piece([position, velocity]: &Piece, supports: [&Surface; 2]) {
     }
 }
 
-fn check_station(grid: &Grid, fitted: &[Piece], exact: &CurvatureStation, supports: [&Surface; 2]) {
+fn check_station(grid: &KnotVector, fitted: &[Piece], exact: &CurvatureStation, supports: [&Surface; 2]) {
     let reference: Vec<_> = exact.normalized_pieces().collect();
     for p in fitted.iter().chain(&reference) {
-        check_piece(p, supports);
+        let (lo, hi) = p[0].range();
+        let inner = p.map(|q| q.subdivided(lo.max(-1.0), hi.min(1.0)));
+        check_piece(&inner, supports);
     }
-    for (side, (w, end)) in [(-1.0, -1.0 - grid.reach[0]), (1.0, 1.0 + grid.reach[1])]
-        .into_iter()
-        .enumerate()
-    {
+    for (side, (w, end)) in [(-1.0, grid.range().0), (1.0, grid.range().1)].into_iter().enumerate() {
         let p = &fitted[side * (fitted.len() - 1)];
         let r = &reference[side * (reference.len() - 1)];
         for k in 0..2 {
@@ -315,17 +149,19 @@ fn check_rim(size: BallSize, end: f64, shapes: &[f64]) {
             .map(|s| CurvatureStation::at([&mantle, &cut], s, shape).unwrap())
             .collect();
         let time = Instant::now();
-        let Candidate { grid, fits, error } = fit(&stations, shape).unwrap();
+        let fit = CurvatureFit::project(&stations).unwrap();
+        let error = fit.error;
         assert!(!error.unresolved_orientation);
         let elapsed = time.elapsed();
         eprintln!(
-            "shape {shape} spans {} reach {:?} {error:?} {:?}",
-            grid.breaks.len() - 1,
-            grid.reach,
+            "shape {shape} spans {} domain {:?} {error:?} {:?}",
+            fit.basis.intervals().count(),
+            fit.basis.range(),
             elapsed
         );
-        for ((f, r), solution) in fits.iter().zip(&stations).zip(&solutions) {
-            check_station(&grid, f, r, [&mantle, &cut]);
+        for (i, (r, solution)) in stations.iter().zip(&solutions).enumerate() {
+            let f: Vec<_> = fit.pieces(i).collect();
+            check_station(&fit.basis, &f, r, [&mantle, &cut]);
             let step = end / INTERVALS as f64;
             check_contact(f.first().unwrap(), -1.0, solution, 0, &mantle, step);
             check_contact(f.last().unwrap(), 1.0, solution, 1, &cut, step);
@@ -338,7 +174,7 @@ fn the_oblique_rim_keeps_both_springs_and_their_continuations() {
     check_rim(
         BallSize::Radius(Law::Constant(BALL)),
         2.0 * PI,
-        &[0.1, 0.3, 0.5, 0.9, 0.99, 1.0],
+        &[0.1, 0.3, 0.5, 0.9, 0.99, 1.0 - 1e-10, 1.0 - 2e-12, 1.0],
     );
 }
 
@@ -346,15 +182,19 @@ fn the_oblique_rim_keeps_both_springs_and_their_continuations() {
 fn a_changing_ball_uses_a_single_basis_for_positions_and_rates() {
     let varying = Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: BALL });
     for size in [BallSize::Radius(varying.clone()), BallSize::Width(varying)] {
-        check_rim(size, PI, &[0.3, 1.0]);
+        check_rim(size, PI, &[0.3, 1.0 - 1e-10, 1.0]);
     }
 }
 
 /// A unit ball between a circle of radius three and a line, translated at unit speed.
 fn extrusion(shape: f64, reversed: bool) -> CurvatureStation {
+    translated([Vec3::X, Vec3::Y], 1.0 / 3.0, shape, reversed)
+}
+
+/// Translate the specified section along the normal of its plane at unit speed.
+fn translated(mut points: [Vec3; 2], curvature: f64, shape: f64, reversed: bool) -> CurvatureStation {
     let spring = |curvature| SpringJet { curvature, rate: 0.0 };
-    let mut points = [Vec3::X, Vec3::Y];
-    let mut jets = [spring(1.0 / 3.0), spring(0.0)];
+    let mut jets = [spring(curvature), spring(0.0)];
     if reversed {
         points.reverse();
         jets.reverse();
@@ -386,47 +226,91 @@ fn the_fitted_extrusion_has_no_second_intersection_in_either_order() {
             supports.reverse();
         }
         let station = extrusion(shape, reversed);
-        let Candidate {
-            grid,
-            fits: fitted,
-            error,
-        } = fit(&[station], shape).unwrap();
+        let fit = CurvatureFit::project(&[station]).unwrap();
+        let error = fit.error;
         assert!(!error.unresolved_orientation);
         eprintln!(
-            "extrusion {} spans, reach {:?}, {error:?}",
-            grid.breaks.len() - 1,
-            grid.reach
+            "extrusion {} spans, domain {:?}, {error:?}",
+            fit.basis.intervals().count(),
+            fit.basis.range()
         );
-        check_station(&grid, &fitted[0], &station, supports);
+        check_station(&fit.basis, &fit.pieces(0).collect::<Vec<_>>(), &station, supports);
         assert!(error.velocity < pm_numerics::CORRECTOR_TARGET);
     }
 }
 
-/// Two decades above parameter resolution the wedge knots are distinct, but the tiny interval
-/// between them is far from the moving joint of this asymmetric section. The middle of its right
-/// half witnesses a reversal even though the position bound holds on the entire band.
+/// A change smaller than the position budget can reverse an entire short interval.
 #[test]
-fn the_position_bound_alone_admits_a_reversed_tangent() {
-    const RESOLVED_GAP: f64 = 100.0 * pm_numerics::PARAMETER_RESOLUTION;
-    let shape = 1.0 - RESOLVED_GAP;
-    let station = extrusion(shape, false);
-    let Candidate { fits, error, .. } = fit(&[station], shape).unwrap();
-    let v = (1.0 - shape) / (1.0 + shape) / 2.0;
-    let tangent = |p: &Piece| p[0].hodograph().value(v);
-    let reference = station.normalized_pieces().find(|p| p[0].range().1 >= v).unwrap();
-    let candidate = fits[0].iter().find(|p| p[0].range().1 >= v).unwrap();
-    assert!(error.position <= POSITION);
-    assert!(tangent(&reference).dot(tangent(candidate)) < 0.0);
-    assert!(error.unresolved_orientation);
+fn the_overlap_test_requires_motion_in_the_same_direction() {
+    let width = POSITION / 2.0;
+    let segment = |sign| {
+        Segment::polynomial(
+            0.0,
+            width,
+            &std::array::from_fn::<_, { DEGREE + 1 }, _>(|k| {
+                Vec3::X * (sign * (k as f64 / DEGREE as f64 - 0.5) * width)
+            }),
+        )
+    };
+    let constant = Segment::polynomial(0.0, width, &[Vec3::Z; DEGREE + 1]);
+    let forward = [segment(1.0), constant];
+    let backward = [segment(-1.0), constant];
+    let mut test = Error::default();
+    assert!(test.include(&forward, &forward, (0.0, width)));
+    assert!(!test.include(&forward, &backward, (0.0, width)));
+    assert!(test.position < POSITION && test.unresolved_orientation);
 }
 
-/// The length rule can already have removed the middle from the reference when the two distinct
-/// wedge knots are too close for a basis. Shape one itself has a single interior wedge knot.
+/// The transition from a resolved middle to a common joint may lie far from the middle
+/// of the normalized parameter range. Compare the moving reference, the fitted section
+/// and the exact folded Curve through the transition and in its limit.
 #[test]
-fn the_limits_of_the_layout_and_of_the_wedge_grid_differ() {
-    let shape = 1.0 - pm_numerics::PARAMETER_RESOLUTION;
-    let station = extrusion(shape, false);
-    assert_eq!(station.normalized_pieces().count(), 2);
-    assert!(matches!(fit(&[station], shape), Err(NurbsError::KnotsTooClose(_))));
-    assert!(!fit(&[extrusion(1.0, false)], 1.0).unwrap().error.unresolved_orientation);
+fn the_fit_keeps_the_direction_of_the_folded_curve_as_the_middle_vanishes() {
+    for gap in [1e-8, 1e-10, 1e-11, pm_numerics::PARAMETER_RESOLUTION, 0.0] {
+        for reverse in [false, true] {
+            let station = extrusion(1.0 - gap, reverse);
+            check_folded(station);
+        }
+    }
 }
+
+/// A short asymmetric section crosses the resolution limit by a change in scale alone.
+#[test]
+fn the_fit_follows_both_representations_at_the_resolution_of_the_section() {
+    let (sin, cos) = pm_numerics::sin_cos(0.1);
+    for size in [1.0, 100.0] {
+        for reverse in [false, true] {
+            for gap in [1e-10, 1e-11, 0.0] {
+                let arc = translated(
+                    [Vec3::X * size, Vec3::new(cos, sin, 0.0) * size],
+                    -0.5 / size,
+                    1.0 - gap,
+                    reverse,
+                );
+                check_folded(arc);
+            }
+        }
+    }
+}
+
+/// Compare position and direction on every interval, including the two joint limits.
+fn check_folded(station: CurvatureStation) {
+    let fit = CurvatureFit::project(&[station]).unwrap();
+    let error = fit.error;
+    let fitted: Vec<_> = fit.pieces(0).collect();
+    assert!(error.position <= POSITION && !error.unresolved_orientation);
+    let arc = station.arc;
+    let curve = arc.curve();
+    let scale = arc.contact_places().1;
+    for p in station.normalized_pieces() {
+        let (a, b) = p[0].range();
+        for v in [a, (a + b) / 2.0, b] {
+            let candidate = &fitted.iter().find(|f| f[0].range().1 >= v).unwrap()[0];
+            let t = scale * v;
+            assert!(candidate.value(v).dist(curve.eval(t)) <= POSITION);
+            assert!(candidate.hodograph().value(v).dot(curve.derivative(t)) > 0.0);
+        }
+    }
+}
+
+mod longitudinal;

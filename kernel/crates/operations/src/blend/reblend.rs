@@ -39,12 +39,14 @@ use pm_numerics::{
     smallest_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, VertexId, World};
+use pm_topology::{
+    BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopReroute, VertexId, World,
+};
 
 use super::course::{Control, ControlPlace, SectionCourses};
 use super::definition::Chain;
 use super::sheet::AcrossTheData;
-use super::stitch::{PlannedLane, align, merge_extension};
+use super::stitch::{align, merge_extension};
 use super::trace::{Continuations, beyond_vertex};
 use crate::patch::{self, PatchError, Patched};
 use crate::skin::SkinError;
@@ -2052,21 +2054,13 @@ fn run_anchor(world: &World, round: &Round) -> Option<(Vec3, f64)> {
     })
 }
 
-/// A planned rerouting of a run of lanes.
-struct Reroute {
-    face: FaceId,
-    from: LaneId,
-    to: LaneId,
-    lanes: Vec<PlannedLane>,
-}
-
 /// The lane on `edge` in the direction from the vertex `from` with the vertex it ends at; none if it has no end there.
 fn lane_from(
     world: &World,
     edge: EdgeId,
     from: Option<VertexId>,
     pcurve: PCurve,
-) -> Option<(PlannedLane, Option<VertexId>)> {
+) -> Option<(LaneSpec, Option<VertexId>)> {
     let e = world.edge(edge);
     let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
     let direction = if start == from {
@@ -2078,7 +2072,7 @@ fn lane_from(
     };
     let next = if direction == Direction::Along { end } else { start };
     Some((
-        PlannedLane {
+        LaneSpec {
             edge,
             direction,
             pcurve,
@@ -2124,7 +2118,7 @@ fn plan_reroutes(
     sharp: &BTreeMap<FaceId, SharpRun>,
     work: &Work,
     face: FaceId,
-) -> Option<Vec<Reroute>> {
+) -> Option<Vec<LoopReroute>> {
     let growths = &work.growths;
     let mut plans = Vec::new();
     for l in world.face(face).loops() {
@@ -2150,7 +2144,7 @@ fn plan_reroutes(
             }
             let first = lanes[begin];
             let mut at = first.start_vertex().map(|v| v.id());
-            let mut path: Vec<PlannedLane> = Vec::new();
+            let mut path: Vec<LaneSpec> = Vec::new();
             if whole {
                 let on_a_band =
                     |x: &&pm_topology::LaneRef<'_>| x.partner().is_some_and(|p| band_of.contains_key(&p.face().id()));
@@ -2171,7 +2165,7 @@ fn plan_reroutes(
                     if !lanes.iter().all(on_it) {
                         return None;
                     }
-                    path.push(PlannedLane {
+                    path.push(LaneSpec {
                         edge: edge.edge,
                         direction,
                         pcurve: edge.on[side].clone(),
@@ -2187,7 +2181,7 @@ fn plan_reroutes(
                 at = Some(from);
             }
             let start = at;
-            let mut step = |path: &mut Vec<PlannedLane>, edge: EdgeId, pcurve: PCurve| -> Option<()> {
+            let mut step = |path: &mut Vec<LaneSpec>, edge: EdgeId, pcurve: PCurve| -> Option<()> {
                 let (lane, next) = lane_from(world, edge, at, pcurve)?;
                 at = next;
                 path.push(lane);
@@ -2261,18 +2255,18 @@ fn rerouted(
     world: &World,
     face: FaceId,
     (first, last): (pm_topology::LaneRef<'_>, pm_topology::LaneRef<'_>),
-    path: &[PlannedLane],
-) -> Reroute {
+    path: &[LaneSpec],
+) -> LoopReroute {
     let surface = world.face(face).surface().clone();
     let anchor = first.pcurve().eval(match first.direction() {
         Direction::Along => first.edge().t0(),
         Direction::Against => first.edge().t1(),
     });
-    Reroute {
+    LoopReroute {
         face,
         from: first.id(),
         to: last.id(),
-        lanes: align(&surface, path, world, Some(anchor), world.face(face).facing()),
+        path: align(&surface, path, world, Some(anchor), world.face(face).facing()),
     }
 }
 
@@ -2706,10 +2700,9 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
         .keys()
         .map(|&(edge, p)| ((edge, p), at_vertex(world, p)))
         .collect();
-    for plan in plans {
-        let path = plan.lanes.iter().map(PlannedLane::spec).collect();
-        world.reroute_loop(plan.face, plan.from, plan.to, path);
-    }
+    world
+        .try_reroute_loops(plans, &BTreeSet::new())
+        .map_err(|why| bordering(world, why.face))?;
     // An edge that grows keeps its flags: each lane of its growth records the side of a blend that the lane of the edge
     // in the same face records, so that a contact curve of a blend that stays, grown back where a blend taken out cut
     // it, is one contact curve again once the growth is merged into it.
