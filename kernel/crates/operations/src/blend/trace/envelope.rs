@@ -384,6 +384,7 @@ impl Builder<'_> {
                 curve,
                 direction: Direction::Along,
                 pcurve: band.cross(u),
+                proven: None,
             }
         });
         let uses = [

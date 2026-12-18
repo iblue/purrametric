@@ -858,6 +858,35 @@ pub(crate) fn check_approximation_at(s: &Surface, region: Box2, n: usize) -> cra
     a
 }
 
+/// The bounds of the partial derivatives of the orders 1 to 3 over `region` ([`SurfaceEval::partial_bounds_to_fourth`])
+/// hold the derivatives of `s` at samples inside it, and those of the fourth order are those of
+/// [`SurfaceEval::higher_derivative_bounds`], which [`check_higher_derivative_bounds`] checks.
+#[cfg(test)]
+pub(crate) fn check_partial_bounds(s: &impl SurfaceEval, region: Box2) {
+    let partials = s.partial_bounds_to_fourth(region).expect("bounds");
+    assert_eq!(partials[3], s.higher_derivative_bounds(region).expect("bounds").fourth);
+    let n = APPROXIMATION_SAMPLES;
+    let (wu, wv) = (region.max.x - region.min.x, region.max.y - region.min.y);
+    for i in 1..n {
+        for j in 1..n {
+            let u = region.min.x + wu * i as f64 / n as f64;
+            let v = region.min.y + wv * j as f64 / n as f64;
+            let d = s.derivatives(u, v, 3);
+            for (m, bounds) in (1..=3).zip(&partials) {
+                for (k, bound) in bounds.iter().enumerate().take(m + 1) {
+                    let x = d.at(k, m - k).length();
+                    let bound = bound.value();
+                    assert!(
+                        x <= bound * (1.0 + BOUND_SLACK) + BOUND_SLACK,
+                        "|∂u^{k} ∂v^{} S| = {x} exceeds {bound} at ({u}, {v})",
+                        m - k
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The bounds of the third and the fourth derivatives of `s` over `region` hold at a grid of samples: the third
 /// against the evaluated ones, the fourth against central difference quotients of the third (where they are finite).
 #[cfg(test)]

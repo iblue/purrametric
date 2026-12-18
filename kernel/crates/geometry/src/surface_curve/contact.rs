@@ -270,7 +270,7 @@ impl SurfaceCurve {
         let [speed, acceleration, ..] = self.pcurve.derivative_bounds_to_fourth(a, b)?;
         let region = self.bounds_region(a, b).ok()?;
         let higher = self.surface.tight_higher_derivative_bounds(region)?;
-        let [uu, uv, vv] = self.second_partial_bounds(region, None)?;
+        let [uu, uv, vv] = self.surface.second_partial_bounds(region, None)?;
         let second = [vv, uv, uu];
         let q = self.pcurve.eval(mid);
         let dq = self.pcurve.derivative(mid);

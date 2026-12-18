@@ -11,8 +11,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Continuation, Curve, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{
-    Box2, Comparison, Vec3, compare_exact, compare_parameters, floored_tolerance, larger_exact, larger_tolerance,
-    largest_tolerance, smaller_exact,
+    Box2, Comparison, Vec3, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact,
+    larger_tolerance, largest_tolerance, smaller_exact,
 };
 use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
@@ -91,7 +91,8 @@ impl SewPartner {
 }
 
 impl Sheet {
-    /// Index the oriented uses of each Curve and verify every PCurve on the sheet and the body.
+    /// Index the oriented uses of each Curve and verify every PCurve on the sheet and the body. A use the builder
+    /// already proved over the range of its Curve within the Curve's tolerance ([`SheetUse::proven`]) is not proven again.
     /// The PCurves on the continuation of an Edge are built once, before the Edge can be split.
     ///
     /// # Preconditions
@@ -116,12 +117,25 @@ impl Sheet {
                     .expect("at most two Lanes on an Edge");
                 *slot = Some((p, u.direction));
                 let c = &self.curves[u.curve];
+                let tol = floored_tolerance(c.tol);
+                // A proof over the same range at a tolerance within that of the curve holds at the curve's tolerance.
+                let holds = u.proven.is_some_and(|(proven, range)| {
+                    equal_exact(
+                        &range,
+                        &(c.t0, c.t1),
+                        "the range a use was proven over, against the curve's",
+                    ) && compare_exact(proven, tol, "a proven tolerance against the curve's, both stored")
+                        != Ordering::Greater
+                });
+                if holds {
+                    continue;
+                }
                 SewPartner::Sheet(piece.cell).verify(
                     &c.curve,
                     &piece.surface,
                     &u.pcurve,
                     (c.t0, c.t1),
-                    pm_numerics::Range::point(floored_tolerance(c.tol)),
+                    pm_numerics::Range::point(tol),
                 )?;
             }
         }
@@ -216,7 +230,14 @@ pub(super) struct SheetUse {
     pub direction: Direction,
     /// The curve on the surface of the piece, in the parameter of the curve.
     pub pcurve: PCurve,
+    /// Where the builder already proved `pcurve` on the surface of the piece against the curve
+    /// ([`GeometricAlgorithmsCurve::verified_on_surface`]). Empty where it was not.
+    pub proven: Option<Proof>,
 }
+
+/// A proof that a PCurve lies on its surface along a curve: the tolerance proven and the range of the curve it was
+/// proven over ([`GeometricAlgorithmsCurve::verified_on_surface`]).
+pub(super) type Proof = (f64, (f64, f64));
 
 /// A curve of the rim of the sheet.
 #[derive(Clone, Debug)]
@@ -720,6 +741,7 @@ pub(super) fn reversed(uses: &[SheetUse]) -> Vec<SheetUse> {
 /// The curves of the uses of a loop on `surface` moved by whole periods so that they form a chain, the first left as
 /// it is, running along every pole with the face facing `facing` on its side
 /// ([`GeometricAlgorithmsSurface::align_loop`]; a junction lies on a pole within the largest tolerance of the curves).
+/// A use whose curve moves keeps no proof ([`SheetUse::proven`]).
 pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCurve], facing: Facing) -> Vec<SheetUse> {
     let pieces: Vec<LoopPiece> = uses
         .iter()
@@ -737,7 +759,12 @@ pub(super) fn align_uses(surface: &Surface, uses: &[SheetUse], curves: &[SheetCu
         .align_loop(&pieces, Some(anchor), facing == Facing::Outward, tol)
         .into_iter()
         .zip(uses)
-        .map(|(pcurve, u)| SheetUse { pcurve, ..u.clone() })
+        .map(|(pcurve, u)| SheetUse {
+            // A curve moved by periods is another curve in the parameter plane: what was proven of it is not.
+            proven: if pcurve == u.pcurve { u.proven } else { None },
+            pcurve,
+            ..u.clone()
+        })
         .collect()
 }
 

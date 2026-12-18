@@ -601,6 +601,7 @@ mod tests {
                         curve: k,
                         direction: Direction::Along,
                         pcurve: pcurve(k),
+                        proven: None,
                     })
                     .collect(),
             ],

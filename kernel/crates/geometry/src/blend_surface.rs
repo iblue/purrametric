@@ -117,7 +117,7 @@ use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points};
 use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_of_spans, seams_in};
-use crate::surface::{Implicit, LEVEL_PATCH_POINTS, Surface};
+use crate::surface::{Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, Surface};
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
 use course::ChunkEnds;
@@ -742,7 +742,9 @@ impl SectionFit {
         }
     }
 
-    /// The control points of the spline over [a, b] ([`Pieces::segment_over`]), kept where [a, b] is a whole span.
+    /// The control points of the spline over [a, b] ([`Pieces::segment_over`]), kept where [a, b] is a whole span, its
+    /// ends the span's within the parameter resolution ([`same_parameter`]): the hull of the whole span holds the
+    /// spline over every part of it.
     ///
     /// # Preconditions
     /// a ≤ b, within the range of the spline.
@@ -759,11 +761,8 @@ impl SectionFit {
             hull
         };
         let (k, x, y) = self.spline.span_numbered((a + b) / 2.0);
-        if !equal_exact(
-            &[a, b],
-            &[x, y],
-            "a range against the boundaries of the span that holds it: only the same values are the whole span",
-        ) {
+        // Ends within the parameter resolution of the span's are the span's: a cut that short would leave a sliver.
+        if !(same_parameter(a, x) && same_parameter(b, y)) {
             return hull_of(a, b);
         }
         let table = self
@@ -1489,6 +1488,39 @@ pub struct SectionSolution {
     pub contacts: [Vec3; 2],
     /// The derivatives of the contact points by u.
     pub contact_rates: [Vec3; 2],
+}
+
+impl BlendSurface {
+    /// The bounds of the derivatives of the centre and the axes of the fit per order k ≤ 4 over the spans of the fit in
+    /// `region` ([`SectionFit::higher_bounds_over`], kept per whole span), the largest over the spans; the bounds of the
+    /// profile over the range of v of `region` ([`SectionProfile::reaches`]); and whether `region` holds more than one
+    /// span of the fit, at whose joins a third derivative may jump. A range of u without width (a cross section) takes
+    /// the bounds of the span that holds it. Empty where a span lies outside the fit.
+    ///
+    /// # Cost
+    /// The spans of the region and per span a lookup, or the hodographs and cuts of five orders where the span is cut.
+    fn shape_bounds(&self, region: Box2) -> Option<(HigherShapeBounds, [UpperBound; PROFILE_ORDERS], bool)> {
+        let (us, _) = self.spans(region);
+        let mut centre = [UpperBound::ZERO; 5];
+        let mut axes = [UpperBound::ZERO; 5];
+        let profile = self.profile();
+        for w in us.windows(2) {
+            // A range without width (a cross section) has its derivatives in u from the span that holds it, whose
+            // bounds hold at every place of it; its own cut of the fit carries none.
+            let (a, b) = match compare_exact(w[0], w[1], "the ends of a span of the region, as given") {
+                Ordering::Equal => self.span_around(w[0]),
+                Ordering::Less | Ordering::Greater => (w[0], w[1]),
+            };
+            let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
+            let [c, x] = chunk.higher_bounds_over(ra, rb, profile.reads_y());
+            for k in 0..5 {
+                centre[k] = centre[k].larger(c[k]);
+                axes[k] = axes[k].larger(x[k]);
+            }
+        }
+        let reach = profile.reaches(Range::new(region.min.y, region.max.y));
+        Some(([centre, axes], reach, us.len() > 2))
+    }
 }
 
 impl BlendSurface {
@@ -3060,14 +3092,15 @@ impl BlendSurface {
             .map_err(|part| Range::new(part.min.x, part.max.x))
     }
 
-    /// Test the signed level at the whole Bernstein net of the section centres.
+    /// Test the signed level at the whole Bernstein net of the section centres, a polynomial in u alone
+    /// ([`Implicit::level_along_net`]).
     fn centre_level(&self, rows: &[[Range; SHAPE_COORDINATES]], support: Implicit<'_>, sign: f64, offset: f64) -> bool {
-        let mut level = [Range::point(0.0); LEVEL_PATCH_POINTS];
+        let mut level = [Range::point(0.0); LEVEL_POINTS];
         let at = |i: usize| self.placement.apply_point_over(std::array::from_fn(|j| rows[i][j]));
         offset.is_finite()
             && support
-                .level_over_net((PIECE_DEGREE, 0), at, |_| Range::point(1.0), offset, &mut level)
-                .is_some_and(|(len, _)| {
+                .level_along_net(PIECE_POINTS, at, |_| Range::point(1.0), offset, &mut level)
+                .is_some_and(|len| {
                     level[..len].iter().all(|c| {
                         compare_exact(
                             c.scaled(sign).lo(),
@@ -3798,34 +3831,35 @@ impl SurfaceEval for BlendSurface {
     /// of u without width (a cross section) takes the bounds of the span that holds it. Empty where a span lies outside
     /// the fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
-        let (us, _) = self.spans(region);
-        let mut centre = [UpperBound::ZERO; 5];
-        let mut axes = [UpperBound::ZERO; 5];
-        let profile = self.profile();
-        for w in us.windows(2) {
-            // A range without width (a cross section) has its derivatives in u from the span that holds it, whose
-            // bounds hold at every place of it; its own cut of the fit carries none.
-            let (a, b) = match compare_exact(w[0], w[1], "the ends of a span of the region, as given") {
-                Ordering::Equal => self.span_around(w[0]),
-                Ordering::Less | Ordering::Greater => (w[0], w[1]),
-            };
-            let (chunk, ra, rb) = self.span_in_chunk(a, b)?;
-            let [c, x] = chunk.higher_bounds_over(ra, rb, profile.reads_y());
-            for k in 0..5 {
-                centre[k] = centre[k].larger(c[k]);
-                axes[k] = axes[k].larger(x[k]);
-            }
+        let [.., third, fourth] = self.partial_bounds_to_fourth(region)?;
+        Some(HigherDerivativeBounds {
+            third: [third[0], third[1], third[2], third[3]],
+            fourth,
+        })
+    }
+
+    /// All four orders from the one enclosure of [`SurfaceEval::higher_derivative_bounds`]: ∂uⁱ ∂vʲ S at most δⱼ₀ ·
+    /// |M⁽ⁱ⁾| + reachⱼ · axesᵢ for every i + j ≤ 4, from the kept bounds of the spans of the fit in `region`
+    /// ([`BlendSurface::shape_bounds`]); the fourth ∞ where `region` holds more than one span of the fit.
+    fn partial_bounds_to_fourth(&self, region: Box2) -> Option<[[UpperBound; 5]; 4]> {
+        let ([centre, axes], reach, joined) = self.shape_bounds(region)?;
+        let partial = |i: usize, j: usize| {
+            let along = reach[j] * axes[i];
+            if j == 0 { along + centre[i] } else { along }
+        };
+        let mut partials: [[UpperBound; 5]; 4] = std::array::from_fn(|m| {
+            std::array::from_fn(|i| {
+                if i <= m + 1 {
+                    partial(i, m + 1 - i)
+                } else {
+                    UpperBound::ZERO
+                }
+            })
+        });
+        if joined {
+            partials[3] = [UpperBound::INFINITY; 5];
         }
-        // ∂uⁱ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + a⁽ʲ⁾ · X⁽ⁱ⁾ + b⁽ʲ⁾ · Y⁽ⁱ⁾, at most δⱼ₀ · |M⁽ⁱ⁾| + reachⱼ · axesᵢ.
-        let reach: [UpperBound; PROFILE_ORDERS] = profile.reaches(Range::new(region.min.y, region.max.y));
-        let mut third: [UpperBound; 4] = std::array::from_fn(|i| reach[3 - i] * axes[i]);
-        third[3] = third[3] + centre[3];
-        let mut fourth: [UpperBound; 5] = std::array::from_fn(|i| reach[4 - i] * axes[i]);
-        fourth[4] = fourth[4] + centre[4];
-        if us.len() > 2 {
-            fourth = [UpperBound::INFINITY; 5];
-        }
-        Some(HigherDerivativeBounds { third, fourth })
+        Some(partials)
     }
 
     /// None: the cross section is a circle of the radius of the ball or a chord between the contact points, of
@@ -4756,6 +4790,8 @@ mod tests {
             let within = Box2::new(Vec2::new(middle, -0.6), Vec2::new(middle + width, 0.6));
             check_higher_derivative_bounds(&b, within);
             check_higher_derivative_bounds(&b, Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.0)));
+            check_partial_bounds(&b, within);
+            check_partial_bounds(&b, Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 1.0)));
             let s = Surface::Blend(Arc::new(b));
             let mut before = check_approximation(&s, within).deviation.position.value();
             for k in 1..=3 {

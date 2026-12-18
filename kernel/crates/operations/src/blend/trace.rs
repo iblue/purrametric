@@ -97,8 +97,8 @@ use super::cap::{
 };
 use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
-    AcrossTheData, CornerOn, RimUses, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
-    band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
+    AcrossTheData, CornerOn, Proof, RimUses, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse,
+    align_uses, band_region, centre_side, inside, mitre_limit, reversed, tight_band_region, widened_band_region,
 };
 use super::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, beyond_on_a_support,
@@ -8457,6 +8457,7 @@ struct Pierced {
 impl SheetCurve {
     /// Include the distance to a second lane of this cross curve in its tolerance, as measured on an Edge.
     /// The error of fitting the feet on the surface alone omits the distance from the curve to those feet.
+    /// Returns the proof of the second lane at the tolerance it gives the curve ([`super::sheet::Proof`]).
     ///
     /// # Preconditions
     /// The PCurve on the second Surface uses the parameter and range of this Curve.
@@ -8467,7 +8468,7 @@ impl SheetCurve {
     ///
     /// # Cost
     /// One interval verification over the common spans.
-    fn widen_to_surface(&mut self, cell: BlendCell, surface: &Surface, pcurve: &PCurve) -> Result<(), BlendError> {
+    fn widen_to_surface(&mut self, cell: BlendCell, surface: &Surface, pcurve: &PCurve) -> Result<Proof, BlendError> {
         if exceeds_local_tolerance(self.tol) {
             return Err(BlendError::ToleranceExceeded(
                 self.curve.eval((self.t0 + self.t1) / 2.0),
@@ -8481,7 +8482,7 @@ impl SheetCurve {
             (self.t0, self.t1),
             Range::new(floored_tolerance(self.tol), MAX_LOCAL_TOL),
         )?;
-        Ok(())
+        Ok((self.tol, (self.t0, self.t1)))
     }
 }
 
@@ -8795,10 +8796,12 @@ impl<'w> Builder<'w> {
                         Some(f) if f.side == side => (f.position, piece.contact_tolerance(side)),
                         _ => (piece.contact_point(side, u), piece.contact_tolerance(side)),
                     };
-                    if changes
-                        && let Err(failure) =
-                            self.widen_to_blend(curve, piece, &shared_use.pcurve, (corners[k], end_at))
-                    {
+                    let widened =
+                        changes.then(|| self.widen_to_blend(curve, piece, &shared_use.pcurve, (corners[k], end_at)));
+                    if let Some(Ok(proof)) = widened {
+                        closings[k][0].proven = Some(proof);
+                    }
+                    if let Some(Err(failure)) = widened {
                         if !matches!(failure, BlendError::ToleranceExceeded(..)) {
                             return Err(failure);
                         }
@@ -8906,6 +8909,7 @@ impl<'w> Builder<'w> {
                             curve,
                             direction: Direction::Along,
                             pcurve: piece.blended.cross(u),
+                            proven: None,
                         }];
                         continue;
                     }
@@ -8917,6 +8921,7 @@ impl<'w> Builder<'w> {
                         curve,
                         direction: Direction::Along,
                         pcurve: piece.blended.cross(u),
+                        proven: None,
                     }];
                     continue;
                 };
@@ -8935,6 +8940,7 @@ impl<'w> Builder<'w> {
                     curve,
                     direction: Direction::Along,
                     pcurve: piece.blended.cross(u),
+                    proven: None,
                 };
                 let below = self.below_apex(piece, u, f, [apex, corners[k][f.side]]);
                 closings[k] = if f.side == 0 {
@@ -9254,6 +9260,7 @@ impl<'w> Builder<'w> {
             curve: self.cross_part(piece, u, places, corners, SheetCurveKind::Free),
             direction: Direction::Along,
             pcurve: piece.blended.cross(u),
+            proven: None,
         }
     }
 
@@ -9827,6 +9834,7 @@ impl<'w> Builder<'w> {
                     Direction::Against
                 },
                 pcurve: segment.on_blend.clone(),
+                proven: None,
             });
         }
         uses
@@ -9935,6 +9943,8 @@ impl<'w> Builder<'w> {
     /// of `piece` (left, right), `end_at` the end of `piece` on a side there with its tolerance: its contact point, or
     /// the apex where the curve ends at one.
     ///
+    /// Returns the proof of `pcurve` on the blend of `piece` ([`SheetCurve::widen_to_surface`]).
+    ///
     /// # Errors
     /// [`BlendError::ToleranceExceeded`] where the second lane or a corner cannot be enclosed.
     /// [`BlendError::UnverifiedBoundary`] if the interval estimate is inconclusive.
@@ -9947,9 +9957,9 @@ impl<'w> Builder<'w> {
         piece: &TracedPiece,
         pcurve: &PCurve,
         (corners, end_at): ([usize; 2], impl Fn(usize) -> (Vec3, f64)),
-    ) -> Result<(), BlendError> {
+    ) -> Result<Proof, BlendError> {
         let c = &mut self.curves[curve];
-        c.widen_to_surface(BlendCell::Blend(piece.edge), &piece.blended.surface, pcurve)?;
+        let proof = c.widen_to_surface(BlendCell::Blend(piece.edge), &piece.blended.surface, pcurve)?;
         // The ends of the second lane, at the corners where the cross curve starts and ends: points of the blend of
         // `piece`, exact on it.
         let lane_ends = [(c.start, c.t0), (c.end, c.t1)].map(|(corner, t)| {
@@ -9965,7 +9975,7 @@ impl<'w> Builder<'w> {
                 return Err(BlendError::ToleranceExceeded(at, enclosed));
             }
         }
-        Ok(())
+        Ok(proof)
     }
 
     /// The sharp edge over which the contact curve `side` of `piece` has left its support at the end `k` of its range
@@ -12553,6 +12563,7 @@ impl<'w> Builder<'w> {
             } else {
                 Direction::Against
             },
+            proven: None,
         };
         let mut uses = vec![
             use_from(rim, at_far, lane.pcurve().clone()),
@@ -12657,6 +12668,7 @@ impl<'w> Builder<'w> {
                     Direction::Against
                 },
                 pcurve: on_plane(&curves[curve])?,
+                proven: None,
             })
         };
         let mut uses = vec![from_v(rims[0], &self.curves)?];
@@ -12664,6 +12676,7 @@ impl<'w> Builder<'w> {
             curve: cross,
             direction: Direction::Along,
             pcurve: on_plane(&self.curves[cross])?,
+            proven: None,
         });
         uses.extend(reversed(&[from_v(rims[1], &self.curves)?]));
         // Counterclockwise about the normal out of the material: the face lies between the vertex and the cross curve.
@@ -12729,7 +12742,7 @@ impl<'w> Builder<'w> {
             let (pcurve, _) = c.curve.pcurve_on(&sphere, c.t0, c.t1, false).map_err(|why| {
                 BlendError::IntersectionFailed(BlendCell::Corner(v), super::SewPartner::Sheet(pieces[i].cell), why)
             })?;
-            c.widen_to_surface(BlendCell::Corner(v), &sphere, &pcurve)?;
+            let proof = c.widen_to_surface(BlendCell::Corner(v), &sphere, &pcurve)?;
             for end in [c.start, c.end].into_iter().flatten() {
                 let corner = &mut self.corners.corners[end];
                 corner.tol = larger_tolerance(corner.tol, c.tol);
@@ -12738,6 +12751,7 @@ impl<'w> Builder<'w> {
                 curve,
                 direction,
                 pcurve,
+                proven: Some(proof),
             });
         }
         if let Some(inherited) = &corner.inherited {
@@ -12852,6 +12866,7 @@ impl<'w> Builder<'w> {
                     curve: index,
                     direction: Direction::Along,
                     pcurve: on_sphere,
+                    proven: None,
                 });
             }
             if let FarEnd::Cut { plane, vertex, .. } = inherited.far {
@@ -12995,6 +13010,7 @@ impl<'w> Builder<'w> {
             curve: self.curves.len() - 1,
             direction: Direction::Along,
             pcurve: on_sphere,
+            proven: None,
         })
     }
 
@@ -13408,6 +13424,7 @@ impl<'w> Builder<'w> {
                     Direction::Against
                 },
                 pcurve: PCurve::Line2(line.reparametrized(alpha, beta)),
+                proven: None,
             };
         }
         if let (SheetCurveKind::Contact(face, _), [Some(start), Some(end)]) = (&kind, ends)
@@ -13425,6 +13442,7 @@ impl<'w> Builder<'w> {
                     curve,
                     direction: if along { Direction::Along } else { Direction::Against },
                     pcurve,
+                    proven: None,
                 };
             }
         }
@@ -13443,6 +13461,7 @@ impl<'w> Builder<'w> {
             curve: self.curves.len() - 1,
             direction: Direction::Along,
             pcurve: contact.on_blend.clone(),
+            proven: None,
         }
     }
 
@@ -13531,6 +13550,7 @@ impl<'w> Builder<'w> {
                 Direction::Against
             },
             pcurve,
+            proven: Some((tol, (t0, t1))),
         })
     }
 
@@ -13581,6 +13601,7 @@ impl<'w> Builder<'w> {
                 Direction::Against
             },
             pcurve,
+            proven: None,
         })
     }
 
@@ -13668,6 +13689,7 @@ impl<'w> Builder<'w> {
             curve: self.curves.len() - 1,
             direction: if along { Direction::Along } else { Direction::Against },
             pcurve,
+            proven: None,
         })
     }
 

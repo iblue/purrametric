@@ -244,6 +244,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.higher_derivative_bounds(region))
     }
 
+    fn partial_bounds_to_fourth(&self, region: Box2) -> Option<[[UpperBound; 5]; 4]> {
+        each!(self, s => s.partial_bounds_to_fourth(region))
+    }
+
     fn exact_piece(&self, region: Box2) -> Option<(Patch, UpperBound)> {
         each!(self, s => s.exact_piece(region))
     }
@@ -2040,10 +2044,40 @@ impl Implicit<'_> {
             points.len(),
             weights.len()
         );
-        let n = points.len() - 1;
-        self.level_of::<S, PIECE_POINTS, SQUARED_POINTS, LEVEL_POINTS>(
+        self.level_along_net(
+            points.len(),
             |i| [points[i].x, points[i].y, points[i].z].map(S::constant),
             |i| S::constant(weights[i]),
+            offset,
+            out,
+        )
+    }
+
+    /// [`Implicit::level_along`] over a rational Bernstein piece of `count` points, with the control points and the
+    /// weights supplied in the arithmetic of the level, as [`Implicit::level_over_net`] takes a patch.
+    ///
+    /// # Preconditions
+    /// 1 ≤ `count` ≤ [`PIECE_POINTS`]; the two accessors supply `count` entries, all weights positive; `offset` is
+    /// finite.
+    ///
+    /// # Cost
+    /// As for [`Implicit::level_along`]. Each accessor is called at most once per point.
+    pub(crate) fn level_along_net<S: Bounded>(
+        &self,
+        count: usize,
+        point: impl Fn(usize) -> [S; 3],
+        weight: impl Fn(usize) -> S,
+        offset: f64,
+        out: &mut [S; LEVEL_POINTS],
+    ) -> Option<usize> {
+        assert!(
+            (1..=PIECE_POINTS).contains(&count),
+            "a level is asked along a piece of 1 to {PIECE_POINTS} points, got {count}"
+        );
+        let n = count - 1;
+        self.level_of::<S, PIECE_POINTS, SQUARED_POINTS, LEVEL_POINTS>(
+            point,
+            weight,
             offset,
             [n + 1, 2 * n + 1, 4 * n + 1],
             |_, f, g, out| bernstein_product_of(f, g, out),
@@ -3293,6 +3327,46 @@ mod tests {
                     for (a, b) in along[..n].iter().zip(&level[..n]) {
                         assert!((a - b).abs() <= 1e-10 * (1.0 + a.abs()), "{s}: {a} against {b}");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_level_along_a_net_in_ranges_is_that_over_a_patch_of_one_row() {
+        // A quintic in ranges against the surfaces with a level: along it in one variable, the same coefficients as
+        // over the patch of degree (5, 0) it is, each held within the rounding of the two ways.
+        let tilted = Frame::new(Vec3::new(0.5, -1.0, 0.3), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let points: Vec<[Range; 3]> = (0..PIECE_POINTS)
+            .map(|k| {
+                let t = k as f64 / PIECE_DEGREE as f64;
+                [-4.0 + 8.0 * t, 1.0 - 3.0 * t * t, 0.5 * t].map(|x| Range::new(x - 1e-9, x + 1e-9))
+            })
+            .collect();
+        let weight = |_| Range::point(1.0);
+        for s in [
+            Surface::Plane(Plane::new(tilted)),
+            Surface::Sphere(Sphere::new(tilted, 2.0)),
+            Surface::Cylinder(Cylinder::new(tilted, 1.5)),
+            Surface::Torus(Torus::new(tilted, 3.0, 1.0)),
+        ] {
+            let implicit = s.implicit().expect("implicit");
+            for offset in [0.0, -0.3, 0.2] {
+                let mut along = [Range::point(0.0); LEVEL_POINTS];
+                let n = implicit
+                    .level_along_net(PIECE_POINTS, |k| points[k], weight, offset, &mut along)
+                    .expect("a level along the piece");
+                let mut over = [Range::point(0.0); LEVEL_PATCH_POINTS];
+                let (count, per_row) = implicit
+                    .level_over_net((PIECE_DEGREE, 0), |k| points[k], weight, offset, &mut over)
+                    .expect("a level over the patch");
+                assert_eq!((n, per_row), (count, 1), "{s}");
+                for (a, b) in along[..n].iter().zip(&over[..n]) {
+                    let width = 1e-6 * (1.0 + a.hi().abs());
+                    assert!(
+                        a.lo() <= b.hi() + width && b.lo() <= a.hi() + width,
+                        "{s}: {a:?} against {b:?}"
+                    );
                 }
             }
         }

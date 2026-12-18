@@ -1,5 +1,5 @@
 //! A curve on a surface: the curve that a curve in the parameter plane of a surface describes, surface(pcurve(t)). It
-//! lies exactly on its surface.
+//! lies exactly on its surface. STEP calls it a `pcurve`.
 //!
 //! Where a curve on a surface folds to an analytic curve (a line in the parameter plane of a plane is a line), the
 //! geometric algorithms fold it when they create it; what remains are curves without such an image, e.g. a side of an
@@ -21,7 +21,7 @@ use pm_numerics::{
     same_parameter, sin_cos, smaller_exact, total_order_key,
 };
 
-use crate::approximation::{HigherDerivativeBounds, composed_surface_bounds, half_widths, second_derivative_bounds};
+use crate::approximation::composed_surface_bounds;
 use crate::bernstein::cone_of;
 use crate::cone::Cone;
 use crate::curve::{Carrier, Curve};
@@ -577,51 +577,6 @@ impl SurfaceCurve {
             sum + bounds[j] * du.power(j) * dv.power(order - j) * UpperBound::new(binomial(order, j))
         });
         Some(bound.value())
-    }
-
-    /// Bounds of |S_uu|, |S_uv| and |S_vv| of the surface over `region`: per span of the surface in it
-    /// ([`SurfaceEval::spans`]) from the values at its middle and the bounds of the third derivatives over it
-    /// ([`second_derivative_bounds`]), the largest over the spans. Within a span the second derivatives are Lipschitz
-    /// with the bounds of the third ones; across the line between two spans they may jump (where the extension of a
-    /// NURBS beyond its knots is C2, and one order lower on an offset of it), and are bounded on either side. A span
-    /// without width adds nothing: the spans beside it hold its line. Empty where the surface has no bounds of the third
-    /// derivatives over a span. `of_region`, where the caller has them, are the bounds of the higher derivatives of the
-    /// surface over `region` itself ([`SurfaceEval::higher_derivative_bounds`]): where `region` is one span of the
-    /// surface, they are those of that span, taken instead of asking the surface again.
-    ///
-    /// # Preconditions
-    /// `region` is finite and not empty; `of_region`, where given, are the higher-derivative bounds of the surface over
-    /// `region`.
-    ///
-    /// # Cost
-    /// Per span in the region the second derivatives at its middle and the bounds of the third ones over it, none for
-    /// a region of one span with `of_region`; two allocations for the spans.
-    fn second_partial_bounds(
-        &self,
-        region: Box2,
-        of_region: Option<&HigherDerivativeBounds>,
-    ) -> Option<[UpperBound; 3]> {
-        let (us, vs) = self.surface.spans(region);
-        let wide =
-            |w: &[f64]| compare_exact(w[0], w[1], "the bounds of a span as the surface gives them") == Ordering::Less;
-        let mut largest = [UpperBound::ZERO; 3];
-        for u in us.windows(2).filter(|w| wide(w)) {
-            for v in vs.windows(2).filter(|w| wide(w)) {
-                let span = Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
-                let higher = match of_region {
-                    Some(bounds) if equal_exact(&span, &region, "a span of the region against the region itself") => {
-                        *bounds
-                    }
-                    _ => self.surface.higher_derivative_bounds(span)?,
-                };
-                let middle = span.center();
-                let (a, b) = half_widths(span, middle);
-                let at = self.surface.derivatives(middle.x, middle.y, 2);
-                let second = second_derivative_bounds(&at, higher.third, a, b).map(UpperBound::new);
-                largest = std::array::from_fn(|k| largest[k].larger(second[k]));
-            }
-        }
-        Some(largest)
     }
 
     /// A box of every C′(t) over [t0, t1] by the mean value theorem: C′(t) lies within B₂ · |t − m| of C′(m) at the
@@ -1251,18 +1206,10 @@ impl SurfaceCurve {
             // for a curve whose piece the surface gives none over.
             Err(NoRegion::Point | NoRegion::BeyondDomain) => return None,
         };
-        let first = self.surface.derivative_bounds(region)?;
-        let higher = self.surface.higher_derivative_bounds(region)?;
-        let [uu, uv, vv] = self.second_partial_bounds(region, Some(&higher))?;
-        let [t0, t1, t2, t3] = higher.third;
-        let zero = UpperBound::ZERO;
-        let partials = [
-            [UpperBound::new(first.y), UpperBound::new(first.x), zero, zero, zero],
-            [vv, uv, uu, zero, zero],
-            [t0, t1, t2, t3, zero],
-            higher.fourth,
-        ];
-        Some(composed_surface_bounds(partials, inner))
+        Some(composed_surface_bounds(
+            self.surface.partial_bounds_to_fourth(region)?,
+            inner,
+        ))
     }
 }
 
@@ -1512,6 +1459,7 @@ mod tests {
     use pm_numerics::Vec2;
 
     use super::*;
+    use crate::approximation::{half_widths, second_derivative_bounds};
     use crate::test_support::{
         check_curve_bounds, check_curve_bounds_to_fourth, check_curve_derivative_bound, check_curve_derivative_box,
         check_curve_derivatives, check_curve_transform, motion,
@@ -2557,6 +2505,7 @@ mod tests {
         let third = surface.higher_derivative_bounds(inside).expect("bounds").third;
         let whole = second_derivative_bounds(&surface.derivatives(middle.x, middle.y, 2), third, a, b);
         let by_span = across
+            .surface()
             .second_partial_bounds(inside, None)
             .expect("bounds")
             .map(UpperBound::value);
@@ -2564,6 +2513,7 @@ mod tests {
         // The bounds of the region handed over for a region of one span are those the surface gives for that span.
         let of_region = surface.higher_derivative_bounds(inside).expect("bounds");
         let handed = across
+            .surface()
             .second_partial_bounds(inside, Some(&of_region))
             .expect("bounds")
             .map(UpperBound::value);

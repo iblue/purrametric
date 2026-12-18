@@ -13,7 +13,7 @@ use crate::approximation::{HigherDerivativeBounds, TaylorTerm, finite_order, sum
 use crate::derivatives::SurfaceDerivatives;
 use crate::test_support::{
     check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_derivative_enclosures,
-    check_enclosures_shrink, check_higher_derivative_bounds, falling_by, same_value, shrinking,
+    check_enclosures_shrink, check_higher_derivative_bounds, check_partial_bounds, falling_by, same_value, shrinking,
 };
 use crate::{
     Approximation, BlendSurface, ChainPiece, Circle, Circle2, Curve, CurveChain, CurveEval, Cylinder, Ellipse,
@@ -291,6 +291,10 @@ fn the_higher_bounds_of_every_type_hold_their_derivatives() {
     let w = wave();
     check_higher_derivative_bounds(&w, region(0.1, 0.4, 0.2, 0.9));
     check_higher_derivative_bounds(&w, region(0.1, 0.9, 0.2, 0.9));
+    // The default composition of the bounds of every order, within one span and across several.
+    check_partial_bounds(&l, region(0.1, 0.3, 0.2, 0.7));
+    check_partial_bounds(&extrusion, region(0.1, 0.9, -2.0, 3.0));
+    check_partial_bounds(&w, region(0.1, 0.9, 0.2, 0.9));
 }
 
 #[test]

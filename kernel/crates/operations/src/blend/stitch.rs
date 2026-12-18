@@ -7274,6 +7274,7 @@ mod tests {
                 curve: 0,
                 direction: Direction::Along,
                 pcurve: PCurve::Line2(Line2::new(Vec2::new(2.0, 0.0), Vec2::new(0.0, 1.0))),
+                proven: None,
             }]],
             contacts: Vec::new(),
         };

@@ -308,6 +308,7 @@ impl TracedPiece {
             curve,
             direction: if same { Direction::Along } else { Direction::Against },
             pcurve: PCurve::Line2(line.reparametrized(scale, turn)),
+            proven: None,
         }
     }
 }
@@ -356,6 +357,7 @@ impl Builder<'_> {
                     curve,
                     direction: Direction::Along,
                     pcurve: p.blended.cross(u),
+                    proven: None,
                 };
                 joints.insert((i, 1 - k), RimJoint { corners, used, side: s });
 
@@ -379,7 +381,11 @@ impl Builder<'_> {
                         (q.contact_point(which, t), q.contact_tolerance(which))
                     }
                 };
-                self.widen_to_blend(curve, q, &used.pcurve, (corners, end_at))?;
+                let proof = self.widen_to_blend(curve, q, &used.pcurve, (corners, end_at))?;
+                let used = SheetUse {
+                    proven: Some(proof),
+                    ..used
+                };
                 joints.insert((j, l), RimJoint { corners, used, side });
             }
         }

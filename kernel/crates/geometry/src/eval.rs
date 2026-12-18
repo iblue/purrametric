@@ -993,6 +993,78 @@ pub trait SurfaceEval {
         None
     }
 
+    /// Bounds of |S_uu|, |S_uv| and |S_vv| of the surface over `region`: per span of the surface in it
+    /// ([`SurfaceEval::spans`]) from the values at its middle and the bounds of the third derivatives over it
+    /// ([`crate::approximation::second_derivative_bounds`]), the largest over the spans. Within a span the second
+    /// derivatives are Lipschitz with the bounds of the third ones; across the line between two spans they may jump
+    /// (where the extension of a NURBS beyond its knots is C2, and one order lower on an offset of it), and are bounded
+    /// on either side. A span without width adds nothing: the spans beside it hold its line. Empty where the surface has
+    /// no bounds of the third derivatives over a span. `of_region`, where the caller has them, are the bounds of the
+    /// higher derivatives of the surface over `region` itself ([`SurfaceEval::higher_derivative_bounds`]): where
+    /// `region` is one span of the surface, they are those of that span, taken instead of asking the surface again.
+    ///
+    /// # Preconditions
+    /// `region` is finite and not empty; `of_region`, where given, are the higher-derivative bounds of the surface over
+    /// `region`.
+    ///
+    /// # Cost
+    /// Per span in the region the second derivatives at its middle and the bounds of the third ones over it, none for
+    /// a region of one span with `of_region`; two allocations for the spans.
+    fn second_partial_bounds(
+        &self,
+        region: Box2,
+        of_region: Option<&HigherDerivativeBounds>,
+    ) -> Option<[UpperBound; 3]> {
+        let (us, vs) = self.spans(region);
+        let wide =
+            |w: &[f64]| compare_exact(w[0], w[1], "the bounds of a span as the surface gives them") == Ordering::Less;
+        let mut largest = [UpperBound::ZERO; 3];
+        for u in us.windows(2).filter(|w| wide(w)) {
+            for v in vs.windows(2).filter(|w| wide(w)) {
+                let span = Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
+                let higher = match of_region {
+                    Some(bounds) if equal_exact(&span, &region, "a span of the region against the region itself") => {
+                        *bounds
+                    }
+                    _ => self.higher_derivative_bounds(span)?,
+                };
+                let middle = span.center();
+                let (a, b) = crate::approximation::half_widths(span, middle);
+                let at = self.derivatives(middle.x, middle.y, 2);
+                let second =
+                    crate::approximation::second_derivative_bounds(&at, higher.third, a, b).map(UpperBound::new);
+                largest = std::array::from_fn(|k| largest[k].larger(second[k]));
+            }
+        }
+        Some(largest)
+    }
+
+    /// Bounds of the partial derivatives of the orders m = 1 to 4 over `region`, entry [m − 1][i] bounding
+    /// |∂uⁱ ∂vᵐ⁻ⁱ S| for i ≤ m (the layout of the chain rule for a curve on the surface,
+    /// [`crate::approximation::composed_surface_bounds`]): conservative and deterministic. By default from the bounds of
+    /// the first derivatives ([`SurfaceEval::derivative_bounds`]), of the third and the fourth
+    /// ([`SurfaceEval::higher_derivative_bounds`]) and span by span of the second ([`SurfaceEval::second_partial_bounds`]);
+    /// a type that encloses every order in one bound answers all at once. Empty where any of them is.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and not empty.
+    ///
+    /// # Cost
+    /// Those of the three by default.
+    fn partial_bounds_to_fourth(&self, region: Box2) -> Option<[[UpperBound; 5]; 4]> {
+        let first = self.derivative_bounds(region)?;
+        let higher = self.higher_derivative_bounds(region)?;
+        let [uu, uv, vv] = self.second_partial_bounds(region, Some(&higher))?;
+        let [t0, t1, t2, t3] = higher.third;
+        let zero = UpperBound::ZERO;
+        Some([
+            [UpperBound::new(first.y), UpperBound::new(first.x), zero, zero, zero],
+            [vv, uv, uu, zero, zero],
+            [t0, t1, t2, t3, zero],
+            higher.fourth,
+        ])
+    }
+
     /// The surface over `region` as one polynomial or rational patch in Bernstein form, whole (not cut to `region`, so
     /// that no subdivision rounds its points), whose rectangle holds `region`, with a bound of how far the surface
     /// lies from the patch over it: the rounding of the points where the type computes them; 0 for a piece of a NURBS
