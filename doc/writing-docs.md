@@ -9,7 +9,9 @@ The principle: **the docs have no content of their own that could be forgotten.*
 | Content | Place | Language |
 |---|---|---|
 | rules for code and way of working | `AGENTS.md` (`CLAUDE.md` is a symlink to it) | English |
-| project, structure, start | `README.md` | English |
+| overview of the project, quick start, license | `README.md` | English |
+| what the kernel and the UI can do, feature by feature | `doc/features.md` | English |
+| layout, prerequisites, starting, checking | `doc/development.md` | English |
 | contract and behavior of a function | doc comment on the code | English |
 | test cases of the docs | `kernel/walkthroughs/blend.toml`, `surface_intersect.toml` | English |
 | explanatory text and code excerpt of a step | `kernel/walkthroughs/steps.toml` | English |

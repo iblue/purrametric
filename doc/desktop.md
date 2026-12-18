@@ -53,7 +53,7 @@ Flatpak and Snap run the app in a sandbox. The webview opens a file through the 
 ## Open points
 
 - **Signing:** packages are not signed. macOS builds are signed ad hoc (Gatekeeper asks the user to allow the app); Windows shows SmartScreen. Signing needs a Developer ID (Apple, with notarization) and a code-signing certificate (Windows); both are secrets of the CI, not of the repository.
-- **Notices of third parties:** the packages carry the licenses of the bundled fonts, but not yet the notices of the Rust crates and npm packages compiled into the binary, which their licenses (MIT, Apache 2.0) ask for in a binary distribution. A generated notice file belongs into every package before the first public release.
+- **Notices of third parties:** the packages carry the licenses of the bundled fonts, but not yet the notices of the Rust crates and npm packages compiled into the binary, which their licenses (MIT, Apache 2.0) ask for in a binary distribution. A generated notice file belongs into every package before the first public release, together with the [license of the application](../LICENSE), which the packages do not carry yet either.
 - **Identifier:** the app's identifier `app.purrametric.Purrametric` (Tauri, Flatpak, the data directory) assumes the domain `purrametric.app`. Changing it later moves the users' data directory.
 - **Automatic builds:** the workflow `.github/workflows/desktop.yml` runs the script on one runner per operating system, but only when started by hand.
 - **FreeBSD** is built in a virtual machine of the CI; its webview (WebKitGTK from the ports) is not tested.
