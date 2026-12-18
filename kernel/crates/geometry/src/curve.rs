@@ -26,7 +26,6 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::{NurbsCurve, NurbsCurve2};
 use crate::pcurve::PCurve;
 use crate::plane::Plane;
-use crate::singularity::C2_JOINT_ORDER;
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
@@ -313,6 +312,12 @@ macro_rules! each {
         }
     };
 }
+
+/// The highest order of the derivatives the enclosure of [`Curve::separations`] reads: the fourth, whose bounds
+/// ([`CurveEval::derivative_bounds_to_fourth`]) bound the remainder of its Taylor polynomial. Over a range across which
+/// a derivative of this order or below jumps, the bounds of that order are unbounded or loose, and the enclosure falls
+/// to the lower orders. Follows from the bounds the curves give.
+pub const SEPARATION_ORDER: usize = 4;
 
 /// Separation at corresponding parameters established by [`Curve::separations`] or [`SurfaceCurve::analytic_separation`].
 /// The two points are evaluated at its middle. The bound, where available, covers the entire interval.
@@ -602,10 +607,9 @@ impl Curve {
 
     /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
     /// of the lowest such derivative: none for a line, a circle and an ellipse, which are smooth; the joins of a NURBS
-    /// curve ([`crate::NurbsCurve::joints`]); the boundaries of the spans of a curve on a surface with
-    /// [`C2_JOINT_ORDER`], as smooth as its curve in the parameter plane and its surface, every NURBS of which is C2 by
-    /// the invariant of its knots. For the singular lines of the surfaces built
-    /// from curves ([`crate::SurfaceEval::singularities`]).
+    /// curve ([`crate::NurbsCurve::joints`]); those of a curve on a surface from its curve in the parameter plane and
+    /// the joint lines of its surface it meets ([`SurfaceCurve::joints`]). For the singular lines of the surfaces built
+    /// from curves ([`crate::SurfaceEval::singularities`]) and the pieces over which a bound of derivatives holds.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.
@@ -613,16 +617,29 @@ impl Curve {
     /// # Cost
     /// That of the spans or the knots over the range, one allocation.
     pub fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
-        let inner = |spans: Vec<f64>| -> Vec<(f64, usize)> {
-            match spans.len() {
-                0..=2 => Vec::new(),
-                n => spans[1..n - 1].iter().map(|&t| (t, C2_JOINT_ORDER)).collect(),
-            }
-        };
         match self {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => Vec::new(),
             Curve::Nurbs(c) => c.joints(t0, t1),
-            Curve::Surface(c) => inner(c.spans(t0, t1)),
+            Curve::Surface(c) => c.joints(t0, t1),
+        }
+    }
+
+    /// The joints of the parametrization of the curve in [t0, t1] (closed), ascending, each with the order of the
+    /// lowest derivative that may jump: those of [`Curve::joints`] but on a curve on a surface, which has those of its
+    /// curve in the parameter plane ([`PCurve::joints`]) without the joint lines of its surface it crosses. Across such
+    /// a line the bounds of its derivatives over a range fall to the orders that stay continuous there
+    /// ([`CurveEval::derivative_bounds_to_fourth`] from those of the surface), and where it crosses one is known only as
+    /// near as its spans locate it; a parameter of the curve at the joints of its own pieces is exact.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// That of the knots over the range, one allocation.
+    pub fn parameter_joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        match self {
+            Curve::Surface(c) => c.pcurve().joints(t0, t1),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => self.joints(t0, t1),
         }
     }
 
@@ -847,7 +864,7 @@ impl Curve {
             pm_numerics::is_finite_range(t0, t1) && pm_numerics::is_finite_range(0.0, target) && budget > 0,
             "a finite interval, finite nonnegative target and positive budget are required"
         );
-        let mut rates = [UpperBound::INFINITY; 4];
+        let mut rates = [UpperBound::INFINITY; SEPARATION_ORDER];
         if compare_exact(t0, t1, "the ends of the interval as given") == Ordering::Equal {
             rates[0] = UpperBound::ZERO;
         } else {

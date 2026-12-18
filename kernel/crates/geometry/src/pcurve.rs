@@ -173,6 +173,22 @@ fn nurbs_pieces(nurbs: &NurbsCurve2, t0: f64, t1: f64, visit: &mut impl FnMut(&S
 }
 
 impl PCurve {
+    /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
+    /// of the lowest such derivative: the joins of a NURBS curve ([`crate::Nurbs::joints`]); none for a line, a
+    /// circle, an ellipse and a sinusoid, which are smooth.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// That of the knots over the range, one allocation.
+    pub fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        match self {
+            PCurve::Nurbs2(c) => c.joints(t0, t1),
+            PCurve::Line2(_) | PCurve::Circle2(_) | PCurve::Ellipse2(_) | PCurve::Sinusoid2(_) => Vec::new(),
+        }
+    }
+
     /// Signed ranges of the first four derivatives. The mean value
     /// theorem centres each order with the next derivative bound.
     /// Empty without finite bounds through order four.

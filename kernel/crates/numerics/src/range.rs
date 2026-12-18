@@ -95,17 +95,6 @@ pub struct Range {
     hi: f64,
 }
 
-/// The signs of the numbers of a range, for the choice of the corners of a product ([`Range::times`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Signs {
-    /// Every number is 0 or above.
-    NotNegative,
-    /// Every number is 0 or below, and some below.
-    NotPositive,
-    /// The range holds numbers of both signs.
-    Both,
-}
-
 impl Range {
     /// The range of every number.
     pub const ALL: Range = Range {
@@ -588,34 +577,47 @@ impl Range {
     #[inline]
     pub fn times(self, other: Range) -> Range {
         let (a, b) = (self, other);
-        // The corners, as (end of a, end of b), of the least and of the greatest product.
-        let (least, greatest) = match (a.signs(), b.signs()) {
-            (Signs::NotNegative, Signs::NotNegative) => ((a.lo, b.lo), (a.hi, b.hi)),
-            (Signs::NotNegative, Signs::NotPositive) => ((a.hi, b.lo), (a.lo, b.hi)),
-            (Signs::NotNegative, Signs::Both) => ((a.hi, b.lo), (a.hi, b.hi)),
-            (Signs::NotPositive, Signs::NotNegative) => ((a.lo, b.hi), (a.hi, b.lo)),
-            (Signs::NotPositive, Signs::NotPositive) => ((a.hi, b.hi), (a.lo, b.lo)),
-            (Signs::NotPositive, Signs::Both) => ((a.lo, b.hi), (a.lo, b.lo)),
-            (Signs::Both, Signs::NotNegative) => ((a.lo, b.hi), (a.hi, b.hi)),
-            (Signs::Both, Signs::NotPositive) => ((a.hi, b.lo), (a.lo, b.lo)),
-            (Signs::Both, Signs::Both) => {
-                return Range::corners(a, b, product_outward)
-                    .expect("a product of two ends is a number, 0 where an end is 0");
-            }
-        };
-        Range::new(product_down(least.0, least.1), product_up(greatest.0, greatest.1))
-    }
-
-    /// The signs the range holds: not below 0, else not above 0, else both.
-    #[inline]
-    fn signs(self) -> Signs {
-        if self.lo >= 0.0 {
-            Signs::NotNegative
-        } else if self.hi <= 0.0 {
-            Signs::NotPositive
-        } else {
-            Signs::Both
+        // Per range whether it holds no negative and whether it holds no positive number; a range of zeros both, which
+        // the table takes as not negative.
+        let (a_up, a_down) = (a.lo >= 0.0, a.hi <= 0.0);
+        let (b_up, b_down) = (b.lo >= 0.0, b.hi <= 0.0);
+        if !(a_up | a_down) & !(b_up | b_down) {
+            return Range::corners(a, b, product_outward)
+                .expect("a product of two ends is a number, 0 where an end is 0");
         }
+        let b_below = !b_up & b_down;
+        let pick = |c: bool, x: f64, y: f64| if c { x } else { y };
+        // The corners of the least and of the greatest product, as (end of a, end of b), by the signs of both: the
+        // table of the eight cases of one-signed factors, each as a select.
+        let least = (
+            if a_up | !a_down {
+                pick(b_up, a.lo, a.hi)
+            } else {
+                pick(b_below, a.hi, a.lo)
+            },
+            if a_up {
+                b.lo
+            } else if a_down {
+                b.hi
+            } else {
+                pick(b_up, b.hi, b.lo)
+            },
+        );
+        let greatest = (
+            if a_up {
+                pick(b_below, a.lo, a.hi)
+            } else {
+                pick(b_up, a.hi, a.lo)
+            },
+            if a_up {
+                b.hi
+            } else if a_down {
+                b.lo
+            } else {
+                pick(b_up, b.hi, b.lo)
+            },
+        );
+        Range::new(product_down(least.0, least.1), product_up(greatest.0, greatest.1))
     }
 
     /// True where both ends are the same number, bit for bit (a range [−0, 0] is not one).
@@ -1061,6 +1063,64 @@ fn backwards(lo: f64, hi: f64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The signs of the numbers of a range, for the reference of [`Range::times`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Signs {
+        NotNegative,
+        NotPositive,
+        Both,
+    }
+
+    fn signs(r: Range) -> Signs {
+        if r.lo >= 0.0 {
+            Signs::NotNegative
+        } else if r.hi <= 0.0 {
+            Signs::NotPositive
+        } else {
+            Signs::Both
+        }
+    }
+
+    /// [`Range::times`] by the table of the signs with branches, its definition.
+    fn times_by_branches(a: Range, b: Range) -> Range {
+        let product = crate::bound::tests::product_outward_by_branches;
+        let (least, greatest) = match (signs(a), signs(b)) {
+            (Signs::NotNegative, Signs::NotNegative) => ((a.lo, b.lo), (a.hi, b.hi)),
+            (Signs::NotNegative, Signs::NotPositive) => ((a.hi, b.lo), (a.lo, b.hi)),
+            (Signs::NotNegative, Signs::Both) => ((a.hi, b.lo), (a.hi, b.hi)),
+            (Signs::NotPositive, Signs::NotNegative) => ((a.lo, b.hi), (a.hi, b.lo)),
+            (Signs::NotPositive, Signs::NotPositive) => ((a.hi, b.hi), (a.lo, b.lo)),
+            (Signs::NotPositive, Signs::Both) => ((a.lo, b.hi), (a.lo, b.lo)),
+            (Signs::Both, Signs::NotNegative) => ((a.lo, b.hi), (a.hi, b.hi)),
+            (Signs::Both, Signs::NotPositive) => ((a.hi, b.lo), (a.lo, b.lo)),
+            (Signs::Both, Signs::Both) => return Range::corners(a, b, product).expect("a number"),
+        };
+        Range::new(product(least.0, least.1).0, product(greatest.0, greatest.1).1)
+    }
+
+    #[test]
+    fn the_product_by_selects_is_the_product_by_the_table_bit_for_bit() {
+        let numbers: Vec<f64> = crate::bound::tests::special_and_random(80)
+            .into_iter()
+            .filter(|x| !x.is_nan())
+            .collect();
+        let ranges: Vec<Range> = numbers
+            .iter()
+            .flat_map(|&x| numbers.iter().filter(move |&&y| x <= y).map(move |&y| Range::new(x, y)))
+            .step_by(7)
+            .collect();
+        for &a in &ranges {
+            for &b in &ranges {
+                let (x, y) = (a.times(b), times_by_branches(a, b));
+                assert_eq!(
+                    (x.lo.to_bits(), x.hi.to_bits()),
+                    (y.lo.to_bits(), y.hi.to_bits()),
+                    "{a:?} · {b:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn measured_components_keep_isolated_points_and_both_limits_of_each_chain() {

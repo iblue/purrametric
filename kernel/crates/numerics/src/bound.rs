@@ -63,18 +63,69 @@ pub(crate) fn sum_up(a: f64, b: f64) -> f64 {
 ///
 /// # Preconditions
 /// Neither is NaN.
+///
+/// Each choice is a select on the bits, without a branch that depends on the data: [`step_up`] and [`step_down`] in
+/// place of `next_up` and `next_down`, the same numbers.
 #[inline]
 pub(crate) fn product_outward(a: f64, b: f64) -> (f64, f64) {
-    if a == 0.0 || b == 0.0 {
-        return (0.0, 0.0);
-    }
+    let zero = (a == 0.0) | (b == 0.0);
     let product = a * b;
-    if exact_product(a, b, product) {
-        (product, product)
-    } else {
-        (product.next_down(), product.next_up())
-    }
+    let bits = product.to_bits();
+    let power_of_two = |x: u64| is_normal_bits(x) & (x & FRACTION_BITS == 0);
+    let exact = is_normal_bits(bits) & (power_of_two(a.to_bits()) | power_of_two(b.to_bits()));
+    let down = if exact { bits } else { step_down(bits) };
+    let up = if exact { bits } else { step_up(bits) };
+    (
+        f64::from_bits(if zero { 0 } else { down }),
+        f64::from_bits(if zero { 0 } else { up }),
+    )
 }
+
+/// The bits of the next number above the number of `bits`, as `f64::next_up`: ±0 go to the least positive number, a
+/// negative number toward 0, +∞ and NaN stay. A select on the bits.
+#[inline]
+fn step_up(bits: u64) -> u64 {
+    let magnitude = bits & !SIGN_BIT;
+    let stays = (magnitude > INFINITY_BITS) | (bits == INFINITY_BITS);
+    let stepped = if magnitude == 0 {
+        1
+    } else if bits == magnitude {
+        bits + 1
+    } else {
+        bits - 1
+    };
+    if stays { bits } else { stepped }
+}
+
+/// The bits of the next number below the number of `bits`, as `f64::next_down`: ±0 go to the least negative number, a
+/// positive number toward 0, −∞ and NaN stay. A select on the bits.
+#[inline]
+fn step_down(bits: u64) -> u64 {
+    let magnitude = bits & !SIGN_BIT;
+    let stays = (magnitude > INFINITY_BITS) | (bits == (INFINITY_BITS | SIGN_BIT));
+    let stepped = if magnitude == 0 {
+        SIGN_BIT | 1
+    } else if bits == magnitude {
+        bits - 1
+    } else {
+        bits + 1
+    };
+    if stays { bits } else { stepped }
+}
+
+/// True where `bits` are those of a normal number: its exponent neither 0 (zero, subnormal) nor all ones (infinite,
+/// NaN), as `f64::is_normal`.
+#[inline]
+fn is_normal_bits(bits: u64) -> bool {
+    let exponent = (bits & INFINITY_BITS) >> (f64::MANTISSA_DIGITS - 1);
+    (exponent != 0) & (exponent != INFINITY_BITS >> (f64::MANTISSA_DIGITS - 1))
+}
+
+/// The sign bit of an `f64`. Follows from the format.
+const SIGN_BIT: u64 = 1 << 63;
+
+/// The bits of +∞, all of the exponent: a magnitude above them is NaN. Follows from the format.
+const INFINITY_BITS: u64 = 0x7ff0_0000_0000_0000;
 
 /// a · b rounded toward +∞ ([`product_outward`]).
 ///
@@ -92,15 +143,6 @@ pub(crate) fn product_up(a: f64, b: f64) -> f64 {
 #[inline]
 pub(crate) fn product_down(a: f64, b: f64) -> f64 {
     product_outward(a, b).0
-}
-
-/// True if `product` is the exact product of `a` and `b` by a case known without its error: a factor a power of two
-/// (its fraction bits 0), which only moves the exponent, and a product that is normal, so neither overflowed nor lost
-/// bits below the smallest normal number.
-#[inline]
-fn exact_product(a: f64, b: f64, product: f64) -> bool {
-    let power_of_two = |x: f64| x.is_normal() && x.to_bits() & FRACTION_BITS == 0;
-    product.is_normal() && (power_of_two(a) || power_of_two(b))
 }
 
 /// The bits of the fraction of an `f64`, without its hidden bit. Follows from the format.
@@ -641,8 +683,90 @@ impl LowerBound {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// [`product_outward`] by its definition with branches: 0 where a factor is 0, the product where it is exact,
+    /// else a step down and a step up.
+    pub(crate) fn product_outward_by_branches(a: f64, b: f64) -> (f64, f64) {
+        if a == 0.0 || b == 0.0 {
+            return (0.0, 0.0);
+        }
+        let product = a * b;
+        let power_of_two = |x: f64| x.is_normal() && x.to_bits() & FRACTION_BITS == 0;
+        if product.is_normal() && (power_of_two(a) || power_of_two(b)) {
+            (product, product)
+        } else {
+            (product.next_down(), product.next_up())
+        }
+    }
+
+    /// Numbers of every kind for the comparisons bit for bit: zeros of both signs, the extremes of the normal and the
+    /// subnormal numbers, powers of two, infinities and NaN, and pseudo-random ones of every exponent.
+    pub(crate) fn special_and_random(count: usize) -> Vec<f64> {
+        let mut out = vec![
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            2.0,
+            0.5,
+            -0.25,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE / 4.0,
+            -f64::MIN_POSITIVE / 8.0,
+            f64::from_bits(1),
+            -f64::from_bits(1),
+            f64::MAX,
+            -f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            0.1,
+            -3.0,
+            1e300,
+            -1e-300,
+        ];
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..count {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            out.push(f64::from_bits(state));
+            out.push((state % 2001) as f64 / 1000.0 - 1.0);
+        }
+        out
+    }
+
+    #[test]
+    fn the_steps_and_the_product_by_selects_are_those_by_branches_bit_for_bit() {
+        let numbers = special_and_random(600);
+        for &a in &numbers {
+            assert_eq!(
+                f64::from_bits(step_up(a.to_bits())).to_bits(),
+                a.next_up().to_bits(),
+                "up from {a:e}"
+            );
+            assert_eq!(
+                f64::from_bits(step_down(a.to_bits())).to_bits(),
+                a.next_down().to_bits(),
+                "down from {a:e}"
+            );
+            assert_eq!(is_normal_bits(a.to_bits()), a.is_normal());
+            for &b in &numbers {
+                if a.is_nan() || b.is_nan() {
+                    continue;
+                }
+                let (x, y) = (product_outward(a, b), product_outward_by_branches(a, b));
+                assert_eq!(
+                    (x.0.to_bits(), x.1.to_bits()),
+                    (y.0.to_bits(), y.1.to_bits()),
+                    "{a:e} · {b:e}"
+                );
+            }
+        }
+    }
 
     /// How far the entries of the scaled rotation are widened about their values.
     const ENTRY_WIDENING: f64 = 1e-12;

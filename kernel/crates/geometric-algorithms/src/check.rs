@@ -2,7 +2,9 @@
 //! contacts and the oriented distance between Surfaces, given the geometry
 //! and tolerances without topology.
 
-use pm_geometry::{ContactBounds, Curve, CurveEval, Implicit, NormalSide, PCurve, PCurveEval, Surface, SurfaceCurve};
+use pm_geometry::{
+    ContactBounds, Curve, CurveEval, Implicit, NormalSide, PCurve, PCurveEval, SEPARATION_ORDER, Surface, SurfaceCurve,
+};
 use std::cmp::Ordering;
 
 use pm_numerics::{Box2, ContactBudget, Range, compare_exact, is_finite_range, larger_tolerance, smaller_exact};
@@ -45,6 +47,40 @@ fn shared_spans(curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64) -> Vec<f64> {
     bounds
 }
 
+/// The ordered ends of the windows of the proof of [`verified_on_surface`] over [t0, t1]: t0, t1 and the joints strictly
+/// between them of the parametrizations of the curve and of the PCurve ([`Curve::parameter_joints`],
+/// [`PCurve::joints`]) at which a derivative up to the order the enclosure reads ([`SEPARATION_ORDER`]) may jump.
+/// Within a window the bounds of every order it reads hold for one piece of each; where a curve on a surface crosses a
+/// joint line of its surface, its bounds fall to the orders continuous there, which the enclosure then uses. A division
+/// of a window into spans without a joint between them would only repeat the bounds.
+fn shared_joints(curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64) -> Vec<f64> {
+    let inner = |t: f64| {
+        compare_exact(
+            t0,
+            t,
+            "joints against the ends of the range they were asked over, of the same parameter",
+        ) == Ordering::Less
+            && compare_exact(
+                t,
+                t1,
+                "joints against the ends of the range they were asked over, of the same parameter",
+            ) == Ordering::Less
+    };
+    let mut bounds = vec![t0];
+    bounds.extend(
+        curve
+            .parameter_joints(t0, t1)
+            .into_iter()
+            .chain(pcurve.joints(t0, t1))
+            .filter(|&(t, order)| order <= SEPARATION_ORDER && inner(t))
+            .map(|(t, _)| t),
+    );
+    bounds.sort_by(|a, b| compare_exact(*a, *b, "joints, sorted exactly: equal ones are merged"));
+    bounds.dedup();
+    bounds.push(t1);
+    bounds
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::verified_on_surface`].
 pub(crate) fn verified_on_surface(
     curve: &Curve,
@@ -53,6 +89,20 @@ pub(crate) fn verified_on_surface(
     t0: f64,
     t1: f64,
     allowed: Range,
+) -> Result<f64, UnverifiedInterval> {
+    verified_over_windows(curve, surface, pcurve, (t0, t1), allowed, shared_joints)
+}
+
+/// [`verified_on_surface`] with the windows `windows` gives for the curve, the PCurve and the range (ascending, with its
+/// ends): every division of the range is sound, for every window is proven whole; how the range is divided decides
+/// only how much the proof subdivides.
+fn verified_over_windows(
+    curve: &Curve,
+    surface: &Surface,
+    pcurve: &PCurve,
+    (t0, t1): (f64, f64),
+    allowed: Range,
+    windows: impl Fn(&Curve, &PCurve, f64, f64) -> Vec<f64>,
 ) -> Result<f64, UnverifiedInterval> {
     use pm_numerics::FIT_ACCURACY;
     let tolerance = allowed.hi();
@@ -95,7 +145,7 @@ pub(crate) fn verified_on_surface(
     {
         return Ok(certified);
     }
-    let mut breaks = shared_spans(curve, pcurve, t0, t1);
+    let mut breaks = windows(curve, pcurve, t0, t1);
     if breaks.len() == 1 {
         breaks.push(t1);
     }
@@ -678,6 +728,47 @@ mod tests {
         assert!(verified_on_surface(&axis, &surface, &on, 1.0, 1.0, Range::point(tol)).is_ok());
         assert!(verified_on_surface(&axis, &surface, &on, 2.0 * h, 1.0, Range::point(tol)).is_ok());
         assert!(verified_on_surface(&axis, &surface, &on, 0.0, 1.0, Range::point(2.0 * tol)).is_ok());
+    }
+
+    #[test]
+    fn a_contact_curve_is_proven_over_the_joints_as_over_the_spans() {
+        // The windows over the joints against the general division over the spans of both: the same verdicts, and
+        // tolerances that both resolve the measured deviation to fitting accuracy.
+        use pm_geometry::SupportSide;
+        use pm_geometry::test_support::blend_fixtures::box_round;
+        let b = box_round();
+        let (t0, t1) = b.range();
+        let blend = Surface::Blend(std::sync::Arc::new(b.clone()));
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let support = b.support(side).surface().clone();
+            let (on_blend, on_support, _) = b
+                .carried_contact_pcurves(side, t0, t1, b.carried_error(side, t0, t1))
+                .expect("fits");
+            let curve = Curve::Surface(std::sync::Arc::new(SurfaceCurve::new(blend.clone(), on_blend)));
+            let joints = shared_joints(&curve, &on_support, t0, t1);
+            let spans = shared_spans(&curve, &on_support, t0, t1);
+            assert!(
+                joints.len() < spans.len() && joints.iter().all(|t| spans.contains(t)),
+                "{joints:?} {spans:?}"
+            );
+            for allowed in [
+                Range::point(pm_numerics::LINEAR_RESOLUTION),
+                Range::new(0.0, pm_numerics::LINEAR_RESOLUTION),
+                Range::point(1e-9),
+            ] {
+                let over = |windows: fn(&Curve, &PCurve, f64, f64) -> Vec<f64>| {
+                    verified_over_windows(&curve, &support, &on_support, (t0, t1), allowed, windows)
+                };
+                let (by_joints, by_spans) = (over(shared_joints), over(shared_spans));
+                assert_eq!(by_joints.is_ok(), by_spans.is_ok(), "{side:?} within {allowed:?}");
+                if let (Ok(a), Ok(b)) = (by_joints, by_spans) {
+                    let measured = deviation_on_surface(&curve, &support, &on_support, t0, t1);
+                    for x in [a, b] {
+                        assert!(x >= measured && x <= allowed.lo().max(measured) + pm_numerics::FIT_ACCURACY);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

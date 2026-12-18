@@ -554,9 +554,91 @@ pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
 /// assert!(out.iter().all(|c| c.lo() <= 1.0 && 1.0 <= c.hi()));
 /// ```
 pub fn bernstein_product_of<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
+    S::bernstein_product(f, g, out);
+}
+
+/// [`bernstein_product_of`] term by term in the arithmetic: each product and the quotient of the binomials taken in it,
+/// so that over ranges every coefficient holds the exact one, rounded outward at every step. The product of
+/// [`JetScalar::bernstein_product`] where the arithmetic has no other.
+///
+/// # Preconditions
+/// As for [`bernstein_product`].
+///
+/// # Cost
+/// O(m · n) operations of the arithmetic, no allocation.
+pub(crate) fn bernstein_product_by_terms<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
     product_into(f, g, out, S::constant(0.0), |sum, fi, gj, numerator, denominator| {
         sum.plus(gj.times(fi.times(S::constant(numerator).over(S::constant(denominator)))))
     });
+}
+
+/// The roundings of one term of a coefficient of [`bernstein_product`] on numbers: the quotient of the binomials (both
+/// exact integers), its product with fᵢ and that with gⱼ. Follows from the formula.
+const PRODUCT_TERM_ROUNDINGS: usize = 3;
+
+/// [`bernstein_product_of`] over finite ranges on their middles and radii: the product of the middles on numbers
+/// ([`bernstein_product`]) and per coefficient a bound of what the radii of the factors and the roundings add. With
+/// fᵢ = aᵢ ± rᵢ and gⱼ = bⱼ ± sⱼ and the weights wᵢⱼ of a coefficient (not negative, summing to 1), the coefficient of the
+/// product of the ranges lies within Σ wᵢⱼ (|aᵢ| sⱼ + rᵢ |bⱼ| + rᵢ sⱼ) = Aₖ − Bₖ of that of the middles, A the product
+/// of the polynomials |a| + r and |b| + s and B that of |a| and |b|, both of numbers that are not negative. Each of the
+/// three products on numbers errs by at most γₖ times the product of the magnitudes (Bₖ for the middles, Aₖ and Bₖ for
+/// themselves), k = [`PRODUCT_TERM_ROUNDINGS`] + T − 1 for the T terms of a coefficient (the first sum is exact),
+/// γₖ = k u / (1 − k u) ≤ (k + 1) u; and below the normal numbers by less than the least normal number in all, every
+/// one of the at most 4T operations of a coefficient erring by half a step of the subnormal numbers there. So the
+/// coefficient lies within Aₖ − Bₖ + γ (Aₖ + 2 Bₖ) of that of the middles, every bound rounded up ([`UpperBound`]).
+/// Where a range is not finite or a factor is longer than [`BERNSTEIN_CAPACITY`], the product term by term.
+///
+/// # Preconditions
+/// As for [`bernstein_product`].
+///
+/// # Cost
+/// Three products of O(m · n) operations on numbers, O(m + n) on bounds, no allocation; six arrays of
+/// [`BERNSTEIN_CAPACITY`] numbers and three of twice that on the stack.
+pub(crate) fn bernstein_product_around(f: &[Range], g: &[Range], out: &mut [Range]) {
+    use crate::bound::UpperBound;
+    // Finite ends whose sum is finite, so that the middle is a number.
+    let finite = |r: &[Range]| r.iter().all(|c| (c.lo() + c.hi()).is_finite());
+    if f.len() > BERNSTEIN_CAPACITY || g.len() > BERNSTEIN_CAPACITY || !finite(f) || !finite(g) {
+        bernstein_product_by_terms(f, g, out);
+        return;
+    }
+    let (m, n) = (f.len() - 1, g.len() - 1);
+    // Per coefficient of a factor its middle, its magnitude and the magnitude grown by its radius about the middle.
+    let parts = |ranges: &[Range]| {
+        let mut middles = [0.0; BERNSTEIN_CAPACITY];
+        let mut sizes = [0.0; BERNSTEIN_CAPACITY];
+        let mut grown = [0.0; BERNSTEIN_CAPACITY];
+        for (k, r) in ranges.iter().enumerate() {
+            let middle = r.middle();
+            middles[k] = middle;
+            sizes[k] = middle.abs();
+            grown[k] = (UpperBound::new(middle.abs()) + r.reach_from(middle)).value();
+        }
+        (middles, sizes, grown)
+    };
+    let (f_middles, f_sizes, f_grown) = parts(f);
+    let (g_middles, g_sizes, g_grown) = parts(g);
+    let (mut middle, mut sizes, mut grown) = (
+        [0.0; 2 * BERNSTEIN_CAPACITY],
+        [0.0; 2 * BERNSTEIN_CAPACITY],
+        [0.0; 2 * BERNSTEIN_CAPACITY],
+    );
+    bernstein_product(&f_middles[..=m], &g_middles[..=n], &mut middle[..=m + n]);
+    bernstein_product(&f_sizes[..=m], &g_sizes[..=n], &mut sizes[..=m + n]);
+    bernstein_product(&f_grown[..=m], &g_grown[..=n], &mut grown[..=m + n]);
+    let terms = m.min(n) + 1;
+    let gamma = UpperBound::new((PRODUCT_TERM_ROUNDINGS + terms) as f64 * (f64::EPSILON / 2.0));
+    for k in 0..=m + n {
+        let (a, b) = (UpperBound::new(grown[k]), UpperBound::new(sizes[k]));
+        // Aₖ − Bₖ rounded up: A ≥ B holds for the exact products, the bound for the computed ones.
+        let spread = UpperBound::new(crate::compare::larger_exact(
+            crate::bound::sum_up(grown[k], -sizes[k]),
+            0.0,
+            "a difference rounded up, of which no part below 0 is a radius; a tie changes nothing",
+        ));
+        let radius = spread + gamma * (a + b + b) + UpperBound::new(f64::MIN_POSITIVE);
+        out[k] = Range::around(middle[k], radius.value());
+    }
 }
 
 /// [`bernstein_product_of`] in two variables: the Bernstein coefficients of the product of two polynomials in
@@ -564,7 +646,8 @@ pub fn bernstein_product_of<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
 /// (`f[i · fv + j]` belongs to Bᵢ(u) · Bⱼ(v)), written to `out` row by row with fv + gv − 1 in a row. With the degrees
 /// (m, n) of f and (m′, n′) of g,
 /// (f · g)ₖₗ = Σ_{i+i′=k} binom(m, i) · binom(m′, i′) / binom(m + m′, k) · (fᵢ · gᵢ′)ₗ, the product of the rows i of f
-/// and i′ of g by [`bernstein_product_of`]. Over ranges each coefficient holds that of the exact product.
+/// and i′ of g term by term, as [`bernstein_product_of`] takes them where the arithmetic has no other product. Over
+/// ranges each coefficient holds that of the exact product.
 ///
 /// A polynomial of one variable is one of one row, or of one coefficient in every row.
 ///
@@ -1177,11 +1260,79 @@ mod tests {
         let mut same = [0.0; 4];
         bernstein_product_of(&f, &g, &mut same);
         assert_eq!(numbers, same);
+        // Over ranges of single numbers, on the middles and by terms: both hold the product, each within a few
+        // roundings of the magnitudes of its terms (at most 3 · 3 here, γ of five roundings on each side).
         let mut ranges = [Range::point(0.0); 4];
         bernstein_product_of(&f.map(Range::point), &g.map(Range::point), &mut ranges);
-        for (r, x) in ranges.iter().zip(numbers) {
-            assert!(r.lo() <= x && x <= r.hi() && r.hi() - r.lo() <= 1e-15, "{r:?} {x}");
+        let mut by_terms = [Range::point(0.0); 4];
+        bernstein_product_by_terms(&f.map(Range::point), &g.map(Range::point), &mut by_terms);
+        for ((r, t), x) in ranges.iter().zip(by_terms).zip(numbers) {
+            assert!(r.lo() <= x && x <= r.hi() && r.hi() - r.lo() <= 1e-14, "{r:?} {x}");
+            assert!(t.lo() <= x && x <= t.hi() && t.hi() - t.lo() <= 1e-15, "{t:?} {x}");
         }
+    }
+
+    /// x · d ≤ n exactly, for an integer d and an integer n that are numbers: by the rounded product and its error.
+    fn at_most_exactly(x: f64, d: f64, n: f64) -> bool {
+        let (p, e) = crate::exact::two_product(x, d);
+        p < n || (p == n && e <= 0.0)
+    }
+
+    #[test]
+    fn a_product_on_the_middles_holds_the_exact_product_and_meets_the_product_by_terms() {
+        use crate::range::Range;
+        // Ranges with integer ends and integer places in them: the exact coefficient of the product of two places is
+        // the integer Σ binom(m, i) · binom(n, j) · fᵢ · gⱼ over binom(m + n, k), compared exactly.
+        let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut next = |count: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % count) as f64
+        };
+        for (m, n) in [(0, 0), (1, 3), (3, 3), (5, 2), (5, 5), (8, 4)] {
+            for _ in 0..40 {
+                let width = [0.0, 1.0, 7.0][next(3) as usize];
+                let mut range = || {
+                    let lo = next(201) - 100.0;
+                    Range::new(lo, lo + width)
+                };
+                let f: Vec<Range> = (0..=m).map(|_| range()).collect();
+                let g: Vec<Range> = (0..=n).map(|_| range()).collect();
+                let mut around = vec![Range::point(0.0); m + n + 1];
+                bernstein_product_around(&f, &g, &mut around);
+                let mut by_terms = vec![Range::point(0.0); m + n + 1];
+                bernstein_product_by_terms(&f, &g, &mut by_terms);
+                for _ in 0..8 {
+                    let mut place = |r: &Range| r.lo() + next(width as u64 + 1);
+                    let (fp, gp): (Vec<f64>, Vec<f64>) =
+                        (f.iter().map(&mut place).collect(), g.iter().map(&mut place).collect());
+                    for k in 0..=m + n {
+                        let numerator: f64 = (0..=m)
+                            .filter(|&i| k >= i && k - i <= n)
+                            .map(|i| binomial(m, i) * binomial(n, k - i) * fp[i] * gp[k - i])
+                            .sum();
+                        let d = binomial(m + n, k);
+                        let r = around[k];
+                        assert!(at_most_exactly(r.lo(), d, numerator) && at_most_exactly(-r.hi(), d, -numerator));
+                    }
+                }
+                for (a, b) in around.iter().zip(&by_terms) {
+                    assert!(a.meet_exact(*b).is_some(), "{a:?} meets {b:?}");
+                    assert!(
+                        a.hi() - a.lo() <= (b.hi() - b.lo()) * 4.0 + 1e-10,
+                        "{a:?} against {b:?}"
+                    );
+                }
+            }
+        }
+        // Not finite: the product by terms.
+        let f = [Range::new(f64::NEG_INFINITY, 1.0), Range::point(2.0)];
+        let g = [Range::point(1.0)];
+        let (mut a, mut b) = ([Range::point(0.0); 2], [Range::point(0.0); 2]);
+        bernstein_product_around(&f, &g, &mut a);
+        bernstein_product_by_terms(&f, &g, &mut b);
+        assert_eq!(a, b);
     }
 
     /// The value at (u, v) of a polynomial in Bernstein form in two variables with `per_row` coefficients in a row:
@@ -1242,7 +1393,7 @@ mod tests {
         for (i, of_f) in f.chunks_exact(fv).enumerate() {
             for (k, of_g) in g.chunks_exact(gv).enumerate() {
                 let mut row = [Range::point(0.0); 4];
-                bernstein_product_of(of_f, of_g, &mut row);
+                bernstein_product_by_terms(of_f, of_g, &mut row);
                 let weight = Range::point(binomial(2, i) * binomial(1, k)).over(Range::point(binomial(3, i + k)));
                 for (slot, term) in expected[(i + k) * 4..(i + k + 1) * 4].iter_mut().zip(row) {
                     *slot = slot.plus(term.times(weight));

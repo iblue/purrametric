@@ -1179,7 +1179,8 @@ pub trait GeometricAlgorithmsCurve {
     /// Use a point range to verify a fixed tolerance. When measuring a new tolerance, the result
     /// exceeds the larger of the lower limit and the measured maximum by at most
     /// [`pm_numerics::FIT_ACCURACY`]. The upper limit is a hard constraint.
-    /// Identical definitions agree exactly. On the common subdivision of the spans,
+    /// Identical definitions agree exactly. Between the joints of the parametrizations of both, where a derivative up
+    /// to the order the enclosure reads may jump ([`pm_geometry::SEPARATION_ORDER`], [`Curve::parameter_joints`]),
     /// [`Curve::separations`] encloses the discrepancy on each interval. Subdivide
     /// inconclusive intervals up to the parameter resolution and the span budget of a fit.
     ///

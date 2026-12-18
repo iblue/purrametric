@@ -1418,9 +1418,13 @@ mod tests {
     fn a_tree_patched_in_quarters_quarters_its_nodes_where_a_tree_of_halves_halves_them() {
         let s = box_blend();
         let range = s.domain(Box2::new(Vec2::new(0.0, -10.0), Vec2::new(10.0, 10.0))).range;
-        // A square of the parameters within the range.
-        let side = (range.max.x - range.min.x).min(range.max.y - range.min.y);
-        let range = Box2::new(range.min, range.min + Vec2::new(side, side));
+        // A piece of a tenth of the range along u that is square in space, by the speeds of the surface at its start,
+        // so that its sides lie within the ratio of a quartered node ([`SPLIT_ASPECT`]) and its patch, over a part of
+        // a quarter of the section, holds the speeds closely.
+        let d = s.derivatives(range.min.x, range.min.y, 1);
+        let ratio = d.at(1, 0).length() / d.at(0, 1).length();
+        let side = (range.max.x - range.min.x) / 10.0;
+        let range = Box2::new(range.min, range.min + Vec2::new(side, side * ratio));
         let mut halves = Tree::patched(&s, range);
         assert_eq!(halves.children(Tree::ROOT).len(), 2);
         let mut tree = Tree::patched_in_quarters(&s, range);

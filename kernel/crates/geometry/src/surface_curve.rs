@@ -27,13 +27,14 @@ use crate::cone::Cone;
 use crate::curve::{Carrier, Curve};
 use crate::cylinder::Cylinder;
 use crate::derivatives::{CurveDerivatives, FIFTH_DERIVATIVES, NEXT_DERIVATIVE_ORDER};
-use crate::domain::{CurveDomain, SurfaceSide};
+use crate::domain::{CurveDomain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval, derivative_box_from};
 use crate::frame::Frame;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_between;
+use crate::singularity::Singularity;
 use crate::surface::Surface;
 
 /// The curve surface(pcurve(t)).
@@ -306,6 +307,69 @@ impl SurfaceCurve {
     /// The curve in the parameter plane of the surface.
     pub fn pcurve(&self) -> &PCurve {
         &self.pcurve
+    }
+
+    /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
+    /// of the lowest such derivative: those of its curve in the parameter plane ([`PCurve::joints`]) and those where it
+    /// meets a joint line of its surface ([`SurfaceEval::singularities`]). A boundary of its spans
+    /// ([`CurveEval::spans`]) at which the curve in the parameter plane lies on such a line, within the parameter
+    /// resolution, is a joint of the order of the line; a span whose box in the parameter plane
+    /// ([`PCurveEval::reached_box`]) holds such a line inside it has both its ends as joints, as near as the spans
+    /// locate where the curve crosses it. Between two consecutive joints of an order the derivatives below it are
+    /// continuous but where such a span lies between them; a seam and a pole are no joints.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Cost
+    /// The joints of the curve in the parameter plane and the singular lines of the surface over its box; where the
+    /// surface has joint lines there, the spans of the curve and per span its box and two searches of the lines.
+    pub fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        let mut out = self.pcurve.joints(t0, t1);
+        let mut lines = self.surface.singularities(self.pcurve.reached_box(t0, t1));
+        lines.retain(|line| line.joint_order().is_some());
+        if !lines.is_empty() {
+            // The lines in their canonical order, by the direction they run along, then by value.
+            let (along_u, along_v) = lines.split_at(lines.partition_point(|l| l.axis == ParameterAxis::U));
+            let near = |of: &[Singularity], x: f64| {
+                let first = of.partition_point(|l| compare_parameters(l.at, x) == Comparison::Less);
+                of[first..]
+                    .iter()
+                    .take_while(|l| compare_parameters(l.at, x) == Comparison::Within)
+                    .filter_map(|l| l.joint_order())
+                    .min()
+            };
+            let inside = |of: &[Singularity], held: Box2| {
+                let k = of.first().map_or(0, Singularity::across);
+                let first =
+                    of.partition_point(|l| compare_parameters(l.at, held.min.component(k)) != Comparison::Greater);
+                of[first..]
+                    .iter()
+                    .take_while(|l| l.is_inside(held))
+                    .filter_map(|l| l.joint_order())
+                    .min()
+            };
+            let spans = self.spans(t0, t1);
+            for (i, w) in spans.windows(2).enumerate() {
+                let at = self.pcurve.eval(w[1]);
+                if i + 2 < spans.len()
+                    && let Some(order) = near(along_u, at.y).into_iter().chain(near(along_v, at.x)).min()
+                {
+                    out.push((w[1], order));
+                }
+                let held = self.pcurve.reached_box(w[0], w[1]);
+                if let Some(order) = inside(along_u, held).into_iter().chain(inside(along_v, held)).min() {
+                    out.extend([(w[0], order), (w[1], order)]);
+                }
+            }
+            out.sort_by(|a, b| {
+                compare_exact(a.0, b.0, "joints of one curve, sorted exactly").then_with(|| a.1.cmp(&b.1))
+            });
+            out.dedup_by(|later, earlier| {
+                compare_exact(later.0, earlier.0, "joints of one curve, the same place exactly") == Ordering::Equal
+            });
+        }
+        out
     }
 
     /// Bound the separation at corresponding parameters when both Curves satisfy

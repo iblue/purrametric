@@ -363,3 +363,52 @@ fn a_curve_names_the_joins_of_its_pieces_and_the_start_of_its_period() {
     assert_eq!(closed.period_start(), 2.0);
     assert_eq!(closed.joints(2.5, 4.5), vec![(3.0, 3), (4.0, 3)]);
 }
+
+#[test]
+fn a_curve_on_a_surface_has_the_joints_of_its_curve_in_the_plane_and_of_the_lines_it_meets() {
+    use crate::{Line2, NurbsCurve2, PCurve, SurfaceCurve};
+    // On a plane, which has no joints, the joints are those of the curve in the parameter plane: none on a line, the
+    // simple knot of a cubic; the parametrization has the same.
+    let plane = Surface::Plane(Plane::new(axes()));
+    let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.3), Vec2::new(1.0, 0.0)));
+    assert!(line.joints(0.0, 4.0).is_empty());
+    let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+    let points: Vec<Vec2> = (0..5).map(|k| Vec2::new(f64::from(k), f64::from(k * k % 3))).collect();
+    let cubic = PCurve::Nurbs2(Arc::new(NurbsCurve2::new(knots, points, Vec::new()).expect("a curve")));
+    assert_eq!(cubic.joints(0.1, 0.9), vec![(0.5, 3)]);
+    let on_plane = SurfaceCurve::new(plane.clone(), cubic.clone());
+    assert_eq!(on_plane.joints(0.1, 0.9), vec![(0.5, 3)]);
+    assert_eq!(
+        Curve::Surface(Arc::new(on_plane)).parameter_joints(0.1, 0.9),
+        vec![(0.5, 3)]
+    );
+    assert!(SurfaceCurve::new(plane, line.clone()).joints(0.0, 4.0).is_empty());
+    // Along u on a blend, the curve meets every joint line of the surface, at the knots of the fit: each lies on a
+    // joint or within a span of the curve both of whose ends are joints, of the order of the line; a span that meets
+    // no line adds none, and its parametrization, a line, has none.
+    let blend = Surface::Blend(Arc::new(rim_round()));
+    let Surface::Blend(b) = &blend else { unreachable!() };
+    let breaks = b.knots(0.0, 2.0);
+    let along = SurfaceCurve::new(blend.clone(), line);
+    let joints = along.joints(0.0, 2.0);
+    let spans = crate::CurveEval::spans(&along, 0.0, 2.0);
+    let is_joint = |t: f64| joints.iter().any(|j| j.0 == t);
+    assert!(joints.iter().all(|j| j.1 == 3 && spans.contains(&j.0)));
+    for &k in &breaks[1..breaks.len() - 1] {
+        assert!(
+            spans
+                .windows(2)
+                .any(|w| w[0] <= k && k <= w[1] && is_joint(w[0]) && is_joint(w[1])),
+            "the line at {k} lies within a span between joints"
+        );
+    }
+    let crossing = |w: &[f64]| breaks.iter().any(|&k| w[0] <= k && k <= w[1]);
+    for j in &joints {
+        assert!(
+            spans.windows(2).any(|w| crossing(w) && (w[0] == j.0 || w[1] == j.0)),
+            "the joint at {} ends a span that meets a line",
+            j.0
+        );
+    }
+    assert!(Curve::Surface(Arc::new(along)).parameter_joints(0.0, 2.0).is_empty());
+}

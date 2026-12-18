@@ -174,7 +174,7 @@ pub use coincidence::Coincidence;
 pub use comb::{COMB_END_INSET, COMB_LENGTH_CHORDS, COMB_MIN_TEETH_PER_SPAN, CombTooth};
 pub use cone::Cone;
 pub use continuity::Continuity;
-pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation};
+pub use curve::{Carrier, Continuation, Curve, CurveContinuation, CurvePlane, CurveSeparation, SEPARATION_ORDER};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, JointKind, continued_chain, link_chains};
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use curves_plane::{CurvePart, CurvesPlane, PlaneHeight};

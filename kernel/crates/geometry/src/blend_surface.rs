@@ -673,17 +673,28 @@ type HigherShapeBounds = [[UpperBound; 5]; 2];
 /// piece.
 ///
 /// Invariant: `points` hold the Bézier points of the exact piece over `range`, `rates` those of its derivative,
-/// `radius` bounds the largest radius of its sections from `points` ([`SectionShape::radius_over`]). Established by
-/// [`SectionFit::piece_ranges`].
+/// `radius`, once built, bounds the largest radius of its sections from `points` ([`SectionShape::radius_over`]).
+/// Established by [`SectionFit::piece_ranges`] and [`PieceRanges::radius`].
 ///
 /// # Cost
-/// 1.6 KB, `Copy`.
-#[derive(Clone, Copy, Debug)]
+/// 1.6 KB.
+#[derive(Clone, Debug)]
 struct PieceRanges {
     range: (f64, f64),
     points: [[Range; SHAPE_COORDINATES]; PIECE_POINTS],
     rates: [[Range; SHAPE_COORDINATES]; PIECE_DEGREE],
-    radius: UpperBound,
+    radius: Cache<UpperBound>,
+}
+
+impl PieceRanges {
+    /// The bound of the largest radius of the sections of the piece from its points ([`SectionShape::radius_over`]),
+    /// built on the first ask and kept.
+    ///
+    /// # Cost
+    /// One atomic load; on the first ask that of [`SectionShape::radius_over`].
+    fn radius(&self) -> UpperBound {
+        *self.radius.get_or_build(|| SectionShape::radius_over(&self.points))
+    }
 }
 
 impl SectionFit {
@@ -799,12 +810,11 @@ impl SectionFit {
                     rates.copy_from_slice(c);
                 }
             });
-            let radius = SectionShape::radius_over(&points);
             PieceRanges {
                 range,
                 points,
                 rates,
-                radius,
+                radius: Cache::new(),
             }
         })
     }
@@ -1494,7 +1504,8 @@ impl BlendSurface {
     /// The bounds of the derivatives of the centre and the axes of the fit per order k ≤ 4 over the spans of the fit in
     /// `region` ([`SectionFit::higher_bounds_over`], kept per whole span), the largest over the spans; the bounds of the
     /// profile over the range of v of `region` ([`SectionProfile::reaches`]); and whether `region` holds more than one
-    /// span of the fit, at whose joins a third derivative may jump. A range of u without width (a cross section) takes
+    /// piece of the fit ([`BlendSurface::breaks`]), at whose joins a third derivative may jump; the spans of one piece
+    /// are parts of one polynomial. A range of u without width (a cross section) takes
     /// the bounds of the span that holds it. Empty where a span lies outside the fit.
     ///
     /// # Cost
@@ -1519,7 +1530,39 @@ impl BlendSurface {
             }
         }
         let reach = profile.reaches(Range::new(region.min.y, region.max.y));
-        Some(([centre, axes], reach, us.len() > 2))
+        let joined = self
+            .boundaries_in(region.min.x, region.max.x, |u0, u1| self.breaks(u0, u1))
+            .len()
+            > 2;
+        Some(([centre, axes], reach, joined))
+    }
+
+    /// The boundaries `of` gives over [u0, u1] ([`BlendSurface::knots`], [`BlendSurface::breaks`]) with u0 and u1, but
+    /// none within the parameter resolution of u0 or u1: one that leaves a sliver to an end ([`is_sliver`]) is no
+    /// boundary. A range without width is its two ends.
+    fn boundaries_in(&self, u0: f64, u1: f64, of: impl Fn(f64, f64) -> Vec<f64>) -> Vec<f64> {
+        let mut us = match compare_exact(
+            u1,
+            u0,
+            "the bounds of the region as given, and the knots built from them, the same values",
+        ) {
+            Ordering::Greater => of(u0, u1),
+            Ordering::Equal | Ordering::Less => vec![u0, u1],
+        };
+        us.retain(|&k| {
+            compare_exact(
+                k,
+                u0,
+                "the bounds of the region as given, and the knots built from them, the same values",
+            ) == Ordering::Equal
+                || compare_exact(
+                    k,
+                    u1,
+                    "the bounds of the region as given, and the knots built from them, the same values",
+                ) == Ordering::Equal
+                || !(is_sliver(u0, k) || is_sliver(k, u1))
+        });
+        us
     }
 }
 
@@ -2881,12 +2924,35 @@ impl BlendSurface {
     /// # Cost
     /// A pass over the chunks of the fit over [u0, u1].
     pub fn knots(&self, u0: f64, u1: f64) -> Vec<f64> {
+        self.boundaries(u0, u1, |spline, lo, hi| spline.spans(lo, hi))
+    }
+
+    /// The breaks of the pieces of the fit within [u0, u1], with u0 and u1: the start breaks of fits along the blend
+    /// and the joins of the pieces of each, across which a derivative of the order [`C2_JOINT_ORDER`] may jump; the
+    /// spans ([`BlendSurface::knots`]) divide a piece further into parts of one polynomial. The joint lines the surface
+    /// names ([`SurfaceEval::singularities`]) are at every knot, for they bound the patches of its search.
+    ///
+    /// # Cost
+    /// A pass over the chunks of the fit over [u0, u1].
+    pub fn breaks(&self, u0: f64, u1: f64) -> Vec<f64> {
+        self.boundaries(u0, u1, |spline, lo, hi| {
+            let over = spline.pieces_over(lo, hi);
+            let breaks = spline.breaks();
+            let mut out = vec![lo, hi];
+            out.extend(breaks[*over.start()..=*over.end() + 1].iter().copied());
+            out
+        })
+    }
+
+    /// The boundaries `of` gives per chunk of the fit within [u0, u1] (over the part of the range in the chunk, in its
+    /// own parameter), moved into the parameter of the blend, with u0 and u1, ascending and each once.
+    fn boundaries(&self, u0: f64, u1: f64, of: impl Fn(&Pieces<SectionPoint>, f64, f64) -> Vec<f64>) -> Vec<f64> {
         let mut out = vec![u0, u1];
         for (chunk, shift) in self.chunks_over(u0, u1) {
             // Ranges of the same parameter, intersected exactly: a range of one point has no spans.
             let (lo, hi) = Range::new(u0 - shift, u1 - shift).inner_ends(Range::new(chunk.lo, chunk.hi));
             if compare_exact(hi, lo, "ends of ranges of the same parameter, intersected") == Ordering::Greater {
-                out.extend(chunk.spline.spans(lo, hi).into_iter().map(|k| k + shift));
+                out.extend(of(&chunk.spline, lo, hi).into_iter().map(|k| k + shift));
             }
         }
         out.retain(|&k| {
@@ -3018,7 +3084,7 @@ impl BlendSurface {
             let Some(scale) = scale else {
                 return false;
             };
-            let radius = whole.map_or_else(|| SectionShape::radius_over(rows), |piece| piece.radius) * scale;
+            let radius = whole.map_or_else(|| SectionShape::radius_over(rows), |piece| piece.radius()) * scale;
             let offset = Range::point(minimum).plus(Range::point(radius.value())).hi() * sign;
             self.centre_level(rows, support, sign, offset)
         };
@@ -3827,7 +3893,7 @@ impl SurfaceEval for BlendSurface {
     /// of `region` in u, as ranges that hold those of its coefficients, the datum ([`Pieces::bezier_ranges`]), derived
     /// over the whole piece and cut to the part on ranges rounded outward ([`derivative_coefficient_ranges`]), whose
     /// hulls hold them; every bound rounded up ([`UpperBound`]). The placement is rigid and keeps every length. The
-    /// fourth ∞ where `region` holds more than one span of the fit, at whose joins a third derivative may jump. A range
+    /// fourth ∞ where `region` holds more than one piece of the fit, at whose joins a third derivative may jump. A range
     /// of u without width (a cross section) takes the bounds of the span that holds it. Empty where a span lies outside
     /// the fit.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
@@ -3840,7 +3906,7 @@ impl SurfaceEval for BlendSurface {
 
     /// All four orders from the one enclosure of [`SurfaceEval::higher_derivative_bounds`]: ∂uⁱ ∂vʲ S at most δⱼ₀ ·
     /// |M⁽ⁱ⁾| + reachⱼ · axesᵢ for every i + j ≤ 4, from the kept bounds of the spans of the fit in `region`
-    /// ([`BlendSurface::shape_bounds`]); the fourth ∞ where `region` holds more than one span of the fit.
+    /// ([`BlendSurface::shape_bounds`]); the fourth ∞ where `region` holds more than one piece of the fit.
     fn partial_bounds_to_fourth(&self, region: Box2) -> Option<[[UpperBound; 5]; 4]> {
         let ([centre, axes], reach, joined) = self.shape_bounds(region)?;
         let partial = |i: usize, j: usize| {
@@ -3899,27 +3965,7 @@ impl SurfaceEval for BlendSurface {
     /// of the period on a circle; the range of the region on a chord and a conic, whose profile is one piece.
     fn spans(&self, region: Box2) -> (Vec<f64>, Vec<f64>) {
         let (u0, u1) = (region.min.x, region.max.x);
-        let mut us = match compare_exact(
-            u1,
-            u0,
-            "the bounds of the region as given, and the knots built from them, the same values",
-        ) {
-            Ordering::Greater => self.knots(u0, u1),
-            Ordering::Equal | Ordering::Less => vec![u0, u1],
-        };
-        us.retain(|&k| {
-            compare_exact(
-                k,
-                u0,
-                "the bounds of the region as given, and the knots built from them, the same values",
-            ) == Ordering::Equal
-                || compare_exact(
-                    k,
-                    u1,
-                    "the bounds of the region as given, and the knots built from them, the same values",
-                ) == Ordering::Equal
-                || !(is_sliver(u0, k) || is_sliver(k, u1))
-        });
+        let us = self.boundaries_in(u0, u1, |u0, u1| self.knots(u0, u1));
         let vs = match self.profile() {
             SectionProfile::Circle => angle_spans(region.min.y, region.max.y),
             SectionProfile::Chord | SectionProfile::Conic { .. } => vec![region.min.y, region.max.y],
@@ -4089,6 +4135,37 @@ mod tests {
             .expect("bounds of its span");
         assert_eq!(point, span);
         assert!(a <= u && u < b, "{u} in [{a}, {b}]");
+    }
+
+    #[test]
+    fn a_whole_piece_has_the_larger_bounds_of_its_spans_and_a_finite_fourth_order() {
+        // The special case against the general one: the spans of one piece of the fit are parts of one polynomial, so
+        // over the piece the bounds are those of its spans, each the larger; across a break the fourth is unbounded.
+        let s = fixtures::rim_round();
+        let (t0, t1) = s.range();
+        let breaks = s.breaks(t0, t1);
+        let knots = s.knots(t0, t1);
+        let (a, b) = (breaks[1], breaks[2]);
+        let inside: Vec<f64> = knots.iter().copied().filter(|&k| a <= k && k <= b).collect();
+        assert!(inside.len() > 2, "a piece of more than one span: {inside:?}");
+        let over = |u0: f64, u1: f64| {
+            s.higher_derivative_bounds(Box2::new(Vec2::new(u0, -1.0), Vec2::new(u1, 1.0)))
+                .expect("bounds")
+        };
+        let piece = over(a, b);
+        let spans: Vec<_> = inside.windows(2).map(|w| over(w[0], w[1])).collect();
+        for k in 0..4 {
+            let largest = spans.iter().map(|x| x.third[k].value()).fold(0.0, f64::max);
+            assert_eq!(piece.third[k].value(), largest);
+        }
+        for k in 0..5 {
+            let largest = spans.iter().map(|x| x.fourth[k].value()).fold(0.0, f64::max);
+            assert!(largest.is_finite());
+            assert_eq!(piece.fourth[k].value(), largest);
+        }
+        check_higher_derivative_bounds(&s, Box2::new(Vec2::new(a, -1.0), Vec2::new(b, 1.0)));
+        let across = over(inside[1], breaks[3]);
+        assert!(across.fourth.iter().all(|x| !x.is_finite()));
     }
 
     #[test]
@@ -4686,8 +4763,13 @@ mod tests {
             range: (0.0, 1.0),
             points: shape,
             rates: std::array::from_fn(|k| rates.points[k].shape().coordinates().map(Range::point)),
-            radius: SectionShape::radius_over(&shape),
+            radius: Cache::new(),
         };
+        // The radius of the piece, built on the first ask, is that of its points and stays so.
+        let radius = SectionShape::radius_over(&exact.points);
+        assert_eq!(exact.radius(), radius);
+        assert_eq!(exact.clone().radius(), radius);
+        assert!(points.iter().all(|p| radius.value() >= p.x.length().max(p.y.length())));
         let net = SpanNet::of(&exact, a, e);
         let arc = SectionPiece::arc(-1e-7, 1e-7);
         let cone = crate::test_support::blend_fixtures::box_round().quarter_cone(&net, &arc);

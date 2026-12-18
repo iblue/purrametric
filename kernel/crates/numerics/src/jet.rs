@@ -39,6 +39,16 @@ pub trait JetScalar: Copy {
     /// The square root of a number that is not negative. Over ranges the part below 0, which only rounding and the
     /// overestimation of interval arithmetic reach for a quantity that is not negative, is dropped.
     fn root(self) -> Self;
+
+    /// The Bernstein coefficients of the product of two scalar polynomials in Bernstein form over the same interval in
+    /// this arithmetic ([`crate::bernstein_product_of`]): by default term by term, each product and the quotient of the
+    /// binomials taken in the arithmetic.
+    ///
+    /// # Preconditions
+    /// As for [`crate::bernstein_product`].
+    fn bernstein_product(f: &[Self], g: &[Self], out: &mut [Self]) {
+        crate::bernstein::bernstein_product_by_terms(f, g, out);
+    }
 }
 
 /// An arithmetic of enclosures: [`JetScalar`] with the least value a scalar stands for (the number itself, the lower
@@ -117,6 +127,12 @@ impl JetScalar for f64 {
 }
 
 impl JetScalar for Range {
+    /// On the middles with one radius over finite ranges, which holds the exact product as the product term by term
+    /// does at a fraction of its operations.
+    fn bernstein_product(f: &[Range], g: &[Range], out: &mut [Range]) {
+        crate::bernstein::bernstein_product_around(f, g, out);
+    }
+
     #[inline]
     fn constant(value: f64) -> Range {
         Range::point(value)
