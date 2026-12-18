@@ -1,0 +1,15 @@
+description = "A reversed blind Extrude cuts a rounded slot through one side of a hollow Body of revolution. The normal of each straight wall of the slot is nearly parallel to the first axis of the sphere. The intersection circles need perpendicular axes even at that small angle."
+
+# The two spherical walls lose the patches inside the slot. Four side Faces join the two new four-Edge Loops.
+# Integrating the difference of the outer and inner sphere depths over the slot removes 7194.64674 mm³.
+# The two patches have area 7195.83265 mm² and the side Faces add 538.08862 mm².
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 18
+vertices = 8
+genus = 1
+volume = 100529.42801
+area = 101835.99916
+centroid = [-3.84558656, 0.0, 58.83447879]

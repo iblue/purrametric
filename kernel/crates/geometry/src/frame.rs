@@ -42,26 +42,52 @@ pub(crate) fn assert_rigid(t: &Transform) {
 }
 
 impl Frame {
-    /// The right-handed frame at `origin` with the axis `z` (normalized), `x` = `x_hint` without its part along `z`
-    /// (normalized) and y = z × x. Empty if `x_hint` is parallel to `z` within [`ANGULAR_RESOLUTION`].
+    /// Builds a right-handed frame from an axis and a hint for the first direction.
+    ///
+    /// # Parameters
+    /// - `origin` is the origin of the frame.
+    /// - `z` gives the direction of the third axis.
+    /// - `x_hint` gives the direction of the first axis after projection perpendicular to `z`.
+    ///
+    /// # Returns
+    /// The frame with normalized x and z and y = z × x. Empty for a zero hint or one parallel to `z` within
+    /// [`ANGULAR_RESOLUTION`].
     ///
     /// # Preconditions
     /// `z` is not zero.
     ///
     /// # Cost
-    /// O(1), two square roots.
+    /// O(1), normalization of z and a projection and normalization for x, repeated once if needed.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X + Vec3::Z).expect("a transverse component");
+    /// assert_eq!(frame, Frame::WORLD);
+    /// assert!(Frame::new(Vec3::ZERO, Vec3::Z, -Vec3::Z).is_none());
+    /// ```
     pub fn new(origin: Vec3, z: Vec3, x_hint: Vec3) -> Option<Frame> {
         let Some(z) = z.normalized() else {
             panic!("the axis of a frame must not be zero");
         };
-        // Angle times lever: the part of the hint perpendicular to the axis is the sine of their angle times the
-        // length of the hint.
-        let along = x_hint.perpendicular_to(z);
-        match classify(along.length(), ANGULAR_RESOLUTION * x_hint.length()) {
+        // The transverse length is the sine of the angle times the length of the hint.
+        let transverse = x_hint.perpendicular_to(z);
+        match classify(transverse.length(), ANGULAR_RESOLUTION * x_hint.length()) {
             Comparison::Less | Comparison::Within => return None,
             Comparison::Greater => {}
         }
-        let x = along.normalized()?;
+        // Project to the angular resolution of the frame. Normalization can amplify the rounding of the full
+        // hint by at most 1 / ANGULAR_RESOLUTION. The next projection acts on a nearly perpendicular unit vector
+        // and leaves only rounding at unit scale.
+        let mut x = transverse.normalized()?;
+        while !x.is_perpendicular_within(z, 1.0, ANGULAR_RESOLUTION) {
+            x = x
+                .perpendicular_to(z)
+                .normalized()
+                .expect("a nearly perpendicular unit vector keeps its length");
+        }
         let y = z.cross(x);
         Some(Frame {
             origin,
@@ -930,7 +956,34 @@ mod tests {
 
     #[test]
     fn new_is_empty_for_a_parallel_hint() {
+        assert_eq!(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::ZERO), None);
         assert_eq!(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::new(0.0, 0.0, -3.0)), None);
+    }
+
+    #[test]
+    fn a_hint_just_outside_parallel_gives_the_same_frame_as_its_perpendicular_part() {
+        // Tilt the axis towards either side of the hint. The square of the tilt is lost in the length of z.
+        for sign in [-1.0, 1.0] {
+            let tilted = |angle: f64| Vec3::Y + Vec3::Z * (sign * angle);
+            let hint = Vec3::Y;
+            assert!(Frame::new(Vec3::ZERO, tilted(ANGULAR_RESOLUTION / 2.0), hint).is_none());
+            let angle = 2.0 * ANGULAR_RESOLUTION;
+            let z = tilted(angle);
+            let across = Vec3::Y * angle - Vec3::Z * sign;
+            let expected = Frame::new(Vec3::ZERO, z, across).expect("perpendicular to z");
+            let frame = Frame::new(Vec3::ZERO, z, hint).expect("outside the angular resolution");
+            assert!(frame.coincides(&expected), "{frame:?} versus {expected:?}");
+        }
+    }
+
+    #[test]
+    fn a_nearly_parallel_hint_on_an_oblique_axis_keeps_the_axes_orthonormal() {
+        let z = Vec3::new(1.0, 2.0, 3.0);
+        let hint = -z + Vec3::X * (2.0 * ANGULAR_RESOLUTION * z.length());
+        let frame = Frame::new(Vec3::ZERO, z, hint).expect("outside the angular resolution");
+        let checked = Frame::from_axes(frame.origin(), frame.x(), frame.y(), frame.z());
+        assert_eq!(frame, checked);
+        assert!(frame.x().dot(hint) > 0.0);
     }
 
     #[test]
