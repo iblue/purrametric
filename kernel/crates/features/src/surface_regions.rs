@@ -29,7 +29,8 @@
 //!    since both sides are one place of the Faces. An Edge of the boundary between two Faces of the sketch is two
 //!    lanes at two places of the flat, each covered by the curve of the boundary there. The new Edges are imprinted
 //!    into a copy of the World, Face by Face (`imprint_face`), their curves in the parameter plane moved by periods so
-//!    that those sharing a Vertex meet there.
+//!    that those sharing a Vertex meet there. The PCurve of a new Edge before and after the imprint relates the
+//!    parameter layout of each resulting Face to that of its patch ([`shift_to_patch`]).
 //! 4. **Regions.** The Faces after the imprint, joined across every piece of a join that no curve covers: each
 //!    connected set of them is a region, which can span several Faces.
 //! 5. **Bounds.** The Edges inside the sheet are the new Edges and the pieces of the joins; every other Edge of the
@@ -53,12 +54,14 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{FlatPiece, LoopPiece};
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
 use pm_naming::{Bound, Name, RegionSide};
-use pm_numerics::{Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, same_parameter};
+use pm_numerics::{
+    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, equal_exact, same_parameter,
+};
 use pm_operations::prelude::*;
 use pm_operations::{EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups};
-use pm_oriented_geometry::faces_space_box;
+use pm_oriented_geometry::{OrientedFaceRef, faces_space_box};
 use pm_sketch::{Arrangement, ArrangementEdge, Sketch, SketchError};
-use pm_topology::{BodyId, Direction, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, FaceRef, Facing, VertexId, World};
 
 use crate::error::FeatureError;
 use crate::reference::Located;
@@ -92,7 +95,8 @@ pub struct SurfaceRegion {
 ///
 /// # Cost
 /// Two copies of the World, O(1) and sharing everything the imprint leaves; the Faces, Edges and Vertices the imprint
-/// adds; per region its name, its bounds and its Faces.
+/// adds; per region its name, its bounds and its Faces. One map entry with a pair of parameters per Face whose
+/// layout moved by whole periods.
 #[derive(Clone, Debug)]
 pub struct SurfaceRegions {
     world: World,
@@ -101,6 +105,8 @@ pub struct SurfaceRegions {
     input: World,
     /// The Faces of the placement in `input`, in the order of its patches.
     faces: Vec<FaceId>,
+    /// Nonzero translations from the parameter layout of a Face of the imprint back to that of its patch.
+    mesh_shifts: BTreeMap<FaceId, Vec2>,
     /// Per Edge of the imprint that bounds a region, the entities lying on it, sorted, each once.
     entities: BTreeMap<EdgeId, Vec<Name>>,
 }
@@ -141,7 +147,8 @@ impl SurfaceRegions {
     /// The arrangement; per edge of it its pieces
     /// ([`Flattening::pieces`](pm_geometric_algorithms::Flattening::pieces)); O(e log e) to group the e ends of the
     /// pieces; per piece its analytic Curve, and per piece that lies on a lane a projection per piece of that lane's
-    /// Edge; per Face `imprint_face`; O(lanes of the Faces) for the regions and their bounds.
+    /// Edge; per Face `imprint_face`; a parameter layout per imprinted periodic Face and a lookup per Lane in the
+    /// map of new Edges for the regions and their bounds.
     pub fn new(state: &State, placement: &SurfacePlacement, sketch: &Sketch) -> Result<SurfaceRegions, FeatureError> {
         let (arrangement, pieces) = pieces_on_faces(placement, sketch)?;
         let mut world = state.world().clone();
@@ -157,13 +164,18 @@ impl SurfaceRegions {
         // Step 5: the bounds.
         let mut inside: BTreeSet<EdgeId> = new_edges.iter().map(|n| n.edge).collect();
         inside.extend(imprint.join_pieces.iter().flatten());
-        let on_new: BTreeMap<EdgeId, &[Carrier]> = new_edges.iter().map(|n| (n.edge, &n.carriers[..])).collect();
+        let on_new: BTreeMap<EdgeId, &NewEdge> = new_edges.iter().map(|n| (n.edge, n)).collect();
+        let mut mesh_shifts = BTreeMap::new();
         let mut found: Vec<(Vec<Bound>, Box3)> = Vec::with_capacity(components.len());
         let mut entities: BTreeMap<EdgeId, Vec<Name>> = BTreeMap::new();
         for (r, members) in components.iter().enumerate() {
             let mut bounds = Vec::new();
             for &i in members {
                 let (face, patch) = all[i];
+                let winds = placement.flattening().patches()[patch].winds;
+                if let Some(shift) = shift_to_patch(world.face(face), winds, &on_new) {
+                    mesh_shifts.insert(face, shift);
+                }
                 for lane in world.face(face).lanes() {
                     let other = lane
                         .partner()
@@ -175,7 +187,7 @@ impl SurfaceRegions {
                     let edge = lane.edge().id();
                     let carriers = on_new
                         .get(&edge)
-                        .copied()
+                        .map(|n| &n.carriers[..])
                         .or_else(|| covered.get(&(edge, patch)).map(|c| &c[..]))
                         .filter(|carriers| !carriers.is_empty())
                         .ok_or_else(|| placement.flattening_fails(patch))?;
@@ -217,6 +229,7 @@ impl SurfaceRegions {
             regions,
             input: state.world().clone(),
             faces: imprint.faces,
+            mesh_shifts,
             entities,
         })
     }
@@ -299,6 +312,11 @@ impl SurfaceRegions {
         &self.faces
     }
 
+    /// The translation of the mesh parameters of `face` into the layout of its patch, if nonzero.
+    pub(crate) fn mesh_shift(&self, face: FaceId) -> Option<Vec2> {
+        self.mesh_shifts.get(&face).copied()
+    }
+
     /// The entities lying on the Edge `edge` of the imprint that bounds a region, sorted, each once; none for any other
     /// Edge.
     pub fn entities_on(&self, edge: EdgeId) -> &[Name] {
@@ -344,6 +362,33 @@ impl SurfaceRegions {
         };
         (world, sheets)
     }
+}
+
+/// The nonzero translation by whole periods from the mesh of `face` to its patch, if any.
+/// Each Edge in `on_new` has a PCurve in the patch. Its Lane after the imprint, moved by the shift of its Loop in
+/// the Face layout, gives the same Edge in the mesh. Their difference at the same parameter fixes the translation
+/// of the entire connected Face.
+/// Without a new Edge the Face keeps its layout. Along the axis `winds` the patch repeats and the flattening
+/// already carries every copy onto the main turn.
+fn shift_to_patch(face: FaceRef<'_>, winds: Option<usize>, on_new: &BTreeMap<EdgeId, &NewEdge>) -> Option<Vec2> {
+    let surface = face.surface();
+    if !surface.is_periodic() {
+        return None;
+    }
+    let (index, lane, new) = face.loops().enumerate().find_map(|(i, lp)| {
+        lp.lanes()
+            .find_map(|lane| Some((i, lane, on_new.get(&lane.edge().id())?)))
+    })?;
+    let t = (lane.edge().t0() + lane.edge().t1()) / 2.0;
+    let mesh = lane.pcurve().eval(t) + face.uv_layout().shifts[index];
+    let shift = surface.unrolled(Vec2::ZERO, new.pcurve.eval(t) - mesh);
+    let shift = winds.map_or(shift, |axis| shift.with_component(axis, 0.0));
+    (!equal_exact(
+        &shift,
+        &Vec2::ZERO,
+        "whole periods, zero exactly where the layout stayed in place",
+    ))
+    .then_some(shift)
 }
 
 /// The edges of the arrangement of the solved Surface Sketch `sketch` cut into their pieces on the Faces of

@@ -26,19 +26,19 @@
 //! is computed, no such bending is known, and every corner moves straight from its point on the Faces to its point in
 //! the flat, on every turn its point on that turn.
 //!
-//! **Regions.** A region of the sketch ([`SurfaceRegions`]) is laid on the laid Faces: the meshes of its Faces of the
-//! imprint, laid into the flat as the Faces are, are cut by the triangles of the laid Faces of their patches
-//! ([`overlay`]), so that every corner of a region lies in a triangle of a laid Face, at its weights there. Its point
-//! in the flat, on the Faces and at every stage is the point of that triangle there: the region is drawn on the
-//! triangles the view shows, wherever it shows them. A Face of the imprint with the boundary of its Face before the
-//! imprint, which no curve cut, has the same mesh, so its pieces are the triangles of the laid Face, without a second
-//! mesh and overlay.
+//! **Regions.** A region of the sketch ([`SurfaceRegions`]) is laid on the laid Faces. Each mesh of the imprint is
+//! translated by whole periods into the parameter layout of its patch before the flattening maps it. The triangles
+//! of the laid Faces cut these meshes in the flat ([`overlay`]). Each corner of a region has weights in one of
+//! those triangles. Interpolating with the same weights in the flat, on the Faces and at every stage keeps the
+//! region on the triangles the view shows. A Face with the same boundary before and after the imprint has the same
+//! mesh, so its pieces are the triangles of the laid Face, without a second mesh and overlay.
 //!
 //! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh),
 //! three normals per laid triangle, and per Edge of a join one polyline laid
 //! ([`Flattening::laid_polyline`](pm_geometric_algorithms::Flattening::laid_polyline)); everything is allocated anew. A
 //! stage costs one point and one normal per corner, three normals per triangle and one point per corner and turn. A
-//! region costs per Face of the imprint its mesh, laid, and their overlay.
+//! region costs per Face of the imprint its mesh, a shift in place per corner where the layout moved, the laying
+//! of the mesh and the overlay.
 
 use std::cmp::Ordering;
 
@@ -375,7 +375,12 @@ impl SurfaceRegions {
                         // triangles are the pieces.
                         whole(&base.triangles)
                     } else {
-                        let mesh = self.world().face(face).mesh(quality);
+                        let mut mesh = self.world().face(face).mesh(quality);
+                        if let Some(shift) = self.mesh_shift(face) {
+                            for uv in &mut mesh.uvs {
+                                *uv = *uv + shift;
+                            }
+                        }
                         let cover = flattening.laid_mesh(patch, &mesh.uvs, &mesh.triangles);
                         overlay(&base.flat, &base.triangles, &cover.flat, &cover.triangles)
                     };

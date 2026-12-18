@@ -6,7 +6,7 @@ use pm_analysis::prelude::*;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::CurveEval;
 use pm_naming::{Name, Reference, RegionSide, Token};
-use pm_numerics::{Transform, Vec2};
+use pm_numerics::{Box2, Transform, Vec2};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchError, SurfacePlace};
 use pm_topology::FaceId;
 
@@ -714,6 +714,71 @@ fn the_regions_laid_on_the_laid_faces_tile_them_and_lie_on_their_triangles() {
             );
         }
     }
+}
+
+#[test]
+fn regions_on_both_sides_of_the_parameter_seam_tile_one_cylindrical_face() {
+    // Cut a rectangular Face from the mantle across u = 0. Its angular coordinates continue through the seam.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let mut origin = middle_of(&part, at, &mantle, 0);
+    origin.parameters.uv.x = 0.0;
+    let rectangle = |x: f64, w: f64, h: f64| {
+        [
+            Vec2::new(x - w, -h),
+            Vec2::new(x + w, -h),
+            Vec2::new(x + w, h),
+            Vec2::new(x - w, h),
+        ]
+    };
+    let half_height = HEIGHT / 4.0;
+    let outer = rectangle(0.0, RADIUS, half_height);
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &polygon(0, &outer)).expect("on the mantle");
+    let split = crate::split_line_tests::split_line(&mut part, sketch).expect("splits");
+    let state = part.state_after(split).expect("computed");
+    let world = state.world();
+    let patch = world
+        .faces()
+        .iter()
+        .map(|(id, _)| world.face(id))
+        .find(|f| f.lanes().count() == outer.len())
+        .expect("the rectangle alone has four sides");
+    let face = Reference::new(state, patch.name().clone()).expect("the rectangle");
+    let origin = middle_of(&part, split, &face, 0);
+
+    // Two equal rectangles inside, one on each side of the seam. The imprint aligns their Loops independently.
+    let half_width = RADIUS / 4.0;
+    let inner = |sign: f64| rectangle(sign * RADIUS / 2.0, half_width, half_height / 2.0);
+    let mut edits = polygon(0, &inner(-1.0));
+    edits.extend(polygon(edits.len(), &inner(1.0)));
+    let (sketch, _) = surface_sketch(&mut part, vec![face], origin, &edits).expect("on the rectangle");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let placement = entry.faces().expect("on Faces");
+    let regions = entry.regions_on_faces().expect("on Faces");
+    let laid = regions.laid_faces(placement, laid_quality());
+    let pieces = regions.laid(placement, &laid, laid_quality());
+    assert_eq!(pieces.len(), 3);
+    let mut areas = Vec::new();
+    for piece in pieces {
+        let points = piece.flat(&laid);
+        assert!(!points.is_empty(), "every region has a mesh");
+        let bounds = Box2::from_points(points.iter().copied());
+        areas.push((bounds.center().x, flat_area(&points, &piece.triangles)));
+    }
+    areas.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for (i, sign) in [(0, -1.0), (2, 1.0)] {
+        let expected = Box2::from_points(inner(sign));
+        assert!(
+            near(areas[i].0, expected.center().x) && near(areas[i].1, expected.area()),
+            "{areas:?}"
+        );
+    }
+    let whole = Box2::from_points(outer).area();
+    assert!(
+        near(areas.iter().map(|(_, area)| area).sum(), whole),
+        "{areas:?} of {whole}"
+    );
 }
 
 #[test]
