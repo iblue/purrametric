@@ -29,7 +29,7 @@ purrametric runs as a desktop app on Linux, Windows, macOS and FreeBSD, on the p
 | `macos-universal` | `universal-apple-darwin`    | macOS            | DMG                                             |
 | `freebsd-x86_64`  | `x86_64-unknown-freebsd`    | FreeBSD x86_64   | tar.gz                                          |
 
-Every Windows target gets an NSIS installer and a portable ZIP wherever it is built; an MSI only where WiX runs (Windows), and not for ARM64, for which the WiX Toolset 3 that Tauri's bundler uses makes no installer. FreeBSD gets only the archive: Tauri's bundler has no FreeBSD format, and a port of the ports tree is a matter of its own.
+Every Windows target gets an NSIS installer and a portable ZIP wherever it is built; an MSI only where WiX runs (Windows), and not for ARM64, for which the WiX Toolset 3 that Tauri's bundler uses makes no installer. FreeBSD gets only the archive: Tauri's bundler has no FreeBSD format and does not compile there (the script builds archives without it), and a port of the ports tree is a matter of its own.
 
 Every file is named `purrametric-<version>-<target>.<extension>` (`-portable.zip` for the portable ZIP, `-setup.exe` for NSIS); `SHA256SUMS.txt` lists the checksums of every file of the run.
 

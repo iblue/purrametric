@@ -90,17 +90,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: vmactions/freebsd-vm@v1
         with:
-          release: '14.3'
+          # A release that FreeBSD still supports: its packages are built for those, and expect files of their base system.
+          release: '14.4'
           # Linking the kernel and the shell as one unit takes about 6 GB (tools/package.sh); the runner has 16 GB.
           mem: 12288
           usesh: true
-          envs: TAURI_CLI_VERSION
           prepare: |
             pkg install -y bash git node npm python3 pkgconf gtk3 libsoup3 webkit2-gtk_41 rustup-init
           run: |
             rustup-init -y --default-toolchain none
             . "$HOME/.cargo/env"
-            cargo install "tauri-cli@$TAURI_CLI_VERSION" --locked
             bash tools/package.sh --out dist/desktop
             # What the machine copies back to the runner is only the packages.
             rm -rf desktop/target app/node_modules

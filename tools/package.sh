@@ -7,8 +7,9 @@
 #     tools/package.sh --list                           # what this machine builds, and stop
 #     tools/package.sh --out /some/directory            # instead of dist/desktop/<version>
 #
-# A target is an operating system and a processor; it is built once (`cargo tauri build`, in release), on a machine of
-# its operating system, and every format of the target packs that one binary:
+# A target is an operating system and a processor; it is built once (in release, by `cargo tauri build`, or by cargo
+# itself if every format asked for is an archive), on a machine of its operating system, and every format of the target
+# packs that one binary:
 #
 #     target            built on                               formats
 #     linux-x86_64      Linux x86_64                           appimage deb rpm flatpak snap tar.gz
@@ -30,8 +31,9 @@
 # every file in the directory. Every package carries a directory `licenses` (tools/notices.py).
 #
 # Needs: Rust (rustup, which installs the toolchain of the repository and the targets), Node and npm (the page; `npm ci`
-# runs once if `app/node_modules` is missing), the Tauri CLI of the shell's version (`cargo install tauri-cli@2.13.1
-# --locked`), Python 3 (the licenses, the portable zip). On Linux the libraries of the webview (`libwebkit2gtk-4.1-dev`,
+# runs once if `app/node_modules` is missing), for the formats of the bundler, Flatpak and Snap the Tauri CLI of the
+# shell's version (`cargo install tauri-cli@2.13.1 --locked`; it does not compile on FreeBSD, whose archive does without
+# it), Python 3 (the licenses, the portable zip). On Linux the libraries of the webview (`libwebkit2gtk-4.1-dev`,
 # see the README), for the Windows targets `cargo-xwin` (`cargo install cargo-xwin@0.25.0 --locked`), `clang`, `lld` and
 # `nsis`, for flatpak `flatpak` and `flatpak-builder` (the GNOME runtime is installed from Flathub for the user), for
 # snap `snapcraft` with LXD, in which it builds (`sudo lxd init --auto`, the user in the group `lxd`). On Windows the
@@ -322,6 +324,25 @@ make_snap() {
   mv "$dir/$BINARY.snap" "$out"
 }
 
+# Ends the script unless the Tauri CLI of the shell's version is installed.
+require_tauri_cli() {
+  local cli
+  cli=$(cd "$desktop" && cargo tauri --version 2>/dev/null) ||
+    fail "no Tauri CLI; cargo install tauri-cli@$TAURI_CLI_VERSION --locked"
+  [[ $cli == "tauri-cli $TAURI_CLI_VERSION" ]] ||
+    fail "$cli instead of tauri-cli $TAURI_CLI_VERSION; cargo install tauri-cli@$TAURI_CLI_VERSION --locked"
+}
+
+# Builds the program of a target without the bundler, as `cargo tauri build --no-bundle` does: the page
+# (`beforeBuildCommand` of the shell's configuration), then the shell with the feature that makes it carry the page
+# instead of loading it from the development server. The second argument is the cargo to build with.
+build_program() {
+  local triple=$1 cargo=$2
+  (cd "$app" && npm run build --workspace @purrametric/desktop)
+  (cd "$desktop" && XWIN_ARCH=$XWIN_ARCHITECTURES limited \
+    "$cargo" build --release --target "$triple" --features tauri/custom-protocol)
+}
+
 # Builds one target with the formats asked for it, into the output directory.
 build_target() {
   local target=$1
@@ -340,6 +361,7 @@ build_target() {
     fi
   done
 
+  ((${#bundles[@]} == 0)) || require_tauri_cli
   say "$target: building ($triple) for ${formats[*]}"
   # shellcheck disable=SC2046 # one word per Rust target
   rustup target add $(std_targets_of "$target") >/dev/null
@@ -349,20 +371,21 @@ build_target() {
   local resources="\"resources\":{\"$LICENSES/$target/\":\"licenses/\"}"
   local msi_version="\"windows\":{\"wix\":{\"version\":\"${version%%[-+]*}\"}}"
   local config="{\"bundle\":{$resources,$msi_version}}"
-  local bundling=(--no-bundle)
-  if ((${#bundles[@]} > 0)); then
-    bundling=(--bundles "$(IFS=,; echo "${bundles[*]}")")
-  fi
   # A Windows target on another system is cross-compiled: cargo-xwin runs cargo with Microsoft's C runtime and SDK.
   local runner=()
   if [[ $target == windows-* && $(host_os) != windows ]]; then
     command -v cargo-xwin >/dev/null || fail "$target needs cargo-xwin on $(host_os); cargo install cargo-xwin --locked"
     runner=(--runner cargo-xwin)
   fi
-  # The AppImage's tools run as AppImages themselves, which need FUSE unless they unpack themselves first.
-  (cd "$desktop" &&
-    XWIN_ARCH=$XWIN_ARCHITECTURES APPIMAGE_EXTRACT_AND_RUN=1 limited \
-      cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" --config "$config" "${bundling[@]}")
+  if ((${#bundles[@]} == 0)); then
+    build_program "$triple" "${runner[1]:-cargo}"
+  else
+    # The AppImage's tools run as AppImages themselves, which need FUSE unless they unpack themselves first.
+    (cd "$desktop" &&
+      XWIN_ARCH=$XWIN_ARCHITECTURES APPIMAGE_EXTRACT_AND_RUN=1 limited \
+        cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" --config "$config" \
+        --bundles "$(IFS=,; echo "${bundles[*]}")")
+  fi
 
   local out
   for format in "${formats[@]}"; do
@@ -426,10 +449,6 @@ done
 
 command -v cargo >/dev/null || fail "no cargo; install Rust with rustup"
 command -v npm >/dev/null || fail "no npm; install Node"
-cli=$(cd "$desktop" && cargo tauri --version 2>/dev/null) ||
-  fail "no Tauri CLI; cargo install tauri-cli@$TAURI_CLI_VERSION --locked"
-[[ $cli == "tauri-cli $TAURI_CLI_VERSION" ]] ||
-  fail "$cli instead of tauri-cli $TAURI_CLI_VERSION; cargo install tauri-cli@$TAURI_CLI_VERSION --locked"
 
 memory_limit=no
 if command -v systemd-run >/dev/null && systemd-run --user --scope --quiet true 2>/dev/null; then
