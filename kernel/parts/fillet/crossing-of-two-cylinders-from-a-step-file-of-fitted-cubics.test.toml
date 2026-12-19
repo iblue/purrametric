@@ -1,0 +1,16 @@
+description = "A cylinder of radius 6 crosses one of radius 10, read from a STEP file whose crossing is written as a system fits it: 76 cubics through points and tangents with a triple knot at each, the speed uneven from one to the next. The joints are none of the shape: the file has 4 Edges and not 79, and the Fillet of radius 2 rounds the crossing as one Edge into one band."
+
+# The volume and the area agree with those another kernel gives for the same solid and the same radius, 20616.666786 and
+# 4979.680479, and the volume with the Fillet on the crossing that the union of the two cylinders computes,
+# 20616.666786. One band more than the 5 Faces of the solid; its two springs take the place of the crossing.
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 6
+edges = 5
+vertices = 3
+genus = 0
+volume = 20616.666786377064
+area = 4979.680460328203
+centroid = [1.4728246440568702, 0.0, 30.0]

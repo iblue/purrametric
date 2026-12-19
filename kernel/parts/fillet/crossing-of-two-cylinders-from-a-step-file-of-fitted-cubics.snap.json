@@ -1,0 +1,76 @@
+{
+  "test": "fillet/crossing-of-two-cylinders-from-a-step-file-of-fitted-cubics",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Import 1 · Body(Import 1 / Body 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 5,
+      "vertices": 3,
+      "genus": 0,
+      "volume": 20616.666786377064,
+      "area": 4979.680460328203,
+      "centroid": [
+        1.4728246440568702,
+        2.2357426143684662e-15,
+        30.0
+      ],
+      "min": [
+        -10.0,
+        -10.000000000000002,
+        -7.283185307179587e-12
+      ],
+      "max": [
+        25.00000000002602,
+        10.0,
+        60.00000000006102
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Import 1 · Face(Import 1 / Face 1), Import 1 · Face(Import 1 / Face 5)))",
+        "Import 1 · Face(Import 1 / Face 1)",
+        "Import 1 · Face(Import 1 / Face 2)",
+        "Import 1 · Face(Import 1 / Face 3)",
+        "Import 1 · Face(Import 1 / Face 4)",
+        "Import 1 · Face(Import 1 / Face 5)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Import 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 13538,
+        "CurveSurfaceIntersections": 1,
+        "Fits": 5,
+        "MatrixRounds": 240,
+        "NewtonSolves": 599,
+        "NewtonSteps": 460,
+        "Projections": 5,
+        "QuadratureIntervals": 228,
+        "StepInstances": 333,
+        "SurfaceEvaluations": 5595
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1231,
+        "Classifications": 8,
+        "CurveEvaluations": 17421,
+        "CurveSurfaceIntersections": 4,
+        "Fits": 1,
+        "LeafCopies": 13,
+        "MatrixRounds": 1052,
+        "NewtonSolves": 2485,
+        "NewtonSteps": 920,
+        "Projections": 186,
+        "SurfaceEvaluations": 33905
+      }
+    }
+  ]
+}

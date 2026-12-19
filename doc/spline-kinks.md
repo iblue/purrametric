@@ -18,13 +18,38 @@ The STEP reader reads every B-spline curve and surface of a file, even if an inn
 The kernel holds every NURBS as C2 (invariant of `KnotVector`). A spline of a file with a knot of too high multiplicity that remains after `repaired_knots` is therefore held as **pieces between these knots**, in each direction and likewise for curves. The pieces keep the parameters of the file.
 
 1. **Pieces of a direction.** A direction (the only one of a curve, u or v of a surface) with such a knot in the interior of its range k_p … k_n is split at each such knot; each piece is the spline over its range, clamped (`clamp_ends`). If the direction is a **ring** (the file calls it closed, and every line of the spline over its range ends where it begins, in the unclamped as in the clamped form), it is also split at its seam, the start of its range: the last piece ends where the first begins. One single function (`Cut`) splits curves and both directions of a surface.
-2. **Curves.** An edge on a curve with kinks becomes one edge per piece it passes through, with a new vertex at each kink in the interior of its range. Kinks outside its range and at its vertices do not count.
+2. **Curves.** A curve is split only at the kinks that are part of its shape, see [joints of the shape](#joints-of-the-shape). An edge on a curve with such kinks becomes one edge per piece it passes through, with a new vertex at each kink in the interior of its range. Kinks outside its range and at its vertices do not count.
 3. **Surfaces.** A surface with kinks becomes a grid of patches. A face on it is split successively per direction with kinks, each time by the same rule: the edges of its bounds get vertices where they cross a kink line; each lane belongs to the strip in which it lies, and if it lies on a kink line, to the strip to its left, on which the face lies; the lanes of a strip are closed into loops via edges along the kink lines. First the face is split into strips between the kink lines of the first direction, then each strip between those of the second. A kink line of the first direction crosses those of the second; an edge along it is an edge on a curve with kinks and is split at these corners according to rule 2. After that the corners lie as vertices on the boundaries of the strips, and the second split finds them like any other vertex on a kink line.
 4. **Order.** A kink line runs along the other direction. If that is a ring without a kink, the kink line would be a loop without a vertex; that is rejected. If it has kinks as well, the ring is split first: its kink lines run along the open direction, and the kink lines of the second split are confined to a strip of the ring and have ends. If both directions are rings, that is rejected.
 5. **Position on a kink.** A vertex within the largest local tolerance (`MAX_LOCAL_TOL`) of a kink line lies on it, and an intersection within this tolerance of the foot point of a vertex on its curve is that vertex: the import gives a vertex of the file that lies that far beside its edges and faces a tolerance of its own, and two vertices lying closer together would bound an edge shorter than an edge may be.
 6. **Reach of a kink.** A crossing counts only within half the width of the narrower strip beside the kink. Even for a ring of two strips this excludes the opposite side.
 
 A crossing requires samples on opposite sides at linear resolution. A sample within resolution gives no side. An Edge that only approaches a kink at its endpoint therefore adds no cut. Test whether a Lane follows a kink on the Curve itself at this same resolution. The larger Vertex tolerance of rule 5 identifies adjoining ends. A cut between chains can end only at a chain start that has no incoming Lane in that strip.
+
+### Joints of the shape
+
+A system that fits a curve by cubics through points and tangents, e.g. the intersection of two surfaces, writes a knot of multiplicity 2 or 3 at every point. At each one the curvature jumps a little and the speed of the parameter much more. Neither is part of the shape: the curve stands for a smooth one within the accuracy of the file. Split at each of these knots, one edge of the file becomes dozens, and every later operation pays for them.
+
+**Rule: a joint between two pieces of a curve stays if it is part of the shape, and goes if one C2 cubic follows the pieces on both sides within the linear resolution** (`GeometricAlgorithmsChain::smoothed`). The cubic runs by arc length through the ends of all spans between two joints that stay, with the directions of the curve at its two ends.
+
+- It is compared by the distance of the curves, each point to its foot on the other, not at equal parameters. How fast a curve runs does not count.
+- It has no knots but those of the file. At a real jump of the curvature it therefore departs by about the jump times the square of the span, and the joint stays. A fit that refined its spans would round every such jump off.
+- A joint at which the directions differ (angle times length, the rule of `ChainPiece::joint_with`) or the pieces do not meet is a corner and stays without a fit.
+- Where the cubic departs, the joint with the largest departure among its neighbours stays, and the parts on both sides are tried again.
+
+Knot removal (`repaired_knots`) comes first and is exact for a knot that was merely inserted: the spline keeps its degree and its parameters. It cannot see a smooth shape under an uneven speed, as it compares control points.
+
+| Curve of the file | Result |
+|---|---|
+| fitted by cubics, smooth, open | one curve |
+| fitted by cubics, smooth, closed | one periodic curve, without a joint at the seam |
+| lines and arcs joined tangentially, each written as several spans | one curve per line and arc |
+| a corner, or pieces that do not meet | a joint there |
+| closed, its only such joint at its seam | one curve from the seam around to it; an edge across the seam gets a vertex there |
+| closed, a joint elsewhere | split there and at the seam |
+| spans too long for the curvature of the curve, so that its cubics lie farther than the linear resolution from any C2 cubic on its knots | split where they do |
+
+Surfaces are not smoothed: rule 3 splits a face at every kink that remains. Holding such surfaces whole is the proposal of [C1 splines](c1-splines.md).
 
 ### Cases
 
@@ -41,7 +66,8 @@ A crossing requires samples on opposite sides at linear resolution. A sample wit
 | clamped direction, called closed, ends separate | open | 1 |
 | unclamped, called closed, ends separate | open over its range | 1 |
 | ring with a kink only at the seam, no kink inside | no cut: the spline over its range, whose ends meet (`spline_knots`, as before) | 1 |
-| edge on a curve with kinks | one edge per piece passed through | 2 |
+| edge on a curve with kinks that are part of its shape | one edge per piece passed through | 2 |
+| edge on a curve whose kinks are none of its shape | one edge | 2 |
 | kink within the largest local tolerance of the foot point of a vertex | no new vertex | 2, 5 |
 | edge of the file along a kink line (e.g. the seam edge of a clamped ring) | lane to the strip to its left | 3 |
 | edge along a kink line of the first direction that crosses kinks of the second | one edge per patch | 2, 3 |

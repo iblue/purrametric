@@ -1,6 +1,6 @@
 # C1 splines
 
-A proposal, not implemented. It awaits a decision; until then the kernel divides every Face on such a spline ([spline kinks](spline-kinks.md)).
+A proposal, not implemented. It awaits a decision; until then the kernel divides every Face on such a spline ([spline kinks](spline-kinks.md)). A Curve is divided only at the [joints of its shape](spline-kinks.md#joints-of-the-shape).
 
 ## Goal
 

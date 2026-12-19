@@ -1,12 +1,16 @@
 //! B-splines of a file that the kernel holds only as pieces: the kernel holds a NURBS as C2 at least, so a knot whose
-//! multiplicity is too high and that cannot go (a jump of curvature or a kink, see [`pm_geometry::allowed_multiplicity`]) cuts the
-//! spline there, in every direction it has one. A curve becomes a chain of pieces, and an edge on it one edge per piece
-//! it runs through, with a vertex at each kink inside it. A surface becomes a grid of patches, and a face on it one face
-//! per patch it covers: the edges of its bounds get vertices where they cross a kink, and edges along the kinks join
-//! them. A file may write a chamfer so (a ruled surface linear across and cubic along), a profile of tangent arcs (a
-//! cubic with double knots) or a revolved one.
+//! multiplicity is too high and that cannot go (a jump of curvature or a kink, see
+//! [`pm_geometry::allowed_multiplicity`]) cuts the spline there, in every direction it has one.
 //!
-//! The pieces keep the parameters of the file, so that a point on two pieces has the same parameters on both. A face
+//! A curve is cut only at the kinks that are part of its shape: the joints a system leaves at the knots of a curve it
+//! fitted go where one C2 curve follows it within the linear resolution. It becomes a chain of curves, and an edge on it
+//! one edge per curve it runs through, with a vertex at each kink inside it.
+//!
+//! A surface becomes a grid of patches, and a face on it one face per patch it covers: the edges of its bounds get
+//! vertices where they cross a kink, and edges along the kinks join them. A file may write a chamfer so (a ruled surface
+//! linear across and cubic along), a profile of tangent arcs (a cubic with double knots) or a revolved one.
+//!
+//! The patches keep the parameters of the file, so that a point on two of them has the same parameters on both. A face
 //! is divided one direction after the other on the description of the solids, before the import: into strips between
 //! the kinks of the first direction, then every strip between those of the second. A closed direction goes first, so
 //! that every kink line has ends; a kink line along a closed direction without kinks would be a loop without a vertex
@@ -23,8 +27,8 @@ use std::sync::Arc;
 use pm_geometric_algorithms::PreparedCurve;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, HomogeneousNet, KnotVector, Line, NurbsCurve, NurbsSurface, ParameterAxis, SplineCut, Surface,
-    SurfaceEval, inner_kinks, over_range,
+    ChainPiece, Curve, CurveChain, CurveEval, HomogeneousNet, KnotVector, Line, NurbsCurve, NurbsSurface,
+    ParameterAxis, SplineCut, Surface, SurfaceEval, inner_kinks, over_range,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, classify, compare_exact, compare_parameters,
@@ -66,15 +70,15 @@ fn line_curve(
     Ok(Curve::Nurbs(Arc::new(curve)))
 }
 
-/// A B-spline curve of a file with kinks, as its pieces in the order of its parameter.
+/// A B-spline curve of a file with kinks, as the chain of its curves between them.
 ///
-/// Invariant: more than one piece; each range begins where the one before ends; for a ring the last ends one period
-/// after the first begins. Established by [`KinkedCurve::of`].
+/// Invariant: the chain runs along all its curves; it has more than one piece, or its ends meet and `ring` is true.
+/// Established by [`KinkedCurve::of`].
 #[derive(Clone, Debug)]
 pub(crate) struct KinkedCurve {
-    /// The pieces with their ranges.
-    pieces: Vec<(Curve, (f64, f64))>,
-    /// Whether the last piece ends where the first begins.
+    /// The curves, one after the other.
+    chain: CurveChain,
+    /// Whether the last curve ends where the first begins.
     ring: bool,
 }
 
@@ -88,45 +92,38 @@ pub(crate) enum SplineCurve {
 }
 
 impl KinkedCurve {
-    /// The curve of the one line of `cut` as its pieces, with weights if `rational`; a ring of one piece is the open
-    /// curve whose ends meet.
+    /// The curve of the one line of `cut`, with weights if `rational`, in as few curves as follow it within `tol`
+    /// ([`GeometricAlgorithmsChain::smoothed`]): whole where one curve does, otherwise the curves between the kinks that
+    /// stay. A ring whose only kink is at its seam stays a ring of one curve, so that an edge may run across the seam.
     ///
     /// # Errors
     /// [`StepError::Nurbs`] for a piece that breaks the rules of the kernel.
     ///
     /// # Cost
-    /// As [`SplineCut`] per piece, and a NURBS per piece.
-    pub(crate) fn of(number: u64, cut: &SplineCut, rational: bool) -> Result<SplineCurve, StepError> {
-        let mut pieces = cut
+    /// As [`SplineCut`] per piece, a NURBS per piece, and the smoothing of their chain.
+    pub(crate) fn of(number: u64, cut: &SplineCut, rational: bool, tol: f64) -> Result<SplineCurve, StepError> {
+        let pieces = cut
             .pieces()
             .into_iter()
             .map(|piece| {
-                Ok((
-                    line_curve(number, cut.degree(), piece.knots, &piece.lines[0], rational)?,
-                    piece.range,
-                ))
+                let curve = line_curve(number, cut.degree(), piece.knots, &piece.lines[0], rational)?;
+                Ok(ChainPiece::new(curve, piece.range.0, piece.range.1, false))
             })
             .collect::<Result<Vec<_>, StepError>>()?;
-        if pieces.len() == 1 {
-            return Ok(SplineCurve::Whole(pieces.remove(0).0));
-        }
-        Ok(SplineCurve::Kinked(KinkedCurve {
-            pieces,
-            ring: cut.is_ring(),
-        }))
+        let chain = CurveChain::new(pieces, cut.is_ring()).smoothed(tol);
+        let ring = cut.is_ring();
+        Ok(match chain.pieces() {
+            [whole] if !ring || chain.is_closed() => SplineCurve::Whole(whole.curve.clone()),
+            _ => SplineCurve::Kinked(KinkedCurve { chain, ring }),
+        })
     }
 
-    /// The start of the first piece and the end of the last one.
-    fn range(&self) -> (f64, f64) {
-        (self.pieces[0].1.0, self.pieces[self.pieces.len() - 1].1.1)
-    }
-
-    /// `s` on a ring brought into the range of the pieces; `s` itself on an open curve.
+    /// `s` on a ring brought into the range of the chain; `s` itself on an open curve.
     ///
     /// # Preconditions
     /// `s` lies below the end of the range plus one period.
     fn reduced(&self, s: f64) -> f64 {
-        let (first, last) = self.range();
+        let (first, last) = self.chain.range();
         let beyond = compare_exact(
             s,
             last,
@@ -139,24 +136,9 @@ impl KinkedCurve {
         }
     }
 
-    /// The index of the piece that holds `s` ([`KinkedCurve::reduced`]): the last one starting at or before it.
-    fn piece_at(&self, s: f64) -> usize {
-        let s = self.reduced(s);
-        self.pieces
-            .iter()
-            .rposition(|(_, (a, _))| {
-                compare_exact(
-                    *a,
-                    s,
-                    "the starts of the pieces of a chain against a parameter in it: a start is the piece it begins",
-                ) != Ordering::Greater
-            })
-            .unwrap_or(0)
-    }
-
     /// The point at `s`.
     fn eval(&self, s: f64) -> Vec3 {
-        self.pieces[self.piece_at(s)].0.eval(self.reduced(s))
+        self.chain.eval(self.reduced(s))
     }
 
     /// The parameter of the point of the chain nearest to `p`, by the nearest of its pieces.
@@ -164,16 +146,16 @@ impl KinkedCurve {
     /// # Cost
     /// A projection per piece.
     fn parameter(&self, p: Vec3) -> f64 {
-        let mut best = (self.range().0, f64::INFINITY);
-        for (curve, (a, b)) in &self.pieces {
-            let (s, distance) = curve.project(p, *a, *b);
+        let mut best = (self.chain.range().0, f64::INFINITY);
+        for (k, piece) in self.chain.pieces().iter().enumerate() {
+            let (t, distance) = piece.curve.project(p, piece.t0, piece.t1);
             if compare_exact(
                 distance,
                 best.1,
                 "the nearest of a few pieces: on a tie the first, whose parameter at a shared end is the same",
             ) == Ordering::Less
             {
-                best = (s, distance);
+                best = (self.chain.chain_parameter(k, t), distance);
             }
         }
         best.0
@@ -196,7 +178,7 @@ impl KinkedCurve {
         number: u64,
     ) -> Result<Vec<usize>, StepError> {
         let (p, q) = (spec.vertices[start], spec.vertices[end]);
-        let (first, last) = self.range();
+        let (first, last) = self.chain.range();
         let period = last - first;
         let (mut s0, mut s1) = (self.parameter(p), self.parameter(q));
         if start == end {
@@ -214,9 +196,12 @@ impl KinkedCurve {
                 }
             }
         }
-        let mut candidates: Vec<f64> = self.pieces.iter().skip(1).map(|(_, (a, _))| *a).collect();
+        // The joints of the chain and the seam; of a closed chain the seam is one of its joints.
+        let mut candidates = self.chain.joints();
         if self.ring {
-            candidates.push(first);
+            if !self.chain.is_closed() {
+                candidates.push(first);
+            }
             let turned: Vec<f64> = candidates.iter().map(|&a| a + period).collect();
             candidates.extend(turned);
         }
@@ -237,9 +222,9 @@ impl KinkedCurve {
         at.push((s1, end));
         let mut edges = Vec::with_capacity(at.len() - 1);
         for w in at.windows(2) {
-            let piece = self.piece_at((w[0].0 + w[1].0) / 2.0);
+            let (piece, _) = self.chain.piece_parameter(self.reduced((w[0].0 + w[1].0) / 2.0));
             spec.edges.push(BoundaryEdge {
-                curve: self.pieces[piece].0.clone(),
+                curve: self.chain.pieces()[piece].curve.clone(),
                 start: w[0].1,
                 end: w[1].1,
             });
@@ -2016,11 +2001,12 @@ mod tests {
         let points: Vec<Vec3> = (0..6).map(across_x).collect();
         let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
         let cut = SplineCut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
-        let SplineCurve::Kinked(curve) = KinkedCurve::of(1, &cut, false).expect("pieces") else {
+        let SplineCurve::Kinked(curve) = KinkedCurve::of(1, &cut, false, LINEAR_RESOLUTION).expect("pieces") else {
             panic!("two pieces");
         };
         let joint = (across_x(2) + across_x(3)) * 0.5;
-        let (inside, beyond) = (curve.pieces[0].0.eval(0.5), curve.pieces[1].0.eval(1.5));
+        let piece = |k: usize| &curve.chain.pieces()[k].curve;
+        let (inside, beyond) = (piece(0).eval(0.5), piece(1).eval(1.5));
         let mut spec = BoundarySpec {
             vertices: vec![inside, beyond, joint],
             ..BoundarySpec::default()
@@ -2041,6 +2027,44 @@ mod tests {
         spec.vertices.push(joint + Vec3::X * (MAX_LOCAL_TOL / 2.0));
         let near = spec.vertices.len() - 1;
         assert_eq!(curve.edges(&mut spec, (0, near), 1).expect("along the curve").len(), 1);
+    }
+
+    #[test]
+    fn an_edge_runs_across_the_seam_of_a_ring_whose_only_kink_is_there() {
+        // A closed cubic of 128 spans after Hermite along a drop, whose corner is its seam: one curve from the corner
+        // around to it. An edge between two vertices beside the corner gets a vertex there; a closed edge at the corner
+        // is one edge.
+        let spans = 128;
+        let drop = |t: f64| {
+            let a = TAU * t / spans as f64;
+            Vec3::new(10.0 * sin(a / 2.0), 6.0 * sin(a), 0.0)
+        };
+        let slope = |t: f64| {
+            let a = TAU * t / spans as f64;
+            Vec3::new(5.0 * cos(a / 2.0), 6.0 * cos(a), 0.0) * (TAU / spans as f64)
+        };
+        let (mut points, mut knots) = (vec![drop(0.0)], vec![0.0; 4]);
+        for i in 0..spans {
+            let (a, b) = (i as f64, (i + 1) as f64);
+            points.extend([drop(a) + slope(a) * (1.0 / 3.0), drop(b) - slope(b) * (1.0 / 3.0)]);
+            knots.extend(std::iter::repeat_n(b, if i + 1 == spans { 4 } else { 2 }));
+        }
+        points.push(drop(spans as f64));
+        let cut = SplineCut::new(3, true, &knots, line_of(&points)).expect("kinks");
+        assert!(cut.is_ring());
+        let SplineCurve::Kinked(curve) = KinkedCurve::of(1, &cut, false, LINEAR_RESOLUTION).expect("reads") else {
+            panic!("a corner at the seam stays");
+        };
+        assert_eq!(curve.chain.pieces().len(), 1);
+        let mut spec = BoundarySpec {
+            vertices: vec![drop(121.5), drop(6.5), drop(0.0)],
+            ..BoundarySpec::default()
+        };
+        let across = curve.edges(&mut spec, (0, 1), 1).expect("across the seam");
+        assert_eq!(across.len(), 2);
+        assert!(spec.vertices[spec.edges[across[0]].end].coincides(Vec3::ZERO, 1e-9));
+        assert_eq!(curve.edges(&mut spec, (1, 0), 1).expect("along the curve").len(), 1);
+        assert_eq!(curve.edges(&mut spec, (2, 2), 1).expect("around the curve").len(), 1);
     }
 
     #[test]
