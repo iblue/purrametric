@@ -33,6 +33,8 @@ Every Windows target gets an NSIS installer and a portable ZIP wherever it is bu
 
 Every file is named `purrametric-<version>-<target>.<extension>` (`-portable.zip` for the portable ZIP, `-setup.exe` for NSIS); `SHA256SUMS.txt` lists the checksums of every file of the run.
 
+The version is that of the application (`app/apps/web/package.json`), with its suffix before a release (`2.0.0-alpha.1`). Windows Installer takes numbers only, so inside the MSI the script leaves the suffix out (`2.0.0`); the name of the file keeps it.
+
 ## What runs where
 
 | Concern                 | Browser                            | Desktop                                                      |

@@ -1,6 +1,6 @@
 [package]
 name = "float_comparison"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 description = "Dylint library of the kernel: no comparison of floating-point numbers outside pm-numerics"
 edition = "2024"
 license = "MIT"

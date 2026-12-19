@@ -344,7 +344,11 @@ build_target() {
   # shellcheck disable=SC2046 # one word per Rust target
   rustup target add $(std_targets_of "$target") >/dev/null
   write_licenses "$target"
-  local resources="{\"bundle\":{\"resources\":{\"$LICENSES/$target/\":\"licenses/\"}}}"
+  # What the shell's configuration leaves to this script: the licenses of the target, and the version of the MSI, which
+  # takes numbers only: those of the application's version, without a suffix such as `-alpha.1`.
+  local resources="\"resources\":{\"$LICENSES/$target/\":\"licenses/\"}"
+  local msi_version="\"windows\":{\"wix\":{\"version\":\"${version%%[-+]*}\"}}"
+  local config="{\"bundle\":{$resources,$msi_version}}"
   local bundling=(--no-bundle)
   if ((${#bundles[@]} > 0)); then
     bundling=(--bundles "$(IFS=,; echo "${bundles[*]}")")
@@ -358,7 +362,7 @@ build_target() {
   # The AppImage's tools run as AppImages themselves, which need FUSE unless they unpack themselves first.
   (cd "$desktop" &&
     XWIN_ARCH=$XWIN_ARCHITECTURES APPIMAGE_EXTRACT_AND_RUN=1 limited \
-      cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" --config "$resources" "${bundling[@]}")
+      cargo tauri build ${runner[@]+"${runner[@]}"} --target "$triple" --config "$config" "${bundling[@]}")
 
   local out
   for format in "${formats[@]}"; do

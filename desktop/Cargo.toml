@@ -12,7 +12,7 @@ name = "pm-desktop"
 description = "The desktop app: the UI in the system's webview, the kernel natively in the app's process"
 # The version users see is the application's (the web app's package, which the shell's configuration names); this one
 # only versions the crate.
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
