@@ -54,7 +54,7 @@ TAURI_CLI_VERSION=2.13.1
 
 # The name of the program, and the reverse domain name of the app (desktop/tauri.conf.json5).
 BINARY=purrametric
-APP_ID=app.purrametric.Purrametric
+APP_ID=de.purrametric.Purrametric
 
 # The memory a build may take: what every compilation of the repository is started with; linking the kernel and the
 # shell as one unit takes about 6 GB.

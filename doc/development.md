@@ -115,7 +115,7 @@ cargo tauri dev        # the app with the page from its development server (port
 cargo tauri build      # the app and the installers of this machine, in release (links in about 6 GB of memory)
 ```
 
-`cargo tauri dev` starts the development server of the page (`npm run dev --workspace @purrametric/desktop`) and the app, whose kernel runs in its process in the dev profile; the app's log (the version, the directory of reproduction files) goes to the terminal. Parts, fonts and settings are kept by the webview in the storage of the system's webview under the app's identifier (`app.purrametric.Purrametric`); reproduction files of bugs go to `bugs/` in the app's data directory (`~/.local/share/app.purrametric.Purrametric` on Linux, `%APPDATA%\app.purrametric.Purrametric` on Windows, `~/Library/Application Support/app.purrametric.Purrametric` on macOS).
+`cargo tauri dev` starts the development server of the page (`npm run dev --workspace @purrametric/desktop`) and the app, whose kernel runs in its process in the dev profile; the app's log (the version, the directory of reproduction files) goes to the terminal. Parts, fonts and settings are kept by the webview in the storage of the system's webview under the app's identifier (`de.purrametric.Purrametric`); reproduction files of bugs go to `bugs/` in the app's data directory (`~/.local/share/de.purrametric.Purrametric` on Linux, `%APPDATA%\de.purrametric.Purrametric` on Windows, `~/Library/Application Support/de.purrametric.Purrametric` on macOS).
 
 **The packages of the desktop app** for every target the machine builds, into `dist/desktop/<version>/` with `SHA256SUMS.txt`:
 

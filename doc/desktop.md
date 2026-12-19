@@ -48,6 +48,10 @@ The version is that of the application (`app/apps/web/package.json`), with its s
 | Bug reproduction files  | none                               | `bugs/` in the app's data directory                          |
 | Files of the earlier application | located by the earlier kernel, WebAssembly in a worker of the page | the same, in the webview: the security policy lets the page compile WebAssembly of its own files |
 
+## Identifier
+
+The app's identifier is `de.purrametric.Purrametric`, after the domain of its website, `purrametric.de`. It names the Tauri app, the Flatpak and the data directory; changing it would move the users' data directory.
+
 ## Licenses
 
 Every package carries a directory `licenses`, which `tools/notices.py` writes per target before the build:
@@ -68,7 +72,6 @@ Flatpak and Snap run the app in a sandbox. The webview opens a file through the 
 ## Open points
 
 - **Signing:** packages are not signed. macOS builds are signed ad hoc (Gatekeeper asks the user to allow the app); Windows shows SmartScreen. Signing needs a Developer ID (Apple, with notarization) and a code-signing certificate (Windows); both are secrets of the CI, not of the repository.
-- **Identifier:** the app's identifier `app.purrametric.Purrametric` (Tauri, Flatpak, the data directory) assumes the domain `purrametric.app`. Changing it later moves the users' data directory.
 - **Automatic builds:** the workflow `.github/workflows/desktop.yml` runs the script on one runner per operating system, but only when started by hand.
 - **FreeBSD** is built in a virtual machine of the CI; its webview (WebKitGTK from the ports) is not tested.
 - **Headless CLI** (scripts and export without a window) is not part of this; it is a feature of its own.

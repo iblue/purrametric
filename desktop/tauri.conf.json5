@@ -8,7 +8,7 @@
   version: '../app/apps/web/package.json',
   // Reverse domain name of the app: names its data directory (parts, settings, fonts, reproduction files) and its
   // Flatpak. Changing it moves the users' data.
-  identifier: 'app.purrametric.Purrametric',
+  identifier: 'de.purrametric.Purrametric',
   build: {
     // The page of the desktop app, as `npm run build --workspace @purrametric/desktop` writes it.
     frontendDist: '../app/apps/desktop/dist',
