@@ -1,7 +1,9 @@
-//! A local comparison on the original smooth supports and Edge. The
-//! highest partials supply interval coefficients in Taylor's formula.
-//! Every value in the domain is covered by a polynomial in this family.
+//! A local comparison on the original smooth supports and Edge. Supports
+//! and guides in closed form are taken as they are ([`super::closed`]). For
+//! the others the highest partials supply interval coefficients in Taylor's
+//! formula: every value in the domain is covered by a polynomial in this family.
 
+use super::closed::{CurveMap, SurfaceMap};
 use super::*;
 use crate::derivatives::NEXT_DERIVATIVE_ORDER;
 use crate::{CurveDerivatives, CurveEval};
@@ -19,14 +21,15 @@ struct Local {
     map: Map,
 }
 
-/// The polynomial on a known patch or the family enclosing all
-/// values and partials over the correction box.
+/// The polynomial on a known patch, the closed form of the type, or the
+/// family enclosing all values and partials over the correction box.
 #[allow(
     clippy::large_enum_variant,
     reason = "only two local charts per proof interval, kept on the stack throughout subdivision"
 )]
 enum Map {
     Polynomial(super::polynomial::Chart),
+    Closed(SurfaceMap, NormalSide),
     Enclosed(Taylor),
 }
 
@@ -58,7 +61,10 @@ impl Local {
         }
         let map = match super::polynomial::Chart::over(surface, side, region) {
             Some(chart) => Map::Polynomial(chart),
-            None => Map::Enclosed(Taylor::new(surface, side, region, centre, derivatives)?),
+            None => match SurfaceMap::over(surface, region) {
+                Some(map) => Map::Closed(map, side),
+                None => Map::Enclosed(Taylor::new(surface, side, region, centre, derivatives)?),
+            },
         };
         Some(Self { region, levers, map })
     }
@@ -122,6 +128,10 @@ impl Support for Local {
         }
         match &self.map {
             Map::Polynomial(chart) => chart.at(uv),
+            Map::Closed(map, side) => {
+                let (point, partials) = map.at(uv);
+                Some((point, Form::from_partials(partials, *side)?))
+            }
             Map::Enclosed(taylor) => taylor.at(uv),
         }
     }
@@ -163,13 +173,26 @@ impl Taylor {
     }
 }
 
-/// Data for one interval of the original guide. Point, tangent and
-/// distance travelled have separate Taylor remainders over the interval.
+/// Data for one interval of the original guide.
 struct Guide<'a> {
     curve: &'a Curve,
-    middle: f64,
-    derivatives: CurveDerivatives,
-    bounds: [[Range; 3]; TERMS],
+    interval: Range,
+    path: Path,
+}
+
+/// The closed form of the guide or the family of polynomials that holds it.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one guide per proof interval, kept on the stack throughout"
+)]
+enum Path {
+    Closed(CurveMap),
+    /// Point, tangent and distance travelled have separate Taylor
+    /// remainders over the interval.
+    Enclosed {
+        derivatives: CurveDerivatives,
+        bounds: [[Range; 3]; TERMS],
+    },
 }
 
 impl<'a> Guide<'a> {
@@ -182,27 +205,37 @@ impl<'a> Guide<'a> {
         ) {
             return None;
         }
-        let middle = interval.middle();
-        let bounds = curve.derivative_enclosures(interval.lo(), interval.hi())?;
-        let derivatives = curve.derivatives(middle, MAX_DERIVATIVE_ORDER);
-        Some(Self {
-            curve,
-            middle,
-            derivatives,
-            bounds,
-        })
+        let path = match CurveMap::over(curve, interval) {
+            Some(map) => Path::Closed(map),
+            None => Path::Enclosed {
+                derivatives: curve.derivatives(interval.middle(), MAX_DERIVATIVE_ORDER),
+                bounds: curve.derivative_enclosures(interval.lo(), interval.hi())?,
+            },
+        };
+        Some(Self { curve, interval, path })
     }
 
-    /// The length derivatives through third order use the tangent
-    /// and its first two derivatives at the midpoint. The fourth
-    /// uses all four enclosures over the entire interval.
+    /// The distance travelled at the midpoint and over the interval. The
+    /// length derivatives through third order of an enclosed guide use the
+    /// tangent and its first two derivatives at the midpoint, the fourth
+    /// all four enclosures over the entire interval.
     fn distances(&self, value: Range) -> [Derivatives; 2] {
-        let zero = [Range::point(0.0); 3];
-        let [a, b, c] = [1, 2, 3].map(|k| Range::coordinates_of(self.derivatives.at(k)));
-        let centre = Jet3::of_ranges([a, b, c, zero, zero]);
-        let [first, second, third, fourth, _] = self.bounds;
-        let over = Jet3::of_ranges([first, second, third, fourth, zero]);
-        [centre, over].map(|tangent| primitive(tangent, value))
+        let tangents = match &self.path {
+            Path::Closed(map) => [Range::point(self.interval.middle()), self.interval].map(|u| {
+                let [_, tangent, _] = map.at(Jet::variable(u));
+                tangent
+            }),
+            Path::Enclosed { derivatives, bounds } => {
+                let zero = [Range::point(0.0); 3];
+                let [a, b, c] = [1, 2, 3].map(|k| Range::coordinates_of(derivatives.at(k)));
+                let [first, second, third, fourth, _] = *bounds;
+                [
+                    Jet3::of_ranges([a, b, c, zero, zero]),
+                    Jet3::of_ranges([first, second, third, fourth, zero]),
+                ]
+            }
+        };
+        tangents.map(|tangent| primitive(tangent, value))
     }
 }
 
@@ -219,10 +252,17 @@ fn evaluate<const K: usize, const N: usize>(
 
 impl Course for Guide<'_> {
     fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2] {
-        let delta = u.minus(Jet::constant(Range::point(self.middle)));
+        let (derivatives, bounds) = match &self.path {
+            Path::Closed(map) => {
+                let [point, tangent, _] = map.at(u);
+                return [point, tangent];
+            }
+            Path::Enclosed { derivatives, bounds } => (derivatives, bounds),
+        };
+        let delta = u.minus(Jet::constant(Range::point(self.interval.middle())));
         let coordinate = |i: usize| {
-            let [p, a, b, c] = [0, 1, 2, 3].map(|k| Range::point(self.derivatives.at(k).component(i)));
-            let fourth = self.bounds[NEXT_DERIVATIVE_ORDER - 1][i];
+            let [p, a, b, c] = [0, 1, 2, 3].map(|k| Range::point(derivatives.at(k).component(i)));
+            let fourth = bounds[NEXT_DERIVATIVE_ORDER - 1][i];
             let point = Jet::new([p, a, b, c, fourth]);
             let tangent = Jet::new([a, b, c, fourth]);
             [evaluate(point, point, delta), evaluate(tangent, tangent, delta)]
@@ -242,8 +282,9 @@ impl Course for Guide<'_> {
             })
         };
         let total = length(b)?;
-        let [mid, whole] = self.distances(length(self.middle)?);
-        let at_offset = |u: Range| evaluate(mid, whole, Scalar::variable(u.minus(Range::point(self.middle))));
+        let middle = self.interval.middle();
+        let [mid, whole] = self.distances(length(middle)?);
+        let at_offset = |u: Range| evaluate(mid, whole, Scalar::variable(u.minus(Range::point(middle))));
         let samples = at.map(|s| at_offset(Range::point(s)));
         Some(Travel {
             total,
@@ -306,28 +347,6 @@ impl BlendDefinition {
         centres: Option<&crate::Pieces<Vec3>>,
         within: impl Fn(f64) -> bool,
     ) -> Option<CurvatureBounds> {
-        self.curvature_section_error_hinted(patches, shape, solutions, centres, within, &OverlapHint::new())
-    }
-
-    /// [`BlendDefinition::curvature_section_error`] that compares the overlap `hint` names first and keeps in it the
-    /// one that rejects the interval ([`OverlapHint`]): for the proof intervals of one row, the halves of a rejected
-    /// interval checked after it. The bounds and whether there are any are those without a hint.
-    ///
-    /// # Preconditions
-    /// As for [`BlendDefinition::curvature_section_error`].
-    ///
-    /// # Cost
-    /// As for [`BlendDefinition::curvature_section_error`]; a rejection at the overlap of the hint after its comparison
-    /// alone.
-    pub fn curvature_section_error_hinted(
-        &self,
-        patches: &[Patch],
-        shape: f64,
-        solutions: [SectionSolution; 3],
-        centres: Option<&crate::Pieces<Vec3>>,
-        within: impl Fn(f64) -> bool,
-        hint: &OverlapHint,
-    ) -> Option<CurvatureBounds> {
         assert!(
             matches!(self.guide(), crate::BlendGuide::Edge),
             "the section plane uses the Edge tangent"
@@ -341,7 +360,7 @@ impl BlendDefinition {
         };
         let pair = Pair([chart(0)?, chart(1)?]);
         let guide = Guide::new(self.edge(), Range::new(solutions[0].u, solutions[2].u))?;
-        Motion::new(self, pair, guide, shape).check(patches, solutions, centres, within, hint)
+        Motion::new(self, pair, guide, shape).check(patches, solutions, centres, within)
     }
 }
 

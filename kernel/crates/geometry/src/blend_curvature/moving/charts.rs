@@ -2,6 +2,7 @@
 //! coordinates are independent unknowns. Coincidence of the offsets
 //! supplies three equations and the normal plane of the guide one.
 
+mod closed;
 mod polynomial;
 mod smooth;
 #[cfg(any(test, feature = "test-support"))]

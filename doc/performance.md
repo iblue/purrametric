@@ -179,3 +179,47 @@ Compare two builds with the results of `pm-testing run --json` (outcome, counts,
 | Primitives, fill, repeated work, blend | 203.8 G | 85.9 G |
 
 Wall time at 16 threads: 4.06 to 4.2 s, 3.33 to 3.68 s after the first integration, 2.16 s with the profile, 1.99 to 2.09 s at the end.
+
+# Speed of the general G2 fillet
+
+## Goal
+
+Every general curvature-continuous fillet of the measured population builds in less than 500 ms at the 90th percentile (native release build). General means a fillet whose band is a fitted curvature strip; the folded constructions under a symmetry are already fast and are not part of the population. The tee of the [curvature fillet](fillet-curvature.md) took 20 to 48 s before this work, the oblique rim 9.2 s and the arched top rim 5.0 s.
+
+## Principle
+
+The delivered Surface keeps every certificate it has: each fitted row is proven against the moving section on the very fit that is returned, and the checks after the fit (support side, departure, contacts) run on it as before. Speed comes from doing each proof once, on a fit that can pass, and from enclosures that are tight enough to need fewer intervals; no tolerance is loosened and no check is skipped. The fit may change in its knots where the order of the work changes, never in its accuracy.
+
+- **One proof per accepted fit.** The stations shape the fit: refinement halves a span whose midpoint misses, and coarsening merges spans while all recorded stations stay within the allowance. Only the fit the stations accept is proven over intervals. A span the proof rejects is halved, at the breaks it holds where it was merged, and nothing is merged after the first proof, so the repairs end. A proof of a row that the next fit does not change is transferred, not repeated.
+- **Enclosures from values at nodes.** A quintic over an interval is bounded by its values at twelve Chebyshev nodes and the sixth derivative over the interval, instead of a Taylor expansion whose ranges of all six derivatives widen together. Supports and guides that have a closed form are evaluated in it, so a value at a node is a point.
+- **No search that cannot succeed.** The band touches its support along the spring, so its departure from the support is searched inside the trims only; a search over the whole surfaces runs into its limit of pairs there.
+
+## Open points
+
+- Cache the exact station and the transverse projection of a station across the fits of one strip; the fit itself runs on one thread.
+- Prove the rows of a fit side by side and reuse the contact proofs of the fit for the checks after it.
+- The pieces of the trace after the strip (about 0.5 s on the tee).
+- Measure the whole population for the 90th percentile.
+
+## How to measure
+
+In `kernel/`, with the parts of the population in `<dir>` and `<test>` one of them:
+
+```sh
+cargo build --release -p pm-testing --bin pm-testing
+target/release/pm-testing phases --parts <dir> <test>          # the time of each phase of the regeneration
+perf stat -x, -e task-clock,instructions:u -- target/release/pm-testing phases --parts <dir> <test>
+```
+
+The machine is shared, so wall times vary by a factor of two; compare instructions and CPU time.
+
+## Measurements and history
+
+2026-12-19, fast release build (no link-time optimization), load 40 to 60.
+
+| State | Tee | Oblique rim | Arched top rim |
+|---|---|---|---|
+| Before (Taylor proof, untrimmed search first) | 20 to 48 s | 9.2 s | 5.0 s |
+| Node proof, closed forms, one trimmed search | 11.3 s wall, 17.1 CPU-s, 150 G instructions | 4.5 s wall, 13.0 CPU-s | 5.3 s wall, 8.0 CPU-s |
+
+On the tee the 612 row proofs took 50 CPU-s with the Taylor form and 12.4 CPU-s with the nodes. The untrimmed search for the departure of the band took 14.8 s and 15.8 s on the two sides and never succeeded on its 308 rows; the trimmed search alone takes 41 ms and 47 ms with the same verdicts.

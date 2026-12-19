@@ -11,7 +11,7 @@ const PARTIALS: usize = 3;
 const NETS: usize = slot(PARTIALS, 0);
 
 /// Convert the independent argument of a polynomial to the unit interval.
-fn coordinate<const N: usize>(u: Jet<Range, N>, (a, b): (f64, f64)) -> Jet<Range, N> {
+pub(super) fn coordinate<const N: usize>(u: Jet<Range, N>, (a, b): (f64, f64)) -> Jet<Range, N> {
     let constant = <Jet<Range, N> as JetScalar>::constant;
     u.minus(constant(a)).over(constant(b).minus(constant(a)))
 }
@@ -19,7 +19,7 @@ fn coordinate<const N: usize>(u: Jet<Range, N>, (a, b): (f64, f64)) -> Jet<Range
 /// Coefficients in powers of the displacement from the centre of
 /// the unit interval. The k-th coefficient is the value of the
 /// k-th hodograph at one half divided by k factorial.
-fn centred_coefficients(cs: &mut [[Range; 3]]) {
+pub(super) fn centred_coefficients(cs: &mut [[Range; 3]]) {
     let domain = (0.0, 1.0);
     let mut result = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
     let mut factorial = Range::point(1.0);
@@ -40,7 +40,11 @@ fn centred_coefficients(cs: &mut [[Range; 3]]) {
 
 /// Horner evaluation in the centred variable. In a tensor product
 /// the coefficients already include the motion in the other coordinate.
-fn value<const N: usize>(count: usize, control: impl Fn(usize) -> Jet3<Range, N>, t: Jet<Range, N>) -> Jet3<Range, N> {
+pub(super) fn value<const N: usize>(
+    count: usize,
+    control: impl Fn(usize) -> Jet3<Range, N>,
+    t: Jet<Range, N>,
+) -> Jet3<Range, N> {
     let h = t.minus(<Jet<Range, N> as JetScalar>::constant(0.5));
     (0..count - 1)
         .rev()
@@ -290,7 +294,7 @@ mod reference {
         /// # }
         /// ```
         pub fn error(&self, row: &[Patch], solutions: [SectionSolution; 3]) -> Option<CurvatureBounds> {
-            self.0.check(row, solutions, None, |_| true, &OverlapHint::new())
+            self.0.check(row, solutions, None, |_| true)
         }
     }
 

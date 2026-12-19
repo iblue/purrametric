@@ -855,31 +855,6 @@ fn the_moving_comparison_includes_the_rolling_centre() {
             (full.value() <= FIT_ACCURACY).then_some(full)
         );
     }
-    // The special case against the general one: a hint of the overlap that rejected changes no outcome, neither of
-    // the check it rejected nor of a check that passes, and names an overlap only where one rejected. Without the
-    // centres the overlaps alone decide: a limit below the bound of the row rejects at the overlap that reaches it.
-    let whole = |within: &dyn Fn(f64) -> bool, hint: &pm_geometry::OverlapHint| {
-        blend
-            .definition()
-            .curvature_section_error_hinted(&row, 0.5, stations, None, within, hint)
-            .map(|b| (b.position, b.forward, b.reach))
-    };
-    let free = pm_geometry::OverlapHint::new();
-    let unhinted = whole(&|_| true, &free).expect("the bounds of the row");
-    assert!(format!("{free:?}").contains("None"));
-    let below = |error: f64| error < unhinted.0.value();
-    let hint = pm_geometry::OverlapHint::new();
-    assert!(whole(&below, &hint).is_none());
-    assert!(!format!("{hint:?}").contains("None"));
-    assert!(whole(&below, &hint).is_none());
-    assert_eq!(whole(&|_| true, &hint), Some(unhinted));
-    assert_eq!(
-        blend
-            .definition()
-            .curvature_section_error(&row, 0.5, stations, None, |_| true)
-            .map(|b| (b.position, b.forward, b.reach)),
-        Some(unhinted)
-    );
     for s in &stations {
         assert!(strip.centres.eval(s.u).dist(s.ball) <= FIT_ACCURACY);
     }

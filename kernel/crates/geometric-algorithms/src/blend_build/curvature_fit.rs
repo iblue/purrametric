@@ -54,9 +54,9 @@ pub trait GeometricAlgorithmsCurvatureStrip {
     /// # Cost
     /// A scan of the patches and one [`pm_geometry::SurfaceGraph::new`]
     /// per row followed by [`crate::GeometricAlgorithmsSurfaceGraph::verified_departure`]
-    /// with a shared subdivision budget over all rows. One
-    /// [`crate::EnclosedSurface::is_apart_on`] per row. The support
-    /// tree is shared and each row tree is released before the next.
+    /// with a shared subdivision budget over all rows. One [`crate::EnclosedSurface::is_apart_inside`] per row: the band
+    /// touches the support along its spring, outside the graph. The support tree is shared and each row tree is
+    /// released before the next.
     ///
     /// # Examples
     /// ```
@@ -231,7 +231,7 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
             let rect = Box2::new(Vec2::new(row.lo(), domain.min.y), Vec2::new(row.hi(), domain.max.y));
             let mut strip = crate::EnclosedSurface::new(&band, rect);
             support
-                .is_apart_on(&mut strip, distance, |part| graph.covers(part), |_| false)
+                .is_apart_inside(&mut strip, distance, |part| graph.covers(part), |_| false)
                 .then_some(graph)
         })
     }

@@ -317,18 +317,10 @@ impl Build<'_> {
         let (nets, checks) = self.curvature_fit(shape, limits, ends, |net, interval| {
             let at = pm_numerics::total_order_key(net.strip.centres.range().0);
             Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
-                // The intervals of the row, each half of a rejected one after it, share the overlap that rejected.
-                let hint = pm_geometry::OverlapHint::new();
                 let mut row = Vec::new();
                 net.verify_motion(self, interval, &mut row, |patches, samples| {
-                    self.definition.curvature_section_error_hinted(
-                        patches,
-                        shape,
-                        samples,
-                        Some(&net.strip.centres),
-                        within,
-                        &hint,
-                    )
+                    self.definition
+                        .curvature_section_error(patches, shape, samples, Some(&net.strip.centres), within)
                 })
             })
         })?;
@@ -357,13 +349,12 @@ impl Build<'_> {
             &pairs,
             |&pair| {
                 let row: Vec<Patch> = net.patch_row(pair[0].u).collect();
-                let hint = pm_geometry::OverlapHint::new();
                 self.verify_row(
                     &row,
                     pair,
                     |r, samples| {
                         self.definition
-                            .curvature_section_error_hinted(r, shape, samples, centres, |_| true, &hint)
+                            .curvature_section_error(r, shape, samples, centres, |_| true)
                     },
                     |_, _| {},
                 )

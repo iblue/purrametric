@@ -611,13 +611,8 @@ fn continued_controls<T: Copy, S: JetScalar>(
     blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (at(a), at(b)), out, blend, |n| n);
 }
 
-/// [`continued_controls`] of controls on ranges over [t0, t1] to [a, b], on their middles with a radius per control:
-/// the blossom of the middles by steps c ← c + (c′ − c) x at the middle of the range of each argument, and per step a
-/// bound of what the radii and the roundings add, carried along. With p = pₘ ± r_p, q = qₘ ± r_q and an argument
-/// x = xₘ ± r_x (also beyond [0, 1], where the part reaches beyond the piece), p (1 − x) + q x lies within
-/// (|1 − xₘ| + r_x) r_p + (|xₘ| + r_x) r_q + r_x |qₘ − pₘ| of pₘ + (qₘ − pₘ) xₘ, which the step computes within
-/// [`STEP_ROUNDINGS`] · u · max(1, |xₘ|) (|pₘ| + |qₘ|) and [`STEP_UNDERFLOW`] (the largest over the coordinates); every
-/// bound rounded up. The coefficients hold those of the polynomial over exactly [a, b] that every choice of the
+/// [`continued_controls`] of controls on ranges over [t0, t1] to [a, b], on their middles with a radius per control
+/// ([`blossoms_around`]). The coefficients hold those of the polynomial over exactly [a, b] that every choice of the
 /// controls in their ranges gives, as the blossom in interval arithmetic does, at a fraction of its operations.
 ///
 /// # Preconditions
@@ -646,6 +641,32 @@ fn continued_controls_around(
         *slot = (middles, radius);
     }
     let mut blossomed = around;
+    blossoms_around(&around[..n], [at(a), at(b)], &mut blossomed[..n]);
+    for (slot, (middles, radius)) in out.iter_mut().zip(&blossomed[..n]) {
+        *slot = middles.map(|m| Range::around(m, radius.value()));
+    }
+}
+
+/// A coefficient of a polynomial on its middle with a radius: every coordinate of the coefficient lies within the
+/// radius of that of the middle.
+pub(crate) type Around = ([f64; 3], UpperBound);
+
+/// The blossoms of the coefficients `controls` of a polynomial over [0, 1] at the two arguments `ends`, each a middle
+/// with a radius, into `out`: the coefficients over the part between them, which may reach beyond [0, 1]. Steps
+/// c ← c + (c′ − c) x at the middle of each argument, and per step a bound of what the radii and the roundings add,
+/// carried along. With p = pₘ ± r_p, q = qₘ ± r_q and an argument x = xₘ ± r_x, p (1 − x) + q x lies within
+/// (|1 − xₘ| + r_x) r_p + (|xₘ| + r_x) r_q + r_x |qₘ − pₘ| of pₘ + (qₘ − pₘ) xₘ, which the step computes within
+/// [`STEP_ROUNDINGS`] · u · max(1, |xₘ|) (|pₘ| + |qₘ|) and [`STEP_UNDERFLOW`] (the largest over the coordinates); every
+/// bound rounded up. A width of an argument thus counts by the difference of the coefficients it blends, the speed of
+/// the polynomial, and not by their size.
+///
+/// # Preconditions
+/// Middles, radii and arguments are finite; `controls` is not empty and has at most [`SEGMENT_CAPACITY`] entries, `out`
+/// as many.
+///
+/// # Cost
+/// O(n²) steps on numbers and on bounds, no allocation.
+pub(crate) fn blossoms_around(controls: &[Around], ends: [(f64, UpperBound); 2], out: &mut [Around]) {
     // Magnitudes bounded from above: of a coordinate as it stands, of a difference as its range rounded outward.
     let size = |p: &[f64; 3]| {
         p.iter()
@@ -653,7 +674,7 @@ fn continued_controls_around(
     };
     let apart = |p: f64, q: f64| UpperBound::new(Range::point(q).minus(Range::point(p)).largest_magnitude());
     let rounding = UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0);
-    let step = |(p, rp): ([f64; 3], UpperBound), (q, rq): ([f64; 3], UpperBound), (x, rx): (f64, UpperBound)| {
+    let step = |(p, rp): Around, (q, rq): Around, (x, rx): (f64, UpperBound)| {
         let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x);
         let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(apart(p[d], q[d])));
         let (keep, take) = (apart(x, 1.0), UpperBound::new(x.abs()));
@@ -665,19 +686,16 @@ fn continued_controls_around(
             + UpperBound::new(STEP_UNDERFLOW);
         (middle, radius)
     };
-    blossom_row::<SEGMENT_CAPACITY, _, _>(&around[..n], (at(a), at(b)), &mut blossomed[..n], step, |n| n);
-    for (slot, (middles, radius)) in out.iter_mut().zip(&blossomed[..n]) {
-        *slot = middles.map(|m| Range::around(m, radius.value()));
-    }
+    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (ends[0], ends[1]), out, step, |n| n);
 }
 
 /// The roundings of one step a + (b − a) x of de Casteljau at a number x of any size, in units of
 /// u · max(1, |x|) (|a| + |b|) for u = 2⁻⁵³: the difference errs by u |b − a|, the product by u |(b − a) x| and the
 /// sum by u |a + (b − a) x|, together at most u |a| + 4u |b − a| |x| to the first order, five with the second order.
-/// Follows from the step ([`continued_controls_around`]).
+/// Follows from the step ([`blossoms_around`]).
 const STEP_ROUNDINGS: f64 = 5.0;
 
-/// An absolute bound of what the subnormal numbers add to one step of [`continued_controls_around`]: up to three halves
+/// An absolute bound of what the subnormal numbers add to one step of [`blossoms_around`]: up to three halves
 /// of the least subnormal number, 2⁻¹⁰⁷⁴, below twice it. Follows from the format.
 const STEP_UNDERFLOW: f64 = 2.0 * f64::MIN_POSITIVE * f64::EPSILON;
 
