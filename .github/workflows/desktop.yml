@@ -143,9 +143,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        # A version with a suffix (`2.0.0-alpha.1`) is a prerelease.
+        # Every version is released as the latest one, also one with a suffix (`2.0.0-alpha.1`): GitHub does not show a
+        # prerelease on the front page of the repository.
         run: |
-          prerelease=()
-          if [[ $GITHUB_REF_NAME == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Purrametric ${GITHUB_REF_NAME#v}" \
-            --generate-notes "${prerelease[@]}" dist/*
+            --generate-notes --latest dist/*
