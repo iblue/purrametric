@@ -130,7 +130,7 @@ pub use meownurbs::{
     thin_plate_fill,
 };
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
-pub use overlay::{Overlay, OverlayCorner, overlay};
+pub use overlay::{Overlay, OverlayBase, OverlayCorner};
 pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use pm_geometry::{UnverifiedContact, UnverifiedInterval};
 pub use rebuild::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod, Rebuilt, RebuiltCorner, RebuiltPlace};

@@ -58,7 +58,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceRef, LaneId, LaneRef, VertexId, VertexRef, World};
 use pm_trace::Module;
 
-use crate::mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex};
+use crate::mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex};
 use pm_trace::map_slots;
 
 /// Most points of the mesh of one face. Bounds the memory of a face whose refinement does not converge (a deviation
@@ -86,7 +86,7 @@ const LANE_PROBES: [f64; 3] = [0.25, 0.5, 0.75];
 /// minimum size of a feature at the linear resolution. Two loops of a valid face lie at least the minimum size apart,
 /// so their polylines, each within the chord of its curve, cannot cross below half of it; a face whose polygons still
 /// cross there is not valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
-pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
+pub const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
 
 /// The plane the triangulation runs in: the conformal chart of the surface over `region` ([`Chart::conformal`]), in
 /// which a circle on the surface is a circle, so that the Delaunay criterion of the plane is that of the surface and
@@ -1028,6 +1028,19 @@ impl<'w> PlaneRegion<'w> {
         })
     }
 
+    /// The triangulation of the boundary as a mesh of its own ([`BoundaryMesh`]).
+    pub(crate) fn boundary_mesh(&self) -> BoundaryMesh {
+        let mirrored = self.face.is_uv_mirrored();
+        BoundaryMesh {
+            uvs: self.uvs.clone(),
+            triangles: self
+                .tri
+                .triangles()
+                .flat_map(|t| seen_from_outside(self.tri.corners(t), mirrored))
+                .collect(),
+        }
+    }
+
     /// The triangles in the parameter plane, each as its three corners in (u, v), counterclockwise.
     pub(crate) fn triangles(&self) -> impl Iterator<Item = [Vec2; 3]> + '_ {
         self.tri
@@ -1133,8 +1146,7 @@ impl<'w> PlaneRegion<'w> {
         let mut side_normals = Vec::new();
         for (t, middle) in tri.triangles().zip(&middles) {
             let c = tri.corners(t);
-            let [a, b, d] = c;
-            let corners = if mirrored { [a, d, b] } else { [a, b, d] };
+            let corners = seen_from_outside(c, mirrored);
             for i in 0..3 {
                 // The side from corners[i] to the next lies opposite the third corner.
                 let third = corners[(i + 2) % 3];
@@ -1194,6 +1206,12 @@ impl<'w> PlaneRegion<'w> {
             copies,
         }
     }
+}
+
+/// The corners `corners` of a triangle, counterclockwise in the parameter plane, counterclockwise seen from outside a
+/// face that is mirrored against its parameter plane where `mirrored`.
+fn seen_from_outside([a, b, c]: [u32; 3], mirrored: bool) -> [u32; 3] {
+    if mirrored { [a, c, b] } else { [a, b, c] }
 }
 
 /// The normal of `face` at the middle (in (u, v)) of every side of every triangle of `tri`, in the order of

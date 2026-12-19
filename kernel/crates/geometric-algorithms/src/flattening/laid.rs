@@ -21,6 +21,11 @@
 //! mesh closes on a periodic surface its corners lie there twice, so that both sides of that line are outline too,
 //! one up and one down; they cancel when the loops are filled even-odd.
 //!
+//! **Region.** What a mesh covers of the main turn, as polygons ([`Flattening::laid_region`]): its outline without the
+//! lines where it only closes on itself. The corners that lie twice there, and the points on a pole, are one in the
+//! flat up to the rounding of the map; taken as one, the two sides of such a line run either way between the same
+//! corners, so that neither is outline.
+//!
 //! **Cost** per corner one evaluation of the map and its derivatives; per triangle O(1) and per turn it reaches one
 //! clip; per corner made on an end a root search; a corner on an end is made once per turn it bounds (an ordered map of
 //! the corners made); the outline and the ends O(s log s) for s sides.
@@ -28,9 +33,10 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_numerics::{Box2, Roots, Vec2, compare_exact, largest_exact, smallest_exact};
+use pm_numerics::{Box2, Box3, BoxTree, LINEAR_RESOLUTION, Roots, Vec2, compare_exact, largest_exact, smallest_exact};
 
 use super::{Continued, Flattening, PatchMap, Window, turn_of_coordinate};
+use crate::Polygon;
 
 /// A mesh of a patch laid into the flat on the main turn ([`Flattening::laid_mesh`]).
 ///
@@ -248,6 +254,55 @@ impl Flattening {
         laid
     }
 
+    /// The region the triangle mesh `uvs`, `triangles` of patch `f` covers on the main turn (module doc), as closed
+    /// polygons: a point lies in it where it lies inside an odd number of them. Corners within [`LINEAR_RESOLUTION`] of
+    /// each other in the flat are one. Only the boundary of the mesh tells the region, so that a triangulation of its
+    /// boundary alone serves as well as a fine mesh.
+    ///
+    /// # Parameters
+    /// - `f`: the patch.
+    /// - `uvs`: the parameters of the corners of the mesh, as for [`Flattening::laid_mesh`].
+    /// - `triangles`: its triangles, three indices into `uvs` each.
+    ///
+    /// # Returns
+    /// The polygons, the region on the left of their sides where the triangles lie counterclockwise in the flat; none
+    /// of their sides may be split.
+    ///
+    /// # Preconditions
+    /// As for [`Flattening::laid_mesh`].
+    ///
+    /// # Cost
+    /// That of [`Flattening::laid_mesh`], and O(c log c) for the c corners laid.
+    pub fn laid_region(&self, f: usize, uvs: &[Vec2], triangles: &[u32]) -> Vec<Polygon> {
+        let laid = self.laid_mesh(f, uvs, triangles);
+        let at = |p: Vec2| Box3::from_points([p.with_z(0.0)]);
+        let tree = BoxTree::new(laid.flat.iter().map(|&p| at(p).expanded(LINEAR_RESOLUTION)).collect());
+        let mut near = Vec::new();
+        let mut first: Vec<u32> = Vec::with_capacity(laid.flat.len());
+        for (i, &p) in laid.flat.iter().enumerate() {
+            tree.query_into(&at(p), &mut near);
+            let earlier = near
+                .iter()
+                .find(|&&k| k < i && laid.flat[k].coincides(p, LINEAR_RESOLUTION));
+            first.push(earlier.map_or(i as u32, |&k| first[k]));
+        }
+        let joined: Vec<u32> = laid.triangles.iter().map(|&c| first[c as usize]).collect();
+        chained(&outline_sides(&joined))
+            .into_iter()
+            .map(|chain| {
+                // A closed chain ends at its first corner, which the polygon has once.
+                let points: Vec<Vec2> = chain[..chain.len() - 1]
+                    .iter()
+                    .map(|&c| laid.flat[c as usize])
+                    .collect();
+                Polygon {
+                    splittable: vec![false; points.len()],
+                    points,
+                }
+            })
+            .collect()
+    }
+
     /// The corner where the side of a piece from `a` to `b`, whose coordinates lie on either side of the end m (at
     /// m − 1/2), meets it: on the side of the given triangle the two lie on, at the share of it from its smaller corner
     /// where the coordinate of Φ_f along it, in the parameters, is that of the end. The share is found once per side
@@ -444,17 +499,25 @@ impl PatchMap {
 }
 
 /// The sides of the triangles `triangles` (three corners each) that no triangle has the other way round, each in the
-/// direction of its triangle, in the order of the triangles.
+/// direction of its triangle, in the order of the triangles. A side that several triangles have is outline as often as
+/// more of them have it one way than the other, so that as many sides of the outline leave every corner as reach it.
 fn outline_sides(triangles: &[u32]) -> Vec<[u32; 2]> {
     let sides = |t: &[u32; 3]| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]];
-    let all: BTreeSet<[u32; 2]> = triangles.as_chunks::<3>().0.iter().flat_map(sides).collect();
-    triangles
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .flat_map(sides)
-        .filter(|&[a, b]| !all.contains(&[b, a]))
-        .collect()
+    let mut open: BTreeMap<[u32; 2], usize> = BTreeMap::new();
+    for side in triangles.as_chunks::<3>().0.iter().flat_map(sides) {
+        *open.entry(side).or_default() += 1;
+    }
+    let mut outline = Vec::new();
+    for [a, b] in triangles.as_chunks::<3>().0.iter().flat_map(sides) {
+        // A side between one corner and itself runs either way at once.
+        let against = open.get(&[b, a]).copied().unwrap_or(0);
+        let along = open.get_mut(&[a, b]).expect("every side was counted");
+        if a != b && *along > against {
+            *along -= 1;
+            outline.push([a, b]);
+        }
+    }
+    outline
 }
 
 /// The directed sides `sides` chained where one ends at the corner the next starts at, each side once: first the chains

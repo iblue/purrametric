@@ -137,6 +137,19 @@ pub struct MeshVertex {
     pub index: u32,
 }
 
+/// The triangulation of the boundary of one face alone ([`crate::AnalysisWorld::boundary_meshes`]): the region it covers
+/// in the parameters of its surface.
+///
+/// Invariant: every index of `triangles` is below the number of corners. Established by the tessellation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundaryMesh {
+    /// (u, v) at each corner, unrolled as in [`FaceMesh::uvs`]: the samples of the lanes, and points along the line
+    /// where the mesh of a periodic surface closes, there once on each side.
+    pub uvs: Vec<Vec2>,
+    /// Indices into `uvs`, three per triangle, counterclockwise seen from outside.
+    pub triangles: Vec<u32>,
+}
+
 /// The meshes of the faces of one version of a world, at one quality. Lies next to the state, not in it: the state
 /// belongs to the feature layer above. The samples of every edge are decided for all faces at it before any face is
 /// meshed, so that the meshes of two faces meet at their edge in the same points.
@@ -252,17 +265,34 @@ pub(crate) fn meshes_of(world: &World, faces: &[FaceId], quality: MeshQuality) -
         .flat_map(|&b| world.body(b).faces().map(|f| f.id()))
         .collect();
     let (_, regions) = Boundaries::new(world, &around, quality);
-    // The regions come in the order of the face IDs.
-    let asked: Vec<&PlaneRegion<'_>> = faces
+    map_slots(Module::Analysis, &regions_of(&regions, faces), |region| {
+        region.mesh(quality)
+    })
+}
+
+/// See [`crate::AnalysisWorld::boundary_meshes`].
+pub(crate) fn boundary_meshes_of(world: &World, faces: &[FaceId], quality: MeshQuality) -> Vec<BoundaryMesh> {
+    let (_, regions) = Boundaries::new(world, faces, quality);
+    regions_of(&regions, faces)
+        .into_iter()
+        .map(PlaneRegion::boundary_mesh)
+        .collect()
+}
+
+/// The regions of the faces `faces` among `regions`, which come in the order of the face IDs.
+///
+/// # Preconditions
+/// `regions` holds every face of `faces`.
+fn regions_of<'a, 'w>(regions: &'a [(FaceId, PlaneRegion<'w>)], faces: &[FaceId]) -> Vec<&'a PlaneRegion<'w>> {
+    faces
         .iter()
         .map(|f| {
             let at = regions
                 .binary_search_by_key(f, |&(face, _)| face)
-                .expect("a face is a face of its body");
+                .expect("a face asked is one of those whose boundaries were decided");
             &regions[at].1
         })
-        .collect();
-    map_slots(Module::Analysis, &asked, |region| region.mesh(quality))
+        .collect()
 }
 
 /// Meshes the `regions` of their faces in parallel and enters them into `map` in their order.

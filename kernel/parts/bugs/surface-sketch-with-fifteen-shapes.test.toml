@@ -1,0 +1,15 @@
+description = "A Surface Sketch with fifteen closed curves on a quarter of a lofted belly. Showing the open sketch meshed every Face of a region with the samples of all 55 Faces of the Body, once per region, and laid that mesh over the laid Face: about 0.8 s per edit with fifteen curves, and 69 052 triangles for the region around them. A region now consists of the triangles of the laid Faces, whole where its boundary does not touch them and cut where it does, and needs only its boundary."
+
+# Checked: a Surface Sketch changes no Body. With the sketch suppressed the part has the same Body in every value below;
+# the Body is the belly the features before the sketch build.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 40
+edges = 95
+vertices = 56
+genus = 1
+volume = 95596.09170451452
+area = 75811.58874264981
+centroid = [-14.640023151869297, 0.000210849406270672, 53.35537263604857]

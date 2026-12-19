@@ -1506,6 +1506,64 @@ fn a_patch_that_does_not_wind_is_laid_as_it_is() {
 }
 
 #[test]
+fn the_region_of_a_mesh_of_a_band_is_bounded_by_the_ends_of_the_main_turn_and_not_by_the_line_it_closes_on() {
+    // The mesh closes at u = 0, inside the main turn centred on u = 0.3: its region is the band on the main turn, one
+    // polygon, whether the mesh is fine or only two triangles over the whole turn.
+    let flat = cylinder_band(0.3);
+    for (columns, rows) in [(1, 1), (13, 2)] {
+        let (uvs, triangles) = grid_mesh((0.0, TAU), (0.0, 3.0), columns, rows);
+        let region = flat.laid_region(0, &uvs, &triangles);
+        let [band] = &region[..] else {
+            panic!("one polygon, not {}", region.len())
+        };
+        let n = band.points.len();
+        assert_eq!(band.splittable, vec![false; n]);
+        let area: f64 = (0..n)
+            .map(|k| band.points[k].cross(band.points[(k + 1) % n]) / 2.0)
+            .sum();
+        assert!((area - 2.0 * TAU * 3.0).abs() < 1e-9, "{area}");
+        // No side runs across the band where the mesh closes.
+        let seam = flat.point_on_main_turn(0, Vec2::new(0.0, 1.0)).x;
+        for k in 0..n {
+            let (p, q) = (band.points[k], band.points[(k + 1) % n]);
+            assert!(
+                (p.x - seam).abs() > 1e-9 || (q.x - seam).abs() > 1e-9,
+                "a side along the line where the mesh closes: {p:?} to {q:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_region_of_a_mesh_with_a_hole_is_bounded_by_both_its_loops() {
+    // The grid of 3 by 3 cells over a rectangle without its middle cell: 12 sides around it, 4 around the hole, which
+    // runs the other way.
+    let flat = Flattening::new(
+        vec![rectangle(0.0, 0.0, 3.0, 3.0, [None; 4])],
+        Vec::new(),
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(1.0, 1.0),
+        },
+    )
+    .expect("a flattening");
+    let (uvs, mut triangles) = grid_mesh((0.0, 3.0), (0.0, 3.0), 3, 3);
+    triangles.drain(4 * 6..5 * 6);
+    let region = flat.laid_region(0, &uvs, &triangles);
+    let mut corners: Vec<usize> = region.iter().map(|p| p.points.len()).collect();
+    corners.sort_unstable();
+    assert_eq!(corners, [4, 12]);
+    let parity = |x: f64, y: f64| {
+        region
+            .iter()
+            .map(|p| p.winding(Vec2::new(x - 1.0, y - 1.0)))
+            .sum::<i32>()
+            % 2
+    };
+    assert_eq!((parity(0.5, 1.4), parity(1.5, 1.4), parity(-0.5, 1.4)), (1, 0, 0));
+}
+
+#[test]
 fn a_polyline_around_a_band_is_laid_in_parts_that_end_at_the_window() {
     let flat = cylinder_band(0.3);
     let ring: Vec<Vec2> = (0..=16).map(|i| Vec2::new(TAU * i as f64 / 16.0, 1.5)).collect();
