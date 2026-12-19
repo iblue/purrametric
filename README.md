@@ -6,7 +6,7 @@
 
 **Parametric CAD with its own geometry kernel, in the browser and on the desktop.**
 
-[Features](doc/features.md) · [Quick start](#quick-start) · [Development](doc/development.md) · [License](#license)
+[Website](https://purrametric.de) · [Features](doc/features.md) · [Quick start](#quick-start) · [Development](doc/development.md) · [License](#license)
 
 </div>
 
