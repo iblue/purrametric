@@ -25,7 +25,7 @@ The STEP file `box-2-2-3.step`, a storage bin for the [Gridfinity](https://gridf
 
 ## Gradient noise
 
-The function `noiseWithGradient` in `app/packages/viewer/src/render/shaders/looks.ts` is adapted from the function `noised` in the [article on gradient noise](https://iquilezles.org/articles/gradientnoise/) by Inigo Quilez, whose code snippets are under the MIT License:
+The function `noiseWithGradient` in `app/packages/viewer/src/render/shaders/looks.ts` is adapted from the function `noised` in the [article on gradient noise](https://iquilezles.org/articles/gradientnoise/) by Inigo Quilez, whose code snippets are under the MIT License (the packages of the desktop app carry this notice from `tools/notices/adapted`):
 
 > Copyright (c) Inigo Quilez
 >

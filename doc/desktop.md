@@ -53,11 +53,11 @@ Every package carries a directory `licenses`, which `tools/notices.py` writes pe
 | File | Content |
 | --- | --- |
 | `LICENSE.txt` | the [license of the application](../LICENSE) |
-| `third-party.txt` | the Rust crates and npm packages in the program, with version, license and address, and every license text once |
+| `third-party.txt` | the Rust crates and npm packages in the program, with version, license and address, every license text once, and the notices of code of others adapted in our own |
 | `rust-standard-library.html` | the notices of Rust's standard library, from the toolchain that builds the app |
 | `fonts/` | the licenses of the bundled fonts |
 
-**Rule: a package is listed if it is part of the program.** That is every crate reached through normal dependencies for the target without passing a procedural macro, and every npm package the page reaches through `dependencies`. Its texts are the license files it ships, also those of the sources of others inside it. A package without one gets the standard text of its license with its authors; without a standard text the packaging fails, so that no package goes out with a gap. What a package contains without saying so is added by hand in `tools/notices/additions` (the loader of WebView2 in `webview2-com-sys`).
+**Rule: a package is listed if it is part of the program.** That is every crate reached through normal dependencies for the target without passing a procedural macro, and every npm package the page reaches through `dependencies`. Its texts are the license files it ships, also those of the sources of others inside it. A package without one gets the standard text of its license with its authors; without a standard text the packaging fails, so that no package goes out with a gap. What a package contains without saying so is added by hand in `tools/notices/additions` (the loader of WebView2 in `webview2-com-sys`). Code of others that our own code adapts belongs to no package: each has its notice in `tools/notices/adapted` (the gradient noise of the viewer).
 
 ## Sandboxes
 

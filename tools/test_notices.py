@@ -49,13 +49,14 @@ class Texts(unittest.TestCase):
     """The license texts of a package."""
 
     def setUp(self):
-        """Empty directories for packages, standard texts and additions."""
+        """Empty directories for packages, standard texts, additions and adapted code."""
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.standard, self.additions = self.root / "standard", self.root / "additions"
-        self.standard.mkdir()
-        self.additions.mkdir()
+        self.adapted = self.root / "adapted"
+        for directory in (self.standard, self.additions, self.adapted):
+            directory.mkdir()
         (self.standard / "MIT.txt").write_text("standard MIT")
 
     def package(self, name, files, license_="MIT", authors=()):
@@ -90,10 +91,18 @@ class Texts(unittest.TestCase):
     def test_a_text_two_packages_share_is_listed_once_for_both(self):
         packages = {self.package("b", {"LICENSE": "the  same\ntext"}),
                     self.package("a", {"LICENSE": "the same text\n"})}
-        contents = notices.render(packages, self.standard, self.additions)
+        contents = notices.render(packages, self.standard, self.additions, self.adapted)
         self.assertEqual(contents.count("License text of"), 1)
         self.assertIn("License text of a 1.0.0, b 1.0.0\n", contents)
         self.assertIn("https://example.org/a\nb 1.0.0\n    MIT\n", contents)
+
+    def test_the_notices_of_adapted_code_follow_the_texts_of_the_packages_by_name(self):
+        (self.adapted / "noise.txt").write_text("noise of Ada\n")
+        (self.adapted / "hash.txt").write_text("hash of Ada\n")
+        contents = notices.render({self.package("a", {"LICENSE": "of a"})}, self.standard, self.additions, self.adapted)
+        places = [contents.index(t) for t in ("License text of a 1.0.0\n", "Adapted code: hash\n", "hash of Ada",
+                                              "Adapted code: noise\n", "noise of Ada")]
+        self.assertEqual(places, sorted(places))
 
 
 if __name__ == "__main__":

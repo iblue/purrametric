@@ -8,8 +8,8 @@ The directory is made anew and holds
 
 - `LICENSE.txt`: the license of the application;
 - `fonts/`: the licenses of the bundled fonts;
-- `third-party.txt`: the Rust crates and npm packages with their versions, licenses and addresses, and every license
-  text, once, with the packages it belongs to;
+- `third-party.txt`: the Rust crates and npm packages with their versions, licenses and addresses, every license text,
+  once, with the packages it belongs to, and the notices of code of others adapted in the application's own;
 - `rust-standard-library.html`: the notices of the standard library of Rust, as its toolchain carries them.
 
 **Which packages:** the crates that the crate of the desktop app reaches for a target of `--triple` through normal
@@ -21,7 +21,8 @@ that joins two processors.
 theirs. A package may ship a part that a target does not use; its text is listed all the same. A package that ships
 none gets the standard text of its license (`notices/licenses/<SPDX identifier>.txt` beside this tool) with its
 authors, and the tool fails if it has none for that license. What a package contains of others without saying so is
-added by `notices/additions/<package>.txt`.
+added by `notices/additions/<package>.txt`. Code of others that the application's own code adapts belongs to no package;
+each has its notice in `notices/adapted/<name>.txt`.
 
 Needs cargo, and the installed npm packages (`npm ci` in `app/`).
 """
@@ -42,6 +43,7 @@ PAGE = "apps/desktop"
 FONT_LICENSES = APP / "public" / "fonts" / "licenses"
 STANDARD = Path(__file__).resolve().parent / "notices" / "licenses"
 ADDITIONS = Path(__file__).resolve().parent / "notices" / "additions"
+ADAPTED = Path(__file__).resolve().parent / "notices" / "adapted"
 
 # The name of a license file: LICENSE, LICENCE-MIT, License.txt, UNLICENSE, COPYING, NOTICE, COPYRIGHT.
 LICENSE_FILE = re.compile(r"(un)?licen[sc]e|copying|notice|copyright", re.IGNORECASE)
@@ -56,7 +58,8 @@ Third-party software in Purrametric
 Purrametric contains the packages listed here, each under its own license. The texts of the licenses follow the list.
 Where a package offers several licenses, any one of them applies. The source code of every package is available at
 its address, also of those under the Mozilla Public License 2.0, which are used unchanged. A package may ship parts of
-others that Purrametric does not contain; their texts are listed all the same.
+others that Purrametric does not contain; their texts are listed all the same. The notices of code of others that is
+adapted in Purrametric's own code come last.
 
 The notices of the standard library of Rust are in rust-standard-library.html, the licenses of the fonts in fonts/.
 """
@@ -169,9 +172,15 @@ def texts(package, standard=STANDARD, additions=ADDITIONS):
     return found
 
 
-def render(packages, standard=STANDARD, additions=ADDITIONS):
-    """The contents of `third-party.txt`: the packages by name, then every text once with its packages. Texts that
-    differ only in their white space are one text."""
+def block(title, text):
+    """The lines of a text under its title, between rules."""
+    return ["", RULE, title, RULE, "", "\n".join(line.rstrip() for line in text.strip("\r\n").splitlines())]
+
+
+def render(packages, standard=STANDARD, additions=ADDITIONS, adapted=ADAPTED):
+    """The contents of `third-party.txt`: the packages by name, then every text once with its packages, then the
+    notices of adapted code by the names of their files. Texts of packages that differ only in their white space are
+    one text."""
     ordered = sorted(packages, key=lambda p: (p.name.lower(), p.version, p.address))
     shared = {}
     for package in ordered:
@@ -182,8 +191,9 @@ def render(packages, standard=STANDARD, additions=ADDITIONS):
     parts = [HEADER, RULE, ""]
     parts += [f"{p.title()}\n    {p.license}\n    {p.address}" for p in ordered]
     for text, users in shared.values():
-        body = "\n".join(line.rstrip() for line in text.strip("\r\n").splitlines())
-        parts += ["", RULE, "License text of " + ", ".join(users), RULE, "", body]
+        parts += block("License text of " + ", ".join(users), text)
+    for notice in sorted(adapted.glob("*.txt")):
+        parts += block(f"Adapted code: {notice.stem}", notice.read_text(encoding="utf-8"))
     return "\n".join(parts) + "\n"
 
 
