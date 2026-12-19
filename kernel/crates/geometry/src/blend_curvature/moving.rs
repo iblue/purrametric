@@ -22,8 +22,11 @@ const LAYOUT: usize = 4;
 /// The predictor has the same degree as the fit. Use the next
 /// derivative over the whole interval for the Taylor remainder.
 const ORDERS: usize = PIECE_POINTS + 1;
+
+/// The orders of the jets at the middle of the interval, one fewer than those over it: the Taylor polynomial about the
+/// middle reads the orders below the last, the remainder the last over the interval ([`Jet::taylor_over`]).
+const CENTRE_ORDERS: usize = ORDERS - 1;
 type Scalar = Jet<Range, ORDERS>;
-type Vector = Jet3<Range, ORDERS>;
 type State<T, const V: usize> = [T; V];
 
 /// An approximation at one station. Only the residual of the
@@ -81,8 +84,8 @@ impl<const V: usize> Prediction<V> {
         }
     }
 
-    fn at(&self, u: Scalar) -> State<Scalar, V> {
-        let constant = <Scalar as JetScalar>::constant;
+    fn at<const N: usize>(&self, u: Jet<Range, N>) -> State<Jet<Range, N>, V> {
+        let constant = <Jet<Range, N> as JetScalar>::constant;
         let x = u.minus(constant(self.centre)).over(constant(self.scale));
         self.power.map(|p| {
             p.into_iter()
@@ -378,9 +381,9 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
     /// Two adjacent certificates identify the same root at their
     /// shared station if both predictor boxes contain the half box
     /// about that station and both roots lie inside the half box.
-    fn sections(&self, domain: Range, samples: [Sample<V>; 3]) -> Option<[Layout<ORDERS>; 2]> {
+    fn sections(&self, domain: Range, samples: [Sample<V>; 3]) -> Option<(Layout<CENTRE_ORDERS>, Layout<ORDERS>)> {
         let (values, over) = self.sizes(samples, domain)?;
-        let sizes = [values[1], over];
+        let centre_size = values[1].lower::<CENTRE_ORDERS>();
         if !values
             .into_iter()
             .chain([over])
@@ -391,9 +394,12 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         }
         let [a, m, b] = [0, 1, 2].map(|i| self.refined(samples[i], values[i]));
         let p = Prediction::new(domain, [a?, m?, b?]);
-        let us = [Scalar::variable(Range::point(p.centre)), Scalar::variable(domain)];
+        let (u_centre, u_over) = (
+            Jet::<Range, CENTRE_ORDERS>::variable(Range::point(p.centre)),
+            Scalar::variable(domain),
+        );
         let offset = domain.minus(Range::point(p.centre));
-        let predicted = us.map(|u| p.at(u));
+        let (at_centre, predicted) = (p.at(u_centre), p.at(u_over));
         let r = self.size.law().min();
         let mut levers = [0.0; V];
         self.model.contact_levers(&mut levers[LAYOUT..]);
@@ -405,7 +411,7 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         {
             return None;
         }
-        let box_at = std::array::from_fn::<_, V, _>(|i| predicted[1][i].value().plus(Range::around(0.0, radii[i])));
+        let box_at = std::array::from_fn::<_, V, _>(|i| predicted[i].value().plus(Range::around(0.0, radii[i])));
         let resolved = |i: usize, lever| LowerBound::new(box_at[i].lo()).times(LowerBound::new(lever));
         if !(resolved(0, r).exceeds(UpperBound::new(LINEAR_RESOLUTION))
             && LowerBound::new(std::f64::consts::PI).exceeds(UpperBound::new(box_at[0].hi()))
@@ -415,12 +421,10 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         {
             return None;
         }
-        let [(mid, _), (whole, _)] = [
-            self.evaluate(us[0], sizes[0], predicted[0])?,
-            self.evaluate(us[1], sizes[1], predicted[1])?,
-        ];
+        let (mid, _) = self.evaluate(u_centre, centre_size, at_centre)?;
+        let (whole, _) = self.evaluate(u_over, over, predicted)?;
         let residual = std::array::from_fn(|i| mid[i].taylor_over(offset, whole[i]));
-        let jacobian = self.jacobian(domain, sizes[1].value(), box_at)?;
+        let jacobian = self.jacobian(domain, over.value(), box_at)?;
         let error = Newton::certified_error(residual, jacobian, radii)?;
         for sample in [samples[0], samples[2]] {
             let here = p.at(Scalar::variable(Range::point(sample.u)));
@@ -435,31 +439,42 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         // certified box. Use this same constant through the Taylor
         // expansion about the middle. No derivative of the unknown
         // correction enters a position or transverse tangent bound.
-        let corrected = |j: usize| {
-            self.evaluate(
-                us[j],
-                sizes[j],
-                std::array::from_fn(|i| predicted[j][i].plus(Scalar::constant(Range::around(0.0, error[i].value())))),
-            )
-        };
-        Some([corrected(0)?.1, corrected(1)?.1])
+        let correction = |i: usize| Range::around(0.0, error[i].value());
+        let (_, at_middle) = self.evaluate(
+            u_centre,
+            centre_size,
+            std::array::from_fn(|i| at_centre[i].plus(Jet::constant(correction(i)))),
+        )?;
+        let (_, over_interval) = self.evaluate(
+            u_over,
+            over,
+            std::array::from_fn(|i| predicted[i].plus(Jet::constant(correction(i)))),
+        )?;
+        Some((at_middle, over_interval))
     }
 }
 
 /// One Hermite piece in normalized v. Its controls are displacements
 /// from the first point, so they scale with the length of the piece.
-struct Piece {
-    start: Scalar,
-    width: Scalar,
-    origin: Vector,
-    controls: [Vector; PIECE_POINTS],
+struct Piece<const N: usize> {
+    start: Jet<Range, N>,
+    width: Jet<Range, N>,
+    origin: Jet3<Range, N>,
+    controls: [Jet3<Range, N>; PIECE_POINTS],
 }
+
+/// A section piece at the middle of the interval and over it.
+type Pieces<'a> = (&'a Piece<CENTRE_ORDERS>, &'a Piece<ORDERS>);
 
 impl Layout<ORDERS> {
     /// Compare the centre to the same offset solution as the section.
     /// Subtract the stored power polynomial before Taylor expansion so
     /// that common travel cancels in each derivative.
-    fn centre_error(layouts: &[Self; 2], path: &crate::Pieces<Vec3>, domain: Range) -> UpperBound {
+    fn centre_error(
+        (at_middle, over): (&Layout<CENTRE_ORDERS>, &Self),
+        path: &crate::Pieces<Vec3>,
+        domain: Range,
+    ) -> UpperBound {
         let middle = Range::point(domain.middle());
         let index = path.piece(domain.middle());
         let span = Range::new(path.breaks()[index], path.breaks()[index + 1]);
@@ -471,38 +486,51 @@ impl Layout<ORDERS> {
             ),
             "the centre piece must cover the proof interval"
         );
-        let at = |i: usize, u| {
-            let constant = <Scalar as JetScalar>::constant;
-            let x = Scalar::variable(u)
-                .minus(constant(span.lo()))
-                .over(constant(span.hi()).minus(constant(span.lo())));
-            let point = |p| Vector::constant(Range::coordinates_of(p));
-            let fit = path.coefficients()[index]
-                .iter()
-                .rev()
-                .fold(point(Vec3::ZERO), |v, &p| v.times(x).plus(point(p)));
-            layouts[i].centre.minus(fit)
-        };
-        let (mid, over) = (at(0, middle), at(1, domain));
+        let (mid, over) = (
+            at_middle.off_path(path, index, span, middle),
+            over.off_path(path, index, span, domain),
+        );
         let offset = domain.minus(middle);
         UpperBound::length_over(std::array::from_fn::<_, 3, _>(|i| {
             mid.coordinate(i).taylor_over(offset, over.coordinate(i))
         }))
     }
+}
 
-    fn piece(&self, [a, b]: [usize; 2]) -> Piece {
+impl<const N: usize> Layout<N> {
+    /// The centre of the layout less the piece `index` of the centre path `path` over `span`, both at u in `at`.
+    fn off_path(&self, path: &crate::Pieces<Vec3>, index: usize, span: Range, at: Range) -> Jet3<Range, N> {
+        let constant = <Jet<Range, N> as JetScalar>::constant;
+        let x = Jet::<Range, N>::variable(at)
+            .minus(constant(span.lo()))
+            .over(constant(span.hi()).minus(constant(span.lo())));
+        let point = |p| Jet3::<Range, N>::constant(Range::coordinates_of(p));
+        let fit = path.coefficients()[index]
+            .iter()
+            .rev()
+            .fold(point(Vec3::ZERO), |v, &p| v.times(x).plus(point(p)));
+        self.centre.minus(fit)
+    }
+
+    /// The share of the arc of the layout that the transition at the end `i` (0 at the start, 1 at the end) reaches.
+    fn reach_share(&self, i: usize) -> Jet<Range, N> {
+        let [a, b, c] = self.lengths;
+        [a, c][i].scaled(2.0 * CURVATURE_REACH).over(a.plus(b).plus(c))
+    }
+
+    fn piece(&self, [a, b]: [usize; 2]) -> Piece<N> {
         let [left, middle, right] = self.lengths;
         let half = left.plus(middle).plus(right).scaled(0.5);
-        let one = <Scalar as JetScalar>::constant(1.0);
+        let one = <Jet<Range, N> as JetScalar>::constant(1.0);
         let span = [
             one.scaled(-1.0),
             left.over(half).minus(one),
             one.minus(right.over(half)),
         ];
         let [x, y] = self.axes;
-        let lift = |[u, v]: [Scalar; 2]| x.times(u).plus(y.times(v));
-        let zero = Vector::constant([Range::point(0.0); 3]);
-        let chord = self.chords[a..b].iter().copied().map(lift).fold(zero, Vector::plus);
+        let lift = |[u, v]: [Jet<Range, N>; 2]| x.times(u).plus(y.times(v));
+        let zero = Jet3::<Range, N>::constant([Range::point(0.0); 3]);
+        let chord = self.chords[a..b].iter().copied().map(lift).fold(zero, Jet3::plus);
         let data = |i: usize, point| {
             let [u, v] = self.directions[i];
             [point, lift([u, v]), lift([v.scaled(-1.0), u]).times(self.curvatures[i])]
@@ -511,7 +539,7 @@ impl Layout<ORDERS> {
         let length = self.lengths[a..b]
             .iter()
             .copied()
-            .reduce(Scalar::plus)
+            .reduce(Jet::plus)
             .expect("a piece joins distinct nodes");
         hermite_controls(
             length,
@@ -555,8 +583,8 @@ impl Overlap {
     }
 
     /// The two local coordinates at each end of the common interval.
-    fn ends(&self, piece: &Piece, span: Range) -> [(Scalar, Scalar); 2] {
-        let constant = <Scalar as JetScalar>::constant;
+    fn ends<const N: usize>(&self, piece: &Piece<N>, span: Range) -> [(Jet<Range, N>, Jet<Range, N>); 2] {
+        let constant = <Jet<Range, N> as JetScalar>::constant;
         let a = constant(span.lo());
         let delta = a.minus(piece.start);
         let h = constant(span.hi()).minus(a);
@@ -572,11 +600,12 @@ impl Overlap {
 
     /// Form differences on the original span. Restrict its hodograph
     /// to all possible overlaps without ever dividing by their widths.
-    fn forward(&self, pieces: &[Piece; 2], patch: &Patch, offset: Range) -> Option<LowerBound> {
-        let [mid, whole] = pieces;
+    fn forward(&self, (mid, whole): Pieces<'_>, patch: &Patch, offset: Range) -> Option<LowerBound> {
         let directions = std::array::from_fn::<_, PIECE_DEGREE, _>(|i| {
-            let at = |p: &Piece| p.controls[i + 1].minus(p.controls[i]);
-            let (a, b) = (at(mid), at(whole));
+            let (a, b) = (
+                mid.controls[i + 1].minus(mid.controls[i]),
+                whole.controls[i + 1].minus(whole.controls[i]),
+            );
             std::array::from_fn::<_, 3, _>(|k| a.coordinate(k).taylor_over(offset, b.coordinate(k)))
         });
         let mut hull = directions;
@@ -601,7 +630,10 @@ impl Overlap {
         least
     }
 
-    fn restrict(controls: &[Vector; PIECE_POINTS], part: (Scalar, Scalar)) -> [Vector; PIECE_POINTS] {
+    fn restrict<const N: usize>(
+        controls: &[Jet3<Range, N>; PIECE_POINTS],
+        part: (Jet<Range, N>, Jet<Range, N>),
+    ) -> [Jet3<Range, N>; PIECE_POINTS] {
         let left = part.0.vector_interpolator();
         let right = part.1.vector_interpolator();
         let mut out = *controls;
@@ -611,28 +643,33 @@ impl Overlap {
 
     /// Express both polynomials in displacements from the same
     /// moving point, then compare them coefficient by coefficient.
-    fn difference(&self, piece: &Piece, patch: &Patch, along: Range) -> [Vector; PIECE_POINTS] {
+    fn difference<const N: usize>(
+        &self,
+        piece: &Piece<N>,
+        patch: &Patch,
+        along: Range,
+    ) -> [Jet3<Range, N>; PIECE_POINTS] {
         let rect = patch.region();
         let [t, s] = self.ends(piece, Range::new(rect.min.y, rect.max.y));
         let columns = std::array::from_fn(|j| {
             let controls = std::array::from_fn::<_, PIECE_POINTS, _>(|i| patch.point(i, j));
             let curve = Segment::polynomial(rect.min.x, rect.max.x, &controls);
             let ranges = curve
-                .derivative_boxes_over::<ORDERS>(along.ends())
+                .derivative_boxes_over::<N>(along.ends())
                 .map(|b| std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))));
-            Vector::of_ranges(ranges).minus(piece.origin)
+            Jet3::of_ranges(ranges).minus(piece.origin)
         });
         let reference = Self::restrict(&piece.controls, t);
         let fit = Self::restrict(&columns, s);
         std::array::from_fn(|k| fit[k].minus(reference[k]))
     }
 
-    fn error(&self, pieces: &[Piece; 2], patch: &Patch, domain: Range) -> Option<(UpperBound, LowerBound)> {
+    fn error(&self, pieces: Pieces<'_>, patch: &Patch, domain: Range) -> Option<(UpperBound, LowerBound)> {
         let centre = Range::point(domain.middle());
         let offset = domain.minus(centre);
         let forward = self.forward(pieces, patch, offset)?;
-        let mid = self.difference(&pieces[0], patch, centre);
-        let over = self.difference(&pieces[1], patch, domain);
+        let mid = self.difference(pieces.0, patch, centre);
+        let over = self.difference(pieces.1, patch, domain);
         let mut worst = UpperBound::ZERO;
         for i in 0..PIECE_POINTS {
             let delta =
@@ -740,8 +777,8 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         let stations = [a?, m?, b?];
         let spans = stations[1].arc.spans();
         let samples = std::array::from_fn(|i| Sample::new(&solutions[i], &stations[i]));
-        let mut layouts = self.sections(domain, samples)?;
-        let [left, middle, right] = layouts[1].lengths.map(|l| l.value());
+        let (mut at_middle, mut over) = self.sections(domain, samples)?;
+        let [left, middle, right] = over.lengths.map(|l| l.value());
         let total = left.plus(middle).plus(right);
         if stations[1].arc.has_middle() {
             if !LowerBound::new(middle.lo()).exceeds(UpperBound::new(parameter_resolution_at(total.hi()))) {
@@ -751,9 +788,8 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
             if !LowerBound::new(parameter_resolution_at(total.lo())).exceeds(UpperBound::new(middle.hi())) {
                 return None;
             }
-            for layout in &mut layouts {
-                layout.lengths[1] = Jet::constant(Range::point(0.0));
-            }
+            at_middle.lengths[1] = Jet::constant(Range::point(0.0));
+            over.lengths[1] = Jet::constant(Range::point(0.0));
         }
         // The fitted row can extend beyond the reach of a transition
         // between sampled stations. Compare the polynomials on the whole
@@ -765,22 +801,21 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         ];
         let offset = domain.minus(Range::point(domain.middle()));
         let reach = [0, 1].map(|i| {
-            let [mid, over] = layouts.each_ref().map(|layout| {
-                let [a, b, c] = layout.lengths;
-                [a, c][i].scaled(2.0 * CURVATURE_REACH).over(a.plus(b).plus(c))
-            });
-            LowerBound::new(ends[i].minus(one).union(mid.taylor_over(offset, over)).lo())
+            let share = at_middle.reach_share(i).taylor_over(offset, over.reach_share(i));
+            LowerBound::new(ends[i].minus(one).union(share).lo())
         });
-        let mut bound = centres.map_or(UpperBound::ZERO, |path| Layout::centre_error(&layouts, path, domain));
+        let mut bound = centres.map_or(UpperBound::ZERO, |path| {
+            Layout::centre_error((&at_middle, &over), path, domain)
+        });
         if !within(bound.value()) {
             return None;
         }
         // The section piece over the span [a, b] of the arc: its parts at the middle and over the interval, and where
         // it starts and how wide it is over the interval; none where its width may vanish.
         let piece = |[a, b]: [usize; 2]| {
-            let parts = layouts.each_ref().map(|layout| layout.piece([a, b]));
-            let start = parts[0].start.taylor_over(offset, parts[1].start);
-            let width = parts[0].width.taylor_over(offset, parts[1].width);
+            let parts = (at_middle.piece([a, b]), over.piece([a, b]));
+            let start = parts.0.start.taylor_over(offset, parts.1.start);
+            let width = parts.0.width.taylor_over(offset, parts.1.width);
             LowerBound::new(width.lo())
                 .exceeds(UpperBound::ZERO)
                 .then_some((parts, start, width))
@@ -800,7 +835,7 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         if let Some((at, j)) = first {
             let (parts, start, width) = piece(at)?;
             if let Some(part) = overlap(&patches[j], start, width, at) {
-                let (error, projection) = part.error(&parts, &patches[j], domain)?;
+                let (error, projection) = part.error((&parts.0, &parts.1), &patches[j], domain)?;
                 if !within(bound.larger(error).value()) {
                     return None;
                 }
@@ -814,7 +849,7 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
                 if let Some(part) = overlap(patch, start, width, at) {
                     let (error, projection) = match known {
                         Some(e) if first == Some((at, j)) => e,
-                        _ => part.error(&parts, patch, domain)?,
+                        _ => part.error((&parts.0, &parts.1), patch, domain)?,
                     };
                     forward = Some(forward.map_or(projection, |m: LowerBound| m.smaller(projection)));
                     bound = bound.larger(error);

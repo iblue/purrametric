@@ -751,28 +751,37 @@ pub(crate) fn composed_rates(
 /// A bound of |DᵐS[w₁, …, wₘ]| with m = `w.len()` from the bounds `partials` of the partial derivatives of the order m
 /// (`partials[i]` bounds |∂uⁱ ∂vᵐ⁻ⁱ S|) and the bounds `w` per coordinate of the vectors: the form expands into the sum
 /// over the choices of a coordinate of each vector, each term a partial derivative with as many u as choices of u
-/// times the product of the chosen coordinates; rounded up.
+/// times the product of the chosen coordinates. The sum of those products over the choices with i of u is the
+/// coefficient eᵢ of Uⁱ in the product of the polynomials xⱼ U + yⱼ V of the vectors, so the bound is Σᵢ partialsᵢ · eᵢ,
+/// the coefficients built factor by factor; rounded up. A coefficient that no choice reaches, all of whose products
+/// hold a coordinate 0, is 0, and leaves out an unbounded partial derivative ([`pm_numerics::product_of_bounds`]).
 ///
 /// # Preconditions
 /// 1 ≤ m ≤ 4; `partials` has m + 1 entries; every entry is not negative.
+///
+/// # Cost
+/// O(m²) operations on bounds, no allocation.
 pub(crate) fn form_bound(partials: &[UpperBound], w: &[Vec2]) -> UpperBound {
     let m = w.len();
-    (0..1_usize << m)
-        .map(|choice| {
-            let (product, us) = w
-                .iter()
-                .enumerate()
-                .fold((UpperBound::new(1.0), 0), |(product, us), (j, v)| {
-                    if choice >> j & 1 == 1 {
-                        (product * UpperBound::new(v.x), us + 1)
-                    } else {
-                        (product * UpperBound::new(v.y), us)
-                    }
-                });
-            partials[us] * product
-        })
-        .sum()
+    let mut coefficients = [UpperBound::ZERO; FORM_ORDERS + 1];
+    coefficients[0] = UpperBound::new(1.0);
+    for (j, v) in w.iter().enumerate() {
+        let (x, y) = (UpperBound::new(v.x), UpperBound::new(v.y));
+        for i in (0..=j + 1).rev() {
+            let with_v = coefficients[i] * y;
+            coefficients[i] = if i == 0 {
+                with_v
+            } else {
+                with_v + coefficients[i - 1] * x
+            };
+        }
+    }
+    (0..=m).map(|i| partials[i] * coefficients[i]).sum()
 }
+
+/// The highest order of a form of [`form_bound`]: that of the rule of Faà di Bruno to the fourth derivative
+/// ([`composed_surface_bounds`]).
+const FORM_ORDERS: usize = 4;
 
 impl HigherDerivativeBounds {
     /// The larger of the two bounds in every entry: the bounds over the union of the regions of both.
@@ -1021,6 +1030,36 @@ mod tests {
             form_bound(&[UpperBound::INFINITY, UpperBound::new(2.0)], &[Vec2::new(4.0, 0.0)]).value(),
             8.0
         ));
+        // The coefficients against the sum over every choice of a coordinate of each vector, the definition, for
+        // forms up to the fourth order of vectors in general position and with a coordinate 0 against an unbounded
+        // partial derivative.
+        let vectors = [
+            Vec2::new(0.3, 1.7),
+            Vec2::new(2.5, 0.1),
+            Vec2::new(1.0 / 3.0, 0.0),
+            Vec2::new(0.9, 4.25),
+        ];
+        let partials = [0.5, 1.25, 3.0, 0.1, 7.0].map(UpperBound::new);
+        for m in 1..=4 {
+            let w = &vectors[..m];
+            let choices: f64 = (0..1_usize << m)
+                .map(|choice| {
+                    let us = (0..m).filter(|j| choice >> j & 1 == 1).count();
+                    let product: f64 = (0..m)
+                        .map(|j| if choice >> j & 1 == 1 { w[j].x } else { w[j].y })
+                        .product();
+                    partials[us].value() * product
+                })
+                .sum();
+            let bound = form_bound(&partials[..=m], w).value();
+            assert!(
+                bound >= choices && bound <= choices * (1.0 + 1e-14),
+                "order {m}: {bound} against {choices}"
+            );
+        }
+        let along_u = [Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0)];
+        let unbounded = [UpperBound::INFINITY, UpperBound::INFINITY, UpperBound::new(5.0)];
+        assert!(rounded_up_from(form_bound(&unbounded, &along_u).value(), 30.0));
     }
 
     #[test]

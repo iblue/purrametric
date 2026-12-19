@@ -511,7 +511,10 @@ pub(crate) fn derivative_coefficient_ranges<const D: usize, const K: usize>(
             }
         }
         let step = |a: [f64; D], b: [f64; D], x: f64| -> [f64; D] { std::array::from_fn(|d| a[d] + (b[d] - a[d]) * x) };
-        for r in 1..n {
+        // A part from the start of the piece on leaves every coefficient as it is: a + (b − a) · 0 is a, exactly.
+        let from_start =
+            compare_exact(start, 0.0, "a fraction of the piece as computed: only 0 cuts nothing") == Ordering::Equal;
+        for r in 1..if from_start { 1 } else { n } {
             for i in 0..n - r {
                 middles[i] = step(middles[i], middles[i + 1], start);
             }

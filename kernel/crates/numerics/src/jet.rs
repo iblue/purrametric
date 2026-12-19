@@ -460,14 +460,19 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
     ///
     /// # Returns
     /// The polynomial in `offset`, with the last coefficient taken from `over`.
-    /// With N = 1 this is the given value from `over`. With interval
+    /// With M = 1 this is the given value from `over`. With interval
     /// coefficients it encloses the function if the remainder encloses
     /// the highest derivative over the whole interval. A jet argument
     /// differentiates the polynomial with those coefficients held fixed.
+    /// `over` has M ≤ N + 1 orders: the polynomial of degree M − 2 reads
+    /// the first M − 1 of this jet and the remainder the last of `over`,
+    /// so a jet at the station one order shorter than that over the
+    /// interval gives the same bound as one of the same length.
     ///
     /// # Preconditions
-    /// N ≥ 1. For a Taylor enclosure the jets describe the same function,
-    /// differentiable through order N − 1 on the interval including the station.
+    /// 1 ≤ M ≤ N + 1. For a Taylor enclosure the jets describe the same
+    /// function, differentiable through order M − 1 on the interval
+    /// including the station.
     ///
     /// # Cost
     /// O(N) scalar operations, no allocation.
@@ -482,12 +487,28 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
     /// let bound = centre.taylor_over(Range::new(-0.1, 0.1), over);
     /// assert!(bound.largest_magnitude() < 0.011);
     /// ```
-    pub fn taylor_over(self, offset: T, over: Self) -> T {
-        let mut sum = over.derivatives[N - 1];
-        for i in (1..N).rev() {
+    pub fn taylor_over<const M: usize>(self, offset: T, over: Jet<T, M>) -> T {
+        assert!(
+            (1..=N + 1).contains(&M),
+            "a remainder of order {M} over a jet of {N} orders at the station"
+        );
+        let mut sum = over.derivatives[M - 1];
+        for i in (1..M).rev() {
             sum = self.derivatives[i - 1].plus(sum.times(offset).over(T::constant(i as f64)));
         }
         sum
+    }
+
+    /// The jet of the first M orders, the derivatives above them left out.
+    ///
+    /// # Preconditions
+    /// 1 ≤ M ≤ N.
+    ///
+    /// # Cost
+    /// O(M), no allocation.
+    pub fn lower<const M: usize>(self) -> Jet<T, M> {
+        assert!((1..=N).contains(&M), "a jet of {N} orders has no {M} first ones");
+        Jet::new(std::array::from_fn(|i| self.derivatives[i]))
     }
 }
 
@@ -577,6 +598,14 @@ impl<T: JetScalar, const N: usize> Jet3<T, N> {
     /// `axis` < 3; N ≥ 1.
     fn unit(axis: usize) -> Jet3<T, N> {
         Jet3::constant(std::array::from_fn(|i| T::constant(if i == axis { 1.0 } else { 0.0 })))
+    }
+
+    /// The jet of the first M orders of every coordinate ([`Jet::lower`]).
+    ///
+    /// # Preconditions
+    /// 1 ≤ M ≤ N.
+    pub fn lower<const M: usize>(self) -> Jet3<T, M> {
+        Jet3::new(std::array::from_fn(|k| self.coordinate(k).lower()))
     }
 
     /// The jet of coordinate `k`.
@@ -991,9 +1020,16 @@ mod tests {
         assert!(bound.lo() <= -0.015625 && bound.hi() >= 0.125);
         assert!(bound.largest_magnitude() < 0.38);
         assert_eq!(
-            Jet::constant(Range::point(0.0)).taylor_over(offset, Jet::<_, 1>::new([over.value()])),
+            Jet::<_, 1>::constant(Range::point(0.0)).taylor_over(offset, Jet::<_, 1>::new([over.value()])),
             over.value()
         );
+        // The special case against the general one: a jet at the station one order shorter than that over the
+        // interval gives the bound of one of the same length, bit for bit; it reads the same derivatives.
+        let shorter: Jet<Range, 2> = centre.lower();
+        assert_eq!(shorter.derivatives(), [centre.value(), centre.derivative(1)]);
+        assert_eq!(shorter.taylor_over(offset, over), bound);
+        let lifted = Jet3::new([centre, over, centre]);
+        assert_eq!(lifted.lower::<2>().coordinate(1), over.lower::<2>());
     }
 
     /// The jet of xᵖ at x, up to the third derivative.
