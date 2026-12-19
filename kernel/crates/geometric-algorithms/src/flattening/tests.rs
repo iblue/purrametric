@@ -2097,7 +2097,7 @@ fn cap_about_its_pole(angle: f64) -> (Result<Flattening, FlatteningError>, Vec2)
 
 /// The cap of [`CAP_ANGLE`] about the north pole of the sphere whose poles lie on z ([`cap_about_its_pole`]): the
 /// flattening and the middle of its height.
-fn cap_over_its_pole() -> (Flattening, Vec2) {
+pub(super) fn cap_over_its_pole() -> (Flattening, Vec2) {
     let (flat, middle) = cap_about_its_pole(CAP_ANGLE);
     (flat.expect("the cap lies flat"), middle)
 }
@@ -2604,15 +2604,6 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
     // R comes from the energy where no pole closes the region: the band about the equator, whose rims are equally long,
     // lies flat as a strip beside itself (an annulus would strain it by about a fifth); a band beside the equator and a
     // dome with a vent as sectors about a point. A cap that reaches its pole closes there instead (tested with it).
-    let band = |lo: f64, hi: f64| FlatPatch {
-        surface: sphere(Vec3::Z, Vec3::X),
-        against: false,
-        loops: vec![
-            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
-        ],
-        winds: Some(0),
-    };
     for (lo, hi, strip, at_most) in [
         (-0.1745, 0.1745, true, 0.02),
         (0.698, 1.047, false, 0.02),
@@ -2622,7 +2613,7 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
             patch: 0,
             uv: Vec2::new(1.0, (lo + hi) / 2.0),
         };
-        let flat = Flattening::new(vec![band(lo, hi)], Vec::new(), origin).expect("the band lies flat");
+        let flat = Flattening::new(vec![sphere_band(lo, hi)], Vec::new(), origin).expect("the band lies flat");
         let r = flat.turns().motion().expect("the band goes around");
         assert_eq!(
             matches!(flat.turns(), Turns::Beside(_)),
@@ -2640,20 +2631,26 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
     }
 }
 
+/// The band of the sphere of [`SPHERE_RADIUS`] with its poles on z between the latitudes `lo` and `hi`, as one patch
+/// that winds, bounded by its two parallels.
+pub(super) fn sphere_band(lo: f64, hi: f64) -> FlatPatch {
+    FlatPatch {
+        surface: sphere(Vec3::Z, Vec3::X),
+        against: false,
+        loops: vec![
+            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
+            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
+        ],
+        winds: Some(0),
+    }
+}
+
 /// The band of a sphere of radius 10 from the equator to 20° north, flattened from (1, 10°): as one patch that winds,
 /// and as two halves joined along the meridians u = π and u = 0, a ring of two bent pieces whose R the energy decides.
 pub(super) fn sphere_band_whole_and_halves() -> (Flattening, Flattening) {
     let height = 20f64.to_radians();
     let surface = sphere(Vec3::Z, Vec3::X);
-    let whole = FlatPatch {
-        surface: surface.clone(),
-        against: false,
-        loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, height), Vec2::X, TAU, true, None)],
-        ],
-        winds: Some(0),
-    };
+    let whole = sphere_band(0.0, height);
     let origin = FlatOrigin {
         patch: 0,
         uv: Vec2::new(1.0, height / 2.0),

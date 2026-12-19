@@ -21,10 +21,11 @@ fn every_part_test_that_builds_is_written_as_a_closed_stl_file() {
 }
 
 #[test]
-fn a_plate_a_loft_an_apple_a_groove_across_a_seam_a_blend_and_a_cage_are_written_as_closed_stl_files() {
+fn a_plate_a_loft_an_apple_a_groove_across_a_seam_a_blend_a_cage_and_raised_circles_are_written_as_closed_stl_files() {
     // The sweep in small, in the gate, so that it cannot rot: the plate with its hole, whose rings meet the planes; a
     // loft; an apple, whose poles are points of one face; a groove cut across the seam of a cup; the round of the
-    // corner of a cube; and a body of a cage.
+    // corner of a cube; a body of a cage; and circles raised on a doubly curved face, whose rings have curves in the
+    // parameter plane that are fitted and no vertex.
     let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
     let filters = [
         "extrude/blind/plate-with-hole".to_string(),
@@ -33,6 +34,8 @@ fn a_plate_a_loft_an_apple_a_groove_across_a_seam_a_blend_and_a_cage_are_written
         "bugs/cup-with-a-groove-across-its-bottom".to_string(),
         "fillet/corner-of-a-cube".to_string(),
         "subd/box-3x3x3".to_string(),
+        "bugs/a-circle-of-a-surface-sketch-raised-on-a-lofted-belly".to_string(),
+        "bugs/a-raised-circle-on-a-lofted-belly-exported-as-stl".to_string(),
     ];
     let results = stl_exports(&runner, &filters, None).expect("the tests exist");
     let report = stl_export_report(&results);

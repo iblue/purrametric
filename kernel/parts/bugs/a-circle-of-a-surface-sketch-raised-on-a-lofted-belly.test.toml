@@ -1,0 +1,12 @@
+description = "A circle of radius 3 of a Surface Sketch on a doubly curved Face of a loft, raised by 1.2: the curve of its ring Edge in the parameter plane is closed, whatever the place and the radius of the circle. The boolean aborted with SeamedRing where the two ends of the fitted curve agreed within the parameter resolution, which made it an open curve. The disc covers 1.074 times its area in the flat, the stretch of the flat of least strain there."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 606884.4160206467
+area = 37468.63806911616
+centroid = [0.00000000000009585877845674911, -0.0029492831906310357, 52.004952839265876]

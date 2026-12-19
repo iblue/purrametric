@@ -2,10 +2,13 @@
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use pm_geometry::{Circle2, Curve, Frame2, Line2, PCurve, PCurveEval, SurfaceEval};
+use pm_geometry::{Circle2, Curve, Ellipse2, Frame2, Line2, NurbsCurve2, PCurve, PCurveEval, SurfaceEval};
 use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, atan2, sin};
 
-use super::tests::{cone_band, cylinder_band, extrusion_and_plane, oblique_cone, rectangle, strip};
+use super::strain_tests::sphere_patch;
+use super::tests::{
+    cap_over_its_pole, cone_band, cylinder_band, extrusion_and_plane, oblique_cone, quad, rectangle, sphere_band, strip,
+};
 use super::*;
 
 /// The line from `from` along the unit direction `direction`.
@@ -253,4 +256,133 @@ fn a_curve_across_a_fitted_boundary_on_a_cone_ends_on_the_edge() {
     assert_eq!(piece.ends[1].expect("the oblique side").lane, (0, 0, 1));
     check(&flat, &curve, &pieces, FIT_ACCURACY);
     ends_on_edges(&flat, &pieces);
+}
+
+/// The frame of the plane at `center` with its axes along x and y.
+fn frame_at(center: Vec2) -> Frame2 {
+    Frame2::new(center, Vec2::X, Vec2::Y)
+}
+
+/// The circle of radius `r` about `center`.
+fn circle(center: Vec2, r: f64) -> PCurve {
+    PCurve::Circle2(Circle2::new(frame_at(center), r))
+}
+
+/// The patch of the sphere of radius 10 over a half by a half radian north of its equator, laid flat from its middle by
+/// the map of least strain.
+fn strained_patch() -> Flattening {
+    let (sphere, _) = sphere_patch();
+    Flattening::new(
+        vec![quad(sphere, 0.0, 0.5, 0.5, [None; 4])],
+        Vec::new(),
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(0.25, 0.25),
+        },
+    )
+    .expect("a patch of a sphere lies flat strained")
+}
+
+#[test]
+fn the_preimage_of_a_closed_curve_inside_a_strained_patch_is_closed_wherever_it_lies_and_however_large_it_is() {
+    let flat = strained_patch();
+    let closed_spline = NurbsCurve2::fit_closed(
+        vec![0.0, 1.0, 2.0, 3.0],
+        Vec2::ZERO,
+        |t| {
+            let angle = t * TAU / 3.0;
+            let r = 1.0 + 0.2 * sin(2.0 * angle);
+            Ok(Vec2::new(r * pm_numerics::cos(angle), r * sin(angle)))
+        },
+        |_, p, q| (p - q).length(),
+    )
+    .expect("a smooth closed curve")
+    .0;
+    let mut curves = vec![
+        (
+            PCurve::Ellipse2(Ellipse2::new(frame_at(Vec2::new(0.2, 0.1)), 1.5, 0.5)),
+            TAU,
+        ),
+        (PCurve::Nurbs2(std::sync::Arc::new(closed_spline)), 3.0),
+    ];
+    // The two ends of a preimage agree only within the accuracy of Newton, by a distance that changes with the size and
+    // the place of the circle: the preimage is closed whatever it is.
+    for r in [0.01, 0.1, 0.5, 1.0, 1.8] {
+        for center in [Vec2::ZERO, Vec2::new(0.3, -0.2), Vec2::new(-0.25, 0.35)] {
+            curves.push((circle(center, r), TAU));
+        }
+    }
+    for (curve, period) in curves {
+        // From any start, as a closed curve cut once is taken over one period from its cut.
+        for start in [0.0, 0.7] {
+            let pieces = flat.pieces(&curve, (start, start + period)).expect("pieces");
+            let [piece] = &pieces[..] else {
+                panic!("one piece: {pieces:?}")
+            };
+            assert_eq!((piece.ends, piece.lies_on, piece.exact), ([None, None], None, false));
+            let repeats = piece.pcurve.period().is_some_and(|p| same_parameter(p, period));
+            assert!(repeats, "{curve} from {start}: {:?}", piece.pcurve.period());
+            check(&flat, &curve, &pieces, LINEAR_RESOLUTION);
+        }
+    }
+}
+
+#[test]
+fn the_preimage_of_a_loop_with_a_corner_is_open() {
+    // A cubic from a corner around to it: it ends where it starts, but does not go on there as it began.
+    let flat = strained_patch();
+    let corners = vec![Vec2::ZERO, Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0), Vec2::ZERO];
+    let curve = PCurve::Nurbs2(std::sync::Arc::new(NurbsCurve2::bezier(corners).expect("a cubic")));
+    let pieces = flat.pieces(&curve, (0.0, 1.0)).expect("pieces");
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(pieces[0].pcurve.repeat(), None);
+    check(&flat, &curve, &pieces, LINEAR_RESOLUTION);
+}
+
+#[test]
+fn the_preimage_of_a_circle_around_a_pole_repeats_moved_by_exactly_the_period_of_the_surface() {
+    let (flat, _) = cap_over_its_pole();
+    let pole = flat.point(0, Vec2::new(0.0, FRAC_PI_2));
+    let around = circle(pole, 1.0);
+    let pieces = flat.pieces(&around, (0.0, TAU)).expect("pieces");
+    assert_eq!(pieces.len(), 1);
+    let pcurve = &pieces[0].pcurve;
+    assert!(pcurve.repeat().is_some_and(|p| same_parameter(p, TAU)));
+    let shift = pcurve.repeat_shift().expect("it repeats");
+    assert_eq!((shift.x.abs(), shift.y), (TAU, 0.0), "exactly one period of the sphere");
+    check(&flat, &around, &pieces, LINEAR_RESOLUTION);
+}
+
+#[test]
+fn the_preimage_of_a_closed_curve_around_the_centre_of_turns_about_a_point_is_open() {
+    // The band of the sphere from 40° to 60° north lies flat as a sector about a point, a turn wider than half a
+    // revolution. A circle about that point, taken from the cut around to it, runs around the band once and about a
+    // third: its two ends are one point of the flat on two turns, two places of the sphere.
+    let (lo, hi) = (40f64.to_radians(), 60f64.to_radians());
+    let origin = FlatOrigin {
+        patch: 0,
+        uv: Vec2::new(1.0, (lo + hi) / 2.0),
+    };
+    let flat = Flattening::new(vec![sphere_band(lo, hi)], Vec::new(), origin).expect("the band lies flat");
+    let Turns::About {
+        center, angle, middle, ..
+    } = flat.turns()
+    else {
+        panic!("turns about a point: {:?}", flat.turns())
+    };
+    assert!(angle.abs() > PI && angle.abs() < TAU, "{angle}");
+    let around = circle(center, (flat.point(0, origin.uv) - center).length());
+    let pieces = flat.pieces(&around, (middle - PI, middle + PI)).expect("pieces");
+    let [piece] = &pieces[..] else {
+        panic!("one piece: {pieces:?}")
+    };
+    assert_eq!((piece.ends, piece.pcurve.repeat()), ([None, None], None));
+    let surface = &flat.patches()[0].surface;
+    let at = |s: f64| {
+        let uv = piece.pcurve.eval(piece.scale * s + piece.shift);
+        surface.eval(uv.x, uv.y)
+    };
+    let gap = at(piece.range.0).dist(at(piece.range.1));
+    assert!(gap > 1.0, "two places of the sphere, {gap} apart");
+    check(&flat, &around, &pieces, LINEAR_RESOLUTION);
 }

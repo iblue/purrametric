@@ -15,7 +15,11 @@
 //!    patch: exactly where the inverse of the patch's map keeps its kind ([`Development::preimage`]), otherwise fitted
 //!    within [`pm_numerics::FIT_ACCURACY`] on the surface ([`pm_geometry::Surface::fit_pcurve`]). On a patch that
 //!    winds it lies in the window of the layout at its middle and may run on beyond it, as the image of a curve across
-//!    the seam of a cylinder continues.
+//!    the seam of a cylinder continues. The preimage of a part over a whole period of a closed curve whose two ends are
+//!    one point of the surface repeats with that period, moved by exactly the whole periods of the surface the part
+//!    winds around the patch by, and is closed where it winds around none. It is open where the part starts on a pole,
+//!    along whose line the parameters jump, and where it winds around the centre of turns about a point: it then ends
+//!    on another turn than it starts on, at another place of the Faces.
 //! 4. **Ends.** A part that ends where it crosses an edge names the lane of its patch and the parameter of the lane
 //!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it. A part
 //!    that lies on the image of a lane names it: it lies on that lane's edge.
@@ -23,10 +27,10 @@
 use std::cmp::Ordering;
 use std::f64::consts::PI;
 
-use pm_geometry::{Development, Frame, PCurve, PCurveEval, Plane};
+use pm_geometry::{Development, Frame, PCurve, PCurveEval, Plane, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, SolveError, Vec2, Vec3, clamp_exact, compare_exact,
-    compare_with_tolerance, part_bounds, same_parameter,
+    Box2, Comparison, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, clamp_exact, compare_exact, compare_with_tolerance,
+    part_bounds, same_parameter,
 };
 
 use super::boundary::moved;
@@ -367,12 +371,6 @@ impl Flattening {
                     track[k] = Some(from);
                 }
                 let track: Vec<Vec2> = track.into_iter().map(|uv| uv.expect("tracked above")).collect();
-                // A piece whose ends meet in the flat while its parameters come back a period on winds around the
-                // patch: its preimage is closed over the period, moved by it.
-                let closed = curve.eval(a.s).coincides(curve.eval(b.s), LINEAR_RESOLUTION);
-                let winding = closed
-                    .then(|| track[track.len() - 1] - track[0])
-                    .filter(|w| compare_with_tolerance(w.length(), 0.0, PARAMETER_RESOLUTION) == Comparison::Greater);
                 // Newton starts from a tracked place beside the point; not from one on a pole, where the derivative of
                 // the map along the pole line vanishes: a piece ends there, and the place on its other side serves.
                 let on_pole = |k: usize| self.pole_at(patch, back.apply(curve.eval(places[k]))).is_some();
@@ -384,6 +382,20 @@ impl Flattening {
                     track[if on_pole(above) { below } else { above }]
                 };
                 let surface = &self.patches[patch].surface;
+                // The preimage repeats where the image of the piece is a closed curve on the surface: the curve of the
+                // flat runs on smoothly across the ends of the piece, which is a whole period of it, and both ends are
+                // one point of the surface. It then moves by exactly the whole periods of the surface between the
+                // parameters of the ends, none where it winds around none; the track tells them only up to the
+                // accuracy of Newton. Both ends are one point of the flat, but two places of the Faces where the piece
+                // starts on the cut of turns about a point and winds around its centre: it ends on another turn. Open
+                // also where the piece starts on a pole: the parameters jump along the pole line there.
+                let (first, last) = (track[0], track[track.len() - 1]);
+                let repeats = curve.period().is_some_and(|period| same_parameter(period, b.s - a.s))
+                    && !on_pole(0)
+                    && surface
+                        .eval(first.x, first.y)
+                        .coincides(surface.eval(last.x, last.y), LINEAR_RESOLUTION);
+                let winding = repeats.then(|| surface.unrolled(Vec2::ZERO, last - first));
                 let (fit, _) = surface
                     .fit_pcurve(breaks, winding, |s| {
                         found(s, nearest(s))

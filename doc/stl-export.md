@@ -331,7 +331,7 @@ A sweep over the part tests like the STEP round trip: `cargo run --release -p pm
 - **Normals:** every written normal that is not zero has length 1 within the rounding to `f32` at 1 and lies on the side of the winding of its triangle.
 - **Determinism:** a second export is byte-identical, also after `Part::rebuild` into a new family of IDs.
 
-In the gate it runs on a few part tests (a plate with a hole, a loft, the apple from an arc ending on its axis, a groove that runs out across a seam, a SubD Body, a blend); over all part tests as an ignored test, before a push or after a change to the tessellation or the writer. A Body that fails is a finding about the tessellation or the writer, listed with the kinds of its Surfaces.
+In the gate it runs on a few part tests (a plate with a hole, a loft, the apple from an arc ending on its axis, a groove that runs out across a seam, a SubD Body, a blend, two circles raised on a doubly curved Face); over all part tests as an ignored test, before a push or after a change to the tessellation or the writer. A Body that fails is a finding about the tessellation or the writer, listed with the kinds of its Surfaces.
 
 ## Not part of this design
 

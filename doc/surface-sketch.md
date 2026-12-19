@@ -289,6 +289,8 @@ The sketch gets R from its feature as data, just as it gets its frame.
 
 **An image is split at a pole it runs through.** A PCurve cannot pass a pole, because u jumps there. Each piece ends on the pole, with u there the limit along the piece, as the kernel's intersection curves through a pole do.
 
+**The image of a closed curve is closed where its two ends are one point of the Face.** A circle, an ellipse or a closed spline runs on smoothly across its ends because it has a period. Where it lies on one Face as a whole and the two ends of its image are one point of the Surface, decided within the linear resolution as for every two points, its PCurve repeats with the period of the curve, also where it is fitted: moved by exactly the whole periods of the Surface that the curve winds around it by, and closed where it winds around none. So it becomes a ring Edge without a Vertex that has no seam. The whole periods are never the raw difference of the parameters at the ends, which agree only within the accuracy of Ψ_f. The two ends are always one point of the flat, but two points of the Face where they lie on two turns: a closed curve around the centre of turns about a point starts on the cut and ends on it one revolution on, on another turn. Its PCurve is open, as is that of a curve that starts on a pole, where u jumps.
+
 | Face | Entity in the flat | Image |
 |---|---|---|
 | a plane | every entity | the same entity: a line, a circle or an arc, an ellipse, a spline (Φ is a motion) |
