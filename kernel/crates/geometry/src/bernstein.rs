@@ -611,6 +611,76 @@ fn continued_controls<T: Copy, S: JetScalar>(
     blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (at(a), at(b)), out, blend, |n| n);
 }
 
+/// [`continued_controls`] of controls on ranges over [t0, t1] to [a, b], on their middles with a radius per control:
+/// the blossom of the middles by steps c ← c + (c′ − c) x at the middle of the range of each argument, and per step a
+/// bound of what the radii and the roundings add, carried along. With p = pₘ ± r_p, q = qₘ ± r_q and an argument
+/// x = xₘ ± r_x (also beyond [0, 1], where the part reaches beyond the piece), p (1 − x) + q x lies within
+/// (|1 − xₘ| + r_x) r_p + (|xₘ| + r_x) r_q + r_x |qₘ − pₘ| of pₘ + (qₘ − pₘ) xₘ, which the step computes within
+/// [`STEP_ROUNDINGS`] · u · max(1, |xₘ|) (|pₘ| + |qₘ|) and [`STEP_UNDERFLOW`] (the largest over the coordinates); every
+/// bound rounded up. The coefficients hold those of the polynomial over exactly [a, b] that every choice of the
+/// controls in their ranges gives, as the blossom in interval arithmetic does, at a fraction of its operations.
+///
+/// # Preconditions
+/// t0 < t1 and a ≤ b, all finite; the ranges are finite; `controls` has at most [`SEGMENT_CAPACITY`] entries and
+/// `out` as many.
+///
+/// # Cost
+/// O(n²) steps on numbers and on bounds, no allocation.
+fn continued_controls_around(
+    (t0, t1): (f64, f64),
+    controls: &[[Range; 3]],
+    (a, b): (f64, f64),
+    out: &mut [[Range; 3]],
+) {
+    let n = controls.len();
+    let width = Range::point(t1).minus(Range::point(t0));
+    let at = |x: f64| {
+        let fraction = Range::point(x).minus(Range::point(t0)).over(width);
+        let middle = fraction.middle();
+        (middle, fraction.reach_from(middle))
+    };
+    let mut around = [([0.0; 3], UpperBound::ZERO); SEGMENT_CAPACITY];
+    for (slot, c) in around.iter_mut().zip(controls) {
+        let middles = c.map(|r| r.middle());
+        let radius = (0..3).fold(UpperBound::ZERO, |r, d| r.larger(c[d].reach_from(middles[d])));
+        *slot = (middles, radius);
+    }
+    let mut blossomed = around;
+    // Magnitudes bounded from above: of a coordinate as it stands, of a difference as its range rounded outward.
+    let size = |p: &[f64; 3]| {
+        p.iter()
+            .fold(UpperBound::ZERO, |m, x| m.larger(UpperBound::new(x.abs())))
+    };
+    let apart = |p: f64, q: f64| UpperBound::new(Range::point(q).minus(Range::point(p)).largest_magnitude());
+    let rounding = UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0);
+    let step = |(p, rp): ([f64; 3], UpperBound), (q, rq): ([f64; 3], UpperBound), (x, rx): (f64, UpperBound)| {
+        let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x);
+        let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(apart(p[d], q[d])));
+        let (keep, take) = (apart(x, 1.0), UpperBound::new(x.abs()));
+        let reach = UpperBound::new(1.0).larger(take + rx);
+        let radius = (keep + rx) * rp
+            + (take + rx) * rq
+            + rx * spread
+            + rounding * reach * (size(&p) + size(&q))
+            + UpperBound::new(STEP_UNDERFLOW);
+        (middle, radius)
+    };
+    blossom_row::<SEGMENT_CAPACITY, _, _>(&around[..n], (at(a), at(b)), &mut blossomed[..n], step, |n| n);
+    for (slot, (middles, radius)) in out.iter_mut().zip(&blossomed[..n]) {
+        *slot = middles.map(|m| Range::around(m, radius.value()));
+    }
+}
+
+/// The roundings of one step a + (b − a) x of de Casteljau at a number x of any size, in units of
+/// u · max(1, |x|) (|a| + |b|) for u = 2⁻⁵³: the difference errs by u |b − a|, the product by u |(b − a) x| and the
+/// sum by u |a + (b − a) x|, together at most u |a| + 4u |b − a| |x| to the first order, five with the second order.
+/// Follows from the step ([`continued_controls_around`]).
+const STEP_ROUNDINGS: f64 = 5.0;
+
+/// An absolute bound of what the subnormal numbers add to one step of [`continued_controls_around`]: up to three halves
+/// of the least subnormal number, 2⁻¹⁰⁷⁴, below twice it. Follows from the format.
+const STEP_UNDERFLOW: f64 = 2.0 * f64::MIN_POSITIVE * f64::EPSILON;
+
 /// All restricted coefficients in interval arithmetic. Blossom
 /// symmetry permits evaluating their arguments in any order. Divide
 /// the coefficients evenly to share steps at both endpoints.
@@ -1338,7 +1408,8 @@ impl Segment<Vec3> {
     /// are finite and ordered. For a point the coefficients all enclose the value there.
     ///
     /// # Cost
-    /// O(K · degree³) interval operations, fixed buffers on the stack, no allocation.
+    /// O(K · degree²) interval operations for the derivatives and O(K · degree²) steps on numbers with a radius for
+    /// the blossoms ([`continued_controls_around`]), fixed buffers on the stack, no allocation.
     ///
     /// # Examples
     /// ```
@@ -1378,16 +1449,7 @@ impl Segment<Vec3> {
         }
         derivative_coefficient_ranges::<3, K>(&points[..=self.degree], domain, domain, |k, coefficients| {
             let mut out = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
-            continued_controls(
-                (Range::point(self.t0), Range::point(self.t1)),
-                coefficients,
-                part,
-                &mut out,
-                |p, q, t: Range| {
-                    let left = Range::point(1.0).minus(t);
-                    std::array::from_fn(|i| p[i].times(left).plus(q[i].times(t)))
-                },
-            );
+            continued_controls_around(domain, coefficients, part, &mut out[..coefficients.len()]);
             visit(k, &out[..coefficients.len()]);
         });
     }
@@ -2654,6 +2716,64 @@ mod tests {
     use pm_numerics::{Box3, bernstein_value_and_slope};
 
     use super::*;
+
+    #[test]
+    fn the_blossom_on_middles_holds_that_on_ranges_inside_the_piece_and_beyond() {
+        // The special case against the general one: per part, inside the piece and reaching beyond it on either side,
+        // the coefficients on middles with a radius meet those of the blossom in interval arithmetic, are not much
+        // wider, and hold the coefficients of choices of the controls within their ranges.
+        let (t0, t1) = (0.5, 2.0);
+        let middles: [Vec3; 6] = std::array::from_fn(|i| {
+            let x = i as f64;
+            Vec3::new(1.0 + 0.3 * x, -0.7 * x + 0.05 * x * x, 2.0 - 0.1 * x * x * x)
+        });
+        let radius = 1e-9;
+        let controls: [[Range; 3]; 6] =
+            std::array::from_fn(|i| middles[i].coordinates().map(|c| Range::around(c, radius)));
+        for part in [(0.5, 2.0), (0.7, 1.1), (1.9, 2.0), (0.2, 0.9), (1.5, 2.6), (0.0, 3.0)] {
+            let mut around = [[Range::point(0.0); 3]; 6];
+            continued_controls_around((t0, t1), &controls, part, &mut around);
+            let mut ranges = [[Range::point(0.0); 3]; 6];
+            continued_controls(
+                (Range::point(t0), Range::point(t1)),
+                &controls,
+                part,
+                &mut ranges,
+                |p, q, t: Range| {
+                    let left = Range::point(1.0).minus(t);
+                    std::array::from_fn(|i| p[i].times(left).plus(q[i].times(t)))
+                },
+            );
+            for (a, r) in around.iter().zip(&ranges) {
+                for d in 0..3 {
+                    assert!(a[d].meet_exact(r[d]).is_some(), "{part:?}: {a:?} meets {r:?}");
+                    let (wa, wr) = (a[d].hi() - a[d].lo(), r[d].hi() - r[d].lo());
+                    assert!(wa <= 2.0 * wr + 1e-13, "{part:?}: {wa} against {wr}");
+                }
+            }
+            for corner in 0..4_usize {
+                let chosen: Vec<Vec3> = middles
+                    .iter()
+                    .enumerate()
+                    .map(|(i, m)| {
+                        let sign = if (i + corner) % 2 == 0 { 1.0 } else { -1.0 };
+                        *m + Vec3::new(sign, -sign, sign) * (radius * 0.9)
+                    })
+                    .collect();
+                let continued = Segment::polynomial(t0, t1, &chosen).continued_over(part.0, part.1);
+                for (a, c) in around.iter().zip(&continued.points[..6]) {
+                    for (d, x) in c.coordinates().into_iter().enumerate() {
+                        let slack = 1e-13 * (1.0 + x.abs());
+                        assert!(
+                            a[d].lo() - slack <= x && x <= a[d].hi() + slack,
+                            "{part:?}: {x} in {:?}",
+                            a[d]
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_hermite_piece_meets_the_derivatives_at_both_ends_and_is_the_quintic_of_the_pieces_at_degree_five() {
