@@ -20,7 +20,7 @@ app/                    npm workspace of the UI
   public                the files every app serves as they are: the bundled fonts with their licenses
   e2e                   end-to-end tests with Playwright
 desktop/                the desktop app (Tauri 2), a Cargo workspace of its own: the shell, its configuration, icons and packaging
-.github/workflows       desktop.yml builds the packages of the desktop app on every system, started by hand
+.github/workflows       desktop.yml builds the packages of the desktop app on every system; a tag `v<version>` releases them
 doc/features.md         what the kernel and the UI can do, feature by feature
 doc/writing-docs.md     how the code is documented (English)
 doc/ui                  documentation of the UI (English), e.g. the Command Toolbar and the rules for the icons

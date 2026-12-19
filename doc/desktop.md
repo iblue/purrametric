@@ -72,6 +72,6 @@ Flatpak and Snap run the app in a sandbox. The webview opens a file through the 
 ## Open points
 
 - **Signing:** packages are not signed. macOS builds are signed ad hoc (Gatekeeper asks the user to allow the app); Windows shows SmartScreen. Signing needs a Developer ID (Apple, with notarization) and a code-signing certificate (Windows); both are secrets of the CI, not of the repository.
-- **Automatic builds:** the workflow `.github/workflows/desktop.yml` runs the script on one runner per operating system, but only when started by hand.
+- **Automatic builds:** the workflow `.github/workflows/desktop.yml` runs the script on one runner per operating system, but only for a tag or when started by hand, not for every push.
 - **FreeBSD** is built in a virtual machine of the CI; its webview (WebKitGTK from the ports) is not tested.
 - **Headless CLI** (scripts and export without a window) is not part of this; it is a feature of its own.

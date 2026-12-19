@@ -1,10 +1,13 @@
 # Builds the packages of the desktop app with tools/package.sh on one runner per operating system and processor, and
-# gathers them with one list of checksums into the artifact `desktop-packages`. Runs only when started by hand
-# (Actions → Desktop packages → Run workflow): no push or pull request starts it.
+# gathers them with one list of checksums into the artifact `desktop-packages`. A pushed tag `v<version>`, the version
+# being that of the application (app/apps/web/package.json), also publishes them as the release of that tag, once every
+# runner has succeeded. Started by hand (Actions → Desktop packages → Run workflow) it only builds.
 name: Desktop packages
 
 on:
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
@@ -14,7 +17,17 @@ env:
   TAURI_CLI_VERSION: 2.13.1
 
 jobs:
+  # A tag that does not name the application's version ends the run before anything is built.
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag names the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version app/apps/web/package.json)"
+
   package:
+    needs: version
     name: ${{ matrix.name }}
     strategy:
       fail-fast: false
@@ -36,8 +49,8 @@ jobs:
             runner: macos-15
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
       - name: Linux prerequisites
@@ -61,7 +74,7 @@ jobs:
         # Each runner builds its own system's targets; Linux x86_64 could cross-compile the Windows ones as well, which
         # the Windows runner builds with the MSI.
         run: tools/package.sh --out dist/desktop ${{ matrix.targets }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.name }}
           path: |
@@ -70,13 +83,16 @@ jobs:
           if-no-files-found: error
 
   freebsd:
+    needs: version
     name: freebsd-x86_64
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: vmactions/freebsd-vm@v1
         with:
           release: '14.3'
+          # Linking the kernel and the shell as one unit takes about 6 GB (tools/package.sh); the runner has 16 GB.
+          mem: 12288
           usesh: true
           envs: TAURI_CLI_VERSION
           prepare: |
@@ -86,7 +102,9 @@ jobs:
             . "$HOME/.cargo/env"
             cargo install "tauri-cli@$TAURI_CLI_VERSION" --locked
             bash tools/package.sh --out dist/desktop
-      - uses: actions/upload-artifact@v4
+            # What the machine copies back to the runner is only the packages.
+            rm -rf desktop/target app/node_modules
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-freebsd-x86_64
           path: |
@@ -98,15 +116,37 @@ jobs:
     needs: [package, freebsd]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: desktop-*
           merge-multiple: true
           path: dist
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-packages
           path: dist/*
           if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: checksums
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-packages
+          path: dist
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # A version with a suffix (`2.0.0-alpha.1`) is a prerelease.
+        run: |
+          prerelease=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Purrametric ${GITHUB_REF_NAME#v}" \
+            --generate-notes "${prerelease[@]}" dist/*
