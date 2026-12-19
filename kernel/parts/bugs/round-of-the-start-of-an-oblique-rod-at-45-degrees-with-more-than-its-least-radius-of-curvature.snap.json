@@ -1,0 +1,84 @@
+{
+  "test": "bugs/round-of-the-start-of-an-oblique-rod-at-45-degrees-with-more-than-its-least-radius-of-curvature",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.TooBig"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7068.583470577033,
+      "area": 2645.5478469454783,
+      "centroid": [
+        20.0,
+        1.1556737442143758e-16,
+        20.0
+      ],
+      "min": [
+        -7.500010000075003,
+        -7.500009999999999,
+        -7.500010000075003
+      ],
+      "max": [
+        47.50001000007501,
+        7.500009999999999,
+        47.50001000007501
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 1
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 344,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 1,
+        "Projections": 1,
+        "QuadratureIntervals": 8,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 877,
+        "CurveEvaluations": 18500,
+        "Fits": 1,
+        "MatrixRounds": 814,
+        "NewtonSolves": 1710,
+        "NewtonSteps": 1996,
+        "NotConverged": 4,
+        "Projections": 1,
+        "QuadratureIntervals": 89,
+        "SurfaceEvaluations": 10706
+      }
+    }
+  ]
+}

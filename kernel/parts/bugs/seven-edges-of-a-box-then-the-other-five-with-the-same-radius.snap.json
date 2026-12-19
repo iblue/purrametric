@@ -12,12 +12,12 @@
       "edges": 48,
       "vertices": 24,
       "genus": 0,
-      "volume": 7919671.752260671,
-      "area": 226735.17220951075,
+      "volume": 7919671.752260675,
+      "area": 226735.17220951073,
       "centroid": [
-        1.3799508667179636e-15,
+        -2.5627658953333596e-15,
         -100.00000000000001,
-        5.914075143076987e-16
+        4.336988438256454e-15
       ],
       "min": [
         -100.0,
@@ -69,43 +69,43 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 384,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 100,
-        "CurveEvaluations": 7878,
+        "Classifications": 116,
+        "CurveEvaluations": 9072,
         "CurveSurfaceIntersections": 88,
         "Fits": 6,
         "IsolationParts": 7617,
-        "LeafCopies": 21,
+        "LeafCopies": 36,
         "MatrixRounds": 554,
-        "NewtonSolves": 58,
-        "NewtonSteps": 98,
-        "Projections": 615,
-        "RootSteps": 498,
-        "SurfaceEvaluations": 6859,
+        "NewtonSolves": 76,
+        "NewtonSteps": 118,
+        "Projections": 751,
+        "RootSteps": 609,
+        "SurfaceEvaluations": 7219,
         "SurfaceIntersections": 18
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 126,
-        "CurveEvaluations": 18983,
+        "Classifications": 128,
+        "CurveEvaluations": 20130,
         "CurveSurfaceIntersections": 100,
         "Fits": 26,
         "IsolationParts": 14224,
-        "LeafCopies": 50,
+        "LeafCopies": 78,
         "MatrixRounds": 1716,
-        "NewtonSolves": 130,
-        "NewtonSteps": 155,
-        "Projections": 1864,
-        "RootSteps": 1670,
-        "SurfaceEvaluations": 17640,
+        "NewtonSolves": 238,
+        "NewtonSteps": 263,
+        "Projections": 1939,
+        "RootSteps": 1814,
+        "SurfaceEvaluations": 18345,
         "SurfaceIntersections": 22
       }
     }

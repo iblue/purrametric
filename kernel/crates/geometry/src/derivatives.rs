@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2,
-    Vec3, classify, compare_exact, compare_with_tolerance, sqrt,
+    Vec3, classify, compare_exact, compare_with_tolerance, smallest_exact, sqrt,
 };
 
 use crate::domain::ParameterAxis;
@@ -1130,13 +1130,78 @@ impl Principal {
     /// assert!(!principal.clears(-3.0) && !principal.clears(-4.0));
     /// ```
     pub fn clears(&self, distance: f64) -> bool {
-        [self.k1, self.k2].into_iter().all(|curvature| {
+        self.radii_towards(distance)
+            .all(|radius| Principal::radius_clears(radius, distance.abs()))
+    }
+
+    /// On which side of the nearest centre of curvature the offset of the surface by `distance` along its normal lies,
+    /// the shortest principal radius it moves towards against its length: `Greater` short of every centre, `Within` at
+    /// one, where the offset collapses and a ball of that radius touches the surface along a curve, `Less` beyond one,
+    /// where the offset is turned inside out and a ball of that radius that touches the surface here crosses it.
+    ///
+    /// Tells a ball that is too large for a surface from one that just fits it, which [`Principal::clears`] does not:
+    /// that asks whether the offset is a surface, with room for the least size of a feature.
+    ///
+    /// # Preconditions
+    /// `distance` is finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::FundamentalForms;
+    /// use pm_numerics::Comparison;
+    ///
+    /// // A cylinder of radius 2 with the normal outwards: inwards its axis lies at 2, outwards there is no centre.
+    /// let forms = FundamentalForms { e: 4.0, f: 0.0, g: 1.0, l: -2.0, m: 0.0, n: 0.0 };
+    /// let sides = [-1.5, -2.0, -2.5, 2.5].map(|distance| forms.principal().side_of_centre(distance));
+    /// assert_eq!(sides, [Comparison::Greater, Comparison::Within, Comparison::Less, Comparison::Greater]);
+    /// ```
+    pub fn side_of_centre(&self, distance: f64) -> Comparison {
+        let shortest = smallest_exact(
+            self.radii_towards(distance),
+            f64::INFINITY,
+            "principal radii at one point, the shorter of which the offset reaches first; a tie changes nothing",
+        );
+        compare_with_tolerance(shortest, distance.abs(), LINEAR_RESOLUTION)
+    }
+
+    /// The least factor by which the offset of the surface by `distance` along its normal scales a principal direction:
+    /// 1 − `distance` · k for the curvature that shrinks it most. 1 where the surface is flat, between 0 and 1 short of
+    /// a centre of curvature, 0 at one, where the offset collapses, and negative beyond it, where the offset is turned
+    /// inside out ([`Principal::side_of_centre`] tells these places apart at the linear resolution).
+    ///
+    /// Without a unit and finite also where a principal radius is infinite, so that it can be compared along a curve
+    /// on the surface to find where it is least.
+    ///
+    /// # Preconditions
+    /// `distance` is finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::FundamentalForms;
+    ///
+    /// // A cylinder of radius 2 with the normal outwards: inwards the offset by 1 halves the circle, the one by 2 is
+    /// // its axis; outwards and along the axis nothing shrinks.
+    /// let forms = FundamentalForms { e: 4.0, f: 0.0, g: 1.0, l: -2.0, m: 0.0, n: 0.0 };
+    /// let stretches = [-1.0, -2.0, -3.0, 1.0].map(|distance| forms.principal().stretch(distance));
+    /// assert_eq!(stretches, [0.5, 0.0, -0.5, 1.0]);
+    /// ```
+    pub fn stretch(&self, distance: f64) -> f64 {
+        smallest_exact(
+            [self.k1, self.k2].map(|curvature| 1.0 - distance * curvature),
+            f64::INFINITY,
+            "the scales of the principal directions at one point, the smaller of which counts; a tie changes nothing",
+        )
+    }
+
+    /// The principal radii of curvature whose centres lie on the side the offset by `distance` moves to.
+    fn radii_towards(&self, distance: f64) -> impl Iterator<Item = f64> {
+        [self.k1, self.k2].into_iter().filter_map(move |curvature| {
             let towards = compare_exact(
                 curvature * distance,
                 0.0,
                 "the product of a curvature and a distance: positive where both have one sign",
             ) == Ordering::Greater;
-            !towards || Principal::radius_clears(1.0 / curvature.abs(), distance.abs())
+            towards.then(|| 1.0 / curvature.abs())
         })
     }
 
@@ -1957,6 +2022,59 @@ mod tests {
         let principal = forms.principal();
         assert!(principal.umbilic);
         assert_eq!((principal.k1, principal.k2), (0.0, 0.0));
+    }
+
+    #[test]
+    fn an_offset_lies_short_of_at_or_beyond_the_centre_of_curvature_on_its_side() {
+        // A saddle: the radius 2 towards the normal, the radius 4 against it.
+        let saddle = FundamentalForms {
+            e: 1.0,
+            f: 0.0,
+            g: 1.0,
+            l: 0.5,
+            m: 0.0,
+            n: -0.25,
+        }
+        .principal();
+        for (distance, side) in [
+            (0.0, Comparison::Greater),
+            (1.9, Comparison::Greater),
+            (2.0, Comparison::Within),
+            (2.0 + 2.0 * LINEAR_RESOLUTION, Comparison::Less),
+            (-3.9, Comparison::Greater),
+            (-4.0, Comparison::Within),
+            (-5.0, Comparison::Less),
+        ] {
+            assert_eq!(saddle.side_of_centre(distance), side, "{distance}");
+            // The least stretch has the sign of that side, 1 − d/2 towards the normal and 1 + d/4 against it.
+            let stretch = saddle.stretch(distance);
+            let expected = if distance > 0.0 {
+                1.0 - distance / 2.0
+            } else {
+                1.0 + distance / 4.0
+            };
+            assert!((stretch - expected).abs() <= 1e-12, "{distance}: {stretch}");
+            assert!(side == Comparison::Within || (stretch > 0.0) == (side == Comparison::Greater));
+            assert_eq!(saddle.negated().stretch(-distance), stretch, "{distance}");
+            // The opposite normal sees the same centres at the opposite distances.
+            assert_eq!(saddle.negated().side_of_centre(-distance), side, "{distance}");
+            // Only an offset short of every centre can be a surface.
+            assert!(!saddle.clears(distance) || side == Comparison::Greater, "{distance}");
+        }
+        // The nearer of two centres on one side counts.
+        let dome = FundamentalForms {
+            e: 1.0,
+            f: 0.0,
+            g: 1.0,
+            l: 0.5,
+            m: 0.0,
+            n: 0.25,
+        }
+        .principal();
+        assert_eq!(
+            [1.0, 3.0, 5.0].map(|d| dome.side_of_centre(d)),
+            [Comparison::Greater, Comparison::Less, Comparison::Less]
+        );
     }
 
     #[test]

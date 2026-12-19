@@ -4126,10 +4126,11 @@ fn verify_springs(pieces: &mut [TracedPiece], world: &World) -> Result<(), Blend
 /// is met by its blend there.
 ///
 /// # Errors
-/// [`BlendError::NoSection`]; [`BlendError::NoCap`] where a contact curve does not leave its support within the
-/// extension beyond the end of its chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension;
-/// [`BlendError::Overflow`] where the options allow no resolution of an overflow; [`BlendError::IntersectionFailed`]
-/// where a crossing fails; [`BlendError::Unsupported`] for what this path does not resolve (see the module).
+/// [`BlendError::NoSection`], a geometric limit on a closed chain where the supports alone prove one ([`reported`]);
+/// [`BlendError::NoCap`] where a contact curve does not leave its support within the extension beyond the end of its
+/// chain; [`BlendError::CannotExtend`] where a blend surface ends before the extension; [`BlendError::Overflow`] where
+/// the options allow no resolution of an overflow; [`BlendError::IntersectionFailed`] where a crossing fails;
+/// [`BlendError::Unsupported`] for what this path does not resolve (see the module).
 ///
 /// # Cost
 /// Per edge B1, two contact curves over its piece and their crossings with the loops of their supports.
@@ -4171,12 +4172,72 @@ pub(super) fn trace(
                 options.no_roll_edges.push(crossed);
             }
             Err(BlendError::Unsupported(BlendUnsupported::Overflow(edge, crossed))) if keeps_or_fails(&options) => {
-                return Err(first.unwrap_or(BlendError::Overflow(edge, crossed)));
+                return Err(reported(
+                    world,
+                    chains,
+                    first.unwrap_or(BlendError::Overflow(edge, crossed)),
+                ));
             }
             // A sheet reaching farther or a notch is one more try: its failure says less than the first.
-            Err(failure) => return Err(first.unwrap_or(failure)),
+            Err(failure) => return Err(reported(world, chains, first.unwrap_or(failure))),
         }
     }
+}
+
+/// The failure `failure` of the round of `chains` as the operation reports it, once no construction builds the band.
+/// The band of a closed chain on which the blend runs out nowhere has no end: nothing but its own run ends it. So where
+/// the supports alone prove that it has no cross section at a place of any Edge of that chain ([`proved_limit`]), that
+/// place is the geometric limit of the round, asked of the failing Edge first and then of the others in the order of
+/// the chain. Any other failure is reported as it is: on any other chain an end, a run-out or a neighbour may end the
+/// band before such a place, so there the unresolved calculation stays.
+///
+/// # Cost
+/// O(edges of the chains), and for an unresolved [`BlendError::NoSection`] on a closed chain the proofs of its Edges
+/// up to the first that proves a limit.
+fn reported(world: &World, chains: &[Chain], failure: BlendError) -> BlendError {
+    let BlendError::NoSection(edge, stop) = &failure else {
+        return failure;
+    };
+    let Some(chain) = chains.iter().find(|c| c.closed && c.edges.contains(edge)) else {
+        return failure;
+    };
+    if chain.run_outs.values().flatten().any(Option::is_some) {
+        return failure;
+    }
+    if stop.rejection.is_none() {
+        return failure;
+    }
+    let first = chain
+        .edges
+        .iter()
+        .position(|e| e == edge)
+        .expect("the chain holds the Edge it was found by");
+    let (from, before) = (&chain.edges[first..], &chain.edges[..first]);
+    from.iter()
+        .chain(before)
+        .find_map(|&e| proved_limit(world, e, chain).map(|place| BlendError::NoSection(e, SectionStop::limit(place))))
+        .unwrap_or(failure)
+}
+
+/// The place of `edge` at which the supports of its blend in `chain` alone prove that the blend has no cross section
+/// ([`BlendSurface::proved_limit`]), from the start of the Edge on.
+///
+/// # Preconditions
+/// `edge` is an Edge of `chain`, on which the blend runs out at neither end.
+///
+/// # Cost
+/// That of [`BlendSurface::proved_limit`] over the Edge.
+fn proved_limit(world: &World, edge: EdgeId, chain: &Chain) -> Option<f64> {
+    let e = world.edge(edge);
+    let [left, right] = support_lanes(e, chain.convex);
+    let range = (e.t0(), e.t1());
+    BlendSurface::proved_limit(
+        [edge_support(left, chain.convex), edge_support(right, chain.convex)],
+        chain.section_along(edge),
+        e.curve().clone(),
+        range,
+        [left.pcurve().eval(range.0), right.pcurve().eval(range.0)],
+    )
 }
 
 /// How one pass of [`trace_reaching`] ended.
@@ -14412,8 +14473,8 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{
-        BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, SectionStop, Surface,
-        SurfaceCurve, SurfaceEval,
+        BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, SectionRejection, SectionStop,
+        Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_numerics::{
         Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Range, Vec2, Vec3, same_parameter,
@@ -14425,8 +14486,9 @@ mod tests {
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
         blend_of_edge, cap_reach, change_place, changes_at_one_cross_section, cliff_support, crosses_chain_square,
         end_beyond, end_widths, first_change, is_own_end, left_along_edge, meets_the_extension, on_edge_within,
-        parts_on_support, support_change, surface_failure, trace, uncapped_failure, wedge_place,
+        parts_on_support, reported, support_change, surface_failure, trace, uncapped_failure, wedge_place,
     };
+    use crate::blend::definition::RunOut;
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
@@ -15256,6 +15318,49 @@ mod tests {
             .expect("the cylinder has its top rim");
         let traced = traced(&world, body, rim);
         (world, traced)
+    }
+
+    /// Once no construction builds the band, the supports prove a limit only on a chain that nothing but its own run
+    /// ends. Around the top rim of a column of radius 2 a ball of 3 crosses the mantle everywhere, and an unresolved
+    /// section there becomes that limit. The same chain taken as open, or with its blend running out at an end of its
+    /// Edge, keeps the unresolved section, and so does a ball of 1.5, which fits; a limit stays as it is.
+    #[test]
+    fn only_a_chain_that_nothing_but_its_run_ends_turns_an_unresolved_section_into_a_proved_limit() {
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 2.0, 0.0, 10.0);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && e.curve().eval(0.0).z > 5.0)
+            .map(|e| e.id())
+            .expect("the cylinder has its top rim");
+        let options = BlendOptions::default();
+        let chained = |radius: f64| {
+            let spec = BlendChainSpec {
+                edges: vec![rim],
+                section: Arc::new(BlendSection::circular(Law::Constant(radius))),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            };
+            let propagate = (|_| options.propagation.follows_tangents(), options.propagation.kink());
+            chains(&world, body, &[spec], propagate).expect("the rim is a chain")
+        };
+        let unresolved = BlendError::NoSection(rim, SectionStop::unresolved(0.0, SectionRejection::Guide));
+        let too_big = chained(3.0);
+        assert!(too_big[0].closed && too_big[0].run_outs.values().flatten().all(Option::is_none));
+        match reported(&world, &too_big, unresolved.clone()) {
+            BlendError::NoSection(edge, stop) => assert!(edge == rim && stop.rejection.is_none(), "{stop:?}"),
+            other => panic!("a limit of the mantle, got {other:?}"),
+        }
+        let mut open = too_big.clone();
+        open[0].closed = false;
+        assert_eq!(reported(&world, &open, unresolved.clone()), unresolved);
+        let mut running_out = too_big.clone();
+        running_out[0].run_outs.insert(rim, [Some(RunOut::Tangent), None]);
+        assert_eq!(reported(&world, &running_out, unresolved.clone()), unresolved);
+        assert_eq!(reported(&world, &chained(1.5), unresolved.clone()), unresolved);
+        let limit = BlendError::NoSection(rim, SectionStop::limit(1.0));
+        assert_eq!(reported(&world, &too_big, limit.clone()), limit);
     }
 
     #[test]

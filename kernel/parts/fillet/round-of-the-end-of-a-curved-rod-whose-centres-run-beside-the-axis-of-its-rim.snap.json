@@ -1,0 +1,84 @@
+{
+  "test": "fillet/round-of-the-end-of-a-curved-rod-whose-centres-run-beside-the-axis-of-its-rim",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7090.529343921911,
+      "area": 2185.3332600207655,
+      "centroid": [
+        3.0853362761780794,
+        2.147158201681435e-12,
+        19.610228937945617
+      ],
+      "min": [
+        -7.500010000000001,
+        -7.536326039044509,
+        -3.9799809679950013
+      ],
+      "max": [
+        16.2572516323774,
+        7.5365000643374636,
+        41.61156679386267
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 343,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 2,
+        "Projections": 1,
+        "QuadratureIntervals": 8,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 529,
+        "Classifications": 6,
+        "CurveEvaluations": 14560,
+        "Fits": 1,
+        "LeafCopies": 12,
+        "MatrixRounds": 162,
+        "NewtonSolves": 1010,
+        "NewtonSteps": 532,
+        "NotConverged": 10,
+        "Projections": 8,
+        "QuadratureIntervals": 2,
+        "SurfaceEvaluations": 11293
+      }
+    }
+  ]
+}

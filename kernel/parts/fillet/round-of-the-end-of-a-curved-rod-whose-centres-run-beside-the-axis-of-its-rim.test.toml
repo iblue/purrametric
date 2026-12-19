@@ -1,0 +1,13 @@
+# Volume, area and centroid checked against the flux through the wall, the band and the remaining disc (divergence theorem), integrated from the spline and the two radii alone.
+description = "The end of a rod of radius 7.5 along a spline that leaves its profile at a right angle, rounded with 7.45. The centres of the ball go around the path of the rod at the distance 0.05, while that path passes 0.057 beside the axis of the rim at their height. So they do not go around that axis, and the normal planes of the rim cannot carry the sections."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 7090.529330
+area = 2185.333258
+centroid = [3.085336, 0.0, 19.610229]

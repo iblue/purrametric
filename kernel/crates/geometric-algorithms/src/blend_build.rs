@@ -254,6 +254,95 @@ pub(crate) fn defined(
 /// data to a window, and the questions to it that need an exact cross section. The geometry evaluates the surface on
 /// its data; what solves a cross section is here.
 pub trait GeometricAlgorithmsBlendSurface {
+    /// A place of `edge` in `range` at which the supports `left` and `right` alone prove that a blend with the cross
+    /// section `section` has none: where the ball that touches both lies beyond a centre of curvature of one of them
+    /// and so crosses that support. How far a construction of the band gets is not asked, and where a Face on a
+    /// support ends neither.
+    ///
+    /// The balls are followed by the travel of a contact point, at each station that of the support whose offset the
+    /// ball shrinks most, which stays regular where the centre and the other contact stand still at a centre of
+    /// curvature of that support; so the order of the supports does not matter wherever the parameters of both are
+    /// regular along the walk. A sphere beside a support without a signed distance in closed form keeps the frame it is
+    /// given, also where a pole of it lies between `edge` and the contacts, and a contact across that pole is out of
+    /// the reach of Newton: under a dome whose pole lies on the axis of a rim, whether the walk proves depends on where
+    /// it starts and on which support is `left` (open). The walk starts at the first ball along the run whose contact
+    /// on `left`, or where there is none on `right`, lies in a normal plane of `edge`, tried from the start of `range`
+    /// on a step of a march apart, each grown from the seeds `seeds`, the parameters of the start of `edge` on both
+    /// supports, the largest ball at one place starting the continuation at the next. It goes ahead to where it has
+    /// covered the run: where its contact leaves an open run past an end after it was on it, or where it comes back to
+    /// its seed. On an open run it also goes back from the seed. A station belongs to the run where the place of `edge`
+    /// beside the contact it follows lies in `range`, however far the run turns; for a ball beyond a centre of
+    /// curvature that is its contact on the support it crosses. Beside an end of an open run the contact it follows may
+    /// change sides, and its place may leave the run and come back; the walk ends where it first leaves. At each
+    /// station both supports are asked. The walk follows the least stretch of their offsets (`Principal::stretch` of
+    /// the geometry) and narrows each of its least values down to a short step, so that no stretch beyond a centre of
+    /// curvature between two of its stations is missed, unless the stretch of the other support lies lower at both,
+    /// within what the least value rises over a step, a thousandth on a rod; it bisects back to the first contact
+    /// beyond one. A ball that only reaches a centre of curvature within the linear resolution is not beyond it.
+    ///
+    /// # Returns
+    /// The place of `edge` beside the contact on the crossed support of the first such ball on the run that the walk
+    /// meets, in `range`; empty where nothing is proved: the walk finds no ball beyond a centre of curvature, no ball
+    /// along the run has its contact on either support across it, or the blend is not one of a constant ball between
+    /// two Surfaces. The contacts of a ball many times the radius of a rod lie far along its wall, across the rim from
+    /// a window of its normal planes only, which narrows as the ball grows. The places tried miss it where it is
+    /// narrower than their step, and the search misses it where its continuation from the largest ball of the place
+    /// before keeps a ball across the window without reaching the full radius, since the ball is then not grown from
+    /// `edge` there.
+    ///
+    /// # Preconditions
+    /// `range` has increasing ends in the domain of `edge`, and `seeds` are the parameters of `edge` at the start of
+    /// `range` on the supports.
+    ///
+    /// # Cost
+    /// The length of `edge` over `range`. The seed, on each support in turn until one has it: per place tried a Newton
+    /// solve for the smallest ball and one for the largest ball of the place before, then the continuation in the
+    /// radius from there, about three solves in all, one of them refused, where the scale at which the ball stops
+    /// existing moves by less than 2⁻ᴷ to the next place (`BLEND_MARCH_HALVINGS`), and at most about 5 K + 3 where it
+    /// moves far; as many places as steps of a march cover the run, at most `BLEND_MARCH_STEPS`, and a continuation
+    /// from `edge` where the full radius is reached. Where no ball of the full radius exists along the run, that search
+    /// of both supports is the whole cost, at most about 2 (5 K + 3) `BLEND_MARCH_STEPS` solves. Then at most two
+    /// walks, each of at most `BLEND_MARCH_STEPS` Newton solves of the section system for every `BLEND_MARCH_STEPS`
+    /// steps of a tenth of the radius that the length asks, with the curvatures of both supports and two feet on `edge`
+    /// at each, and those of narrowing per least value of the stretch. A walk whose steps have to be much shorter than
+    /// a tenth of the radius over much of the run ends before it covers it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+    /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Circle, Curve, Cylinder, Frame, Law};
+    /// use pm_geometry::{NormalSide, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use std::f64::consts::TAU;
+    /// use std::sync::Arc;
+    ///
+    /// // The inside of the rim of a Cylinder of radius 2 under its top: a ball of 3 crosses the mantle everywhere,
+    /// // already at the start; a ball of 1.9 rolls around it.
+    /// let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let top = Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let proved = |r: f64| {
+    ///     BlendSurface::proved_limit(
+    ///         [
+    ///             BlendSupport::Surface(Surface::Cylinder(Cylinder::new(axis, 2.0)), NormalSide::Negative),
+    ///             BlendSupport::Surface(Surface::Plane(Plane::new(top)), NormalSide::Negative),
+    ///         ],
+    ///         Arc::new(BlendSection::circular(Law::Constant(r))),
+    ///         Curve::Circle(Circle::new(top, 2.0)),
+    ///         (0.0, TAU),
+    ///         [Vec2::new(0.0, 3.0), Vec2::new(2.0, 0.0)],
+    ///     )
+    /// };
+    /// assert!(proved(3.0).is_some_and(|place| place.abs() < 1e-9));
+    /// assert_eq!(proved(1.9), None);
+    /// ```
+    fn proved_limit(
+        supports: [BlendSupport; 2],
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        seeds: [Vec2; 2],
+    ) -> Option<f64>;
+
     /// Rolls between two known terminal sections on open supports. The
     /// two pairs of contact parameters are in support order, at the start
     /// and end of `range`. The order from left to right orients the march
@@ -652,6 +741,22 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         };
         let build = BlendBuild::new(def.solved_in(frames), None)?;
         Build::of(&build).between_contacts(end)
+    }
+
+    fn proved_limit(
+        [left, right]: [BlendSupport; 2],
+        section: Arc<BlendSection>,
+        edge: Curve,
+        range: (f64, f64),
+        seeds: [Vec2; 2],
+    ) -> Option<f64> {
+        let start = BlendStart::Edge(seeds);
+        let definition = frames::framed(BlendDefinition::new(left, right, section, edge, range, start).ok()?);
+        if !guide::can_follow_centres(&definition) {
+            return None;
+        }
+        let build = BlendBuild::new(definition, None).ok()?;
+        Build::of(&build).proved_limit()
     }
 
     fn new(

@@ -40,6 +40,10 @@ pub const BLEND_MARCH_HALVINGS: usize = 10;
 /// fold of the path of the ball.
 pub const BLEND_MARCH_STEPS: usize = 1 << BLEND_MARCH_HALVINGS;
 
+/// The first scale of the radius in a continuation from radius 0 ([`Build::grown`]), and its shortest step: 2⁻ᴷ, K
+/// halvings ([`BLEND_MARCH_HALVINGS`]).
+pub(super) const FIRST_SCALE: f64 = 1.0 / BLEND_MARCH_STEPS as f64;
+
 /// Why a step of the march ([`Build::march`]) was refused.
 enum Refused {
     /// Newton found a solution, but its ball turned, or Newton moved it from the predictor, further than a step may
@@ -149,13 +153,30 @@ impl Offsets {
     /// # Cost
     /// O(1).
     pub(super) fn equations(&self, point: Vec3, normal: Vec3) -> ([f64; 4], [[f64; 4]; 4]) {
+        let row = [self.columns[0].dot(normal), self.columns[1].dot(normal), 0.0, 0.0];
+        self.closed_by((self.centres[0] - point).dot(normal), row)
+    }
+
+    /// The equations of the ball whose contact point on the support `side`, instead of its centre, lies in the plane
+    /// through `point` with the normal `normal`: values and Jacobian. They stay regular where the centre stands still
+    /// while the contact point moves on, at a centre of curvature of that support.
+    pub(super) fn equations_at_contact(&self, side: usize, point: Vec3, normal: Vec3) -> ([f64; 4], [[f64; 4]; 4]) {
+        let support = [self.a, self.b][side];
+        let mut row = [0.0; 4];
+        row[2 * side] = support.su.dot(normal);
+        row[2 * side + 1] = support.sv.dot(normal);
+        self.closed_by((support.point - point).dot(normal), row)
+    }
+
+    /// The three equations that both centres are one, with a fourth of the value `value` and the derivatives `row`.
+    fn closed_by(&self, value: f64, row: [f64; 4]) -> ([f64; 4], [[f64; 4]; 4]) {
         let d = self.centres[0] - self.centres[1];
         let mut jacobian = [[0.0; 4]; 4];
         for (k, row) in jacobian.iter_mut().take(3).enumerate() {
             *row = self.columns.map(|c| c.component(k));
         }
-        jacobian[3] = [self.columns[0].dot(normal), self.columns[1].dot(normal), 0.0, 0.0];
-        ([d.x, d.y, d.z, (self.centres[0] - point).dot(normal)], jacobian)
+        jacobian[3] = row;
+        ([d.x, d.y, d.z, value], jacobian)
     }
 }
 
@@ -1008,9 +1029,8 @@ impl Build<'_> {
     }
 
     /// The first cross section, at the start ([`BlendStart`], [`RunOutStart`]): at a known cross section solved there
-    /// with the full radius; at the edge by continuation in the radius: at radius 0 both contact points are edge(u), at
-    /// the seeds; the radius grows in [`BLEND_MARCH_HALVINGS`] doubling steps from 2⁻ᴷ·r to r, each solved from the
-    /// one before.
+    /// with the full radius; at the edge by continuation in the radius ([`Self::grown`]): at radius 0 both contact
+    /// points are edge(u), at the seeds.
     pub(crate) fn first(&self) -> Result<SectionSolution, SolveError> {
         let mut grown = Vec::new();
         let first = self.first_of(&mut grown)?;
@@ -1044,58 +1064,117 @@ impl Build<'_> {
         self.grown_at(at, seeds, grown)
     }
 
-    /// The cross section at `at` by continuation in the radius ([`Self::first`]): at radius 0 both contact points are
-    /// edge(at), at `seeds`, the parameters on the left and the right support of a point near it; while a recording
-    /// runs, `grown` receives the centre at each radius on the way.
+    /// The cross section at `at` by continuation in the radius ([`Self::grown`]), with the centre held in the plane of
+    /// the cross section there: at radius 0 both contact points are edge(at), at `seeds`, the parameters on the left
+    /// and the right support of a point near it; while a recording runs, `grown` receives the centre at each radius on
+    /// the way.
     ///
     /// # Errors
-    /// The error of a Newton on the way, or of the solve at the full radius ([`Self::solve`]).
+    /// The error of the continuation, or of the solve at the full radius ([`Self::solve`]).
     ///
     /// # Cost
-    /// [`BLEND_MARCH_HALVINGS`] + 2 Newton solves.
+    /// Those of the continuation and one Newton solve.
     pub(crate) fn grown_at(
         &self,
         at: f64,
         seeds: [Vec2; 2],
         grown: &mut Vec<Vec3>,
     ) -> Result<SectionSolution, SolveError> {
-        let mut x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
+        let x = [seeds[0].x, seeds[0].y, seeds[1].x, seeds[1].y];
         // A width grows the ball of its planar wedge at the edge, from which its solve finds its own radius.
         let r = match self.width(at)? {
             Some(width) => [self.planar_radius(&x, width[0])?, 0.0, 0.0],
             None => self.radius(at)?,
         };
-        let (lower, upper) = self.bounds(&x);
         let plane = self.section_plane(at);
         let orientation = Orientation::default();
-        for k in (0..=BLEND_MARCH_HALVINGS).rev() {
-            let scale = 1.0 / (1u64 << k) as f64;
-            let rk = r.map(|v| v * scale);
-            let start = std::array::from_fn(|i| {
-                clamp_exact(
-                    x[i],
-                    lower[i],
-                    upper[i],
-                    "a start value clamped into the bounds of Newton, whose ends are the bounds",
-                )
-            });
-            x = Newton::solve(
-                |x: &[f64; 4]| match self.system_in(&plane, x, rk, &orientation) {
-                    Some(e) => (e.value, e.jacobian),
-                    None => ([f64::NAN; 4], [[0.0; 4]; 4]),
-                },
-                start,
-                lower,
-                upper,
-                CORRECTOR_TARGET,
-            )?;
-            if Trace::records_steps()
-                && let Some(e) = self.system_in(&plane, &x, rk, &orientation)
-            {
-                grown.push(e.offsets.centres[0]);
+        let x = self.grown(
+            x,
+            0.0,
+            |x, scale| {
+                self.system_in(&plane, x, r.map(|v| v * scale), &orientation)
+                    .map(|e| (e.value, e.jacobian))
+            },
+            |x, scale| {
+                if Trace::records_steps()
+                    && let Some(e) = self.system_in(&plane, x, r.map(|v| v * scale), &orientation)
+                {
+                    grown.push(e.offsets.centres[0]);
+                }
+            },
+        )?;
+        self.solve(at, x)
+    }
+
+    /// The unknowns of a ball of the full radius by continuation in the radius from `x`, the unknowns of a ball at the
+    /// scale `from` of it, 0 for the ball of radius 0: the system `system` at the unknowns and the scale of the radius
+    /// gives its equations and their Jacobian. The scale grows from `from` by steps from [`FIRST_SCALE`], 2⁻ᴷ, to 1
+    /// ([`BLEND_MARCH_HALVINGS`]), each solve started at the solution before, within the bounds about `x`
+    /// ([`Self::bounds`]). A step doubles; a step that Newton does not solve is halved and tried again, and the step
+    /// after a solved one is doubled again, up to doubling the scale, as a march halves a step that does not follow.
+    /// Where every step from 0 is solved the scales are 2⁻ᴷ, 2⁻ᴷ⁺¹, …, 1. `solved` receives each solution on the way
+    /// with its scale.
+    ///
+    /// # Preconditions
+    /// `from` is a whole multiple of 2⁻ᴷ in [0, 1], so that every scale on the way is a sum of powers of two. At 1, `x`
+    /// is a ball of the full radius already, as solved for a system nearby, and the continuation is the one Newton
+    /// solve of it at the full radius.
+    ///
+    /// # Errors
+    /// That of the last Newton where a step falls below 2⁻ᴷ; [`SolveError::NotConverged`] where [`BLEND_MARCH_STEPS`]
+    /// solves do not reach the full radius.
+    ///
+    /// # Cost
+    /// K + 1 Newton solves from 0 where every step is solved. Where the ball stops existing at a scale on the way, the
+    /// steps up to it, and then for each halving of the step down to 2⁻ᴷ up to three: the doubled step and the step
+    /// before it tried again, both refused, and the halved one. That is at most about 4 K from 0, and at most about
+    /// 4 j + 1 from a scale less than 2ʲ⁻ᴷ below the one where the ball stops. Where Newton fails here and there on the
+    /// way, a halving and a doubling each time; at most [`BLEND_MARCH_STEPS`].
+    pub(super) fn grown(
+        &self,
+        x: [f64; 4],
+        from: f64,
+        system: impl Fn(&[f64; 4], f64) -> Option<([f64; 4], [[f64; 4]; 4])>,
+        mut solved: impl FnMut(&[f64; 4], f64),
+    ) -> Result<[f64; 4], SolveError> {
+        let bounds = self.bounds(&x);
+        let first = FIRST_SCALE;
+        let (mut x, mut scale, mut step) = (x, from, first);
+        for _ in 0..BLEND_MARCH_STEPS {
+            let next = smaller_exact(
+                scale + step,
+                1.0,
+                "a scale and the full one, sums of powers of two that are exact; a tie takes the full scale",
+            );
+            match self.newton(x, bounds, |x| system(x, next), CORRECTOR_TARGET) {
+                Ok((at, _)) => {
+                    (x, scale) = (at, next);
+                    solved(&x, scale);
+                    if compare_exact(scale, 1.0, "a sum of powers of two against the full scale, both exact")
+                        == Ordering::Equal
+                    {
+                        return Ok(x);
+                    }
+                    step = smaller_exact(
+                        2.0 * step,
+                        scale,
+                        "a doubled step against the scale, powers of two; a tie doubles the scale",
+                    );
+                }
+                Err(error) => {
+                    step /= 2.0;
+                    if compare_exact(
+                        step,
+                        first,
+                        "a step halved from a power of two against the first, both exact",
+                    ) == Ordering::Less
+                    {
+                        return Err(error);
+                    }
+                }
             }
         }
-        self.solve(at, x)
+        Err(SolveError::NotConverged)
     }
 
     /// What a step draws of one solution: the centre, the contact points and the cross section through them.

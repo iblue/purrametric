@@ -1,0 +1,17 @@
+# Checked against integrals over the motion of the Sweep. The body is that before the Fillet: volume 7.5^2 pi L cos(0.508 degrees) with the length L = 42.595553 of the spline.
+description = "Bug report 2026-12-19-183835: the end of a rod of radius 7.5 along a spline rounded with 7.5. The spline leaves the circle of the profile 0.508 degrees off its normal and the Sweep carries the circle rigidly, so the section across the path is an ellipse with the half axes 7.5 and 7.5 cos 0.508 = 7.499705. Its least radius of curvature is 7.5 cos^2 0.508 = 7.499410. No ball of 7.5 fits inside the wall, so the Fillet is refused as too big. It was refused as an unresolved section."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 7526.959612
+area = 2360.658232
+centroid = [3.544229, 0.0, 20.712775]

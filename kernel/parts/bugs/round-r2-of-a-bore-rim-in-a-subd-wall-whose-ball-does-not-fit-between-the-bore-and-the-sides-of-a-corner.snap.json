@@ -18,7 +18,7 @@
       "volume": 6503.66803611228,
       "area": 1943.9385474792762,
       "centroid": [
-        -0.8885822249096599,
+        -0.8885822249096595,
         -0.21743968308518025,
         10.168018588062528
       ],
@@ -132,14 +132,14 @@
       "counters": {
         "CandidatePairs": 112,
         "Classifications": 2,
-        "CurveEvaluations": 6102,
+        "CurveEvaluations": 6103,
         "CurveSurfaceIntersections": 25,
         "LeafCopies": 43,
-        "NewtonSolves": 735,
-        "NewtonSteps": 1216,
-        "Projections": 670,
-        "RootSteps": 21,
-        "SurfaceEvaluations": 10594
+        "NewtonSolves": 738,
+        "NewtonSteps": 1217,
+        "Projections": 671,
+        "RootSteps": 22,
+        "SurfaceEvaluations": 10793
       }
     },
     {
@@ -161,30 +161,31 @@
         "IsolationParts": 290,
         "LeafCopies": 26,
         "MarchingSteps": 128,
-        "NewtonSolves": 347,
-        "NewtonSteps": 507,
+        "NewtonSolves": 355,
+        "NewtonSteps": 508,
         "Projections": 231,
         "RootSteps": 129,
         "SubdivisionPairs": 51,
-        "SurfaceEvaluations": 5004,
+        "SurfaceEvaluations": 5021,
         "SurfaceIntersections": 5
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 4545,
-        "Classifications": 16,
-        "CurveEvaluations": 127175,
+        "BlendSections": 4765,
+        "Classifications": 26,
+        "CurveEvaluations": 126033,
         "Fits": 5,
         "MarchingSteps": 8,
-        "MatrixRounds": 52945,
-        "NewtonSolves": 9331,
-        "NewtonSteps": 15372,
-        "NotConverged": 1996,
-        "Projections": 243,
-        "RootSteps": 55,
-        "SurfaceEvaluations": 286250
+        "MatrixRounds": 52118,
+        "NewtonSolves": 9894,
+        "NewtonSteps": 16499,
+        "NotConverged": 2020,
+        "Projections": 322,
+        "QuadratureIntervals": 66,
+        "RootSteps": 82,
+        "SurfaceEvaluations": 288935
       }
     }
   ]

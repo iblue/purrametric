@@ -1,0 +1,85 @@
+{
+  "test": "bugs/round-of-the-end-of-an-oblique-rod-drawn-from-two-half-arcs-with-more-than-its-least-radius-of-curvature",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.TooBig"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 6,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 7526.959612382597,
+      "area": 2360.6582322051827,
+      "centroid": [
+        3.544228907684305,
+        0.0,
+        20.712774787051565
+      ],
+      "min": [
+        -7.53925546175699,
+        -7.500009999999999,
+        -4.5256301267384185
+      ],
+      "max": [
+        19.539255461756994,
+        7.500009999999999,
+        44.52563012673843
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 29,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 1
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 1674,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 1,
+        "NewtonSolves": 28,
+        "NewtonSteps": 40,
+        "Projections": 99,
+        "QuadratureIntervals": 8,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 508
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 47,
+        "CurveEvaluations": 10011,
+        "NewtonSolves": 136,
+        "NewtonSteps": 529,
+        "NotConverged": 15,
+        "QuadratureIntervals": 236,
+        "SurfaceEvaluations": 9357
+      }
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "test": "bugs/round-of-the-end-of-an-oblique-rod-with-more-than-its-least-radius-of-curvature",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.TooBig"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7526.959612382595,
+      "area": 2360.658232205183,
+      "centroid": [
+        3.5442289076843045,
+        7.161327937443305e-18,
+        20.71277478705156
+      ],
+      "min": [
+        -7.53925546175699,
+        -7.500009999999999,
+        -4.5256301267384185
+      ],
+      "max": [
+        19.539255461756994,
+        7.500009999999999,
+        44.52563012673843
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 1
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 343,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 1,
+        "Projections": 1,
+        "QuadratureIntervals": 8,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 52,
+        "CurveEvaluations": 10180,
+        "NewtonSolves": 111,
+        "NewtonSteps": 319,
+        "NotConverged": 14,
+        "QuadratureIntervals": 52,
+        "SurfaceEvaluations": 5076
+      }
+    }
+  ]
+}

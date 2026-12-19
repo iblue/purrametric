@@ -1,0 +1,17 @@
+# The arcs of 300 and 60 degrees about the centre of the profile make the same circle: the same solid as the rod drawn with two half arcs, volume 7.5^2 pi L cos(0.508 degrees) with the length L = 42.595553 of the spline; only its seams move. 4 Faces, 6 Edges, 4 Vertices.
+description = "The rod of bug report 2026-12-19-183835 with its profile circle drawn as arcs of 300 and 60 degrees, whose Vertices lie 30 degrees on either side of the plane of the path: the rim of the end is a closed chain of two Edges, one of more than a half turn, whose normal planes at its ends cut off part of it and its own start. No ball of 7.5 fits inside the wall, and nothing but the run around the rim ends the band, so the Fillet is refused as too big, however unequally the rim is divided. It was refused as an unresolved section."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 7526.959612
+area = 2360.658232
+centroid = [3.544229, 0.0, 20.712775]

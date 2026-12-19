@@ -1,0 +1,17 @@
+# The body is that of the rod of the bug report turned by 90 degrees about Z, whose profile circle about the origin it maps onto itself: the same volume 7.5^2 pi L cos(0.508 degrees) with the length L = 42.595553 of the spline and the same area, the centroid turned from [3.544229, 0, 20.712775].
+description = "The rod of bug report 2026-12-19-183835 with its path drawn on the Right plane instead of the Front plane: the same solid turned by 90 degrees about Z, whose rim starts a quarter turn from the plane of the path instead of in it. Its least radius of curvature, 7.5 cos^2 0.508 = 7.499410, lies across that plane. No ball of 7.5 fits inside the wall, wherever the rim starts, so the Fillet is refused as too big, as for the rod drawn on the Front plane. It was refused as an unresolved section."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 7526.959612
+area = 2360.658232
+centroid = [0.0, 3.544229, 20.712775]
