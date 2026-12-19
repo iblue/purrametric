@@ -1,0 +1,18 @@
+description = "A Surface Sketch on the whole side of a lofted belly with the openings of a spout and a tail: a Face of double curvature that the least strain lays flat on grids of up to 79 × 75 control points, 11 853 unknowns. Most of the 16 s that creating the sketch took went into the Cholesky decompositions of its normal equations, whose sums ran one term after the other; they now run in panels of four rows, 16 sums side by side, each in its own order, with the same factor in every bit."
+
+# Checked: a Surface Sketch changes no Body. With the sketch suppressed the part has the same Body in every value below;
+# the Body is the belly the features before the sketch build.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 29
+edges = 58
+vertices = 32
+genus = 1
+volume = 91422.57666930849
+area = 73667.76732512444
+centroid = [-13.779568986470736, 0.000511576738980486, 50.74825882128486]
+
+[budget.time_ms]
+"SurfaceSketch 1" = 6100

@@ -761,83 +761,167 @@ impl SymmetricEnvelope {
         self.values[self.start[i] + j - self.first[i]] += value;
     }
 
-    /// The Cholesky decomposition A = L·Lᵀ within the envelope, in place: L fills nothing outside it, so its rows
-    /// take the places of those of A. Every entry of L is a sum in the order of its columns, the same as for the dense
-    /// decomposition, because every term left out is a product with zero.
+    /// The Cholesky decomposition A = L·Lᵀ within the envelope: L fills nothing outside it. Every entry of L is a sum in
+    /// the order of its columns, the same as for the dense decomposition, because every term left out, and every term
+    /// added by the zeros that complete a panel, is a product with zero.
+    ///
+    /// L is computed panel by panel ([`PANEL_ROWS`] rows), and within a panel one block of [`PANEL_ROWS`] columns at a
+    /// time: the sums of the entries of a block do not depend on each other as far as the columns before the block, so
+    /// they run side by side, each in its own order ([`subtract_products`]).
     ///
     /// # Errors
     /// [`SolveError::Singular`] if a pivot is not above [`SINGULAR_PIVOT`] times the largest diagonal entry: the
     /// matrix is not positive definite within rounding.
     ///
     /// # Cost
-    /// O(Σ (envelope of row i)²), for a banded matrix O(n · b²) and at most O(n³ / 3); no allocation but the last
-    /// row of each column (n entries) for the back substitution of [`Cholesky::solve`].
+    /// O(Σ (envelope of row i)²), for a banded matrix O(n · b²) and at most O(n³ / 3); one allocation of L, as large as
+    /// the envelope completed to panels, and three of one entry per panel.
     pub fn cholesky(self) -> Result<Cholesky, SolveError> {
         let n = self.size();
         let largest = (0..n).fold(0.0, |m: f64, i| m.max(self.at(i, i).abs()));
-        let mut last: Vec<usize> = (0..n).collect();
-        for (k, &f) in self.first.iter().enumerate() {
-            for l in &mut last[f..k] {
-                *l = k;
-            }
-        }
-        let mut l = Cholesky {
-            first: self.first,
-            start: self.start,
-            values: self.values,
-            last,
-        };
-        for i in 0..n {
-            Trace::count(Counter::MatrixRounds, 1);
-            let (fi, si) = (l.first[i], l.start[i]);
-            // The rows before i, finished, and row i from its first column, in place.
-            let (before, row) = l.values.split_at_mut(si);
-            for j in fi..i {
-                let (fj, sj) = (l.first[j], l.start[j]);
-                let k0 = fi.max(fj);
-                // Σ L_ik L_jk over the columns both rows hold, in the order of the columns.
-                let mut s = row[j - fi];
-                for (a, b) in row[k0 - fi..j - fi].iter().zip(&before[sj + k0 - fj..sj + j - fj]) {
-                    s -= a * b;
+        let mut l = Cholesky::zeros(&self.first);
+        for p in 0..l.first.len() {
+            let from = l.first[p];
+            let (before, panel) = l.columns.split_at_mut(l.start[p]);
+            let panel = &mut panel[..PANEL_ROWS * (p + 1) - from];
+            let rows = PANEL_ROWS * p..n.min(PANEL_ROWS * (p + 1));
+            for (r, i) in rows.clone().enumerate() {
+                let row = &self.values[self.start[i]..self.start[i + 1]];
+                let columns = &mut panel[self.first[i] - from..][..row.len()];
+                for k in 0..row.len() {
+                    columns[k][r] = row[k];
                 }
-                row[j - fi] = s / before[sj + j - fj];
             }
-            let mut d = row[i - fi];
-            for a in &row[..i - fi] {
-                d -= a * a;
+            // The blocks of columns before the diagonal, each with the finished panel q of the rows of its columns.
+            for q in from / PANEL_ROWS..p {
+                let finished = &before[l.start[q]..l.start[q + 1]];
+                let common = from.max(l.first[q]);
+                let (left, diagonal) = finished[common - l.first[q]..].split_at(PANEL_ROWS * q - common);
+                let (known, rest) = panel.split_at_mut(PANEL_ROWS * q - from);
+                let block = rest
+                    .first_chunk_mut()
+                    .expect("a panel holds the blocks before its diagonal");
+                subtract_products(block, &known[common - from..], left);
+                for j in 0..PANEL_ROWS {
+                    for k in 0..j {
+                        for r in 0..PANEL_ROWS {
+                            block[j][r] -= block[k][r] * diagonal[k][j];
+                        }
+                    }
+                    for x in &mut block[j] {
+                        *x /= diagonal[j][j];
+                    }
+                }
             }
-            if d.is_nan() || d <= SINGULAR_PIVOT * largest {
-                return Err(SolveError::Singular);
+            // The block on the diagonal, whose columns are rows of the panel itself.
+            let (known, rest) = panel.split_at_mut(PANEL_ROWS * p - from);
+            let block: &mut [PanelColumn; PANEL_ROWS] = rest.first_chunk_mut().expect("a panel ends with its diagonal");
+            subtract_products(block, known, known);
+            for r in 0..rows.len() {
+                Trace::count(Counter::MatrixRounds, 1);
+                for j in 0..r {
+                    let mut s = block[j][r];
+                    for column in &block[..j] {
+                        s -= column[r] * column[j];
+                    }
+                    block[j][r] = s / block[j][j];
+                }
+                let mut d = block[r][r];
+                for column in &block[..r] {
+                    d -= column[r] * column[r];
+                }
+                if d.is_nan() || d <= SINGULAR_PIVOT * largest {
+                    return Err(SolveError::Singular);
+                }
+                block[r][r] = sqrt(d);
             }
-            row[i - fi] = sqrt(d);
+            // Above the diagonal L is zero, and so are the rows that only complete the last panel.
+            for (j, column) in block.iter_mut().enumerate() {
+                for (r, x) in column.iter_mut().enumerate() {
+                    if r < j || r >= rows.len() {
+                        *x = 0.0;
+                    }
+                }
+            }
         }
         Ok(l)
     }
 }
 
-/// The Cholesky decomposition A = L·Lᵀ, with L lower triangular and stored within the envelope of A: row i of L from
-/// its first nonzero column of A to the diagonal, where alone L can be nonzero.
+/// The rows of a panel of a Cholesky factor ([`Cholesky`]): the entries of 4 rows and 4 columns are summed side by side,
+/// 16 sums that fit the registers of every processor with vectors of 2 or 4 numbers, and enough of them that none waits
+/// for the rounding of the one before it. Depends on nothing else: the factor is the same for every number.
+const PANEL_ROWS: usize = 4;
+
+/// The entries of one column of a panel, one per row.
+type PanelColumn = [f64; PANEL_ROWS];
+
+/// Subtracts from `sums[j][r]`, the entry of row r and column j of a block, the products Σ_k `rows[k][r]` ·
+/// `columns[k][j]` in the order of k: the terms of a block of the Cholesky decomposition over the columns k before it,
+/// `rows` those of the rows of the block and `columns` those of the rows its columns stand for.
 ///
-/// Invariant: for an n×n matrix A, `first` has n entries and `start` n + 1; per row i, `first[i]` ≤ i, `start[0]` = 0
-/// and `start[i + 1]` − `start[i]` = i + 1 − `first[i]` (the entries of row i from column `first[i]` to the diagonal),
-/// `values` has `start[n]` entries, and the diagonal entry L(i, i) is positive; `last[j]` is the last row whose
-/// envelope holds column j (at least j). Established by [`SymmetricEnvelope::cholesky`].
+/// # Cost
+/// 16 products per k, no allocation.
+fn subtract_products(sums: &mut [PanelColumn; PANEL_ROWS], rows: &[PanelColumn], columns: &[PanelColumn]) {
+    let mut block = *sums;
+    for (row, column) in rows.iter().zip(columns) {
+        for j in 0..PANEL_ROWS {
+            for r in 0..PANEL_ROWS {
+                block[j][r] -= row[r] * column[j];
+            }
+        }
+    }
+    *sums = block;
+}
+
+/// The Cholesky decomposition A = L·Lᵀ, with L lower triangular and stored within the envelope of A, in panels of
+/// [`PANEL_ROWS`] rows: panel p holds the rows from `PANEL_ROWS` · p on, column by column from the first column in which
+/// one of them can be nonzero to the diagonal, the entries of a column beside each other.
+///
+/// Invariant: for an n×n matrix A, `size` is n and there are ⌈n / `PANEL_ROWS`⌉ panels; per panel p, `first[p]` is a
+/// multiple of `PANEL_ROWS` not right of the envelope of any of its rows, and `start[p + 1]` − `start[p]` =
+/// `PANEL_ROWS` · (p + 1) − `first[p]`; `columns` has as many entries as `start` ends with, zero left of the envelope of a
+/// row, right of the diagonal and in rows beyond n; the diagonal entries L(i, i) are positive; `last[p]` is the last
+/// panel with a column among the rows of panel p (at least p). Established by [`SymmetricEnvelope::cholesky`].
+///
+/// # Cost
+/// 8 bytes per entry of the envelope completed to panels, and 24 bytes per panel.
 #[derive(Clone, Debug)]
 pub struct Cholesky {
-    /// Per row the first column of the envelope.
+    size: usize,
+    /// Per panel its first column.
     first: Vec<usize>,
-    /// Per row the index of its first entry in `values`, and the number of entries at the end.
+    /// Per panel the index of its first column in `columns`, and the number of columns at the end.
     start: Vec<usize>,
-    /// The rows of L within the envelope, from `first[i]` to the diagonal.
-    values: Vec<f64>,
-    /// Per column the last row whose envelope holds it: below it the column of L is zero.
+    /// The columns of the panels, panel after panel.
+    columns: Vec<PanelColumn>,
+    /// Per panel p the last panel whose columns reach the rows of p: below it those columns of L are zero.
     last: Vec<usize>,
 }
 
 impl Cholesky {
-    /// L at (i, k), within the envelope: k from `first[i]` to i.
-    fn at(&self, i: usize, k: usize) -> f64 {
-        self.values[self.start[i] + k - self.first[i]]
+    /// Room for the factor of a matrix whose row i begins at column `first[i]`, all entries zero.
+    fn zeros(first: &[usize]) -> Cholesky {
+        let panels: Vec<usize> = first
+            .chunks(PANEL_ROWS)
+            .map(|rows| rows.iter().min().expect("a panel has a row") / PANEL_ROWS * PANEL_ROWS)
+            .collect();
+        let mut start = Vec::with_capacity(panels.len() + 1);
+        start.push(0);
+        let mut last: Vec<usize> = (0..panels.len()).collect();
+        for (p, &from) in panels.iter().enumerate() {
+            start.push(start[p] + PANEL_ROWS * (p + 1) - from);
+            for reached in &mut last[from / PANEL_ROWS..p] {
+                *reached = p;
+            }
+        }
+        Cholesky {
+            size: first.len(),
+            columns: vec![[0.0; PANEL_ROWS]; start[panels.len()]],
+            first: panels,
+            start,
+            last,
+        }
     }
 
     /// The solution x of A·x = b, by forward and back substitution, each within the envelope.
@@ -856,36 +940,55 @@ impl Cholesky {
     /// Replaces the right side `y` of A·x = b by the solution x, by forward and back substitution, each within the
     /// envelope.
     ///
-    /// The back substitution runs down column i of L only to its last row in the envelope (`last`), with the rows
-    /// between that do not reach column i skipped: the same sums in the same order as over all rows below, because
-    /// every term left out is a product with zero.
+    /// The forward substitution takes the rows of a panel side by side. The back substitution runs down column i of L
+    /// only to the last panel that reaches it (`last`), with the panels between that do not skipped. Both are the same
+    /// sums in the same order as over all rows, because every term left out or added by the zeros of a panel is a
+    /// product with zero.
     ///
     /// # Preconditions
     /// `y.len()` is the size of A.
     ///
     /// # Cost
-    /// As many multiplications as the envelope has entries, and as many comparisons as the columns of L span rows;
-    /// for a banded matrix of half bandwidth b, O(n · b); no allocation.
+    /// Twice as many multiplications as the factor has entries, and as many comparisons as the columns of L span
+    /// panels; for a banded matrix of half bandwidth b, O(n · b); no allocation.
     pub fn solve_in_place(&self, y: &mut [f64]) {
-        let n = self.first.len();
+        let n = self.size;
         assert_eq!(y.len(), n, "the right-hand side has the size of the matrix");
-        for i in 0..n {
-            let (first, start) = (self.first[i], self.start[i]);
-            let row = &self.values[start..start + i + 1 - first];
-            let mut s = y[i];
-            for (&l, &known) in row[..i - first].iter().zip(&y[first..i]) {
-                s -= l * known;
-            }
-            y[i] = s / row[i - first];
-        }
-        for i in (0..n).rev() {
-            let mut s = y[i];
-            for k in i + 1..=self.last[i] {
-                if self.first[k] <= i {
-                    s -= self.at(k, i) * y[k];
+        for p in 0..self.first.len() {
+            let (from, top) = (self.first[p], PANEL_ROWS * p);
+            let (left, diagonal) = self.columns[self.start[p]..self.start[p + 1]].split_at(top - from);
+            let (known, rest) = y.split_at_mut(top);
+            let rows = rest.len().min(PANEL_ROWS);
+            let mut sums = [0.0; PANEL_ROWS];
+            sums[..rows].copy_from_slice(&rest[..rows]);
+            for (column, &x) in left.iter().zip(&known[from..]) {
+                for r in 0..PANEL_ROWS {
+                    sums[r] -= column[r] * x;
                 }
             }
-            y[i] = s / self.at(i, i);
+            for r in 0..rows {
+                for k in 0..r {
+                    sums[r] -= diagonal[k][r] * rest[k];
+                }
+                rest[r] = sums[r] / diagonal[r][r];
+            }
+        }
+        for i in (0..n).rev() {
+            let (p, c) = (i / PANEL_ROWS, i % PANEL_ROWS);
+            let own = &self.columns[self.start[p] + i - self.first[p]];
+            let mut s = y[i];
+            for r in c + 1..PANEL_ROWS.min(n - PANEL_ROWS * p) {
+                s -= own[r] * y[PANEL_ROWS * p + r];
+            }
+            for q in p + 1..=self.last[p] {
+                if self.first[q] <= i {
+                    let column = &self.columns[self.start[q] + i - self.first[q]];
+                    for r in 0..PANEL_ROWS.min(n - PANEL_ROWS * q) {
+                        s -= column[r] * y[PANEL_ROWS * q + r];
+                    }
+                }
+            }
+            y[i] = s / own[c];
         }
     }
 
@@ -1830,6 +1933,97 @@ mod tests {
         let z = dense.qr().solve(&b);
         for i in 0..n {
             assert!((x[i] - z[i]).abs() < 1e-13, "{i}: {} against {}", x[i], z[i]);
+        }
+    }
+
+    /// The factor of `a` row by row and term by term, as its definition gives it, dense; none where a pivot is not
+    /// positive.
+    fn factor_by_definition(a: &SymmetricEnvelope) -> Option<Vec<Vec<f64>>> {
+        let n = a.size();
+        let mut l = vec![vec![0.0; n]; n];
+        for i in 0..n {
+            for j in a.first(i)..=i {
+                let mut s = a.at(i, j);
+                for k in a.first(i).max(a.first(j))..j {
+                    s -= l[i][k] * l[j][k];
+                }
+                l[i][j] = match j.cmp(&i) {
+                    Ordering::Less => s / l[j][j],
+                    _ if s > 0.0 => sqrt(s),
+                    _ => return None,
+                };
+            }
+        }
+        Some(l)
+    }
+
+    /// A positive definite matrix whose envelope has rows of every length up to `reach` and, where `wraps`, ends with
+    /// rows that reach back to the first column, as the equations of a closed map do.
+    fn ragged(n: usize, reach: usize, wraps: bool) -> SymmetricEnvelope {
+        let first = (0..n)
+            .map(|i| match wraps && i + 3 > n {
+                true => 0,
+                false => i.saturating_sub((i * 7 + 3) % (reach + 1)),
+            })
+            .collect();
+        let mut a = SymmetricEnvelope::zeros(first);
+        for i in 0..n {
+            for j in a.first(i)..i {
+                a.add(i, j, ((i * 31 + j * 17) % 23) as f64 / 7.0 - 1.5);
+            }
+            a.add(i, i, 4.0 * n as f64 + (i % 5) as f64 / 3.0);
+        }
+        a
+    }
+
+    #[test]
+    fn the_factor_in_panels_is_in_every_bit_that_of_the_decomposition_term_by_term() {
+        // Sizes around whole panels, narrow and wide envelopes, with and without rows back to the first column.
+        for n in (1..=13).chain([40, 61]) {
+            for (reach, wraps) in [(0, false), (1, false), (3, true), (9, false), (30, true), (60, false)] {
+                let a = ragged(n, reach, wraps);
+                let expected = factor_by_definition(&a).expect("positive definite");
+                let l = a.cholesky().expect("positive definite");
+                for (i, row) in expected.iter().enumerate() {
+                    for (j, &value) in row.iter().enumerate() {
+                        let (p, r) = (i / PANEL_ROWS, i % PANEL_ROWS);
+                        let held = l.first[p]..PANEL_ROWS * (p + 1);
+                        let found = if held.contains(&j) {
+                            l.columns[l.start[p] + j - l.first[p]][r]
+                        } else {
+                            0.0
+                        };
+                        assert_eq!(found, value, "({i}, {j}) of {n} with reach {reach}");
+                    }
+                }
+                let b: Vec<f64> = (0..n).map(|i| 1.0 - (i * i % 11) as f64 * 0.125).collect();
+                let mut x = b.clone();
+                for i in 0..n {
+                    for k in 0..i {
+                        x[i] -= expected[i][k] * x[k];
+                    }
+                    x[i] /= expected[i][i];
+                }
+                for i in (0..n).rev() {
+                    for k in i + 1..n {
+                        x[i] -= expected[k][i] * x[k];
+                    }
+                    x[i] /= expected[i][i];
+                }
+                assert_eq!(l.solve(&Vector::from_values(b)).values(), x, "{n} with reach {reach}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_matrix_that_is_not_positive_definite_fails_at_the_row_that_shows_it() {
+        // The row without a positive pivot, in every place of a panel: the rows up to it are counted.
+        for bad in 0..9 {
+            let mut a = ragged(9, 4, false);
+            a.add(bad, bad, -1e3);
+            let mut outcome = None;
+            assert_eq!(matrix_rounds(|| outcome = Some(a.cholesky())), bad as u64 + 1);
+            assert_eq!(outcome.expect("ran").err(), Some(SolveError::Singular));
         }
     }
 
