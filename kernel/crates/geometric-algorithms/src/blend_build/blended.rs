@@ -229,6 +229,10 @@ pub trait GeometricAlgorithmsBlended {
     /// Whether the axis of the sphere is that of the symmetry is decided by the rule for directions: the angle times
     /// the radius of the sphere within the linear resolution.
     ///
+    /// A fitted curvature strip: its spring on the side, proven over [u0, u1] against the strip and the given support,
+    /// in position, normal and second order ([`crate::GeometricAlgorithmsCurvatureStrip::verified_spring`]); a proof
+    /// over [u0, u1] holds over every part of it.
+    ///
     /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
     /// ([`BlendSurface::contact_pcurves`]), on the support the parameters of the contact points; both over [u0, u1],
     /// their deviation that of the curves from the exact contact points.
@@ -237,7 +241,8 @@ pub trait GeometricAlgorithmsBlended {
     /// The side has no pole ([`Blended::pole`]).
     ///
     /// # Errors
-    /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section in [u0, u1].
+    /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section in [u0, u1], or where the spring of
+    /// a curvature strip is not proven there.
     fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError>;
 }
 

@@ -371,7 +371,7 @@ impl Build<'_> {
                     contacts: self.contact_residual(&fitted, solution, rate),
                 })
             },
-            |_, _| Ok(()),
+            super::longitudinal::one_by_one(|_, _| Ok(())),
         )?;
         let contact_error = self.contact_error(&spline, &stations.known);
         Ok(Fitted {

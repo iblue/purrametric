@@ -79,7 +79,7 @@ fn fit_with_check(
     shape: f64,
     limits: Ends<'_>,
     ends: &[f64],
-    check: impl Fn(&Net, (f64, f64)) -> Result<(), SectionRejection>,
+    check: impl Fn(&Net, (f64, f64)) -> Result<(), SectionRejection> + Sync,
 ) -> Vec<Net> {
     for (i, support) in supports.into_iter().enumerate() {
         assert_eq!(support, build.definition.support_at(i).surface());
@@ -363,7 +363,7 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
                     contacts: [0.0; 2],
                 })
             },
-            |_, _| Err::<(), _>(failure),
+            crate::blend_build::longitudinal::one_by_one(|_, _| Err::<(), _>(failure)),
         )
     };
     assert_eq!(run(&mut stations, w), Err(failure));
@@ -389,6 +389,11 @@ fn a_misplaced_spring_keeps_the_evidence_of_the_retained_curve_check() {
     let keep = Range::new(-0.5, 0.5);
     for side in [SupportSide::Left, SupportSide::Right] {
         let mut contact = strip.verified_spring(definition, side, keep).unwrap();
+        // The special case against the general one: a spring proven over a range is proven over every part of it,
+        // which a traced piece takes instead of proving its retained part again.
+        for part in [keep, Range::new(-0.5, 0.1), Range::new(-0.2, 0.3), Range::new(0.4, 0.5)] {
+            assert_eq!(strip.verify_retained_spring(definition, side, &contact, part), Ok(()));
+        }
         contact.on_blend = contact
             .on_blend
             .affine_image([Vec2::X, -Vec2::Y], Vec2::ZERO)
@@ -850,6 +855,31 @@ fn the_moving_comparison_includes_the_rolling_centre() {
             (full.value() <= FIT_ACCURACY).then_some(full)
         );
     }
+    // The special case against the general one: a hint of the overlap that rejected changes no outcome, neither of
+    // the check it rejected nor of a check that passes, and names an overlap only where one rejected. Without the
+    // centres the overlaps alone decide: a limit below the bound of the row rejects at the overlap that reaches it.
+    let whole = |within: &dyn Fn(f64) -> bool, hint: &pm_geometry::OverlapHint| {
+        blend
+            .definition()
+            .curvature_section_error_hinted(&row, 0.5, stations, None, within, hint)
+            .map(|b| (b.position, b.forward, b.reach))
+    };
+    let free = pm_geometry::OverlapHint::new();
+    let unhinted = whole(&|_| true, &free).expect("the bounds of the row");
+    assert!(format!("{free:?}").contains("None"));
+    let below = |error: f64| error < unhinted.0.value();
+    let hint = pm_geometry::OverlapHint::new();
+    assert!(whole(&below, &hint).is_none());
+    assert!(!format!("{hint:?}").contains("None"));
+    assert!(whole(&below, &hint).is_none());
+    assert_eq!(whole(&|_| true, &hint), Some(unhinted));
+    assert_eq!(
+        blend
+            .definition()
+            .curvature_section_error(&row, 0.5, stations, None, |_| true)
+            .map(|b| (b.position, b.forward, b.reach)),
+        Some(unhinted)
+    );
     for s in &stations {
         assert!(strip.centres.eval(s.u).dist(s.ball) <= FIT_ACCURACY);
     }
@@ -1030,7 +1060,7 @@ fn an_error_between_stations_prevents_a_merge_back_to_the_original_span() {
     let shape = 0.5;
     let build = Build::of_surface(&blend);
     let sections = PolynomialSections::new(&blend, [&p, &q], &path, shape);
-    let displaced = std::cell::Cell::new(false);
+    let displaced = std::sync::atomic::AtomicBool::new(false);
     let bands = fit_with_check(
         &build,
         supports.each_ref(),
@@ -1041,14 +1071,14 @@ fn an_error_between_stations_prevents_a_merge_back_to_the_original_span() {
             if interval == (a, b) {
                 let surface = net.spline();
                 let altered: Vec<_> = surface.patch_row(a).map(|p| perturbed(&p)).collect();
-                displaced.set(true);
+                displaced.store(true, std::sync::atomic::Ordering::Relaxed);
                 net.check_motion(&build, interval, &|_, data| sections.error(&altered, data))
             } else {
                 net.check_motion(&build, interval, &|row, data| sections.error(row, data))
             }
         },
     );
-    assert!(displaced.get());
+    assert!(displaced.load(std::sync::atomic::Ordering::Relaxed));
     let net = bands[0].spline();
     assert!(net.u_knots().intervals().count() > 1);
     verify_moving(patch_rows(net), &blend, shape, |row, data| sections.error(row, data));
@@ -1109,7 +1139,7 @@ fn extend(
     supports: [&Surface; 2],
     [l, h]: [f64; 2],
     shape: f64,
-    enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+    enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync,
 ) -> [Net; 3] {
     let build = Build::of_surface(blend);
     let chunk = |span: [f64; 2], joins: [Option<&Boundary>; 2]| {

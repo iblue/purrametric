@@ -306,6 +306,28 @@ impl BlendDefinition {
         centres: Option<&crate::Pieces<Vec3>>,
         within: impl Fn(f64) -> bool,
     ) -> Option<CurvatureBounds> {
+        self.curvature_section_error_hinted(patches, shape, solutions, centres, within, &OverlapHint::new())
+    }
+
+    /// [`BlendDefinition::curvature_section_error`] that compares the overlap `hint` names first and keeps in it the
+    /// one that rejects the interval ([`OverlapHint`]): for the proof intervals of one row, the halves of a rejected
+    /// interval checked after it. The bounds and whether there are any are those without a hint.
+    ///
+    /// # Preconditions
+    /// As for [`BlendDefinition::curvature_section_error`].
+    ///
+    /// # Cost
+    /// As for [`BlendDefinition::curvature_section_error`]; a rejection at the overlap of the hint after its comparison
+    /// alone.
+    pub fn curvature_section_error_hinted(
+        &self,
+        patches: &[Patch],
+        shape: f64,
+        solutions: [SectionSolution; 3],
+        centres: Option<&crate::Pieces<Vec3>>,
+        within: impl Fn(f64) -> bool,
+        hint: &OverlapHint,
+    ) -> Option<CurvatureBounds> {
         assert!(
             matches!(self.guide(), crate::BlendGuide::Edge),
             "the section plane uses the Edge tangent"
@@ -319,7 +341,7 @@ impl BlendDefinition {
         };
         let pair = Pair([chart(0)?, chart(1)?]);
         let guide = Guide::new(self.edge(), Range::new(solutions[0].u, solutions[2].u))?;
-        Motion::new(self, pair, guide, shape).check(patches, solutions, centres, within)
+        Motion::new(self, pair, guide, shape).check(patches, solutions, centres, within, hint)
     }
 }
 

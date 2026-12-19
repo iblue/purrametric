@@ -18,6 +18,17 @@ use super::chunks::nearest_solution;
 /// deviations at the exact cross sections decide.
 const MERGED_GROWTH: f64 = 64.0;
 
+/// The results of the interval checks of a trial of [`Stations::fit`], one per interval in their order.
+pub(super) type Checks<R> = Vec<Result<R, SectionRejection>>;
+
+/// The checks of the intervals of a fit one after the other by `check`, in their order: the form of the interval checks
+/// of [`Stations::fit`] for a check that is not worth spreading over threads.
+pub(super) fn one_by_one<S, R>(
+    mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+) -> impl FnMut(&S, &[(f64, f64)]) -> Checks<R> {
+    move |spline, intervals| intervals.iter().map(|&interval| check(spline, interval)).collect()
+}
+
 /// Solutions on one march, keyed by their guide coordinate. [`Stations::new`]
 /// seeds the table with the marched breaks. [`Stations::exact`] adds each
 /// new solution only after marching from the nearest known one.
@@ -104,16 +115,29 @@ impl<S, R> Trial<S, R> {
     fn assess(
         &mut self,
         ends: &[f64],
-        check: &mut impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+        check: &mut impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
         mut stalled: impl FnMut(usize, f64) -> bool,
     ) -> Result<Option<Refinement>, SectionRejection> {
         let mut first = None;
         let measured = self.worst.iter().copied().all(within);
         let mut split = Vec::with_capacity(self.worst.len());
+        // The checks of every span at once, in their order: the outcome of a span does not depend on another's, and
+        // those behind a stalled one are dropped as if never made.
+        let intervals: Vec<(f64, f64)> = ends.windows(2).map(|w| (w[0], w[1])).collect();
+        let mut checked = if measured {
+            check(&self.spline, &intervals)
+        } else {
+            Vec::new()
+        }
+        .into_iter();
         for (i, &error) in self.worst.iter().enumerate() {
-            let interval = (ends[i], ends[i + 1]);
+            let interval = intervals[i];
             let rejection = if measured {
-                check(&self.spline, interval).map(|bound| self.checks.push(bound)).err()
+                checked
+                    .next()
+                    .expect("a check of every span")
+                    .map(|bound| self.checks.push(bound))
+                    .err()
             } else {
                 (!within(error)).then_some(SectionRejection::Fit {
                     interval,
@@ -153,7 +177,7 @@ impl<S, R> Trial<S, R> {
         mut ts: Vec<f64>,
         fixed: &[f64],
         mut solve: impl FnMut(&[f64]) -> Result<Self, SectionRejection>,
-        mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+        mut check: impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
     ) -> Result<Self, SectionRejection> {
         loop {
             let mut out = vec![false; ts.len()];
@@ -264,7 +288,9 @@ impl<'a, 's> Stations<'a, 's> {
     /// The breaks are increasing and span the march. `fixed` is the
     /// sorted subset required in every trial. `solve` interpolates
     /// exact node values and rates. `measure` returns nonnegative errors.
-    /// `check` tests the profile's additional requirements over a fitted interval.
+    /// `check` tests the profile's additional requirements over the fitted intervals of a trial, all at once, and
+    /// gives a result per interval in their order; the result of an interval does not depend on another
+    /// ([`one_by_one`] for a check made one interval after the other).
     ///
     /// # Errors
     /// Propagates solve, march and measurement failures. A stalled refinement
@@ -282,7 +308,7 @@ impl<'a, 's> Stations<'a, 's> {
         fixed: &[f64],
         mut solve: impl FnMut(&[f64], &mut Self) -> Result<S, SectionRejection>,
         mut measure: impl FnMut(&S, &SectionSolution) -> Result<Residual, SectionRejection>,
-        mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
+        mut check: impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
     ) -> Result<(S, f64, Vec<R>), SectionRejection> {
         assert!(breaks.len() >= 2, "a longitudinal fit has at least one span");
         let mut requested = None;
@@ -354,10 +380,10 @@ mod tests {
             },
         );
         let mut calls = Vec::new();
-        let mut check = |_: &(), span| {
+        let mut check = one_by_one(|_: &(), span| {
             calls.push(span);
             Ok(())
-        };
+        });
         let requested = trial.assess(&knots, &mut check, |_, _| false).unwrap().unwrap();
         assert_eq!(requested.split, [false, true]);
         assert_eq!(
@@ -371,6 +397,7 @@ mod tests {
         assert!(trial.checks.is_empty());
         let mut accepted = Trial::new((), 2);
         assert!(accepted.assess(&knots, &mut check, |_, _| false).unwrap().is_none());
+        drop(check);
         assert_eq!(calls, [(0.0, 1.0), (1.0, 2.0)]);
         assert_eq!(accepted.checks.len(), 2);
     }
@@ -378,12 +405,12 @@ mod tests {
     #[test]
     fn a_refinement_keeps_the_first_unresolved_interval_in_guide_order() {
         let mut trial = Trial::<_, ()>::new((), 3);
-        let mut check = |_: &(), (a, _)| {
+        let mut check = one_by_one(|_: &(), (a, _)| {
             Err(SectionRejection::Solve {
                 at: a,
                 error: SolveError::NotConverged,
             })
-        };
+        });
         let requested = trial
             .assess(&[0.0, 1.0, 2.0, 3.0], &mut check, |_, _| false)
             .unwrap()
@@ -410,7 +437,7 @@ mod tests {
                     assert!(ts.contains(&1.0) && ts.contains(&4.0));
                     Ok(Trial::new(ts.to_vec(), ts.len() - 1))
                 },
-                |_, _| Ok(()),
+                one_by_one(|_, _| Ok(())),
             )
             .unwrap();
         assert_eq!(accepted.spline, [0.0, 1.0, 4.0, 5.0]);
@@ -435,7 +462,7 @@ mod tests {
                     );
                     Ok(trial)
                 },
-                |_, _| Ok(()),
+                one_by_one(|_, _| Ok(())),
             )
             .unwrap();
         assert_eq!(accepted.spline, 0);
@@ -453,7 +480,7 @@ mod tests {
                     trials.push(ts.to_vec());
                     Ok(Trial::new(trials.len(), ts.len() - 1))
                 },
-                |&fit, span| {
+                one_by_one(|&fit, span: (f64, f64)| {
                     if span.1 - span.0 > 2.0 {
                         Err(SectionRejection::Fit {
                             interval: span,
@@ -463,7 +490,7 @@ mod tests {
                     } else {
                         Ok((fit, span))
                     }
-                },
+                }),
             )
             .unwrap();
         assert_eq!(accepted.checks, [(1, (0.0, 2.0)), (1, (2.0, 4.0))]);

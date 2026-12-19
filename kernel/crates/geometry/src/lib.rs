@@ -155,7 +155,7 @@ pub use blend::{
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_curvature::{
     CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureBoundary, CurvatureBounds,
-    CurvatureFit, CurvatureStation, CurvatureStrip, LayoutError, LayoutMotion, SectionResidual, SpringJet,
+    CurvatureFit, CurvatureStation, CurvatureStrip, LayoutError, LayoutMotion, OverlapHint, SectionResidual, SpringJet,
     curvature_spring_ratio,
 };
 pub use blend_surface::{

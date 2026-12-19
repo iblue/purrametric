@@ -15,6 +15,7 @@ use pm_numerics::{
     Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
     same_parameter, total_order_key,
 };
+use pm_trace::Module;
 
 /// Contact data delivered by an interpolated curvature strip.
 pub trait GeometricAlgorithmsCurvatureStrip {
@@ -568,13 +569,20 @@ impl Build<'_> {
     /// # Errors
     /// The first failed march, layout or interpolation, or an interval
     /// whose section, spring or additional check remains unresolved.
+    ///
+    /// # Cost
+    /// The checks of the rows of a trial, the contacts and `check`, side
+    /// by side on the threads of the pool ([`pm_trace::map_slots`]).
     pub(super) fn curvature_fit<R>(
         &self,
         shape: f64,
         limits: Ends<'_>,
         ends: &[f64],
-        mut check: impl FnMut(&Net, (f64, f64)) -> Result<R, SectionRejection>,
-    ) -> Result<(Vec<Net>, Vec<R>), SectionRejection> {
+        check: impl Fn(&Net, (f64, f64)) -> Result<R, SectionRejection> + Sync,
+    ) -> Result<(Vec<Net>, Vec<R>), SectionRejection>
+    where
+        R: Send,
+    {
         let supports = [self.definition.left().surface(), self.definition.right().surface()];
         let joints = &ends[1..ends.len() - 1];
         let mut breaks = vec![ends[0]];
@@ -602,10 +610,13 @@ impl Build<'_> {
                     .map_err(|error| SectionRejection::Layout { at: s.u, error })?;
                 Ok(net.measure(s, &station))
             },
-            |nets, interval| {
-                let net = Net::containing(nets, Range::new(interval.0, interval.1).middle());
-                net.check_contacts(interval)?;
-                check(net, interval)
+            // The rows of a trial are independent proofs: side by side on the threads of the pool, in their order.
+            |nets, intervals| {
+                pm_trace::map_slots(Module::GeometricAlgorithms, intervals, |&interval| {
+                    let net = Net::containing(nets, Range::new(interval.0, interval.1).middle());
+                    net.check_contacts(interval)?;
+                    check(net, interval)
+                })
             },
         )?;
         Ok((nets, checks))

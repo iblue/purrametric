@@ -269,25 +269,38 @@ struct Trials {
 }
 
 impl Trials {
+    /// The bounds of the row of `strip` over `span`: those the previous trial on the same smooth interval proved, moved
+    /// to this one where they still hold ([`CheckedRows::transfer`]), otherwise `verify`; kept for the next trial. The
+    /// trials of one interval are behind `trials` under the key `at`, locked only to look up and to keep, so that the
+    /// rows of one trial are proven side by side; the first row of a new net makes the current table the previous.
     fn check(
-        &mut self,
+        trials: &std::sync::Mutex<std::collections::BTreeMap<i64, Trials>>,
+        at: i64,
         strip: &CurvatureStrip,
         span: Range,
         verify: impl FnOnce() -> Result<CurvatureBounds, SectionRejection>,
     ) -> Result<CurvatureBounds, SectionRejection> {
-        if self
-            .current
-            .as_ref()
-            .is_none_or(|c| !std::sync::Arc::ptr_eq(&c.strip.net, &strip.net))
-        {
-            self.previous = self.current.replace(CheckedRows::new(strip));
-        }
-        let bounds = match self.previous.as_ref().and_then(|p| p.transfer(strip, span)) {
+        let lock = || trials.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let moved = {
+            let mut all = lock();
+            let one = all.entry(at).or_default();
+            if one
+                .current
+                .as_ref()
+                .is_none_or(|c| !std::sync::Arc::ptr_eq(&c.strip.net, &strip.net))
+            {
+                one.previous = one.current.replace(CheckedRows::new(strip));
+            }
+            one.previous.as_ref().and_then(|p| p.transfer(strip, span))
+        };
+        let bounds = match moved {
             Some(moved) => moved,
             None => verify()?,
         };
         let row = strip.centres.piece(span.hi());
-        self.current.as_mut().expect("the current net has a row table").rows[row] = Some(bounds);
+        let mut all = lock();
+        let one = all.get_mut(&at).expect("the trials of the interval were made above");
+        one.current.as_mut().expect("the current net has a row table").rows[row] = Some(bounds);
         Ok(bounds)
     }
 }
@@ -300,15 +313,22 @@ impl Build<'_> {
         limits: Ends<'_>,
         ends: &[f64],
     ) -> Result<(Vec<super::curvature_fit::Net>, Vec<CurvatureBounds>), SectionRejection> {
-        let mut row = Vec::new();
-        let mut trials = std::collections::BTreeMap::new();
+        let trials = std::sync::Mutex::new(std::collections::BTreeMap::new());
         let (nets, checks) = self.curvature_fit(shape, limits, ends, |net, interval| {
             let at = pm_numerics::total_order_key(net.strip.centres.range().0);
-            let one = trials.entry(at).or_insert_with(Trials::default);
-            one.check(&net.strip, Range::new(interval.0, interval.1), || {
+            Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
+                // The intervals of the row, each half of a rejected one after it, share the overlap that rejected.
+                let hint = pm_geometry::OverlapHint::new();
+                let mut row = Vec::new();
                 net.verify_motion(self, interval, &mut row, |patches, samples| {
-                    self.definition
-                        .curvature_section_error(patches, shape, samples, Some(&net.strip.centres), within)
+                    self.definition.curvature_section_error_hinted(
+                        patches,
+                        shape,
+                        samples,
+                        Some(&net.strip.centres),
+                        within,
+                        &hint,
+                    )
                 })
             })
         })?;
@@ -316,6 +336,10 @@ impl Build<'_> {
     }
 
     /// Check the final controls after any change of basis or of domain.
+    ///
+    /// # Cost
+    /// The proofs of the rows side by side on the threads of the pool ([`pm_trace::map_slots_until`]), a row of
+    /// patches and the stations per row.
     fn check_rows(
         &self,
         net: &NurbsSurface,
@@ -325,20 +349,30 @@ impl Build<'_> {
         let mut breaks = vec![net.u_knots().range().0];
         breaks.extend(net.u_knots().intervals().map(|(_, _, b)| b));
         let stations = self.curvature_stations(&breaks)?;
+        let pairs: Vec<[SectionSolution; 2]> = stations.windows(2).map(|pair| [pair[0], pair[1]]).collect();
+        // The rows are independent proofs: side by side on the threads of the pool, up to the first that fails in
+        // their order, whose rejection is that of the rows one after the other.
+        let proven = pm_trace::map_slots_until(
+            pm_trace::Module::GeometricAlgorithms,
+            &pairs,
+            |&pair| {
+                let row: Vec<Patch> = net.patch_row(pair[0].u).collect();
+                let hint = pm_geometry::OverlapHint::new();
+                self.verify_row(
+                    &row,
+                    pair,
+                    |r, samples| {
+                        self.definition
+                            .curvature_section_error_hinted(r, shape, samples, centres, |_| true, &hint)
+                    },
+                    |_, _| {},
+                )
+            },
+            Result::is_err,
+        );
         let mut all: Option<CurvatureBounds> = None;
-        let mut row = Vec::new();
-        for pair in stations.windows(2) {
-            row.clear();
-            row.extend(net.patch_row(pair[0].u));
-            let bounds = self.verify_row(
-                &row,
-                [pair[0], pair[1]],
-                |r, samples| {
-                    self.definition
-                        .curvature_section_error(r, shape, samples, centres, |_| true)
-                },
-                |_, _| {},
-            )?;
+        for bounds in proven {
+            let bounds = bounds?;
             all = Some(all.map_or(bounds, |previous| previous.combined(bounds)));
         }
         Ok(all.expect("the selected interval has at least one row"))

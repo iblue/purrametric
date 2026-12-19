@@ -290,7 +290,7 @@ mod reference {
         /// # }
         /// ```
         pub fn error(&self, row: &[Patch], solutions: [SectionSolution; 3]) -> Option<CurvatureBounds> {
-            self.0.check(row, solutions, None, |_| true)
+            self.0.check(row, solutions, None, |_| true, &OverlapHint::new())
         }
     }
 

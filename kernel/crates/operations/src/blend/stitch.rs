@@ -7330,6 +7330,28 @@ mod tests {
         assert!(interval.upper.is_some_and(|upper| upper >= lift));
     }
 
+    #[test]
+    fn a_use_proven_over_a_range_that_holds_its_curve_is_not_proven_again() {
+        // The special case against the general one: the misplaced joint fails its check; a proof the builder carries
+        // over a range that holds the curve's, within its tolerance, stands for the check, and one over less of the
+        // curve or at a larger tolerance does not.
+        let mut world = World::new();
+        let [a, b] = two_edges(&mut world);
+        let lift = 10.0 * pm_numerics::LINEAR_RESOLUTION;
+        let proven = |proof: (f64, (f64, f64))| {
+            let mut sheet = joint([a, b], lift);
+            sheet.pieces[1].loops[0][0].proven = Some(proof);
+            sheet.verified_rims(&world)
+        };
+        let tol = pm_numerics::LINEAR_RESOLUTION;
+        assert!(joint([a, b], lift).verified_rims(&world).is_err());
+        assert!(proven((tol, (0.0, 1.0))).is_ok());
+        assert!(proven((tol / 2.0, (-0.5, 1.5))).is_ok());
+        assert!(proven((tol, (0.0, 0.5))).is_err());
+        assert!(proven((tol, (0.5, 1.0))).is_err());
+        assert!(proven((2.0 * tol, (0.0, 1.0))).is_err());
+    }
+
     /// The tolerance of every point and cut of the tests.
     const TOL: f64 = 1e-4;
 

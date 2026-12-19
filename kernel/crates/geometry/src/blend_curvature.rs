@@ -42,6 +42,8 @@ use crate::nurbs::NurbsCurve;
 use crate::surface::Surface;
 
 pub(crate) mod moving;
+
+pub use moving::OverlapHint;
 mod projection;
 mod strip;
 pub use projection::{CurvatureFit, SectionResidual};

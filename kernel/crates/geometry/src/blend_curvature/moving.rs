@@ -643,6 +643,31 @@ impl Overlap {
     }
 }
 
+/// The overlap of a section piece of the reference and a fitted patch that last rejected a proof interval of a row of a
+/// moving check ([`crate::BlendDefinition::curvature_section_error`]): the span of the arc of the section (as its pieces
+/// number it) and the index of the patch in the row. The halves of a rejected interval mostly fail where it failed, so
+/// the check of the next interval of the row compares that overlap first; whether an interval is accepted does not
+/// depend on the order in which its overlaps are compared, for one over the bound rejects it wherever it lies.
+///
+/// Invariant: none; a hint that names no overlap of the next check is passed over. Established by the check.
+///
+/// # Cost
+/// 32 bytes; a hint is not `Sync`.
+#[derive(Debug, Default)]
+pub struct OverlapHint(std::cell::Cell<Option<([usize; 2], usize)>>);
+
+impl OverlapHint {
+    /// No overlap: the check compares in its own order.
+    pub fn new() -> OverlapHint {
+        OverlapHint::default()
+    }
+
+    /// The overlap that last rejected an interval, if it is one of `spans` and of the `patches` patches.
+    fn get(&self, spans: &[[usize; 2]], patches: usize) -> Option<([usize; 2], usize)> {
+        self.0.get().filter(|(span, j)| spans.contains(span) && *j < patches)
+    }
+}
+
 impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
     fn new(blend: &'a BlendDefinition, model: S, course: C, shape: f64) -> Self {
         let [BlendSupport::Surface(left, _), BlendSupport::Surface(right, _)] = [blend.left(), blend.right()] else {
@@ -660,12 +685,16 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         }
     }
 
+    /// The bounds of the fitted row `patches` against the moving section over the proof interval of `solutions`
+    /// (its ends and middle), or none where an overlap of a section piece and a patch has no bound or the bound leaves
+    /// `within`. The overlap `hint` names is compared first, and the one that rejects the interval is kept in it.
     fn check(
         &self,
         patches: &[Patch],
         solutions: [SectionSolution; 3],
         centres: Option<&crate::Pieces<Vec3>>,
         within: impl Fn(f64) -> bool,
+        hint: &OverlapHint,
     ) -> Option<CurvatureBounds> {
         let domain = Range::new(solutions[0].u, solutions[2].u);
         let contains_interval = |a, b, part: Range| {
@@ -746,26 +775,51 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         if !within(bound.value()) {
             return None;
         }
-        let mut forward = None;
-        for &[a, b] in spans {
+        // The section piece over the span [a, b] of the arc: its parts at the middle and over the interval, and where
+        // it starts and how wide it is over the interval; none where its width may vanish.
+        let piece = |[a, b]: [usize; 2]| {
             let parts = layouts.each_ref().map(|layout| layout.piece([a, b]));
             let start = parts[0].start.taylor_over(offset, parts[1].start);
             let width = parts[0].width.taylor_over(offset, parts[1].width);
-            if !LowerBound::new(width.lo()).exceeds(UpperBound::ZERO) {
-                return None;
-            }
-            let limits = Range::new(
+            LowerBound::new(width.lo())
+                .exceeds(UpperBound::ZERO)
+                .then_some((parts, start, width))
+        };
+        let limits = |[a, b]: [usize; 2]| {
+            Range::new(
                 if a == 0 { f64::NEG_INFINITY } else { 0.0 },
                 if b == 3 { f64::INFINITY } else { 1.0 },
-            );
-            for patch in patches {
-                let r = patch.region();
-                let span = Range::new(r.min.y, r.max.y);
-                if let Some(part) = Overlap::between(start, width, span, limits) {
-                    let (error, projection) = part.error(&parts, patch, domain)?;
+            )
+        };
+        let overlap = |patch: &Patch, start: Range, width: Range, at: [usize; 2]| {
+            let r = patch.region();
+            Overlap::between(start, width, Range::new(r.min.y, r.max.y), limits(at))
+        };
+        let first = hint.get(spans, patches.len());
+        let mut known = None;
+        if let Some((at, j)) = first {
+            let (parts, start, width) = piece(at)?;
+            if let Some(part) = overlap(&patches[j], start, width, at) {
+                let (error, projection) = part.error(&parts, &patches[j], domain)?;
+                if !within(bound.larger(error).value()) {
+                    return None;
+                }
+                known = Some((error, projection));
+            }
+        }
+        let mut forward = None;
+        for &at in spans {
+            let (parts, start, width) = piece(at)?;
+            for (j, patch) in patches.iter().enumerate() {
+                if let Some(part) = overlap(patch, start, width, at) {
+                    let (error, projection) = match known {
+                        Some(e) if first == Some((at, j)) => e,
+                        _ => part.error(&parts, patch, domain)?,
+                    };
                     forward = Some(forward.map_or(projection, |m: LowerBound| m.smaller(projection)));
                     bound = bound.larger(error);
                     if !within(bound.value()) {
+                        hint.0.set(Some((at, j)));
                         return None;
                     }
                 }

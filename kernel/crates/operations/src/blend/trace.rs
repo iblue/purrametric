@@ -817,8 +817,10 @@ pub(super) struct TracedPiece {
     /// and the support, in this order. Each lies wholly in the strip then, though it is no support, and is lost with it.
     pub passed: [Vec<FaceId>; 2],
     pub convex: bool,
-    /// The contact curves over at least its range, left and right; none on a side whose contact point is a pole (a
-    /// ring piece, or a piece joined to its chain at both ends, see [`Blended::pole`]), nor on the side of an apex.
+    /// The contact curves of `blended` over at least its range, left and right, as it gives them ([`Blended::contact`],
+    /// also for a part of a piece whose contacts it keeps); none on a side whose contact point is a pole (a ring piece,
+    /// or a piece joined to its chain at both ends, see [`Blended::pole`]), nor on the side of an apex. On a fitted
+    /// curvature strip each is proven over the range it was made for, and so over every part of it.
     pub contacts: [Option<ContactCurve>; 2],
     /// For a fitted curvature strip, both wall certificates after tracing
     /// the retained contacts and before intersection with the Body.
@@ -895,12 +897,15 @@ impl TracedPiece {
 
     /// Certify the fitted strip on the final pair of supporting Faces
     /// and the actual retained intervals, after all changes of support.
+    /// The springs of its contact curves are proven over the retained
+    /// intervals with the curves ([`TracedPiece::contacts`]); here the
+    /// walls of the supports beside them.
     ///
     /// # Errors
-    /// A failed spring or support proof retains the Edge and interval.
+    /// A failed support proof retains the Edge and interval.
     ///
     /// # Cost
-    /// One differential and one wall check per side. The two zones
+    /// One wall check per side. The two zones
     /// share a single allocation over the lifetime of the traced piece.
     fn verify_springs(&mut self, world: &World) -> Result<(), BlendError> {
         let Some((definition, strip, _)) = self.blended.curvature() else {
@@ -916,10 +921,6 @@ impl TracedPiece {
                 support.domain(wall.uv_box()).range
             };
             let contact = self.contact(i);
-            let (a, b) = self.side_range(i);
-            strip
-                .verify_retained_spring(definition, side, contact, Range::new(a, b))
-                .map_err(|why| surface_failure(self.edge, why))?;
             let distance = LINEAR_RESOLUTION + wall.largest_edge_tolerance() + contact.tolerance();
             strip
                 .verified_support_side(

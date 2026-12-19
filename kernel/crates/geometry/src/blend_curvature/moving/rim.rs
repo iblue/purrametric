@@ -132,5 +132,11 @@ pub fn rim_section_error(
     else {
         panic!("the rim is the intersection of the wall and the top plane");
     };
-    Motion::new(blend.definition(), Rim { wall, plane }, *course, shape).check(patches, solutions, None, |_| true)
+    Motion::new(blend.definition(), Rim { wall, plane }, *course, shape).check(
+        patches,
+        solutions,
+        None,
+        |_| true,
+        &OverlapHint::new(),
+    )
 }

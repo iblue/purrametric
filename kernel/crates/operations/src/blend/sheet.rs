@@ -11,8 +11,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
 use pm_geometry::{Blended, Continuation, Curve, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{
-    Box2, Comparison, Vec3, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact,
-    larger_tolerance, largest_tolerance, smaller_exact,
+    Box2, Comparison, Vec3, compare_exact, compare_parameters, floored_tolerance, larger_exact, larger_tolerance,
+    largest_tolerance, smaller_exact,
 };
 use pm_topology::{BlendKind, BlendSide, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
@@ -92,7 +92,8 @@ impl SewPartner {
 
 impl Sheet {
     /// Index the oriented uses of each Curve and verify every PCurve on the sheet and the body. A use the builder
-    /// already proved over the range of its Curve within the Curve's tolerance ([`SheetUse::proven`]) is not proven again.
+    /// already proved over a range that holds that of its Curve within the Curve's tolerance ([`SheetUse::proven`])
+    /// is not proven again.
     /// The PCurves on the continuation of an Edge are built once, before the Edge can be split.
     ///
     /// # Preconditions
@@ -118,14 +119,20 @@ impl Sheet {
                 *slot = Some((p, u.direction));
                 let c = &self.curves[u.curve];
                 let tol = floored_tolerance(c.tol);
-                // A proof over the same range at a tolerance within that of the curve holds at the curve's tolerance.
-                let holds = u.proven.is_some_and(|(proven, range)| {
-                    equal_exact(
-                        &range,
-                        &(c.t0, c.t1),
-                        "the range a use was proven over, against the curve's",
-                    ) && compare_exact(proven, tol, "a proven tolerance against the curve's, both stored")
-                        != Ordering::Greater
+                // A proof over a range that holds the curve's, at a tolerance within that of the curve, holds over the
+                // curve's range at the curve's tolerance: it bounds the distance at every place of its range.
+                let holds = u.proven.is_some_and(|(proven, (lo, hi))| {
+                    let order = |a: f64, b: f64| {
+                        compare_exact(
+                            a,
+                            b,
+                            "the range a use was proven over, against the curve's, of one parameter",
+                        )
+                    };
+                    order(lo, c.t0) != Ordering::Greater
+                        && order(c.t1, hi) != Ordering::Greater
+                        && compare_exact(proven, tol, "a proven tolerance against the curve's, both stored")
+                            != Ordering::Greater
                 });
                 if holds {
                     continue;
