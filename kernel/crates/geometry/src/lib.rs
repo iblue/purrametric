@@ -197,7 +197,7 @@ pub use eval::{
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
     ControlLaying, FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN,
-    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection,
+    FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY, FitPoint, Place, Progress, SplineProjection, fit_breaks,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use geodesic::PathEnd;

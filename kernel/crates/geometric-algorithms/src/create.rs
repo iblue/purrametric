@@ -16,8 +16,8 @@ use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse2, ExtrusionSurface, Frame, Frame2,
     GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
     NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, PlaneHeight, SectionMap, Sinusoid2, Sphere,
-    Surface, SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, greville_abscissae, periods_between,
-    representative_from,
+    Surface, SurfaceCurve, SurfaceEval, SweepMotion, SweepSurface, Torus, fit_breaks, greville_abscissae,
+    periods_between, representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Minimum, Placement, Range, SolveError, Vec2, Vec3, atan2,
@@ -26,7 +26,6 @@ use pm_numerics::{
 };
 use pm_trace::{Module, Span, Trace};
 
-use crate::curve_distance::is_longer_than;
 use crate::surface_distance::OntoSurface;
 use crate::{DistanceCheck, IntersectionError, PROJECTION_TARGET};
 use crate::{check, surface_distance};
@@ -2303,7 +2302,7 @@ pub(crate) fn pcurve_on_with(
         // The fit holds its control points in the domain of the surface (a pole of a NURBS surface, the end of the data
         // of a blend surface), which a curve that ends on or runs along such an end would overshoot by the accuracy of
         // the fit; what it measures is the held curve.
-        let breaks = fit_breaks(curve, t0, t1);
+        let breaks = curve.spans(t0, t1);
         let winding = closed.then(|| {
             let (_, first) = table[0];
             let (_, last) = table[table.len() - 1];
@@ -2316,28 +2315,6 @@ pub(crate) fn pcurve_on_with(
             .fit_pcurve(breaks, winding, exact)
             .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
     })
-}
-
-/// The breaks of the fit of [`pcurve_on`] over [t0, t1]: the boundaries of the spans of the curve, without one that
-/// bounds a piece of the curve not longer in space than [`FIT_ACCURACY`] ([`is_longer_than`]) from the break before
-/// it or to the end; that piece joins the span beside it.
-///
-/// # Preconditions
-/// t0 < t1.
-///
-/// # Cost
-/// The spans of the curve and up to six evaluations per inner boundary; one allocation.
-fn fit_breaks(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
-    let spans = curve.spans(t0, t1);
-    let mut breaks = vec![t0];
-    for &b in &spans[1..spans.len() - 1] {
-        let last = *breaks.last().expect("the breaks start with the start of the range");
-        if is_longer_than(curve, last, b, FIT_ACCURACY) && is_longer_than(curve, b, t1, FIT_ACCURACY) {
-            breaks.push(b);
-        }
-    }
-    breaks.push(t1);
-    breaks
 }
 
 /// How a fit of a curve over a range lays its ends ([`fitted_curve`]).
@@ -2354,7 +2331,7 @@ pub(crate) enum FitEnds {
 /// The curve over [t0, t1] as a cubic NURBS curve with the same parameter, fitted until it lies within
 /// [`FIT_ACCURACY`] of the curve in space, its ends laid by `ends`: [`crate::GeometricAlgorithmsCurve::fitted`] with
 /// free or periodic ends, [`crate::GeometricAlgorithmsCurve::spine`] with held or periodic ones. The fit starts at
-/// the breaks of [`fit_breaks`].
+/// the spans of the curve.
 ///
 /// # Parameters
 /// - `curve`: the curve.
@@ -2392,7 +2369,7 @@ pub(crate) fn fitted_curve(
     );
     let exact = |t: f64| -> Result<Vec3, SolveError> { Ok(curve.eval(t)) };
     let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
-    let breaks = fit_breaks(curve, t0, t1);
+    let breaks = curve.spans(t0, t1);
     let fit = match ends {
         FitEnds::Free => NurbsCurve::fit(breaks, exact, deviation),
         FitEnds::Held => {
@@ -2442,21 +2419,28 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
 /// surface, without one within the parameter resolution of the break before it or of the end, as the fit requires,
 /// and without one that bounds a piece whose `chords` across the region (the distances in space between its ends at
 /// a few places) are none longer than [`FIT_ACCURACY`] from the break before it or to the end; that piece joins the
-/// span beside it, as the breaks of a curve do ([`fit_breaks`]).
+/// span beside it, as the breaks of a fit of a curve do ([`fit_breaks`]).
 ///
 /// # Preconditions
 /// lo < hi by more than the parameter resolution.
 ///
 /// # Cost
-/// Six evaluations of the surface per inner boundary; one allocation.
+/// `chords` up to twice per inner boundary; two allocations.
 fn surface_fit_breaks<const N: usize>(
     spans: &[f64],
     lo: f64,
     hi: f64,
     chords: impl Fn(f64, f64) -> [f64; N],
 ) -> Vec<f64> {
-    let longer = |a: f64, b: f64| {
-        chords(a, b).into_iter().any(|chord| {
+    let inside =
+        |&b: &f64| compare_parameters(b, lo) == Comparison::Greater && compare_parameters(b, hi) == Comparison::Less;
+    let within: Vec<f64> = std::iter::once(lo)
+        .chain(spans.iter().copied().filter(inside))
+        .chain(std::iter::once(hi))
+        .collect();
+    let longer = |i: usize, j: usize| {
+        let (a, b) = (within[i], within[j]);
+        compare_parameters(a, b) == Comparison::Less && chords(a, b).into_iter().any(|chord| {
             compare_exact(
                 chord,
                 FIT_ACCURACY,
@@ -2465,17 +2449,7 @@ fn surface_fit_breaks<const N: usize>(
             ) == Ordering::Greater
         })
     };
-    let mut breaks = vec![lo];
-    for &b in spans {
-        let last = *breaks.last().expect("the breaks start with the start of the range");
-        let inside =
-            compare_parameters(b, last) == Comparison::Greater && compare_parameters(b, hi) == Comparison::Less;
-        if inside && longer(last, b) && longer(b, hi) {
-            breaks.push(b);
-        }
-    }
-    breaks.push(hi);
-    breaks
+    fit_breaks(&within, longer).into_iter().map(|i| within[i]).collect()
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::continued_pcurve`].
@@ -4739,16 +4713,12 @@ mod tests {
         ));
         let (t0, t1) = (-3.766968187604558e-10, 409.4768073766381);
         assert_eq!(rail.spans(t0, t1).len(), 4, "the overhangs are spans of their own");
-        assert_eq!(fit_breaks(&rail, t0, t1), vec![t0, t1]);
         let (pcurve, error) = pcurve_on(&rail, &l.surface, t0, t1, false).expect("the fit converges");
         assert!(error < FIT_ACCURACY, "{error}");
         for k in 0..=8 {
             let t = t0 + (t1 - t0) * f64::from(k) / 8.0;
             assert!((pcurve.eval(t).x - 1.0).abs() < 1e-6, "at {t}: {:?}", pcurve.eval(t));
         }
-        // Boundaries apart in space stay: the quarters of a circle.
-        let circle = circle_at(Vec3::ZERO, Vec3::Z, Vec3::X, 2.0);
-        assert_eq!(fit_breaks(&circle, 0.0, TAU), circle.spans(0.0, TAU));
     }
 
     #[test]
@@ -4825,7 +4795,7 @@ mod tests {
         let table = unrolled(&arc, &inverse, t0, t1, start).expect("the inverse along the curve");
         let exact = |t: f64| Ok(inverse.at(&arc, t, (t0, t1), Some(reference(&table, t))));
         let general = triangle
-            .fit_pcurve(fit_breaks(&arc, t0, t1), None, exact)
+            .fit_pcurve(arc.spans(t0, t1), None, exact)
             .expect("a smooth curve");
         assert_eq!(fitted, general);
         let PCurve::Nurbs2(curve) = &fitted.0 else {

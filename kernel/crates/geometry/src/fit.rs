@@ -2,7 +2,8 @@
 //! exact points, refined adaptively until it deviates from the exact geometry by at most [`FIT_ACCURACY`], e.g. the
 //! curve in the parameter plane of a surface on which a curve in space lies.
 //!
-//! The steps: start knots at the given breaks (the spans of the curve fitted); least squares on
+//! The steps: start knots at the given breaks (the spans of the curve fitted) without one that bounds a piece within
+//! the accuracy ([`fit_breaks`]); least squares on
 //! [`FIT_SAMPLES_PER_SPAN`] exact points per span; the error measured per span at [`FIT_SAMPLES_PER_SPAN`] places
 //! between them; every span above [`FIT_ACCURACY`] halved, and again from the least squares; more than
 //! [`FIT_MAX_SPANS`] spans fail.
@@ -609,6 +610,54 @@ type Laid<P> = (Arc<KnotVector>, Vec<Affine<P>>, isize, usize);
 /// for the first derivative there. Follows from the order of the derivative held.
 const HELD_PER_END: usize = 2;
 
+/// The breaks a fit starts from, out of the boundaries `spans` of the spans of what it fits: both ends of the range,
+/// and every boundary between them but one that bounds a piece not longer than [`FIT_ACCURACY`] from the break before
+/// it or to the end; that piece joins the span beside it. A range cut or computed elsewhere ends anywhere beside a
+/// boundary. A piece within the accuracy holds nothing the fit could tell apart from the span beside it, while as a span
+/// of its own it would have to be regular: exact points that come from an iteration are accurate only to a fraction of
+/// the accuracy, and over such a piece they do not advance by more than they may miss.
+///
+/// # Parameters
+/// - `spans`: the boundaries of the spans over the range, with its ends.
+/// - `longer`: whether the piece between `spans[i]` and `spans[j]`, i < j, is longer than [`FIT_ACCURACY`], measured
+///   as the fit measures its deviation.
+///
+/// # Returns
+/// The indices in `spans` of the breaks, ascending, with the first and the last.
+///
+/// # Preconditions
+/// `spans` ascends and holds at least two parameters.
+///
+/// # Cost
+/// `longer` up to twice per inner boundary; one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::fit_breaks;
+/// use pm_numerics::FIT_ACCURACY;
+///
+/// // A curve of speed 1 whose range ends a ten-thousandth of the accuracy behind a boundary of its spans.
+/// let spans = [0.0, 1.0, 2.0, 2.0 + 1e-4 * FIT_ACCURACY];
+/// assert_eq!(fit_breaks(&spans, |i, j| spans[j] - spans[i] > FIT_ACCURACY), [0, 1, 3]);
+/// ```
+pub fn fit_breaks(spans: &[f64], longer: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    assert!(
+        spans.len() >= 2,
+        "the spans of a range hold its two ends, got {spans:?}"
+    );
+    let end = spans.len() - 1;
+    let mut breaks = Vec::with_capacity(spans.len());
+    breaks.push(0);
+    for b in 1..end {
+        let last = *breaks.last().expect("the breaks start with the start of the range");
+        if longer(last, b) && longer(b, end) {
+            breaks.push(b);
+        }
+    }
+    breaks.push(end);
+    breaks
+}
+
 /// How the control points of a fit hang on its knots.
 #[derive(Clone, Copy, Debug)]
 enum Layout<P> {
@@ -622,8 +671,8 @@ enum Layout<P> {
     Periodic(P),
 }
 
-/// The fit of [`Nurbs::fit_held`], [`Nurbs::fit_with_ends`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`,
-/// laid out by `layout`, refined until it meets
+/// The fit of [`Nurbs::fit_held`], [`Nurbs::fit_with_ends`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`
+/// without one that bounds a piece within the accuracy ([`fit_breaks`]), laid out by `layout`, refined until it meets
 /// [`FIT_ACCURACY`] with its free control points held by `hold`; with the largest deviation measured on the held
 /// spline.
 ///
@@ -648,11 +697,32 @@ fn refine<P: FitPoint>(
             "a fit needs ascending breaks, got {breaks:?}"
         );
         Trace::count(pm_trace::Counter::Fits, 1);
+        // The start without a break that bounds a piece within the accuracy ([`fit_breaks`]), measured as the fit
+        // measures: a piece is longer where the exact point at its end or at its middle deviates from the one at its
+        // start by more than the accuracy. A middle that cannot be found keeps the break.
+        let given: Vec<P> = breaks.iter().map(|&t| exact(t)).collect::<Result<_, _>>()?;
+        let beyond = |a: f64, at: P, from: P| {
+            compare_exact(
+                deviation(a, at, from),
+                FIT_ACCURACY,
+                "a deviation against the accuracy of the fit, which is the decision: a piece within it holds nothing \
+                 the fit could tell apart from the span beside it",
+            ) == Ordering::Greater
+        };
+        let kept = fit_breaks(&breaks, |i, j| {
+            let (a, b) = (breaks[i], breaks[j]);
+            beyond(a, given[j], given[i]) || exact((a + b) / 2.0).map_or(true, |middle| beyond(a, middle, given[i]))
+        });
+        let breaks: Vec<f64> = kept.iter().map(|&i| breaks[i]).collect();
         let last = breaks.len() - 1;
         let mut places = Places {
             breaks: &breaks,
             exact,
-            known: BTreeMap::new(),
+            known: kept
+                .iter()
+                .enumerate()
+                .map(|(k, &i)| (Place::start(k).key(), given[i]))
+                .collect(),
         };
         let mut spans: Vec<Place> = (0..=last).map(Place::start).collect();
         let mut irregular = 0;
@@ -827,10 +897,13 @@ impl<P: FitPoint> Nurbs<P> {
     /// The cubic B-spline of a fit to `exact` over the range of `breaks`, with clamped ends: start knots at the
     /// breaks, refined until `deviation(t, fitted, exact)` is at most [`FIT_ACCURACY`] at every place of measurement.
     /// With the largest deviation measured. E.g. the curve in the parameter plane of a surface on which a curve in
-    /// space lies, measured in space.
+    /// space lies, measured in space. A break that bounds a piece whose exact points at its end or its middle deviate
+    /// from the one at its start by no more than the accuracy is left out, the piece joins the span beside it
+    /// ([`fit_breaks`]): the range of what is fitted may end anywhere beside a boundary of its spans.
     ///
     /// # Preconditions
-    /// `breaks` ascend (at least two) and differ by more than the parameter resolution.
+    /// `breaks` ascend (at least two) and differ by more than the parameter resolution; `deviation(t, p, exact(t))`
+    /// measures how far any point p lies from the exact point at t, also an exact point at another parameter.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
@@ -840,7 +913,7 @@ impl<P: FitPoint> Nurbs<P> {
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
-    /// 2 · [`FIT_SAMPLES_PER_SPAN`] places per span.
+    /// 2 · [`FIT_SAMPLES_PER_SPAN`] places per span, and at the middles of up to two pieces per inner break.
     pub fn fit(
         breaks: Vec<f64>,
         exact: impl Fn(f64) -> Result<P, SolveError>,
@@ -1742,6 +1815,35 @@ mod tests {
 
     use super::*;
     use crate::eval::{CurveEval, SurfaceEval};
+
+    #[test]
+    fn the_breaks_of_a_fit_are_the_spans_without_one_that_bounds_a_piece_within_the_accuracy() {
+        // Along a curve of speed 2.
+        let breaks = |spans: &[f64]| -> Vec<f64> {
+            let longer = |i: usize, j: usize| 2.0 * (spans[j] - spans[i]) > FIT_ACCURACY;
+            fit_breaks(spans, longer).into_iter().map(|i| spans[i]).collect()
+        };
+        let short = 0.4 * FIT_ACCURACY;
+        // The spans themselves where every piece is longer, also by little.
+        for spans in [vec![0.0, 1.0], vec![0.0, 1.0, 2.0], vec![0.0, 0.6 * FIT_ACCURACY, 1.0]] {
+            assert_eq!(breaks(&spans), spans);
+        }
+        // Behind the start, before the end, at both, and between two boundaries, of which the first stays.
+        assert_eq!(breaks(&[-short, 0.0, 1.0]), [-short, 1.0]);
+        assert_eq!(breaks(&[0.0, 1.0, 1.0 + short]), [0.0, 1.0 + short]);
+        assert_eq!(
+            breaks(&[-short, 0.0, 1.0, 2.0, 2.0 + short]),
+            [-short, 1.0, 2.0 + short]
+        );
+        assert_eq!(breaks(&[0.0, 1.0, 1.0 + short, 2.0]), [0.0, 1.0, 2.0]);
+        // Short pieces in a row count from the break that stays, so that they do not add up unseen.
+        assert_eq!(
+            breaks(&[0.0, 1.0, 1.0 + short, 1.0 + 2.0 * short, 2.0]),
+            [0.0, 1.0, 1.0 + 2.0 * short, 2.0]
+        );
+        // The range stays as it is, however short.
+        assert_eq!(breaks(&[0.0, short]), [0.0, short]);
+    }
 
     /// A helix of radius 5 and pitch 3.
     fn helix(t: f64) -> Vec3 {

@@ -61,6 +61,34 @@ fn ends_on_edges(flat: &Flattening, pieces: &[FlatPiece]) {
 }
 
 #[test]
+fn the_preimage_of_an_arc_is_fitted_however_near_a_quarter_of_its_circle_it_ends() {
+    // On a patch of least strain the parameters under a point come from Newton. Over a piece between a quarter and an
+    // end of the arc beside it that is as short as Newton is accurate they do not advance by more than they may miss.
+    let flat = strained_patch();
+    for (center, r) in [
+        (Vec2::ZERO, 1.8),
+        (Vec2::new(-0.8, 1.0), 0.26),
+        (Vec2::new(0.3, -0.2), 1.0),
+    ] {
+        let frame = Frame2::new(center, Vec2::X, Vec2::Y);
+        let arc = PCurve::Circle2(Circle2::new(frame, r));
+        for beside in [
+            0.0, 1e-13, 1e-11, 1e-9, 3e-9, 1e-8, 3e-8, 1e-7, 3e-7, 1e-6, 3e-6, 1e-5, 1e-4, 1e-2,
+        ] {
+            // An end beyond a quarter, one before it, and a start before one.
+            for range in [(0.0, PI + beside), (0.0, PI - beside), (-beside, FRAC_PI_2)] {
+                let pieces = flat
+                    .pieces(&arc, range)
+                    .unwrap_or_else(|e| panic!("{e:?} for {r} over {range:?}"));
+                assert_eq!(pieces.len(), 1);
+                assert_eq!((pieces[0].range, pieces[0].exact), (range, false));
+                check(&flat, &arc, &pieces, LINEAR_RESOLUTION);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_curve_is_cut_where_it_leaves_its_patch_and_lies_on_none_beyond() {
     let flat = Flattening::new(
         vec![rectangle(0.0, 0.0, 2.0, 1.0, [None; 4])],

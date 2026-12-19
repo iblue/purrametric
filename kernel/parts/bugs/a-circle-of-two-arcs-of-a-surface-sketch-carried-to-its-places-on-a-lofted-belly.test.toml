@@ -1,0 +1,12 @@
+description = "Two arcs of radius 2.635 that close to a circle at (-8, 15) of a Surface Sketch on the doubly curved Face of a loft, and the disc they bound extruded by 1.2 onto the loft. Carried to their places on the Face when the sketch is regenerated, its points move within the accuracy of the map of the flat, and one arc ends 1.2e-10 rad behind the second quarter of its circle: the fit of its image started with a span that short, over which the parameters from Newton do not advance by more than they may miss, and the Surface Sketch failed with FlatteningFails. The expected Body is the loft (volume 606847.1084809889) with the extruded disc: 26.6785 more, its image on the Face of area 21.945 (πr² = 21.813 and the strain of the flat, 0.6 %) thickened outward where the mean curvature of the Face is 0.0109 per mm (A·h + A·H·h², from extrusions by 0.6, 1.2 and 2.4), its centroid at (-7.98, -41.55, 65.07), and the same, to 1e-14 of its volume, with the points where the user put them."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 18
+vertices = 12
+genus = 0
+volume = 606873.7870107153
+area = 37464.10133713146
+centroid = [-0.00035084595220609394, -0.0018265552110872108, 52.00645573845523]
