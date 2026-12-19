@@ -194,7 +194,7 @@ describe('handleAt', () => {
 function strokes(selected: number | null, hot: number | null = null): readonly string[] {
   const drawn: string[] = [];
   const methods = { strokeStyle: '', stroke: () => drawn.push(methods.strokeStyle) };
-  const overlay = { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL };
+  const overlay = { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false };
   paintControlPoints(overlay, FOUND, selected, hot, null, null);
   return drawn;
 }
@@ -204,7 +204,7 @@ function knobs(hot: number | null): readonly string[] {
   const filled: string[] = [];
   const methods = { fillStyle: '', fill: () => filled.push(methods.fillStyle) };
   paintControlPoints(
-    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL },
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false },
     FOUND,
     null,
     hot,

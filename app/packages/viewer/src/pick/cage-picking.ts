@@ -84,13 +84,22 @@ export interface CagePickScene {
 }
 
 /**
+ * The cage's own triangles as a mesh to pick. The cage changes in place while it is dragged, so it has no tree.
+ *
+ * # Cost
+ * O(1), or O(v) for v vertices after they moved, whose box is found again.
+ */
+function cageMesh(model: CageModel): MeshShape {
+  return { positions: model.positions, triangles: model.triangles, bounds: model.bounds, tree: null };
+}
+
+/**
  * The meshes that hide cage elements behind them and by which a face is found: the cage's own triangles in the display
  * `box`, the pieces of the surface in the others. Also tells whether they bound a solid, so that a section caps them.
  */
 function visibleMeshes(scene: CagePickScene): readonly MeshShape[] {
   if (scene.display === 'box') {
-    const { model } = scene;
-    return [{ positions: model.positions, triangles: model.triangles, bounds: model.bounds }];
+    return [cageMesh(scene.model)];
   }
   return scene.surface.pieces;
 }
@@ -108,8 +117,8 @@ function visibleMeshes(scene: CagePickScene): readonly MeshShape[] {
  * `section`, if any, has a unit normal.
  *
  * # Cost
- * O(v + e) for the vertices and edges, O(t) for the t triangles of the faces or of the pieces whose boxes the ray passes;
- * no allocation per element.
+ * O(v + e) for the vertices and edges, and that of [`nearestMeshHit`] over the cage's own triangles, which have no
+ * tree, or over the pieces of the surface, which have one; no allocation per element.
  */
 export function pickCage(
   scene: CagePickScene,
@@ -196,8 +205,7 @@ function pickFace(scene: CagePickScene, ray: Ray, section: Section | null, toler
     const t = capDepth(hit.t, hit.back, !model.isOpen, ray, section);
     return { kind: 'cageFace', id: element(model.faceIds, face), point: pointOnRay(ray, t) };
   }
-  const mesh: MeshShape = { positions: model.positions, triangles: model.triangles, bounds: model.bounds };
-  const hit = nearestMeshHit(ray, [mesh], accept);
+  const hit = nearestMeshHit(ray, [cageMesh(model)], accept);
   if (hit === null) {
     return null;
   }

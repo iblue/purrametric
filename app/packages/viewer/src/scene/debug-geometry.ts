@@ -7,6 +7,7 @@ import type { DebugObject, FrameView, Revived } from '@purrametric/protocol';
 import type { DebugPlacement, ShownDebugValue, Vec3 } from '../api';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
+import { TriangleTree } from '../math/triangle-tree';
 import { pointAt } from '../math/vec3';
 import { CORNER_STRIDE, expandCorners } from './face-corners';
 import type { MeshShape, PointShape, PolylineShape } from './view-geometry';
@@ -26,6 +27,7 @@ export interface DebugSource {
 export interface DebugMesh extends MeshShape, DebugSource {
   /** A unit normal per point, `x, y, z`. */
   readonly normals: ArrayLike<number>;
+  readonly tree: TriangleTree;
 }
 
 /** A polyline of a debug value. */
@@ -121,16 +123,22 @@ function layerOf(
 }
 
 /**
- * The geometry of debug values for drawing and picking, in the order of the values and their shapes.
+ * The geometry of debug values for drawing and picking, in the order of the values and their shapes. The values are
+ * read again at every step of the debugger: a mesh with the numbers of the one at its place in `before`, the geometry
+ * shown before, keeps the boxes of its tree.
  *
  * # Errors
  * Throws `ViewerBug` when a mesh is inconsistent (see `expandCorners`).
  *
  * # Cost
  * O(p + t) for p points of all shapes and t triangles: the corner records (228 bytes per triangle) and segments (32
- * bytes per segment) of each value, one pass for the boxes.
+ * bytes per segment) of each value, one pass for the boxes, and one to compare the meshes whose trees a ray has built.
  */
-export function assembleDebugGeometry(values: readonly ShownDebugValue[]): DebugGeometry {
+export function assembleDebugGeometry(
+  values: readonly ShownDebugValue[],
+  before: DebugGeometry | null = null,
+): DebugGeometry {
+  const treesBefore = new Map(before?.meshes.map((mesh) => [`${mesh.value}:${mesh.shape}`, mesh.tree]));
   const layers: DebugLayer[] = [];
   const meshes: DebugMesh[] = [];
   const polylines: DebugPolyline[] = [];
@@ -173,6 +181,7 @@ export function assembleDebugGeometry(values: readonly ShownDebugValue[]): Debug
             normals: geometry.normals,
             triangles: geometry.triangles,
             bounds: box,
+            tree: TriangleTree.following(treesBefore.get(`${v}:${s}`), geometry.positions, geometry.triangles),
           });
           bounds.addBounds(box);
           break;

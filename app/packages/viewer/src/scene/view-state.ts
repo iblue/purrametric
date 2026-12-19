@@ -1,6 +1,7 @@
 // The model views as the viewer shows them, one per kind: the views the store composed from the kernel's changes,
-// with what drawing and picking derive from each face's mesh (its corner records and its box), derived once when the
-// face's mesh arrives and kept while the mesh stays. The viewer does not copy the meshes; the composition owns them.
+// with what drawing and picking derive from each face's mesh (its corner records, its box and its tree), derived once
+// when the face's mesh arrives and kept while the mesh stays. The viewer does not copy the meshes; the composition owns
+// them.
 import type {
   BodyView,
   ComposedView,
@@ -11,6 +12,7 @@ import type {
   NameId,
   PlaneDisplay,
   PointDisplay,
+  RegionView,
   Revived,
   SketchDisplay,
   ThreadView,
@@ -20,39 +22,75 @@ import { EMPTY_VIEW, VIEW_KINDS } from '@purrametric/protocol';
 
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
+import { TriangleTree } from '../math/triangle-tree';
 import { sameValue } from '../same';
 import { expandFaceCorners } from './face-corners';
 
-/** A face of a view. Invariant: `corners` and `bounds` are derived from `mesh`; established by [`ViewState.set`]. */
+/**
+ * A face of a view. Invariant: `corners`, `bounds` and `tree` are derived from `mesh`; established by
+ * [`ViewState.set`].
+ */
 export interface FaceEntry {
   readonly mesh: Revived<FaceMesh>;
   /** The corner records of its triangles, see `expandFaceCorners`. */
   readonly corners: Float32Array<ArrayBuffer>;
   /** The box around its points, or none for a face without points. */
   readonly bounds: Bounds | null;
+  /** The tree of its triangles for picking, built when a ray first asks. */
+  readonly tree: TriangleTree;
 }
 
 /** The entry of a face whose mesh arrived. */
 function faceEntry(mesh: Revived<FaceMesh>): FaceEntry {
   const bounds = new BoundsBuilder();
   bounds.addPoints(mesh.positions);
-  return { mesh, corners: expandFaceCorners(mesh), bounds: bounds.build() };
+  return {
+    mesh,
+    corners: expandFaceCorners(mesh),
+    bounds: bounds.build(),
+    tree: new TriangleTree(mesh.positions, mesh.triangles),
+  };
+}
+
+/** What picking derives from the mesh of a region of a sketch. Invariant: established by [`ViewState.set`]. */
+export interface RegionEntry {
+  /** The box around its points, or none for a region without points. */
+  readonly bounds: Bounds | null;
+  /** The tree of its triangles for picking, built when a ray first asks. */
+  readonly tree: TriangleTree;
 }
 
 /**
- * The view of one kind. Invariant: `faces` holds an entry for every face of `view`, in its order; `revision` grows
- * with every change, so that what is derived from the view (its GPU buffers, its picking data) can tell whether it is
- * current.
+ * The entry of a region that arrived, after the entry `known` the region of its name had. The kernel sends every region
+ * again with each change of the view, so the boxes of the tree are kept as long as the numbers of the mesh are the
+ * same.
+ */
+function regionEntry(region: Revived<RegionView>, known: RegionEntry | undefined): RegionEntry {
+  const bounds = new BoundsBuilder();
+  bounds.addPoints(region.positions);
+  return { bounds: bounds.build(), tree: TriangleTree.following(known?.tree, region.positions, region.triangles) };
+}
+
+/**
+ * The view of one kind. Invariant: `faces` holds an entry for every face of `view`, in its order, and `regions` one for
+ * every region of its sketches; `revision` grows with every change, so that what is derived from the view (its GPU
+ * buffers, its picking data) can tell whether it is current.
  */
 export class ViewState {
   private view: ComposedView = EMPTY_VIEW;
   private faceEntries: ReadonlyMap<NameId, FaceEntry> = new Map();
+  private regionEntries: ReadonlyMap<NameId, RegionEntry> = new Map();
   private revisionNumber = 0;
   private objectNames: ReadonlySet<NameId> | null = null;
 
   /** The faces, in the order they first arrived. */
   get faces(): ReadonlyMap<NameId, FaceEntry> {
     return this.faceEntries;
+  }
+
+  /** What picking derives from the regions of the sketches, by name. */
+  get regions(): ReadonlyMap<NameId, RegionEntry> {
+    return this.regionEntries;
   }
 
   /** Drawable names, indexed lazily once per revision. Cost: O(objects), one set entry per name. */
@@ -128,7 +166,7 @@ export class ViewState {
    * same view again, or one equal to it (see `sameValue`), changes nothing. Returns whether the view changed.
    *
    * # Preconditions
-   * Every face mesh is consistent (see `expandFaceCorners`).
+   * Every face mesh is consistent (see `expandFaceCorners`); no two regions have one name.
    *
    * # Errors
    * Throws `ViewerBug` for an inconsistent face mesh; the view is then unchanged.
@@ -136,7 +174,8 @@ export class ViewState {
    * # Cost
    * O(1) for the view shown; for another, the comparison of its parts that are not those of the view shown (see
    * `sameValue`), and, when it differs, O(f) for its f faces, plus O(t) for the t triangles of the faces with new
-   * meshes, whose corner records (228 bytes per triangle) are the only allocation per face.
+   * meshes, whose corner records (228 bytes per triangle) are the only allocation per face, and O(p) for the p points
+   * of the regions, with their triangles where a ray has built their tree.
    */
   set(view: ComposedView): boolean {
     if (sameValue(view, this.view)) {
@@ -147,7 +186,14 @@ export class ViewState {
       const known = this.faceEntries.get(name);
       entries.set(name, known?.mesh === mesh ? known : faceEntry(mesh));
     }
+    const regions = new Map<NameId, RegionEntry>();
+    for (const sketch of view.sketches) {
+      for (const region of sketch.regions) {
+        regions.set(region.name, regionEntry(region, this.regionEntries.get(region.name)));
+      }
+    }
     this.view = view;
+    this.regionEntries = regions;
     this.objectNames = null;
     this.faceEntries = entries;
     this.revisionNumber++;

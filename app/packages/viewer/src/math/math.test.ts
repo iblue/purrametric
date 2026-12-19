@@ -6,10 +6,14 @@ import { boundsCenter, boundsCorners, boundsDiagonal, boundsReach, BoundsBuilder
 import { frameToWorld, worldToFrame } from './frame';
 import { fromColumns, multiply, rotationBlock, transformPoint } from './mat4';
 import { fromAxisAngle, fromBasis, lookingAlong, multiply as multiplyQuat, rotate, slerp } from './quat';
-import { facesAway, pointOnRay, rayHitsBox, rayLine, rayPlane, rayTriangle } from './ray';
+import type { Ray } from './ray';
+import { facesAway, hitSlack, pointOnRay, rayEntersBox, rayHitsBox, rayLine, rayPlane, rayTriangle } from './ray';
 import { cross, dot, length, normalize, perpendicular, pointAt, X_AXIS, Y_AXIS, Z_AXIS } from './vec3';
 
 const PRECISION = 9;
+
+/** The ray straight down from a point. */
+const downFrom = (origin: Vec3): Ray => ({ origin, direction: [0, 0, -1] });
 
 describe('vec3', () => {
   it('finds a unit vector perpendicular to any unit vector, also along the y axis', () => {
@@ -161,6 +165,25 @@ describe('ray', () => {
     // Skew: the line along y at x = 4 is nearest the ray where y is that of the ray.
     expect(rayLine(ray, [4, -1, 0], Y_AXIS)).toBeCloseTo(3, PRECISION);
     expect(rayLine(ray, [0, 0, 0], Z_AXIS)).toBeNull();
+  });
+
+  it('enters a packed box where its side is, behind the start of a ray inside it, and never one it misses', () => {
+    // Two boxes, lower and upper corner each: the second is the unit cube.
+    const boxes = Float32Array.from([8, 8, 8, 9, 9, 9, 0, 0, 0, 1, 1, 1]);
+    const enters = (ray: Ray, margin = 0) => rayEntersBox(ray, boxes, 6, boxes, 9, margin);
+    expect(enters(downFrom([0.5, 0.5, 5]))).toBe(4);
+    expect(enters(downFrom([0.5, 0.5, 5]), 1)).toBe(3);
+    expect(enters(downFrom([0.5, 0.5, 0.25]))).toBe(-0.75);
+    expect(enters(downFrom([1.5, 0.5, 5]))).toBe(Infinity);
+    expect(enters(downFrom([0.5, 0.5, -5]))).toBe(Infinity);
+  });
+
+  it('hits a triangle beyond its side by the slack for its size, and not by more', () => {
+    const size = 1e6;
+    const corners = [0, 0, 0, size, 0, 0, 0, size, 0];
+    const beside = (y: number) => rayTriangle({ origin: [size / 4, y, 1], direction: [0, 0, -1] }, corners, 0, 1, 2);
+    expect(beside(-hitSlack(size) / 4)).toBeCloseTo(1, PRECISION);
+    expect(beside(-2 * hitSlack(size))).toBeNull();
   });
 
   it('passes through a box, with a margin, or misses it', () => {

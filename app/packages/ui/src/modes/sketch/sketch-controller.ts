@@ -737,7 +737,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         grid: ui.getState().gridShown && open.space === 'planar' && !drawn ? shownBounds(overlay, open) : null,
         facing: facingOf(open),
         laid: open.surface ? (state.flat?.laid ?? null) : null,
-        wrapped: drawn && { wrapping: drawn.faces, place: drawn.place, occluded: (point) => viewer.occluded(point) },
+        wrapped: drawn && { wrapping: drawn.faces, place: drawn.place },
         shadows: shadowsShown(ui.getState().unwrapped),
         // A free position lies on the work plane, which the mark shows; on a point, an axis or a curve it does not.
         workPlane:

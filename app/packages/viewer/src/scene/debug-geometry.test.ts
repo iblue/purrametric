@@ -27,7 +27,29 @@ const FACE_3 = { kind: 'Face', index: 3 } as const;
  */
 const MANY_SIDES = 800_000;
 
+/** A debug value of one square of side 1 at the height `z`, with numbers of its own. */
+const squareAt = (z: number) =>
+  debugValue('quad', [
+    debugQuad(
+      [
+        [0, 0, z],
+        [1, 0, z],
+        [1, 1, z],
+        [0, 1, z],
+      ],
+      FACE_3,
+    ),
+  ]);
+
 describe('assembleDebugGeometry', () => {
+  it('keeps the tree a ray has built of a mesh that is read again with the same numbers', () => {
+    const first = assembleDebugGeometry([squareAt(0)]);
+    const down = { origin: [0.5, 0.25, 9] as const, direction: [0, 0, -1] as const };
+    expect(first.meshes[0]?.tree.nearest(down, Infinity, () => true)?.t).toBe(9);
+    expect(assembleDebugGeometry([squareAt(0)], first).meshes[0]?.tree.built).toBe(true);
+    expect(assembleDebugGeometry([squareAt(2)], first).meshes[0]?.tree.built).toBe(false);
+  });
+
   it('draws a value on the model as lines and dots without triangles, one placed freely with triangles', () => {
     const shapes = [
       debugQuad(

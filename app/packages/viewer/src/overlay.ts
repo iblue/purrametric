@@ -212,17 +212,19 @@ export function projectForOverlay(
   return projection.point(p);
 }
 
-/** The overlay context of a frame, projecting with [`projectForOverlay`]. */
+/** The overlay context of a frame, projecting with [`projectForOverlay`]; `occluded` answers for the frame's camera. */
 export function overlayContext(
   context: CanvasRenderingContext2D,
   projection: ScreenProjection,
   reach: number,
   pixel: number,
+  occluded: (point: Vec3) => boolean,
 ): OverlayContext {
   return {
     context,
     project: (point, frame) => projectForOverlay(projection, reach, point, frame),
     pixel,
+    occluded,
   };
 }
 

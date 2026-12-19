@@ -452,7 +452,7 @@ export class Scene {
   setDebug(values: readonly ShownDebugValue[]): boolean {
     if (sameValue(values, this.debugValues)) return false;
     this.debugValues = values;
-    this.debugGeometry = values.length === 0 ? null : assembleDebugGeometry(values);
+    this.debugGeometry = values.length === 0 ? null : assembleDebugGeometry(values, this.debugGeometry);
     return true;
   }
 

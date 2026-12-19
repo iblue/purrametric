@@ -23,7 +23,7 @@ import {
   strokeScreenPath,
   vec3,
 } from '@purrametric/viewer/api';
-import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
+import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
@@ -192,8 +192,6 @@ export interface WrappedPaint {
    * move, when each object is drawn as itself.
    */
   readonly place: SketchPosition | null;
-  /** Whether faces of the view lie in front of a point in world coordinates. */
-  readonly occluded: (point: Vec3) => boolean;
 }
 
 /**
@@ -216,7 +214,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   const projection = wrapped
     ? wrappedProjection(wrapped.wrapping, turns, wrapped.place, {
         project: (point) => overlay.project(point),
-        occluded: wrapped.occluded,
+        occluded: (point) => overlay.occluded(point),
       })
     : planeProjection(project, turns);
   context.save();

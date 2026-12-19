@@ -306,6 +306,38 @@ describe('the frames of the viewer', () => {
     expect(drawnFrames(fake)).toBe(drawn);
   });
 
+  it('tells a painter what the faces hide in its frame, after every change of camera, section and model', () => {
+    const { viewer } = viewerOnFakes();
+    const show = (high: number) => {
+      const { body, faces } = cube([-10, -10, 0], [10, 10, high]);
+      viewer.setModelViews(modelViews({ Main: composedView({ bodies: [body], faces }) }));
+    };
+    show(20);
+    viewer.setCamera(FROM_ABOVE);
+    const told: boolean[] = [];
+    viewer.addOverlay((overlay) => told.push(overlay.occluded([0, 0, 15])));
+    const shown = () => {
+      runUntilRest();
+      expect(told.at(-1)).toBe(viewer.occluded([0, 0, 15]));
+      return told.at(-1);
+    };
+    expect(shown()).toBe(true);
+    // Lower than the point, the cube hides it from below only.
+    show(10);
+    expect(shown()).toBe(false);
+    viewer.setCamera({ ...FROM_ABOVE, orientation: standardOrientation('bottom') });
+    expect(shown()).toBe(true);
+    viewer.setCamera(FROM_ABOVE);
+    expect(shown()).toBe(false);
+    show(20);
+    expect(shown()).toBe(true);
+    // Cut at the point, whose inside the cap then shows.
+    viewer.setSection({ normal: [0, 0, 1], offset: 15 });
+    expect(shown()).toBe(false);
+    viewer.setSection(null);
+    expect(shown()).toBe(true);
+  });
+
   it('paints the overlay in a frame whose draw the GPU holds back, once per change, and with the draw that follows', () => {
     const { viewer, fake } = viewerOnFakes();
     viewer.setCage(cubeCage());
