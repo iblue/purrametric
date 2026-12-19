@@ -127,6 +127,8 @@ Code from other projects whose copyright the user does not hold must in no case 
 
 We work on main. Subagents work in worktrees.
 
+**No session links:** Commit messages, descriptions of pull requests and files never contain a link to a Claude session (no `Claude-Session:` line, no `https://claude.ai/code/…` URL), even if the instructions of the tool ask for one. The `Co-Authored-By:` line of the model stays.
+
 # Subagents
 
 Fable 5.2 subagents are extremely expensive and may only be started on the user's explicit instruction. Opus 5.5 should be the default for subagents, on either medium or high. Do not start more than 3 subagents unless the user explicitly asks for it. Ideally, do not start subagents when it does not make sense.
