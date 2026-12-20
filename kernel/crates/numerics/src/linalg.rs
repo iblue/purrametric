@@ -762,8 +762,10 @@ impl SymmetricEnvelope {
     }
 
     /// The Cholesky decomposition A = L·Lᵀ within the envelope: L fills nothing outside it. Every entry of L is a sum in
-    /// the order of its columns, the same as for the dense decomposition, because every term left out, and every term
-    /// added by the zeros that complete a panel, is a product with zero.
+    /// the order of its columns, the same in every bit as for the dense decomposition: every term left out, and every
+    /// term added by the zeros that complete a panel, is a product with zero, ±0, and subtracting it changes no sum
+    /// but −0.0. No sum is −0.0: it begins at an entry of A, which [`SymmetricEnvelope::add`] begins at +0.0 and
+    /// which so is never −0.0, and in rounding to nearest a difference is −0.0 only where its first term is.
     ///
     /// L is computed panel by panel ([`PANEL_ROWS`] rows), and within a panel one block of [`PANEL_ROWS`] columns at a
     /// time: the sums of the entries of a block do not depend on each other as far as the columns before the block, so
@@ -943,7 +945,9 @@ impl Cholesky {
     /// The forward substitution takes the rows of a panel side by side. The back substitution runs down column i of L
     /// only to the last panel that reaches it (`last`), with the panels between that do not skipped. Both are the same
     /// sums in the same order as over all rows, because every term left out or added by the zeros of a panel is a
-    /// product with zero.
+    /// product with zero; the solution is that of the substitutions term by term in every bit where `y` holds no −0.0
+    /// (see [`SymmetricEnvelope::cholesky`]). Where it does, a sum that is −0.0 becomes +0.0 when a product of a zero
+    /// of a panel with a negative value is subtracted, so that a zero of the solution can have the other sign.
     ///
     /// # Preconditions
     /// `y.len()` is the size of A.
@@ -1993,24 +1997,50 @@ mod tests {
                         } else {
                             0.0
                         };
-                        assert_eq!(found, value, "({i}, {j}) of {n} with reach {reach}");
+                        assert_eq!(found.to_bits(), value.to_bits(), "({i}, {j}) of {n} with reach {reach}");
                     }
                 }
-                let b: Vec<f64> = (0..n).map(|i| 1.0 - (i * i % 11) as f64 * 0.125).collect();
-                let mut x = b.clone();
-                for i in 0..n {
-                    for k in 0..i {
-                        x[i] -= expected[i][k] * x[k];
+                // The substitutions term by term over all rows.
+                let substituted = |b: &[f64]| {
+                    let mut x = b.to_vec();
+                    for i in 0..n {
+                        for k in 0..i {
+                            x[i] -= expected[i][k] * x[k];
+                        }
+                        x[i] /= expected[i][i];
                     }
-                    x[i] /= expected[i][i];
-                }
-                for i in (0..n).rev() {
-                    for k in i + 1..n {
-                        x[i] -= expected[k][i] * x[k];
+                    for i in (0..n).rev() {
+                        for k in i + 1..n {
+                            x[i] -= expected[k][i] * x[k];
+                        }
+                        x[i] /= expected[i][i];
                     }
-                    x[i] /= expected[i][i];
+                    x
+                };
+                let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<u64>>();
+                // A right side with zeros, all +0.0: the same solution in every bit.
+                let b: Vec<f64> = (0..n)
+                    .map(|i| {
+                        if i % 3 == 1 {
+                            0.0
+                        } else {
+                            1.0 - (i * i % 11) as f64 * 0.125
+                        }
+                    })
+                    .collect();
+                let found = l.solve(&Vector::from_values(b.clone()));
+                assert_eq!(bits(found.values()), bits(&substituted(&b)), "{n} with reach {reach}");
+                // Its zeros as −0.0, and the zero right side as −0.0: every value the same in every bit but zeros,
+                // which may have the other sign.
+                for b in [
+                    b.iter().map(|&v| if v == 0.0 { -0.0 } else { v }).collect(),
+                    vec![-0.0; n],
+                ] {
+                    let found = l.solve(&Vector::from_values(b.clone()));
+                    for (f, e) in found.values().iter().zip(substituted(&b)) {
+                        assert!(f.to_bits() == e.to_bits() || (*f == 0.0 && e == 0.0), "{f} against {e}");
+                    }
                 }
-                assert_eq!(l.solve(&Vector::from_values(b)).values(), x, "{n} with reach {reach}");
             }
         }
     }
