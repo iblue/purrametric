@@ -76,11 +76,15 @@ export function browserEnvironment(): UiEnvironment {
     },
     confirm: (question) => window.confirm(question),
     copyText: (text) =>
-      navigator.clipboard.writeText(text).then(
-        () => true,
-        // Refused, e.g. without the user's permission or outside a secure page.
-        () => false,
-      ),
+      // Called inside the promise, so that a page outside a secure context, where the browser offers no
+      // `navigator.clipboard`, ends in the rejection as well instead of throwing.
+      Promise.resolve()
+        .then(() => navigator.clipboard.writeText(text))
+        .then(
+          () => true,
+          // Refused, e.g. without the user's permission or outside a secure page.
+          () => false,
+        ),
     nextFrame(callback) {
       const request = requestAnimationFrame(callback);
       return () => cancelAnimationFrame(request);

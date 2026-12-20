@@ -1,0 +1,17 @@
+# Checked by hand: the volume is that of the loft with the first disc raised (606882.1691133907, the first body of the
+# test that raises the rest as a new body) plus that of the rest raised alone (9261.009616595922), to 3e-10. 13 Faces: the
+# loft's Start, End and three other sides, the End of the disc and of the rest, which touch along the first circle and
+# stay two Faces, the side and the bottom of the pocket left at the second circle, and the four sides of the step; 23
+# Edges, the 12 of the loft, four up the corners of the step and four along its top, and three circles; 12 Vertices.
+description = "The Surface Sketch of two circles on the doubly curved Face of a loft, the first circle raised by 1.2, then the rest of the Face around both circles raised by 1.2 into the same body. The second Extrude failed with IntersectionFailed NotConverged where the End Faces of both Extrudes touch along the first circle: they lie on offset Surfaces of two straight continuations of the loft, one map over the range of each Face, and the intersection searched them to its limit of pairs. Now the definitions show them to lie on each other, and the body gains the volume of the rest raised alone, 9261.0096 mm3."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 13
+edges = 23
+vertices = 12
+genus = 0
+volume = 616143.1787299869
+area = 38161.76291523385
+centroid = [-0.0004570978457052059, -0.5663562884358724, 52.04026429765177]

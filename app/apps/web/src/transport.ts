@@ -5,6 +5,7 @@
 import {
   createKernelWorker,
   httpChannel,
+  randomSessionId,
   SessionTransport,
   type Transport,
   WorkerTransport,
@@ -57,13 +58,13 @@ export function defaultKind(configured: string | undefined): TransportKind {
  * Creates the transport for a page's query string, `fallback` where it names none.
  *
  * # Preconditions
- * Runs in a browser: the worker transport needs module workers, the HTTP transport `fetch` and `crypto`.
+ * Runs in a browser: the worker transport needs module workers, the HTTP transport `fetch` and `crypto.getRandomValues`.
  */
 export function createTransport(search: string, fallback: TransportKind): Transport {
   if (transportKind(search, fallback) === 'http') {
     return new SessionTransport(
       httpChannel((url, init) => fetch(url, init)),
-      () => crypto.randomUUID(),
+      randomSessionId,
     );
   }
   return new WorkerTransport(createKernelWorker, WASM_URL);

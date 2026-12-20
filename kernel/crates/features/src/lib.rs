@@ -162,7 +162,7 @@ pub use subd::{SubdFailure, SubdFeature, SubdMatch};
 pub use subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
 pub use surface_laid::{BentFace, BentStage, LaidFace, LaidFaces, LaidRegion};
 pub use surface_placement::{ImagePiece, PlacedFace, SurfacePlacement};
-pub use surface_regions::{SurfaceRegion, SurfaceRegions};
+pub use surface_regions::{PiecesUnderRegions, SurfaceRegion, SurfaceRegions};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};

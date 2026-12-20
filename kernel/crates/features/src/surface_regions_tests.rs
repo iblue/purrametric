@@ -17,9 +17,9 @@ use crate::surface_sketch_tests::{
 use crate::tests::{Collect, body_reference, convert, created, extrude_into, face_reference, near, sketch_on};
 use crate::tool::ToolOperation;
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeaturesReference, Located, Part, PlaneChoice,
-    ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SurfacePlacement, SurfaceRegion, SurfaceRegions,
-    resolve_faces,
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeaturesReference, Located, Part,
+    PiecesUnderRegions, PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SketchPlacement,
+    SurfacePlacement, SurfaceRegion, SurfaceRegions, resolve_faces,
 };
 
 /// The Faces `faces` of the state after `at` laid flat from `origin`, as a Surface Sketch on them will have them.
@@ -75,7 +75,7 @@ fn heights(regions: &SurfaceRegions, region: &SurfaceRegion) -> (f64, f64) {
 
 /// The edits of the closed polygon through `corners` after `first` edits of the same batch: its points (edits `first`
 /// to `first` + n − 1) and the lines between them in their order.
-fn polygon(first: usize, corners: &[Vec2]) -> Vec<SketchEdit> {
+pub(crate) fn polygon(first: usize, corners: &[Vec2]) -> Vec<SketchEdit> {
     let n = corners.len();
     let mut edits: Vec<SketchEdit> = corners
         .iter()
@@ -1200,3 +1200,574 @@ fn a_line_longer_than_a_turn_is_a_slit_wider_than_the_mantle_and_its_region_is_l
     let area = flat_area(&laid_region.flat(&laid), &laid_region.triangles);
     assert!((area - whole).abs() < 1e-9 * whole, "{area} of {whole}");
 }
+
+/// The Faces the references of the Surface Sketch at `sketch` resolve to in the state after `at`, each once; none for
+/// a reference to a Face gone.
+fn sketch_faces_in(part: &Part, sketch: usize, at: usize) -> Vec<FaceId> {
+    let Feature::Sketch(feature) = &part.features()[sketch] else {
+        panic!("a sketch feature")
+    };
+    let SketchPlacement::Faces { faces, .. } = feature.placement() else {
+        panic!("a Surface Sketch")
+    };
+    let input = part.state_after(at).expect("computed");
+    let mut found: Vec<FaceId> = Vec::new();
+    for face in faces {
+        let hits = match resolve_faces(std::slice::from_ref(face), input) {
+            Ok(hits) => hits,
+            Err(FeatureError::Reference(_, crate::ReferenceError::Lost)) => continue,
+            Err(error) => panic!("{error:?}"),
+        };
+        for hit in hits.into_iter().flatten() {
+            if !found.contains(&hit) {
+                found.push(hit);
+            }
+        }
+    }
+    assert!(!found.is_empty(), "the Faces of the sketch are there");
+    found
+}
+
+/// The pieces of the Faces of the Surface Sketch at `sketch` as they are in the state after `at` under its regions:
+/// the Faces its references resolve to there ([`sketch_faces_in`]); in `general`, with every Face cut by the Faces as
+/// they are, also one unchanged since the sketch ([`PiecesUnderRegions::found`]).
+fn pieces_after_with(part: &Part, sketch: usize, at: usize, general: bool) -> PiecesUnderRegions {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let input = part.state_after(at).expect("computed");
+    let found = sketch_faces_in(part, sketch, at);
+    let (placement, own) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    let world = input.world();
+    let pieces = match general {
+        true => {
+            let none = vec![None; own.faces().len()];
+            PiecesUnderRegions::found(world, &found, placement, &entry.sketch, own, &none)
+        }
+        false => PiecesUnderRegions::new(world, &found, placement, &entry.sketch, own),
+    };
+    pieces.expect("the pieces")
+}
+
+/// [`pieces_after_with`], with the Faces unchanged since the sketch taken as the sketch cut them.
+pub(crate) fn pieces_after(part: &Part, sketch: usize, at: usize) -> PiecesUnderRegions {
+    pieces_after_with(part, sketch, at, false)
+}
+
+/// The number of Vertices of `world`.
+fn vertices(world: &pm_topology::World) -> usize {
+    world.vertices().iter().count()
+}
+
+/// The number of Edges of `world`.
+fn edges(world: &pm_topology::World) -> usize {
+    world.edges().iter().count()
+}
+
+/// The area of the Faces `faces` of `world`.
+pub(crate) fn area_of(world: &pm_topology::World, faces: impl Iterator<Item = FaceId>) -> f64 {
+    faces.map(|face| world.face(face).area().expect("converges")).sum()
+}
+
+/// How far the area of a piece of the Faces may lie from that of the same piece found otherwise, relative to it: each
+/// is measured to nine digits of the box of its Face ([`pm_numerics::MEASURE_ACCURACY`]), a box at most a few times
+/// the size of the piece, and the ends of the images, found in space instead of in the flat, agree far within that.
+const AREA_AGREEMENT: f64 = 1e-7;
+
+#[test]
+fn where_nothing_changed_the_faces_the_pieces_under_each_region_are_the_region() {
+    use crate::split_line_tests::ring_edits;
+    // The regions found again on the Faces of their sketch by the images cut by those Faces: a disc on the mantle, the
+    // bands on either side of a ring around it, a rectangle across a join of the wall of a slot, and a circle on the
+    // dome, which lies flat strained. Each region has as many pieces as Faces, with their areas.
+    let mut cases: Vec<(Part, usize)> = Vec::new();
+    let (part, sketch, _) = crate::surface_sketch_tests::sketch_on_cylinder();
+    cases.push((part, sketch));
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let edits = ring_edits(&part, at, &mantle, &origin);
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("lies flat");
+    cases.push((part, sketch));
+    let (mut part, at, wall) = slot();
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let corners = [(-1.0, -1.0), (5.0, -1.0), (5.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
+    let (sketch, _) = surface_sketch(&mut part, wall, origin, &polygon(0, &corners)).expect("lies flat");
+    cases.push((part, sketch));
+    let (mut part, at, dome) = crate::surface_sketch_tests::dome();
+    let origin = middle_of(&part, at, &dome, 0);
+    let (sketch, _) =
+        surface_sketch(&mut part, vec![dome], origin, &crate::tests::circle(0.0, 0.0, 3.0)).expect("flat");
+    cases.push((part, sketch));
+    for (part, sketch) in &cases {
+        let own = regions(part, *sketch);
+        // The special case, the pieces on the Faces unchanged since the sketch taken as it cut them, against the
+        // general case, every piece cut by the Faces as they are: both are the regions.
+        for general in [true, false] {
+            let pieces = pieces_after_with(part, *sketch, *sketch, general);
+            assert_eq!(pieces.regions().len(), own.regions().len());
+            assert_eq!(vertices(pieces.world()), vertices(own.world()), "in general: {general}");
+            assert_eq!(edges(pieces.world()), edges(own.world()), "in general: {general}");
+            for (region, (name, faces)) in own.regions().iter().zip(pieces.regions()) {
+                assert_eq!(*name, region.name);
+                assert_eq!(
+                    faces.len(),
+                    region.faces.len(),
+                    "{} in general: {general}",
+                    name.to_text()
+                );
+                let found = area_of(pieces.world(), faces.iter().copied());
+                let expected = area_of(own.world(), region.faces.iter().map(|&(face, _)| face));
+                assert!(
+                    (found - expected).abs() <= AREA_AGREEMENT * expected,
+                    "{} in general: {general}: {found} against {expected}",
+                    name.to_text()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_windows_of_a_hole_cut_since_the_sketch_bound_the_rest_and_no_entity_lies_on_them() {
+    use crate::surface_sketch_tests::{HOLE, hole_beside, origin_of, sketch_on_cylinder};
+    // A hole through the cylinder a quarter turn from the disc: the disc is its one Face again, bounded by the circle;
+    // the rest is one Face around the disc and the two windows, which no entity lies on, and it has the area of the
+    // rest of the mantle less the windows.
+    let (mut part, sketch, names) = sketch_on_cylinder();
+    let toward = origin_of(&part, sketch);
+    let hole = hole_beside(&mut part, toward);
+    let pieces = pieces_after(&part, sketch, hole);
+    let own = regions(&part, sketch);
+    let disc = own
+        .regions()
+        .iter()
+        .position(|r| r.bounds.len() == 1)
+        .expect("the disc");
+    let (disc, rest) = (&pieces.regions()[disc].1, &pieces.regions()[1 - disc].1);
+    let ([disc], [rest]) = (&disc[..], &rest[..]) else {
+        panic!("a Face each: {disc:?}, {rest:?}")
+    };
+    let on = |face: FaceId| -> Vec<Vec<Name>> {
+        let mut found: Vec<Vec<Name>> = pieces
+            .world()
+            .face(face)
+            .lanes()
+            .map(|lane| pieces.entities_on(lane.edge().id()).to_vec())
+            .collect();
+        found.sort();
+        found
+    };
+    let circle = vec![names[1][0].clone()];
+    assert_eq!(on(*disc), vec![circle.clone()]);
+    let around = on(*rest);
+    assert!(around.contains(&circle), "{around:?}");
+    let windows = pieces
+        .world()
+        .face(*rest)
+        .loops()
+        .filter(|lp| lp.lanes().all(|lane| pieces.entities_on(lane.edge().id()).is_empty()));
+    assert_eq!(windows.count(), 2, "the two windows, no entity on them");
+    // The imprint adds the Vertices the sketch's own imprint adds: the circle crosses no Edge, and the image of each
+    // rim, a line in the flat, ends on it where it starts.
+    let input = part.state_after(hole).expect("computed").world();
+    let before = part.state_after(sketch).expect("computed").world();
+    assert_eq!(
+        vertices(pieces.world()) - vertices(input),
+        vertices(own.world()) - vertices(before)
+    );
+    // The disc of radius 1 on the developable mantle has the area π; each window takes more of the mantle than the
+    // disc of the hole, at most by the slope of the mantle at its sides, where the area of the mantle over that of the
+    // disc is R / √(R² − r²).
+    let (pi, mantle) = (std::f64::consts::PI, 2.0 * std::f64::consts::PI * RADIUS * HEIGHT);
+    let window = pi * HOLE * HOLE;
+    let slope = RADIUS / pm_numerics::sqrt(RADIUS * RADIUS - HOLE * HOLE);
+    let disc_area = area_of(pieces.world(), std::iter::once(*disc));
+    assert!((disc_area - pi).abs() <= AREA_AGREEMENT * pi, "{disc_area}");
+    let rest_area = area_of(pieces.world(), std::iter::once(*rest));
+    let without_windows = mantle - pi;
+    assert!(rest_area < without_windows - 2.0 * window, "{rest_area}");
+    assert!(rest_area > without_windows - 2.0 * window * slope, "{rest_area}");
+}
+
+#[test]
+fn a_face_rebuilt_since_the_sketch_lies_under_no_region() {
+    // The top keeps its name and its shape but lies on another Surface: the images of the sketch lie on the plane, and
+    // no piece of the top lies under a region.
+    let (part, sketch, at) = crate::surface_sketch_tests::sketch_on_a_rebuilt_top();
+    let pieces = pieces_after(&part, sketch, at);
+    assert_eq!(pieces.regions().len(), 2);
+    assert!(
+        pieces.regions().iter().all(|(_, faces)| faces.is_empty()),
+        "{:?}",
+        pieces.regions()
+    );
+}
+
+#[test]
+fn a_hole_cut_since_the_sketch_across_a_circle_leaves_each_region_its_piece_wherever_it_crosses() {
+    use crate::surface_sketch_tests::circles_on_faces;
+    // A hole across the circle at every eighth of its range, on a plane, a cylinder and a sphere: the start of the
+    // range of the circle lies inside the Face, on the window and beyond it. Each region keeps its piece, and the
+    // pieces tile the Face with the hole. The plane and the cylinder lie flat in closed form, so that a hole cut
+    // before the sketch leaves the flat as it is: the piece under each region has the area of the region on the same
+    // side of the circle of the same sketch made after the hole. The sphere lies flat strained, and a hole changes its
+    // flat.
+    for case in circles_on_faces() {
+        let mut part = case.part.clone();
+        let (sketch, names) = case.sketch(&mut part);
+        let own = regions(&part, sketch);
+        for (k, through) in case.around(&part, sketch).into_iter().enumerate() {
+            let mut after = part.clone();
+            let hole = case.hole(&mut after, through);
+            let pieces = pieces_after(&after, sketch, hole);
+            let input = after.state_after(hole).expect("computed").world();
+            let whole = area_of(input, sketch_faces_in(&after, sketch, hole).into_iter());
+            let areas: Vec<f64> = pieces
+                .regions()
+                .iter()
+                .map(|(_, faces)| area_of(pieces.world(), faces.iter().copied()))
+                .collect();
+            let at = (case.surface, k);
+            assert!(areas.iter().all(|&a| a > 0.0), "{at:?}: {areas:?}");
+            let sum: f64 = areas.iter().sum();
+            assert!(
+                (sum - whole).abs() <= AREA_AGREEMENT * whole,
+                "{at:?}: {areas:?} of {whole}"
+            );
+            if !case.exact {
+                continue;
+            }
+            let mut before = case.part.clone();
+            case.hole(&mut before, through);
+            let (made_after, names_after) = case.sketch(&mut before);
+            let regions_after = regions(&before, made_after);
+            for (region, area) in own.regions().iter().zip(&areas) {
+                let side = sides_of(region, &names[1][0]);
+                let same = regions_after
+                    .regions()
+                    .iter()
+                    .find(|r| sides_of(r, &names_after[1][0]) == side)
+                    .expect("the region on that side");
+                let expected = area_of(regions_after.world(), same.faces.iter().map(|&(face, _)| face));
+                assert!(
+                    (area - expected).abs() <= AREA_AGREEMENT * expected,
+                    "{at:?} {side:?}: {area} against {expected}"
+                );
+            }
+        }
+    }
+}
+
+/// Per region of the Surface Sketch at `sketch`, the area of its own Faces on the Surfaces that Faces of the sketch
+/// still lie on in the state after `at`: those of its Faces that kept their Surface.
+pub(crate) fn areas_kept(part: &Part, sketch: usize, at: usize) -> Vec<f64> {
+    let input = part.state_after(at).expect("computed").world();
+    let kept: Vec<&pm_geometry::Surface> = sketch_faces_in(part, sketch, at)
+        .into_iter()
+        .map(|face| input.face(face).surface())
+        .collect();
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let patches = entry.faces().expect("on Faces").flattening().patches();
+    let own = entry.regions_on_faces().expect("on Faces");
+    own.regions()
+        .iter()
+        .map(|region| {
+            let on_kept = region
+                .faces
+                .iter()
+                .filter(|&&(_, patch)| kept.contains(&&patches[patch].surface))
+                .map(|&(face, _)| face);
+            area_of(own.world(), on_kept)
+        })
+        .collect()
+}
+
+#[test]
+fn a_face_grown_beyond_the_faces_of_the_sketch_leaves_the_part_beyond_under_no_region() {
+    use crate::surface_sketch_tests::{TOP_HOLE, beyond_the_sketch};
+    // Lid and side grown across the round deleted between them, the planes of the wall of a slot grown across the
+    // round end buried, the top grown across the window closed, a sphere grown across the torus deleted beside it and
+    // a cylinder grown across the plane deleted beside it: the boundary of the Faces of the sketch on their Surface
+    // bounds the part beyond, which lies under no region. Each region keeps its pieces on the Faces that kept their
+    // Surface, with the areas of its own Faces there; the window closed is the part beyond.
+    for case in beyond_the_sketch() {
+        let pieces = pieces_after(&case.part, case.sketch, case.at);
+        let expected = areas_kept(&case.part, case.sketch, case.at);
+        let mut under = 0.0;
+        for ((name, faces), expected) in pieces.regions().iter().zip(expected) {
+            let found = area_of(pieces.world(), faces.iter().copied());
+            assert!(
+                (found - expected).abs() <= AREA_AGREEMENT * expected,
+                "{}, {}: {found} against {expected}",
+                case.change,
+                name.to_text()
+            );
+            under += found;
+        }
+        let input = case.part.state_after(case.at).expect("computed").world();
+        let whole = area_of(input, sketch_faces_in(&case.part, case.sketch, case.at).into_iter());
+        let beyond = whole - under;
+        assert!(beyond > AREA_AGREEMENT * whole, "{}: {beyond} of {whole}", case.change);
+        if case.change == "the window closed" {
+            let window = std::f64::consts::PI * TOP_HOLE * TOP_HOLE;
+            assert!(
+                (beyond - window).abs() <= AREA_AGREEMENT * whole,
+                "{beyond} against {window}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hole_through_the_node_of_a_closed_curve_cut_since_the_sketch_leaves_each_region_its_piece() {
+    use crate::surface_sketch_tests::{AROUND, TOP_HOLE, node_of, sketch_with_a_node, top_hole};
+    // A circle with a line ending on it, one edge of the arrangement from that node around to it, and a hole whose rim
+    // runs through the node across the circle, on either side of the node along the circle, the line running into the
+    // hole or beside it, at every eighth turn: each region keeps its piece, with the area of the region on the same
+    // side of the circle of the same sketch made after the hole, as the top lies flat in closed form.
+    let block = crate::tests::block().part;
+    for k in 0..AROUND {
+        let angle = std::f64::consts::TAU * k as f64 / AROUND as f64;
+        for side in [1.0, -1.0] {
+            let mut part = block.clone();
+            let (sketch, names) = sketch_with_a_node(&mut part, angle, side);
+            let (node, runs) = node_of(&part, sketch, angle);
+            let own = regions(&part, sketch);
+            for hole_side in [1.0, -1.0] {
+                let through = node + runs * (TOP_HOLE * hole_side);
+                let mut after = part.clone();
+                let hole = top_hole(&mut after, through);
+                let pieces = pieces_after(&after, sketch, hole);
+                let mut before = block.clone();
+                top_hole(&mut before, through);
+                let (made_after, names_after) = sketch_with_a_node(&mut before, angle, side);
+                let regions_after = regions(&before, made_after);
+                let at = (k, side, hole_side);
+                for (region, (_, faces)) in own.regions().iter().zip(pieces.regions()) {
+                    let area = area_of(pieces.world(), faces.iter().copied());
+                    let side = sides_of(region, &names[1][0]);
+                    let same = regions_after
+                        .regions()
+                        .iter()
+                        .find(|r| sides_of(r, &names_after[1][0]) == side)
+                        .expect("the region on that side");
+                    let expected = area_of(regions_after.world(), same.faces.iter().map(|&(face, _)| face));
+                    assert!(
+                        (area - expected).abs() <= AREA_AGREEMENT * expected,
+                        "{at:?} {side:?}: {area} against {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_region_across_a_join_of_two_faces_on_one_surface_keeps_its_piece_where_one_grew_across_it() {
+    use crate::surface_sketch_tests::circle_on_an_old_split;
+    // A circle centred on the old split between two bands of one mantle, one band deleted and patched since, so that
+    // the other grows across their join: the inner points of the disc lie on the join, between the two Faces of the
+    // disc, and decide it. Each region has the area of its own Faces, as the grown band lies on their one Surface.
+    let (part, sketch, at) = circle_on_an_old_split();
+    let own = regions(&part, sketch);
+    let pieces = pieces_after(&part, sketch, at);
+    for (region, (name, faces)) in own.regions().iter().zip(pieces.regions()) {
+        let found = area_of(pieces.world(), faces.iter().copied());
+        let expected = area_of(own.world(), region.faces.iter().map(|&(face, _)| face));
+        assert!(
+            (found - expected).abs() <= AREA_AGREEMENT * expected,
+            "{}: {found} against {expected}",
+            name.to_text()
+        );
+    }
+}
+
+#[test]
+fn curves_across_a_curved_join_keep_their_pieces_where_the_face_beyond_is_gone() {
+    use crate::split_line_tests::{faces_of_solid, split_line};
+    use crate::surface_sketch_tests::{delete_patched, middle_of_the_join, sphere_and_torus};
+    // A zone of a sphere joined smoothly to a zone of a torus, laid flat by a fit, with a circle about the middle of
+    // the join, a line across it and two lines across it, and then the torus deleted and patched, so that the sphere
+    // grows across the join: the pieces on either side cross the join at parameters that agree only within the fits.
+    // Each region keeps its pieces on the sphere with the areas of its own Faces there, the part beyond lies under no
+    // region, and Split Line splits the sphere into a Face under each region and the part beyond.
+    let (block, at, faces) = sphere_and_torus();
+    let origin = middle_of(&block, at, &faces[0], 0);
+    let join = middle_of_the_join(&block, at, &faces, &origin);
+    let along = join.normalized().expect("the join lies away from the origin") * ACROSS_THE_JOIN;
+    let beside = Vec2::new(-along.y, along.x);
+    let mut two = line_edits(join - along + beside, join + along + beside);
+    two.extend(line_edits_after(
+        two.len(),
+        join - along - beside,
+        join + along - beside,
+    ));
+    let sketches = [
+        ("a circle", crate::tests::circle(join.x, join.y, ACROSS_THE_JOIN), 2),
+        ("a line", line_edits(join - along, join + along), 1),
+        ("two lines", two, 1),
+    ];
+    for (what, edits, adds) in sketches {
+        let mut part = block.clone();
+        let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("flat");
+        let at = delete_patched(&mut part, vec![faces[1].clone()]);
+        let pieces = pieces_after(&part, sketch, at);
+        let own = regions(&part, sketch);
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+        let patches = entry.faces().expect("on Faces").flattening().patches();
+        let mut under = 0.0;
+        for (region, (name, found)) in own.regions().iter().zip(pieces.regions()) {
+            let on_sphere = region
+                .faces
+                .iter()
+                .filter(|&&(_, patch)| matches!(patches[patch].surface, pm_geometry::Surface::Sphere(_)))
+                .map(|&(face, _)| face);
+            let expected = area_of(own.world(), on_sphere);
+            let area = area_of(pieces.world(), found.iter().copied());
+            assert!(
+                (area - expected).abs() <= AREA_AGREEMENT * expected,
+                "{what}, {}: {area} against {expected}",
+                name.to_text()
+            );
+            under += area;
+        }
+        let input = part.state_after(at).expect("computed").world();
+        let sphere = area_of(input, sketch_faces_in(&part, sketch, at).into_iter());
+        assert!(sphere - under > AREA_AGREEMENT * sphere, "{what}: {under} of {sphere}");
+        let before = faces_of_solid(&part, at);
+        let split = split_line(&mut part, sketch).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        assert_eq!(faces_of_solid(&part, split), before + adds, "{what}");
+    }
+}
+
+/// How far the curves of [`curves_across_a_curved_join_keep_their_pieces_where_the_face_beyond_is_gone`] reach on
+/// either side of the join.
+const ACROSS_THE_JOIN: f64 = 1.5;
+
+#[test]
+fn a_closed_curve_across_a_join_keeps_its_pieces_whichever_side_of_it_the_curve_starts_on() {
+    use crate::split_line_tests::{faces_of_solid, split_line};
+    use crate::surface_sketch_tests::{ROUND, delete_patched, middle_of_the_join, rounded_block, sphere_and_torus};
+    use crate::tests::{circle, ellipse_about};
+    // Closed curves without nodes across a join of two Faces of a sketch, the second of which is deleted since and its
+    // hole patched, so that the first grows across the join: the lid of a block across its plane join with a round, and
+    // a zone of a sphere across its curved join with a zone of a torus. A circle starts on the Face that grows or on
+    // the Face deleted; an ellipse across the join is taken from either end of its major axis. A closed curve is taken
+    // from where it is first cut, and the two pieces that meet there end on the join, each on its side. Each region
+    // keeps the area of its own Faces on the Surfaces still there, the part beyond lies under no region, the ellipse
+    // gives the same pieces from either end, and Split Line adds the Faces under the regions and the parts beyond.
+    //
+    // Per sketch of edits on `faces` of `part` from `origin`, with the number of Faces Split Line adds: the areas of
+    // the pieces under its regions after the second Face is deleted and patched, each checked as above.
+    let check = |part: &Part, faces: &[Reference], origin: SurfacePlace, cases: Vec<(&str, Vec<SketchEdit>, usize)>| {
+        let mut found = Vec::new();
+        for (what, edits, adds) in cases {
+            let mut part = part.clone();
+            let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("flat");
+            let deleted = delete_patched(&mut part, vec![faces[1].clone()]);
+            let pieces = pieces_after(&part, sketch, deleted);
+            let expected = areas_kept(&part, sketch, deleted);
+            let areas: Vec<f64> = pieces
+                .regions()
+                .iter()
+                .map(|(_, faces)| area_of(pieces.world(), faces.iter().copied()))
+                .collect();
+            for ((area, expected), (name, _)) in areas.iter().zip(&expected).zip(pieces.regions()) {
+                assert!(
+                    (area - expected).abs() <= AREA_AGREEMENT * expected,
+                    "{what}, {}: {area} against {expected}",
+                    name.to_text()
+                );
+            }
+            let input = part.state_after(deleted).expect("computed").world();
+            let whole = area_of(input, sketch_faces_in(&part, sketch, deleted).into_iter());
+            let beyond = whole - areas.iter().sum::<f64>();
+            assert!(beyond > AREA_AGREEMENT * whole, "{what}: {beyond} of {whole}");
+            let before = faces_of_solid(&part, deleted);
+            let split = split_line(&mut part, sketch).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            assert_eq!(faces_of_solid(&part, split), before + adds, "{what}");
+            found.push(areas);
+        }
+        found
+    };
+    let same = |what: &str, a: &[f64], b: &[f64]| {
+        for (x, y) in a.iter().zip(b) {
+            assert!((x - y).abs() <= AREA_AGREEMENT * x, "{what}: {x} against {y}");
+        }
+    };
+    // From the middle of the round the lid lies toward +x in the flat, beyond its join a quarter of the round away; a
+    // circle starts at its point toward +x. Lid and side each split into the part under the curve, the part beside it
+    // and the part beyond.
+    let (block, at, faces) = rounded_block(ROUND);
+    let origin = middle_of(&block, at, &faces[1], 1);
+    let r = ON_THE_ROUND;
+    let join = Vec2::new(std::f64::consts::FRAC_PI_4 * ROUND, 0.0);
+    let (across, along) = (
+        Vec2::new(ELLIPSE_ON_THE_BLOCK.0, 0.0),
+        Vec2::new(0.0, ELLIPSE_ON_THE_BLOCK.1),
+    );
+    let cases = vec![
+        ("the circle about the round", circle(0.0, 0.0, r), 4),
+        ("the circle from the lid", circle(r, 0.0, r), 3),
+        ("the circle from the round", circle(-r, 0.0, r), 3),
+        ("the ellipse from the lid", ellipse_about(join, across, along), 3),
+        ("the ellipse from the round", ellipse_about(join, -across, along), 3),
+    ];
+    let found = check(&block, &faces, origin, cases);
+    same("the ellipse across the join of the lid", &found[3], &found[4]);
+    // The sphere splits into the part under the curve, the part beside it and the part beyond.
+    let (zones, at, faces) = sphere_and_torus();
+    let origin = middle_of(&zones, at, &faces[0], 0);
+    let join = middle_of_the_join(&zones, at, &faces, &origin);
+    let toward = join.normalized().expect("the join lies away from the origin");
+    let (across, along) = (
+        toward * ELLIPSE_ON_THE_ZONES.0,
+        Vec2::new(-toward.y, toward.x) * ELLIPSE_ON_THE_ZONES.1,
+    );
+    let circle_from = |offset: f64, radius: f64| {
+        let center = join + toward * offset;
+        circle(center.x, center.y, radius)
+    };
+    let [(sphere_offset, sphere_radius), (torus_offset, torus_radius)] = CIRCLES_ON_THE_ZONES;
+    let cases = vec![
+        (
+            "the circle from the sphere",
+            circle_from(sphere_offset, sphere_radius),
+            2,
+        ),
+        ("the circle from the torus", circle_from(torus_offset, torus_radius), 2),
+        ("the ellipse from the sphere", ellipse_about(join, -across, along), 2),
+        ("the ellipse from the torus", ellipse_about(join, across, along), 2),
+    ];
+    let found = check(&zones, &faces, origin, cases);
+    same("the ellipse across the curved join", &found[2], &found[3]);
+}
+
+/// The radius of the circles on the block of
+/// [`a_closed_curve_across_a_join_keeps_its_pieces_whichever_side_of_it_the_curve_starts_on`]: more than half the
+/// width of the round, so that the circle about its middle crosses both its joins, and one about the point as far
+/// toward the lid or the side crosses one of them.
+const ON_THE_ROUND: f64 = 2.0;
+
+/// The semi-axes of the ellipse about the middle of the join of the lid and the round of
+/// [`a_closed_curve_across_a_join_keeps_its_pieces_whichever_side_of_it_the_curve_starts_on`]: across the join, less
+/// than the width of the round, and along it.
+const ELLIPSE_ON_THE_BLOCK: (f64, f64) = (1.2, 1.0);
+
+/// The circles across the join of the sphere and the torus of
+/// [`a_closed_curve_across_a_join_keeps_its_pieces_whichever_side_of_it_the_curve_starts_on`], one starting on the
+/// sphere and one on the torus: the offset of the centre from the middle of the join toward the torus, and the radius.
+/// Each crosses the join and nothing else: the torus reaches a sixth of the circumference of its tube beyond the join,
+/// about 1.05, and the join bends toward the sphere on either side of its middle, so that the start of a circle, beside
+/// its centre along the join, lies toward the torus from the join where the centre lies on it.
+const CIRCLES_ON_THE_ZONES: [(f64, f64); 2] = [(-0.5, 1.0), (0.35, 0.55)];
+
+/// The semi-axes of the ellipse about the middle of the join of the sphere and the torus of
+/// [`a_closed_curve_across_a_join_keeps_its_pieces_whichever_side_of_it_the_curve_starts_on`]: across the join, short
+/// of the end of the torus, and along it.
+const ELLIPSE_ON_THE_ZONES: (f64, f64) = (0.45, 0.3);

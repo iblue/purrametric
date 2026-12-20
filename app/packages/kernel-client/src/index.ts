@@ -85,7 +85,7 @@ export {
   replacedDocument,
   type SessionLossCause,
 } from './kernel-client';
-export { type NewSessionId, type SessionChannel, SessionTransport } from './session-transport';
+export { type NewSessionId, randomSessionId, type SessionChannel, SessionTransport } from './session-transport';
 export { LOG_LIMIT, type RequestLogEntry, type RequestPurpose, type RequestStatus } from './request-log';
 export {
   type CancellableTransport,

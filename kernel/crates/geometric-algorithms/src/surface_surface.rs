@@ -16,6 +16,14 @@
 //!   (common generators); two cylinders of equal radius whose axes cross (two ellipses that cross where the cylinders
 //!   touch), see [`crate::surface_special`].
 //!
+//! A pair that none of them gives, because none covers it or the one that covers it leaves it to the tracing, and
+//! whose definitions show it to be one map over the parameter ranges of the region
+//! ([`pm_geometry::Surface::equals_within_over`]: equal values of any kind, two NURBS surfaces of one map, two
+//! continuations of one definition, two offsets of one base) is not traced either: it lies on each other where the
+//! ranges overlap and touches along the rim or in the corner where they touch, as the closed forms decide it for the
+//! analytic kinds, where the search would settle it only if a candidate of its subdivision showed it before the limit
+//! of pairs.
+//!
 //! Every position is decided by the rules of the tolerance model: directions parallel or perpendicular if their angle
 //! (or its difference to 90°) times the diagonal of the space of the region is at most the tolerance, points on each
 //! other within the tolerance.
@@ -31,12 +39,12 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Coincidence, Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
-    representative_from,
+    Curve, CurveEval, DomainLimit, Line, Line2, PCurve, PCurveEval, ParameterAxis, Plane, Surface, SurfaceEval,
+    covers_period, periods_meeting, representative_from,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Range, Vec2, Vec3, classify, compare_exact, compare_parameters,
-    equal_exact, first_order_reach, floored_tolerance, is_sliver, larger_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, Meeting, Range, Vec2, Vec3, classify, compare_exact,
+    compare_parameters, equal_exact, first_order_reach, floored_tolerance, larger_exact,
 };
 
 use crate::branch_through::{continued_through, with_nodes_at};
@@ -510,40 +518,193 @@ impl Geometry {
     }
 }
 
-/// Two NURBS surfaces that are the same map within the tolerance ([`pm_geometry::Surface::coincidence`]): they lie
-/// on each other where the parameter ranges of the region overlap in a rectangle, a region with the normals the same
-/// way, and have nothing in common where the ranges are apart: points at different parameters are different points
-/// of a surface that does not meet itself. Empty where the surfaces are no such pair, or the ranges only touch along
-/// a line or in a point, which is traced as every touch along a rim is.
+/// Two surfaces that are one map over the parameter ranges of the region within the tolerance
+/// ([`pm_geometry::Surface::equals_within_over`]: equal values, two NURBS surfaces of one map, continuations of one
+/// definition over ranges they do not continue it beyond, offsets of one base by distances within the tolerance): as
+/// pieces of one map they share what their ranges share, since points at different parameters are different points of
+/// a map that does not meet itself. Per direction the ranges overlap, touch within the parameter resolution or lie
+/// apart, in a periodic direction at every multiple of the period by which one of them is moved ([`meetings_along`]),
+/// and the pieces share:
+/// - where they overlap in both directions: a region where they lie on each other with the normals the same way, the
+///   whole result;
+/// - where they touch in one direction and overlap in the other: the rim of both, a touch along the parameter line of
+///   a at the place of the touch over what the ranges share along it (`Tangential`), off b by nothing where the
+///   definitions are one map exactly (within the tolerance 0) and otherwise by at most the tolerance, its deviation;
+/// - where they touch in both: the corner of both, a point `Touching`;
+/// - where they lie apart in either direction: nothing.
+///
+/// Empty where the surfaces are no such pair, and where a rim runs along a direction in which a range covers a whole
+/// period, contracts to a pole or runs over an unbounded range: those are traced. A range that covers a whole period
+/// holds some of its points at two places or more, so what the ranges share along it has no one place on it.
+///
+/// The search tells such a pair only from a candidate at which the surfaces lie on each other across the region: every
+/// piece of one surface lies on a piece of the other and no pair of them parts, so where no candidate ends the search
+/// first, the subdivision ends at its limit of pairs with the region undecided. A pair that no closed form gives is
+/// therefore asked this before it is traced ([`closed_form`]).
 ///
 /// # Cost
-/// That of the comparison of the maps: some evaluations for a pair that is none, else the pieces of both.
+/// That of the comparison of the definitions, twice where the ranges touch; per periodic direction the periods at which
+/// the ranges meet; per rim the parameter line of a, per corner an evaluation of it.
 fn same_map(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option<Geometry> {
-    let (Surface::Nurbs(_), Surface::Nurbs(_)) = (a, b) else {
-        return None;
-    };
-    if a.coincidence(b, tol, || region.space.diagonal()) != Coincidence::Same {
+    let ranges = [region.uv_a, region.uv_b];
+    if !a.equals_within_over(b, ranges, tol) {
         return None;
     }
-    let common = region.uv_a.intersection(&region.uv_b);
+    let (pu, pv) = a.periods();
+    let along = |k: usize, period: Option<f64>| {
+        let range = |r: Box2| Range::new(r.min.component(k), r.max.component(k));
+        meetings_along(range(region.uv_a), range(region.uv_b), period)
+    };
+    let (u, v) = (along(0, pu), along(1, pv));
+    let overlaps = |meetings: &[Along]| meetings.iter().any(|m| matches!(m, Along::Overlap { .. }));
+    if overlaps(&u) && overlaps(&v) {
+        return Some(Geometry {
+            regions: vec![CoincidentRegion {
+                orientation: Orientation::Same,
+            }],
+            ..Geometry::default()
+        });
+    }
     let mut geometry = Geometry::default();
-    if common.is_empty() {
+    if u.is_empty() || v.is_empty() {
         return Some(geometry);
     }
-    if is_sliver(common.min.x, common.max.x) || is_sliver(common.min.y, common.max.y) {
-        return None;
+    let deviation = if a.equals_within_over(b, ranges, 0.0) { 0.0 } else { tol };
+    for mu in &u {
+        for mv in &v {
+            match (*mu, *mv) {
+                (Along::Touch { at: cu, shift: su }, Along::Touch { at: cv, shift: sv }) => {
+                    let corner = Vec2::new(cu, cv);
+                    geometry.points.push(IntersectionPoint {
+                        position: a.eval(cu, cv),
+                        uv_a: corner,
+                        uv_b: corner - Vec2::new(su, sv),
+                        kind: PointKind::Touching,
+                        hint: None,
+                    });
+                }
+                (
+                    Along::Touch { at, shift: su },
+                    Along::Overlap {
+                        common: Some(common),
+                        shift: sv,
+                    },
+                ) => geometry
+                    .branches
+                    .push(rim(a, ParameterAxis::V, at, common, Vec2::new(su, sv), deviation)?),
+                (
+                    Along::Overlap {
+                        common: Some(common),
+                        shift: su,
+                    },
+                    Along::Touch { at, shift: sv },
+                ) => geometry
+                    .branches
+                    .push(rim(a, ParameterAxis::U, at, common, Vec2::new(su, sv), deviation)?),
+                // A rim around a whole period, or two overlaps, which are a region and returned above.
+                (Along::Touch { .. }, Along::Overlap { .. })
+                | (Along::Overlap { .. }, Along::Touch { .. })
+                | (Along::Overlap { .. }, Along::Overlap { .. }) => return None,
+            }
+        }
     }
-    geometry.regions.push(CoincidentRegion {
-        orientation: Orientation::Same,
-    });
     Some(geometry)
 }
 
-/// The closed form of the pair, see the module: the families and the special cases in their order.
-fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Result<Geometry, Unclosed> {
-    if let Some(g) = same_map(a, b, region, tol) {
-        return Ok(g);
+/// The rim along which two pieces of one map touch ([`same_map`]): the parameter line of `a` along `axis` at the value
+/// `at` of the other parameter, over `common` of its own, where the places of b are those of a less `shift`; a
+/// touch that lies off b by at most `deviation`. Empty where the line contracts to a pole, and where `common` is
+/// unbounded: a branch has ends.
+///
+/// # Cost
+/// The parameter line of `a`.
+fn rim(a: &Surface, axis: ParameterAxis, at: f64, common: Range, shift: Vec2, deviation: f64) -> Option<Raw> {
+    if !(common.lo().is_finite() && common.hi().is_finite()) {
+        return None;
     }
+    let curve = a.parameter_line(axis, at)?;
+    let along = Vec2::ZERO.with_component(axis.index(), 1.0);
+    let place = Vec2::ZERO.with_component(axis.other().index(), at);
+    Some(Raw {
+        deviation,
+        ..Raw::exact(
+            curve,
+            PCurve::Line2(Line2::new(place, along)),
+            PCurve::Line2(Line2::new(place - shift, along)),
+            (common.lo(), common.hi()),
+            false,
+            Contact::Tangential,
+        )
+    })
+}
+
+/// How the range of b along one parameter, moved by a multiple of the period, meets the range of a
+/// ([`meetings_along`]); the places of b moved by `shift` are those of a.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Along {
+    /// Within the parameter resolution of each other ([`Range::meet`], `Touch`), at the place `at` of the parameter of
+    /// a: the middle of what they share or of the gap between them, a range of no width within the resolution.
+    Touch { at: f64, shift: f64 },
+    /// Over more than the parameter resolution ([`Range::meet`], `Overlap`): over `common` of the range of a. Empty
+    /// where either range covers a whole period and so holds all the other holds.
+    Overlap { common: Option<Range>, shift: f64 },
+}
+
+/// The ways in which the range `b` of a parameter meets the range `a`, in a direction with `period` or none: without
+/// a period as they lie ([`Range::meet`]); with one at every multiple of it by which `b` moved meets `a` within the
+/// parameter resolution, and as one overlap where either covers a whole period. Empty where they lie apart. A meeting
+/// within the resolution lies at most one period beyond the multiples at which the ranges meet exactly
+/// ([`pm_geometry::periods_meeting`]): a range less than a period wide moved by one more lies a period less its width
+/// farther off.
+///
+/// # Preconditions
+/// The ranges are not empty and, with a period, finite; `period`, if given, is positive.
+///
+/// # Cost
+/// O(1) per multiple of the period at which the ranges meet.
+fn meetings_along(a: Range, b: Range, period: Option<f64>) -> Vec<Along> {
+    let moved_by = |shift: f64| {
+        let moved = Range::new(b.lo() + shift, b.hi() + shift);
+        match a.meet(moved) {
+            Meeting::Overlap(common) => Some(Along::Overlap {
+                common: Some(common),
+                shift,
+            }),
+            Meeting::Touch(touch) => Some(Along::Touch {
+                at: touch.middle(),
+                shift,
+            }),
+            Meeting::Apart => None,
+        }
+    };
+    let Some(p) = period else {
+        return moved_by(0.0).into_iter().collect();
+    };
+    if covers_period(a.lo(), a.hi(), p) || covers_period(b.lo(), b.hi(), p) {
+        return vec![Along::Overlap {
+            common: None,
+            shift: 0.0,
+        }];
+    }
+    let exact = periods_meeting(b, a, Some(p));
+    (exact.start - 1..exact.end + 1)
+        .filter_map(|k| moved_by(k as f64 * p))
+        .collect()
+}
+
+/// The closed form of the pair, see the module: the families and the special cases in their order, none of which
+/// covers a NURBS surface; a pair that none gives, because none covers it or the family that covers it traces it, is
+/// one map ([`same_map`]) or traced.
+fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Result<Geometry, Unclosed> {
+    match families(a, b, region, hints, tol) {
+        Err(Unclosed::Traced) => same_map(a, b, region, tol).ok_or(Unclosed::Traced),
+        given => given,
+    }
+}
+
+/// The families and the special cases of the closed forms in their order (see the module): the geometry of the first
+/// that covers the pair, its failure, or [`Unclosed::Traced`] where none covers it or the one that does traces it.
+fn families(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Result<Geometry, Unclosed> {
     if matches!(a, Surface::Nurbs(_)) || matches!(b, Surface::Nurbs(_)) {
         return Err(Unclosed::Traced);
     }
@@ -1287,9 +1448,42 @@ mod tests {
         none(&a, &b, &around, crossing);
     }
 
+    /// Asserts that `x` is the touch of the pieces of one map `a` and `b` along a rim alone: one branch, `Tangential`,
+    /// that runs from `from` to `to` on a and on b at those less `shift`, whose curve lies on a at its curve on a and
+    /// within `deviation`, its deviation, of b at its curve on b.
+    fn touch_along(
+        (a, b): (&Surface, &Surface),
+        x: &SurfaceIntersection,
+        (from, to): (Vec2, Vec2),
+        shift: Vec2,
+        deviation: f64,
+    ) {
+        let [branch] = &x.branches[..] else {
+            panic!("one touch along the rim: {x:?}");
+        };
+        assert!(x.regions.is_empty() && x.uncertain.is_empty(), "{x:?}");
+        assert_eq!(branch.contact, Contact::Tangential);
+        let ends = |p: &PCurve| [p.eval(branch.t0), p.eval(branch.t1)];
+        let near = |p: Vec2, q: Vec2| (p - q).length() <= 1e-12;
+        let [a0, a1] = ends(&branch.pcurve_a);
+        let [b0, b1] = ends(&branch.pcurve_b);
+        assert!(
+            near(a0, from) && near(a1, to) || near(a0, to) && near(a1, from),
+            "{a0:?} to {a1:?} on a"
+        );
+        assert!(near(a0 - shift, b0) && near(a1 - shift, b1), "{b0:?} to {b1:?} on b");
+        let middle = 0.5 * (branch.t0 + branch.t1);
+        let (on_a, on_b) = (branch.pcurve_a.eval(middle), branch.pcurve_b.eval(middle));
+        let point = branch.curve.eval(middle);
+        assert!(point.coincides(a.eval(on_a.x, on_a.y), TOL));
+        assert_eq!(branch.deviation, deviation);
+        assert!(point.coincides(b.eval(on_b.x, on_b.y), floored_tolerance(deviation)));
+    }
+
     /// Two NURBS surfaces that are one map on different knots lie on each other where their ranges overlap in a
-    /// rectangle, have nothing in common where the ranges are apart, and are left to the tracing where the ranges
-    /// only touch or the maps differ by more than the tolerance.
+    /// rectangle, have nothing in common where the ranges are apart, touch along the rim where they touch in one
+    /// direction and in the corner where they touch in both, and are left to the tracing where the maps differ by more
+    /// than the tolerance.
     #[test]
     fn nurbs_surfaces_that_are_one_map_lie_on_each_other_where_their_ranges_overlap() {
         let cubic = |x: f64, y: f64| 0.004 * (x * x * x - 3.0 * x * y * y) + 0.008 * y * y;
@@ -1323,12 +1517,213 @@ mod tests {
         // Apart in the parameters: nothing.
         let g = same_map(&coarse, &fine, &within(over((-5.0, -1.0)), over((1.0, 5.0))), TOL).expect("one map");
         assert!(g.regions.is_empty() && g.branches.is_empty() && g.points.is_empty() && g.uncertain.is_empty());
-        // Touching along the line x = 0, and a map farther off than the tolerance: not decided here.
-        assert!(same_map(&coarse, &fine, &within(over((-5.0, 0.0)), over((0.0, 5.0))), TOL).is_none());
+        // Touching along the line x = 0: the rim, without a search.
+        let touching = within(over((-5.0, 0.0)), over((0.0, 5.0)));
+        let x = coarse
+            .intersect(&fine, &touching, &Hints::default(), TOL)
+            .expect("the closed form of one map");
+        let rim = (Vec2::new(0.0, -5.0), Vec2::new(0.0, 5.0));
+        touch_along((&coarse, &fine), &x, rim, Vec2::ZERO, TOL);
+        // Touching in the corner (0, 0): a point.
+        let quarter = |lo: f64, hi: f64| Box2::new(Vec2::new(lo, lo), Vec2::new(hi, hi));
+        let x = coarse
+            .intersect(
+                &fine,
+                &within(quarter(-5.0, 0.0), quarter(0.0, 5.0)),
+                &Hints::default(),
+                TOL,
+            )
+            .expect("the closed form of one map");
+        assert!(
+            x.branches.is_empty() && x.regions.is_empty() && x.uncertain.is_empty(),
+            "{x:?}"
+        );
+        let [corner] = &x.points[..] else {
+            panic!("the corner: {x:?}");
+        };
+        assert_eq!(corner.kind, PointKind::Touching);
+        assert_eq!((corner.uv_a, corner.uv_b), (Vec2::ZERO, Vec2::ZERO));
+        assert!(corner.position.coincides(coarse.eval(0.0, 0.0), TOL));
+        // A map farther off than the tolerance is not one map.
         let lifted = graph(1.5 * TOL, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
         assert!(same_map(&coarse, &lifted, &region, TOL).is_none());
         // Another kind of surface is no such pair.
         assert!(same_map(&coarse, &plane(Vec3::ZERO, Vec3::Z), &region, TOL).is_none());
+    }
+
+    /// Two offsets of one patch by distances within the tolerance are one map, which no closed form covers: they lie
+    /// on each other where their ranges overlap in a rectangle, have nothing in common where the ranges are apart,
+    /// touch along the rim where the ranges touch, also where one range is a sliver inside the other, off b by the
+    /// tolerance where the distances differ and by nothing where they are the same, and are left to the tracing where
+    /// the distances differ by more than the tolerance.
+    #[test]
+    fn offsets_of_one_map_lie_on_each_other_where_their_ranges_overlap() {
+        let (patch, _) =
+            pm_geometry::NurbsSurface::fit(vec![-5.0, 0.0, 5.0], vec![-5.0, 0.0, 5.0], [false; 2], |x, y| {
+                Ok(Vec3::new(x, y, 0.004 * (x * x * x - 3.0 * x * y * y) + 0.008 * y * y))
+            })
+            .expect("a smooth graph");
+        let patch = Surface::Nurbs(Arc::new(patch));
+        let offset = |distance: f64| {
+            Surface::Offset(Arc::new(
+                pm_geometry::OffsetSurface::on(patch.clone(), distance).expect("a patch carries an offset"),
+            ))
+        };
+        let (a, b) = (offset(1.2), offset(1.2 + 0.5 * TOL));
+        let over = |u: (f64, f64)| Box2::new(Vec2::new(u.0, -5.0), Vec2::new(u.1, 5.0));
+        let space = Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+        let within = |uv_a: Box2, uv_b: Box2| SearchRegion { uv_a, uv_b, space };
+        let intersect = |region: &SearchRegion| {
+            a.intersect(&b, region, &Hints::default(), TOL)
+                .expect("the closed form of one map")
+        };
+        let region = within(over((-5.0, 1.0)), over((0.0, 5.0)));
+        let x = intersect(&region);
+        assert_eq!(
+            x.regions,
+            vec![CoincidentRegion {
+                orientation: Orientation::Same
+            }]
+        );
+        assert!(x.branches.is_empty() && x.points.is_empty() && x.uncertain.is_empty());
+        let x = intersect(&within(over((-5.0, -1.0)), over((1.0, 5.0))));
+        assert!(x.regions.is_empty() && x.branches.is_empty() && x.points.is_empty() && x.uncertain.is_empty());
+        // Touching within the parameter resolution, apart or overlapping: along the rim.
+        let rim = |u: f64| (Vec2::new(u, -5.0), Vec2::new(u, 5.0));
+        for gap in [0.0, 1e-13, -1e-13] {
+            let x = intersect(&within(over((-5.0, 0.0)), over((gap, 5.0))));
+            touch_along((&a, &b), &x, rim(0.0), Vec2::ZERO, TOL);
+        }
+        // A sliver inside the other range, of either: the rim at the sliver.
+        let (whole, sliver) = (over((-5.0, 5.0)), over((1.0, 1.0 + 1e-13)));
+        touch_along((&a, &b), &intersect(&within(whole, sliver)), rim(1.0), Vec2::ZERO, TOL);
+        touch_along((&a, &b), &intersect(&within(sliver, whole)), rim(1.0), Vec2::ZERO, TOL);
+        // Offsets by the same distance are one map exactly, and those farther apart within the tolerance are one map
+        // within it.
+        let touching = within(over((-5.0, 0.0)), over((0.0, 5.0)));
+        for (other, deviation) in [(offset(1.2), 0.0), (offset(1.2 + 0.9 * TOL), TOL)] {
+            let x = a
+                .intersect(&other, &touching, &Hints::default(), TOL)
+                .expect("the closed form of one map");
+            touch_along((&a, &other), &x, rim(0.0), Vec2::ZERO, deviation);
+        }
+        assert!(same_map(&a, &offset(1.2 + 2.0 * TOL), &region, TOL).is_none());
+    }
+
+    /// In a periodic direction two ranges of one map overlap or touch where one of them, moved by whole periods,
+    /// overlaps or touches the other, within the parameter resolution as without a period and where one is a sliver
+    /// inside the other, and overlap where one covers a whole period.
+    #[test]
+    fn ranges_of_one_map_overlap_across_a_period() {
+        let circle = Curve::Circle(pm_geometry::Circle::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let tube = || Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle.clone(), Vec3::Z)));
+        let (a, b) = (tube(), tube());
+        let over = |u: (f64, f64)| Box2::new(Vec2::new(u.0, 0.0), Vec2::new(u.1, 1.0));
+        let space = Box3::new(Vec3::new(-3.0, -3.0, -1.0), Vec3::new(3.0, 3.0, 2.0));
+        let between = |uv_a: Box2, uv_b: Box2| SearchRegion { uv_a, uv_b, space };
+        let within = |uv_b: Box2| between(over((0.5, 1.5)), uv_b);
+        let lying = |uv_b: Box2| same_map(&a, &b, &within(uv_b), TOL).map(|g| g.regions.len());
+        assert_eq!(lying(over((TAU + 1.0, TAU + 2.0))), Some(1));
+        assert_eq!(lying(over((1.0 - TAU, 2.0 - TAU))), Some(1));
+        assert_eq!(lying(over((-1.0, TAU))), Some(1));
+        assert_eq!(lying(over((3.0, 4.0))), Some(0));
+        let rim = |u: f64| (Vec2::new(u, 0.0), Vec2::new(u, 1.0));
+        let shift = |k: f64| Vec2::new(k * TAU, 0.0);
+        let touch_between = |uv_a: Box2, uv_b: Box2| {
+            let region = between(uv_a, uv_b);
+            same_map(&a, &b, &region, TOL)
+                .map(|g| assemble(&a, &b, &region, &Hints::default(), TOL, g))
+                .expect("one map")
+        };
+        let touch = |uv_b: Box2| touch_between(over((0.5, 1.5)), uv_b);
+        let pair = (&a, &b);
+        // Touching a period on, and apart or overlapping within the parameter resolution with and across a period.
+        touch_along(pair, &touch(over((TAU + 1.5, TAU + 2.5))), rim(1.5), shift(-1.0), 0.0);
+        touch_along(pair, &touch(over((1.5 + 1e-13, 2.5))), rim(1.5), shift(0.0), 0.0);
+        touch_along(
+            pair,
+            &touch(over((TAU - 0.5, TAU + 0.5 - 1e-13))),
+            rim(0.5),
+            shift(-1.0),
+            0.0,
+        );
+        touch_along(
+            pair,
+            &touch(over((-TAU - 0.5, -TAU + 0.5 + 1e-13))),
+            rim(0.5),
+            shift(1.0),
+            0.0,
+        );
+        // A sliver a period on inside the other range, of either: the rim at the sliver.
+        let sliver = |u: f64| over((u, u + 1e-13));
+        touch_along(pair, &touch(sliver(TAU + 1.0)), rim(1.0), shift(-1.0), 0.0);
+        let x = touch_between(sliver(1.0), over((0.5 - TAU, 1.5 - TAU)));
+        touch_along(pair, &x, rim(1.0), shift(1.0), 0.0);
+        // Touching at both ends, one at each of two multiples of the period.
+        let both = touch(over((1.5, TAU + 0.5)));
+        assert!(both.regions.is_empty() && both.uncertain.is_empty(), "{both:?}");
+        assert!(both.points.iter().all(|p| p.kind != PointKind::Touching), "{both:?}");
+        let mut at: Vec<f64> = both.branches.iter().map(|x| x.pcurve_a.eval(x.t0).x).collect();
+        at.sort_by(f64::total_cmp);
+        assert_eq!(at.len(), 2, "{at:?}");
+        assert!(same_parameter(at[0], 0.5) && same_parameter(at[1], 1.5), "{at:?}");
+    }
+
+    /// Two pieces of one map that touch in one direction and overlap over an unbounded range in the other have no rim
+    /// with ends: they are left to the tracing, as against the same pieces over a bounded range, which touch along
+    /// their rim, and over unbounded ranges that overlap in both directions, which lie on each other.
+    #[test]
+    fn a_rim_over_an_unbounded_range_is_left_to_the_tracing() {
+        let circle = Curve::Circle(pm_geometry::Circle::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let tube = || Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle.clone(), Vec3::Z)));
+        let (a, b) = (tube(), tube());
+        let over = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
+        let space = Box3::new(Vec3::new(-3.0, -3.0, -1.0), Vec3::new(3.0, 3.0, 2.0));
+        let between = |uv_a: Box2, uv_b: Box2| SearchRegion { uv_a, uv_b, space };
+        let unbounded = (f64::NEG_INFINITY, f64::INFINITY);
+        let touching = between(over((0.5, 1.5), unbounded), over((1.5, 2.5), unbounded));
+        assert!(same_map(&a, &b, &touching, TOL).is_none());
+        let bounded = between(over((0.5, 1.5), (0.0, 1.0)), over((1.5, 2.5), (0.0, 1.0)));
+        let rim = same_map(&a, &b, &bounded, TOL).expect("one map");
+        assert_eq!((rim.branches.len(), rim.regions.len()), (1, 0));
+        let overlapping = between(over((0.5, 1.5), unbounded), over((1.0, 2.0), unbounded));
+        let lying = same_map(&a, &b, &overlapping, TOL).expect("one map");
+        assert_eq!((lying.branches.len(), lying.regions.len()), (0, 1));
+    }
+
+    /// Two equal extrusions of a profile that does not lie across the direction, which the closed form of the
+    /// extrusions leaves to the tracing: one map, so they lie on each other where their ranges overlap, without a
+    /// search.
+    #[test]
+    fn surfaces_whose_family_traces_them_are_asked_whether_they_are_one_map() {
+        let knots = pm_geometry::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = vec![Vec3::ZERO, Vec3::new(0.5, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0)];
+        let parabola = Curve::Nurbs(Arc::new(
+            pm_geometry::NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        let along = Vec3::new(0.0, 0.6, 0.8);
+        let wall = || Surface::Extrusion(Arc::new(ExtrusionSurface::new(parabola.clone(), along)));
+        let (a, b) = (wall(), wall());
+        let over = |u: (f64, f64)| Box2::new(Vec2::new(u.0, 0.0), Vec2::new(u.1, 1.0));
+        let region = SearchRegion {
+            uv_a: over((0.0, 0.7)),
+            uv_b: over((0.3, 1.0)),
+            space: Box3::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(2.0, 2.0, 2.0)),
+        };
+        assert!(
+            matches!(families(&a, &b, &region, &Hints::default(), TOL), Err(Unclosed::Traced)),
+            "the family of extrusions traces the pair"
+        );
+        let x = a
+            .intersect(&b, &region, &Hints::default(), TOL)
+            .expect("the closed form of one map");
+        assert_eq!(
+            x.regions,
+            vec![CoincidentRegion {
+                orientation: Orientation::Same
+            }]
+        );
+        assert!(x.branches.is_empty() && x.points.is_empty() && x.uncertain.is_empty());
     }
 
     fn cylinder(origin: Vec3, radius: f64) -> Surface {

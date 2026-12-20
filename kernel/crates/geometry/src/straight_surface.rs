@@ -439,7 +439,10 @@ impl StraightSurface {
 
     /// Whether `region` lies inside the box in every direction in which the surface runs straight: there it is the
     /// base.
-    fn holds(&self, region: Box2) -> bool {
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn holds(&self, region: Box2) -> bool {
         let (_, low) = self.nearest(region.min.x, region.min.y);
         let (_, high) = self.nearest(region.max.x, region.max.y);
         low.iter().chain(&high).all(Option::is_none)

@@ -43,8 +43,8 @@
 //! ([`CurveOnFaces`]) is that Curve instead, one piece over any part of its range, where the Curve still lies under it
 //! on these Faces: its Face is one of them on the same Surface, the Edges it names are Edges of that Face, and its
 //! middle, laid flat, lies at the middle of the curve on some turn within the linear resolution. Where the Faces
-//! changed so that it does not (a feature lays the sketch on Faces changed since), the curve is one of the flat like
-//! any other.
+//! changed so that it does not (a change upstream of the sketch, which lays it on the Faces again), the curve is one of
+//! the flat like any other.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,7 +65,7 @@ use pm_numerics::{
 use pm_oriented_geometry::SmoothNeighbours;
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{CurveOnFaces, Derived, FacesLaidFlat, PointPlace, SurfacePlace};
-use pm_topology::{Direction, EdgeId, FaceId, FaceRef, Facing, GenusError, LaneId, LaneRef};
+use pm_topology::{Direction, EdgeId, FaceId, FaceRef, Facing, GenusError, LaneId, LaneRef, World};
 
 use crate::derive::boundary_derived;
 use crate::error::{FeatureError, ParameterError};
@@ -223,10 +223,7 @@ impl SurfacePlacement {
             .map(|(f, (face, _))| (f, world.face(*face).surface().parameters_of(&origin.parameters)))
             .find(|&(f, uv)| !matches!(world.face(placed[f].0).classify(uv), Containment::Outside))
             .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
-        let lever = refs
-            .iter()
-            .fold(Box3::empty(), |b, f| b.union(&f.space_box()))
-            .diagonal();
+        let lever = lever(&refs);
         let (patches, joins) = patches_and_joins(&refs, lever);
         let names = |patches: &[usize]| -> Vec<Name> {
             let mut names: Vec<Name> = patches.iter().map(|&f| placed[f].1.name.clone()).collect();
@@ -769,6 +766,30 @@ impl FacesLaidFlat for SurfacePlacement {
 /// The error of a parameter of the feature.
 fn parameter(error: ParameterError) -> FeatureError {
     FeatureError::Parameter(error)
+}
+
+/// The Faces `faces` of `world` as patches, in their order, and the joins between them (module doc, Patches and Joins),
+/// with their size as the lever, without laying them flat: the Faces a feature after a Surface Sketch imprints the
+/// images of the sketch into, as they are when it regenerates.
+///
+/// # Preconditions
+/// Every Face of `faces` lives in `world`, each once.
+///
+/// # Cost
+/// O(lanes), a copy of the curve in the parameter plane of every lane, and a normal comparison per Edge two of the
+/// Faces share without the smooth flag.
+pub(crate) fn patches_of(world: &World, faces: &[FaceId]) -> (Vec<FlatPatch>, Vec<FlatJoin>) {
+    let refs: Vec<FaceRef<'_>> = faces.iter().map(|&face| world.face(face)).collect();
+    patches_and_joins(&refs, lever(&refs))
+}
+
+/// The size of the Faces `faces`, the diagonal of their box in space: the lever with which the smoothness of their
+/// Edges and of the poles of their Surfaces is judged (module doc, Joins).
+fn lever(faces: &[FaceRef<'_>]) -> f64 {
+    faces
+        .iter()
+        .fold(Box3::empty(), |b, f| b.union(&f.space_box()))
+        .diagonal()
 }
 
 /// The patches of the Faces `faces` and their joins (module doc), with `lever` for the smoothness of an Edge.

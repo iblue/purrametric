@@ -1,5 +1,5 @@
-//! The Split Line feature: the Faces of a Surface Sketch split along its curves, as the regions of the sketch split
-//! them; the new Edges are named after the entities lying on them.
+//! The Split Line feature: the Faces of a Surface Sketch, as they are when it regenerates, split along its curves as
+//! the regions of the sketch split them; the new Edges are named after the entities lying on them.
 
 use pm_naming::{EntityKind, Name, Reference, Token};
 
@@ -7,8 +7,8 @@ use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
-use crate::sketch_feature::laid_on_input;
-use crate::surface_regions::SurfaceRegions;
+use crate::sketch_feature::faces_in_input;
+use crate::surface_regions::PiecesUnderRegions;
 
 /// The Faces of a Surface Sketch split along its curves.
 ///
@@ -79,25 +79,25 @@ impl SplitLineFeature {
     /// Regenerates the feature:
     ///
     /// 1. **Resolving** the sketch with [`Need::One`]; it is a Surface Sketch.
-    /// 2. **The Faces** as they are in the input of this feature ([`laid_on_input`]): where nothing changed them
-    ///    between the sketch and this feature, the sketch's own placement, and its regions are those of the sketch.
-    /// 3. **Splitting** ([`SurfaceRegions::split`]): the curves between two different regions of the sketch are
-    ///    imprinted into the Faces; a curve with an end inside the Faces, and one on an Edge of the Faces, splits
-    ///    nothing.
-    /// 4. **Naming:** every new Edge is named after the entities lying on it, in the role [`Token::SplitLine`]; the
-    ///    pieces of the Faces and of their Edges, and the new Vertices, are named at the end of the feature, as for
+    /// 2. **The Faces** as they are in the input of this feature ([`faces_in_input`]), with the images the sketch drew
+    ///    with its own flat; where nothing changed them since the sketch, the pieces under its regions are the regions.
+    /// 3. **Splitting** ([`PiecesUnderRegions::split`]): the images between pieces under two different regions of the
+    ///    sketch, or under a region and under none, are imprinted into the Faces, the boundary of the Faces of the
+    ///    sketch included where a Face extends beyond it; a curve with an end inside the Faces, one on an Edge of the
+    ///    Faces, and an Edge made since the sketch split nothing.
+    /// 4. **Naming:** every new Edge is named, in the role [`Token::SplitLine`], after the entities lying on it, or, on
+    ///    the boundary of the Faces of the sketch along a join, which no entity lies on, after the Edge of that join;
+    ///    the pieces of the Faces and of their Edges, and the new Vertices, are named at the end of the feature, as for
     ///    every feature.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] with index 0 for a reference that is not to a sketch or does not resolve, for a
-    /// sketch that is no Surface Sketch ([`ReferenceError::WrongKind`]), or whose Faces do not resolve in the input of
-    /// this feature (with the error of that Face); the errors of [`crate::SurfacePlacement::new`] where the Faces
-    /// cannot be laid flat there; those of [`SurfaceRegions::split`]; [`ParameterError::NothingSplit`] where no curve
-    /// splits a Face.
+    /// sketch that is no Surface Sketch ([`ReferenceError::WrongKind`]), and those of [`faces_in_input`]; those of
+    /// [`PiecesUnderRegions::split`]; [`ParameterError::NothingSplit`] where no curve splits a Face, also where no
+    /// Face of the sketch is left with its Surface.
     ///
     /// # Cost
-    /// The resolutions of the sketch and its Faces, [`crate::SurfacePlacement::new`], carrying the points of the
-    /// sketch, and [`SurfaceRegions::split`].
+    /// The resolutions of the sketch and its Faces, and [`PiecesUnderRegions::split`].
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let resolution = ctx.resolve(0, EntityKind::Sketch, Need::One)?;
         let [Located::Sketch(index)] = resolution.hits[..] else {
@@ -105,17 +105,17 @@ impl SplitLineFeature {
         };
         let input = ctx.input();
         let entry = input.sketch_at(index);
-        if entry.faces().is_none() {
+        let (Some(placement), Some(regions)) = (entry.faces(), entry.regions_on_faces()) else {
             return Err(FeatureError::Reference(0, ReferenceError::WrongKind));
-        }
-        let (placement, sketch) = laid_on_input(ctx, entry, 0)?;
+        };
+        let faces = faces_in_input(ctx, entry, 0)?;
         let creator = ctx.creator().clone();
         let split = ctx.operation(OperationKind::Imprint, |world| {
-            let edges = SurfaceRegions::split(world, input, &placement, &sketch)?;
-            for (edge, entities) in &edges {
+            let edges = PiecesUnderRegions::split(world, input.world(), &faces, placement, &entry.sketch, regions)?;
+            for (edge, after) in &edges {
                 world
                     .edge_mut(*edge)
-                    .set_name(creator.created(Token::SplitLine, entities.clone()));
+                    .set_name(creator.created(Token::SplitLine, after.clone()));
             }
             Ok(edges.len())
         })?;

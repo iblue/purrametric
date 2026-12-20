@@ -1,0 +1,15 @@
+# Checked by hand: the loft alone has 606847.1085 mm3 and 6 Faces; each raised disc adds 35.0606 mm3 (the first
+# 35.0606324, the second 35.0606307, raised alone 35.0606307), 23.8105 mm2, a Face on top and a side, and two ring
+# Edges without Vertices; the centroid lies on the plane of symmetry x = 0 of the loft and the two circles.
+description = "Two circles of radius 3 about (-8, 0) and (8, 0) of a Surface Sketch on the doubly curved Face of a loft, the first raised by 1.2, then the second by 1.2 in an Extrude of its own. The second Extrude laid the sketch flat again on the Face with the hole the first left, whose flat of least strain differs: the curves of the boundary lay up to 0.029 mm off their Edges, so the Edges bounded the region without an entity on them, FlatteningFails. Now it takes the image of the circle the sketch drew with its own flat: it adds 35.0606 mm3, what the second circle adds raised alone (to 1e-9 relative) and what the first, its mirror image, adds (to 5e-8)."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 16
+vertices = 8
+genus = 0
+volume = 606917.2297441168
+area = 37491.08936412482
+centroid = [-0.00000000003481005790161851, -0.005003849006894434, 52.00661532778934]

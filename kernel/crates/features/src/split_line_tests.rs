@@ -32,7 +32,7 @@ pub(crate) fn split_line(part: &mut Part, sketch: usize) -> Result<usize, Featur
 }
 
 /// The number of Faces of the only Body of the state after `at`, a solid.
-fn faces_of_solid(part: &Part, at: usize) -> usize {
+pub(crate) fn faces_of_solid(part: &Part, at: usize) -> usize {
     let world = part.state_after(at).expect("computed").world();
     let bodies: Vec<_> = world.bodies().iter().collect();
     let [(_, body)] = bodies[..] else { panic!("one body") };
@@ -41,7 +41,7 @@ fn faces_of_solid(part: &Part, at: usize) -> usize {
 }
 
 /// The entities after which the Edges the Split Line at `at` created are named, one per Edge, sorted.
-fn split_edges(part: &Part, at: usize) -> Vec<Vec<Name>> {
+pub(crate) fn split_edges(part: &Part, at: usize) -> Vec<Vec<Name>> {
     let split = part.features()[at].name();
     let mut entities: Vec<Vec<Name>> = part
         .state_after(at)
@@ -69,13 +69,24 @@ pub(crate) fn ring_edits(
     mantle: &Reference,
     origin: &SurfacePlace,
 ) -> Vec<pm_sketch::SketchEdit> {
+    ring_edits_at(part, at, mantle, origin, RING)
+}
+
+/// [`ring_edits`] with the ring `height` above the origin.
+pub(crate) fn ring_edits_at(
+    part: &Part,
+    at: usize,
+    mantle: &Reference,
+    origin: &SurfacePlace,
+    height: f64,
+) -> Vec<pm_sketch::SketchEdit> {
     let input = part.state_after(at).expect("computed");
     let faces = resolve_faces(std::slice::from_ref(mantle), input).expect("resolved");
     let placement = SurfacePlacement::new(input, &faces, origin).expect("lies flat");
     let Turns::Beside(r) = placement.flattening().turns() else {
         panic!("a cylinder turns by a translation")
     };
-    let p = Vec2::new(-1.0, RING);
+    let p = Vec2::new(-1.0, height);
     line_edits(p, r.apply(p))
 }
 
@@ -238,10 +249,10 @@ fn a_sketch_in_a_plane_is_refused() {
 }
 
 #[test]
-fn a_sketch_on_faces_split_since_lays_them_again_and_splits_their_pieces() {
+fn a_sketch_on_faces_split_since_splits_their_pieces() {
     // Two sketches on the whole mantle, a ring and a circle across it. The Split Line of the ring splits the mantle;
-    // that of the circle finds the mantle in two pieces, lays them out again from the same origin, and cuts the circle
-    // from both. Splitting along the ring once more splits nothing: the ring lies on an Edge now.
+    // that of the circle finds the mantle in two pieces and cuts the disc from both, along the circle the sketch drew.
+    // Splitting along the ring once more splits nothing: the ring lies on an Edge now.
     let (mut part, at) = cylinder();
     let mantle = face_reference(&part, at, Token::Side);
     let origin = middle_of(&part, at, &mantle, 0);
@@ -268,6 +279,21 @@ fn a_sketch_on_faces_split_since_lays_them_again_and_splits_their_pieces() {
         matches!(error, FeatureError::Parameter(ParameterError::NothingSplit { .. })),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_hole_cut_since_the_sketch_leaves_the_circle_its_split() {
+    use crate::surface_sketch_tests::{hole_beside, origin_of};
+    // A hole through the cylinder between the sketch and the Split Line, a quarter turn from the circle: the circle
+    // splits the disc from the mantle as before, and the windows of the hole, which bound no region of the sketch,
+    // split nothing.
+    let (mut part, sketch, names) = sketch_on_cylinder();
+    let toward = origin_of(&part, sketch);
+    let hole = hole_beside(&mut part, toward);
+    let before = faces_of_solid(&part, hole);
+    let at = split_line(&mut part, sketch).expect("splits");
+    assert_eq!(faces_of_solid(&part, at), before + 1);
+    assert_eq!(split_edges(&part, at), vec![vec![names[1][0].clone()]]);
 }
 
 /// How near a point lies to a curve it lies on exactly, the same Curve evaluated at the same place: the rounding of a

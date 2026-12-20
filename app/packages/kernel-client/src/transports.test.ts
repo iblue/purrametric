@@ -10,7 +10,7 @@ import {
 } from './http-transport';
 import { EXCHANGE_COMMAND, type Invoke, ipcChannel, STOP_COMMAND } from './ipc-transport';
 import { KernelAbiError, KernelDied, KernelInstance, kernelExports, PanicRecorder } from './kernel-instance';
-import { abortable, SessionTransport } from './session-transport';
+import { abortable, randomSessionId, SessionTransport } from './session-transport';
 import { TransportError } from './transport';
 import type { FromWorker, ToWorker } from './worker-messages';
 import { type WorkerPort, WorkerTransport } from './worker-transport';
@@ -21,6 +21,17 @@ const REQUEST = new TextEncoder().encode('{"id":1}');
 function httpTransport(fetch: Fetch, newSession: () => string): SessionTransport {
   return new SessionTransport(httpChannel(fetch), newSession);
 }
+
+describe('randomSessionId', () => {
+  it('draws 128 bits as 32 lowercase hexadecimal digits', () => {
+    expect(randomSessionId()).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it('draws a different id each time', () => {
+    const ids = new Set(Array.from({ length: 100 }, () => randomSessionId()));
+    expect(ids.size).toBe(100);
+  });
+});
 
 describe('SessionTransport over HTTP', () => {
   it('posts the request with the session header', async () => {
