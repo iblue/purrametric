@@ -113,45 +113,33 @@ struct Springs<const N: usize, const V: usize> {
 /// One smooth interval of the guide. The value and the derivative
 /// must refer to the same parameter, including for a variable law.
 ///
-/// The divisions and the distances travelled ([`Course::divisions`], [`Course::travelled`]) depend on the curve of the
-/// course alone, not on the interval it serves: the distances kept for one course ([`Lengths`]) serve every course
+/// The divisions and the distances travelled ([`Course::divisions`], [`Course::travelled_over`]) depend on the curve of
+/// the course alone, not on the interval it serves: the distances kept for one course ([`Lengths`]) serve every course
 /// of the same curve.
 trait Course {
     fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2];
 
     fn divisions(&self, a: f64, b: f64) -> Vec<f64>;
 
-    /// The distance travelled from `a` to `b`, both in `piece`, by one expansion of the speed over `piece` about its
-    /// middle ([`across`]); none where the course has no expansion over `piece`. The default expands the expression of
-    /// the course with twice as many entries as a proof takes, since the error of the integral is carried through the
-    /// rest of the course.
-    fn travelled(&self, piece: Range, a: f64, b: f64) -> Option<Range> {
+    /// The distance travelled between two places of `piece`, from the first to the second, by one expansion of the
+    /// speed over `piece` about its middle ([`across`]); none where the course has no expansion over `piece`. The
+    /// expansion is made once and serves every pair of places of the piece. The default expands the expression of the
+    /// course with twice as many entries as a proof takes, since the error of the integral is carried through the rest
+    /// of the course.
+    fn travelled_over(&self, piece: Range) -> Option<impl Fn(f64, f64) -> Range> {
         const TERMS: usize = 2 * ORDERS;
         let at = |u| {
             let [_, t] = self.point_and_tangent::<TERMS>(Jet::variable(u));
             primitive(t, Range::point(0.0))
         };
-        Some(across(piece, [at(Range::point(piece.middle())), at(piece)], a, b))
-    }
-
-    /// Integrate in increasing station order and restore the sign
-    /// of travel from the original start, also on the continuation.
-    fn distance(&self, start: f64, end: f64) -> Option<Range> {
-        let span = Range::spanning(start, end);
-        let forward = pm_numerics::equal_exact(&start, &span.lo(), "the lower limit is one of the supplied stations");
-        let length = integrate(
-            self.divisions(span.lo(), span.hi()),
-            |piece| self.travelled(piece, piece.lo(), piece.hi()),
-            |_, _| {},
-        )?;
-        Some(if forward { length } else { length.scaled(-1.0) })
+        let expansion = [at(Range::point(piece.middle())), at(piece)];
+        Some(move |a, b| across(piece, expansion, a, b))
     }
 
     /// Distance from the start of `lengths` to the three stations and over their interval, together with the total
     /// distance of `lengths`. The default uses the expression of the course at the stations.
     fn travel(&self, lengths: &Lengths, at: [f64; 3], domain: Range) -> Option<Travel> {
-        let [first, middle, last] = at.map(|u| lengths.to(self, u));
-        let travelled = [first?, middle?, last?];
+        let travelled = lengths.to_each(self, at)?;
         let station = |u, l| {
             let [_, t] = self.point_and_tangent::<ORDERS>(Jet::variable(u));
             primitive(t, l)
@@ -176,7 +164,7 @@ struct Travel {
 
 /// The distance travelled along a course from `start`, kept for the places of [start, end]: the pieces of the
 /// quadrature that covered the stretch, each with the distance up to its start. A place in the stretch takes the
-/// distance before its piece and one expansion over the piece ([`Course::travelled`]); a place beyond the stretch the
+/// distance before its piece and one expansion over the piece ([`Course::travelled_over`]); a place beyond the stretch the
 /// distance to its near end and the quadrature from there, with the sign of travel from `start`.
 ///
 /// Invariant: the starts of `pieces` ascend from `start`, all below `end`; the distance of each encloses that from
@@ -197,7 +185,7 @@ impl Lengths {
     ///
     /// # Preconditions
     /// start < end, both on the curve of `course`.
-    fn of(course: &impl Course, start: f64, end: f64) -> Option<Lengths> {
+    fn of(course: &(impl Course + ?Sized), start: f64, end: f64) -> Option<Lengths> {
         assert!(
             compare_exact(start, end, "the ends of a stretch as given") == Ordering::Less,
             "a stretch of a course runs forward"
@@ -205,7 +193,11 @@ impl Lengths {
         let mut pieces = Vec::new();
         let total = integrate(
             course.divisions(start, end),
-            |piece| course.travelled(piece, piece.lo(), piece.hi()),
+            |piece| {
+                course
+                    .travelled_over(piece)
+                    .map(|travelled| travelled(piece.lo(), piece.hi()))
+            },
             |at, before| pieces.push((at, before)),
         )?;
         Some(Lengths {
@@ -219,27 +211,90 @@ impl Lengths {
     /// The distance travelled from the start to `u` along `course`, a course of the curve these distances were kept
     /// for; negative before the start.
     fn to(&self, course: &(impl Course + ?Sized), u: f64) -> Option<Range> {
-        // An expansion holds exactly within its piece, and the quadrature exactly from where it starts: a place is
-        // taken where it lies, to the bit.
-        if compare_exact(u, self.start, "a place against the start of the kept stretch, as given") == Ordering::Less {
-            return course.distance(self.start, u);
+        self.to_each(course, [u]).map(|[distance]| distance)
+    }
+
+    /// The distances travelled from the start to each of `places` along `course`, a course of the curve these
+    /// distances were kept for; negative before the start. Places beyond the stretch take the distances kept from its
+    /// end to the farthest of them ([`Lengths::of`]), places before it those kept from the nearest of them to its
+    /// start. Places that follow each other in one piece of a quadrature share the expansion over it
+    /// ([`Course::travelled_over`]). None where a quadrature does not reach its target.
+    ///
+    /// # Cost
+    /// At most two quadratures, one beyond and one before the stretch; one expansion of the speed per run of places in
+    /// one piece; a search among the pieces per place.
+    fn to_each<const M: usize>(&self, course: &(impl Course + ?Sized), places: [f64; M]) -> Option<[Range; M]> {
+        let side = |u: f64| {
+            if compare_exact(u, self.start, "a place against the start of the kept stretch, as given") == Ordering::Less
+            {
+                Ordering::Less
+            } else if compare_exact(u, self.end, "a place against the end of the kept stretch, as given")
+                == Ordering::Greater
+            {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        };
+        let outside = |wanted: Ordering, end: f64| {
+            places
+                .iter()
+                .filter(|&&u| side(u) == wanted)
+                .fold(None, |reach: Option<f64>, &u| {
+                    Some(reach.map_or(u, |r| {
+                        if compare_exact(u, r, "two places outside the kept stretch, as given") == wanted {
+                            u
+                        } else {
+                            r
+                        }
+                    }))
+                })
+                .map(|reach| match wanted {
+                    Ordering::Less => Lengths::of(course, reach, end),
+                    _ => Lengths::of(course, end, reach),
+                })
+        };
+        let before = outside(Ordering::Less, self.start).map_or(Some(None), |kept| kept.map(Some))?;
+        let beyond = outside(Ordering::Greater, self.end).map_or(Some(None), |kept| kept.map(Some))?;
+        let mut distances = [Range::point(0.0); M];
+        let mut current = None;
+        for (distance, &u) in distances.iter_mut().zip(&places) {
+            let (which, kept, offset) = match side(u) {
+                Ordering::Less => {
+                    let kept = before
+                        .as_ref()
+                        .expect("a place before the stretch has the distances before it");
+                    (Ordering::Less, kept, kept.total.scaled(-1.0))
+                }
+                Ordering::Equal => (Ordering::Equal, self, Range::point(0.0)),
+                Ordering::Greater => {
+                    let kept = beyond
+                        .as_ref()
+                        .expect("a place beyond the stretch has the distances beyond it");
+                    (Ordering::Greater, kept, self.total)
+                }
+            };
+            // An expansion holds exactly within its piece, and the quadrature exactly from where it starts: a place is
+            // taken where it lies, to the bit.
+            let within = kept.pieces.partition_point(|&(at, _)| {
+                compare_exact(
+                    at,
+                    u,
+                    "the start of a piece against a place, which its expansion holds within it",
+                ) != Ordering::Greater
+            });
+            let k = within
+                .checked_sub(1)
+                .expect("the first piece starts at the start of the stretch");
+            let (at, before_it) = kept.pieces[k];
+            if current.as_ref().is_none_or(|&(w, piece, _)| (w, piece) != (which, k)) {
+                let next = kept.pieces.get(k + 1).map_or(kept.end, |&(n, _)| n);
+                current = Some((which, k, course.travelled_over(Range::new(at, next))?));
+            }
+            let (_, _, travelled) = current.as_ref().expect("the expansion of the piece is made above");
+            *distance = offset.plus(before_it).plus(travelled(at, u));
         }
-        if compare_exact(u, self.end, "a place against the end of the kept stretch, as given") == Ordering::Greater {
-            return Some(self.total.plus(course.distance(self.end, u)?));
-        }
-        let within = self.pieces.partition_point(|&(at, _)| {
-            compare_exact(
-                at,
-                u,
-                "the start of a piece against a place, which its expansion holds within it",
-            ) != Ordering::Greater
-        });
-        let k = within
-            .checked_sub(1)
-            .expect("the first piece starts at the start of the stretch");
-        let (at, before) = self.pieces[k];
-        let next = self.pieces.get(k + 1).map_or(self.end, |&(n, _)| n);
-        Some(before.plus(course.travelled(Range::new(at, next), at, u)?))
+        Some(distances)
     }
 }
 
@@ -340,15 +395,33 @@ struct Layout<const N: usize> {
     lengths: [Jet<Range, N>; 3],
 }
 
+/// The size of the ball over one proof interval: at the three samples and over the interval as jets, for the predictor
+/// and the derivatives over the interval, and at the nodes of the interval ([`QuinticNodes::over`]), in their order.
+struct Sizes {
+    samples: [Scalar; 3],
+    over: Scalar,
+    nodes: [Range; QuinticNodes::COUNT],
+}
+
+/// The number at the share `t` of the way from `a` to `b`, in the arithmetic of `t`: the interpolation between two
+/// samples of a size law ([`Law::value_at`]).
+fn between<T: JetScalar>(a: f64, b: f64, t: T) -> T {
+    T::constant(a).plus(T::constant(b).minus(T::constant(a)).times(t))
+}
+
 impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
-    /// The size law is evaluated at the fraction of travel along the
-    /// selected Edge. Its length is monotone, so the two ends enclose
-    /// the value over the whole interval.
-    fn sizes(&self, samples: [Sample<V>; 3], domain: Range) -> Option<([Scalar; 3], Scalar)> {
+    /// The size law is evaluated at the fraction of travel along the selected Edge: at the samples and the nodes, each
+    /// at the travel to it ([`Lengths::to_each`]), and over the interval at the travel over it. Its length is monotone,
+    /// so the two ends enclose the value over the whole interval.
+    fn sizes(&self, samples: [Sample<V>; 3], domain: Range) -> Option<Sizes> {
         let law = self.size.law();
         if law.is_constant() {
             let v = Range::point(law.at(0.0));
-            return Some(([Scalar::constant(v); 3], Scalar::constant(v)));
+            return Some(Sizes {
+                samples: [Scalar::constant(v); 3],
+                over: Scalar::constant(v),
+                nodes: [v; QuinticNodes::COUNT],
+            });
         }
         let lengths = self
             .lengths
@@ -358,14 +431,13 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         if !LowerBound::new(travel.total.lo()).exceeds(UpperBound::new(LINEAR_RESOLUTION)) {
             return None;
         }
-        let constant = <Scalar as JetScalar>::constant;
-        let size = |length: Scalar| {
-            let fraction = length.over(Scalar::constant(travel.total));
-            law.value_at(fraction, |a, b, t| {
-                constant(a).plus(constant(b).minus(constant(a)).times(t))
-            })
-        };
-        Some((travel.samples.map(size), size(travel.over)))
+        let size = |length: Scalar| law.value_at(length.over(Scalar::constant(travel.total)), between);
+        let nodes = lengths.to_each(&self.course, QuinticNodes::over(domain))?;
+        Some(Sizes {
+            samples: travel.samples.map(size),
+            over: size(travel.over),
+            nodes: nodes.map(|length| law.value_at(length.over(travel.total), between)),
+        })
     }
 
     /// The positive turn has cosine equal to the dot product of
@@ -474,16 +546,19 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
     /// and in the sixth derivative, which is enclosed over the whole tube: no derivative of the unknown correction
     /// enters a bound.
     fn sections(&self, domain: Range, samples: [Sample<V>; 3]) -> Option<Sections> {
-        let (values, over) = self.sizes(samples, domain)?;
-        if !values
+        let sizes = self.sizes(samples, domain)?;
+        if !sizes
+            .samples
             .into_iter()
-            .chain([over])
+            .chain([sizes.over])
             .map(|s| s.value())
+            .chain(sizes.nodes)
             .all(|s| s.hi().is_finite() && LowerBound::new(s.lo()).exceeds(UpperBound::new(LINEAR_RESOLUTION)))
         {
             return None;
         }
-        let [a, m, b] = [0, 1, 2].map(|i| self.refined(samples[i], values[i]));
+        let over = sizes.over;
+        let [a, m, b] = [0, 1, 2].map(|i| self.refined(samples[i], sizes.samples[i]));
         let p = Prediction::new(domain, [a?, m?, b?]);
         let r = self.size.law().min();
         let mut levers = [0.0; V];
@@ -509,11 +584,10 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         {
             return None;
         }
-        let centre = Range::point(p.centre);
-        let nodes = QuinticNodes::over(domain).map(|u| {
-            let u = Range::point(u);
-            let size = Value::constant(values[1].taylor_over(u.minus(centre), over));
-            (Value::constant(u), size, p.at(Value::constant(u)))
+        let places = QuinticNodes::over(domain);
+        let nodes: [_; QuinticNodes::COUNT] = std::array::from_fn(|k| {
+            let u = Value::constant(Range::point(places[k]));
+            (u, Value::constant(sizes.nodes[k]), p.at(u))
         });
         let (whole, over_interval) = self.evaluate(u_over, over, tube)?;
         let mut residuals = [[Range::point(0.0); QuinticNodes::COUNT]; V];

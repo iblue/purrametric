@@ -284,13 +284,9 @@ impl Course for Guide<'_> {
     }
 
     /// The guide of the curve over `piece`, whatever the interval of this one.
-    fn travelled(&self, piece: Range, a: f64, b: f64) -> Option<Range> {
-        Some(across(
-            piece,
-            Self::new(self.curve, piece)?.distances(Range::point(0.0)),
-            a,
-            b,
-        ))
+    fn travelled_over(&self, piece: Range) -> Option<impl Fn(f64, f64) -> Range> {
+        let expansion = Self::new(self.curve, piece)?.distances(Range::point(0.0));
+        Some(move |a, b| across(piece, expansion, a, b))
     }
 
     fn travel(&self, lengths: &Lengths, at: [f64; 3], domain: Range) -> Option<Travel> {
@@ -422,6 +418,7 @@ impl RowProofs<'_> {
 mod tests {
     use super::*;
     use crate::{KnotVector, NurbsSurface};
+    use std::cmp::Ordering;
     use std::sync::Arc;
 
     #[test]
@@ -549,6 +546,87 @@ mod tests {
         Curve::Nurbs(Arc::new(crate::nurbs::NurbsCurve::new(knots, points, weights).unwrap()))
     }
 
+    /// A course that counts the expansions it is asked for.
+    struct Counting<'a> {
+        guide: Guide<'a>,
+        expansions: std::cell::Cell<usize>,
+    }
+
+    impl Course for Counting<'_> {
+        fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2] {
+            self.guide.point_and_tangent(u)
+        }
+
+        fn divisions(&self, a: f64, b: f64) -> Vec<f64> {
+            self.guide.divisions(a, b)
+        }
+
+        fn travelled_over(&self, piece: Range) -> Option<impl Fn(f64, f64) -> Range> {
+            self.expansions.set(self.expansions.get() + 1);
+            self.guide.travelled_over(piece)
+        }
+    }
+
+    #[test]
+    fn the_kept_distances_of_many_places_are_those_of_each_alone_with_one_expansion_per_run_in_a_piece() {
+        let curve = quarter_circle();
+        let (start, end) = (0.25, 0.75);
+        let lengths = Lengths::of(&Guide::new(&curve, Range::new(0.5, 0.625)).unwrap(), start, end).unwrap();
+        let last = lengths.pieces.len() - 1;
+        assert!(last > 0, "the stretch takes more than one piece of the quadrature");
+        let asking = Counting {
+            guide: Guide::new(&curve, Range::new(0.125, 0.875)).unwrap(),
+            expansions: std::cell::Cell::new(0),
+        };
+        // Descending, as the nodes of an interval come: two places of the last piece, its start, then two places of
+        // the first piece, the second its start.
+        let (a, b) = (lengths.pieces[last].0, lengths.pieces[1].0);
+        let places = [end, (a + end) / 2.0, a, (start + b) / 2.0, start];
+        let each = lengths.to_each(&asking, places).unwrap();
+        assert_eq!(
+            asking.expansions.get(),
+            2,
+            "one expansion per run of places in one piece"
+        );
+        // The special case, places that share an expansion, against the general one, each place alone.
+        let alone = |u: f64| lengths.to(&asking, u).unwrap();
+        for (distance, u) in each.into_iter().zip(places) {
+            let reference = alone(u);
+            assert!(
+                distance.lo() == reference.lo() && distance.hi() == reference.hi(),
+                "{u}: {distance:?} {reference:?}"
+            );
+        }
+        // Places before and beyond the stretch, among places inside it, share the quadrature from its ends to the
+        // farthest of them, and each distance meets that of the place alone and the exact one.
+        let angle = |u: f64| {
+            let p = curve.eval(u);
+            pm_numerics::atan2(p.y, p.x)
+        };
+        let mixed = [0.95, 0.9, 0.6, 0.1, 0.05];
+        let count = |ask: &dyn Fn() -> Vec<Range>| {
+            let before = asking.expansions.get();
+            let distances = ask();
+            (distances, asking.expansions.get() - before)
+        };
+        let (shared, made) = count(&|| lengths.to_each(&asking, mixed).unwrap().to_vec());
+        let (one_by_one, made_alone) = count(&|| mixed.map(alone).to_vec());
+        let rounding = 1e-12;
+        for ((distance, reference), u) in shared.into_iter().zip(one_by_one).zip(mixed) {
+            let exact = angle(u) - angle(start);
+            assert!(
+                distance.meet_exact(reference).is_some(),
+                "{u}: {distance:?} {reference:?}"
+            );
+            assert!(
+                distance.lo() <= exact + rounding && exact - rounding <= distance.hi(),
+                "{u}: {distance:?} {exact}"
+            );
+        }
+        // One quadrature beyond and one before the stretch, instead of one per place outside it.
+        assert!(made < made_alone, "{made} expansions together, {made_alone} one by one");
+    }
+
     #[test]
     fn the_kept_distances_of_a_stretch_meet_the_quadrature_from_its_start_inside_before_and_beyond_it() {
         let curve = quarter_circle();
@@ -576,9 +654,15 @@ mod tests {
         // The special case, a place inside a piece of the kept stretch, against the general one, the quadrature from
         // the start; places at the start of a piece, before the stretch and beyond it take the quadrature in part.
         let inside = lengths.pieces[1].0;
+        // The general case: a quadrature of its own between the start and the place, with the sign of travel.
+        let direct = |u: f64| match u.partial_cmp(&start).unwrap() {
+            Ordering::Less => Lengths::of(&asking, u, start).unwrap().total.scaled(-1.0),
+            Ordering::Equal => Range::point(0.0),
+            Ordering::Greater => Lengths::of(&asking, start, u).unwrap().total,
+        };
         for u in [start, 0.3, inside, 0.6, end, 0.1, 0.9] {
             let kept = lengths.to(&asking, u).unwrap();
-            let direct = asking.distance(start, u).unwrap();
+            let direct = direct(u);
             let exact = angle(u) - angle(start);
             assert!(kept.meet_exact(direct).is_some(), "{u}: {kept:?} {direct:?}");
             assert!(
