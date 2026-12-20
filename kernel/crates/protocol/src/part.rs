@@ -104,7 +104,7 @@ pub enum RequestBody {
         quality: Option<MeshQualityView>,
     },
     /// Regenerate the part with a change, without applying it. The reply is [`ReplyBody::Previewed`]. Its views show
-    /// the sketches and construction planes the changed feature consumes, also those hidden in the part.
+    /// the construction features the changed feature consumes, also those hidden in the part.
     Preview {
         /// The change.
         edit: FeatureEdit,
@@ -112,7 +112,7 @@ pub enum RequestBody {
         quality: Option<MeshQualityView>,
     },
     /// Read the visible input of an existing feature, without applying or previewing an edit. The reply carries the
-    /// Base view, which shows the sketches and construction planes the feature consumes also where they are hidden, and
+    /// Base view, which shows the construction features the feature consumes also where they are hidden, and
     /// hidden reference geometry. Reading this input creates no history step and regenerates nothing.
     FeatureInput {
         /// The feature whose original input is requested.
@@ -1018,12 +1018,10 @@ pub struct FeatureView {
     pub drivers: Vec<DriverView>,
     /// Whether it is suppressed.
     pub suppressed: bool,
-    /// Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature
-    /// without either.
+    /// Whether the model views omit this construction feature. False for features that cannot be hidden.
     pub hidden: bool,
-    /// The feature that consumes this sketch or construction plane, which the tree shows it inside: the first later
-    /// feature whose input it is, e.g. the extrusion of its regions, or the sketch that lies on the plane. None for a
-    /// sketch or plane no feature consumes, and for every other kind of feature.
+    /// The first later feature that consumes this input, e.g. the sweep along a Helix. The tree nests the input
+    /// inside that feature. None if no feature consumes it.
     pub consumed_by: Option<NameId>,
     /// How its last regeneration went.
     pub status: FeatureStatus,

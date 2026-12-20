@@ -937,13 +937,14 @@ impl Feature {
         features
     }
 
-    /// The names of the sketches and construction planes the feature consumes, sorted, without duplicates: the
+    /// The names of the construction features consumed, sorted, without duplicates: the
     /// features that are its input and nothing beside it, which an application shows inside the feature and hides
     /// once the feature uses them.
     ///
     /// - A sketch consumes the construction plane it lies on.
     /// - An extrusion and a revolution consume the sketches of their profile, its regions and the curves of a surface.
-    /// - A sweep consumes the sketches of its profile and of its path.
+    /// - A revolution also consumes the sketch of a drawn axis. An axis along an Edge leaves its Body independent.
+    /// - A sweep consumes its profile sketches and the sketches or construction Curves of its path.
     /// - A loft consumes the sketches of its sections and of the guides drawn in sketches.
     /// - A hole consumes the sketches of its points.
     /// - A planar surface consumes the sketches of the regions and curves of its boundary.
@@ -951,7 +952,7 @@ impl Feature {
     /// - A meowNURBS fill consumes the sketches of the curves of its boundary and of its guides.
     /// - A projection of curves consumes the sketches of its source; a construction curve of its source stays shown.
     ///
-    /// Nothing else consumes: a reference that says where or how far (the axis of a revolution, the end of an
+    /// Nothing else consumes: a reference that says where or how far (the end of an
     /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
     /// object a feature of its own, which other features go on using as the user sees it.
     ///
@@ -995,7 +996,7 @@ impl Feature {
                     .collect();
             }
             Feature::Extrude(f) => f.profile().iter().collect(),
-            Feature::Revolve(f) => f.profile().iter().collect(),
+            Feature::Revolve(f) => f.profile().iter().chain([f.axis()]).collect(),
             Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
             Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
             Feature::ProjectCurve(f) => f.source().iter().collect(),
@@ -1031,7 +1032,7 @@ impl Feature {
             | Feature::Draft(_)
             | Feature::Knit(_) => Vec::new(),
         };
-        let mut sketches: Vec<Name> = objects
+        let mut inputs: Vec<Name> = objects
             .into_iter()
             .filter(|r| {
                 matches!(
@@ -1041,13 +1042,13 @@ impl Feature {
                         | EntityKind::SketchPoint
                         | EntityKind::Region
                         | EntityKind::SketchPiece
-                )
+                ) || (matches!(self, Feature::Sweep(_)) && r.kind() == EntityKind::Curve)
             })
             .filter_map(|r| r.name().owning_feature())
             .collect();
-        sketches.sort();
-        sketches.dedup();
-        sketches
+        inputs.sort();
+        inputs.dedup();
+        inputs
     }
 
     /// Resolves the references through `ctx`, calls operations and enters the result into the state of `ctx`; every

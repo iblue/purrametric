@@ -3535,7 +3535,7 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal>
 
 /// Applies an edit to the part; the caller regenerates it.
 ///
-/// A sketch or construction plane the edit makes consumed ([`Part::consumers`]) is hidden, e.g. the sketch of a new
+/// A construction feature the edit makes consumed ([`Part::consumers`]) is hidden, e.g. the sketch of a new
 /// extrusion or the plane a new sketch lies on, and one the edit leaves unconsumed is shown again, e.g. the sketch of
 /// a deleted extrusion. As systems on the market do, the input of a feature disappears into it. A sketch or
 /// plane consumed before and after the edit keeps whether it is hidden, which the user may have changed to go on
@@ -3556,7 +3556,7 @@ pub fn apply_edit(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Res
     Ok(())
 }
 
-/// The names of the sketches and construction planes of `part` that a feature consumes ([`Part::consumers`]), sorted.
+/// The names of the construction features of `part` that a feature consumes ([`Part::consumers`]), sorted.
 ///
 /// # Cost
 /// The consumers, a clone of a name per consumed feature and the sort.
@@ -3572,7 +3572,7 @@ fn consumed(part: &Part) -> Vec<Name> {
     names
 }
 
-/// Hides every sketch and plane of `part` a feature consumes that was not consumed before (`before`, the names
+/// Hides every construction feature of `part` a feature consumes that was not consumed before (`before`, the names
 /// [`consumed`] gave then), and shows every one that was consumed before and is not any more; see [`apply_edit`].
 ///
 /// # Cost
@@ -3597,9 +3597,9 @@ fn follow_consumption(part: &mut Part, before: &[Name]) {
     }
 }
 
-/// The features whose own sketch, construction plane or construction point the views of an edit show whether the
+/// The features whose own construction geometry the views of an edit show whether the
 /// part hides it or not: the feature the edit inserts or replaces, which is what the user is editing, and the
-/// sketches and construction planes it consumes ([`Feature::consumes`]). For an inserted feature what it consumes in
+/// construction features it consumes ([`Feature::consumes`]). For an inserted feature what it consumes in
 /// `edited`, the part with the edit applied; for a replaced one also what it consumed in `part`, the part before the
 /// edit, so that a sketch stays in the set while the user takes its regions out of the feature. Empty for the other
 /// edits.
@@ -3621,7 +3621,7 @@ pub(crate) fn shown_in_edit(part: &Part, edited: &Part, edit: &FeatureEdit, name
     shown
 }
 
-/// The change of [`apply_edit`] itself, before the consumed sketches and planes follow it.
+/// The change of [`apply_edit`] itself, before the consumed inputs follow it.
 ///
 /// # Errors
 /// Those of [`apply_edit`].

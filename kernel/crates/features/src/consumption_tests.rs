@@ -1,6 +1,5 @@
-//! Tests of what features consume: the sketches and construction planes each kind takes as its input
-//! ([`Feature::consumes`]) against the references it holds, and the feature of a part that consumes each sketch and
-//! plane ([`Part::consumers`]).
+//! Tests of what features consume: the construction features each kind takes as its input
+//! ([`Feature::consumes`]) against the references it holds, and the first consumer of each input ([`Part::consumers`]).
 
 use std::sync::Arc;
 
@@ -121,8 +120,8 @@ fn a_tool_feature_consumes_the_sketches_of_its_profiles_and_paths() {
     ));
     assert_eq!(
         revolution.consumes(),
-        [feature(Token::Sketch, 1)],
-        "the axis in another sketch says where, the sketch stays on its own"
+        [feature(Token::Sketch, 1), feature(Token::Sketch, 3)],
+        "a drawn axis consumes its own sketch"
     );
     let sweep = Feature::Sweep(SweepFeature::new(
         feature(Token::Sweep, 1),
@@ -157,6 +156,19 @@ fn a_tool_feature_consumes_the_sketches_of_its_profiles_and_paths() {
         ],
         "the sections and the guide drawn in a sketch, not the guide along an edge"
     );
+}
+
+#[test]
+fn a_sweep_consumes_a_construction_curve_path_alongside_its_profile() {
+    let path = feature(Token::Helix, 1);
+    let sweep = Feature::Sweep(SweepFeature::new(
+        feature(Token::Sweep, 1),
+        vec![region(1, 1)],
+        vec![Reference::restore(EntityKind::Curve, path.clone())],
+        0.0,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    ));
+    assert_eq!(sweep.consumes(), [feature(Token::Sketch, 1), path]);
 }
 
 #[test]

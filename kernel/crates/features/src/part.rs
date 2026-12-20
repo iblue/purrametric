@@ -599,16 +599,15 @@ impl Part {
     }
 
     /// Per feature, in the order of the features, the index of the feature that consumes it ([`Feature::consumes`]):
-    /// the first feature after it that consumes its name. None for a sketch or construction plane no later feature
-    /// consumes, and for every other kind, which nothing consumes. A sketch that several features use belongs to the
-    /// first of them. Suppressed features and those behind the rollback marker consume as the others do: what a
+    /// the first feature after it that consumes its name. None if no later feature consumes it.
+    /// Suppressed features and those behind the rollback marker consume as the others do: what a
     /// feature consumes follows from its parameters, not from its result.
     ///
     /// # Returns
     /// One entry per feature; an index is always above the index of its entry.
     ///
     /// # Cost
-    /// O(features · consumed names · log features): a sorted list of the names of the sketches and planes, searched per
+    /// O(features · consumed names · log features): a sorted list of the names of hideable features, searched per
     /// consumed name; one allocation per consumed name.
     ///
     /// # Examples
@@ -644,7 +643,7 @@ impl Part {
     /// ```
     pub fn consumers(&self) -> Vec<Option<usize>> {
         let mut consumers = vec![None; self.features.len()];
-        // The sketches and planes by name, each name once in a part.
+        // The hideable features by name, each name once in a part.
         let mut hideable: Vec<(&Name, usize)> = self
             .features
             .iter()

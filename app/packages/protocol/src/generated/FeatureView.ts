@@ -26,14 +26,12 @@ drivers: Array<DriverView>,
  */
 suppressed: boolean, 
 /**
- * Whether its sketch or its construction plane is hidden: the model views leave it out. False for a feature
- * without either.
+ * Whether the model views omit this construction feature. False for features that cannot be hidden.
  */
 hidden: boolean, 
 /**
- * The feature that consumes this sketch or construction plane, which the tree shows it inside: the first later
- * feature whose input it is, e.g. the extrusion of its regions, or the sketch that lies on the plane. None for a
- * sketch or plane no feature consumes, and for every other kind of feature.
+ * The first later feature that consumes this input, e.g. the sweep along a Helix. The tree nests the input
+ * inside that feature. None if no feature consumes it.
  */
 consumedBy: NameId | null, 
 /**

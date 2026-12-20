@@ -1,5 +1,5 @@
 // The feature tree: the part, its bodies (a folder that opens with its chevron), the base planes and the features in
-// the order of regeneration, with the rollback bar between them. A sketch or construction plane that a feature consumes
+// the order of regeneration, with the rollback bar between them. A construction input that a feature consumes
 // stands inside that feature, which opens with its chevron, as the kernel reports it (`consumedBy`): the sketch of an
 // extrusion, the plane under the sketch that lies on it. A feature shows its status (failed with the reason as
 // tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch or plane); the 3D view marks the objects
@@ -27,7 +27,7 @@ import { messageText } from '../i18n/i18n';
 const BASE_PLANES: readonly BasePlane[] = ['Front', 'Top', 'Right'];
 
 /**
- * A feature in the tree with the sketches and planes it consumes, in the order of regeneration.
+ * A feature in the tree with the inputs it consumes, in the order of regeneration.
  *
  * Invariant: every child names this feature in `consumedBy` and lies before it (`index` below), as the kernel reports
  * them. Established by `featureTree`.
@@ -96,7 +96,7 @@ export function FeatureTree() {
   const sketch = useAppState((state) => state.sketch);
   const locale = useUi((state) => state.locale);
   const [bodiesOpen, setBodiesOpen] = useState(false);
-  // The features whose consumed sketches and planes are shown; closed by default, as consumed input is a detail.
+  // The features whose consumed inputs are shown; closed by default, as consumed input is a detail.
   const [open, setOpen] = useState<ReadonlySet<NameId>>(new Set());
   const [dropAt, setDropAt] = useState<number | null>(null);
   const tree = useRef<HTMLDivElement>(null);

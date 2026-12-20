@@ -16,7 +16,7 @@ This document specifies what a curve feature is in the kernel: a feature whose r
 
 A curve feature puts exactly one construction curve into the state: an object of the state, not of the World, as the Helix already is ([space-curves.md](space-curves.md), principle 3). It is not a Body: the topology has no wire Bodies (`BodyKind` is Solid or Sheet), and the curve needs no topology. Its consumers take curves, not Edges, and its ends and joints are named points of the state, not Vertices.
 
-The curve is not consumed. A feature that uses it leaves it in the state, as sketches and construction planes stay. Hiding or showing it changes nothing built on it.
+A Sweep consumes the construction Curve of its path, including a Helix. Revolve likewise consumes the sketch of a drawn axis. Each input appears under its first consumer in the tree. The first use hides it, removing the last use shows it again, and intermediate edits preserve explicit visibility. The Curve stays in the state and can be reused. Other references to construction Curves leave them independent, as do references to Body Edges.
 
 Rejected: a wire Body per curve feature. It would need wire Bodies in the topology, their checks and their naming, only to give the curve Vertices. The named points of principle 4 give the same thing without them.
 
