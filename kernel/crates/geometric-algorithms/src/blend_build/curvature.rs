@@ -141,7 +141,7 @@ pub trait GeometricAlgorithmsBlendBuild {
     /// the size of the spring ball, no run-outs and 0 < shape ≤ 1.
     /// The polynomial biquintic net covers the full selected interval
     /// in u and at least the two springs v = ±1. The guide and support
-    /// charts satisfy [`pm_geometry::BlendDefinition::curvature_section_error`].
+    /// charts satisfy [`pm_geometry::RowProofs::section_error`].
     ///
     /// # Errors
     /// [`SectionRejection`] retains the first failed solve or march,
@@ -314,13 +314,13 @@ impl Build<'_> {
         ends: &[f64],
     ) -> Result<(Vec<super::curvature_fit::Net>, Vec<CurvatureBounds>), SectionRejection> {
         let trials = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        let proofs = self.definition.row_proofs();
         let (nets, checks) = self.curvature_fit(shape, limits, ends, |net, interval| {
             let at = pm_numerics::total_order_key(net.strip.centres.range().0);
             Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
                 let mut row = Vec::new();
                 net.verify_motion(self, interval, &mut row, |patches, samples| {
-                    self.definition
-                        .curvature_section_error(patches, shape, samples, Some(&net.strip.centres), within)
+                    proofs.section_error(patches, shape, samples, Some(&net.strip.centres), within)
                 })
             })
         })?;
@@ -342,6 +342,7 @@ impl Build<'_> {
         breaks.extend(net.u_knots().intervals().map(|(_, _, b)| b));
         let stations = self.curvature_stations(&breaks)?;
         let pairs: Vec<[SectionSolution; 2]> = stations.windows(2).map(|pair| [pair[0], pair[1]]).collect();
+        let proofs = self.definition.row_proofs();
         // The rows are independent proofs: side by side on the threads of the pool, up to the first that fails in
         // their order, whose rejection is that of the rows one after the other.
         let proven = pm_trace::map_slots_until(
@@ -352,10 +353,7 @@ impl Build<'_> {
                 self.verify_row(
                     &row,
                     pair,
-                    |r, samples| {
-                        self.definition
-                            .curvature_section_error(r, shape, samples, centres, |_| true)
-                    },
+                    |r, samples| proofs.section_error(r, shape, samples, centres, |_| true),
                     |_, _| {},
                 )
             },

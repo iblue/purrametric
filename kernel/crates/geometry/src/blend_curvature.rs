@@ -45,6 +45,7 @@ pub(crate) mod moving;
 
 mod projection;
 mod strip;
+pub use moving::RowProofs;
 pub use projection::{CurvatureFit, KeptProjections, SectionResidual};
 pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip};
 

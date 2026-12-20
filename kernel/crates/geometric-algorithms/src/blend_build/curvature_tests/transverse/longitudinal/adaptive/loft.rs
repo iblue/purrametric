@@ -139,7 +139,8 @@ fn the_springs_cross_the_end_sections_on_two_curved_walls() {
     verify_moving(patch_rows(net), &blend, shape, |row, data| {
         blend
             .definition()
-            .curvature_section_error(row, shape, data, None, |_| true)
+            .row_proofs()
+            .section_error(row, shape, data, None, |_| true)
     });
 }
 

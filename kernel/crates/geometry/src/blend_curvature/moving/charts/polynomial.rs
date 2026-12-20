@@ -129,7 +129,13 @@ mod reference {
                 };
                 Chart::new(charts[i], *side)
             }));
-            Self(Motion::new(blend.definition(), pair, Path::new(path), shape))
+            Self(Motion::new(
+                blend.definition(),
+                pair,
+                Path::new(path),
+                shape,
+                Arc::default(),
+            ))
         }
 
         /// Check the moving section against a complete polynomial biquintic row.

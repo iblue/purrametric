@@ -283,26 +283,70 @@ impl Course for Guide<'_> {
         self.curve.spans(a, b)
     }
 
-    fn travel(&self, a: f64, b: f64, at: [f64; 3], domain: Range) -> Option<Travel> {
-        let length = |end| {
-            self.distance(a, end, |interval| {
-                Some(Self::new(self.curve, interval)?.distances(Range::point(0.0)))
-            })
-        };
-        let total = length(b)?;
+    /// The guide of the curve over `piece`, whatever the interval of this one.
+    fn travelled(&self, piece: Range, a: f64, b: f64) -> Option<Range> {
+        Some(across(
+            piece,
+            Self::new(self.curve, piece)?.distances(Range::point(0.0)),
+            a,
+            b,
+        ))
+    }
+
+    fn travel(&self, lengths: &Lengths, at: [f64; 3], domain: Range) -> Option<Travel> {
         let middle = self.interval.middle();
-        let [mid, whole] = self.distances(length(middle)?);
+        let [mid, whole] = self.distances(lengths.to(self, middle)?);
         let at_offset = |u: Range| evaluate(mid, whole, Scalar::variable(u.minus(Range::point(middle))));
         let samples = at.map(|s| at_offset(Range::point(s)));
         Some(Travel {
-            total,
+            total: lengths.total,
             samples,
             over: at_offset(domain),
         })
     }
 }
 
+/// The proofs of the rows of curvature-continuous bands of one definition ([`RowProofs::section_error`]). What does
+/// not depend on the row they share: the enclosed distance travelled along the Edge from t0, which a size that varies
+/// takes as its fraction of the whole, is built by the first proof that needs it and kept.
+///
+/// Invariant: the distances, once built, are those of the Edge of `definition` over [t0, t1]. Established by
+/// [`RowProofs::section_error`], which builds them from the definition alone.
+///
+/// # Cost
+/// A pointer and a shared cache, which each proof shares by one more reference; once built, the distances hold a
+/// parameter and an enclosure per piece of their quadrature, 24 bytes each.
+pub struct RowProofs<'a> {
+    definition: &'a BlendDefinition,
+    lengths: Arc<Cache<Option<Lengths>>>,
+}
+
 impl BlendDefinition {
+    /// The proofs of rows of curvature-continuous bands of this definition, which share what does not depend on the
+    /// row ([`RowProofs`]). One for all the rows of a fit.
+    ///
+    /// # Cost
+    /// O(1); the shared values are built on first use.
+    ///
+    /// # Examples
+    /// ```
+    /// # use pm_geometry::{Patch, BlendDefinition, SectionSolution};
+    /// # fn compare(rows: &[Vec<Patch>], d: &BlendDefinition, data: &[[SectionSolution; 3]]) {
+    /// let proofs = d.row_proofs();
+    /// for (row, &stations) in rows.iter().zip(data) {
+    ///     let _bound = proofs.section_error(row, 0.5, stations, None, |_| true);
+    /// }
+    /// # }
+    /// ```
+    pub fn row_proofs(&self) -> RowProofs<'_> {
+        RowProofs {
+            definition: self,
+            lengths: Arc::default(),
+        }
+    }
+}
+
+impl RowProofs<'_> {
     /// Bound a row of a curvature-continuous band against the original
     /// Surface derivatives and the original guide over a smooth interval.
     ///
@@ -325,7 +369,7 @@ impl BlendDefinition {
     /// # Preconditions
     /// The definition supplies the ball, two regular Surface supports and
     /// a regular Edge guide. The station coordinates use the solver frames
-    /// of [`Self::left`] and [`Self::right`]. The two ends and their exact
+    /// of [`BlendDefinition::left`] and [`BlendDefinition::right`]. The two ends and their exact
     /// midpoint lie on the regular guide in increasing order.
     /// The row consists of contiguous polynomial biquintics containing
     /// the interval and covering both springs. The size is positive and
@@ -334,7 +378,8 @@ impl BlendDefinition {
     /// # Cost
     /// One fourth order enclosure per support and one on the Edge,
     /// plus the fixed size layout solve and the comparisons on each
-    /// patch. A varying size also takes length integrals over the guide.
+    /// patch. A varying size takes the length integral over the guide on the first proof of these, and one expansion
+    /// of the guide per proof after it.
     ///
     /// # Examples
     /// ```
@@ -342,12 +387,12 @@ impl BlendDefinition {
     /// # fn compare(row: &[Patch], d: &BlendDefinition, data: [SectionSolution; 3]) {
     /// use pm_numerics::FIT_ACCURACY;
     ///
-    /// if let Some(bound) = d.curvature_section_error(row, 0.5, data, None, |_| true) {
+    /// if let Some(bound) = d.row_proofs().section_error(row, 0.5, data, None, |_| true) {
     ///     let _accepted = bound.position.value() <= FIT_ACCURACY && bound.reach.iter().all(|r| r.value() > 0.0);
     /// }
     /// # }
     /// ```
-    pub fn curvature_section_error(
+    pub fn section_error(
         &self,
         patches: &[Patch],
         shape: f64,
@@ -355,20 +400,21 @@ impl BlendDefinition {
         centres: Option<&crate::Pieces<Vec3>>,
         within: impl Fn(f64) -> bool,
     ) -> Option<CurvatureBounds> {
+        let definition = self.definition;
         assert!(
-            matches!(self.guide(), crate::BlendGuide::Edge),
+            matches!(definition.guide(), crate::BlendGuide::Edge),
             "the section plane uses the Edge tangent"
         );
         let chart = |i: usize| {
-            let BlendSupport::Surface(surface, side) = self.support_at(i) else {
+            let BlendSupport::Surface(surface, side) = definition.support_at(i) else {
                 panic!("the ball has two Surface supports")
             };
             let positions = solutions.map(|s| s.on_support(i)[0]);
             Local::new(surface, *side, positions)
         };
         let pair = Pair([chart(0)?, chart(1)?]);
-        let guide = Guide::new(self.edge(), Range::new(solutions[0].u, solutions[2].u))?;
-        Motion::new(self, pair, guide, shape).check(patches, solutions, centres, within)
+        let guide = Guide::new(definition.edge(), Range::new(solutions[0].u, solutions[2].u))?;
+        Motion::new(definition, pair, guide, shape, self.lengths.clone()).check(patches, solutions, centres, within)
     }
 }
 
@@ -470,10 +516,7 @@ mod tests {
     #[test]
     fn an_enclosed_guide_at_a_place_holds_its_point_and_tangent_there() {
         // A quarter circle as a rational quadratic has no closed form of a polynomial: the guide is enclosed.
-        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).unwrap());
-        let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
-        let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
-        let curve = Curve::Nurbs(Arc::new(crate::nurbs::NurbsCurve::new(knots, points, weights).unwrap()));
+        let curve = quarter_circle();
         let interval = Range::new(0.25, 0.75);
         let guide = Guide::new(&curve, interval).unwrap();
         assert!(matches!(guide.path, Path::Enclosed { .. }));
@@ -495,6 +538,60 @@ mod tests {
                     assert!(r.lo() <= x + resolution && x - resolution <= r.hi(), "{u}: {r:?} {x}");
                 }
             }
+        }
+    }
+
+    /// The unit quarter circle as a rational quadratic over [0, 1], whose length from 0 is the angle of its point.
+    fn quarter_circle() -> Curve {
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).unwrap());
+        let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+        Curve::Nurbs(Arc::new(crate::nurbs::NurbsCurve::new(knots, points, weights).unwrap()))
+    }
+
+    #[test]
+    fn the_kept_distances_of_a_stretch_meet_the_quadrature_from_its_start_inside_before_and_beyond_it() {
+        let curve = quarter_circle();
+        let angle = |u: f64| {
+            let p = curve.eval(u);
+            pm_numerics::atan2(p.y, p.x)
+        };
+        let (start, end) = (0.25, 0.75);
+        // Any guide of the curve keeps the distances for every other one: they depend on the curve alone.
+        let kept_by = Guide::new(&curve, Range::new(0.5, 0.625)).unwrap();
+        let lengths = Lengths::of(&kept_by, start, end).unwrap();
+        assert!(
+            lengths.pieces.len() > 1,
+            "the stretch takes more than one piece of the quadrature"
+        );
+        // The exact lengths are angles computed in floats, to rounding.
+        let rounding = 1e-12;
+        let encloses = |r: Range, x: f64| r.lo() <= x + rounding && x - rounding <= r.hi();
+        assert!(
+            encloses(lengths.total, angle(end) - angle(start)),
+            "{:?}",
+            lengths.total
+        );
+        let asking = Guide::new(&curve, Range::new(0.125, 0.875)).unwrap();
+        // The special case, a place inside a piece of the kept stretch, against the general one, the quadrature from
+        // the start; places at the start of a piece, before the stretch and beyond it take the quadrature in part.
+        let inside = lengths.pieces[1].0;
+        for u in [start, 0.3, inside, 0.6, end, 0.1, 0.9] {
+            let kept = lengths.to(&asking, u).unwrap();
+            let direct = asking.distance(start, u).unwrap();
+            let exact = angle(u) - angle(start);
+            assert!(kept.meet_exact(direct).is_some(), "{u}: {kept:?} {direct:?}");
+            assert!(
+                encloses(kept, exact) && encloses(direct, exact),
+                "{u}: {kept:?} {direct:?} {exact}"
+            );
+            // A quadrature shares its target out among its pieces, and a place in the stretch adds one piece in part;
+            // beyond the stretch the quadrature from its end adds its own.
+            let quadratures = if (start..=end).contains(&u) { 1.0 } else { 2.0 };
+            assert!(
+                kept.hi() - kept.lo() < quadratures * pm_numerics::CORRECTOR_TARGET,
+                "{u}: {kept:?}"
+            );
         }
     }
 }

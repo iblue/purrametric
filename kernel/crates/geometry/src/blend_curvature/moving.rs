@@ -7,6 +7,7 @@ mod charts;
 mod rim;
 #[cfg(any(test, feature = "test-support"))]
 pub use charts::PolynomialSections;
+pub use charts::RowProofs;
 #[cfg(any(test, feature = "test-support"))]
 pub use rim::rim_section_error;
 
@@ -15,6 +16,7 @@ use crate::bernstein::{Around, Patch, blossoms_around, controls_at, hermite_cont
 use crate::closed_form::radial;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide};
+use pm_cache::Cache;
 use pm_numerics::{Jet, Jet3, QuinticNodes, dot_of_ranges};
 
 /// Turn, both transition lengths and middle curvature, in that order.
@@ -110,51 +112,57 @@ struct Springs<const N: usize, const V: usize> {
 
 /// One smooth interval of the guide. The value and the derivative
 /// must refer to the same parameter, including for a variable law.
+///
+/// The divisions and the distances travelled ([`Course::divisions`], [`Course::travelled`]) depend on the curve of the
+/// course alone, not on the interval it serves: the distances kept for one course ([`Lengths`]) serve every course
+/// of the same curve.
 trait Course {
     fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2];
 
     fn divisions(&self, a: f64, b: f64) -> Vec<f64>;
 
+    /// The distance travelled from `a` to `b`, both in `piece`, by one expansion of the speed over `piece` about its
+    /// middle ([`across`]); none where the course has no expansion over `piece`. The default expands the expression of
+    /// the course with twice as many entries as a proof takes, since the error of the integral is carried through the
+    /// rest of the course.
+    fn travelled(&self, piece: Range, a: f64, b: f64) -> Option<Range> {
+        const TERMS: usize = 2 * ORDERS;
+        let at = |u| {
+            let [_, t] = self.point_and_tangent::<TERMS>(Jet::variable(u));
+            primitive(t, Range::point(0.0))
+        };
+        Some(across(piece, [at(Range::point(piece.middle())), at(piece)], a, b))
+    }
+
     /// Integrate in increasing station order and restore the sign
     /// of travel from the original start, also on the continuation.
-    fn distance<const N: usize>(
-        &self,
-        start: f64,
-        end: f64,
-        expansion: impl Fn(Range) -> Option<[Jet<Range, N>; 2]>,
-    ) -> Option<Range> {
+    fn distance(&self, start: f64, end: f64) -> Option<Range> {
         let span = Range::spanning(start, end);
         let forward = pm_numerics::equal_exact(&start, &span.lo(), "the lower limit is one of the supplied stations");
-        let length = integrate(self.divisions(span.lo(), span.hi()), expansion)?;
+        let length = integrate(
+            self.divisions(span.lo(), span.hi()),
+            |piece| self.travelled(piece, piece.lo(), piece.hi()),
+            |_, _| {},
+        )?;
         Some(if forward { length } else { length.scaled(-1.0) })
     }
 
-    /// Distance from a to the three stations and over their interval,
-    /// together with the total distance from a to b. The default uses
-    /// the guide expression over the entire selected Edge.
-    fn travel(&self, a: f64, b: f64, at: [f64; 3], domain: Range) -> Option<Travel> {
-        // Use twice as many entries for the integral, whose error is
-        // carried through the rest of the course.
-        const TERMS: usize = 2 * ORDERS;
-        let length = |end| {
-            self.distance(a, end, |interval| {
-                let at = |u| {
-                    let [_, t] = self.point_and_tangent::<TERMS>(Jet::variable(u));
-                    primitive(t, Range::point(0.0))
-                };
-                Some([at(Range::point(interval.middle())), at(interval)])
-            })
-        };
-        let total = length(b)?;
-        let [first, middle, last] = at.map(length);
-        let lengths = [first?, middle?, last?];
+    /// Distance from the start of `lengths` to the three stations and over their interval, together with the total
+    /// distance of `lengths`. The default uses the expression of the course at the stations.
+    fn travel(&self, lengths: &Lengths, at: [f64; 3], domain: Range) -> Option<Travel> {
+        let [first, middle, last] = at.map(|u| lengths.to(self, u));
+        let travelled = [first?, middle?, last?];
         let station = |u, l| {
             let [_, t] = self.point_and_tangent::<ORDERS>(Jet::variable(u));
             primitive(t, l)
         };
-        let samples = std::array::from_fn(|i| station(Range::point(at[i]), lengths[i]));
-        let over = station(domain, lengths[0].union(lengths[2]));
-        Some(Travel { total, samples, over })
+        let samples = std::array::from_fn(|i| station(Range::point(at[i]), travelled[i]));
+        let over = station(domain, travelled[0].union(travelled[2]));
+        Some(Travel {
+            total: lengths.total,
+            samples,
+            over,
+        })
     }
 }
 
@@ -166,6 +174,75 @@ struct Travel {
     over: Scalar,
 }
 
+/// The distance travelled along a course from `start`, kept for the places of [start, end]: the pieces of the
+/// quadrature that covered the stretch, each with the distance up to its start. A place in the stretch takes the
+/// distance before its piece and one expansion over the piece ([`Course::travelled`]); a place beyond the stretch the
+/// distance to its near end and the quadrature from there, with the sign of travel from `start`.
+///
+/// Invariant: the starts of `pieces` ascend from `start`, all below `end`; the distance of each encloses that from
+/// `start` to its start, `total` that to `end`, along the curve of the course. Established by [`Lengths::of`].
+///
+/// # Cost
+/// 24 bytes per piece of the quadrature, at most `QUADRATURE_MAX_INTERVALS` pieces per span of the course.
+struct Lengths {
+    start: f64,
+    end: f64,
+    pieces: Vec<(f64, Range)>,
+    total: Range,
+}
+
+impl Lengths {
+    /// The distances travelled along `course` from `start` over [start, end]; none where the quadrature does not reach
+    /// its target ([`integrate`]).
+    ///
+    /// # Preconditions
+    /// start < end, both on the curve of `course`.
+    fn of(course: &impl Course, start: f64, end: f64) -> Option<Lengths> {
+        assert!(
+            compare_exact(start, end, "the ends of a stretch as given") == Ordering::Less,
+            "a stretch of a course runs forward"
+        );
+        let mut pieces = Vec::new();
+        let total = integrate(
+            course.divisions(start, end),
+            |piece| course.travelled(piece, piece.lo(), piece.hi()),
+            |at, before| pieces.push((at, before)),
+        )?;
+        Some(Lengths {
+            start,
+            end,
+            pieces,
+            total,
+        })
+    }
+
+    /// The distance travelled from the start to `u` along `course`, a course of the curve these distances were kept
+    /// for; negative before the start.
+    fn to(&self, course: &(impl Course + ?Sized), u: f64) -> Option<Range> {
+        // An expansion holds exactly within its piece, and the quadrature exactly from where it starts: a place is
+        // taken where it lies, to the bit.
+        if compare_exact(u, self.start, "a place against the start of the kept stretch, as given") == Ordering::Less {
+            return course.distance(self.start, u);
+        }
+        if compare_exact(u, self.end, "a place against the end of the kept stretch, as given") == Ordering::Greater {
+            return Some(self.total.plus(course.distance(self.end, u)?));
+        }
+        let within = self.pieces.partition_point(|&(at, _)| {
+            compare_exact(
+                at,
+                u,
+                "the start of a piece against a place, which its expansion holds within it",
+            ) != Ordering::Greater
+        });
+        let k = within
+            .checked_sub(1)
+            .expect("the first piece starts at the start of the stretch");
+        let (at, before) = self.pieces[k];
+        let next = self.pieces.get(k + 1).map_or(self.end, |&(n, _)| n);
+        Some(before.plus(course.travelled(Range::new(at, next), at, u)?))
+    }
+}
+
 /// The length is an antiderivative of the speed.
 fn primitive<const N: usize>(tangent: Jet3<Range, N>, value: Range) -> Jet<Range, N> {
     let mut derivatives = tangent.dot(tangent).root().derivatives();
@@ -174,13 +251,23 @@ fn primitive<const N: usize>(tangent: Jet3<Range, N>, value: Range) -> Jet<Range
     Jet::new(derivatives)
 }
 
+/// The distance from `a` to `b` by the expansion of the primitive of the speed over `piece` about its middle: `mid`
+/// holds its derivatives at the middle, `over` those over `piece` (the remainder).
+fn across<const N: usize>(piece: Range, [mid, over]: [Jet<Range, N>; 2], a: f64, b: f64) -> Range {
+    let centre = Range::point(piece.middle());
+    let at = |u| mid.taylor_over(Range::point(u).minus(centre), over);
+    at(b).minus(at(a))
+}
+
 /// Enclose the guide length. Share the station correction target
 /// among the spans and halve the share at every bisection. The final
 /// interval carries the uncertainty of both endpoint remainders and
-/// of the sum into the size law.
-fn integrate<const N: usize>(
+/// of the sum into the size law. `part` encloses the length of a piece; `piece` receives each accepted piece, in
+/// increasing order, as its start and the length before it.
+fn integrate(
     divisions: Vec<f64>,
-    expansion: impl Fn(Range) -> Option<[Jet<Range, N>; 2]>,
+    part: impl Fn(Range) -> Option<Range>,
+    mut piece: impl FnMut(f64, Range),
 ) -> Option<Range> {
     use pm_numerics::{CORRECTOR_TARGET, QUADRATURE_MAX_INTERVALS};
     let mut length = Range::point(0.0);
@@ -191,14 +278,13 @@ fn integrate<const N: usize>(
         pending.push((Range::new(pair[0], pair[1]), share));
         let mut pieces = 1;
         while let Some((whole, target)) = pending.pop() {
-            if let Some([mid, over]) = expansion(whole) {
-                let centre = Range::point(whole.middle());
-                let at = |u| mid.taylor_over(Range::point(u).minus(centre), over);
-                let part = at(whole.hi()).minus(at(whole.lo()));
-                if part.lo().is_finite() && LowerBound::new(target).exceeds(part.reach_from(part.lo())) {
-                    length = length.plus(part);
-                    continue;
-                }
+            if let Some(part) = part(whole)
+                && part.lo().is_finite()
+                && LowerBound::new(target).exceeds(part.reach_from(part.lo()))
+            {
+                piece(whole.lo(), length);
+                length = length.plus(part);
+                continue;
             }
             if pieces == QUADRATURE_MAX_INTERVALS {
                 return None;
@@ -237,6 +323,9 @@ struct Motion<'a, const V: usize, S: Supports<V>, C: Course> {
     start: f64,
     end: f64,
     shape: f64,
+    /// The distances travelled along the guide from `start` over [start, end], built by the first proof of a size
+    /// that varies and shared by the proofs of the same definition.
+    lengths: Arc<Cache<Option<Lengths>>>,
 }
 
 /// Data of the moving reference, evaluated on the predictor or on
@@ -261,7 +350,11 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
             let v = Range::point(law.at(0.0));
             return Some(([Scalar::constant(v); 3], Scalar::constant(v)));
         }
-        let travel = self.course.travel(self.start, self.end, samples.map(|s| s.u), domain)?;
+        let lengths = self
+            .lengths
+            .get_or_build(|| Lengths::of(&self.course, self.start, self.end))
+            .as_ref()?;
+        let travel = self.course.travel(lengths, samples.map(|s| s.u), domain)?;
         if !LowerBound::new(travel.total.lo()).exceeds(UpperBound::new(LINEAR_RESOLUTION)) {
             return None;
         }
@@ -998,7 +1091,7 @@ impl Overlap {
 }
 
 impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
-    fn new(blend: &'a BlendDefinition, model: S, course: C, shape: f64) -> Self {
+    fn new(blend: &'a BlendDefinition, model: S, course: C, shape: f64, lengths: Arc<Cache<Option<Lengths>>>) -> Self {
         let [BlendSupport::Surface(left, _), BlendSupport::Surface(right, _)] = [blend.left(), blend.right()] else {
             panic!("the ball has two Surface supports")
         };
@@ -1011,6 +1104,7 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
             start,
             end,
             shape,
+            lengths,
         }
     }
 

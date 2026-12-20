@@ -7,6 +7,7 @@ mod polynomial;
 mod smooth;
 #[cfg(any(test, feature = "test-support"))]
 pub use polynomial::PolynomialSections;
+pub use smooth::RowProofs;
 
 use super::*;
 use crate::surface_curve::Form;

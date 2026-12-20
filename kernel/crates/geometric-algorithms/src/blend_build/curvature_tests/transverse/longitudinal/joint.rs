@@ -386,7 +386,8 @@ fn an_adaptive_fit_on_each_side_of_the_joint_passes_on_every_rectangle() {
                 |patches, at| {
                     blend
                         .definition()
-                        .curvature_section_error(patches, SHAPE, at, None, |_| true)
+                        .row_proofs()
+                        .section_error(patches, SHAPE, at, None, |_| true)
                 },
                 |_, _| {},
             )

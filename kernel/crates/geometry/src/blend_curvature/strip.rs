@@ -14,7 +14,7 @@ use pm_numerics::{
 };
 
 /// The comparison with a prescribed moving curvature section over
-/// one or more intervals. [`crate::BlendDefinition::curvature_section_error`]
+/// one or more intervals. [`crate::RowProofs::section_error`]
 /// establishes the single-interval bounds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurvatureBounds {

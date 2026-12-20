@@ -245,7 +245,7 @@ fn the_moving_section_uses_the_sphere_frame_of_the_solve() {
             .pop()
             .unwrap();
         verify_moving(patch_rows(fit.spline()), &blend, shape, |row, data| {
-            definition.curvature_section_error(row, shape, data, None, |_| true)
+            definition.row_proofs().section_error(row, shape, data, None, |_| true)
         });
         let initial = BlendBuild::new(definition.clone(), None).unwrap();
         let bounds = initial.verified_curvature_strip(fit.spline(), shape).unwrap();
@@ -292,7 +292,8 @@ fn the_adaptive_grid_includes_the_free_ends() {
     verify_moving(patch_rows(&net), &blend, 0.5, |row, data| {
         blend
             .definition()
-            .curvature_section_error(row, 0.5, data, None, |_| true)
+            .row_proofs()
+            .section_error(row, 0.5, data, None, |_| true)
     });
     let spans: Vec<_> = net.u_knots().intervals().map(|(_, a, b)| b - a).collect();
     let longest = spans.iter().copied().fold(0.0, f64::max);
@@ -861,7 +862,8 @@ fn the_moving_comparison_includes_the_rolling_centre() {
     let check = |path| {
         blend
             .definition()
-            .curvature_section_error(&row, 0.5, stations, Some(path), |_| true)
+            .row_proofs()
+            .section_error(&row, 0.5, stations, Some(path), |_| true)
             .unwrap()
             .position
     };
@@ -899,7 +901,8 @@ fn the_moving_comparison_includes_the_rolling_centre() {
     for path in [strip.centres.as_ref(), &shifted] {
         let bounded = blend
             .definition()
-            .curvature_section_error(&row, 0.5, stations, Some(path), |error| error <= FIT_ACCURACY);
+            .row_proofs()
+            .section_error(&row, 0.5, stations, Some(path), |error| error <= FIT_ACCURACY);
         let full = check(path);
         assert_eq!(
             bounded.map(|b| b.position),
@@ -1029,7 +1032,8 @@ fn the_whole_strip_between_two_moving_polynomial_supports() {
         verify_moving(patch_rows(net), &blend, shape, |row, data| {
             blend
                 .definition()
-                .curvature_section_error(row, shape, data, None, |_| true)
+                .row_proofs()
+                .section_error(row, shape, data, None, |_| true)
         });
     }
 }
@@ -1072,7 +1076,8 @@ fn the_whole_strip_follows_a_surface_curve_on_a_guided_loft() {
     verify_moving(patch_rows(nets[0].spline()), &blend, shape, |row, data| {
         blend
             .definition()
-            .curvature_section_error(row, shape, data, None, |_| true)
+            .row_proofs()
+            .section_error(row, shape, data, None, |_| true)
     });
 }
 
