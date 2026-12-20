@@ -1,0 +1,18 @@
+# Checked by hand: the body before the Fillet is the tube of radii 20 and 10 up to the cut through (0, 200) on its
+# axis, volume pi (20^2 - 10^2) 200 = 188495.559215. Area and centroid are the kernel's.
+description = "A tube of radius 20 with a bore of radius 10 along y, cut by a plane through (0, 200) on its axis whose normal makes 30 degrees with the axis; the outer rim of the cut rounded with 20. The ball stands still on the axis and touches the end 20 sin 30 degrees = 10 from the axis, on the rim of the bore, the boundary of the Face of the end: the round is refused as a ring it does not support."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Ring"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 188495.5592153875
+area = 39729.86925769498
+centroid = [-0.3608439182435158, 100.10416666666661, -0.0000000000000006291455825952915]

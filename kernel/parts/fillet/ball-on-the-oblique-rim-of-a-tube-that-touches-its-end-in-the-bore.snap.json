@@ -1,0 +1,119 @@
+{
+  "test": "fillet/ball-on-the-oblique-rim-of-a-tube-that-touches-its-end-in-the-bore",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 6,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.Unsupported.Ring"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 188495.55921538756,
+      "area": 39617.31445199829,
+      "centroid": [
+        -0.16746824526945175,
+        100.02243649053892,
+        1.1673259551342475e-16
+      ],
+      "min": [
+        -20.000000000000007,
+        0.0,
+        -20.0
+      ],
+      "max": [
+        20.0,
+        205.35898384862247,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 3,
+        "CurveEvaluations": 337,
+        "FaceIntersections": 1,
+        "IsolationParts": 24,
+        "LeafCopies": 8,
+        "NewtonSolves": 1,
+        "NewtonSteps": 2,
+        "Projections": 25,
+        "RootSteps": 13,
+        "SurfaceEvaluations": 68,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 11,
+        "Classifications": 29,
+        "CurveEvaluations": 939,
+        "CurveSurfaceIntersections": 5,
+        "FaceIntersections": 3,
+        "IsolationParts": 42,
+        "LeafCopies": 8,
+        "NewtonSolves": 15,
+        "NewtonSteps": 28,
+        "Projections": 155,
+        "RootSteps": 26,
+        "SurfaceEvaluations": 184,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 162,
+        "Fits": 2,
+        "MatrixRounds": 248,
+        "NewtonSolves": 1,
+        "NewtonSteps": 1,
+        "Projections": 13,
+        "SurfaceEvaluations": 2018
+      }
+    }
+  ]
+}

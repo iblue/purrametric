@@ -1,7 +1,8 @@
 //! The surface of a blend between two supports: the cross section of a rolling ball, the chord of a chamfer or the
 //! conic arc between the contact points of a ball along an edge, folded to an analytic type (for a conic the extrusion
-//! or the sweep of its arc) where the edge and both supports keep the same shape under a motion along the edge,
-//! otherwise a fitted [`BlendSurface`] or a curvature strip with its two spring PCurves.
+//! or the sweep of its arc) where the edge and both supports keep the same shape under a motion along the edge, the
+//! sphere of a ball that stands still on a closed edge turned about its own axis where the path of its centres is a
+//! point ([`Blended::standing`]), otherwise a fitted [`BlendSurface`] or a curvature strip with its two spring PCurves.
 
 use crate::{BlendDefinition, CurvatureStrip, SectionStop};
 use std::cmp::Ordering;
@@ -16,6 +17,9 @@ use pm_numerics::{
 };
 use pm_trace::{Module, Tagged, Trace, TraceValue};
 
+use crate::blend_ball::{
+    Standing, StandingBall, Touch, WINDING_STEPS, crossed_once, edge_in_half_plane, meridian_crossing,
+};
 use crate::blend_conic::ConicArc;
 use crate::blend_curvature::{CurvatureArc, SpringJet};
 use crate::blend_surface::{
@@ -1569,7 +1573,8 @@ pub struct BandApex {
 pub struct ContactCurve {
     /// The contact Curve in space at the same parameter as both PCurves.
     pub curve: Curve,
-    /// On the surface of the blend: a line of constant place on the cross section.
+    /// On the surface of the blend: a line of constant place on the cross section, except along a circle of a ball
+    /// that stands still off a common axis, where the place moves with u ([`Blended::contact_places_at`]).
     pub on_blend: PCurve,
     /// The corresponding PCurve in the original frame of the support.
     pub on_support: PCurve,
@@ -1621,6 +1626,8 @@ pub struct Blended {
     shape: CrossShape,
     map: PlaceMap,
     beta: f64,
+    /// A ball that stands still ([`Blended::standing_ball`]): its touches; empty for every other blend.
+    standing: Option<Box<Standing>>,
 }
 
 /// The curve of the cross section of a [`Blended`] at its reference.
@@ -1674,8 +1681,9 @@ enum PlaceMap {
     Same,
     /// (v, −u): the cylinder of a circle along a translation.
     Swapped,
-    /// (along · u, across · v + shift), `along` and `across` ±1: the torus and the sphere of a circle with the shift β;
-    /// the cone and the cylinder of a chord about an axis.
+    /// (along · u, across · v + shift), `across` ±1, `along` ±1 or, on the sphere of a ball that stands still off a
+    /// common axis, its turn rate ([`Blended::standing`]): the torus and the sphere of a circle with the shift β; the
+    /// cone and the cylinder of a chord about an axis.
     Scaled { along: f64, across: f64, shift: f64 },
     /// (rho + across · v) · (cos u, sin u), `across` ±1: the plane of a chord about an axis, a ring in the coordinates
     /// of the plane, with the radius `rho` of the middle of the chord. This map alone is not affine.
@@ -2229,7 +2237,8 @@ impl Surface {
 
     /// The folded blend of `Surface::blend`, or empty where it does not fold (why is drawn as the step
     /// `fold.declined`): the folding of `Surface::blend_opening` of the build, which builds
-    /// the blend surface where this declines.
+    /// the blend surface where this declines. Where no common axis folds the blend, the ball that stands still on a
+    /// closed run off a common axis ([`Blended::standing`]), whose sphere turns about an axis of its own.
     ///
     /// # Preconditions
     /// As for `Surface::blend_opening`.
@@ -2269,7 +2278,13 @@ impl Surface {
             } else {
                 match Surface::fold(left, right, section, edge, t0, t1, opening, near) {
                     Ok(folded) => return Some(folded),
-                    Err(why) => why,
+                    Err(why) if on_a_curve => why,
+                    // Off a common axis the ball may still stand still on a closed run: the same sphere, turned about
+                    // its own axis.
+                    Err(why) => match Surface::standing_blend(left, right, section, edge, (t0, t1), start) {
+                        Some(standing) => return Some(Ok(standing)),
+                        None => why,
+                    },
                 }
             }
         } else {
@@ -2515,7 +2530,7 @@ impl Surface {
                 (surface, beta)
             }
         };
-        let blended = Blended {
+        let mut blended = Blended {
             surface,
             normal_reversed: false,
             symmetry: Some(symmetry),
@@ -2537,7 +2552,21 @@ impl Surface {
                 },
             },
             beta,
+            standing: None,
         };
+        // The sphere of a centre on the axis is the ball that stands still with a common axis: it touches a support in
+        // its pole where the contact point lies on the axis, otherwise along the circle of the contact point about it.
+        if let (true, Symmetry::Rotation(frame)) = (on_axis, symmetry) {
+            let touch = |p: Vec3| match blended.around_axis(&frame, p) {
+                Some(Curve::Circle(circle)) => Touch::Circle(circle),
+                Some(_) | None => Touch::Point(p),
+            };
+            let touches = [touch(left_point), touch(right_point)];
+            blended.standing = Some(Box::new(Standing {
+                touches,
+                turn_rate: None,
+            }));
+        }
         Ok(Ok(blended.facing_decided(t0, t1)))
     }
 
@@ -2732,6 +2761,7 @@ impl Surface {
             },
             map,
             beta: 0.0,
+            standing: None,
         };
         Ok(blended.facing_decided(t0, t1))
     }
@@ -2844,6 +2874,7 @@ impl Surface {
             shape,
             map: PlaceMap::Transposed,
             beta: 0.0,
+            standing: None,
         };
         Ok(Ok(blended.facing_decided(t0, t1)))
     }
@@ -2987,14 +3018,16 @@ impl Blended {
         }
         let speed = match self.folded() {
             Symmetry::Translation(_) => 1.0,
-            Symmetry::Rotation(frame) => frame.local(self.centre).radial_distance(),
+            Symmetry::Rotation(frame) => frame.local(self.centre).radial_distance() * self.turn_rate(),
         };
         Ok((span.hi() - span.lo()) * speed)
     }
 
     /// The length of the blended edge `edge` over [t0, t1] as the blend reads it: for a blend surface along its course,
     /// continued beyond the data of the curve of the edge ([`BlendSurface::edge_length`]); for a folded one, whose
-    /// edge goes on as it is, along the curve.
+    /// edge goes on as it is, along the curve; for a ball that stands still off a common axis, whose u turns its cross
+    /// section about the axis of its sphere ([`Blended::standing`]), along the curve between the points of the edge in
+    /// the half planes at t0 and t1.
     ///
     /// # Preconditions
     /// `edge` is the edge the blend was built along; [t0, t1] lies in its domain as the blend reads it.
@@ -3005,15 +3038,89 @@ impl Blended {
     /// # Cost
     /// That of [`CurveEval::length`].
     pub fn edge_length(&self, edge: &Curve, t0: f64, t1: f64) -> Result<f64, SolveError> {
+        if let Some(frame) = self.off_axis_frame() {
+            let rate = self.turn_rate();
+            let a = edge_in_half_plane(edge, &frame, rate * t0, t0);
+            let b = edge_in_half_plane(edge, &frame, rate * t1, a + (t1 - t0));
+            return edge.length(a, b);
+        }
         match &self.surface {
             Surface::Blend(b) => b.edge_length(t0, t1),
             _ => edge.length(t0, t1),
         }
     }
 
+    /// The frame of the axis of a ball that stands still off a common axis, about which its cross sections turn with u
+    /// from x towards y, the one at u in the half plane at the angle [`Blended::turn_rate`] · u; empty for every other
+    /// blend, whose edge passes through each of its cross sections.
+    ///
+    /// # Cost
+    /// O(1).
+    fn off_axis_frame(&self) -> Option<Frame> {
+        match (self.standing.as_ref()?.turn_rate, self.symmetry?) {
+            (Some(_), Symmetry::Rotation(frame)) => Some(frame),
+            (None, _) | (Some(_), Symmetry::Translation(_)) => None,
+        }
+    }
+
+    /// The angle by which the cross section of a folded blend turns about its axis per unit of u, or the distance by
+    /// which it moves along a translation: 1, u the parameter of the edge the symmetry carries; on a ball that stands
+    /// still off a common axis a whole turn over the period of its closed edge, whose parameter u is
+    /// ([`Blended::standing`]).
+    ///
+    /// # Cost
+    /// O(1).
+    fn turn_rate(&self) -> f64 {
+        self.standing
+            .as_ref()
+            .and_then(|standing| standing.turn_rate)
+            .unwrap_or(1.0)
+    }
+
+    /// The motion of a folded blend from its reference to u: its symmetry by [`Blended::turn_rate`] · (u − t_ref).
+    ///
+    /// # Preconditions
+    /// The blend is folded.
+    ///
+    /// # Cost
+    /// O(1).
+    fn motion_to(&self, u: f64) -> Transform {
+        self.folded().motion(self.turn_rate() * (u - self.t_ref))
+    }
+
+    /// Whether the symmetry of a folded blend carries its cross section at the reference onto every other, so that what
+    /// holds of one holds of all where the motion keeps it: every folded blend but a ball that stands still off a
+    /// common axis, whose cross sections cross the circles it touches at places of their own and whose axis is no
+    /// symmetry of its supports. False for a blend surface, which has no symmetry.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn carried_by_symmetry(&self) -> bool {
+        self.symmetry.is_some() && self.off_axis_frame().is_none()
+    }
+
+    /// The period along u of a blend that closes on itself along its edge: about an axis the u of a whole turn, 2π
+    /// where u is the angle of a circle and the period of the edge of a ball that stands still off a common axis
+    /// ([`Blended::standing`]); on a blend surface the period of the surface along u. Empty along a translation and
+    /// where the surface does not close.
+    ///
+    /// Whether a piece over a range of the edge closes on itself, a ring.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn u_period(&self) -> Option<f64> {
+        match self.symmetry {
+            Some(Symmetry::Translation(_)) => None,
+            Some(Symmetry::Rotation(_)) => Some(TAU / self.turn_rate()),
+            None => self.surface.periods().0,
+        }
+    }
+
     /// The point of the blended edge `edge` at u as the blend reads it: for a blend surface on its course, continued
     /// beyond the data of the curve of the edge ([`BlendSurface::edge_derivatives`]), placed as the surface is; for a
-    /// folded one, whose edge goes on as it is, on the curve.
+    /// folded one, whose edge goes on as it is, on the curve; for a ball that stands still off a common axis, whose u
+    /// turns its cross section about the axis of its sphere, the point of the curve in the half plane of the cross
+    /// section at u.
     ///
     /// Where a parameter comes from the blend (e.g. its cross section through a point, which may lie on the
     /// continuation of the edge), the edge is read where the blend reads it; the curve of the edge ends with its data.
@@ -3024,6 +3131,9 @@ impl Blended {
     /// # Cost
     /// One evaluation of the curve or of the piece of the continuation that holds u.
     pub fn edge_point(&self, edge: &Curve, u: f64) -> Vec3 {
+        if let Some(frame) = self.off_axis_frame() {
+            return edge.eval(edge_in_half_plane(edge, &frame, self.turn_rate() * u, u));
+        }
         match &self.surface {
             Surface::Blend(b) => b.placement().apply_point(b.edge_derivatives(u, 0).at(0)),
             _ => edge.eval(u),
@@ -3032,7 +3142,8 @@ impl Blended {
 
     /// The first derivative of the blended edge `edge` at u as the blend reads it, as for [`Blended::edge_point`]: for
     /// a blend surface on its course, continued beyond the data of the curve of the edge, turned as the surface is; for
-    /// a folded one, whose edge goes on as it is, of the curve.
+    /// a folded one, whose edge goes on as it is, of the curve; for a ball that stands still off a common axis, by u,
+    /// which turns its cross section about the axis of its sphere, at the point of the curve in the half plane at u.
     ///
     /// # Preconditions
     /// `edge` is the edge the blend was built along; u lies in its domain as the blend reads it.
@@ -3040,6 +3151,15 @@ impl Blended {
     /// # Cost
     /// One evaluation of the curve or of the piece of the continuation that holds u.
     pub fn edge_derivative(&self, edge: &Curve, u: f64) -> Vec3 {
+        if let Some(frame) = self.off_axis_frame() {
+            // By u, which turns the half plane at the rate of the blend: the derivative by the parameter of the edge
+            // times that rate over the one at which the angle of the edge point grows along the edge.
+            let rate = self.turn_rate();
+            let t = edge_in_half_plane(edge, &frame, rate * u, u);
+            let (q, d) = (edge.eval(t) - frame.origin(), edge.derivative(t));
+            let across = q.perpendicular_to(frame.z());
+            return d * (rate * across.dot(across) / q.cross(d).dot(frame.z()));
+        }
         match &self.surface {
             Surface::Blend(b) => b.placement().apply_vector(b.edge_derivatives(u, 1).at(1)),
             _ => edge.derivative(u),
@@ -3215,6 +3335,7 @@ impl Blended {
             },
             map: PlaceMap::Same,
             beta: 0.0,
+            standing: None,
         })
     }
 
@@ -3294,6 +3415,7 @@ impl Blended {
             shape,
             map: PlaceMap::Same,
             beta: 0.0,
+            standing: None,
         }
     }
 
@@ -3314,6 +3436,124 @@ impl Blended {
             surface: Surface::Blend(Arc::new(surface)),
             ..self.clone()
         }
+    }
+
+    /// The blend of a ball that stands still off a common axis on the closed `edge`: the sphere of `ball`, turned about
+    /// the axis through its centre and its touch in a point (both circles: the axis of the left one). u is the
+    /// parameter of the edge, its period read as a whole turn about that axis: the cross section at u lies in the half
+    /// plane at the angle u · 2π / period, oriented along the edge and counted so that the half plane at `t0` holds the
+    /// point of the edge at `t0`, whatever the edge is (a conic, an intersection curve). The cross section at u is the
+    /// meridian in that half plane, from the touch on the left to the one on the right through the shoulder point, the
+    /// direction of the edge point at the reference; a touch in a point is its pole, a circle is crossed where the
+    /// meridian meets it ([`Blended::contact_places_at`]). With a common axis the same sphere comes from the folding
+    /// ([`Surface::folded_blend`]), whose u is the angle of the circle of the edge.
+    ///
+    /// # Parameters
+    /// - `ball`: the ball with its touches, off a common axis: its supports do not keep their shape under the turns.
+    /// - `supports`: the surfaces of the supports left and right.
+    /// - `place`: the parameters on the support of a side of a point of it, for the contact points at `t0`.
+    /// - `edge`: the closed edge; `(t0, t1)`: its reference and the end of what the steps draw.
+    ///
+    /// # Returns
+    /// The blend, or empty where no such sphere carries the ball: both touches are points (nothing bounds the ball),
+    /// a half plane about the axis meets a circle other than once, the edge is not closed or does not turn about the
+    /// axis, a place on a support is not found, or the contact points do not lie left and right of the shoulder point
+    /// (v_left < 0 < v_right). Beyond `t0` the edge is taken to wind once about the axis over its period, the angle of
+    /// its point growing along it, as a rim around the circle in which the ball touches a support does; the edge is
+    /// read in the half planes by that.
+    ///
+    /// # Cost
+    /// O(1) and two calls of `place`.
+    pub fn standing(
+        ball: &StandingBall,
+        supports: [&Surface; 2],
+        place: impl Fn(usize, Vec3) -> Option<Vec2>,
+        edge: &Curve,
+        (t0, t1): (f64, f64),
+    ) -> Option<Blended> {
+        let (centre, radius) = (ball.centre, ball.radius);
+        let axis = match ball.touches {
+            [Touch::Point(p), _] | [_, Touch::Point(p)] => (p - centre).normalized()?,
+            [Touch::Circle(left), Touch::Circle(_)] => left.frame().z(),
+        };
+        let all_crossed = ball.touches.iter().all(|touch| match touch {
+            Touch::Circle(circle) => crossed_once(circle, centre, axis, radius),
+            Touch::Point(_) => true,
+        });
+        if matches!(ball.touches, [Touch::Point(_), Touch::Point(_)]) || !all_crossed {
+            return None;
+        }
+        let turn_rate = TAU / edge.period()?;
+        let e_point = edge.eval(t0);
+        let radial = (e_point - centre).perpendicular_to(axis).normalized()?;
+        // The edge turns about the axis where its tangent points about it, over the distance of the edge point from
+        // the axis as the lever.
+        let tangent = edge.derivative(t0).normalized()?;
+        let lever = (e_point - centre).perpendicular_to(axis).length();
+        let z = match tangent.side_within(axis.cross(radial), lever, LINEAR_RESOLUTION) {
+            Comparison::Greater => axis,
+            Comparison::Less => -axis,
+            Comparison::Within => return None,
+        };
+        let ahead = z.cross(radial);
+        let angle = turn_rate * t0;
+        let x = radial * cos(angle) - ahead * sin(angle);
+        let frame = Frame::from_axes(centre, x, z.cross(x), z);
+        let shoulder = (e_point - centre).normalized()?;
+        let across = shoulder.cross(ahead);
+        let on_section = |c: Vec3| {
+            let d = c - centre;
+            atan2(d.dot(across), d.dot(shoulder))
+        };
+        let mut contact_ref = [ContactPoint {
+            position: centre,
+            uv: Vec2::ZERO,
+            v: 0.0,
+        }; 2];
+        for (side, touch) in ball.touches.iter().enumerate() {
+            let position = match touch {
+                Touch::Point(p) => *p,
+                Touch::Circle(circle) => meridian_crossing(circle, centre, z, radial, radius),
+            };
+            contact_ref[side] = ContactPoint {
+                position,
+                uv: place(side, position)?,
+                v: on_section(position),
+            };
+        }
+        // A place is an angle on the sphere: its resolution is the linear one over the radius.
+        let side_of = |v: f64| classify(v, LINEAR_RESOLUTION / radius);
+        match (side_of(contact_ref[0].v), side_of(contact_ref[1].v)) {
+            (Comparison::Less, Comparison::Greater) => {}
+            // On the far side of the shoulder point, or at it: no strip between the contact points.
+            (Comparison::Within | Comparison::Greater, _) | (_, Comparison::Less | Comparison::Within) => return None,
+        }
+        let beta = atan2(shoulder.dot(z), shoulder.dot(radial));
+        let blended = Blended {
+            surface: Surface::Sphere(Sphere::new(
+                Frame::new(centre, z, x).expect("x is perpendicular to the axis"),
+                radius,
+            )),
+            normal_reversed: false,
+            symmetry: Some(Symmetry::Rotation(frame)),
+            t_ref: t0,
+            contact_ref,
+            supports: supports.map(Surface::clone),
+            centre,
+            shoulder,
+            shape: CrossShape::Arc { radius },
+            map: PlaceMap::Scaled {
+                along: turn_rate,
+                across: 1.0,
+                shift: beta,
+            },
+            beta,
+            standing: Some(Box::new(Standing {
+                touches: ball.touches,
+                turn_rate: Some(turn_rate),
+            })),
+        };
+        Some(blended.facing_decided(t0, t1))
     }
 
     /// The centre of the cross section at the reference.
@@ -3348,6 +3588,9 @@ impl Blended {
                 unreachable!("a blend folded about an axis is a torus or a sphere, got {other:?}")
             }
         };
+        // Off a common axis the cross sections cross the circles of the ball at places of their own, but each such
+        // circle goes once around the axis of the sphere ([`Blended::standing`]): no cross section between them reaches
+        // the axis but at a touch in a point, its pole, so that the one at the reference tells for every u.
         let (v_left, v_right) = self.contact_places();
         let reach = Wave::new(major, minor, 0.0).range(v_left + self.beta, v_right + self.beta);
         // Within the linear resolution of the axis the band touches it in a pole, no fold.
@@ -3367,7 +3610,7 @@ impl Blended {
     /// O(1).
     pub fn folded_centre_at(&self, u: f64) -> Vec3 {
         assert!(self.symmetry.is_some(), "the closed form of a folded blend");
-        self.folded().motion(u - self.t_ref).apply_point(self.centre)
+        self.motion_to(u).apply_point(self.centre)
     }
 
     /// The parameters of both contact points of a folded blend at u on the surfaces of its supports; empty where a
@@ -3388,8 +3631,9 @@ impl Blended {
         Some([at(SupportSide::Left)?, at(SupportSide::Right)?])
     }
 
-    /// The contact point of a folded blend with the support `side` at u, that of the reference moved by the symmetry:
-    /// the closed form of `contact_at` of the build, which is the general way.
+    /// The contact point of a folded blend with the support `side` at u, that of the reference moved by the symmetry;
+    /// on a ball that stands still off a common axis, where the half plane about its axis at u crosses the circle it
+    /// touches the support in: the closed form of `contact_at` of the build, which is the general way.
     ///
     /// # Preconditions
     /// The blend is folded.
@@ -3398,30 +3642,53 @@ impl Blended {
     /// O(1).
     pub fn folded_contact_at(&self, side: SupportSide, u: f64) -> Vec3 {
         assert!(self.symmetry.is_some(), "the closed form of a folded blend");
-        self.folded()
-            .motion(u - self.t_ref)
-            .apply_point(self.contact_ref[side.index()].position)
+        if let (Some(Touch::Circle(circle)), Symmetry::Rotation(frame), Some(radius)) =
+            (self.off_axis_touch(side), self.folded(), self.radius())
+        {
+            return meridian_crossing(
+                &circle,
+                self.centre,
+                frame.z(),
+                frame.radial(self.turn_rate() * u),
+                radius,
+            );
+        }
+        self.motion_to(u).apply_point(self.contact_ref[side.index()].position)
+    }
+
+    /// The touch of the side `side` of a ball that stands still off a common axis, whose supports do not keep their
+    /// shape under the turns about the axis of its sphere; empty for every other blend, which the symmetry carries.
+    ///
+    /// # Cost
+    /// O(1).
+    fn off_axis_touch(&self, side: SupportSide) -> Option<Touch> {
+        let standing = self.standing.as_ref()?;
+        standing.turn_rate.map(|_| standing.touches[side.index()])
     }
 
     /// The contact curve of a folded blend with the support `side`, in closed form and defined along the whole edge, a
-    /// fit on a sphere about another axis over the turn from u0: the closed form of `contact` of the build, which is
-    /// the general way (see there for the curves).
+    /// fit on a sphere about another axis over the turn from u0, or on a ball that stands still off a common axis the
+    /// fit along the circle it touches the support in: the closed form of `contact` of the build, which is the general
+    /// way (see there for the curves).
     ///
     /// # Preconditions
-    /// The blend is folded, and the side has no pole ([`Blended::pole`]).
+    /// The blend is folded, and the side has no pole ([`Blended::touch`] in a point).
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where the fit on a sphere about another axis does not converge, or the contact
     /// circle runs through a pole of that sphere, where no curve of its parameter plane follows it
-    /// ([`Sphere::winding_of`]).
+    /// ([`Sphere::winding_of`]); on a ball off a common axis where a fit or a foot on the support fails.
     ///
     /// # Cost
-    /// O(1), or the fit on a sphere about another axis.
+    /// O(1), or the fit on a sphere about another axis, or the fits along the circle of a ball off a common axis.
     pub fn folded_contact(&self, side: SupportSide, u0: f64) -> Result<ContactCurve, BlendSurfaceError> {
         assert!(
-            self.symmetry.is_some() && self.pole(side).is_none(),
+            self.symmetry.is_some() && !matches!(self.touch(side), Some(Touch::Point(_))),
             "the closed form of a folded blend, of a side without a pole"
         );
+        if let Some(Touch::Circle(_)) = self.off_axis_touch(side) {
+            return self.standing_contact(side, u0);
+        }
         let point = self.contact_ref[side.index()];
         let support = &self.supports[side.index()];
         let curve = match self.folded() {
@@ -3498,6 +3765,79 @@ impl Blended {
             on_blend,
             on_support,
             deviation,
+        })
+    }
+
+    /// The contact curve with the support `side` of a ball that stands still off a common axis, along the circle it
+    /// touches that support in, over the turn from u0, a period of the edge: u turns the half plane about the axis of
+    /// its sphere, which crosses the circle ([`Blended::folded_contact_at`]), and is not the angle of the circle about
+    /// its own centre, so that both curves of it in parameters are fitted, on the sphere through the latitude of the
+    /// crossing and on the support through its feet ([`Surface::fit_pcurve`]), with the winding of each over the turn;
+    /// the curve in space is the one on the sphere.
+    ///
+    /// # Preconditions
+    /// The blend is a ball that stands still off a common axis and touches the side in a circle.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] where a fit does not converge or a foot on the support is not found.
+    ///
+    /// # Cost
+    /// Two fits over the turn, with a foot on the support per point of the fit there, and [`WINDING_STEPS`] feet for
+    /// the winding.
+    fn standing_contact(&self, side: SupportSide, u0: f64) -> Result<ContactCurve, BlendSurfaceError> {
+        let Symmetry::Rotation(frame) = self.folded() else {
+            unreachable!("a ball that stands still is a sphere turned about its axis")
+        };
+        let rate = self.turn_rate();
+        let period = TAU / rate;
+        let turn = (u0, u0 + period);
+        let unfound = |at: f64| {
+            let rejected = crate::SectionRejection::Contact(self.folded_contact_at(side, at));
+            BlendSurfaceError::NoSection(SectionStop::unresolved(at, rejected))
+        };
+        // On the sphere: the angle about its axis that of the half plane at u, and its latitude that of the crossing.
+        let latitude = |t: f64| {
+            let p = self.folded_contact_at(side, t);
+            atan2(
+                (p - self.centre).dot(frame.z()),
+                (p - self.centre).perpendicular_to(frame.z()).length(),
+            )
+        };
+        let (on_blend, on_sphere) = self
+            .surface
+            .fit_pcurve(vec![turn.0, turn.1], Some(Vec2::new(TAU, 0.0)), |t| {
+                Ok(Vec2::new(rate * t, latitude(t)))
+            })
+            .map_err(|error| BlendSurfaceError::contact_fit(turn, error))?;
+        let support = &self.supports[side.index()];
+        let region = support.held_at_ends(Box2::unbounded());
+        let reference = self.contact_ref[side.index()];
+        let foot = |t: f64, near: Vec2| support.foot(self.folded_contact_at(side, t), near, region, CORRECTOR_TARGET);
+        // The winding of the curve on the support over the turn: its feet followed in steps around the circle, the
+        // change of a periodic parameter a whole number of its periods, of every other none.
+        let mut near = reference.uv;
+        for t in part_bounds(self.t_ref, self.t_ref + period, WINDING_STEPS).skip(1) {
+            near = foot(t, near).map_err(|_| unfound(t))?;
+        }
+        let (u_period, v_period) = support.periods();
+        let whole = |change: f64, period: Option<f64>| period.map_or(0.0, |p| (change / p).round() * p);
+        let winding = Vec2::new(
+            whole(near.x - reference.uv.x, u_period),
+            whole(near.y - reference.uv.y, v_period),
+        );
+        let along = |t: f64| reference.uv + winding * ((t - self.t_ref) / period);
+        let (on_support, on_face) = support
+            .fit_pcurve(vec![turn.0, turn.1], Some(winding), |t| foot(t, along(t)))
+            .map_err(|error| BlendSurfaceError::contact_fit(turn, error))?;
+        Ok(ContactCurve {
+            curve: Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), on_blend.clone()))),
+            on_blend,
+            on_support,
+            deviation: larger_exact(
+                on_sphere,
+                on_face,
+                "the deviations of two fits, the larger of which bounds the contact curve; a tie changes nothing",
+            ),
         })
     }
 
@@ -3603,12 +3943,28 @@ impl Blended {
         }
     }
 
-    /// The places on the cross section of the contact points left and right, v_left < 0 < v_right; the face of the
-    /// blend is the strip between them.
+    /// The places on the cross section of the contact points left and right at the reference, v_left < 0 < v_right;
+    /// the face of the blend is the strip between them.
     ///
-    /// The same along the whole folded blend.
+    /// The same along the whole folded blend, except on a ball that stands still off a common axis, where the cross
+    /// sections cross a circle it touches at places of their own ([`Blended::contact_places_at`]).
     pub fn contact_places(&self) -> (f64, f64) {
         (self.contact_ref[0].v, self.contact_ref[1].v)
+    }
+
+    /// The places on the cross section at u of the contact points left and right, v_left < 0 < v_right: those at the
+    /// reference ([`Blended::contact_places`]), except on a ball that stands still off a common axis, whose cross
+    /// section at u, the half plane about the axis of its sphere, crosses a circle it touches at the place of that
+    /// crossing.
+    ///
+    /// # Cost
+    /// O(1); on a ball off a common axis an inversion of its sphere per touch in a circle.
+    pub fn contact_places_at(&self, u: f64) -> (f64, f64) {
+        let place = |side: SupportSide| match self.off_axis_touch(side) {
+            Some(Touch::Circle(_)) => self.place(self.folded_contact_at(side, u), u).y,
+            Some(Touch::Point(_)) | None => self.contact_ref[side.index()].v,
+        };
+        (place(SupportSide::Left), place(SupportSide::Right))
     }
 
     /// The range of the place v that surely holds the band, whatever the question about the cross section: a whole turn
@@ -3733,7 +4089,7 @@ impl Blended {
                     (x - line.centre).dot(line.y)
                 }
                 None => {
-                    let motion = self.folded().motion(u - self.t_ref);
+                    let motion = self.motion_to(u);
                     (x - motion.apply_point(*middle)).dot(motion.apply_vector(self.shoulder))
                 }
             },
@@ -3745,12 +4101,12 @@ impl Blended {
                         .beyond(x, centre)
                 }
                 None => {
-                    let motion = self.folded().motion(u - self.t_ref);
+                    let motion = self.motion_to(u);
                     arc.transformed(&motion).beyond(x, centre)
                 }
             },
             CrossShape::Curvature { arc, .. } => {
-                let motion = self.folded().motion(u - self.t_ref);
+                let motion = self.motion_to(u);
                 arc.transformed(&motion).beyond(x)
             }
         }
@@ -4045,9 +4401,19 @@ impl Blended {
         let at = |side: SurfaceSide, u: f64| domain.limit(side).map(|limit| (limit, u));
         match self.map {
             PlaceMap::Same | PlaceMap::Polar { .. } => [at(SurfaceSide::UMin, r.min.x), at(SurfaceSide::UMax, r.max.x)],
-            PlaceMap::Scaled { along, .. } => match compare_exact(along, 0.0, "a sign of the map, ±1 exactly") {
-                Ordering::Greater => [at(SurfaceSide::UMin, r.min.x), at(SurfaceSide::UMax, r.max.x)],
-                Ordering::Less | Ordering::Equal => [at(SurfaceSide::UMax, -r.max.x), at(SurfaceSide::UMin, -r.min.x)],
+            PlaceMap::Scaled { along, .. } => match compare_exact(
+                along,
+                0.0,
+                "a scale of the map, ±1 or a turn over the period of an edge, far from zero",
+            ) {
+                Ordering::Greater => [
+                    at(SurfaceSide::UMin, r.min.x / along),
+                    at(SurfaceSide::UMax, r.max.x / along),
+                ],
+                Ordering::Less | Ordering::Equal => [
+                    at(SurfaceSide::UMax, r.max.x / along),
+                    at(SurfaceSide::UMin, r.min.x / along),
+                ],
             },
             PlaceMap::Swapped => [at(SurfaceSide::VMax, -r.max.y), at(SurfaceSide::VMin, -r.min.y)],
             PlaceMap::Transposed => [at(SurfaceSide::VMin, r.min.y), at(SurfaceSide::VMax, r.max.y)],
@@ -4072,7 +4438,10 @@ impl Blended {
         // reference.
         let through = || {
             let u = self.folded_section_through(p, near_u);
-            (u, self.folded().motion(self.t_ref - u).apply_point(p))
+            (
+                u,
+                self.folded().motion(self.turn_rate() * (self.t_ref - u)).apply_point(p),
+            )
         };
         match &self.shape {
             CrossShape::Conic { arc, .. } if self.symmetry.is_some() => {
@@ -4093,7 +4462,7 @@ impl Blended {
         let (u, v) = match self.map {
             PlaceMap::Same => (s.x, s.y),
             PlaceMap::Swapped => (-s.y, s.x),
-            PlaceMap::Scaled { along, across, shift } => (along * s.x, across * (s.y - shift)),
+            PlaceMap::Scaled { along, across, shift } => (s.x / along, across * (s.y - shift)),
             PlaceMap::Polar { .. } => self.place_on_ring(s, near_u),
             PlaceMap::Transposed => (s.y, s.x),
         };
@@ -4114,7 +4483,9 @@ impl Blended {
                 None => (s.x, s.y),
             },
             PlaceMap::Swapped => (-s.y, s.x),
-            PlaceMap::Scaled { along, across, shift } => (unroll(along * s.x, near_u, TAU), across * (s.y - shift)),
+            PlaceMap::Scaled { along, across, shift } => {
+                (unroll(s.x / along, near_u, TAU / along.abs()), across * (s.y - shift))
+            }
             PlaceMap::Polar { .. } => self.place_on_ring(s, near_u),
             PlaceMap::Transposed => match self.surface.periods().1 {
                 Some(p) => (unroll(s.y, near_u, p), s.x),
@@ -4230,7 +4601,7 @@ impl Blended {
     /// lemon torus about the axis, or a sphere about a point on it). The band from the near contact point up to the
     /// axis is the part that does not fold; there every cross section meets the axis in one point, the pole of the
     /// surface, which bounds its domain. Empty where the band does not cross the axis, touches it only in a pole
-    /// ([`Blended::pole`]), or lies beyond it at both contact points.
+    /// ([`Blended::touch`] in a point), or lies beyond it at both contact points.
     ///
     /// The place where the operation trims a band that folds (`Blended::band_folds`) so that the blends
     /// beside it in its chain meet each other.
@@ -4246,7 +4617,8 @@ impl Blended {
             (Surface::Sphere(s), Some(Symmetry::Rotation(_))) => (0.0, s.radius()),
             _ => return None,
         };
-        // The distance from the axis along the cross section, signed: negative beyond it.
+        // The distance from the axis along the cross section, signed: negative beyond it. The cross section at the
+        // reference tells for every u, also off a common axis ([`Blended::folded_band_folds`]).
         let radial = Wave::new(major, minor, 0.0);
         let (v_left, v_right) = self.contact_places();
         let beyond = [v_left, v_right].map(|v| classify(radial.at(v + self.beta), LINEAR_RESOLUTION));
@@ -4490,15 +4862,16 @@ impl Blended {
         // the end of a rod): the other contact point tells where the cross section lies. From the pole, the place on an
         // arc of a rim came out off by the angle of its reference, and a point beside the arc counted as inside its
         // range.
-        let reference = if self.pole(SupportSide::Left).is_some() {
+        let reference = if matches!(self.touch(SupportSide::Left), Some(Touch::Point(_))) {
             SupportSide::Right
         } else {
             SupportSide::Left
         };
-        let u = self.t_ref + self.folded().shift(self.contact_ref[reference.index()].position, p);
+        let rate = self.turn_rate();
+        let u = self.t_ref + self.folded().shift(self.contact_ref[reference.index()].position, p) / rate;
         match self.folded() {
             Symmetry::Translation(_) => u,
-            Symmetry::Rotation(_) => unroll(u, near_u, TAU),
+            Symmetry::Rotation(_) => unroll(u, near_u, TAU / rate),
         }
     }
 
@@ -4514,12 +4887,16 @@ impl Blended {
         }
     }
 
-    /// The pole where the contact curve with the support `side` collapses to a point: the contact point of a blend
-    /// folded about an axis that lies on the axis, within [`ON_AXIS`] (the sphere that rounds the rim of a rod with the
-    /// radius of the rod touches its end in the point on the axis); empty otherwise.
+    /// How the blend touches the support `side` as a whole, where it does not trace a contact curve along it: in a
+    /// point where the contact point of a blend folded about an axis lies on that axis, within [`ON_AXIS`], so that its
+    /// contact curve collapses to that pole (the sphere that rounds the rim of a rod with the radius of the rod touches
+    /// its end there, a chamfer of a rod to its apex as well); in its circle where a ball that stands still
+    /// ([`Blended::standing_ball`]) touches the support off its axis. Empty for every other side, which has a contact
+    /// curve. The callers leave the contact curve of a touch in a point out, and the support lies whole in the strip.
     ///
-    /// The contact curve of such a side is no curve, and the callers leave it out.
-    pub fn pole(&self, side: SupportSide) -> Option<Vec3> {
+    /// # Cost
+    /// O(1).
+    pub fn touch(&self, side: SupportSide) -> Option<Touch> {
         let Some(Symmetry::Rotation(frame)) = self.symmetry else {
             return None;
         };
@@ -4527,9 +4904,25 @@ impl Blended {
         let rho = (p - frame.origin()).perpendicular_to(frame.z()).length();
         // A distance is not negative.
         match classify(rho, ON_AXIS) {
-            Comparison::Less | Comparison::Within => Some(p),
-            Comparison::Greater => None,
+            Comparison::Less | Comparison::Within => Some(Touch::Point(p)),
+            Comparison::Greater => Some(self.standing.as_ref()?.touches[side.index()]),
         }
+    }
+
+    /// The ball of a blend whose path of centres is a point, with how it touches its supports: the sphere of a centre
+    /// on the axis of a folded circle (within [`ON_AXIS`], the sphere that rounds the rim of a rod with the radius of
+    /// the rod touches its end in the pole), and the ball off a common axis ([`Blended::standing`]). Empty for every
+    /// other blend.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn standing_ball(&self) -> Option<StandingBall> {
+        let standing = self.standing.as_ref()?;
+        Some(StandingBall {
+            centre: self.centre,
+            radius: self.radius()?,
+            touches: standing.touches,
+        })
     }
 
     /// The cross curve at u on the surface, with the place v on the cross section as its parameter: the line u = const
@@ -4552,11 +4945,11 @@ impl Blended {
         match &self.shape {
             CrossShape::Arc { radius } => Curve::Circle(self.folded_cross_circle(u, *radius)),
             CrossShape::Chord { middle, along, .. } => {
-                let motion = self.folded().motion(u - self.t_ref);
+                let motion = self.motion_to(u);
                 Curve::Line(Line::new(motion.apply_point(*middle), motion.apply_vector(*along)))
             }
-            CrossShape::Conic { arc, .. } => arc.transformed(&self.folded().motion(u - self.t_ref)).curve(),
-            CrossShape::Curvature { arc, .. } => arc.transformed(&self.folded().motion(u - self.t_ref)).curve(),
+            CrossShape::Conic { arc, .. } => arc.transformed(&self.motion_to(u)).curve(),
+            CrossShape::Curvature { arc, .. } => arc.transformed(&self.motion_to(u)).curve(),
         }
     }
 
@@ -4587,12 +4980,12 @@ impl Blended {
     /// # Preconditions
     /// The blend is folded.
     fn folded_cross_circle(&self, u: f64, radius: f64) -> Circle {
-        let motion = self.folded().motion(u - self.t_ref);
+        let motion = self.motion_to(u);
         let centre = motion.apply_point(self.centre);
         let shoulder = motion.apply_vector(self.shoulder);
         let tangent = match self.folded() {
             Symmetry::Translation(d) => d,
-            Symmetry::Rotation(frame) => frame.z().cross(frame.radial(u)),
+            Symmetry::Rotation(frame) => frame.z().cross(frame.radial(self.turn_rate() * u)),
         };
         let across = shoulder
             .cross(tangent)
@@ -4616,8 +5009,8 @@ impl Blended {
     }
 
     /// The circle that `point` describes about the axis of `frame`, with the angle about the axis from the x of the
-    /// frame as its parameter; empty for a point on the axis, within [`ON_AXIS`] of it as the folding and
-    /// [`Blended::pole`] decide.
+    /// frame as its parameter; empty for a point on the axis, within [`ON_AXIS`] of it as the folding decides,
+    /// which makes it a touch in a point ([`Blended::touch`]).
     fn around_axis(&self, frame: &Frame, point: Vec3) -> Option<Curve> {
         let d = point - frame.origin();
         let h = d.dot(frame.z());

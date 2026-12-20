@@ -4328,21 +4328,22 @@ fn joined_closely(world: &World, traced: &Traced, bands: &[SewingBand], i: usize
 fn common_cross_sections(traced: &Traced, bands: &[SewingBand], i: usize, j: usize) -> Vec<IntersectionBranch> {
     let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
     // The ends of a piece at a joint with the range of the circle there, half a turn on each side of its band.
-    let sections = |p: usize, piece: &TracedPiece| -> Vec<(f64, (f64, f64))> {
-        let (v0, v1) = piece.blended.contact_places();
+    let around_band = |piece: &TracedPiece, u: f64| {
+        let (v0, v1) = piece.blended.contact_places_at(u);
         let middle = (v0 + v1) / 2.0;
+        (middle - PI, middle + PI)
+    };
+    let sections = |p: usize, piece: &TracedPiece| -> Vec<(f64, (f64, f64))> {
         let ends = [piece.range.0, piece.range.1];
         traced.ends[p]
             .iter()
             .zip(ends)
             .filter(|(end, _)| matches!(end, PieceEnd::Joint(..)))
-            .map(|(_, u)| (u, (middle - PI, middle + PI)))
+            .map(|(_, u)| (u, around_band(piece, u)))
             .collect()
     };
     // The cross sections of a piece at the balls of the joints of the other, where it holds them.
     let through = |piece: &TracedPiece, other: &[(f64, (f64, f64))], beside: &TracedPiece| -> Vec<(f64, (f64, f64))> {
-        let (v0, v1) = piece.blended.contact_places();
-        let middle = (v0 + v1) / 2.0;
         let (r0, r1) = piece.range;
         other
             .iter()
@@ -4351,7 +4352,7 @@ fn common_cross_sections(traced: &Traced, bands: &[SewingBand], i: usize, j: usi
                 let at = piece.blended.ball_through(centre, (r0 + r1) / 2.0).ok()?;
                 let holds = (piece.is_ring() || inside(r0, r1, at))
                     && piece.blended.centre_at(at).coincides(centre, LINEAR_RESOLUTION);
-                holds.then_some((at, (middle - PI, middle + PI)))
+                holds.then(|| (at, around_band(piece, at)))
             })
             .collect()
     };

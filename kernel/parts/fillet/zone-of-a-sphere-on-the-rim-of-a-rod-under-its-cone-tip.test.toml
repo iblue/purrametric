@@ -1,0 +1,17 @@
+# Checked by hand: the ball of radius R = 10 lies on the axis at c = 40 - sqrt(10^2 + 10^2) = 25.857864, where the cone
+# is R away; it touches the cone h = R^2 / (10 sqrt 2) = 7.071068 above c in the circle of radius 7.071068, 7.071068
+# below the apex. Volume pi R^2 c + pi (R^2 h - h^3 / 3) + pi 7.071068^2 7.071068 / 3 = 10344.929145, area 2 pi R c + pi
+# R^2 + 2 pi R h + pi 7.071068 10 = 2605.289241, centroid on the axis at 16.591001 from the moments of the cylinder, the
+# zone and the cone.
+description = "A rod of radius 10 and length 30 with a cone tip of height 10 on its axis, the quadrilateral on Right turned about the vertical axis; the rim between them rounded with 10. The ball on the axis 10 sqrt 2 below the apex touches the rod in the circle across the axis and the cone in the circle of radius 5 sqrt 2 about it, and the round is the zone of the sphere between them."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 10344.929145279988
+area = 2605.289241322895
+centroid = [0.00000000000000023010736381999463, 0.0000000000000005721431358152234, 16.591001222593786]

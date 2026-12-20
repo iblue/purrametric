@@ -1,0 +1,15 @@
+# Checked by hand with Pappus: with s the length of the path up to the centre of the ball, the volume is pi R^2 s + 2
+# pi R^3 / 3 and the area 2 pi R s + 3 pi R^2. s = 40 (pi - asin(7.5 / 40)) = 118.119051: volume 21756.932167, area
+# 6096.372889. The centroid is the kernel's.
+description = "The end of a rod of radius 7.5 along a half circle of radius 40, a Torus segment, rounded with 7.5: the half sphere where the middle circle of the Torus meets the plane 7.5 inside the cap."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 21756.932166449835
+area = 6096.372889050055
+centroid = [26.179424275460704, 0.000000000011349670167679696, 39.158967853317115]

@@ -1,0 +1,18 @@
+# Checked by hand: the ball of radius R = 10 about (0, 60), where the axis of the cone crosses that of the rod, lies 10
+# sqrt 2 sin 45 = R from the cone. It touches the cone in the circle of radius R cos 45 at R sin 45 along the axis of
+# the cone, beyond which the cap of the ball of height h = R (1 - sin 45) = 2.928932 gives way to the cone up to its
+# apex. Volume pi R^2 60 + 2 pi R^3 / 3 - pi h^2 (3 R - h) / 3 + pi (R cos 45)^2 (10 sqrt 2 - R sin 45) / 3 =
+# 21070.997391, area pi R^2 + 2 pi R 60 + 2 pi R (R - h) + pi (R cos 45) 10 = 4750.502890, centroid (0.021247,
+# 33.593911, 0) from the moments of the cylinder, the half ball, the cap and the cone.
+description = "A rod of radius 10 along y cut to a cone tip of half angle 45 degrees whose axis leans 20 degrees from y and crosses the axis of the rod at 60, 10 sqrt 2 short of the apex: the outside of the cone turned about its axis and removed. The rim of the tip rounded with 10: the ball about the crossing touches the rod in the circle across its axis and the cone in the circle about the axis of the cone, and the round is the zone of the sphere between them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 21070.99739068824
+area = 4750.50289041158
+centroid = [0.021247372156716182, 33.593910580822296, -0.00000000000000037311020703272906]

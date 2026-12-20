@@ -268,12 +268,18 @@ fn the_rim_of_a_boss_folds_to_a_torus_and_with_its_own_radius_to_a_sphere_with_a
         panic!("a sphere, got {:?}", ball.surface)
     };
     assert!(sphere.frame().origin().dist(Vec3::new(0.0, 0.0, height - radius)) < 1e-12);
-    assert_eq!(
-        ball.pole(SupportSide::Left),
-        None,
-        "the contact curve on the mantle is its circle at the centre"
-    );
-    let pole = ball.pole(SupportSide::Right).expect("the contact on the top is a pole");
+    let Some(Touch::Circle(wall)) = ball.touch(SupportSide::Left) else {
+        panic!(
+            "the ball touches the mantle in its circle at the centre, got {:?}",
+            ball.touch(SupportSide::Left)
+        )
+    };
+    assert!(wall.frame().origin().dist(Vec3::new(0.0, 0.0, height - radius)) < 1e-12 && wall.radius() == radius);
+    assert!(wall.frame().z().cross(Vec3::Z).length() < 1e-12, "about the axis");
+    let pole = ball
+        .touch(SupportSide::Right)
+        .and_then(Touch::point)
+        .expect("the contact on the top is a pole");
     assert!(pole.dist(Vec3::new(0.0, 0.0, height)) < 1e-12, "{pole:?}");
     // The sphere and the pole stand for a circle of contact whose diameter meets the linear resolution, no wider.
     let with = |r: f64| {
@@ -290,13 +296,19 @@ fn the_rim_of_a_boss_folds_to_a_torus_and_with_its_own_radius_to_a_sphere_with_a
         .expect("folds")
     };
     let narrow = with(radius - 0.9 * ON_AXIS);
-    assert!(matches!(narrow.surface, Surface::Sphere(_)) && narrow.pole(SupportSide::Right).is_some());
+    assert!(
+        matches!(narrow.surface, Surface::Sphere(_))
+            && narrow.touch(SupportSide::Right).and_then(Touch::point).is_some()
+    );
     let wide = with(radius - 1.1 * ON_AXIS);
-    assert!(matches!(wide.surface, Surface::Torus(_)) && wide.pole(SupportSide::Right).is_none());
+    assert!(
+        matches!(wide.surface, Surface::Torus(_)) && wide.touch(SupportSide::Right).and_then(Touch::point).is_none()
+    );
     wide.contact(SupportSide::Right, 0.0, 1.0)
         .expect("a circle that small is a contact curve");
     assert!(
-        b.pole(SupportSide::Left).is_none() && b.pole(SupportSide::Right).is_none(),
+        b.touch(SupportSide::Left).and_then(Touch::point).is_none()
+            && b.touch(SupportSide::Right).and_then(Touch::point).is_none(),
         "the torus has none"
     );
     let wall = ball.contact(SupportSide::Left, 0.0, 2.0 * PI).expect("exact");
@@ -360,7 +372,7 @@ fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
     // A band that does not fold has none, nor one that touches the axis in a pole.
     assert_eq!(with(4.0).apex(), None);
     let ball = with(radius);
-    assert!(ball.pole(SupportSide::Right).is_some() && ball.apex().is_none());
+    assert!(ball.touch(SupportSide::Right).and_then(Touch::point).is_some() && ball.apex().is_none());
     // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
     // section, while just beyond it the lemon folds.
     let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
@@ -410,6 +422,325 @@ fn a_ball_of_the_radius_of_a_cylinder_under_a_cone_folds_to_a_sphere() {
     let h = 15.0 - radius * sqrt(2.0);
     assert!(ball.centre_at(1.0).dist(Vec3::new(0.0, 0.0, h)) < 1e-13);
     check_against_definition(&ball, [&mantle, &tip], &[0.0, 2.0]);
+}
+
+/// The blend of radius `radius` of the rim of the cylinder of radius 20 about z cut at z = 200 on its axis by a plane
+/// whose normal leans `angle` from z towards x: the edge is the ellipse of the cut, with the half axes 20 / cos(angle)
+/// and 20, and the ball lies inside the cylinder below the cut.
+fn oblique_rim(angle: f64, radius: f64) -> (Result<Blended, BlendSurfaceError>, [Surface; 2], Curve) {
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        20.0,
+    ));
+    let normal = Vec3::new(sin(angle), 0.0, cos(angle));
+    let cut = plane(Vec3::new(0.0, 0.0, 200.0), normal);
+    let down = Vec3::new(cos(angle), 0.0, -sin(angle));
+    let rim = Curve::Ellipse(Ellipse::new(
+        Frame::new(Vec3::new(0.0, 0.0, 200.0), normal, down).expect("frame"),
+        20.0 / cos(angle),
+        20.0,
+    ));
+    let blend = Surface::blend(
+        &support(&mantle, NormalSide::Negative),
+        &support(&cut, NormalSide::Negative),
+        &section(radius),
+        &rim,
+        0.0,
+        2.0 * PI,
+        true,
+        SEEDS,
+    );
+    (blend, [mantle, cut], rim)
+}
+
+#[test]
+fn a_ball_of_the_radius_of_a_cylinder_under_an_oblique_cut_stands_still_off_their_axes() {
+    let angle = PI / 3.0;
+    let (blend, [mantle, cut], rim) = oblique_rim(angle, 20.0);
+    let ball = blend.expect("the ball stands still");
+    // The axis meets the plane 20 below the cut at 200 − 20 / cos 60° = 160; the ball touches the mantle in the
+    // circle across the axis there and the cut in the foot of the centre.
+    let centre = Vec3::new(0.0, 0.0, 160.0);
+    let foot = centre + Vec3::new(sin(angle), 0.0, cos(angle)) * 20.0;
+    let Surface::Sphere(sphere) = &ball.surface else {
+        panic!("a sphere, got {:?}", ball.surface)
+    };
+    assert!(sphere.frame().origin().dist(centre) < 1e-9 && sphere.radius() == 20.0);
+    let standing = ball.standing_ball().expect("a ball that stands still");
+    assert!(standing.centre.dist(centre) < 1e-9 && standing.radius == 20.0);
+    let [Touch::Circle(wall), Touch::Point(on_cut)] = standing.touches else {
+        panic!(
+            "a circle on the mantle and a point on the cut, got {:?}",
+            standing.touches
+        )
+    };
+    assert!(wall.frame().origin().dist(centre) < 1e-9 && wall.frame().z().cross(Vec3::Z).length() < 1e-12);
+    assert!(on_cut.dist(foot) < 1e-9, "{on_cut:?}");
+    assert_eq!(ball.touch(SupportSide::Left), Some(Touch::Circle(wall)));
+    assert_eq!(ball.touch(SupportSide::Right), Some(Touch::Point(on_cut)));
+    let Some(Symmetry::Rotation(frame)) = ball.symmetry else {
+        panic!("turned about its own axis")
+    };
+    assert!(
+        frame.z().cross(foot - centre).length() < 1e-9,
+        "the axis runs through the touch in a point"
+    );
+    let mantle_region = Box2::new(Vec2::new(-10.0, -1000.0), Vec2::new(10.0, 1000.0));
+    for u in [0.0, 0.5, 2.0, 4.0, 6.0] {
+        assert!(ball.centre_at(u).dist(centre) < 1e-9, "the centre stands still at {u}");
+        // The contact with the mantle: where the half plane about the axis at u crosses the circle.
+        let p = ball.folded_contact_at(SupportSide::Left, u);
+        assert!(
+            (p.dist(centre) - 20.0).abs() < 1e-9 && (p.z - 160.0).abs() < 1e-9,
+            "on the circle at {u}"
+        );
+        let q = p - centre;
+        let ahead = frame.z().cross(frame.radial(u));
+        assert!(
+            q.dot(ahead).abs() < 1e-9 && q.dot(frame.radial(u)) > -1e-9,
+            "in the half plane at {u}"
+        );
+        assert!(
+            ball.folded_contact_at(SupportSide::Right, u).dist(foot) < 1e-9,
+            "the point at {u}"
+        );
+        // The cross section at u runs from the one to the other.
+        let (v_left, v_right) = ball.contact_places_at(u);
+        assert!(v_left < 0.0 && 0.0 < v_right, "({v_left}, {v_right}) at {u}");
+        assert!(
+            ball.cross_curve(u).eval(v_left).dist(p) < 1e-9,
+            "the cross curve ends on the mantle at {u}"
+        );
+        assert!(
+            ball.cross_curve(u).eval(v_right).dist(foot) < 1e-9,
+            "and at the point at {u}"
+        );
+        // The edge at u lies in the same half plane, on the ellipse, and its derivative by u is the rate there.
+        let e = ball.edge_point(&rim, u);
+        let off = e - centre;
+        assert!(
+            off.dot(ahead).abs() < 1e-9 && off.dot(frame.radial(u)) > 0.0,
+            "the edge in the half plane at {u}"
+        );
+        let on_mantle = sqrt(e.x * e.x + e.y * e.y) - 20.0;
+        let on_cut = (e - Vec3::new(0.0, 0.0, 200.0)).dot(Vec3::new(sin(angle), 0.0, cos(angle)));
+        assert!(
+            on_mantle.abs() < 1e-9 && on_cut.abs() < 1e-9,
+            "on the ellipse at {u}: {e:?}"
+        );
+        let h = 1e-6;
+        let rate = (ball.edge_point(&rim, u + h) - ball.edge_point(&rim, u - h)) * (0.5 / h);
+        assert!(
+            (ball.edge_derivative(&rim, u) - rate).length() < 1e-5,
+            "the derivative by u at {u}"
+        );
+        // Against the definition: the mantle has the centre along its normal at the contact, 20 away.
+        let uv = mantle
+            .foot(p, Vec2::new(u, 160.0), mantle_region, 1e-12)
+            .expect("a foot on the mantle");
+        assert!(mantle.eval(uv.x, uv.y).dist(p) < 1e-9);
+        assert!(mantle.normal(uv.x, uv.y).cross(centre - p).length() < 1e-9);
+    }
+    assert!(
+        (ball.edge_length(&rim, 0.0, 2.0 * PI).expect("a length") - rim.length(0.0, 2.0 * PI).expect("a length")).abs()
+            < 1e-6,
+        "the whole turn of the edge"
+    );
+    // The contact curve on the mantle is fitted, in u, on the sphere and on the mantle.
+    let contact = ball
+        .contact(SupportSide::Left, 0.0, 2.0 * PI)
+        .expect("a fit along the circle");
+    assert!(contact.deviation < 1e-6, "{}", contact.deviation);
+    for u in [0.3, 1.7, 3.1, 5.9] {
+        let p = contact.curve.eval(u);
+        assert!(
+            p.dist(ball.folded_contact_at(SupportSide::Left, u)) <= contact.tolerance(),
+            "at {u}"
+        );
+        let on = contact.on_support.eval(u);
+        assert!(
+            mantle.eval(on.x, on.y).dist(p) <= contact.tolerance(),
+            "on the mantle at {u}"
+        );
+        let s = contact.on_blend.eval(u);
+        assert!(
+            ball.surface.eval(s.x, s.y).dist(p) <= contact.tolerance(),
+            "on the sphere at {u}"
+        );
+    }
+    let _ = cut;
+}
+
+/// The rim `ellipse` of [`oblique_rim`] fitted as a closed cubic spline over (0, `period`), its point at t that of the
+/// ellipse at t · 2π / `period`: a closed edge whose parameter is no angle, as an intersection curve has.
+fn refitted_rim(ellipse: &Curve, period: f64) -> Curve {
+    let breaks = (0..=64).map(|i| period * f64::from(i) / 64.0).collect();
+    let exact = |t: f64| Ok(ellipse.eval(t * TAU / period));
+    let (fit, error) = NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, |_, p: Vec3, q: Vec3| p.dist(q))
+        .expect("a smooth closed curve");
+    assert!(error < 1e-6, "{error}");
+    Curve::Nurbs(Arc::new(fit))
+}
+
+#[test]
+fn the_period_of_a_closed_rim_is_read_as_a_whole_turn_about_the_axis_of_a_ball_that_stands_still() {
+    let angle = PI / 3.0;
+    let (turn, [mantle, cut], ellipse) = oblique_rim(angle, 20.0);
+    let turn = turn.expect("the ball stands still on the ellipse");
+    let period = 37.0;
+    let rim = refitted_rim(&ellipse, period);
+    let ball = Surface::blend(
+        &support(&mantle, NormalSide::Negative),
+        &support(&cut, NormalSide::Negative),
+        &section(20.0),
+        &rim,
+        0.0,
+        period,
+        true,
+        SEEDS,
+    )
+    .expect("the ball stands still on a rim of any period");
+    assert!(matches!(ball.surface, Surface::Sphere(_)) && ball.standing_ball().is_some());
+    // The special case against the general one: the angle of the ellipse is the parameter of a rim whose period is
+    // 2π, and the cross section at t of the rim of the period 37 is that of the ellipse at t · 2π / 37.
+    assert_eq!(turn.u_period(), Some(TAU));
+    assert!((ball.u_period().expect("closed") - period).abs() < 1e-12);
+    assert!(
+        !turn.carried_by_symmetry() && !ball.carried_by_symmetry(),
+        "the places move with u"
+    );
+    for u in [0.0, 0.5, 2.0, 4.0, 6.0] {
+        let t = u * period / TAU;
+        let (left, right) = ball.contact_places_at(t);
+        let (own_left, own_right) = turn.contact_places_at(u);
+        assert!(
+            (left - own_left).abs() < 1e-6 && (right - own_right).abs() < 1e-6,
+            "the places at {u}"
+        );
+        // The cross section ends on the right at the pole, the touch in a point, which has no u of its own.
+        for v in [left, 0.0, right / 2.0] {
+            let p = ball.cross_curve(t).eval(v);
+            assert!(p.dist(turn.cross_curve(u).eval(v)) < 1e-5, "the cross curve at {u}");
+            let place = ball.place(p, t);
+            assert!(
+                (place.x - t).abs() < 1e-9 && (place.y - v).abs() < 1e-9,
+                "the place of {p:?} at {u}"
+            );
+        }
+        let p = ball.folded_contact_at(SupportSide::Left, t);
+        assert!(
+            p.dist(turn.folded_contact_at(SupportSide::Left, u)) < 1e-5,
+            "the contact at {u}"
+        );
+        assert!(
+            ball.edge_point(&rim, t).dist(turn.edge_point(&ellipse, u)) < 1e-5,
+            "the edge at {u}"
+        );
+        let h = 1e-6;
+        let rate = (ball.edge_point(&rim, t + h) - ball.edge_point(&rim, t - h)) * (0.5 / h);
+        assert!(
+            (ball.edge_derivative(&rim, t) - rate).length() < 1e-4,
+            "the derivative by t at {u}"
+        );
+        assert!(
+            (ball.edge_derivative(&rim, t) * (period / TAU) - turn.edge_derivative(&ellipse, u)).length() < 1e-4,
+            "the derivative by the angle at {u}"
+        );
+    }
+    let length = ball.edge_length(&rim, 0.0, period).expect("a length");
+    assert!(
+        (length - ellipse.length(0.0, TAU).expect("a length")).abs() < 1e-5,
+        "the whole turn of the edge"
+    );
+    // The contact curve on the mantle runs once around the circle over the period.
+    let contact = ball
+        .contact(SupportSide::Left, 0.0, period)
+        .expect("a fit along the circle");
+    assert!(contact.deviation < 1e-6, "{}", contact.deviation);
+    for u in [0.3, 1.7, 3.1, 5.9] {
+        let t = u * period / TAU;
+        let p = contact.curve.eval(t);
+        assert!(p.dist(turn.folded_contact_at(SupportSide::Left, u)) < 1e-5, "at {u}");
+        let on = contact.on_support.eval(t);
+        assert!(
+            mantle.eval(on.x, on.y).dist(p) <= contact.tolerance(),
+            "on the mantle at {u}"
+        );
+        let s = contact.on_blend.eval(t);
+        assert!(
+            ball.surface.eval(s.x, s.y).dist(p) <= contact.tolerance(),
+            "on the sphere at {u}"
+        );
+    }
+    assert!(
+        contact.curve.eval(period).dist(contact.curve.eval(0.0)) < 1e-9,
+        "closed after the period"
+    );
+}
+
+#[test]
+fn a_folded_blend_closes_on_itself_about_an_axis_and_its_symmetry_carries_its_cross_sections() {
+    let (mantle, top, rim) = rod(5.0);
+    let round = Surface::blend(
+        &support(&mantle, NormalSide::Negative),
+        &support(&top, NormalSide::Negative),
+        &section(1.0),
+        &rim,
+        0.0,
+        TAU,
+        true,
+        SEEDS,
+    )
+    .expect("folds to a torus");
+    assert_eq!(round.u_period(), Some(TAU), "about the axis of the rod");
+    let (front, top, edge) = box_parts();
+    let straight = Surface::blend(
+        &support(&front, NormalSide::Negative),
+        &support(&top, NormalSide::Negative),
+        &section(1.0),
+        &edge,
+        0.0,
+        10.0,
+        true,
+        SEEDS,
+    )
+    .expect("folds to a cylinder");
+    assert_eq!(straight.u_period(), None, "along a line");
+    assert!(round.carried_by_symmetry() && straight.carried_by_symmetry());
+    let fitted = procedural(
+        (&front, NormalSide::Negative),
+        (&top, NormalSide::Negative),
+        section(1.0),
+        &edge,
+        (0.0, 10.0),
+    );
+    assert!(!fitted.carried_by_symmetry(), "a blend surface has no symmetry");
+    assert_eq!(fitted.u_period(), None, "nor a period along an open edge");
+}
+
+#[test]
+fn a_ball_off_the_radius_of_the_cylinder_by_more_than_half_the_resolution_does_not_stand_still() {
+    let angle = PI / 3.0;
+    let stands = |radius: f64| {
+        let (blend, ..) = oblique_rim(angle, radius);
+        blend.ok().and_then(|b| b.standing_ball()).is_some()
+    };
+    assert!(stands(20.0 - 0.9 * ON_AXIS), "the circle of the centres is a point");
+    assert!(!stands(20.0 - 1.1 * ON_AXIS));
+    assert!(!stands(19.0), "a band whose centres run around an ellipse");
+    // At every angle of the cut the ball at the full radius stands still where the axis meets the offset of the cut.
+    for degrees in [15.0, 30.0, 45.0, 75.0] {
+        let angle = degrees * PI / 180.0;
+        let (blend, ..) = oblique_rim(angle, 20.0);
+        let ball = blend
+            .expect("stands still")
+            .standing_ball()
+            .expect("a ball that stands still");
+        assert!(
+            ball.centre.dist(Vec3::new(0.0, 0.0, 200.0 - 20.0 / cos(angle))) < 1e-9,
+            "at {degrees}°"
+        );
+    }
 }
 
 /// The tilt of the contact points of [`channel`] from the vertical towards the axis, in rad: enough that the cones
@@ -917,7 +1248,7 @@ fn the_cross_section_through_a_point_of_a_sphere_whose_first_contact_is_a_pole_l
     )
     .expect("folds");
     assert!(
-        ball.pole(SupportSide::Left).is_some(),
+        ball.touch(SupportSide::Left).and_then(Touch::point).is_some(),
         "the contact on the top is a pole"
     );
     for angle in [-1.0, -2.0, -3.5] {
@@ -1150,7 +1481,10 @@ fn check_chord(b: &Blended, supports: [&Surface; 2], offsets: [f64; 2], us: &[f6
 /// space curve on every support.
 fn check_contacts_of_round(chord: &Blended, round: &Blended, us: &[f64]) {
     for side in [SupportSide::Left, SupportSide::Right] {
-        assert_eq!(chord.pole(side).is_some(), round.pole(side).is_some());
+        assert_eq!(
+            chord.touch(side).and_then(Touch::point).is_some(),
+            round.touch(side).and_then(Touch::point).is_some()
+        );
         for &u in us {
             let (a, b) = (
                 chord.contact_at(side, u).expect("folded"),
@@ -1385,9 +1719,10 @@ fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_
         let Surface::Cone(cone) = &b.surface else {
             panic!("a cone, got {:?}", b.surface)
         };
-        assert!(b.pole(SupportSide::Left).is_none());
+        assert!(b.touch(SupportSide::Left).and_then(Touch::point).is_none());
         let pole = b
-            .pole(SupportSide::Right)
+            .touch(SupportSide::Right)
+            .and_then(Touch::point)
             .expect("the contact curve on the top is a point");
         assert!(pole.dist(tip) < 1e-12, "exactly on the axis: {pole:?}");
         assert!(
@@ -1403,7 +1738,7 @@ fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_
     }
     // Just above the axis a tiny circle: a contact curve on the top, whose edge the check of the body measures.
     let b = fold_convex(&mantle, &top, &rim, [radius - 2.0 * ON_AXIS; 2]).expect("a tiny circle");
-    assert!(b.pole(SupportSide::Right).is_none());
+    assert!(b.touch(SupportSide::Right).and_then(Touch::point).is_none());
     let small = b.contact(SupportSide::Right, 0.0, TAU).expect("exact");
     let Curve::Circle(circle) = &small.curve else {
         panic!("a circle, got {:?}", small.curve)
@@ -1613,7 +1948,10 @@ fn edge_case_8_a_radial_chord_is_a_ring_in_a_plane_with_circles_about_its_centre
         // No seam and no apex: the plane is not periodic, the symmetry says it is a ring.
         assert_eq!(b.surface.periods(), (None, None));
         assert!(matches!(b.symmetry, Some(Symmetry::Rotation(_))));
-        assert!(b.pole(SupportSide::Left).is_none() && b.pole(SupportSide::Right).is_none());
+        assert!(
+            b.touch(SupportSide::Left).and_then(Touch::point).is_none()
+                && b.touch(SupportSide::Right).and_then(Touch::point).is_none()
+        );
         let inner = sqrt(2.0) / 2.0;
         for (side, radius) in [(SupportSide::Left, 6.0 - inner), (SupportSide::Right, 6.0 + inner)] {
             let c = b.contact(side, 0.0, TAU).expect("exact");

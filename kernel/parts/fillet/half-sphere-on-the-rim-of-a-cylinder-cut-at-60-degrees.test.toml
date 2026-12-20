@@ -1,0 +1,15 @@
+# Checked by hand with Pappus: with s the length of the path up to the centre of the ball, the volume is pi R^2 s + 2
+# pi R^3 / 3 and the area 2 pi R s + 3 pi R^2. s = 200 - 20 / cos 60 degrees = 160: volume 217817.090649, area
+# 23876.104167; the centroid on the axis at (pi R^2 s^2 / 2 + (2 pi R^3 / 3)(s + 3 R / 8)) / volume = 86.730769.
+description = "A Cylinder of radius 20 along y cut by a plane through (0, 200) on its axis whose normal makes 60 degrees with the axis; the rim of the cut rounded with 20: the half sphere where the axis meets the plane 20 inside the cut, at 160."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 217817.09064873977
+area = 23876.104167259546
+centroid = [-0.000000000025591429681114976, 86.73076923077394, 0.0000000000000006883985620981412]

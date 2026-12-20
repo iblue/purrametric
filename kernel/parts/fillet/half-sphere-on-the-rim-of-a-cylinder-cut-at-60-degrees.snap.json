@@ -1,0 +1,92 @@
+{
+  "test": "fillet/half-sphere-on-the-rim-of-a-cylinder-cut-at-60-degrees",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 217817.09064873977,
+      "area": 23876.104167259546,
+      "centroid": [
+        -2.5591429681114976e-11,
+        86.73076923077394,
+        6.883985620981412e-16
+      ],
+      "min": [
+        -20.0,
+        0.0,
+        -20.0
+      ],
+      "max": [
+        20.0,
+        180.0,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Line 1)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 48,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 3,
+        "CurveEvaluations": 339,
+        "FaceIntersections": 1,
+        "IsolationParts": 24,
+        "LeafCopies": 8,
+        "NewtonSolves": 1,
+        "NewtonSteps": 4,
+        "Projections": 26,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 68,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 1697,
+        "Fits": 2,
+        "LeafCopies": 12,
+        "MatrixRounds": 836,
+        "NewtonSolves": 1,
+        "NewtonSteps": 1,
+        "Projections": 17,
+        "SurfaceEvaluations": 9879
+      }
+    }
+  ]
+}

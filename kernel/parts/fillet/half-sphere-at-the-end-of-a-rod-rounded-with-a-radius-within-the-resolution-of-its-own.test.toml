@@ -1,0 +1,17 @@
+# Checked by hand with Pappus, s from the spline alone up to the point of the path r = 7.499996 inside the plane of the
+# cap: s = 35.095676. The wall of 7.5 up to the circle and the half sphere of r give the area 2 pi 7.5 s + 2 pi r^2 +
+# pi 7.5^2 = 2183.988133. The volume lies between pi r^2 s + 2 pi r^3 / 3 = 7085.482718 and pi 7.5^2 s + 2 pi r^3 / 3 =
+# 7085.489333: the circles of the wall and of the sphere lie 0.000004 apart, which the tolerance of their Edge closes.
+# The centroid is the kernel's.
+description = "The end of a rod of radius 7.5 along the interpolating spline through (0, 0), (2, 20) and (12, 40) on Front with the derivative (0, 45) at its start, rounded with 7.499996. The centres of the balls would go around the path at 0.000004, less than half the linear resolution: the path of the centres is a point, and the round is the half sphere of the ball of 7.499996 that stands still there."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 7085.488376384033
+area = 2183.988133585563
+centroid = [3.080223346158683, -0.0000000000000002192556950304284, 19.59756513446924]

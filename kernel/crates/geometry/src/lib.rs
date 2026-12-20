@@ -48,6 +48,9 @@ mod approximation;
 mod approximation_tests;
 mod bernstein;
 mod blend;
+mod blend_ball;
+#[cfg(test)]
+mod blend_ball_tests;
 mod blend_conic;
 mod blend_curvature;
 mod blend_folds;
@@ -153,6 +156,7 @@ pub use blend::{
     BallCurve, BallSize, BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law,
     MIN_CHORD_WIDTH, NormalSide, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
+pub use blend_ball::{StandingBall, Touch, circle_across};
 pub use blend_conic::{CONIC_REACH, CONIC_REACH_WEIGHT, ConicArc};
 pub use blend_curvature::{
     CURVATURE_LAYOUT_NODES, CURVATURE_REACH, CurvatureArc, CurvatureArcRate, CurvatureBoundary, CurvatureBounds,

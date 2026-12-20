@@ -1,0 +1,80 @@
+{
+  "test": "fillet/half-sphere-at-the-end-of-a-rod-along-a-strongly-bent-spline",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7733.413849271377,
+      "area": 2356.768004549315,
+      "centroid": [
+        5.3451303396834655,
+        -2.9790076702270393e-16,
+        19.951107363513064
+      ],
+      "min": [
+        -8.45832085356177,
+        -7.5000100000000005,
+        -6.843804920779267
+      ],
+      "max": [
+        23.017254803900464,
+        7.5000100000000005,
+        39.72783472361498
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 425,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 2,
+        "Projections": 1,
+        "QuadratureIntervals": 24,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 2389,
+        "Fits": 2,
+        "LeafCopies": 10,
+        "MatrixRounds": 88,
+        "NewtonSolves": 139,
+        "NewtonSteps": 163,
+        "Projections": 4,
+        "SurfaceEvaluations": 1716
+      }
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "test": "fillet/rim-of-a-hemisphere-rounded-with-half-its-radius",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 2,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.ConsumesBody"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 1,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7068.583470577036,
+      "area": 2120.5750411731105,
+      "centroid": [
+        4.503715125119237e-16,
+        3.975693351829396e-16,
+        5.625000000000002
+      ],
+      "min": [
+        -15.0,
+        -15.0,
+        0.0
+      ],
+      "max": [
+        15.0,
+        15.0,
+        15.0
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Arc 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 141,
+        "Projections": 5,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 26,
+        "Projections": 5,
+        "SurfaceEvaluations": 34
+      }
+    }
+  ]
+}

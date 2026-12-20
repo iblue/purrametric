@@ -10,8 +10,8 @@
 //! | D Check | `check_topology` | here |
 //!
 //! One pipeline for every blend: a folded blend surface (a cylinder, torus or sphere where the edge and its supports
-//! keep their shape along it) differs from a procedural one only in its geometry, which makes its intersections
-//! cheaper; the topology does not know the difference.
+//! keep their shape along it, and the sphere of a ball that stands still on a closed edge) differs from a procedural
+//! one only in its geometry, which makes its intersections cheaper; the topology does not know the difference.
 //!
 //! Where chains of different convexity end at a vertex, or their strips overlap, the operation runs in two rounds:
 //! first the chains of one convexity through B, C and D, then those of the other on the result, which sees the blend

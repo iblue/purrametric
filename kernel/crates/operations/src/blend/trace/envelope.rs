@@ -368,10 +368,10 @@ impl Builder<'_> {
                 corners.map(|pair| Some(pair[s])),
             )
         });
-        let (lo, hi) = band.contact_places();
         let tol = larger_tolerance(contacts[0].tolerance(), contacts[1].tolerance());
         let [start, end] = [0, 1].map(|k| {
             let u = [range.0, range.1][k];
+            let (lo, hi) = band.contact_places_at(u);
             let curve = self.curves.len();
             self.curves.push(SheetCurve::between(
                 band.cross_curve(u),

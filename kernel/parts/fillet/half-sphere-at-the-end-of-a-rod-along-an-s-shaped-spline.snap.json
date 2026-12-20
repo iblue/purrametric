@@ -1,0 +1,80 @@
+{
+  "test": "fillet/half-sphere-at-the-end-of-a-rod-along-an-s-shaped-spline",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 6664.039904262482,
+      "area": 2071.6016192266834,
+      "centroid": [
+        2.967305308651207,
+        1.0674103876981003e-16,
+        17.74571619369905
+      ],
+      "min": [
+        -7.500010000000002,
+        -7.5000100000000005,
+        -5.52046450321417
+      ],
+      "max": [
+        13.788583761215708,
+        7.5000100000000005,
+        37.70283077552509
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 489,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 2,
+        "Projections": 1,
+        "QuadratureIntervals": 32,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 3416,
+        "Fits": 2,
+        "LeafCopies": 10,
+        "MatrixRounds": 120,
+        "NewtonSolves": 267,
+        "NewtonSteps": 291,
+        "Projections": 4,
+        "SurfaceEvaluations": 2228
+      }
+    }
+  ]
+}

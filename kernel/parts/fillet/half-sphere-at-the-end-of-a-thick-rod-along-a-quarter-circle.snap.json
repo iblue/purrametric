@@ -1,0 +1,72 @@
+{
+  "test": "fillet/half-sphere-at-the-end-of-a-thick-rod-along-a-quarter-circle",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 23605.48328144324,
+      "area": 5244.695431915236,
+      "centroid": [
+        31.29681735145503,
+        -1.954074898434527e-11,
+        16.51312579843839
+      ],
+      "min": [
+        0.0,
+        -10.0,
+        -10.0
+      ],
+      "max": [
+        58.9897948556636,
+        10.0,
+        50.00000000000018
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 156,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 635,
+        "Fits": 2,
+        "LeafCopies": 10,
+        "MatrixRounds": 246,
+        "NewtonSolves": 1,
+        "NewtonSteps": 3,
+        "Projections": 4,
+        "SurfaceEvaluations": 3193
+      }
+    }
+  ]
+}

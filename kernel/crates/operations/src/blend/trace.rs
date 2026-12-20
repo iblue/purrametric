@@ -75,7 +75,7 @@ use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
     Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Law, Line, Line2, PCurve,
     PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, Symmetry,
-    covers_period, rest_of_period,
+    Touch, circle_across, covers_period, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
@@ -192,10 +192,10 @@ fn step_blend_surface(world: &World, edge: EdgeId, piece: &TracedPiece) {
                 ));
             }
         }
-        let (v0, v1) = piece.blended.contact_places();
         let mut centres = Vec::new();
         for i in 0..BALLS {
             let u = t0 + (t1 - t0) * (i as f64 + 0.5) / BALLS as f64;
+            let (v0, v1) = piece.blended.contact_places_at(u);
             values.push(Tagged::value(
                 "ball",
                 pm_geometric_algorithms::TracedCurve::new(piece.blended.cross_curve(u), v0, v1),
@@ -819,7 +819,7 @@ pub(super) struct TracedPiece {
     pub convex: bool,
     /// The contact curves of `blended` over at least its range, left and right, as it gives them ([`Blended::contact`],
     /// also for a part of a piece whose contacts it keeps); none on a side whose contact point is a pole (a ring piece,
-    /// or a piece joined to its chain at both ends, see [`Blended::pole`]), nor on the side of an apex. On a fitted
+    /// or a piece joined to its chain at both ends, see [`Blended::touch`]), nor on the side of an apex. On a fitted
     /// curvature strip each is proven over the range it was made for, and so over every part of it.
     pub contacts: [Option<ContactCurve>; 2],
     /// For a fitted curvature strip, both wall certificates after tracing
@@ -1283,14 +1283,11 @@ impl TracedPiece {
     }
 
     /// Whether the piece is a ring, closed on itself along its edge: its range covers a period of its blend along
-    /// the edge ([`covers_period`]), and it has no cross curves.
+    /// the edge ([`Blended::u_period`], [`covers_period`]), and it has no cross curves.
     pub fn is_ring(&self) -> bool {
-        let period = match self.blended.symmetry {
-            Some(Symmetry::Translation(_)) => None,
-            Some(Symmetry::Rotation(_)) => Some(TAU),
-            None => self.blended.surface.periods().0,
-        };
-        period.is_some_and(|p| covers_period(self.range.0, self.range.1, p))
+        self.blended
+            .u_period()
+            .is_some_and(|p| covers_period(self.range.0, self.range.1, p))
     }
 
     /// The range in the parameters of its surface that holds the band of the piece between its contact curves over
@@ -1313,7 +1310,9 @@ impl TracedPiece {
 
     /// Prove clearance on the untrimmed band by bounding its rational
     /// pieces, or on one section under a motion preserving signed distance
-    /// to the wall. A failed bound establishes nothing about the trim.
+    /// to the wall, or on the ball of a section where every section lies on
+    /// that ball (a ball that stands still, [`Blended::standing_ball`]). A
+    /// failed bound establishes nothing about the trim.
     /// For a folded rolling Edge the
     /// motion carries the whole circular Edge along itself. Test invariance
     /// on the wall incident on that circle as for a direct support.
@@ -1345,7 +1344,12 @@ impl TracedPiece {
             Some(edge) => Symmetry::of(wall.world().edge(edge).curve())
                 .expect("a folded rolling Edge is a circle about the axis of the motion"),
         };
-        if !wall.surface().invariant_under(&on_wall) {
+        // What holds on the reference section holds on every section where the motion carries it there and keeps the
+        // distance to the wall; what holds on the ball of the reference section holds on every section where all lie
+        // on that ball.
+        let carried = self.blended.carried_by_symmetry() && wall.surface().invariant_under(&on_wall);
+        let one_ball = self.blended.standing_ball().is_some();
+        if !carried && !one_ball {
             return false;
         }
         if let Some(radius) = self.blended.radius() {
@@ -1358,6 +1362,9 @@ impl TracedPiece {
             {
                 return true;
             }
+        }
+        if !carried {
+            return false;
         }
         let u = (self.range.0 + self.range.1) / 2.0;
         let v = (self.rim_place(0, u), self.rim_place(1, u));
@@ -3299,8 +3306,8 @@ fn merge_corners_of_vanished_blends(
         let mut rim = Vec::new();
         for (&(i, k), &u) in corner_at.iter() {
             if matches!(ends[i][k], PieceEnd::Corner(x) if x == c) {
-                let (v0, v1) = blends[i].blended.contact_places();
                 let blended = &blends[i].blended;
+                let (v0, v1) = blended.contact_places_at(u);
                 rim.extend(part_bounds(v0, v1, CORNER_RIM_PARTS).map(|v| {
                     let place = blended.on_surface(u, v);
                     blended.surface.eval(place.x, place.y)
@@ -3327,57 +3334,34 @@ fn merge_corners_of_vanished_blends(
     Ok(())
 }
 
-/// The axis of the cross circle about `centre` of a face that is a round of `radius`: the path of the centre of its
-/// ball passes through `centre`, and the ball there touches the face along that circle. A cylinder, a torus of that
-/// minor radius, or a blend surface over a line whose centre runs on a line, which is a cylinder as well, where the
-/// sheet rolled on over a change of support or along an edge and did not fold it. Empty for every other surface or
-/// where the centre lies off the path or the radius differs, within the linear resolution.
+/// The cross circle about `centre` of a face that is a round of `radius`: the path of the centre of its ball, onto
+/// which the offset of the face by the radius collapses ([`Surface::offset_spine`]), passes through `centre`, and the
+/// ball there touches the face along the circle across that path ([`circle_across`]) at the foot of the centre on it.
+/// Empty for a surface whose offset does not collapse or where the centre lies off the path.
 ///
 /// # Cost
-/// O(1), one cross section on a blend surface.
-fn cross_circle_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Vec3> {
-    let (off, axis) = match spine_of_round(surface, radius)? {
-        Curve::Line(line) => (
-            (centre - line.eval(0.0)).perpendicular_to(line.direction()).length(),
-            Some(line.direction()),
-        ),
-        Curve::Circle(circle) => {
-            let z = circle.frame().z();
-            let from_axis = centre - circle.frame().origin();
-            let radial = from_axis.perpendicular_to(z);
-            let beside = centre - (circle.frame().origin() + radial.normalized()? * circle.radius());
-            (beside.length(), z.cross(radial).normalized())
-        }
-        _ => unreachable!("the path of the ball of a round is a line or a circle"),
-    };
-    match classify(off, LINEAR_RESOLUTION) {
-        Comparison::Within => axis,
-        Comparison::Less | Comparison::Greater => None,
-    }
+/// O(1) and the foot of the centre on the path: a closed form on a line or a circle.
+fn cross_circle_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Circle> {
+    let (spine, _) = surface.offset_spine(radius)?;
+    let (t0, t1) = spine.defined_range(0.0);
+    circle_across(&spine, spine.project(centre, t0, t1).0, centre, radius)
 }
 
 /// Whether `face`, a round of `radius`, is convex: its ball lies in the material, so that its normal out of the
-/// material points away from the path of the centre of its ball ([`spine_of_round`]). Read at one place of the face,
-/// where its first lane starts: a round bends one way everywhere. Empty for a face that is no such round. Decided
+/// material points away from the path of the centre of its ball ([`Surface::offset_spine`]). Read at one place of the
+/// face, where its first lane starts: a round bends one way everywhere. Empty for a face that is no such round. Decided
 /// from the normal of the face against its path, not from its facing: the image of a round under a reflection keeps
 /// its parameters and turns the normal of its surface around, so a convex round of a mirrored body faces `Inward`.
 ///
 /// # Cost
-/// O(1): one evaluation of the surface and its normal, a foot on a line or a circle.
+/// O(1): one evaluation of the surface and its normal, and a foot on the path: a closed form on a line or a circle.
 fn round_is_convex(face: FaceRef<'_>, radius: f64) -> Option<bool> {
-    let spine = spine_of_round(face.surface(), radius)?;
+    let (spine, _) = face.surface().offset_spine(radius)?;
     let lane = face.lanes().next()?;
     let uv = lane.start_uv();
     let point = face.surface().eval(uv.x, uv.y);
-    let foot = match &spine {
-        Curve::Line(line) => line.eval((point - line.eval(0.0)).dot(line.direction())),
-        Curve::Circle(circle) => {
-            let frame = circle.frame();
-            let radial = (point - frame.origin()).perpendicular_to(frame.z()).normalized()?;
-            frame.origin() + radial * circle.radius()
-        }
-        _ => unreachable!("the path of the ball of a round is a line or a circle"),
-    };
+    let (t0, t1) = spine.defined_range(0.0);
+    let foot = spine.eval(spine.project(point, t0, t1).0);
     let away = compare_exact(
         (point - foot).dot(face.normal(uv)),
         0.0,
@@ -3385,42 +3369,6 @@ fn round_is_convex(face: FaceRef<'_>, radius: f64) -> Option<bool> {
          from the rounding",
     );
     Some(away == Ordering::Greater)
-}
-
-/// The path of the centre of the ball of a face that is a round of `radius` ([`cross_circle_about`]): the axis of a
-/// cylinder, the middle circle of a torus, the line of the centres of a blend surface of circles over a line.
-/// Empty for every other surface or where the radius differs, within the linear resolution. A ball of that radius
-/// about a point of the path touches the face along a whole cross circle, so its offset by the radius collapses onto
-/// this curve.
-fn spine_of_round(surface: &Surface, radius: f64) -> Option<Curve> {
-    let (spine, own_radius) = match surface {
-        Surface::Cylinder(cylinder) => (
-            Curve::Line(Line::new(cylinder.frame().origin(), cylinder.frame().z())),
-            cylinder.radius(),
-        ),
-        Surface::Torus(torus) => (Curve::Circle(Circle::new(*torus.frame(), torus.major())), torus.minor()),
-        Surface::Blend(blend) if blend.profile().is_circle() => {
-            let Curve::Line(line) = blend.edge() else {
-                return None;
-            };
-            // The edge lies in the space of the definition and the circles in the world: its direction is placed as
-            // they are, and the placement, a rigid motion, keeps its parameter.
-            let direction = blend.placement().apply_direction(line.direction());
-            let (u0, u1) = blend.range();
-            let circle = blend.circle(u0);
-            let off_the_line = blend.circle((u0 + u1) / 2.0).centre - circle.centre;
-            match classify(off_the_line.perpendicular_to(direction).length(), LINEAR_RESOLUTION) {
-                Comparison::Within => {}
-                Comparison::Less | Comparison::Greater => return None,
-            }
-            (
-                Curve::Line(Line::new(circle.centre - direction * u0, direction)),
-                circle.x.length(),
-            )
-        }
-        _ => return None,
-    };
-    (compare_with_tolerance(own_radius, radius, LINEAR_RESOLUTION) == Comparison::Within).then_some(spine)
 }
 
 /// The u of the cross section of a blend surface over a line nearest to `centre`, a point of the world: the parameter
@@ -3580,10 +3528,10 @@ fn inherited_corner(
 }
 
 /// The earlier rounds among the faces of `edge` on which the ball of `chain` stands still: rounds of its section, one
-/// constant circle over the whole chain ([`Chain::constant_section`]), convex as the chain is ([`round_is_convex`]). On such a round the offset of the support by the radius is the path
-/// of the centre of its ball ([`spine_of_round`]), and every ball of the chain that touches the round lies on that
-/// path; if the other support meets it in a point, no ball rolls along the edge, which has no cross section
-/// ([`surface_failure`]).
+/// constant circle over the whole chain ([`Chain::constant_section`]), convex as the chain is ([`round_is_convex`]).
+/// On such a round the offset of the support by the radius is the path of the centre of its ball
+/// ([`Surface::offset_spine`]), and every ball of the chain that touches the round lies on that path; if the other
+/// support meets it in a point, no ball rolls along the edge, which has no cross section ([`surface_failure`]).
 ///
 /// # Cost
 /// O(1), the two faces of the edge.
@@ -3642,7 +3590,7 @@ fn standing_corner(
     let centre = where_paths_meet(
         &blends[first.0].blended.spine()?,
         end_of(first),
-        &spine_of_round(world.face(round).surface(), radius)?,
+        &world.face(round).surface().offset_spine(radius)?.0,
         super::reblend::SHARP_EDGE_REACH * radius,
     )?;
     let about_centre = |f: FaceId| cross_circle_about(world.face(f).surface(), centre, radius).is_some();
@@ -3722,15 +3670,14 @@ fn standing_corner(
     let mut rim = Vec::new();
     for (&(i, _), &u) in here.iter().zip(&at) {
         let blended = &blends[i].blended;
-        let (v0, v1) = blended.contact_places();
+        let (v0, v1) = blended.contact_places_at(u);
         rim.extend(part_bounds(v0, v1, CORNER_RIM_PARTS).map(|v| {
             let place = blended.on_surface(u, v);
             blended.surface.eval(place.x, place.y)
         }));
     }
     for &f in &rounds {
-        let axis = cross_circle_about(world.face(f).surface(), centre, radius)?;
-        let circle = Curve::Circle(Circle::new(Frame::new(centre, axis, axis.any_perpendicular())?, radius));
+        let circle = cross_circle_about(world.face(f).surface(), centre, radius)?;
         rim.extend(part_bounds(0.0, TAU, 2 * CORNER_RIM_PARTS).map(|t| circle.eval(t)));
     }
     let vertex = world.edge(run[0]).start()?.id();
@@ -3802,11 +3749,11 @@ fn cut_by_a_plane(
 }
 
 /// Where the path `path` of the centre of a blend, near its parameter `at`, meets the path `spine` of the ball of a
-/// round: the crossing nearest to the point at `at`, within `reach` along both curves (or a whole turn of a closed
-/// one). Empty where they do not meet there.
+/// round: the crossing nearest to the point at `at`, within `reach` along both curves from that point and its foot on
+/// `spine` (or a whole turn of a closed one). Empty where they do not meet there.
 ///
 /// # Cost
-/// One intersection of two curves.
+/// One intersection of two curves and a foot on `spine`: a closed form on a line or a circle.
 fn where_paths_meet(path: &Curve, at: f64, spine: &Curve, reach: f64) -> Option<Vec3> {
     let around = |curve: &Curve, t: f64| match curve.period() {
         Some(period) => (t - period / 2.0, t + period / 2.0),
@@ -3814,10 +3761,8 @@ fn where_paths_meet(path: &Curve, at: f64, spine: &Curve, reach: f64) -> Option<
     };
     let start = path.eval(at);
     let (t0, t1) = around(path, at);
-    let (s0, s1) = match spine {
-        Curve::Line(line) => around(spine, (start - line.eval(0.0)).dot(line.direction())),
-        _ => around(spine, 0.0),
-    };
+    let (lo, hi) = spine.defined_range(0.0);
+    let (s0, s1) = around(spine, spine.project(start, lo, hi).0);
     let met = path.intersect_curve(spine, t0, t1, s0, s1, LINEAR_RESOLUTION).ok()?;
     met.points.iter().map(|p| p.position).min_by(|p, q| {
         compare_exact(
@@ -6697,7 +6642,10 @@ fn cliff_from_start(
         let centre = piece.blended.centre_at(u);
         // Beside the blended edge at u: the centre may lie on an axis, as far from every point of a circle.
         let (s, _) = edge.curve().project(e.curve().eval(u), edge.t0(), edge.t1());
-        let pole = piece.blended.pole([SupportSide::Left, SupportSide::Right][kept]);
+        let pole = piece
+            .blended
+            .touch([SupportSide::Left, SupportSide::Right][kept])
+            .and_then(Touch::point);
         let kept_seed = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
             // A ball that touched the other support in a pole, or at the apex where its band ends there, has no
             // contact curve on it and leaves it now, towards the blended edge at u: halfway there for a start, the
@@ -8660,7 +8608,7 @@ impl<'w> Builder<'w> {
             // piece meet, also at an end that reaches on beyond a vertex: the faces that cap the blend there cut the
             // sphere as any other surface (the round of the rim of a bar of width 2 r whose end a wall absorbs up to
             // the pole, library part 00690153).
-            if blended.pole(side).is_some() {
+            if blended.touch(side).and_then(Touch::point).is_some() {
                 return Ok(None);
             }
             blended
@@ -11167,7 +11115,8 @@ impl<'w> Builder<'w> {
         if meets.contains_key(&(index, 0)) || meets.contains_key(&(index, 1)) {
             return None;
         }
-        if piece.blended.pole(SupportSide::Left).is_some() || piece.blended.pole(SupportSide::Right).is_some() {
+        let in_a_point = |side: SupportSide| piece.blended.touch(side).and_then(Touch::point).is_some();
+        if in_a_point(SupportSide::Left) || in_a_point(SupportSide::Right) {
             return None;
         }
         let half = rest_of_period(e.t0(), e.t1(), period) / 2.0;
@@ -11245,13 +11194,14 @@ impl<'w> Builder<'w> {
             let support = piece.supports[side];
             let face = self.world.face(support);
             let Some(contact) = &piece.contacts[side] else {
-                // A pole: the ball touches the support in one point, which lies inside it, and the whole support is
-                // the strip; the piece has no loop there.
+                // A touch in a point: the ball touches the support in one point, which lies inside it, and the whole
+                // support is the strip; the piece has no loop there.
                 let side = [SupportSide::Left, SupportSide::Right][side];
                 let pole = piece
                     .blended
-                    .pole(side)
-                    .expect("a side without a contact curve has a pole");
+                    .touch(side)
+                    .and_then(Touch::point)
+                    .expect("a side of a ring without a contact curve touches its support in a point");
                 let (uv, _) = face.surface().project(pole, face.uv_box());
                 if face.classify(uv) != Containment::Inside {
                     return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
@@ -12882,7 +12832,7 @@ impl<'w> Builder<'w> {
             };
             let mut on_the_plane = Vec::new();
             let centre = corner.sphere.frame().origin();
-            let axis_of = |face: FaceRef<'_>| {
+            let circle_of = |face: FaceRef<'_>| {
                 cross_circle_about(face.surface(), centre, corner.sphere.radius())
                     .expect("the earlier rounds of an inherited corner are rounds about its centre")
             };
@@ -12896,14 +12846,14 @@ impl<'w> Builder<'w> {
                         .edges()
                         .find(|e| e.is_smooth() && e.faces().any(|f| f.id() == second));
                     if let Some(common) = common {
-                        let axis = axis_of(self.world.face(first));
-                        crossing.push(self.circle_on_rim(common.id(), centre, axis, corner.sphere.radius(), v)?);
+                        crossing.push(self.circle_on_rim(common.id(), circle_of(self.world.face(first)), v)?);
                     }
                 }
             }
             for &face_id in &inherited.faces {
                 let face = self.world.face(face_id);
-                let axis = axis_of(face);
+                let circle = circle_of(face);
+                let axis = circle.frame().z();
                 let on_contact: Vec<_> = crossing
                     .iter()
                     .copied()
@@ -12926,7 +12876,7 @@ impl<'w> Builder<'w> {
                     (FarEnd::Cut { rims, .. }, _, &[target]) => {
                         let rim = rims.iter().find(|&&(round, _)| round == face_id);
                         let (_, rim) = rim.ok_or(BlendError::CornerFailed(v))?;
-                        let cut = self.circle_on_rim(*rim, centre, axis, corner.sphere.radius(), v)?;
+                        let cut = self.circle_on_rim(*rim, circle, v)?;
                         on_the_plane.push(cut);
                         (cut, target)
                     }
@@ -13014,26 +12964,17 @@ impl<'w> Builder<'w> {
         })
     }
 
-    /// The corner of the sheet where the cross circle about `centre` with the axis `axis` crosses the edge `rim` of its
-    /// round.
+    /// The corner of the sheet where the cross circle `circle` crosses the edge `rim` of its round.
     ///
     /// # Errors
     /// [`BlendError::CornerFailed`] at `v` where they do not meet.
     ///
     /// # Cost
     /// One intersection of two curves.
-    fn circle_on_rim(
-        &mut self,
-        rim: EdgeId,
-        centre: Vec3,
-        axis: Vec3,
-        radius: f64,
-        v: VertexId,
-    ) -> Result<usize, BlendError> {
+    fn circle_on_rim(&mut self, rim: EdgeId, circle: Circle, v: VertexId) -> Result<usize, BlendError> {
         let e = self.world.edge(rim);
         let failed = BlendError::CornerFailed(v);
-        let frame = Frame::new(centre, axis, axis.any_perpendicular()).ok_or(failed.clone())?;
-        let circle = Curve::Circle(Circle::new(frame, radius));
+        let circle = Curve::Circle(circle);
         let tol = floored_tolerance(e.tolerance());
         let met = e
             .curve()

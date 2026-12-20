@@ -1,0 +1,16 @@
+# Checked by hand with Pappus: with s the length of the path up to the centre of the ball, the volume is pi R^2 s + 2 pi
+# R^3 / 3 and the area 2 pi R s + 3 pi R^2; the centroid on the axis at (pi R^2 s^2 / 2 + (2 pi R^3 / 3)(s + 3 R / 8)) /
+# volume. The end is the circle of radius (30^2 + 5^2) / 10 = 92.5 about (0, 112.5), its top at 205 on the axis, and the
+# centre of the ball lies 20 below it: s = 185, volume 249233.017185, area 27017.696821, centroid 99.222689.
+description = "A Cylinder of radius 20 along y whose end is a Cylinder of radius 92.5 across it that bulges 5 out of the end through (0, 200) on the axis; the rim of the end, an intersection curve, rounded with 20. The axis meets the offset of the end 20 below its top, at 185: the ball stands still there and touches the wall in the circle across the axis and the end in its top, and the round is the half sphere beyond the circle."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 249233.0171847903
+area = 27017.69682087223
+centroid = [-0.000000000000002414140003545795, 99.22268907563026, 0.000000000000003034072836933542]

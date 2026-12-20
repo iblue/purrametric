@@ -1,0 +1,18 @@
+# Checked by hand: the body before the Fillet is the hemisphere of radius 15, volume 2 pi 15^3 / 3 = 7068.583471, area
+# 3 pi 15^2 = 2120.575041, centroid on the axis at 3 15 / 8 = 5.625 above the disc.
+description = "A hemisphere of radius 15, the quarter disc on Right turned about the vertical axis; its rim rounded with 7.5. The offsets of the sphere and of the disc meet in one point on the axis, 7.5 above the disc, and the ball there touches both in a point: nothing bounds it, so the round would take the whole body and is refused."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.ConsumesBody"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 1
+vertices = 0
+genus = 0
+volume = 7068.583470577036
+area = 2120.5750411731105
+centroid = [0.0000000000000004503715125119237, 0.0000000000000003975693351829396, 5.625000000000002]

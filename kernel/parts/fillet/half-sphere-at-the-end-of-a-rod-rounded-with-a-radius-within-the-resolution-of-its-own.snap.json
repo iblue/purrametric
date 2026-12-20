@@ -1,0 +1,80 @@
+{
+  "test": "fillet/half-sphere-at-the-end-of-a-rod-rounded-with-a-radius-within-the-resolution-of-its-own",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7085.488376384033,
+      "area": 2183.988133585563,
+      "centroid": [
+        3.080223346158683,
+        -2.192556950304284e-16,
+        19.59756513446924
+      ],
+      "min": [
+        -7.500010000000001,
+        -7.5000100000000005,
+        -3.976313251514346
+      ],
+      "max": [
+        15.688073667737017,
+        7.5000100000000005,
+        41.0407013128892
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 343,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 2,
+        "Projections": 1,
+        "QuadratureIntervals": 8,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 2279,
+        "Fits": 2,
+        "LeafCopies": 10,
+        "MatrixRounds": 88,
+        "NewtonSolves": 139,
+        "NewtonSteps": 163,
+        "Projections": 4,
+        "SurfaceEvaluations": 1716
+      }
+    }
+  ]
+}

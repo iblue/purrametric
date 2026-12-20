@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pm_geometry::{
     BallCurve, BlendBuild, BlendDefinition, BlendGuide, BlendRunOuts, BlendSection, BlendStart, BlendSupport,
     BlendSurface, BlendSurfaceError, Blended, ContactCurve, Continuation, Curve, CurveEval, RunOutStart, SectionStop,
-    SupportSide, Surface, SurfaceCurve,
+    SupportSide, Surface, SurfaceCurve, Touch,
 };
 use pm_numerics::{Vec2, Vec3, same_parameter};
 
@@ -238,7 +238,7 @@ pub trait GeometricAlgorithmsBlended {
     /// their deviation that of the curves from the exact contact points.
     ///
     /// # Preconditions
-    /// The side has no pole ([`Blended::pole`]).
+    /// The side has no pole ([`Blended::touch`] in a point).
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section in [u0, u1], or where the spring of
@@ -380,7 +380,7 @@ impl GeometricAlgorithmsBlended for Blended {
 
     fn contact(&self, side: SupportSide, u0: f64, u1: f64) -> Result<ContactCurve, BlendSurfaceError> {
         assert!(
-            self.pole(side).is_none(),
+            self.touch(side).and_then(Touch::point).is_none(),
             "the contact curve of a side whose contact point is a pole is a point, which the callers leave out"
         );
         if let Some((definition, strip, _)) = self.curvature() {

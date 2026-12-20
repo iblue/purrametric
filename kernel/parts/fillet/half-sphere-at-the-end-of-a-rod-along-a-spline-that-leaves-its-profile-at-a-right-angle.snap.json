@@ -1,0 +1,80 @@
+{
+  "test": "fillet/half-sphere-at-the-end-of-a-rod-along-a-spline-that-leaves-its-profile-at-a-right-angle",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 7085.490040046037,
+      "area": 2183.9883220287165,
+      "centroid": [
+        3.0802243275682515,
+        2.1220125366083027e-16,
+        19.597569261864777
+      ],
+      "min": [
+        -7.500010000000001,
+        -7.5000100000000005,
+        -3.976312964218205
+      ],
+      "max": [
+        15.688071688803314,
+        7.5000100000000005,
+        41.04070183543292
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / InterpolatingSpline 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 3,
+        "CurveEvaluations": 343,
+        "CurveSurfaceIntersections": 1,
+        "MatrixRounds": 2,
+        "Projections": 1,
+        "QuadratureIntervals": 8,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 2279,
+        "Fits": 2,
+        "LeafCopies": 10,
+        "MatrixRounds": 88,
+        "NewtonSolves": 139,
+        "NewtonSteps": 163,
+        "Projections": 4,
+        "SurfaceEvaluations": 1716
+      }
+    }
+  ]
+}

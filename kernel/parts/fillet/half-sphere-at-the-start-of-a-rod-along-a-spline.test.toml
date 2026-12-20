@@ -1,0 +1,15 @@
+# Checked by hand with Pappus: with s the length of the path up to the centre of the ball, the volume is pi R^2 s + 2
+# pi R^3 / 3 and the area 2 pi R s + 3 pi R^2. s from the spline alone as for the end, the length of the path from the
+# centre to its end: s = 35.094598, volume 7085.300347, area 2183.937737. The centroid is the kernel's.
+description = "The start of a rod of radius 7.5 along the interpolating spline through (0, 0), (2, 20) and (12, 40) on Front with the derivative (0, 45) at its start, rounded with 7.5: the half sphere at the cap across the start of the path, where the ball stands still 7.5 inside it."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 7085.300347163826
+area = 2183.937737348116
+centroid = [3.773082246610238, -0.000000000000000012134580810463492, 21.877540863950237]

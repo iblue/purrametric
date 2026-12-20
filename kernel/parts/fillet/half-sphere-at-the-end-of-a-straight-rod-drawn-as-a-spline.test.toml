@@ -1,0 +1,15 @@
+# Checked by hand with Pappus: with s the length of the path up to the centre of the ball, the volume is pi R^2 s + 2
+# pi R^3 / 3 and the area 2 pi R s + 3 pi R^2. s = 40 - 7.5 = 32.5: volume 6626.797004, area 2061.670179; the centroid
+# on the path at (pi R^2 s^2 / 2 + (2 pi R^3 / 3)(s + 3 R / 8)) / volume = 18.791667.
+description = "The end of a rod of radius 7.5 along the interpolating spline through (0, 0), (0, 20) and (0, 40) with the derivative (0, 45) at its start, a straight path of length 40 as a NURBS curve, rounded with 7.5: the half sphere whose centre lies on the path 32.5 from its start."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 6626.797003665972
+area = 2061.670178918301
+centroid = [-0.00000000000000022462767857066326, -0.000000000000000031602284562241584, 18.791666666666664]

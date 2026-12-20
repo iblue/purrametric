@@ -1,0 +1,95 @@
+{
+  "test": "fillet/half-sphere-on-the-rim-of-a-cylinder-under-a-curved-end-cut-at-30-degrees",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 252987.999413439,
+      "area": 27393.195043732,
+      "centroid": [
+        -1.5332738471266158e-10,
+        100.71591751860966,
+        2.4140017426602234e-15
+      ],
+      "min": [
+        -20.000000000000004,
+        0.0,
+        -20.0
+      ],
+      "max": [
+        20.000000000000004,
+        207.98811991463901,
+        20.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 2 · Side(Sketch 2 / Arc 1)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 145,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 3,
+        "CurveEvaluations": 2208,
+        "CurveSurfaceIntersections": 5,
+        "FaceIntersections": 1,
+        "IsolationParts": 262,
+        "LeafCopies": 8,
+        "MarchingSteps": 128,
+        "NewtonSolves": 269,
+        "NewtonSteps": 230,
+        "Projections": 281,
+        "RootSteps": 162,
+        "SubdivisionPairs": 55,
+        "SurfaceEvaluations": 2496,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 3,
+        "CurveEvaluations": 1343,
+        "Fits": 2,
+        "LeafCopies": 12,
+        "MatrixRounds": 716,
+        "NewtonSolves": 1,
+        "NewtonSteps": 3,
+        "Projections": 2,
+        "SurfaceEvaluations": 8162
+      }
+    }
+  ]
+}

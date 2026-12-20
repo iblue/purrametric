@@ -1151,7 +1151,6 @@ impl<'a> Candidate<'a> {
             let (uv, distance) = blended.surface.project(p, region);
             (classify(distance, self.tol) == Comparison::Within).then_some(uv)
         };
-        let (v_left, v_right) = blended.contact_places();
         f.lanes().all(|l| {
             let edge = l.edge();
             let Some(uv) = on_blend(edge.curve().eval((edge.t0() + edge.t1()) / 2.0)) else {
@@ -1161,6 +1160,7 @@ impl<'a> Candidate<'a> {
                 return false;
             }
             let u = blended.place_of(uv, sharp.at).x;
+            let (v_left, v_right) = blended.contact_places_at(u);
             let between = blended.on_surface(u, (v_left + v_right) / 2.0);
             let on_face = f
                 .surface()
