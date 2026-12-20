@@ -276,22 +276,22 @@ export function legPairs(geometry: ViewGeometry): readonly (readonly [NameId, Na
 }
 
 /**
- * Whether an entity is a leg of a spline of the sketch: a construction line that joins one of the pairs of
- * {@link legPairs}, in either direction.
+ * Whether a construction line joins a pair from {@link legPairs} in either direction. Checks one specified
+ * spline or all splines in the sketch. Other geometries have no legs.
  *
  * # Cost
- * O(entities with their points).
+ * O(points of the spline) for one geometry, O(entities with their points) for the sketch.
  */
-export function isLeg(entity: Revived<SketchEntityView>, sketch: Revived<SketchView>): boolean {
+export function isLeg(entity: Revived<SketchEntityView>, source: Revived<SketchView> | ViewGeometry): boolean {
   const { geometry } = entity;
   if (!entity.construction || geometry.type !== 'line') {
     return false;
   }
-  return sketch.entities.some((spline) =>
-    legPairs(spline.geometry).some(
+  const joins = (spline: ViewGeometry) =>
+    legPairs(spline).some(
       ([a, b]) => (geometry.start === a && geometry.end === b) || (geometry.start === b && geometry.end === a),
-    ),
-  );
+    );
+  return 'entities' in source ? source.entities.some((spline) => joins(spline.geometry)) : joins(source);
 }
 
 /**

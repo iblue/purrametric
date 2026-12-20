@@ -11,6 +11,7 @@ import {
   commonPoint,
   hasTwoEnds,
   isElliptical,
+  isLeg,
   isPlane,
   isRound,
   type OpConstraint,
@@ -314,10 +315,10 @@ function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lo
  * the selection, or none if the selection is not one such spline and one curve that takes the relation with it (see
  * `takesSplineEnd`). Which end of the spline it is the kernel decides, as the UI computes no geometry: the end that
  * lies on the other curve, whose handle it shows and whose leg it relates; it refuses a spline none of whose ends lies
- * on the curve.
+ * on the curve. Once the relation is present on the corresponding legs it is no longer offered.
  *
  * # Cost
- * O(1).
+ * One scan of the constraints, checking both orders for each matching direction.
  */
 function atSplineEnd(kind: Direction, selection: readonly NameId[], lookup: SketchLookup): readonly OpConstraint[] {
   const [a, b] = selection;
@@ -331,6 +332,19 @@ function atSplineEnd(kind: Direction, selection: readonly NameId[], lookup: Sket
     (geometryB !== undefined && endsThroughPoints(geometryB) && takesSplineEnd(kind, a, geometryB, lookup));
   if (!takes) {
     return [];
+  }
+  // The kernel stores the direction on a handle leg, even when the selection named the whole spline.
+  const represents = (actual: NameId, selected: NameId, geometry: ViewGeometry | undefined) => {
+    if (geometry?.type !== 'interpolatingSpline') return actual === selected;
+    const leg = lookup.entity(actual);
+    return leg !== null && isLeg(leg, geometry);
+  };
+  const samePair = (x: NameId, y: NameId) => represents(x, a, geometryA) && represents(y, b, geometryB);
+  for (const { constraint } of lookup.sketch.constraints) {
+    if (constraint.type !== kind) continue;
+    const [x, y] =
+      constraint.type === 'tangent' ? [constraint.curveA, constraint.curveB] : [constraint.lineA, constraint.lineB];
+    if (samePair(x, y) || samePair(y, x)) return [];
   }
   return kind === 'tangent'
     ? [{ type: 'tangent', curveA: named(a), curveB: named(b) }]

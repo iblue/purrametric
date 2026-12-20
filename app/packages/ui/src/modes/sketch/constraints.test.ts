@@ -231,6 +231,52 @@ describe('constraintOps of tangency at a common end', () => {
 });
 
 describe('constraintOps at an end of a spline through points', () => {
+  it('does not offer the same direction twice through the handle leg of a spline', () => {
+    const leg = 501;
+    const point = 318;
+    const entities: Revived<SketchView>['entities'] = SMOOTH_SKETCH.entities.map((entity) =>
+      entity.name === SMOOTH.through && entity.geometry.type === 'interpolatingSpline'
+        ? { ...entity, geometry: { ...entity.geometry, ends: { type: 'open', start: point, end: null } } }
+        : entity.name === SMOOTH.line
+          ? { ...entity, geometry: { type: 'line', start: 2, end: 305 } }
+          : entity,
+    );
+    const lookup = lookupSketch(
+      {
+        ...SMOOTH_SKETCH,
+        points: [
+          ...SMOOTH_SKETCH.points,
+          { name: point, position: [307, 0, 0], defined: false, derivation: null, copy: null },
+        ],
+        entities: [
+          ...entities,
+          {
+            name: leg,
+            geometry: { type: 'line', start: point, end: 305 },
+            construction: true,
+            defined: false,
+            polylines: [],
+            derivation: null,
+            copy: null,
+          },
+        ],
+        constraints: [
+          ...SMOOTH_SKETCH.constraints,
+          { name: 502, constraint: { type: 'tangent', curveA: leg, curveB: SMOOTH.line }, dimension: null },
+        ],
+      },
+      TEST_OUTSIDE,
+    );
+    for (const names of [
+      [SMOOTH.through, SMOOTH.line],
+      [SMOOTH.line, SMOOTH.through],
+    ]) {
+      expect(constraintOps('tangent', names, lookup)).toEqual([]);
+      expect(constraintOps('perpendicular', names, lookup)).toHaveLength(1);
+    }
+    expect(constraintOps('tangent', [SMOOTH.through, LINE_1], lookup)).toHaveLength(1);
+  });
+
   it('makes it tangent to the curve it ends on, a line, a round curve or a spline, as selected', () => {
     for (const [a, b] of [
       // A line and round curves, wherever they lie: the kernel finds the end that lies on them.
