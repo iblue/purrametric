@@ -422,18 +422,29 @@ impl UpperBound {
         UpperBound::length_over(Range::coordinates_of(v))
     }
 
-    /// An upper bound of the distance |a − b| of the points `a` and `b` as they stand: each difference rounded to the
-    /// nearest lies within half a spacing of the exact one, so its magnitude one step up bounds it (a difference that
-    /// rounds to 0 is exactly 0), then as [`UpperBound::length`].
+    /// An upper bound of the magnitude |a − b| of the difference of the numbers `a` and `b` as they stand: the
+    /// difference rounded to the nearest lies within half a spacing of the exact one, so its magnitude one step up
+    /// bounds it; a difference that rounds to 0 is exactly 0.
+    ///
+    /// # Preconditions
+    /// Neither is NaN; not a difference of infinities of the same sign.
+    ///
+    /// # Cost
+    /// A subtraction and a step, no branch on the data but the test for 0.
+    #[inline]
+    pub fn apart(a: f64, b: f64) -> UpperBound {
+        let d = (a - b).abs();
+        UpperBound(if d == 0.0 { 0.0 } else { d.next_up() })
+    }
+
+    /// An upper bound of the distance |a − b| of the points `a` and `b` as they stand: each difference as
+    /// [`UpperBound::apart`], then as [`UpperBound::length`].
     ///
     /// # Preconditions
     /// No coordinate is NaN; no difference of opposite infinities.
     #[inline]
     pub fn distance(a: Vec3, b: Vec3) -> UpperBound {
-        let difference = |x: f64, y: f64| {
-            let d = (x - y).abs();
-            if d == 0.0 { 0.0 } else { d.next_up() }
-        };
+        let difference = |x: f64, y: f64| UpperBound::apart(x, y).value();
         UpperBound::length(Vec3::new(
             difference(a.x, b.x),
             difference(a.y, b.y),
@@ -737,6 +748,32 @@ pub(crate) mod tests {
             out.push((state % 2001) as f64 / 1000.0 - 1.0);
         }
         out
+    }
+
+    #[test]
+    fn the_bound_of_a_difference_holds_the_exact_one() {
+        let pairs = [
+            (0.1, 0.3),
+            (1.0, 1.0 - f64::EPSILON / 2.0),
+            (1e300, -1e300),
+            (f64::MIN_POSITIVE, 3.0 * f64::MIN_POSITIVE),
+            (1e-310, -2e-310),
+            (2.5, 2.5),
+            (-0.0, 0.0),
+            (1.0 / 3.0, -2.0 / 3.0),
+        ];
+        for (a, b) in pairs {
+            let bound = UpperBound::apart(a, b).value();
+            assert_eq!(bound, UpperBound::apart(b, a).value(), "symmetric");
+            // The exact difference is the rounded one plus its rounding error (two-sum), which the step covers.
+            let (rounded, error) = crate::exact::two_sum(a, -b);
+            assert!(
+                rounded.abs() <= bound && error.abs() <= bound - rounded.abs(),
+                "{a} − {b}"
+            );
+        }
+        assert_eq!(UpperBound::apart(2.5, 2.5), UpperBound::ZERO);
+        assert_eq!(UpperBound::apart(1.0, 0.5).value(), 0.5f64.next_up());
     }
 
     #[test]

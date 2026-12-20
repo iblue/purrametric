@@ -3,9 +3,11 @@
 
 use super::{BLEND_MARCH_HALVINGS, Build, curvature_fit::Ends, longitudinal::within};
 use pm_geometry::{
-    BlendBuild, BlendGuide, BlendStart, CurvatureStrip, NurbsSurface, Patch, SectionRejection, SectionSolution,
+    BlendBuild, BlendGuide, BlendStart, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection,
+    SectionSolution,
 };
 use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, equal_exact};
+use pm_trace::Refined;
 
 pub use pm_geometry::CurvatureBounds;
 
@@ -52,7 +54,11 @@ impl FittedCurvatureStrip {
     /// ```
     pub fn into_data(self) -> CurvatureStrip {
         let CurvatureStrip {
-            net, centres, springs, ..
+            net,
+            centres,
+            springs,
+            contacts,
+            ..
         } = self.strip;
         let mut region = net.knot_range();
         let range = self.bounds.transverse_range();
@@ -61,6 +67,7 @@ impl FittedCurvatureStrip {
         let limited = std::sync::Arc::unwrap_or_clone(net).limited_to_data(region);
         CurvatureStrip {
             motion: Some(self.bounds),
+            contacts,
             net: limited.into(),
             centres,
             springs,
@@ -141,7 +148,7 @@ pub trait GeometricAlgorithmsBlendBuild {
     /// the size of the spring ball, no run-outs and 0 < shape ≤ 1.
     /// The polynomial biquintic net covers the full selected interval
     /// in u and at least the two springs v = ±1. The guide and support
-    /// charts satisfy [`pm_geometry::BlendDefinition::curvature_section_error`].
+    /// charts satisfy [`pm_geometry::RowProofs::section_error`].
     ///
     /// # Errors
     /// [`SectionRejection`] retains the first failed solve or march,
@@ -186,7 +193,7 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
             "interior joints divide the selection into ordered intervals"
         );
         let limits = Ends::initial(definition.is_closed());
-        let (nets, checks) = build.fit_and_check(shape, limits, &ends)?;
+        let (nets, checks) = build.fit_and_check(shape, limits, &ends, &std::sync::Arc::default())?;
         let surfaces: Vec<_> = nets.iter().map(|n| n.spline()).collect();
         NurbsSurface::inverse_bounds(&surfaces).map_err(|(first, second)| SectionRejection::Inverse {
             patches: [first, second],
@@ -262,9 +269,11 @@ impl CheckedRows {
 
 /// Adjacent trials of one smooth interval. Retain two shared nets
 /// and O(rows) bounds, independent of the number of refinements.
+/// The previous table is complete and no longer written: it is shared, so that the rows of the current trial move
+/// their bounds from it without holding the lock.
 #[derive(Default)]
 struct Trials {
-    previous: Option<CheckedRows>,
+    previous: Option<std::sync::Arc<CheckedRows>>,
     current: Option<CheckedRows>,
 }
 
@@ -281,7 +290,7 @@ impl Trials {
         verify: impl FnOnce() -> Result<CurvatureBounds, SectionRejection>,
     ) -> Result<CurvatureBounds, SectionRejection> {
         let lock = || trials.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let moved = {
+        let previous = {
             let mut all = lock();
             let one = all.entry(at).or_default();
             if one
@@ -289,10 +298,11 @@ impl Trials {
                 .as_ref()
                 .is_none_or(|c| !std::sync::Arc::ptr_eq(&c.strip.net, &strip.net))
             {
-                one.previous = one.current.replace(CheckedRows::new(strip));
+                one.previous = one.current.replace(CheckedRows::new(strip)).map(std::sync::Arc::new);
             }
-            one.previous.as_ref().and_then(|p| p.transfer(strip, span))
+            one.previous.clone()
         };
+        let moved = previous.and_then(|p| p.transfer(strip, span));
         let bounds = match moved {
             Some(moved) => moved,
             None => verify()?,
@@ -306,29 +316,23 @@ impl Trials {
 }
 
 impl Build<'_> {
-    /// Fit a core or continuation with the same row and spring checks.
+    /// Fit a core or continuation with the same row and spring checks; the contact proofs of its trials go into
+    /// `contacts`, which its strips share ([`CurvatureStrip::contacts`]).
     fn fit_and_check(
         &self,
         shape: f64,
         limits: Ends<'_>,
         ends: &[f64],
+        contacts: &std::sync::Arc<KeptContacts>,
     ) -> Result<(Vec<super::curvature_fit::Net>, Vec<CurvatureBounds>), SectionRejection> {
         let trials = std::sync::Mutex::new(std::collections::BTreeMap::new());
-        let (nets, checks) = self.curvature_fit(shape, limits, ends, |net, interval| {
+        let proofs = self.definition.row_proofs();
+        let (nets, checks) = self.curvature_fit(shape, limits, ends, contacts, |net, interval| {
             let at = pm_numerics::total_order_key(net.strip.centres.range().0);
             Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
-                // The intervals of the row, each half of a rejected one after it, share the overlap that rejected.
-                let hint = pm_geometry::OverlapHint::new();
                 let mut row = Vec::new();
                 net.verify_motion(self, interval, &mut row, |patches, samples| {
-                    self.definition.curvature_section_error_hinted(
-                        patches,
-                        shape,
-                        samples,
-                        Some(&net.strip.centres),
-                        within,
-                        &hint,
-                    )
+                    proofs.section_error(patches, shape, samples, Some(&net.strip.centres), within)
                 })
             })
         })?;
@@ -350,6 +354,7 @@ impl Build<'_> {
         breaks.extend(net.u_knots().intervals().map(|(_, _, b)| b));
         let stations = self.curvature_stations(&breaks)?;
         let pairs: Vec<[SectionSolution; 2]> = stations.windows(2).map(|pair| [pair[0], pair[1]]).collect();
+        let proofs = self.definition.row_proofs();
         // The rows are independent proofs: side by side on the threads of the pool, up to the first that fails in
         // their order, whose rejection is that of the rows one after the other.
         let proven = pm_trace::map_slots_until(
@@ -357,14 +362,10 @@ impl Build<'_> {
             &pairs,
             |&pair| {
                 let row: Vec<Patch> = net.patch_row(pair[0].u).collect();
-                let hint = pm_geometry::OverlapHint::new();
                 self.verify_row(
                     &row,
                     pair,
-                    |r, samples| {
-                        self.definition
-                            .curvature_section_error_hinted(r, shape, samples, centres, |_| true, &hint)
-                    },
+                    |r, samples| proofs.section_error(r, shape, samples, centres, |_| true),
                     |_, _| {},
                 )
             },
@@ -394,7 +395,9 @@ impl Build<'_> {
         limits.joins[1 - end] = Some(&boundary);
         let failed = |why| BlendSurfaceError::NoSection(SectionStop::unresolved(boundary.u, why));
         let shape = reference.shape();
-        let (mut spans, checks) = self.fit_and_check(shape, limits, &ends).map_err(failed)?;
+        let (mut spans, checks) = self
+            .fit_and_check(shape, limits, &ends, &strip.contacts)
+            .map_err(failed)?;
         let mut span = spans.pop().expect("a single interval gives one span");
         span.strip.motion = checks.into_iter().reduce(CurvatureBounds::combined);
         let strip = strip.continued_by(&span.strip, end).map_err(failed)?;
@@ -498,54 +501,57 @@ impl Build<'_> {
         Ok(stations)
     }
 
-    /// Bisect only the proof interval. Its original patches stay fixed.
-    /// Each accepted interval contributes once to the aggregate bounds.
+    /// Bisect only the proof interval. Its original patches stay fixed. An interval is proven from its ends and the
+    /// station marched from its left end to its middle; one that is not proven is halved at that station, down to
+    /// [`BLEND_MARCH_HALVINGS`] halvings. Each accepted interval contributes once to the aggregate bounds, and is
+    /// handed to `accepted`, in the order of the row.
     ///
     /// # Preconditions
     /// The ordered station pair bounds one polynomial row.
     ///
     /// # Errors
-    /// The first failed march or a remaining unverified interval.
+    /// The first failed march or a remaining unverified interval in the order of the row.
+    ///
+    /// # Cost
+    /// One march and one enclosure per interval of the bisection, those of one depth side by side on the threads of
+    /// the pool ([`pm_trace::refine_slots`]).
     pub(super) fn verify_row(
         &self,
         row: &[Patch],
         [start, end]: [SectionSolution; 2],
-        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync,
         mut accepted: impl FnMut([SectionSolution; 3], CurvatureBounds),
     ) -> Result<CurvatureBounds, SectionRejection> {
-        let mut all: Option<CurvatureBounds> = None;
-        // The next left end is always the last accepted right end.
-        // Each split saves just the right sibling above that depth.
-        let mut pending = [(end, 0); BLEND_MARCH_HALVINGS + 1];
-        let mut count = 1;
-        let mut l = start;
-        while count != 0 {
-            count -= 1;
-            let (h, depth) = pending[count];
-            let range = Range::new(l.u, h.u);
-            let reject = |deviation| SectionRejection::Fit {
-                interval: range.ends(),
-                error: SolveError::NotConverged,
-                deviation,
-            };
-            let at = range.resolved_middle().ok_or_else(|| reject(None))?;
-            let m = self
-                .march_trailed(&l, at, None, None)
-                .map_err(|failure| failure.rejection())?;
-            let samples = [l, m, h];
-            let bounds = enclose(row, samples);
-            if let Some(part) = bounds.filter(CheckedRows::accepts) {
-                all = Some(all.map_or(part, |previous| previous.combined(part)));
-                accepted(samples, part);
-                l = h;
-            } else {
-                if depth == BLEND_MARCH_HALVINGS {
-                    return Err(reject(bounds.map(|b| b.position.value())));
+        let proven = pm_trace::refine_slots(
+            pm_trace::Module::GeometricAlgorithms,
+            (start, end, 0),
+            |&(l, h, depth)| {
+                let range = Range::new(l.u, h.u);
+                let reject = |deviation| SectionRejection::Fit {
+                    interval: range.ends(),
+                    error: SolveError::NotConverged,
+                    deviation,
+                };
+                let Some(at) = range.resolved_middle() else {
+                    return Refined::Fails(reject(None));
+                };
+                let m = match self.march_trailed(&l, at, None, None) {
+                    Ok(m) => m,
+                    Err(failure) => return Refined::Fails(failure.rejection()),
+                };
+                let samples = [l, m, h];
+                let bounds = enclose(row, samples);
+                match bounds.filter(CheckedRows::accepts) {
+                    Some(part) => Refined::Done((samples, part)),
+                    None if depth == BLEND_MARCH_HALVINGS => Refined::Fails(reject(bounds.map(|b| b.position.value()))),
+                    None => Refined::Split(vec![(l, m, depth + 1), (m, h, depth + 1)]),
                 }
-                pending[count] = (h, depth + 1);
-                pending[count + 1] = (m, depth + 1);
-                count += 2;
-            }
+            },
+        )?;
+        let mut all: Option<CurvatureBounds> = None;
+        for (samples, part) in proven {
+            all = Some(all.map_or(part, |previous| previous.combined(part)));
+            accepted(samples, part);
         }
         Ok(all.expect("the accepted row covers at least one proof interval"))
     }

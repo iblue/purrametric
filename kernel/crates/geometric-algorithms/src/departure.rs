@@ -1,7 +1,7 @@
 //! Departure from a regular support chart across the spring of a fitted strip.
 //! Check both continuations as well as the entire strip between the springs.
 
-use pm_geometry::{FIT_MAX_PATCHES, NurbsSurface, SupportSide, SurfaceEval, SurfaceGraph};
+use pm_geometry::{FIT_MAX_PATCHES, HigherDerivativeBounds, NurbsSurface, SupportSide, SurfaceEval, SurfaceGraph};
 use pm_numerics::{Box2, Range, UpperBound, Vec2, compare_exact, equal_exact, is_finite_range};
 use std::cmp::Ordering;
 
@@ -110,9 +110,9 @@ pub trait GeometricAlgorithmsSurfaceGraph {
     /// establishes a crossing to the wrong side beyond tolerance.
     ///
     /// # Cost
-    /// Fewer than twice [`FIT_MAX_PATCHES`] height enclosures per strip.
-    /// One speed bound over the candidate zone per row. The subdivision
-    /// stack is linear in the depth of a single rectangle.
+    /// Fewer than twice [`FIT_MAX_PATCHES`] height enclosures per row of the strip, the rows side by side on the threads
+    /// of the pool ([`pm_trace::map_slots_until`]). One speed bound over the candidate zone per row. The subdivision
+    /// stack of a row is linear in the depth of a single rectangle.
     ///
     /// # Examples
     /// ```
@@ -171,13 +171,15 @@ impl Exit {
             })
     }
 
-    /// Check one knot rectangle on this side of the spring.
+    /// Check one knot rectangle on this side of the spring, into the zone of its row. The cells of the row and the
+    /// rectangles still pending stay below [`FIT_MAX_PATCHES`]. `higher` bounds the higher partials of the strip over
+    /// the knot rectangle, which holds every cell of its subdivision.
     fn cover(
         &self,
         graph: &SurfaceGraph<'_>,
         strip: &NurbsSurface,
+        higher: &HigherDerivativeBounds,
         pending: &mut Vec<Box2>,
-        previous: usize,
         zone: &mut SpringZone,
     ) -> Result<(), UnverifiedClearance> {
         while let Some(r) = pending.pop() {
@@ -185,10 +187,10 @@ impl Exit {
                 region: r,
                 bounds: None,
             };
-            if previous + zone.cells + pending.len() >= FIT_MAX_PATCHES {
+            if zone.cells + pending.len() >= FIT_MAX_PATCHES {
                 return Err(part);
             }
-            let heights = graph.height(strip, r);
+            let heights = graph.height(strip, r, higher);
             if let Some(h) = heights {
                 let level = h.height.scaled(self.sign);
                 part.bounds = Some(level);
@@ -231,20 +233,28 @@ impl GeometricAlgorithmsSurfaceGraph for SurfaceGraph<'_> {
         side: SupportSide,
         tolerance: f64,
     ) -> Result<SpringZone, UnverifiedClearance> {
-        let rows = strip.u_knots().intervals().map(|(_, lo, hi)| Range::new(lo, hi));
-        check_rows(strip, rows, side, tolerance, tolerance, |_| Some(self))
+        let rows: Vec<Range> = strip
+            .u_knots()
+            .intervals()
+            .map(|(_, lo, hi)| Range::new(lo, hi))
+            .collect();
+        check_rows(strip, &rows, side, tolerance, tolerance, |_| Some(self))
     }
 }
 
 /// Check the same exit conditions with a fixed projection throughout
 /// each retained part of a row. A missing chart leaves that part unresolved.
+///
+/// The rows are independent proofs, each with its own chart and subdivision budget: side by side on the threads of the
+/// pool, up to the first that fails in their order, whose failure is that of the rows one after the other. The zone
+/// of the strip is the union of those of its rows.
 pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
     strip: &NurbsSurface,
-    rows: impl Iterator<Item = Range>,
+    rows: &[Range],
     side: SupportSide,
     tolerance: f64,
     distance: f64,
-    mut chart: impl FnMut(Range) -> Option<T>,
+    chart: impl Fn(Range) -> Option<T> + Sync,
 ) -> Result<SpringZone, UnverifiedClearance> {
     let knots = strip.knot_range();
     let domain = strip.domain(knots).range;
@@ -283,8 +293,7 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                 })?
                 .y,
         );
-    let mut pending = Vec::new();
-    for part in rows {
+    let row_zone = |part: Range| -> Result<(SpringZone, UpperBound), UnverifiedClearance> {
         let (l, h) = part.ends();
         let graph = chart(part).ok_or_else(|| UnverifiedClearance {
             region: Box2::new(Vec2::new(l, domain.min.y), Vec2::new(h, domain.max.y)),
@@ -293,6 +302,7 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
         let graph = graph.borrow();
         let allowed = Range::around(0.0, graph.height_within(UpperBound::new(distance)).value());
         let mut row = SpringZone::new(spring, distance);
+        let mut pending = Vec::new();
         for (_, lo, hi) in strip.v_knots().intervals() {
             let paths = [(domain.min.y, -1.0), (domain.max.y, 1.0)];
             for (end, dir) in paths {
@@ -302,7 +312,14 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                 if !below(span.lo(), span.hi()) {
                     continue;
                 }
-                pending.push(Box2::new(Vec2::new(l, span.lo()), Vec2::new(h, span.hi())));
+                let rectangle = Box2::new(Vec2::new(l, span.lo()), Vec2::new(h, span.hi()));
+                let higher = strip
+                    .tight_higher_derivative_bounds(rectangle)
+                    .ok_or(UnverifiedClearance {
+                        region: rectangle,
+                        bounds: None,
+                    })?;
+                pending.push(rectangle);
                 let exit = Exit {
                     spring,
                     end,
@@ -310,7 +327,7 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                     tolerance,
                     allowed,
                 };
-                exit.cover(graph, strip, &mut pending, zone.cells, &mut row)?;
+                exit.cover(graph, strip, &higher, &mut pending, &mut row)?;
             }
         }
         let region = Box2::new(Vec2::new(l, row.transverse.lo()), Vec2::new(h, row.transverse.hi()));
@@ -318,7 +335,16 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
             .derivative_bounds(region)
             .ok_or(UnverifiedClearance { region, bounds: None })?
             .y;
-        let reach = UpperBound::new(speed) * row.transverse.reach_from(spring);
+        Ok((row, UpperBound::new(speed) * row.transverse.reach_from(spring)))
+    };
+    let proven = pm_trace::map_slots_until(
+        pm_trace::Module::GeometricAlgorithms,
+        rows,
+        |&part| row_zone(part),
+        Result::is_err,
+    );
+    for proof in proven {
+        let (row, reach) = proof?;
         zone.reach = zone.reach.larger(reach);
         zone.transverse = zone.transverse.union(row.transverse);
         zone.cells += row.cells;

@@ -1700,3 +1700,41 @@ fn a_surface_refined_into_its_own_space_keeps_its_control_points() {
         assert!(a.dist(*b) < 1e-13);
     }
 }
+
+#[test]
+fn the_controls_of_a_row_are_those_its_pieces_are_made_of() {
+    // Periodic in u: the knot interval [1, 2] of the cubic tube is made of the control rows 1 − 3 to 1, around the
+    // period 3, 4, 0 and 1, each with all four across.
+    let tube = tube();
+    let su = tube.u_knots().span(1.5);
+    let rows: Vec<(Vec3, f64)> = tube.row_controls(su).collect();
+    let points = tube.points();
+    let expected: Vec<(Vec3, f64)> = [3, 4, 0, 1]
+        .into_iter()
+        .flat_map(|i| (0..4).map(move |j| (points[i * 4 + j], 1.0)))
+        .collect();
+    assert_eq!(rows, expected);
+    // The general case: moving a control row outside them leaves the pieces of the row as they are, to the bit;
+    // moving one of them changes them.
+    let row = |surface: &NurbsSurface| -> Vec<Vec<Vec3>> {
+        surface
+            .patch_row(1.5)
+            .map(|patch| {
+                let (m, n) = patch.degrees();
+                (0..=m)
+                    .flat_map(|i| (0..=n).map(move |j| (i, j)))
+                    .map(|(i, j)| patch.point(i, j))
+                    .collect()
+            })
+            .collect()
+    };
+    let moved = |i: usize| {
+        let mut points = tube.points().to_vec();
+        for p in &mut points[i * 4..i * 4 + 4] {
+            *p = *p + Vec3::Z * 0.25;
+        }
+        NurbsSurface::new(tube.u_knots().clone(), tube.v_knots().clone(), points, Vec::new()).unwrap()
+    };
+    assert_eq!(row(&moved(2)), row(&tube));
+    assert_ne!(row(&moved(4)), row(&tube));
+}

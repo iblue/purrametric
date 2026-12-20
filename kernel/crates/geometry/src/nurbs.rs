@@ -1554,6 +1554,31 @@ impl<P: InnerProductSpace> Nurbs<P> {
         )
     }
 
+    /// The one polynomial that the curve is over `part`, in Bernstein form there (over a period beyond the knots with
+    /// the parameter range of its piece); none over a knot and of a rational curve.
+    ///
+    /// # Preconditions
+    /// `part` is finite and has a width.
+    ///
+    /// # Cost
+    /// One extraction of a knot interval and its cut, O(degree²), no allocation.
+    pub(crate) fn single_polynomial(&self, part: Range) -> Option<Segment<P>> {
+        let mut only = None;
+        let mut count = 0;
+        self.pieces(part.lo(), part.hi(), |segment, shift| {
+            let (a, b) = segment.range();
+            if compare_exact(a, b, "the ends of a piece as cut from the range") == Ordering::Less {
+                count += 1;
+                let mut piece = *segment;
+                for point in &mut piece.points[..=segment.degree] {
+                    *point = *point + shift;
+                }
+                only = Some(piece);
+            }
+        });
+        only.filter(|segment| count == 1 && !segment.is_rational())
+    }
+
     /// Visits the pieces of the curve over [t0, t1] in Bernstein form (see [`Axis::pieces`]), each with the shift by
     /// which a wound curve moves it: the knot intervals extracted, a transition as the cubic of its extension, a ray
     /// as a line. A ray to infinity is visited as its piece of length 1 at its finite end (its direction is all that

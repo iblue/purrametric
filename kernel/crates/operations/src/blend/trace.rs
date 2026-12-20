@@ -895,53 +895,50 @@ impl TracedPiece {
         Some(x.dist(c.curve.eval(u)) - c.tolerance())
     }
 
-    /// Certify the fitted strip on the final pair of supporting Faces
-    /// and the actual retained intervals, after all changes of support.
-    /// The springs of its contact curves are proven over the retained
-    /// intervals with the curves ([`TracedPiece::contacts`]); here the
-    /// walls of the supports beside them.
+    /// Certify the fitted strip on the final supporting Face of the side `side` and the actual retained interval, after
+    /// all changes of support. The springs of its contact curves are proven over the retained intervals with the curves
+    /// ([`TracedPiece::contacts`]); here the wall of the support beside one of them. None for a blend that is not a
+    /// fitted curvature strip.
     ///
     /// # Errors
     /// A failed support proof retains the Edge and interval.
     ///
     /// # Cost
-    /// One wall check per side. The two zones
-    /// share a single allocation over the lifetime of the traced piece.
-    fn verify_springs(&mut self, world: &World) -> Result<(), BlendError> {
-        let Some((definition, strip, _)) = self.blended.curvature() else {
-            return Ok(());
+    /// One wall check ([`GeometricAlgorithmsCurvatureStrip::verified_support_side`]).
+    fn spring_zone(
+        &self,
+        world: &World,
+        side: SupportSide,
+    ) -> Option<Result<pm_geometric_algorithms::SpringZone, BlendError>> {
+        let (definition, strip, _) = self.blended.curvature()?;
+        let i = side.index();
+        let wall = world.face(self.supports[i]);
+        let support = definition.support_at(i).surface();
+        let search = if definition.reframes(i) {
+            support.principal_region(Box2::unbounded())
+        } else {
+            support.domain(wall.uv_box()).range
         };
-        let check = |side: SupportSide| {
-            let i = side.index();
-            let wall = world.face(self.supports[i]);
-            let support = definition.support_at(i).surface();
-            let search = if definition.reframes(i) {
-                support.principal_region(Box2::unbounded())
-            } else {
-                support.domain(wall.uv_box()).range
-            };
-            let contact = self.contact(i);
-            let distance = LINEAR_RESOLUTION + wall.largest_edge_tolerance() + contact.tolerance();
-            strip
-                .verified_support_side(
-                    definition,
+        let contact = self.contact(i);
+        let distance = LINEAR_RESOLUTION + wall.largest_edge_tolerance() + contact.tolerance();
+        let zone = strip
+            .verified_support_side(
+                definition,
+                side,
+                search,
+                Range::new(self.range.0, self.range.1),
+                pm_numerics::FIT_ACCURACY,
+                distance,
+            )
+            .map_err(|miss| {
+                let why = pm_geometry::SectionRejection::Departure {
                     side,
-                    search,
-                    Range::new(self.range.0, self.range.1),
-                    pm_numerics::FIT_ACCURACY,
-                    distance,
-                )
-                .map_err(|miss| {
-                    let why = pm_geometry::SectionRejection::Departure {
-                        side,
-                        region: miss.region,
-                        bounds: miss.bounds,
-                    };
-                    BlendError::NoSection(self.edge, SectionStop::unresolved(miss.region.min.x, why))
-                })
-        };
-        self.zones = Some(Arc::new([check(SupportSide::Left)?, check(SupportSide::Right)?]));
-        Ok(())
+                    region: miss.region,
+                    bounds: miss.bounds,
+                };
+                BlendError::NoSection(self.edge, SectionStop::unresolved(miss.region.min.x, why))
+            });
+        Some(zone)
     }
 
     /// A search limit for the distance from a contact curve. On a
@@ -4083,6 +4080,46 @@ pub(super) enum Tracing {
     Overlap(EdgeId),
 }
 
+/// Certifies the walls beside the springs of every fitted curvature strip among `pieces` ([`TracedPiece::spring_zone`]),
+/// both sides of each, and keeps the two zones with the piece. The checks are independent: side by side on the threads
+/// of the pool, up to the first that fails in the order of the pieces and of their sides, whose failure is that of the
+/// checks one after the other.
+///
+/// # Errors
+/// The first failed support proof, which retains the Edge and interval.
+///
+/// # Cost
+/// Two wall checks per fitted curvature strip; the two zones of a piece share a single allocation over the lifetime of
+/// the piece.
+fn verify_springs(pieces: &mut [TracedPiece], world: &World) -> Result<(), BlendError> {
+    let checks: Vec<(usize, SupportSide)> = pieces
+        .iter()
+        .enumerate()
+        .filter(|(_, piece)| piece.blended.curvature().is_some())
+        .flat_map(|(i, _)| [(i, SupportSide::Left), (i, SupportSide::Right)])
+        .collect();
+    let proven = pm_trace::map_slots_until(
+        Module::Operations,
+        &checks,
+        |&(i, side)| {
+            pieces[i]
+                .spring_zone(world, side)
+                .expect("only fitted curvature strips are checked")
+        },
+        Result::is_err,
+    );
+    let mut zones = Vec::with_capacity(proven.len());
+    for zone in proven {
+        zones.push(zone?);
+    }
+    let (pairs, _) = checks.as_chunks::<2>();
+    let (sides, _) = zones.as_chunks::<2>();
+    for ([(i, _), _], &both) in pairs.iter().zip(sides) {
+        pieces[*i].zones = Some(Arc::new(both));
+    }
+    Ok(())
+}
+
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap. `along`
 /// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met. `later`
 /// are the edges the call rounds in later rounds, on the body as it is now: an end of a chain where such an edge goes on
@@ -4110,9 +4147,7 @@ pub(super) fn trace(
         match trace_reaching(world, chains, later, &options, &farther, along, &mut first) {
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
-                    for piece in &mut traced.pieces {
-                        piece.verify_springs(world)?;
-                    }
+                    verify_springs(&mut traced.pieces, world)?;
                     traced.first_rejection = first;
                 }
                 return Ok(tracing);
