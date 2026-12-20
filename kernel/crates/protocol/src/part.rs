@@ -728,8 +728,8 @@ pub enum ReplyBody {
     /// changed or inserted feature lie.
     Previewed {
         /// The objects that show what the edited feature adds to its input: faces on new surfaces and new construction
-        /// planes, or the faces whose boundary changed if it adds no surface. A face that is only trimmed is absent if
-        /// the feature adds a surface. Later features are outside this preview. Mesh quality has no influence.
+        /// planes, points and Curves, or the Faces whose boundary changed if it adds no Surface. Trimming alone
+        /// leaves a Face out if a new Surface exists. Later features and mesh quality have no influence.
         changed_objects: Vec<NameId>,
         /// The part with the change, as the feature tree shows it.
         part: PartView,

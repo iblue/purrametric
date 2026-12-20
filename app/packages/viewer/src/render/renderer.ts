@@ -613,6 +613,8 @@ export class Renderer {
       } else {
         this.drawGhost(frame.ghost, this.ghostLayer, models, shading, lines);
       }
+      // A construction curve has no faces or edges. Like the applied curve it shows through the model.
+      this.drawLines(frame.ghost.curves, frame.ghost.states, this.ghostLayer.edges, lines, 'over');
     }
     if (active !== null) {
       const scale =

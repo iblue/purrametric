@@ -325,16 +325,16 @@ fn face_mesh(
     }
 }
 
-/// The preview objects that show what a feature adds to its input: the faces on new surfaces and the new planes and
-/// points. A
-/// fillet thus reports its blends, not the faces it trims. A feature that adds no surface, e.g. the union of two
+/// The preview objects that show what a feature adds to its input: the Faces on new Surfaces and the new construction
+/// planes, points and Curves. A fillet thus reports its blends, not the Faces it trims.
+/// A feature that adds no surface, e.g. the union of two
 /// existing bodies, only changes boundaries, so that it reports the faces whose boundary changed: they are then all
 /// there is to see. Removed faces have no surviving representation. Worlds of separate families share no identities,
 /// so that all preview faces are new to the input then.
 ///
 /// # Cost
 /// One topology comparison ([`World::faces_on_new_surfaces`], at most also [`World::changed_faces`]), and O(planes² +
-/// points²).
+/// points² + Curves²) name or value comparisons.
 pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: &mut NameTable) -> Vec<NameId> {
     let world = current.world();
     let faces = if world.faces().same_family(previous.world().faces()) {
@@ -359,6 +359,12 @@ pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: 
     for point in current.points() {
         if !previous.points().any(|candidate| candidate == point) {
             changed.insert(names.id(&point.name));
+        }
+    }
+    // A construction Curve is named by its feature. Its input state precedes that feature, also on replacement.
+    for curve in current.curves() {
+        if !previous.curves().any(|candidate| candidate.name() == curve.name()) {
+            changed.insert(names.id(curve.name()));
         }
     }
     changed.into_iter().collect()

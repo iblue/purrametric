@@ -9742,13 +9742,21 @@ fn a_helix_about_a_circle_is_shown_fails_on_its_size_hides_and_survives_the_file
         start_angle: 0.0,
         reverse: false,
     };
-    let (inserted, views) = part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert {
-            spec: helix(circle, 2.0),
-            expressions: Vec::new(),
-        },
+    let edit = FeatureEdit::Insert {
+        spec: helix(circle, 2.0),
+        expressions: Vec::new(),
+    };
+    let ReplyBody::Previewed {
+        changed_objects, views, ..
+    } = ui.send(RequestBody::Preview {
+        edit: edit.clone(),
         quality: None,
-    }));
+    })
+    else {
+        panic!("a preview of the Helix")
+    };
+    assert_eq!(changed_objects, [views[0].curves[0].name]);
+    let (inserted, views) = part(ui.send(RequestBody::Edit { edit, quality: None }));
     let name = inserted.features[1].name;
     assert_eq!(inserted.features[1].spec, helix(circle, 2.0));
     assert_eq!(inserted.features[1].status, FeatureStatus::Ok);
