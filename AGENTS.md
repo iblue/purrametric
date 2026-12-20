@@ -20,9 +20,7 @@ We implement and improve. We check performance and robustness and improve them, 
 
 **Clean or not at all.** No hack, no quick fix, no workaround. We are in a phase where it matters that every piece of code does exactly what it should and handles all cases robustly. Make decisions that hold for a long time, to reach the goal of being on par with a commercial kernel.
 
-**Be bold.** When it is clear that the architecture or the idea is weak, when it becomes apparent that something does not hold up or turns into a collection of special solutions, refactor. If necessary, rip it out and rebuild it completely. In the individual case this requires good judgment and careful weighing. If you are not sure what would be right, report your concerns and stop.
-
-**No further special rule.** Before every fix, check what it would add to the code. If it would be one more case distinction in an existing decision, one more rule in a chain of rules whose precedence comes from their order in the code, or a threshold or constant justified by a single part, test or bug report, then the principle is missing. Do not build the fix. Stop and report: which decision is affected, which rules already exist there, which single rule would replace them, and what the rebuild costs. This stop is the expected work, not an abort; it takes precedence over any instruction to continue, including a wakeup. A green test is not a goal: a fix is done when it follows from a rule that also explains the cases that already existed.
+**Be bold.** When it is clear that the architecture or the idea is weak, when it becomes apparent that something does not hold up or turns into a collection of special solutions, refactor. If necessary, rip it out and rebuild it completely. In the individual case this requires good judgment and careful weighing.
 
 **DRY:** Before a function is written, search for the one that already does it. If it is not sufficient, it is extended where it lives. Two implementations of the same algorithm are an architectural error. A conversion takes place in exactly one place. To quickly check which functions already exist and how they work, you can use the inline documentation; it should usually already be built. See [doc/writing-docs.md](doc/writing-docs.md).
 
@@ -34,7 +32,7 @@ We implement and improve. We check performance and robustness and improve them, 
 
 **Documentation**: See [doc/writing-docs.md](doc/writing-docs.md). Documentation for new functions is mandatory.
 
-**Tests:** Every public function has unit tests for the normal case and for the special cases its description names. A special case is tested against the general case.
+**Tests:** Every public function has unit tests for the normal case and for the special cases its description names. Test optimizations against the general case.
 
 ## Kernel (Rust)
 
@@ -69,7 +67,7 @@ Do not create memories unless I explicitly ask for it. Rules for the project bel
 
 **Plans:** A plan begins with the goal and the principle by which it is built; below that stand the open points. Measurements and history go at the end or in the commit message. Progress is measured against the principle, not by the number of tests that still fail.
 
-**Continuing:** Whoever continues after an interruption, a summary of the context or a wakeup first reads the goal and principle in the plan and checks the next open point against them. If it follows from the principle, work goes on. If it would be a further special rule, "No further special rule" applies. If the user last said to wait, we wait.
+**Continuing:** Whoever continues after an interruption, a summary of the context or a wakeup first reads the goal and principle in the plan and checks the next open point against them. Continue the work unless the user last said to wait.
 
 Always call `rm` with full paths, e.g. `rm /path/to/repository/kernel/x.log` instead of `rm x.log` or `rm $dir/x.log`. A relative path or a variable makes the user approve the command by hand.
 
@@ -83,9 +81,7 @@ Always call `pgrep -f` with a square bracket in the pattern, e.g. `pgrep -f "[h]
 
 **Costs:** Every decision about data layout or algorithm names its costs (complexity, memory per object, allocations) for a realistic World (as the module `arena` in `pm-arena` describes it). Inner loops do without allocation and without dynamic calls.
 
-**Principle before cases:** A decision with more than two cases (e.g. where a contact curve ends and what caps a blend) has a general rule from which the cases follow, and a complete table of the cases. Both are written in a Markdown under `doc/` before code for it is created or extended, and the user signs it off. The code implements the rule: it collects the candidates and decides by the one rule. The precedence between cases never results from the order in the code.
-
-**Special cases:** A special case is an optimization: within the tolerance it delivers the same as the general case and is tested against it. Cases without a general case are not special cases but a missing principle.
+**Decisions:** Document the rule and case table for decisions with more than two cases under `doc/`. Make the criteria for choosing among candidates explicit and independent of enumeration order.
 
 **DRY:** This is a large project. To avoid doing things more than once, always check whether the functionality already exists.
 
