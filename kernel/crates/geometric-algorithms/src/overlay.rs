@@ -5,31 +5,38 @@
 //! corner of the base (a point in space, a point at another stage) interpolates it within that triangle: the pieces lie
 //! on the triangles of the base wherever the base is carried.
 //!
-//! **Pieces.** A piece is the part of a triangle of the cover within a triangle of the base, clipped against the three
+//! **Pieces.** A piece is the part of a triangle of a cover within a triangle of the base, clipped against the three
 //! sides of the base triangle (Sutherland–Hodgman; the intersection of two triangles is convex) and split into a fan.
-//! Which side of a side a corner lies on is decided exactly ([`orient`]); a corner on the side is kept, so that a cover
-//! triangle that only touches a base triangle leaves at most a piece without area. A base triangle without area holds
-//! nothing.
+//! Which side of a side a corner lies on is decided exactly ([`orient`]), and where a side of the piece crosses a side
+//! of the base triangle the share along it comes from the same exact orientations ([`crossing_share`]); a corner on
+//! the side is kept, so that a cover triangle that only touches a base triangle leaves at most a piece without area. A
+//! base triangle without area holds nothing.
 //!
-//! **Regions.** The cover of a region is the triangulation of its polygons alone. A triangle of the base that no side of
-//! a polygon touches lies wholly inside the region or wholly outside, and so do all that hang together with it through
-//! sides of such triangles: one of them tells for all, and each inside is one piece, the triangle itself. Only the
-//! triangles the boundary touches are cut by the cover. So a region has as many pieces as the base has triangles in it,
-//! and a few more along its boundary, however fine the polygons are.
+//! **Regions.** A triangle of the base that no side of the polygons touches lies wholly inside the region or wholly
+//! outside, and so do all that hang together with it through sides of such triangles: one of them tells for all, and
+//! each inside is one piece, the triangle itself. A triangle the boundary touches is cut by the sides that touch it and
+//! by nothing else: they and its corners are triangulated (constrained Delaunay, the sides kept as sides), and every
+//! triangle of that triangulation that overlaps it is a cover triangle, its piece taken where the region lies on it.
+//! That is told by the sides themselves, since the region lies on their left: a triangle of the triangulation with such
+//! a side on the base triangle lies on the side's left or right, and one beside it across a side that is none of the
+//! boundary's, both meeting on the base triangle, lies where it lies. Every decision is taken on the points given, by
+//! the exact orientation; only the corners of the clipped pieces are computed. So a region has one piece per triangle of
+//! the base in it, and in a triangle its boundary touches a number bounded by the sides that touch that triangle.
 //!
 //! **Cost** for b triangles of the base: a box tree over them and their neighbours, O(b log b), once. An overlay with c
 //! triangles of a cover: per triangle of the cover a query of the tree, and per triangle of the base its box meets a clip
-//! of O(1), and with each piece of p corners p corners and p − 2 triangles. A region with s sides: its triangulation, per
-//! side a query of the tree, O(b) for the triangles untouched with O(s) per set of them that hangs together, and per
-//! triangle touched a query of a tree over the triangulation and a clip per triangle whose box it meets.
+//! of O(1), and with each piece of p corners p corners and p − 2 triangles. A region with s sides: per side a query of
+//! the tree, O(b) for the triangles untouched with O(s) per set of them that hangs together, and per triangle touched by
+//! k sides a triangulation of k + 3 points and a few more, O(k log k) with its allocations, and a clip per triangle of it
+//! that overlaps the base triangle, O(k) of them.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::{Add, Mul};
 
-use pm_numerics::{Box3, BoxTree, Vec2, clamp_exact, orient};
+use pm_numerics::{Box2, Box3, BoxTree, Vec2, compare_exact, crossing_share, orient};
 
-use crate::{Polygon, Triangulation, TriangulationError};
+use crate::{Polygon, Side, Triangulation, TriangulationError};
 
 /// A corner of the overlay: a point within a triangle of the base.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,15 +185,16 @@ impl OverlayBase {
         overlay
     }
 
-    /// The part of this base inside an odd number of the polygons `polygons` (module doc): every triangle no side of a
+    /// The part of this base within the region the polygons `polygons` bound (module doc): every triangle no side of a
     /// polygon touches whole, the others cut. The pieces come in the order of the triangles of the base, each turning
     /// counterclockwise.
     ///
     /// # Preconditions
-    /// The corners of the polygons are finite.
+    /// The corners of the polygons are finite; the region lies left of every side, so that its winding number is 1
+    /// inside it and 0 outside (outer polygons counterclockwise, holes clockwise, none overlapping another).
     ///
     /// # Errors
-    /// [`TriangulationError::Crossing`] where two sides of the polygons cross ([`Triangulation::new`]).
+    /// [`TriangulationError::Crossing`] where two sides of the polygons that touch one triangle of the base cross.
     ///
     /// # Cost
     /// See the module.
@@ -205,26 +213,31 @@ impl OverlayBase {
     /// assert!(within.corners.iter().all(|corner| corner.triangle == 0));
     /// ```
     pub fn within(&self, polygons: &[Polygon]) -> Result<Overlay, TriangulationError> {
-        let triangulation = Triangulation::new(polygons)?;
-        let cover: Vec<[Vec2; 3]> = triangulation
-            .triangles()
-            .map(|t| triangulation.corners(t).map(|v| triangulation.point(v)))
+        let sides: Vec<[Vec2; 2]> = polygons
+            .iter()
+            .flat_map(|p| (0..p.points.len()).map(|k| [p.points[k], p.points[(k + 1) % p.points.len()]]))
             .collect();
-        let cover_tree = BoxTree::new(cover.iter().map(|t| box_of(t)).collect());
-        let mut touched = vec![false; self.corners.len()];
+        // Every side with each triangle of the base it touches, in the order of the triangles.
+        let mut touching: Vec<(usize, usize)> = Vec::new();
         let mut near = Vec::new();
-        for polygon in polygons {
-            for (k, &a) in polygon.points.iter().enumerate() {
-                let b = polygon.points[(k + 1) % polygon.points.len()];
-                self.tree.query_into(&box_of(&[a, b]), &mut near);
-                for &t in &near {
-                    touched[t] = touched[t] || touches(&self.corners[t], a, b);
-                }
-            }
+        for (s, side) in sides.iter().enumerate() {
+            self.tree.query_into(&box_of(side), &mut near);
+            touching.extend(
+                near.iter()
+                    .filter(|&&t| touches(&self.corners[t], side[0], side[1]))
+                    .map(|&t| (t, s)),
+            );
+        }
+        touching.sort_unstable();
+        let mut touched = vec![false; self.corners.len()];
+        for &(t, _) in &touching {
+            touched[t] = true;
         }
         let whole = self.untouched_within(&touched, polygons);
         let mut overlay = Overlay::default();
         let mut clip = Clip::default();
+        let mut cuts = touching.chunk_by(|a, b| a.0 == b.0);
+        let mut cutting = Vec::new();
         for t in 0..self.corners.len() {
             if whole[t] {
                 let order = if self.turning[t] == Ordering::Greater {
@@ -239,10 +252,12 @@ impl OverlayBase {
                 }));
                 overlay.triangles.extend([first, first + 1, first + 2]);
             } else if touched[t] {
-                cover_tree.query_into(&box_of(&self.corners[t]), &mut near);
-                for &c in &near {
-                    self.add_piece(t, &cover[c], &mut clip, &mut overlay);
-                }
+                let cut = cuts
+                    .next()
+                    .expect("the sides touching the triangles come in the order of the triangles");
+                cutting.clear();
+                cutting.extend(cut.iter().map(|&(_, s)| sides[s]));
+                self.add_cut(t, &cutting, &mut clip, &mut overlay)?;
             }
         }
         Ok(overlay)
@@ -277,6 +292,89 @@ impl OverlayBase {
         within
     }
 
+    /// Adds the part of triangle `t` of this base within the region whose sides that touch it are `near` to `overlay`
+    /// (module doc): of the triangulation of its corners and these sides, every triangle that overlaps it and lies in
+    /// the region, clipped to it.
+    ///
+    /// # Errors
+    /// [`TriangulationError::Crossing`] where two of the sides cross.
+    ///
+    /// # Cost
+    /// See the module.
+    fn add_cut(
+        &self,
+        t: usize,
+        near: &[[Vec2; 2]],
+        clip: &mut Clip,
+        overlay: &mut Overlay,
+    ) -> Result<(), TriangulationError> {
+        let (corners, turning) = (self.corners[t], self.turning[t]);
+        if turning == Ordering::Equal {
+            return Ok(());
+        }
+        let local = Triangulation::new(&cut_polygons(&corners, near))?;
+        let points = |l: u32| local.corners(l).map(|v| local.point(v));
+        let slots = local.triangles().max().map_or(0, |l| l as usize + 1);
+        let mut meets = vec![Meeting::Apart; slots];
+        for l in local.triangles() {
+            meets[l as usize] = meeting(&corners, turning, &points(l), Ordering::Greater);
+        }
+        // Whether a triangle of the triangulation that meets the base triangle lies in the region: told by a side of
+        // the boundary on the base triangle, and handed on across the other sides on it.
+        let mut inside: Vec<Option<bool>> = vec![None; slots];
+        let mut pending = Vec::new();
+        let on_the_base = |l: u32, i: usize| {
+            let (x, y) = Triangulation::side_ends(local.corners(l), i);
+            let (p, q) = (local.point(x), local.point(y));
+            touches(&corners, p, q).then_some((p, q))
+        };
+        for l in local.triangles() {
+            if meets[l as usize] == Meeting::Apart {
+                continue;
+            }
+            for i in 0..3 {
+                if local.side(l, i) == Side::Interior {
+                    continue;
+                }
+                let Some((p, q)) = on_the_base(l, i) else {
+                    continue;
+                };
+                // The triangle lies left of p → q, as every triangle of the triangulation turns counterclockwise.
+                settle(&mut inside[l as usize], left_of_region(near, p, q), &mut pending, l);
+            }
+        }
+        while let Some(l) = pending.pop() {
+            let here = inside[l as usize];
+            for i in 0..3 {
+                if local.side(l, i) != Side::Interior || on_the_base(l, i).is_none() {
+                    continue;
+                }
+                let Some((m, _)) = local.across(l, i) else {
+                    continue;
+                };
+                if meets[m as usize] != Meeting::Apart {
+                    settle(
+                        &mut inside[m as usize],
+                        here.expect("a pending triangle is settled"),
+                        &mut pending,
+                        m,
+                    );
+                }
+            }
+        }
+        for l in local.triangles() {
+            if meets[l as usize] == Meeting::Overlapping
+                && inside[l as usize].expect(
+                    "every triangle of the triangulation that overlaps the base triangle is reached from a side of the \
+                     boundary on it, through sides on it",
+                )
+            {
+                self.add_piece(t, &points(l), clip, overlay);
+            }
+        }
+        Ok(())
+    }
+
     /// Adds the part of `triangle`, a triangle of a cover, within triangle `b` of this base to `overlay`, if any.
     ///
     /// # Cost
@@ -307,6 +405,97 @@ impl OverlayBase {
         for k in 1..piece.len() as u32 - 1 {
             overlay.triangles.extend([first, first + k, first + k + 1]);
         }
+    }
+}
+
+/// How two triangles with area meet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Meeting {
+    /// They share no point.
+    Apart,
+    /// They share points of their rims only.
+    Touching,
+    /// Their insides share a point.
+    Overlapping,
+}
+
+/// How the triangles `a` and `b`, which have area and turn as `turning_a` and `turning_b` say, meet: apart where all of
+/// one lies beyond the line of a side of the other, on its outer side; touching where all of one lies there or on that
+/// line; overlapping otherwise. Two convex polygons whose insides, or the polygons themselves, do not meet have a line
+/// between them through a side of one of them, so that these six lines decide; exact.
+fn meeting(a: &[Vec2; 3], turning_a: Ordering, b: &[Vec2; 3], turning_b: Ordering) -> Meeting {
+    let mut overlapping = true;
+    for (sides, turning, other) in [(a, turning_a, b), (b, turning_b, a)] {
+        for i in 0..3 {
+            let beside = other.map(|x| orient(sides[i], sides[(i + 1) % 3], x));
+            if beside.iter().all(|&side| side == turning.reverse()) {
+                return Meeting::Apart;
+            }
+            if beside.iter().all(|&side| side != turning) {
+                overlapping = false;
+            }
+        }
+    }
+    if overlapping {
+        Meeting::Overlapping
+    } else {
+        Meeting::Touching
+    }
+}
+
+/// The polygons whose triangulation cuts the triangle `corners` by the sides `near` of a region (module doc): a box
+/// around all of them as the region, which every point lies strictly inside; each corner as a polygon of one point;
+/// and each side as a polygon of its two ends, whose two sides run either way between them, so that the side is a side
+/// of the triangulation and bounds nothing of the box.
+fn cut_polygons(corners: &[Vec2; 3], near: &[[Vec2; 2]]) -> Vec<Polygon> {
+    let bounds = Box2::from_points(corners.iter().chain(near.iter().flatten()).copied());
+    let margin = Vec2::new(bounds.diagonal(), bounds.diagonal());
+    let (lo, hi) = (bounds.min - margin, bounds.max + margin);
+    let polygon = |points: Vec<Vec2>| Polygon {
+        splittable: vec![false; points.len()],
+        points,
+    };
+    let mut polygons = Vec::with_capacity(1 + corners.len() + near.len());
+    polygons.push(polygon(vec![lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]));
+    polygons.extend(corners.iter().map(|&c| polygon(vec![c])));
+    polygons.extend(near.iter().map(|side| polygon(side.to_vec())));
+    polygons
+}
+
+/// True if the region whose sides are `near` lies left of the way from `p` to `q`, a side of a triangulation along one
+/// of them: if that side runs the same way. The four points lie on one line, so that the sign of the dot product of
+/// their differences is exact.
+///
+/// # Preconditions
+/// p and q lie on one of the sides.
+fn left_of_region(near: &[[Vec2; 2]], p: Vec2, q: Vec2) -> bool {
+    let on = |[a, b]: [Vec2; 2], x: Vec2| orient(a, b, x) == Ordering::Equal && Box2::from_points([a, b]).contains(x);
+    let &[a, b] = near
+        .iter()
+        .find(|&&side| on(side, p) && on(side, q))
+        .expect("a side of the triangulation that is a side of the boundary lies along one of the sides");
+    compare_exact(
+        (q - p).dot(b - a),
+        0.0,
+        "the dot product of differences of exactly collinear points, whose sign rounding keeps",
+    ) == Ordering::Greater
+}
+
+/// Settles `state`, the side of the region a triangle `l` lies on, as `inside`, and has it handed on (`pending`) if it
+/// was open.
+///
+/// # Preconditions
+/// A settled state is `inside`: the polygons bound the region on their left.
+fn settle(state: &mut Option<bool>, inside: bool, pending: &mut Vec<u32>, l: u32) {
+    match *state {
+        None => {
+            *state = Some(inside);
+            pending.push(l);
+        }
+        Some(settled) => assert_eq!(
+            settled, inside,
+            "a triangle lies on one side of the region, as the polygons bound it on their left"
+        ),
     }
 }
 
@@ -354,11 +543,7 @@ fn clipped(polygon: &[Vec2], p: Vec2, q: Vec2, kept: &mut Vec<Vec2>) {
             (sa, sb),
             (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
         ) {
-            // The share of b where the side from a to b meets the line; the signs decided exactly, the distances
-            // rounded, so that it is held within the side.
-            let (da, db) = ((q - p).cross(a - p), (q - p).cross(b - p));
-            let share = clamp_exact(da / (da - db), 0.0, 1.0, "a share along a side, held within it");
-            kept.push(a + (b - a) * share);
+            kept.push(a + (b - a) * crossing_share(p, q, a, b));
         }
     }
 }
@@ -539,7 +724,7 @@ mod tests {
         }
     }
 
-    /// A regular polygon of `n` corners about `center`.
+    /// A regular polygon of `n` corners about `center`, counterclockwise.
     fn ring(center: Vec2, radius: f64, n: usize) -> Polygon {
         let corners: Vec<(f64, f64)> = (0..n)
             .map(|k| {
@@ -548,6 +733,12 @@ mod tests {
             })
             .collect();
         polygon(&corners)
+    }
+
+    /// The polygon run the other way round.
+    fn reversed(mut polygon: Polygon) -> Polygon {
+        polygon.points.reverse();
+        polygon
     }
 
     /// The overlay of the base with the triangulation of `polygons`: the general way to the part within them.
@@ -574,7 +765,11 @@ mod tests {
     fn a_region_has_on_every_triangle_the_area_the_overlay_with_its_triangulation_has() {
         // A ring with a hole that holds an island, over grids turned both ways, and a region reaching beyond the grid.
         let middle = Vec2::new(2.1, 1.9);
-        let nested = [ring(middle, 1.6, 48), ring(middle, 1.0, 31), ring(middle, 0.4, 12)];
+        let nested = [
+            ring(middle, 1.6, 48),
+            reversed(ring(middle, 1.0, 31)),
+            ring(middle, 0.4, 12),
+        ];
         let beyond = [polygon(&[(1.3, -2.0), (9.0, 1.1), (2.2, 7.0)])];
         // Along the sides and through the corners of the triangles of the grid.
         let on_the_grid = [polygon(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (2.0, 3.0), (1.0, 2.0)])];
@@ -627,6 +822,92 @@ mod tests {
             Err(TriangulationError::Crossing)
         );
         assert_eq!(OverlayBase::new(&base, &triangles).within(&[]), Ok(Overlay::default()));
+    }
+
+    /// The most pieces the cut of a triangle of the base by k sides of a region gives: the triangulation of its 3
+    /// corners, the 2k ends of the sides and the 4 corners of the box around them, 2 (7 + 2k) − 6 triangles as the 4
+    /// corners of the box bound its hull, each clipped to the triangle into a polygon of at most 6 corners, a fan of 4.
+    fn most_pieces(k: usize) -> usize {
+        4 * (2 * (7 + 2 * k) - 6)
+    }
+
+    /// A fan of triangles from the first corner of the regular polygon of `n` corners about `center`: a mesh of the
+    /// polygon without a point inside it, as a planar Face has, every triangle with a side on the rim.
+    fn fan(center: Vec2, radius: f64, n: usize) -> (Vec<Vec2>, Vec<u32>) {
+        let points = ring(center, radius, n).points;
+        let triangles = (1..n as u32 - 1).flat_map(|k| [0, k, k + 1]).collect();
+        (points, triangles)
+    }
+
+    #[test]
+    fn a_region_along_the_rim_of_a_fan_is_cut_by_the_sides_that_touch_each_triangle_alone() {
+        // The fan of a polygon of 40 corners, and the region of the circle through them sampled at 57 other points with
+        // two holes, a circle sampled at 23 points about the middle and a small one near the rim: every triangle of the
+        // fan touches the boundary, at least at the corner all share. Each has the area the overlay with the triangulation of the region
+        // gives it, and pieces bounded by the sides that touch it, where the overlay has many more.
+        let middle = Vec2::new(0.3, -0.2);
+        let (base, triangles) = fan(middle, 3.0, 40);
+        let region = [
+            ring(middle, 3.0, 57),
+            reversed(ring(middle, 1.0, 23)),
+            reversed(ring(Vec2::new(2.4, -0.4), 0.1, 9)),
+        ];
+        let prepared = OverlayBase::new(&base, &triangles);
+        let within = prepared.within(&region).expect("simple polygons");
+        assert_within(&within);
+        let found = area_per_triangle(&within, &base, &triangles);
+        let general = general(&base, &triangles, &region);
+        let expected = area_per_triangle(&general, &base, &triangles);
+        for (t, (a, b)) in found.iter().zip(&expected).enumerate() {
+            assert!((a - b).abs() < 1e-12, "triangle {t}: {a} against {b}");
+        }
+        let sides: Vec<[Vec2; 2]> = region
+            .iter()
+            .flat_map(|p| (0..p.points.len()).map(|k| [p.points[k], p.points[(k + 1) % p.points.len()]]))
+            .collect();
+        let mut pieces = vec![0; triangles.len() / 3];
+        for t in within.triangles.chunks(3) {
+            pieces[within.corners[t[0] as usize].triangle as usize] += 1;
+        }
+        for (t, &count) in pieces.iter().enumerate() {
+            let touching = sides
+                .iter()
+                .filter(|[a, b]| touches(&prepared.corners[t], *a, *b))
+                .count();
+            assert!(touching > 0, "triangle {t} touches the boundary");
+            assert!(
+                count <= most_pieces(touching),
+                "triangle {t}: {count} pieces, {touching} sides"
+            );
+        }
+        let (count, overlaid) = (within.triangles.len() / 3, general.triangles.len() / 3);
+        assert!(
+            2 * count < overlaid,
+            "{count} triangles against {overlaid} of the overlay"
+        );
+    }
+
+    #[test]
+    fn two_triangles_meet_apart_touching_or_overlapping_whichever_way_they_turn() {
+        let t = [Vec2::ZERO, Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0)];
+        let at = |points: [(f64, f64); 3]| points.map(|(x, y)| Vec2::new(x, y));
+        for (other, expected) in [
+            (at([(3.0, 3.0), (4.0, 3.0), (3.0, 4.0)]), Meeting::Apart),
+            (at([(2.0, 0.0), (3.0, 0.0), (2.0, 1.0)]), Meeting::Touching),
+            (at([(1.0, 1.0), (2.0, 2.0), (0.0, 2.0)]), Meeting::Touching),
+            (at([(0.5, 0.5), (3.0, 0.5), (0.5, 3.0)]), Meeting::Overlapping),
+            (at([(0.2, 0.2), (0.4, 0.2), (0.2, 0.4)]), Meeting::Overlapping),
+            (at([(1.5, 1.5), (3.0, 0.5), (3.0, 3.0)]), Meeting::Apart),
+        ] {
+            let turned = [other[0], other[2], other[1]];
+            let turning = orient(other[0], other[1], other[2]);
+            assert_eq!(meeting(&t, Ordering::Greater, &other, turning), expected, "{other:?}");
+            assert_eq!(
+                meeting(&turned, turning.reverse(), &t, Ordering::Greater),
+                expected,
+                "{other:?} turned"
+            );
+        }
     }
 
     #[test]
