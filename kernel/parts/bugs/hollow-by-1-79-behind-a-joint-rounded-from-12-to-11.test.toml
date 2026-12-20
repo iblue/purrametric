@@ -1,0 +1,19 @@
+description = "The joint of report 183834 rounded with a straight course from 12 to 11, hollowed by 1.79: the Edge creased by 0.030 rad between the pieces closes at its ends, and the plan holds its image under one piece to 1.027e-3 of the offset of the other, beyond what an Edge holds (1e-3). The plan stopped with EdgeLost; the next plan intersects the offsets there instead, as from the thickness 1.78 on, while by 1.75 the image is held to 9.99e-4."
+
+# Checked by hand: the counts as for report 183834. Hollowed by the 23 thicknesses from 0.5 to 3.5, among them 1.75,
+# 1.78, 1.79, 1.80 and 1.81, the volume follows A·t − H·t² + K·t³/3 (the formula of Steiner) to 9e-8 with
+# A = 39422.8594, the area of the kept faces to 1.0e-7 of it (42422.3223 of the solid less the caps π · 30² and
+# π · 7.4²); between 1.75, where the Edge is the image, and 1.78, where it is cut, the volume steps by 1.3e-7 of
+# itself against that polynomial. The centroid lies in the plane of the spout, y = 0 to the asymmetry of the control
+# places.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 38
+vertices = 24
+genus = 1
+volume = 67987.99660976097
+area = 76372.76416803658
+centroid = [9.269687142229692, -0.0002634348452935966, 50.91055861130699]

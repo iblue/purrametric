@@ -1,0 +1,19 @@
+description = "The joint of report 183834 rounded with a straight course from 12 to 11.9, hollowed by 2: the Edges between the pieces of the round are creased by up to 0.003 rad between their ends. Their images lie on the offsets of the faces beside them within 1.2·10⁻⁵, while the image under one face lies 6.1·10⁻³ off the image under the other; across such a crease the offsets cross at a grazing angle, at which their intersection was lost."
+
+# Checked by hand: the solid before the Hollow has 10 faces, 19 edges and 12 vertices (report 183833); open at the top
+# and at the end of the spout it keeps 8, each with its image, and two faces of the rims: 18 faces, 38 edges and 24
+# vertices, twice those of the solid, genus 1. Hollowed by 0.25, 0.5, 1, 1.5 and 2 the volume follows
+# A·t − H·t² + K·t³/3 (the formula of Steiner) to 1.6·10⁻⁴ with A = 39420.9514, the area of the kept faces to 1.2·10⁻⁸
+# of it (42420.4188 of the solid less the caps π · 30² and π · 7.4²). The centroid lies in the plane of the spout,
+# y = 0 to the asymmetry of the control places.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 38
+vertices = 24
+genus = 1
+volume = 75623.47135837619
+area = 76077.30176067028
+centroid = [9.196582866431921, -0.00013629582518993657, 50.92353278350832]

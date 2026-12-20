@@ -1,0 +1,21 @@
+description = "Bug report 2026-12-19-183834: the joint of report 183833 with a straight course between 12 and 11, hollowed by 2: at each control place the two pieces of the round meet in an Edge that is tangent at its ends and creased by up to 0.03 rad between them. The Edges were flagged smooth, and the Hollow failed with EdgeLost. Where the round creases by 0.0028 rad the Edge is the image under one piece, which lies 9·10⁻⁶ from the offset of the other; where it creases by 0.03 rad the plan holds the image only to 1.2·10⁻³, beyond any tolerance, and the walls of the two pieces meet where their offsets cut."
+
+# Checked by hand: the solid before the Hollow has 10 faces (report 183833); open at the top and at the end of the
+# spout it keeps 8, each with its image, and two faces of the rims: 18 faces, 19 edges on each side of the wall, 12
+# vertices each, genus 1. The volume by the formula of Steiner from the mesh of the solid before the Hollow (its kept
+# faces: area 39369.4, integral of the mean curvature 820.27, of the Gauss curvature 2.02) is 75463 at the thickness 2,
+# 0.22 % below this one, as the mesh lies inside the curved faces; the mesh of the result has 75501. On that mesh the
+# vertices of the inner faces lie 1.99 from the solid at the median, 1.86 to 2.06 between the percentiles 1 and 99,
+# the chords of the mesh of the solid. The centroid lies in the plane of the spout, y = 0 to the asymmetry of the
+# control places.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 38
+vertices = 24
+genus = 1
+volume = 75626.35960808715
+area = 76080.19015249108
+centroid = [9.197158168605728, -0.00027267769838920604, 50.9227762278778]

@@ -1,0 +1,18 @@
+description = "The joint of report 183833 with a smooth course between 12 and 7, hollowed by 2: the course is stationary at each control place, so the two pieces of the round are tangent there and their walls meet along the image of their common Edge."
+
+# Checked by hand: the counts as for report 183834 (18 faces, 38 edges, 24 vertices, genus 1). The volume by the
+# formula of Steiner from the mesh of the solid before the Hollow (area 39375.8, integral of the mean curvature 820.88,
+# of the Gauss curvature 2.01) is 75473 at the thickness 2, 0.22 % below this one as for report 183834; the mesh of
+# the result has 75493. The inner faces lie 1.98 from the solid at the median, 1.86 to 2.04 between the percentiles 1
+# and 99.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 38
+vertices = 24
+genus = 1
+volume = 75640.10665540484
+area = 76093.93715014696
+centroid = [9.201432854536296, -0.0005498553310918518, 50.9203636910603]

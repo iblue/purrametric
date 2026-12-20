@@ -1,0 +1,234 @@
+{
+  "test": "bugs/report-183834-hollow-behind-a-straight-course-creased-at-its-control-places",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 38,
+      "vertices": 24,
+      "genus": 1,
+      "volume": 75626.35968318839,
+      "area": 76080.19015234435,
+      "centroid": [
+        9.197158197204498,
+        -0.0002726797989491866,
+        50.9227761588746
+      ],
+      "min": [
+        -101.85965115937654,
+        -101.85965115937654,
+        -36.26429331463864
+      ],
+      "max": [
+        186.1396481693909,
+        101.85965115937654,
+        229.64847549663287
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4, Sketch 3 / Arc 4, Sketch 4 / Arc 4), Loft 2 · Side(Sketch 6 / Circle 1, Sketch 7 / Circle 1, Sketch 8 / Circle 1, Sketch 9 / Circle 1))) ‹Fillet 1: Twin, Rank 1›",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4, Sketch 3 / Arc 4, Sketch 4 / Arc 4), Loft 2 · Side(Sketch 6 / Circle 1, Sketch 7 / Circle 1, Sketch 8 / Circle 1, Sketch 9 / Circle 1))) ‹Fillet 1: Twin, Rank 2›",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4, Sketch 3 / Arc 4, Sketch 4 / Arc 4), Loft 2 · Side(Sketch 6 / Circle 1, Sketch 7 / Circle 1, Sketch 8 / Circle 1, Sketch 9 / Circle 1))) ‹Fillet 1: Twin, Rank 1›)",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4, Sketch 3 / Arc 4, Sketch 4 / Arc 4), Loft 2 · Side(Sketch 6 / Circle 1, Sketch 7 / Circle 1, Sketch 8 / Circle 1, Sketch 9 / Circle 1))) ‹Fillet 1: Twin, Rank 2›)",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4, Sketch 3 / Arc 4, Sketch 4 / Arc 4))",
+        "Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›))",
+        "Hollow 1 · Offset(Loft 2 · Side(Sketch 6 / Circle 1, Sketch 7 / Circle 1, Sketch 8 / Circle 1, Sketch 9 / Circle 1))",
+        "Loft 1 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Arc 1 Left, Sketch 4 / Arc 2 Left, Sketch 4 / Arc 3 Left, Sketch 4 / Arc 4 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2, Sketch 4 / Arc 2)",
+        "Loft 1 · Side(Sketch 1 / Arc 3, Sketch 2 / Arc 3, Sketch 3 / Arc 3, Sketch 4 / Arc 3)",
+        "Loft 1 · Side(Sketch 1 / Arc 4, Sketch 2 / Arc 4, Sketch 3 / Arc 4, Sketch 4 / Arc 4)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Loft 2 · End(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 1 Left)›)",
+        "Loft 2 · Side(Sketch 6 / Circle 1, Sketch 7 / Circle 1, Sketch 8 / Circle 1, Sketch 9 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 3208,
+        "Fits": 16,
+        "MatrixRounds": 112,
+        "Projections": 240,
+        "QuadratureIntervals": 48,
+        "RootSteps": 224,
+        "SurfaceEvaluations": 524
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "MatrixRounds": 2
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {
+        "CurveEvaluations": 13,
+        "MatrixRounds": 2,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Plane 5",
+      "counters": {
+        "CurveEvaluations": 23,
+        "MatrixRounds": 2,
+        "NewtonSolves": 1,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Plane 6",
+      "counters": {
+        "CurveEvaluations": 22,
+        "MatrixRounds": 2,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Plane 7",
+      "counters": {
+        "CurveEvaluations": 13,
+        "MatrixRounds": 2,
+        "Projections": 1
+      }
+    },
+    {
+      "feature": "Sketch 9",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "Loft 2",
+      "counters": {
+        "CandidatePairs": 36,
+        "Classifications": 3,
+        "CurveEvaluations": 111774,
+        "CurveSurfaceIntersections": 17,
+        "FaceIntersections": 11,
+        "LeafCopies": 7,
+        "MarchingSteps": 128,
+        "MatrixRounds": 12,
+        "NewtonSolves": 316,
+        "NewtonSteps": 525,
+        "Projections": 182,
+        "QuadratureIntervals": 48,
+        "RootSteps": 8,
+        "SubdivisionPairs": 1407,
+        "SurfaceEvaluations": 29680,
+        "SurfaceIntersections": 11
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1172,
+        "Classifications": 14,
+        "CurveEvaluations": 144247,
+        "CurveSurfaceIntersections": 16,
+        "Fits": 10,
+        "LeafCopies": 32,
+        "MatrixRounds": 2238,
+        "NewtonSolves": 2546,
+        "NewtonSteps": 1374,
+        "NotConverged": 2,
+        "Projections": 416,
+        "QuadratureIntervals": 28002,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 34406
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 425,
+        "CurveEvaluations": 599030,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 6,
+        "Fits": 11,
+        "IsolationParts": 21644,
+        "LeafCopies": 13,
+        "MarchingSteps": 1621,
+        "MatrixRounds": 8083,
+        "NewtonSolves": 8584,
+        "NewtonSteps": 8389,
+        "NotConverged": 13,
+        "Projections": 5180,
+        "QuadratureIntervals": 2637,
+        "RootSteps": 2996,
+        "SubdivisionPairs": 7856,
+        "SurfaceEvaluations": 2229044,
+        "SurfaceIntersections": 25
+      }
+    }
+  ]
+}

@@ -7,7 +7,7 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Cylinder, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, acos, sqrt};
+use pm_numerics::{Vec2, Vec3, acos, sin_cos, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
 
@@ -225,6 +225,61 @@ fn faces_tangent_along_their_edge_keep_it_between_their_offsets() {
             })
             .expect("a face on a cylinder");
         assert!(near(round, radius));
+    }
+}
+
+/// Two walls 10 long and 30 high that meet in a crease at the angle `angle`, as one sheet: the wall in y = 0 over x
+/// from −10 to 0, facing −y, and the wall from the origin along (cos α, sin α, 0), facing (sin α, −cos α, 0).
+fn creased_walls(world: &mut World, angle: f64) -> BodyId {
+    let (sin, cos) = sin_cos(angle);
+    let c = [
+        Vec3::new(-10.0, 0.0, 0.0),
+        Vec3::ZERO,
+        Vec3::new(10.0 * cos, 10.0 * sin, 0.0),
+        Vec3::new(10.0 * cos, 20.0, 0.0),
+        Vec3::new(-10.0, 20.0, 0.0),
+    ];
+    let loops = [ProfileLoop {
+        segments: (0..c.len())
+            .map(|i| segment(c[i], c[(i + 1) % c.len()], i as u32 + 1))
+            .collect(),
+        corners: c.to_vec(),
+    }];
+    let body = extruded(world, 1, 0.0, &loops, 30.0);
+    let walls = [-Vec3::Y, Vec3::new(sin, -cos, 0.0)];
+    let gone: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| !walls.iter().any(|w| f.normal(f.inner_point()).coincides(*w, 1e-9)))
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(world.delete_faces(&gone), vec![body]);
+    body
+}
+
+#[test]
+fn a_crease_whose_faces_part_at_its_ends_is_where_their_offsets_cross() {
+    // By 2, the image of the crease under the wall in y = 0 is the line through (0, −2), that under the other wall the
+    // line through 2 · (sin α, −cos α), and each lies off the offset of the other wall by 2 · (1 − cos α): at α = 0.003
+    // 9.0·10⁻⁶, within what an edge holds (MAX_LOCAL_TOL, 10⁻³), at α = 0.05 2.5·10⁻³, beyond it. Either way the walls
+    // part at the ends of the crease as in its middle, so that the images of a vertex there lie 4 · sin(α / 2) apart:
+    // the vertex is no image, and neither is the edge. It is the line in which the offsets cross, through
+    // (2 · tan(α / 2), −2), 0.003 from either image at α = 0.003.
+    for angle in [0.003, 0.05] {
+        let mut world = World::new();
+        let body = creased_walls(&mut world, angle);
+        let skin = skin_of(&mut world, body, 2.0);
+        let crease = world
+            .body(skin)
+            .edges()
+            .find(|e| e.lanes().count() == 2)
+            .expect("the crease");
+        let at = crease.curve().eval(0.5 * (crease.t0() + crease.t1()));
+        let (sin, cos) = sin_cos(0.5 * angle);
+        assert!(
+            near(at.x, 2.0 * sin / cos) && near(at.y, -2.0),
+            "where the offsets cross at {angle}: {at:?}"
+        );
     }
 }
 

@@ -1,0 +1,79 @@
+{
+  "test": "bugs/hollow-by-0-5-outside-a-cylinder-that-goes-on-as-a-cone-drafted-by-1-degree",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 7,
+      "edges": 6,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 1438.9037921983459,
+      "area": 5788.588498407127,
+      "centroid": [
+        -7.78947419160899e-16,
+        2.0878037797221212e-15,
+        2.1749587010485465
+      ],
+      "min": [
+        -10.5,
+        -10.5,
+        -20.0
+      ],
+      "max": [
+        10.5,
+        10.5,
+        20.5
+      ],
+      "faceNames": [
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›",
+        "Hollow 1 · Offset(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))",
+        "Hollow 1 · Offset(Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›)",
+        "Hollow 1 · Offset(Extrude 2 · Side(Sketch 2 / Circle 1) ‹Extrude 2: Twin, Around(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))›)",
+        "Hollow 1 · Side(Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 21,
+        "CurveEvaluations": 458,
+        "FaceIntersections": 1,
+        "IsolationParts": 4,
+        "Projections": 73,
+        "SurfaceEvaluations": 241,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 10,
+        "CurveEvaluations": 465,
+        "FaceIntersections": 5,
+        "IsolationParts": 880,
+        "LeafCopies": 8,
+        "NewtonSolves": 18,
+        "Projections": 43,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 505,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

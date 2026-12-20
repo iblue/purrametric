@@ -73,7 +73,7 @@ use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, FaceExtent, settle_uncertain};
+use pm_face_algorithms::{Containment, FaceExtent, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, Hints, IntersectionBranch,
@@ -91,8 +91,8 @@ use pm_numerics::{
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec, LoopReroute, LoopSpec,
-    VertexId, World,
+    BlendKind, BlendSide, BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec, LoopReroute,
+    LoopSpec, VertexId, World,
 };
 use pm_trace::Module;
 
@@ -1764,21 +1764,18 @@ impl Boundary<'_> {
                 // A section that crosses its supports leaves sharp edges there, and a cross curve is smooth only where the
                 // faces on both sides are tangent: inside a tangential chain, not at a corner or a kink.
                 SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) if rims[i].bounds_chord(traced) => Some(false),
-                SheetCurveKind::Cross if rims[i].bounds_chord(traced) => {
+                SheetCurveKind::Cross => {
                     for e in pieces_of(&split_pieces, curve_edges[i]) {
                         if world.edges().try_get(e).is_some() {
-                            let edge = world.edge(e);
-                            let tangent = edge.lanes().count() == 2
-                                && matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Smooth);
-                            world.edge_mut(e).set_smooth(tangent);
+                            // The measurement takes a flag for its answer: it is asked of the edge without one.
+                            world.edge_mut(e).set_smooth(false);
+                            let smooth = joins_across_the_section(world.edge(e));
+                            world.edge_mut(e).set_smooth(smooth);
                         }
                     }
                     None
                 }
-                SheetCurveKind::Contact(..)
-                | SheetCurveKind::Off(..)
-                | SheetCurveKind::Cross
-                | SheetCurveKind::RunOut(..) => Some(true),
+                SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::RunOut(..) => Some(true),
                 SheetCurveKind::Cap(..) => Some(false),
                 SheetCurveKind::OnEdge(edge)
                     if traced.pieces.iter().any(|piece| piece.rolls_on.contains(&Some(edge))) =>
@@ -2734,6 +2731,30 @@ impl RimUses {
                 .is_some_and(|piece| !piece.blended.contacts_tangential())
         })
     }
+}
+
+/// Whether the two bands that share the cross section along `edge` are tangent to each other along it, what its flag
+/// records.
+///
+/// By construction where every band at it is the arc of a ball of one radius along its whole piece
+/// ([`pm_geometry::BlendSection::constant_size`]): both are there the envelope of balls of that radius, whose normal
+/// is the radius of the arc they share, and so is the corner face of such bands, whose ball is theirs. They share the
+/// arc within the tolerance of their joint, so that their normals may differ by more than a measurement admits. Not
+/// for a constant width, whose ball changes its radius with the opening of the supports, nor for a conic or another
+/// curve of the section, whose normal is not its radius. Otherwise by measurement
+/// ([`FaceAlgorithmsEdgeRef::joins_smoothly_along`]): where the radius changes at a rate that jumps at the section, or
+/// at one rate where the path of the balls changes its curvature, the bands are tangent at both contact points and
+/// open between them; two chords are tangent where their planes agree.
+///
+/// # Cost
+/// O(1) between constant bands, that of the measurement otherwise.
+fn joins_across_the_section(edge: EdgeRef<'_>) -> bool {
+    let rolled = edge.faces().all(|face| match face.blend() {
+        Some(BlendKind::Section(section, _)) => section.constant_size().is_some(),
+        Some(BlendKind::Corner) => true,
+        Some(BlendKind::End) | None => false,
+    });
+    rolled || edge.joins_smoothly_along(super::CONVEXITY_SAMPLES)
 }
 
 /// The contact curve that the continuation across a smooth edge `c` ([`SheetCurveKind::ExtensionAcross`]) ends: the
