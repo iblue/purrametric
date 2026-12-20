@@ -2856,14 +2856,15 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
 /// contact curve of the piece there, a corner from B6; an edge of a support, or its continuation beyond its vertex,
 /// meets it where it crosses that contact curve, a corner from B2 or the end of the continuation. The points per
 /// (piece, curve), each question asked once: the hints of the cuts of the piece with the faces on whose surfaces the
-/// curves lie (stage 1) and with the pieces of the curves (stage 3).
+/// curves lie (stage 1) and with the pieces of the curves (stage 3). The pairs are asked side by side, up to the first
+/// that fails in their order, and taken in that order, so that the table and the failure are those of the serial order.
 ///
 /// # Errors
 /// [`BlendError::IntersectionFailed`].
 ///
 /// # Cost
-/// One intersection of a curve and a surface per piece and curve whose boxes meet; per point of a curve on the surface
-/// of a support a projection onto each contact curve of the piece on it.
+/// One intersection of a curve and a surface per piece and curve whose boxes meet, on the threads of the pool; per point
+/// of a curve on the surface of a support a projection onto each contact curve of the piece on it.
 fn rim_events(
     world: &World,
     traced: &Traced,
@@ -2879,60 +2880,75 @@ fn rim_events(
         .iter()
         .map(|c| c.curve.bounding_box(c.t0, c.t1).expanded(c.tol))
         .collect();
+    let pairs: Vec<(usize, usize)> = (0..traced.pieces.len())
+        .flat_map(|i| (0..sheet.curves.len()).map(move |k| (i, k)))
+        .filter(|&(i, k)| {
+            boxes[k].intersects(&bands[i].space)
+                && !rims[k]
+                    .blends(traced)
+                    .any(|j| j == i || !bands[j].crosses.is_disjoint(&bands[i].crosses))
+                && !sheet.curves[k].kind.lies_on_any(world, &passed[i])
+        })
+        .collect();
+    // Whether the point `x` of the curve `k` at `t` lies where the piece `i` touches the surface of a face the curve
+    // lies on along a contact curve, at the place of the curve there.
+    let touch = |(i, k): (usize, usize), t: f64, x: Vec3| {
+        let c = &sheet.curves[k];
+        c.kind.faces_on(world).any(|(g, on)| {
+            on_supports[i].get(&g).is_some_and(|&sides| {
+                let at = on.map(|pcurve| pcurve.eval(t));
+                at_its_contact(world, &traced.pieces[i], (g, sides), (x, at.as_slice()), c.tol)
+            })
+        })
+    };
+    // The intersection of the curve `k` with the piece `i`. A curve of the sheet lying on the piece over its whole
+    // range lies along a contact curve of the piece where it lies on the surface of that support, the touch, and has
+    // no event (none, the contact curve of a neighbour at a mitre on their common support). Any other fails as it
+    // failed when the intersection gave no section on a blend surface: the sewing has no events for it yet.
+    let asked = map_slots_until(
+        Module::Operations,
+        &pairs,
+        |&(i, k)| {
+            let (surface, c) = (&traced.pieces[i].blended.surface, &sheet.curves[k]);
+            let x = c.curve.intersect_surface(surface, c.t0, c.t1, bands[i].region, c.tol)?;
+            if !lies_wholly_within(&x, (c.t0, c.t1), surface) {
+                return Ok(Some(x));
+            }
+            let middle = c.curve.eval((c.t0 + c.t1) / 2.0);
+            if touch((i, k), (c.t0 + c.t1) / 2.0, middle) {
+                Ok(None)
+            } else {
+                Err(IntersectionError::Unsupported(middle))
+            }
+        },
+        Result::is_err,
+    );
+    let mut asked = asked.into_iter();
     let mut events: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-    for (i, piece) in traced.pieces.iter().enumerate() {
-        let region = bands[i].region;
-        for (k, c) in sheet.curves.iter().enumerate() {
-            if !boxes[k].intersects(&bands[i].space) {
-                continue;
-            }
-            let joined = rims[k]
-                .blends(traced)
-                .any(|j| j == i || !bands[j].crosses.is_disjoint(&bands[i].crosses));
-            if joined || c.kind.lies_on_any(world, &passed[i]) {
-                continue;
-            }
-            let fail = |why| {
-                let j = rims[k].pieces().min().expect("a rim on another band bounds a piece");
-                failed(piece.edge, SewPartner::Sheet(sheet.pieces[j].cell), why)
-            };
-            let x = c
-                .curve
-                .intersect_surface(&piece.blended.surface, c.t0, c.t1, region, c.tol)
-                .map_err(fail)?;
-            // Whether the point of the curve at `t` lies where the blend touches the surface of a face the curve lies on
-            // along a contact curve, at the place of the curve there.
-            let touch = |t: f64, x: Vec3| {
-                c.kind.faces_on(world).any(|(g, on)| {
-                    on_supports[i].get(&g).is_some_and(|&sides| {
-                        let at = on.map(|pcurve| pcurve.eval(t));
-                        at_its_contact(world, piece, (g, sides), (x, at.as_slice()), c.tol)
-                    })
-                })
-            };
-            // A curve of the sheet lying on the piece over its whole range lies along a contact curve of the piece
-            // where it lies on the surface of that support, the touch, and has no event (the contact curve of a
-            // neighbour at a mitre on their common support). Any other fails as it failed when the intersection gave
-            // no section on a blend surface: the sewing has no events for it yet.
-            if lies_wholly_within(&x, (c.t0, c.t1), &piece.blended.surface) {
-                let middle = (c.t0 + c.t1) / 2.0;
-                if touch(middle, c.curve.eval(middle)) {
-                    continue;
-                }
-                return Err(fail(IntersectionError::Unsupported(c.curve.eval(middle))));
-            }
-            for p in x.points {
-                let place = piece.locate(p.uv, p.position, c.tol);
-                if place != PiecePlace::Outside && !touch(p.t, p.position) {
-                    points.push(SewPoint {
-                        position: p.position,
-                        tol: c.tol,
-                        vertex: None,
-                        on_edge: Some((curve_edges[k], p.t)),
-                        hint: place == PiecePlace::Inside,
-                    });
-                    events.entry((i, k)).or_default().push(points.len() - 1);
-                }
+    for &(i, k) in &pairs {
+        let (piece, c) = (&traced.pieces[i], &sheet.curves[k]);
+        let fail = |why| {
+            let j = rims[k].pieces().min().expect("a rim on another band bounds a piece");
+            failed(piece.edge, SewPartner::Sheet(sheet.pieces[j].cell), why)
+        };
+        let Some(x) = asked
+            .next()
+            .expect("every pair up to the first that fails is asked")
+            .map_err(fail)?
+        else {
+            continue;
+        };
+        for p in x.points {
+            let place = piece.locate(p.uv, p.position, c.tol);
+            if place != PiecePlace::Outside && !touch((i, k), p.t, p.position) {
+                points.push(SewPoint {
+                    position: p.position,
+                    tol: c.tol,
+                    vertex: None,
+                    on_edge: Some((curve_edges[k], p.t)),
+                    hint: place == PiecePlace::Inside,
+                });
+                events.entry((i, k)).or_default().push(points.len() - 1);
             }
         }
     }
