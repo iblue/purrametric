@@ -33,9 +33,10 @@
 //! no mesh of its own: only its boundary, the lanes of its Faces of the imprint sampled to the quality of the view
 //! ([`AnalysisWorld::boundary_meshes`]), translated by whole periods into the parameter layout of the patch and laid
 //! onto the main turn ([`Flattening::laid_region`](pm_geometric_algorithms::Flattening::laid_region)). All regions
-//! share the samples, so that two beside each other meet. Where two sides of a boundary cross in the flat, because
-//! they lie closer than the chord, all are sampled at half the chord, and so on until none cross. A Face with the same
-//! boundary before and after the imprint is the laid Face, whose triangles are its pieces.
+//! share the samples, so that two beside each other meet. Where two sides of the boundary of a Face cross in the flat,
+//! because they lie closer than the chord, that Face asks for its boundary from a finer chord, as a Face whose loops
+//! cross in its parameters does ([`finer_boundary_chord`]), until none cross. A Face with the same boundary before and
+//! after the imprint is the laid Face, whose triangles are its pieces.
 //!
 //! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh),
 //! three normals per laid triangle, and per Edge of a join one polyline laid
@@ -48,7 +49,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use pm_analysis::{AnalysisFaceRef, AnalysisWorld, FINEST_BOUNDARY_CHORD, MeshQuality};
+use pm_analysis::{AnalysisFaceRef, AnalysisWorld, MeshQuality, finer_boundary_chord};
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::{LaidMesh, LargestChange, Overlay, OverlayBase, OverlayCorner, TriangulationError};
 use pm_numerics::{Transform, Vec2, Vec3, compare_exact, equal_exact};
@@ -410,11 +411,11 @@ impl SurfaceRegions {
     }
 
     /// The pieces of the laid Faces under the Faces `faces` of the imprint, by Face: their boundaries sampled together
-    /// at `quality`, and all at half the chord again while two sides of the boundary of one of them cross in the flat
-    /// (module doc).
+    /// at `quality`, a Face whose boundary crosses itself in the flat again from a finer chord
+    /// ([`finer_boundary_chord`]) until none does (module doc).
     ///
-    /// Raises [`BugKind::Inconsistent`] with the names of the Faces whose boundaries still cross at
-    /// [`FINEST_BOUNDARY_CHORD`], at which the loops of a valid Face do not.
+    /// Raises [`BugKind::Inconsistent`] with the names of the Faces whose boundaries still cross at the finest chord,
+    /// at which the loops of a valid Face do not.
     fn cut(
         &self,
         placement: &SurfacePlacement,
@@ -429,15 +430,13 @@ impl SurfaceRegions {
                 .entry(cut.place)
                 .or_insert_with(|| OverlayBase::new(&on.flat, &on.triangles));
         }
-        let ids: Vec<FaceId> = faces.iter().map(|cut| cut.face).collect();
-        let mut chord = quality.chord();
+        let mut asked: Vec<(FaceId, f64)> = faces.iter().map(|cut| (cut.face, quality.chord())).collect();
         loop {
-            let boundaries = self
-                .world()
-                .boundary_meshes(&ids, MeshQuality::new(chord, quality.angle()));
+            let boundaries = self.world().boundary_meshes(&asked, quality);
             let mut pieces = BTreeMap::new();
-            let mut crossing = Vec::new();
-            for (cut, mut boundary) in faces.iter().zip(boundaries) {
+            let mut finest = Vec::new();
+            let mut crossed = false;
+            for ((cut, mut boundary), (_, chord)) in faces.iter().zip(boundaries).zip(&mut asked) {
                 if let Some(shift) = self.mesh_shift(cut.face) {
                     for uv in &mut boundary.uvs {
                         *uv = *uv + shift;
@@ -453,27 +452,26 @@ impl SurfaceRegions {
                     Ok(overlay) => {
                         pieces.insert(cut.face, overlay);
                     }
-                    Err(TriangulationError::Crossing) => crossing.push(self.world().face(cut.face).name().clone()),
+                    Err(TriangulationError::Crossing) => {
+                        crossed = true;
+                        match finer_boundary_chord(*chord) {
+                            Some(finer) => *chord = finer,
+                            None => finest.push(self.world().face(cut.face).name().clone()),
+                        }
+                    }
                 }
             }
-            if crossing.is_empty() {
-                return pieces;
-            }
-            let finest = compare_exact(
-                chord,
-                FINEST_BOUNDARY_CHORD,
-                "a chord halved from the quality against the finest one, which is the bound of the halving: a chord at \
-                 it is not halved again",
-            ) != Ordering::Greater;
-            if finest {
+            if !finest.is_empty() {
                 Bug::raise(
                     BugKind::Inconsistent,
                     Module::Features,
-                    crossing,
-                    format!("the boundaries of regions cross in the flat at a chord of {chord}"),
+                    finest,
+                    "the boundaries of regions cross in the flat at the finest chord".to_string(),
                 );
             }
-            chord /= 2.0;
+            if !crossed {
+                return pieces;
+            }
         }
     }
 

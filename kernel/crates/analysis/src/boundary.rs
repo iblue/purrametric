@@ -8,8 +8,8 @@
 //! A finer polyline brought in by a neighbour can cross another loop of a face where two of its loops lie closer
 //! than the chord. Such a face asks again from half its chord, the edges of the faces that asked are sampled anew,
 //! and the faces at every edge whose samples changed are built again, round after round, until no face crosses.
-//! Every round halves the chord of a face that crossed, and at [`FINEST_BOUNDARY_CHORD`] the loops of a valid face
-//! cannot cross, so the rounds end.
+//! Every round halves the chord of a face that crossed ([`finer_boundary_chord`]), and at
+//! [`FINEST_BOUNDARY_CHORD`](crate::FINEST_BOUNDARY_CHORD) the loops of a valid face cannot cross, so the rounds end.
 //!
 //! The result is a function of the faces of the set: every round treats all faces that crossed in it together, in
 //! the order of their IDs, and the faces of a round are built in parallel slots joined in that order. An update
@@ -28,7 +28,7 @@ use pm_topology::{EdgeId, EdgeRef, FaceId, World};
 use pm_trace::Module;
 
 use crate::mesh::MeshQuality;
-use crate::tessellate::{BoundaryRequest, EdgeSamples, FINEST_BOUNDARY_CHORD, PlaneRegion};
+use crate::tessellate::{BoundaryRequest, EdgeSamples, PlaneRegion, finer_boundary_chord};
 use pm_trace::map_slots;
 
 /// The shared samples of the edges of a set of faces.
@@ -64,9 +64,39 @@ impl Boundaries {
         faces: &[FaceId],
         quality: MeshQuality,
     ) -> (Boundaries, Vec<(FaceId, PlaneRegion<'w>)>) {
-        let mut boundaries = Boundaries::default();
         let asked: Vec<(FaceId, f64)> = faces.iter().map(|&f| (f, quality.chord())).collect();
-        let (own, build) = boundaries.ask(world, quality, &asked);
+        Boundaries::asked(world, &asked, quality)
+    }
+
+    /// The boundaries as [`Boundaries::new`] decides them, every face of `asked` asking from its chord there instead
+    /// of the chord of the quality: a face whose boundary crossed where it was used asks a finer one.
+    ///
+    /// # Preconditions
+    /// As for [`Boundaries::new`]; every chord is positive and at most the chord of `quality`.
+    ///
+    /// # Cost
+    /// As for [`Boundaries::new`].
+    pub(crate) fn asked<'w>(
+        world: &'w World,
+        asked: &[(FaceId, f64)],
+        quality: MeshQuality,
+    ) -> (Boundaries, Vec<(FaceId, PlaneRegion<'w>)>) {
+        let lowered = asked
+            .iter()
+            .filter(|&&(_, chord)| {
+                compare_exact(
+                    chord,
+                    quality.chord(),
+                    "a chord asked for against that of the quality, from which it is halved",
+                ) == Ordering::Less
+            })
+            .map(|&(f, _)| f)
+            .collect();
+        let mut boundaries = Boundaries {
+            lowered,
+            ..Boundaries::default()
+        };
+        let (own, build) = boundaries.ask(world, quality, asked);
         let regions = boundaries.settle(world, quality, own, build);
         (boundaries, regions)
     }
@@ -201,22 +231,15 @@ impl Boundaries {
                             .get(&f)
                             .expect("every face of the set has a request")
                             .chord();
-                        let finest = compare_exact(
-                            chord,
-                            FINEST_BOUNDARY_CHORD,
-                            "a chord halved from the quality against the finest one, which is the bound of the \
-                             halving: a chord at it is not halved again",
-                        ) != Ordering::Greater;
-                        if finest {
-                            let face = world.face(f);
+                        let finer = finer_boundary_chord(chord).unwrap_or_else(|| {
                             Bug::raise(
                                 BugKind::Inconsistent,
                                 Module::Analysis,
-                                vec![face.name().clone()],
+                                vec![world.face(f).name().clone()],
                                 format!("the loops of {f:?} cross with the samples shared with its neighbours"),
-                            );
-                        }
-                        asked.push((f, chord / 2.0));
+                            )
+                        });
+                        asked.push((f, finer));
                     }
                 }
             }

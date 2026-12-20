@@ -271,9 +271,10 @@ pub(crate) fn meshes_of(world: &World, faces: &[FaceId], quality: MeshQuality) -
 }
 
 /// See [`crate::AnalysisWorld::boundary_meshes`].
-pub(crate) fn boundary_meshes_of(world: &World, faces: &[FaceId], quality: MeshQuality) -> Vec<BoundaryMesh> {
-    let (_, regions) = Boundaries::new(world, faces, quality);
-    regions_of(&regions, faces)
+pub(crate) fn boundary_meshes_of(world: &World, faces: &[(FaceId, f64)], quality: MeshQuality) -> Vec<BoundaryMesh> {
+    let (_, regions) = Boundaries::asked(world, faces, quality);
+    let ids: Vec<FaceId> = faces.iter().map(|&(f, _)| f).collect();
+    regions_of(&regions, &ids)
         .into_iter()
         .map(PlaneRegion::boundary_mesh)
         .collect()

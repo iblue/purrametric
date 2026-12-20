@@ -28,7 +28,8 @@ use pm_trace::{
 use crate::check::CheckedObjects;
 use crate::prelude::*;
 use crate::{
-    DeepCheckError, FaceMesh, MassProperties, MeshQuality, Tessellation, TracedSurface, TracedTessellation, TracedWorld,
+    BoundaryMesh, DeepCheckError, FaceMesh, MassProperties, MeshQuality, Tessellation, TracedSurface,
+    TracedTessellation, TracedWorld,
 };
 
 pub(crate) fn name(n: u32) -> Name {
@@ -2174,7 +2175,9 @@ fn the_boundary_mesh_of_a_face_covers_the_parameters_its_mesh_covers_and_asks_no
             })
             .sum()
     };
-    let boundaries = world.boundary_meshes(&faces, quality());
+    let at_quality =
+        |faces: &[FaceId]| -> Vec<(FaceId, f64)> { faces.iter().map(|&f| (f, quality().chord())).collect() };
+    let boundaries = world.boundary_meshes(&at_quality(&faces), quality());
     assert_eq!(boundaries.len(), faces.len());
     for ((boundary, mesh), &f) in boundaries.iter().zip(world.meshes(&faces, quality())).zip(&faces) {
         let (found, expected) = (
@@ -2195,7 +2198,7 @@ fn the_boundary_mesh_of_a_face_covers_the_parameters_its_mesh_covers_and_asks_no
             pm_trace::TraceLevel::Spans,
             "Test".to_string(),
             pm_trace::monotonic_clock,
-            || world.boundary_meshes(faces, quality()),
+            || world.boundary_meshes(&at_quality(faces), quality()),
         );
         record
             .expect("recorded")
@@ -2203,6 +2206,49 @@ fn the_boundary_mesh_of_a_face_covers_the_parameters_its_mesh_covers_and_asks_no
             .get(pm_trace::Counter::CurveEvaluations)
     };
     assert!(work(&box_faces[..1]) < work(&box_faces));
+}
+
+#[test]
+fn a_face_asking_a_finer_chord_samples_its_boundary_finer_and_shares_the_samples_of_its_edges() {
+    // The mantle and the top of a cylinder, the mantle asking from a quarter of the chord: the mantle has more corners
+    // than at the chord, the top gets the finer samples of the rim it shares with the mantle, and both cover what they
+    // cover at the chord.
+    let mut world = World::new();
+    let cylinder = solid_cylinder(&mut world, 1.0, 2.0);
+    name_all(&mut world);
+    let faces: Vec<FaceId> = world.body(cylinder).faces().map(|f| f.id()).collect();
+    let mantle = faces
+        .iter()
+        .position(|&f| !matches!(world.face(f).surface(), pm_geometry::Surface::Plane(_)))
+        .expect("a mantle");
+    let top = (0..faces.len()).find(|&k| k != mantle).expect("a disc");
+    let chord = quality().chord();
+    let asked = |mantle_chord: f64| -> Vec<BoundaryMesh> {
+        let chords: Vec<(FaceId, f64)> = faces
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| (f, if k == mantle { mantle_chord } else { chord }))
+            .collect();
+        world.boundary_meshes(&chords, quality())
+    };
+    let (coarse, fine) = (asked(chord), asked(chord / 4.0));
+    assert!(fine[mantle].uvs.len() > coarse[mantle].uvs.len());
+    assert!(fine[top].uvs.len() > coarse[top].uvs.len());
+    let area = |b: &BoundaryMesh| -> f64 {
+        b.triangles
+            .chunks(3)
+            .map(|t| {
+                let [p, q, r] = [0, 1, 2].map(|k| b.uvs[t[k] as usize]);
+                (q - p).cross(r - p) / 2.0
+            })
+            .sum()
+    };
+    for k in [mantle, top] {
+        assert!(
+            (area(&fine[k]) - area(&coarse[k])).abs() < chord * area(&coarse[k]).abs(),
+            "face {k}"
+        );
+    }
 }
 
 #[test]

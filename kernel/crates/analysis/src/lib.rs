@@ -46,7 +46,7 @@ pub use surface_curvature::{
     CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
     PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,
 };
-pub use tessellate::FINEST_BOUNDARY_CHORD;
+pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::IntersectionError;
@@ -628,9 +628,12 @@ pub trait AnalysisWorld {
     /// cost that depends on the faces asked alone.
     ///
     /// # Parameters
-    /// - `faces`: the faces; they share the samples of the edges between them, and no other face at such an edge is
-    ///   asked for its own.
-    /// - `quality`: how far the polylines of the edges may deviate from their curves and turn from point to point.
+    /// - `faces`: the faces, each with the chord it samples its boundary from (at most the chord of `quality`; a finer
+    ///   one where its boundary crossed where it was used, [`finer_boundary_chord`]); they share the samples of the
+    ///   edges between them, each edge at the finest chord of its faces, and no other face at such an edge is asked
+    ///   for its own.
+    /// - `quality`: how far the polylines of the edges may turn from point to point, and the chord of the faces that
+    ///   ask for no finer one.
     ///
     /// # Returns
     /// One triangulation per face of `faces`.
@@ -641,7 +644,7 @@ pub trait AnalysisWorld {
     /// # Cost
     /// One or two triangulations of the boundary per face of `faces`, spread over the threads; none of any other face
     /// of their bodies.
-    fn boundary_meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<BoundaryMesh>;
+    fn boundary_meshes(&self, faces: &[(FaceId, f64)], quality: MeshQuality) -> Vec<BoundaryMesh>;
 
     /// The volume, the centroid and the inertia tensor about the centroid (density 1) of the region the faces `faces`
     /// enclose, by the divergence theorem over them as [`AnalysisBodyRef::mass_properties`] takes it over the faces of
@@ -1057,7 +1060,7 @@ impl AnalysisWorld for World {
         mesh::meshes_of(self, faces, quality)
     }
 
-    fn boundary_meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<BoundaryMesh> {
+    fn boundary_meshes(&self, faces: &[(FaceId, f64)], quality: MeshQuality) -> Vec<BoundaryMesh> {
         mesh::boundary_meshes_of(self, faces, quality)
     }
 

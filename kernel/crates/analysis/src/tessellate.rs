@@ -88,6 +88,31 @@ const LANE_PROBES: [f64; 3] = [0.25, 0.5, 0.75];
 /// cross there is not valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
 pub const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
 
+/// The chord at which a boundary is sampled again whose polygons crossed when it was sampled at `chord`, because two of
+/// its loops lie closer than the chord: half of it. None at or below [`FINEST_BOUNDARY_CHORD`], where the loops of a
+/// valid face do not cross, so that a crossing there is a bug of whoever made the face. The angle of the samples stays:
+/// two loops closer than the chord come apart with the chord.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_analysis::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
+///
+/// assert_eq!(finer_boundary_chord(0.1), Some(0.05));
+/// assert_eq!(finer_boundary_chord(FINEST_BOUNDARY_CHORD), None);
+/// ```
+pub fn finer_boundary_chord(chord: f64) -> Option<f64> {
+    let finest = compare_exact(
+        chord,
+        FINEST_BOUNDARY_CHORD,
+        "a chord halved from the quality against the finest one, which is the bound of the halving: a chord at it is \
+         not halved again",
+    ) != Ordering::Greater;
+    (!finest).then_some(chord / 2.0)
+}
+
 /// The plane the triangulation runs in: the conformal chart of the surface over `region` ([`Chart::conformal`]), in
 /// which a circle on the surface is a circle, so that the Delaunay criterion of the plane is that of the surface and
 /// a triangle well shaped in the chart is well shaped on the surface; stretched where the parameter lines are lines
@@ -763,16 +788,8 @@ impl<'w> PlaneRegion<'w> {
                 Err(TriangulationError::Crossing) => {
                     // The polylines of two loops cross because the loops lie closer than the chord: sample the
                     // boundary finer.
-                    let finest = compare_exact(
-                        chord,
-                        FINEST_BOUNDARY_CHORD,
-                        "a chord halved from the quality against the finest one, which is the bound of the halving: \
-                         a chord at it is not halved again",
-                    ) != Ordering::Greater;
-                    if finest {
-                        invalid_face(face, format!("its loops cross at a chord of {chord}"));
-                    }
-                    chord /= 2.0;
+                    chord = finer_boundary_chord(chord)
+                        .unwrap_or_else(|| invalid_face(face, format!("its loops cross at a chord of {chord}")));
                 }
             }
         }
