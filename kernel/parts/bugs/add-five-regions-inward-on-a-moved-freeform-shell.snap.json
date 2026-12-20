@@ -1,0 +1,314 @@
+{
+  "test": "bugs/add-five-regions-inward-on-a-moved-freeform-shell",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 45,
+      "edges": 98,
+      "vertices": 56,
+      "genus": 0,
+      "volume": 68525.82660769275,
+      "area": 47429.18246030368,
+      "centroid": [
+        -7.101763867068243,
+        -4.572515115892701,
+        20.01501385480995
+      ],
+      "min": [
+        -141.87620849206493,
+        -71.0547756190418,
+        -69.86163675557823
+      ],
+      "max": [
+        142.2564000155357,
+        80.42012713956895,
+        149.42626685389953
+      ],
+      "faceNames": [
+        "Extrude 2 · End(SurfaceSketch 2 · Region() ‹SurfaceSketch 2: Twin, Bounded(SurfaceSketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · End(SurfaceSketch 2 · Region() ‹SurfaceSketch 2: Twin, Bounded(SurfaceSketch 2 / Circle 2 Left)›)",
+        "Extrude 2 · End(SurfaceSketch 2 · Region() ‹SurfaceSketch 2: Twin, Bounded(SurfaceSketch 2 / Circle 3 Left)›)",
+        "Extrude 2 · End(SurfaceSketch 2 · Region() ‹SurfaceSketch 2: Twin, Bounded(SurfaceSketch 2 / Circle 4 Left)›)",
+        "Extrude 2 · End(SurfaceSketch 2 · Region() ‹SurfaceSketch 2: Twin, Bounded(SurfaceSketch 2 / Circle 5 Left)›)",
+        "Extrude 2 · Side(SurfaceSketch 2 / Circle 1)",
+        "Extrude 2 · Side(SurfaceSketch 2 / Circle 2)",
+        "Extrude 2 · Side(SurfaceSketch 2 / Circle 3)",
+        "Extrude 2 · Side(SurfaceSketch 2 / Circle 4)",
+        "Extrude 2 · Side(SurfaceSketch 2 / Circle 5)",
+        "Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))))",
+        "Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))))",
+        "Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))))",
+        "Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))))",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))))›",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Fillet 3 · Blend(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))) ‹Fillet 3: Twin, Around(Fillet 3 · Blend(Edge(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))›",
+        "Hollow 2 · Offset(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))))",
+        "Hollow 2 · Offset(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))))",
+        "Hollow 2 · Offset(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))))",
+        "Hollow 2 · Offset(Fillet 2 · Blend(Edge(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))), Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))))",
+        "Hollow 2 · Offset(Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))",
+        "Hollow 2 · Offset(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))",
+        "Hollow 2 · Offset(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))",
+        "Hollow 2 · Offset(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))",
+        "Hollow 2 · Offset(Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))))",
+        "Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))",
+        "Thicken 2 · Back(Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))",
+        "Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))",
+        "Thicken 2 · Side(Edge(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)), Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 132,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 317,
+        "LeafCopies": 4,
+        "MatrixRounds": 36,
+        "NewtonSolves": 25,
+        "Projections": 66,
+        "SurfaceEvaluations": 885
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 2240,
+        "LeafCopies": 7,
+        "NewtonSolves": 142,
+        "NewtonSteps": 12,
+        "Projections": 334,
+        "QuadratureIntervals": 28,
+        "SurfaceEvaluations": 3926
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 13,
+        "CurveEvaluations": 45487,
+        "IsolationParts": 3038,
+        "LeafCopies": 46,
+        "MarchingSteps": 286,
+        "NewtonSolves": 3213,
+        "NewtonSteps": 5951,
+        "NotConverged": 351,
+        "Projections": 405,
+        "QuadratureIntervals": 222,
+        "RootSteps": 266,
+        "SurfaceEvaluations": 126899,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "MoveFace 3",
+      "counters": {
+        "Classifications": 23,
+        "CurveEvaluations": 100604,
+        "IsolationParts": 2834,
+        "LeafCopies": 46,
+        "MarchingSteps": 381,
+        "NewtonSolves": 3820,
+        "NewtonSteps": 5786,
+        "NotConverged": 200,
+        "Projections": 2270,
+        "QuadratureIntervals": 501,
+        "RootSteps": 456,
+        "SurfaceEvaluations": 200430,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "MoveFace 4",
+      "counters": {
+        "Classifications": 51,
+        "CurveEvaluations": 43742,
+        "IsolationParts": 1672,
+        "LeafCopies": 46,
+        "MarchingSteps": 228,
+        "NewtonSolves": 2501,
+        "NewtonSteps": 3540,
+        "NotConverged": 85,
+        "Projections": 1987,
+        "QuadratureIntervals": 597,
+        "RootSteps": 346,
+        "SurfaceEvaluations": 160839,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 1682,
+        "LeafCopies": 17,
+        "NewtonSolves": 19,
+        "NewtonSteps": 20,
+        "Projections": 23,
+        "SurfaceEvaluations": 3000
+      }
+    },
+    {
+      "feature": "Freeform 2",
+      "counters": {
+        "CurveEvaluations": 407,
+        "LeafCopies": 4,
+        "MatrixRounds": 36,
+        "NewtonSolves": 37,
+        "NewtonSteps": 110,
+        "Projections": 63,
+        "QuadratureIntervals": 1008,
+        "SurfaceEvaluations": 7983
+      }
+    },
+    {
+      "feature": "Thicken 2",
+      "counters": {
+        "CurveEvaluations": 2774,
+        "LeafCopies": 5,
+        "NewtonSolves": 207,
+        "NewtonSteps": 194,
+        "Projections": 409,
+        "QuadratureIntervals": 54,
+        "SurfaceEvaluations": 5999
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 654,
+        "Classifications": 88,
+        "CurveEvaluations": 98217,
+        "CurveSurfaceIntersections": 70,
+        "Fits": 47,
+        "IsolationParts": 714,
+        "LeafCopies": 66,
+        "MarchingSteps": 759,
+        "MatrixRounds": 542,
+        "NewtonSolves": 8584,
+        "NewtonSteps": 14104,
+        "NotConverged": 7,
+        "Projections": 5984,
+        "RootSteps": 3164,
+        "SurfaceEvaluations": 194555,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Hollow 2",
+      "counters": {
+        "BlendSections": 565,
+        "Classifications": 42,
+        "CurveEvaluations": 514544,
+        "CurveSurfaceIntersections": 85,
+        "FaceIntersections": 8,
+        "Fits": 33,
+        "IsolationParts": 2175,
+        "LeafCopies": 20,
+        "MarchingSteps": 3037,
+        "MatrixRounds": 2532,
+        "NewtonSolves": 28789,
+        "NewtonSteps": 48907,
+        "NotConverged": 87,
+        "Projections": 13132,
+        "QuadratureIntervals": 1635,
+        "RootSteps": 10327,
+        "SubdivisionPairs": 1500,
+        "SurfaceEvaluations": 1290902,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 2806,
+        "Classifications": 116,
+        "CurveEvaluations": 113937,
+        "CurveSurfaceIntersections": 321,
+        "Fits": 112,
+        "LeafCopies": 96,
+        "MatrixRounds": 7235,
+        "NewtonSolves": 10802,
+        "NewtonSteps": 12205,
+        "NotConverged": 9,
+        "Projections": 6588,
+        "QuadratureIntervals": 16,
+        "RootSteps": 2815,
+        "SurfaceEvaluations": 222506
+      }
+    },
+    {
+      "feature": "SurfaceSketch 2",
+      "counters": {
+        "Classifications": 6,
+        "CurveEvaluations": 9884,
+        "Fits": 21,
+        "FlatteningSteps": 15,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 10,
+        "MatrixRounds": 10061,
+        "NewtonSolves": 1525,
+        "NewtonSteps": 1453,
+        "Projections": 1915,
+        "QuadratureIntervals": 310,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 136043
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 279,
+        "Classifications": 113,
+        "CurveEvaluations": 134922,
+        "CurveSurfaceIntersections": 148,
+        "FaceIntersections": 74,
+        "Fits": 5,
+        "LeafCopies": 82,
+        "MarchingSteps": 1270,
+        "MatrixRounds": 620,
+        "NewtonSolves": 5144,
+        "NewtonSteps": 7007,
+        "NotConverged": 59,
+        "Projections": 1590,
+        "QuadratureIntervals": 320,
+        "RootSteps": 979,
+        "SubdivisionPairs": 9750,
+        "SurfaceEvaluations": 281886,
+        "SurfaceIntersections": 74
+      }
+    }
+  ]
+}

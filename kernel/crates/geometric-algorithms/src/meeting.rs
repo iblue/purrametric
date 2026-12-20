@@ -185,6 +185,11 @@ impl MeetingPoint {
     /// the surfaces names, e.g. the place before the surfaces moved, may lie nearer to another common point of the
     /// three: within a cylinder moved across by more than its radius, nearer to its far side.
     ///
+    /// The initial feet come from the same tangent planes. Project the common point into each basis
+    /// (S_u, S_v) at `near` and hold the parameters within the Surface domain. This starts the foot of a
+    /// point beyond a straight continuation on that continuation, even where Newton from the old foot
+    /// would follow the curvature inside the old boundary. At an unresolved basis keep `near` itself.
+    ///
     /// # Parameters
     /// - `sides`: the three surfaces with the distance from each and (u, v) of the foot on each that the point is
     ///   sought beside. A plane through a point with the distance 0 and its origin for its foot holds the point
@@ -232,8 +237,8 @@ impl MeetingPoint {
         );
         let mut normals = [[0.0; 3]; 3];
         let mut levels = [0.0; 3];
-        for (k, side) in sides.iter().enumerate() {
-            let at = side.surface.derivatives(side.near.x, side.near.y, 1);
+        let tangents = sides.map(|side| side.surface.derivatives(side.near.x, side.near.y, 1));
+        for (k, (side, at)) in sides.iter().zip(&tangents).enumerate() {
             let normal = at.normal().ok_or(SolveError::Unheld)?;
             normals[k] = [normal.x, normal.y, normal.z];
             levels[k] = at.at(0, 0).dot(normal) + side.distance;
@@ -243,7 +248,13 @@ impl MeetingPoint {
         if !Box3::model_space().contains(start) {
             return Err(SolveError::Singular);
         }
-        MeetingPoint::at_distances(sides, start)
+        let mut predicted = sides;
+        for (side, at) in predicted.iter_mut().zip(&tangents) {
+            if let Some(step) = at.resolved_parameters_of(start - at.at(0, 0)) {
+                side.near = side.region().held(side.near + step);
+            }
+        }
+        MeetingPoint::at_distances(predicted, start)
     }
 
     /// The point at the distances of three surfaces of which the first two touch: where the branch of the points at

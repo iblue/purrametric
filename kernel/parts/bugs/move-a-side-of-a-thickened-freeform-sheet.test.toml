@@ -1,0 +1,12 @@
+description = "Move the side Face across both end walls of a thickened freeform sheet. The two lofts run on past their section ends, leaving one solid with six Faces."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 205121.11453337007
+area = 44087.07582618642
+centroid = [-24.031709683561232, 0.00000000000030183126748347265, 3.8277222848489014]

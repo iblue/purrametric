@@ -1,0 +1,12 @@
+description = "Add the five regions of the Surface Sketch in reverse by 6 mm on the moved freeform shell. The union must produce one valid solid."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 45
+edges = 98
+vertices = 56
+genus = 0
+volume = 68525.82660769275
+area = 47429.18246030368
+centroid = [-7.101763867068243, -4.572515115892701, 20.01501385480995]
