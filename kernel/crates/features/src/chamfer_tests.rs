@@ -574,6 +574,150 @@ fn where_only_two_chamfers_meet_the_corner_changes_nothing() {
     assert!((face.0 - mitre.0).abs() < 1e-9, "{face:?} {mitre:?}");
 }
 
+/// The references to the edges of the only body of the current state of `part` that run between the given points.
+fn edges_between(part: &Part, ends: &[(Vec3, Vec3)]) -> Vec<Reference> {
+    use pm_geometry::CurveEval;
+
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    ends.iter()
+        .map(|&(a, b)| {
+            body.edges()
+                .find(|e| {
+                    let (p, q) = (e.curve().eval(e.t0()), e.curve().eval(e.t1()));
+                    (p.dist(a) < EPS && q.dist(b) < EPS) || (p.dist(b) < EPS && q.dist(a) < EPS)
+                })
+                .map(|e| Reference::new(state, e.name().expect("named").clone()).expect("the edge exists"))
+                .unwrap_or_else(|| panic!("an edge from {a:?} to {b:?}"))
+        })
+        .collect()
+}
+
+/// `part` with the chamfer of `width` on `edges` with `corner`, regenerated: the volume after it and its faces.
+fn cut_with(mut part: Part, edges: Vec<Reference>, width: f64, corner: ChamferCorner) -> (f64, usize) {
+    let name = part.new_feature_name(Token::Chamfer);
+    let feature = ChamferFeature::new(
+        name,
+        vec![ChamferSet {
+            targets: edges,
+            measure: equal(width),
+        }],
+        true,
+    )
+    .with_corner(corner);
+    let at = part.insert(Feature::Chamfer(feature));
+    part.regenerate(at).expect("the chamfer regenerates");
+    let state = part.state_after(at).expect("computed");
+    (volume(&part, at), state.world().body(state.bodies()[0]).faces().count())
+}
+
+/// An L of 20 · 20 with the notch of 10 · 10 cut from its corner at (20, 20), on Top, extruded by 5; the edges at the
+/// corner of the lid in the notch: the concave edge up the notch and the two convex edges of the lid beside it.
+fn notched_block() -> (Part, Vec<Reference>) {
+    use crate::tests::{extrude_into, sketch_on};
+    use crate::thin_tests::polygon;
+    use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
+
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let corners = [
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 20.0),
+        (0.0, 20.0),
+    ];
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(crate::BasePlane::Top), &polygon(&corners));
+    extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("the L extrudes");
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let edges = edges_between(
+        &part,
+        &[
+            (at(10.0, 10.0, 0.0), at(10.0, 10.0, 5.0)),
+            (at(10.0, 10.0, 5.0), at(20.0, 10.0, 5.0)),
+            (at(10.0, 10.0, 5.0), at(10.0, 20.0, 5.0)),
+        ],
+    );
+    (part, edges)
+}
+
+/// A plate of 40 · 30 · 3 with a block of 10 · 10 standing on it from (15, 10) to (25, 20) up to 10; the edges at the
+/// foot of the block at (25, 20): the convex edge up the block and the two concave edges around its foot beside it.
+fn block_on_a_plate() -> (Part, Vec<Reference>) {
+    use crate::tests::{extrude, extrude_into, rectangle, region_reference, sketch_feature, sketch_on};
+    use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
+
+    let mut part = Part::new(std::sync::Arc::new(crate::tests::Collect::default()));
+    let (feature, _, _) = sketch_feature(&mut part, &rectangle(0.0, 0.0, 40.0, 30.0));
+    part.insert(feature);
+    part.regenerate(0).expect("the sketch regenerates");
+    let region = region_reference(&part, 0, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    part.insert(extrude(name, vec![region], 3.0));
+    part.regenerate(1).expect("the plate regenerates");
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(crate::BasePlane::Top),
+        &rectangle(15.0, 10.0, 10.0, 10.0),
+    );
+    let scope = vec![crate::tests::body_reference(&part, 1)];
+    extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::Add(scope),
+    )
+    .expect("the block stands on the plate");
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let edges = edges_between(
+        &part,
+        &[
+            (at(25.0, 20.0, 3.0), at(25.0, 20.0, 10.0)),
+            (at(25.0, 10.0, 3.0), at(25.0, 20.0, 3.0)),
+            (at(15.0, 20.0, 3.0), at(25.0, 20.0, 3.0)),
+        ],
+    );
+    (part, edges)
+}
+
+#[test]
+fn a_corner_of_one_concave_and_two_convex_chamfers_loses_the_pyramid_under_its_flat_face() {
+    // The band of the concave chamfer runs through to the lid between the two convex bands under the mitre. The flat
+    // face through the meetings of the contact lines takes away the pyramid over the end of that band, with its apex
+    // at the meeting on the lid: the end is the trapezoid w·√2 and 3w·√2 wide and w long, of area 2√2·w², and the
+    // apex lies 3w/√2 above it, 2w³.
+    let w = 1.0;
+    let (part, edges) = notched_block();
+    let (mitre, mitre_faces) = cut_with(part, edges, w, ChamferCorner::Mitre);
+    let (part, edges) = notched_block();
+    let (face, faces) = cut_with(part, edges, w, ChamferCorner::Face);
+    assert_eq!(faces, mitre_faces + 1, "the flat face at the corner");
+    assert!((mitre - face - 2.0 * w * w * w).abs() < 1e-6, "{mitre} {face}");
+}
+
+#[test]
+fn a_corner_of_two_concave_and_one_convex_chamfer_keeps_the_pyramid_under_its_flat_face() {
+    // The corner of the test above with the solid and the room around it trading places: the flat face fills the
+    // pyramid that the mitre leaves empty.
+    let w = 1.0;
+    let (part, edges) = block_on_a_plate();
+    let (mitre, mitre_faces) = cut_with(part, edges, w, ChamferCorner::Mitre);
+    let (part, edges) = block_on_a_plate();
+    let (face, faces) = cut_with(part, edges, w, ChamferCorner::Face);
+    assert_eq!(faces, mitre_faces + 1, "the flat face at the corner");
+    assert!((face - mitre - 2.0 * w * w * w).abs() < 1e-6, "{mitre} {face}");
+}
+
 #[test]
 fn a_new_chamfer_has_a_flat_corner_and_keeps_the_corner_it_is_given() {
     let name = Name::numbered(None, Token::Chamfer, 1);

@@ -1,6 +1,6 @@
 # The corner of chamfers
 
-**Status:** the flat corner is built since the corner face of chamfers (`chamfer_corner` in `pm-operations`); the choice of the mitre for a chamfer, and the rule that a translated chamfer asks for it, were decided on 2026-12-13 while building without the user, to be confirmed ([fwpart-compatibility.md](fwpart-compatibility.md), "Decided while building without the user").
+**Status:** the flat corner is built since the corner face of chamfers (`chamfer_corner` in `pm-operations`); the choice of the mitre for a chamfer, and the rule that a translated chamfer asks for it, were decided on 2026-12-13 while building without the user, to be confirmed ([fwpart-compatibility.md](fwpart-compatibility.md), "Decided while building without the user"). The flat corner of chamfers of both convexities was asked for by the user in the bug report of 2026-12-20 ("Should generate a proper cap like selected face") and built on the same day.
 
 ## Goal
 
@@ -10,14 +10,21 @@ What a chamfer builds where its chamfers end together at a vertex, so that a cha
 
 Two chamfers that end at a vertex and share a face there meet in their mitre: the line along which their two planes cut each other, from the point where their contact lines meet on the shared face. That is the general case at every vertex where chamfers end together.
 
-A vertex is a **closed corner** where three chamfers of one convexity end and every sharp edge at the vertex is one of them. At a closed corner the three mitres meet in the one point of the three chamfer planes, and the chamfer builds there, by its choice `corner`:
+A vertex is a **closed corner** where three chamfers end and every sharp edge at the vertex is one of them, whatever their convexities. The chamfer builds there, by its choice `corner`:
 
-- **Face** (the default): a flat triangle through the three points where the contact lines meet pairwise on the three faces at the vertex. It cuts off the point of the mitres; each band loses the triangle of its mitre beyond the corner.
-- **Mitre:** nothing more; the corner stays sharp, in the point of the three planes.
+- **Face** (the default): a flat triangle through the three points where the contact lines meet pairwise on the three faces at the vertex. Every contact line runs on its face up to its meeting point with the other contact line there, every band ends at the straight edge between the meeting points on its two faces, and the triangle closes the corner. The triangle faces out of the material on the side its edges run counterclockwise, as every face does.
+- **Mitre:** nothing more: the chamfers cut each other as they meet.
+
+The triangle follows from what the mitre leaves, by the same steps at every closed corner:
+
+- **One convexity:** the three mitres meet in the one point of the three chamfer planes, and the contact lines already meet on each face. The triangle cuts off the point of the mitres; each band loses the triangle of its mitre beyond the corner.
+- **Both convexities:** the chamfers are built in two rounds, the minority first (the single concave edge where two convex edges of an end face meet a notch). The band of the minority runs through to the third face between the two bands of the other convexity, which cut its end, and the contact lines of those two bands on the third face stop at it short of their meeting point. The contact lines run on to their meeting point, the band of the minority ends at the edge between its two meeting points, the bands of the other convexity grow up to the triangle, and the third face gives up the corner between its contact lines and the band of the minority. Against the mitre the corner loses the pyramid over the end of the band of the minority whose apex is the meeting point on the third face, where the minority is concave; where it is convex, it gains that pyramid (the solid and the room around it trade places, and with them the convexities).
 
 Four or more chamfers that close a corner have no plane through the points where their contact lines meet, except by chance. A flat corner is not defined there, so under Face such a vertex is refused, under Mitre the chamfers cut each other in the mitres of every two neighbours.
 
 For three equal chamfers of width w on three faces at right angles to each other, the triangle removes w³/12 more than the mitre: of the box of side w at the corner the mitre leaves the solid a + b ≥ w, b + c ≥ w, a + c ≥ w, of volume w³/4, the triangle the tetrahedron a + b + c ≥ 2w, of volume w³/6.
+
+For one concave and two convex chamfers of width w on three faces at right angles (the end of a block with a notch along it), the triangle removes 2w³ more than the mitre: the end of the band of the concave chamfer is the trapezoid between its contact lines, w·√2 wide where the convex contact lines on the two side faces cross it and 3w·√2 wide on the end face, w long, of area 2√2·w²; the meeting point on the end face lies 3w/√2 above its plane, and the pyramid holds 2w³. Two concave and one convex chamfer (the foot of a vertical edge of a block on a plate) keep 2w³ more than the mitre.
 
 ## Cases
 
@@ -25,9 +32,12 @@ For three equal chamfers of width w on three faces at right angles to each other
 |---|---|---|
 | two chamfers that share a face, another sharp edge at the vertex not cut | the mitre of the two | the same |
 | three chamfers of one convexity, every sharp edge at the vertex cut (a closed corner) | the triangle through the three meetings of the contact lines | the three mitres, meeting in the point of the three planes |
-| four or more chamfers of one convexity, every sharp edge cut | refused, `Unsupported.Vertex` | the mitres of every two neighbours |
+| three chamfers of both convexities, every sharp edge at the vertex cut (a closed corner) | the triangle through the three meetings of the contact lines, after both rounds | the two rounds in the order of the blend (`MixedOrder`): the band of the minority runs through to the third face |
+| four or more chamfers, every sharp edge cut | refused, `Unsupported.Vertex` | the mitres of every two neighbours |
 | three or more chamfers, another sharp edge at the vertex not cut | the mitres of every two neighbours | the same |
-| chamfers of both convexities | the two convexities in two rounds, in the order of the blend (`MixedOrder`) | the same |
+| chamfers of both convexities, no closed corner | the two convexities in two rounds, in the order of the blend (`MixedOrder`) | the same |
+
+The triangle is refused (`Unsupported.Vertex`) where the corner does not have this shape after the rounds: the three faces at the vertex and the band of each chamfer between two of them are not found next to the corner, a contact line that has to run on to its meeting point is not straight or does not meet the other one, the three meeting points do not span a plane, or a band does not hold the straight edge between its two meeting points (on a cone with different offsets it is no generator).
 
 ## What the reference and the earlier application build
 
@@ -40,9 +50,9 @@ A chamfer translated from the earlier application asks for the mitre, so that th
 
 ## Where it is built
 
-- `pm-operations`: `CornerStyle::Mitre` in `BlendOptions::corner` builds no corner face (`chamfer_corners` in the module `chamfer_corner`, `sphere_corner` in the module `trace`).
+- `pm-operations`: `CornerStyle::Mitre` in `BlendOptions::corner` builds no corner face (`chamfer_corners` in the module `chamfer_corner`, `sphere_corner` in the module `trace`). The closed corners are found on all chains before the first round and closed after the last one (`cut_corners`).
 - `pm-features`: `ChamferCorner` on `ChamferFeature` (`with_corner`, `corner`), passed to the blend as its corner style.
 - `pm-api` and `pm-protocol`: the field `corner` of the chamfer in the file, written only for the mitre, and in the protocol (version 99).
 - `pm-fwpart`: the translation of an old `chamfer` asks for the mitre.
 
-Tests: the blend's mitre at three chamfers (`the_mitre_is_still_asked_for_explicitly_at_three_chamfers`); the block chamfered on every edge with both corners, against the volumes above, and the lid of the block, where only two chamfers meet at each corner and the choice changes nothing (`chamfer_tests.rs`); the translation of three chamfered edges at a corner against the earlier kernel's 983.25 (`pm-fwpart`); the part tests `chamfer/three-edges-at-a-corner` (the triangle) and `chamfer/three-edges-at-a-corner-with-a-mitre`.
+Tests: the blend's mitre at three chamfers (`the_mitre_is_still_asked_for_explicitly_at_three_chamfers`); the block chamfered on every edge with both corners, against the volumes above, and the lid of the block, where only two chamfers meet at each corner and the choice changes nothing (`chamfer_tests.rs`); the translation of three chamfered edges at a corner against the earlier kernel's 983.25 (`pm-fwpart`); the part tests `chamfer/three-edges-at-a-corner` (the triangle) and `chamfer/three-edges-at-a-corner-with-a-mitre`; the corners of both convexities against the mitre, at the end of a block with a notch and at the foot of a block on a plate (`chamfer_tests.rs`), and the part tests `chamfer/mixed-convexity-at-a-vertex` and `bugs/report-194915-chamfer-cap-at-a-corner-of-both-convexities`.

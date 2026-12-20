@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = 'Bug report 2026-12-20-194915 ("Incorrect chamfer near selected vertex. Should generate a proper cap like selected face."): an extruded profile of eight lines chamfered by 3 at both corners of the end face where three chamfered edges meet; the corner of one concave and two convex chamfers gets its flat face as the convex corner does, 54 = 2w³ less than the mitre.'
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 41
+vertices = 25
+genus = 0
+volume = 1100860.305954087
+area = 108554.14598297933
+centroid = [95.92060261773398, -1.0910597533126927, -6.302200658788319]

@@ -50,3 +50,4 @@ blend.C5 | rerouted {FaceId(4), FaceId(7), FaceId(21)}, lost {FaceId(2), FaceId(
 blend.C6 | 2 regions, 2 kept
 blend.C7 | 2 new faces
 blend.D | check_topology: 0 errors
+blend.D | check_topology: 0 errors

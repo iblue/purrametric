@@ -8,16 +8,16 @@
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 11,
+      "faces": 12,
       "edges": 27,
-      "vertices": 18,
+      "vertices": 17,
       "genus": 0,
-      "volume": 640.3333333333333,
-      "area": 517.2842712474621,
+      "volume": 638.3333333333333,
+      "area": 515.8567972050128,
       "centroid": [
-        3.8654997397188957,
-        3.8654997397188957,
-        4.966033315981258
+        3.8646866840731064,
+        3.8646866840731064,
+        4.951240208877285
       ],
       "min": [
         0.0,
@@ -27,12 +27,13 @@
       "max": [
         10.0,
         10.0,
-        10.000000000000002
+        10.000000000000004
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)))",
         "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))",
         "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)))",
+        "Chamfer 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)))",
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
         "Extrude 1 · Side(Sketch 1 / Line 1)",
         "Extrude 1 · Side(Sketch 1 / Line 2)",
@@ -54,20 +55,20 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 468,
+        "CurveEvaluations": 576,
         "SurfaceEvaluations": 396
       }
     },
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 66,
-        "CurveEvaluations": 2219,
-        "CurveSurfaceIntersections": 54,
-        "LeafCopies": 28,
-        "Projections": 352,
-        "RootSteps": 20,
-        "SurfaceEvaluations": 1465,
+        "Classifications": 69,
+        "CurveEvaluations": 2296,
+        "CurveSurfaceIntersections": 62,
+        "LeafCopies": 42,
+        "Projections": 378,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 1552,
         "SurfaceIntersections": 7
       }
     }
