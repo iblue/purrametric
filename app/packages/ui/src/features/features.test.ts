@@ -1013,19 +1013,25 @@ describe('newSweep', () => {
     expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]), 'solid')).toEqual({
       type: 'sweep',
       profile: [6],
-      path: [8, 10, 7],
+      path: [8, 5, 10, 7],
       twist: DEFAULT_SWEEP_TWIST,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
       direction: null,
     });
   });
 
-  it('takes lines, arcs, ellipses and splines of sketches and helices into the path, no edge and no face', () => {
+  it('keeps preselected edges in the profile of a surface sweep', () => {
+    const sweep = newSweep(stateWithFaces([5, 7]), 'surface');
+    expect(sweep.profile).toEqual([5]);
+    expect(sweep.path).toEqual([7]);
+  });
+
+  it('takes sketch curves, edges and helices into the path and refuses faces', () => {
     const state = stateWithFaces([]);
     expect([7, 8, 5, 10, 11, 1, HELIX].map((name) => isPathCurve(state, name))).toEqual([
       true,
       true,
-      false,
+      true,
       true,
       true,
       false,
@@ -1036,7 +1042,8 @@ describe('newSweep', () => {
     const picked = path?.pick(spec, { kind: 'sketchCurve', name: 8 }, state);
     expect(picked?.path).toEqual([8]);
     expect(path?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)?.path).toEqual([10]);
-    expect(path?.pick(spec, { kind: 'edge', name: 5 }, state)).toBeNull();
+    expect(path?.kinds).toContain('edge');
+    expect(path?.pick(spec, { kind: 'edge', name: 5 }, state)?.path).toEqual([5]);
     expect(path?.pick(spec, { kind: 'curve', name: HELIX }, state)?.path).toEqual([HELIX]);
     expect(FEATURES.sweep.complete({ ...spec, profile: [6] })).toBe(false);
     expect(picked && FEATURES.sweep.complete({ ...picked, profile: [6] })).toBe(true);

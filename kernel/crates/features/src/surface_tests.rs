@@ -868,6 +868,26 @@ fn a_profile_in_no_plane_is_refused() {
 }
 
 #[test]
+fn a_sweep_follows_the_start_edge_of_a_sheet_and_preserves_the_sheet() {
+    let mut part = new_part();
+    let line = sketch_on(&mut part, BasePlane::Top, &polyline(&[(0.0, 0.0), (0.0, 10.0)]));
+    let source = reference(&part, &line[2][0]);
+    let at = extruded(&mut part, vec![source], blind(2.0), ProfileResult::Surface).expect("a sheet");
+    let state = part.state_after(at).expect("computed");
+    let wall = sheets(state)[0];
+    let edge = reference(&part, &edges_with_role(state, wall, Token::StartEdge)[0]);
+    sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let profile = region(&part, 0);
+    let result = ProfileResult::Solid(ToolOperation::NewBody);
+    swept(&mut part, vec![profile], vec![edge], 0.0, result).expect("the square follows the Edge");
+    let state = part.current();
+    assert_eq!(sheets(state), [wall]);
+    let solid = state.world().body(state.bodies()[1]);
+    let volume = solid.mass_properties(1e-9).expect("a prism").volume;
+    assert!(near(volume, 40.0), "{volume}");
+}
+
+#[test]
 fn edges_of_a_body_sweep_into_sheets_and_stay() {
     // A sheet extruded from an L on Front; its two edges at the start, swept along y.
     let mut part = new_part();

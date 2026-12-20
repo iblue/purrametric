@@ -9,7 +9,7 @@ use pm_cache::Cache;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name, Relation};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Range, Transform, Vec3, compare_exact, equal_exact};
+use pm_numerics::{Box3, Range, Transform, Vec3, compare_exact, equal_exact};
 use pm_sketch::{
     CurveOnFaces, Region, Sketch, SketchEdit, SketchError, SketchObject, SketchPath, SketchPiece, SketchSpace,
 };
@@ -254,7 +254,7 @@ impl<'a> SketchPlace<'a> {
         if let SketchPlace::Frame(frame) = self {
             return Ok(path.transformed(&frame.to_world()));
         }
-        let (mut pieces, mut entities, mut directions) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut pieces, mut entities) = (Vec::new(), Vec::new());
         for (piece, name) in path.chain.pieces().iter().zip(&path.entities) {
             let on_faces = sketch.curve_on_faces(name);
             let mut image = self.whole_image(&piece.curve, on_faces, piece.t0, piece.t1, name)?;
@@ -262,15 +262,13 @@ impl<'a> SketchPlace<'a> {
                 image.reverse();
             }
             for (curve, t0, t1) in image {
-                directions.push(curve.turning_axis(t0, t1, LINEAR_RESOLUTION));
                 entities.push(name.clone());
                 pieces.push(ChainPiece::new(curve, t0, t1, piece.reversed));
             }
         }
-        Ok(SketchPath::of_chain(
+        Ok(SketchPath::in_space(
             CurveChain::new(pieces, path.chain.is_closed()),
             entities,
-            directions,
         ))
     }
 }

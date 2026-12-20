@@ -8,6 +8,10 @@ The sweep builds what CADFS builds with the same profile and the same path: a pr
 
 ## Principle
 
+A path may follow sketch entities, Body Edges and construction Curves. The path field takes all three. For a surface sweep, preselected Edges remain profile contours. For a solid sweep, preselected Edges belong to the path.
+
+The kernel deduplicates resolved Edges and joins them at their local tolerances, preserving each Edge name and parameter interval. A single chain can close on itself. Multiple chains must be open and join in space within the linear resolution. A branch or a gap fails as a path selection error. Ordering the Edge references by resolved identity makes the result independent of pick order. Building chains compares O(n²) endpoints and stores O(n) pieces for n Edges.
+
 ### 1. A frame carries the profile
 
 The profile is rigidly bound to a frame that runs along the path from the start of the path and does not turn about the tangent while doing so. On a planar piece that is the frame (N = B × T, B, T) with T the tangent and B the normal of the plane of the piece; a straight piece has no plane, every normal gives the same motion, a translation. Each piece moves what lies at its start onward with its own frame: M(v) = F(v) · F(v₀)⁻¹.

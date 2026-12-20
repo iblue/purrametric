@@ -700,8 +700,7 @@ export const en = {
   'extrude.contoursHint':
     'Pick regions or curves of one sketch, also of a 3D sketch, or edges of bodies and construction curves.',
   'sweep.path': 'Path',
-  'sweep.pathHint':
-    'Pick lines, arcs, ellipses and splines of sketches or a construction curve (a helix, a projected curve) that form a chain.',
+  'sweep.pathHint': 'Pick sketch curves, edges or construction curves that form one chain.',
   'sweep.direction': 'Direction for curves in space',
   'sweep.directionHint':
     'Pick an edge, a line or circle of a sketch, a face or a plane: along a curve of the path in space that is no ' +

@@ -1,4 +1,4 @@
-// The sweep feature: the profile of a sketch swept along a path of lines, arcs, ellipses and splines of one sketch,
+// The sweep feature: the profile of a sketch swept along a path of sketch curves, edges and construction curves,
 // which begins in the plane of the profile, the angle by which the profile twists about the path on the way (a field
 // and a mark to drag in the 3D view), the direction that orients the profile along curves of the path in space, and
 // what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected
@@ -41,7 +41,7 @@ type SweepSpec = SpecOf<'sweep'>;
 
 /**
  * Whether an object of the main view can be part of a path: a line, an arc or a circle, an elliptical arc or an
- * ellipse, or a spline of a sketch, or a construction curve (a helix).
+ * ellipse, a spline of a sketch, an edge or a construction curve.
  *
  * # Preconditions
  * None.
@@ -49,6 +49,7 @@ type SweepSpec = SpecOf<'sweep'>;
 export function isPathCurve(state: AppState, name: NameId): boolean {
   const object = viewObjects(inputView(state)).get(name);
   return (
+    object?.kind === 'edge' ||
     object?.kind === 'curve' ||
     (object?.kind === 'sketchCurve' &&
       (object.curve === 'line' || object.curve === 'circle' || object.curve === 'ellipse' || object.curve === 'nurbs'))
@@ -139,9 +140,9 @@ const PROFILE = profileFields<SweepSpec>(
 
 const SCOPE: SelectionField<'sweep'> = scopeField<SweepSpec>();
 
-/** The field of the path: lines, arcs and ellipses of a sketch and helices, in any order; the kernel chains them. */
+/** The field of the path: sketch curves, edges and construction curves, in any order; the kernel chains them. */
 const PATH: SelectionField<'sweep'> = nameListField(
-  { id: 'path', label: 'sweep.path', hint: 'sweep.pathHint', kinds: ['sketchCurve', 'curve'] },
+  { id: 'path', label: 'sweep.path', hint: 'sweep.pathHint', kinds: ['sketchCurve', 'curve', 'edge'] },
   (spec) => spec.path,
   (spec, path) => ({ ...spec, path }),
   (hit, _, state) =>
@@ -166,7 +167,7 @@ function complete(spec: SweepSpec): boolean {
 }
 
 /**
- * The parameters of a new sweep that builds `kind`: the selected curves of sketches that can be part of a path (see
+ * The parameters of a new sweep that builds `kind`: the selected curves that can be part of a path (see
  * `isPathCurve`) as the path, what else the selection holds for its profile (see `selectedProfile`), no twist, no
  * direction, and sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
  *
@@ -174,7 +175,11 @@ function complete(spec: SweepSpec): boolean {
  * None.
  */
 export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
-  const path = state.selection.filter((name) => isPathCurve(state, name));
+  // For a sheet, a preselected edge is a profile contour. The path field can still take it explicitly.
+  const objects = viewObjects(inputView(state));
+  const path = state.selection.filter(
+    (name) => (kind !== 'surface' || objects.get(name)?.kind !== 'edge') && isPathCurve(state, name),
+  );
   return {
     type: 'sweep',
     profile: selectedProfile(state, kind, path, PROFILE_CURVES),

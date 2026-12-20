@@ -727,8 +727,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.contoursHint':
     'Bereiche oder Kurven einer Skizze, auch einer 3D-Skizze, oder Kanten von Körpern und Konstruktionskurven wählen.',
   'sweep.path': 'Pfad',
-  'sweep.pathHint':
-    'Linien, Bögen, Ellipsen und Splines von Skizzen oder eine Konstruktionskurve (eine Helix, eine projizierte Kurve) wählen, die eine Kette bilden.',
+  'sweep.pathHint': 'Skizzenkurven, Kanten oder Konstruktionskurven wählen, die eine Kette bilden.',
   'sweep.direction': 'Richtung für Kurven im Raum',
   'sweep.directionHint':
     'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen: Entlang einer Kurve ' +

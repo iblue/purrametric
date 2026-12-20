@@ -28,7 +28,7 @@ use crate::sketch::{Sketch, SketchSpace};
 /// Chosen entities as a chain.
 ///
 /// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0), or moved from them
-/// by a rigid motion ([`SketchPath::transformed`]), or a piece of a construction curve in space
+/// by a rigid motion ([`SketchPath::transformed`]), or an Edge or a construction Curve piece in space
 /// ([`SketchPath::of_chain`]), the pieces of a path joined from several paths each by its own motion
 /// ([`SketchPath::joined`]); `entities` has the name of the entity or the piece of a curve of each piece; `directions`
 /// the unit direction the frame of a sweep along each piece takes its binormal from, none for a piece without one (see
@@ -50,6 +50,42 @@ pub struct SketchPath {
 }
 
 impl SketchPath {
+    /// Builds a path in space with the turning axis of each piece as its frame direction.
+    ///
+    /// # Parameters
+    /// - `chain`: a chain in space, open or closed.
+    /// - `names`: the sources in chain order.
+    ///
+    /// # Returns
+    /// The named path with the normal of each planar Curve, a perpendicular for each line, the axis of each helix
+    /// and no direction for a Curve without an axis at linear resolution.
+    ///
+    /// # Preconditions
+    /// One name per piece.
+    ///
+    /// # Cost
+    /// One axis computation per piece and the construction of [`SketchPath::of_chain`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, CurveChain, Line};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_sketch::SketchPath;
+    ///
+    /// let chain = CurveChain::single(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 0.0, 1.0);
+    /// let path = SketchPath::in_space(chain, vec![Name::numbered(None, Token::Line, 1)]);
+    /// assert_eq!(path.directions, [Some(Vec3::X.any_perpendicular())]);
+    /// ```
+    pub fn in_space(chain: CurveChain, names: Vec<Name>) -> SketchPath {
+        let directions = chain
+            .pieces()
+            .iter()
+            .map(|p| p.curve.turning_axis(p.t0, p.t1, LINEAR_RESOLUTION))
+            .collect();
+        Self::of_chain(chain, names, directions)
+    }
+
     /// The path of a chain from outside a sketch, already in space (a construction curve, the images of the entities
     /// of a Surface Sketch), whose pieces are named `names` and whose frames take their binormals from `directions`
     /// (the normal of the plane of a piece, the axis of a helix; none for a piece without one), one each per piece. Its
@@ -589,6 +625,21 @@ mod tests {
         assert_eq!(turned.corners[0], Vec3::new(2.0, 1.0, 0.0));
         assert_eq!(turned.entities[0], s.entity(lines[2]).name);
         check(&path.reversed());
+    }
+
+    #[test]
+    fn a_path_in_space_recovers_the_axis_of_a_ring_and_a_perpendicular_to_a_line() {
+        let mut s = empty();
+        let m = point(&mut s, 0.0, 0.0);
+        let b = point(&mut s, 1.0, 0.0);
+        let ring = circle(&mut s, m, 1.0);
+        let straight = line(&mut s, m, b);
+        for (entity, direction) in [(ring, Some(Vec3::Z)), (straight, Some(Vec3::X.any_perpendicular()))] {
+            let path = s.path(&[entity]).expect("one piece");
+            let spatial = SketchPath::in_space(path.chain, path.entities);
+            assert_eq!(spatial.directions, [direction]);
+            assert_eq!(spatial.corners, path.corners);
+        }
     }
 
     #[test]

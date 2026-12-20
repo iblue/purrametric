@@ -4,8 +4,9 @@
 //!
 //! **The curve** is a [`CurveChain`]: pieces end to end, open or closed, each C2 over its range. Every place where the
 //! curve is not C2 is a joint between two pieces; a joint may also be C2, where two pieces come from different sources.
-//! The kind of each joint is decided once, by [`ChainPiece::joint_with`] against the tolerance of the joint, when the
-//! entry is made ([`CurveEntry::new`]); a joint that turns back on itself ([`JointKind::Reversal`]) is no curve.
+//! The kind of each joint is decided once, by [`pm_geometry::ChainPiece::joint_with`] at the joint tolerance
+//! when the entry is made ([`CurveEntry::new`]). A joint that turns back on itself ([`JointKind::Reversal`])
+//! is no curve.
 //!
 //! **Names.** The curve is named after its feature. A piece is named after the curve with a `Piece` link whose key is
 //! the evidence of what bounds its ends in the sources, ranked by boxes where that evidence is equal
@@ -31,7 +32,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::{REBUILD_MIN_DEGREE, Rebuild, RebuildError, RebuildMethod};
-use pm_geometry::{ChainPiece, CurveChain, CurveEval, JointKind, MAX_NURBS_DEGREE, PCurve, Surface};
+use pm_geometry::{CurveChain, CurveEval, JointKind, MAX_NURBS_DEGREE, PCurve, Surface};
 use pm_naming::{Evidence, Link, LinkKind, Name, SplitGroup, Token};
 use pm_numerics::{
     Box3, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, compare_with_tolerance,
@@ -81,7 +82,7 @@ pub struct CurveFit {
 /// no piece is a sliver ([`is_sliver`] over its range); `pieces` and `on` have one entry per piece, `points`, `joints`
 /// and `tolerances` one per point: n + 1 for an open chain of n pieces (the start, the joints, the end), n for a closed
 /// one (the start, which is a joint, and the joints); `joints[k]` is the kind of the joint at point k
-/// ([`ChainPiece::joint_with`] with `tolerances[k]`), none at the ends of an open chain, and no joint is a
+/// ([`pm_geometry::ChainPiece::joint_with`] with `tolerances[k]`), none at the ends of an open chain, and no joint is a
 /// [`JointKind::Reversal`]; `tolerances[k]` is at least the linear resolution and the distance within which the pieces
 /// meet at point k; the names are distinct and named by the rule of the module; a piece with an entry in `on` lies on
 /// its Surface as its curve there puts it. Established by [`CurveEntry::new`].
@@ -103,8 +104,7 @@ pub struct CurveEntry {
 
 impl CurveEntry {
     /// The construction curve `name` of the chain `chain` with the names `pieces` of its pieces: its points named by
-    /// the rule of the module, the kind of every joint decided by [`ChainPiece::joint_with`] with the tolerance of its
-    /// point.
+    /// the module rule. [`pm_geometry::ChainPiece::joint_with`] uses the tolerance at each joint.
     ///
     /// # Parameters
     /// - `name`: the name of the curve, that of its feature.
@@ -126,7 +126,7 @@ impl CurveEntry {
     /// of `on` per piece; one tolerance per point, each at least the linear resolution; the names are distinct.
     ///
     /// # Cost
-    /// Per joint the derivatives and the lengths of the two pieces ([`ChainPiece::joint_with`]).
+    /// Per joint the derivatives and the lengths of the two pieces ([`pm_geometry::ChainPiece::joint_with`]).
     ///
     /// # Examples
     /// ```
@@ -708,20 +708,4 @@ impl State {
             chains.into_iter().map(|c| c.sources[0].clone()).collect(),
         )))
     }
-}
-
-/// The chain of a construction curve as a [`SketchPath`](pm_sketch::SketchPath) for a sweep: its pieces with their
-/// names, each with the axis its curve turns about as the direction of its frame ([`pm_geometry::Curve::turning_axis`]
-/// within the linear resolution: the normal of the plane of a planar piece, the axis of a helix).
-///
-/// # Cost
-/// A clone of every curve and the axis of every piece.
-pub(crate) fn curve_path(entry: &CurveEntry) -> pm_sketch::SketchPath {
-    let directions = entry
-        .chain
-        .pieces()
-        .iter()
-        .map(|p: &ChainPiece| p.curve.turning_axis(p.t0, p.t1, LINEAR_RESOLUTION))
-        .collect();
-    pm_sketch::SketchPath::of_chain(entry.chain.clone(), entry.pieces.clone(), directions)
 }

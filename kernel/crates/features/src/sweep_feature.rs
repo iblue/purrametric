@@ -1,5 +1,6 @@
-//! The sweep feature: a profile swept along a path of entities of other sketches. As a solid, the chosen regions of a
-//! planar sketch give one tool body per profile, which becomes a body of its own or is united with, subtracted from
+//! The sweep feature: a profile swept along a path of sketch entities, Edges or construction Curves.
+//! For a solid, the chosen regions of a planar sketch give one tool Body per profile, which becomes a Body
+//! of its own or is united with, subtracted from
 //! or intersected with the bodies of a scope ([`crate::ToolOperation`]); as a surface, the contours of the chosen
 //! regions and curves of one sketch, planar or spatial, or the chains of chosen edges of bodies give sheets
 //! ([`ProfileResult`]). A planar sketch gives the plane of its profile; curves of a spatial sketch and edges have it
@@ -21,7 +22,7 @@ use pm_sketch::{EntityId, SketchContour, SketchPath, SketchProfile, SketchSpace}
 use pm_topology::BodyId;
 
 use crate::axis_choice::AxisChoice;
-use crate::curves::curve_path;
+use crate::curves::ChainFailure;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
@@ -32,7 +33,7 @@ use crate::tool::{
     path_failure, resolve_surface_profile, swept_tool,
 };
 
-/// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
+/// The profile of a planar sketch swept along a chain of Curves and Edges, carried in the
 /// place relative to the path in which it is drawn and twisted about it, mitred at the corners between straight pieces.
 ///
 /// Invariant: at least one reference of the profile and one path reference. Established by [`SweepFeature::new`]. The
@@ -50,12 +51,11 @@ pub struct SweepFeature {
 }
 
 impl SweepFeature {
-    /// The kinds of objects the path takes: entities of sketches and construction curves (a Helix, a Project Curve).
-    pub const PATH_KINDS: [EntityKind; 2] = [EntityKind::SketchEntity, EntityKind::Curve];
+    /// The kinds of objects the path takes: sketch entities, construction Curves and Edges.
+    pub const PATH_KINDS: [EntityKind; 3] = [EntityKind::SketchEntity, EntityKind::Curve, EntityKind::Edge];
 
-    /// A sweep named `name` (e.g. Sweep 1), not suppressed: the profile along the entities of `path` and the
-    /// construction curves among it, which form one chain in one sketch or across several, twisted by the whole angle
-    /// `twist` over the path.
+    /// A sweep named `name` (e.g. Sweep 1), not suppressed: the profile along the single chain of `path`,
+    /// twisted by the whole angle `twist` over the path.
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
@@ -185,11 +185,12 @@ impl SweepFeature {
     /// 1. **Profile:** every reference resolved with [`Need::Many`] to regions or, for a surface, to regions or curves;
     ///    all hits must lie in the same sketch.
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
-    /// 3. **Path:** every reference resolved with [`Need::Many`] to entities and construction curves
+    /// 3. **Path:** every reference resolved with [`Need::Many`] to entities, Edges and construction Curves
     ///    ([`SweepFeature::PATH_KINDS`]); entities of one sketch alone joined into one chain
     ///    ([`pm_sketch::Sketch::path`]), a construction curve alone its chain, open or closed, a segment per piece
     ///    named after the piece ([`pm_sketch::SketchPath::of_chain`]), otherwise into chains per sketch, carried into
-    ///    space, and each construction curve a chain of its own, joined there where their ends meet within the linear
+    ///    space. Edges form chains within their local tolerances. The resulting paths and construction Curves
+    ///    join where their ends meet within the linear
     ///    resolution ([`pm_sketch::SketchPath::joined`]); each segment taken as its spine ([`SweepPath::new`]:
     ///    a curve on the Faces of a Surface Sketch without its higher derivatives by its fit in space), with the
     ///    direction its frame takes its binormal from (the normal of the plane of its curve, the axis of a helix; for a
@@ -585,6 +586,7 @@ impl SweepFeature {
         let first = self.first_path();
         let mut by_sketch: Vec<(u32, Vec<EntityId>)> = Vec::new();
         let mut curves: Vec<u32> = Vec::new();
+        let mut edges = Vec::new();
         for index in first..first + self.path.len() {
             for hit in ctx.resolve_among(index, &SweepFeature::PATH_KINDS, Need::Many)?.hits {
                 match hit {
@@ -593,15 +595,17 @@ impl SweepFeature {
                         None => by_sketch.push((sketch, vec![entity])),
                     },
                     Located::Curve(c) => curves.push(c),
+                    Located::Edge(_) => edges.push(hit),
                     other => panic!("a reference of the kinds of a path resolves to them, not to {other:?}"),
                 }
             }
         }
         curves.sort_unstable();
         curves.dedup();
-        let (path, to_world) = match (by_sketch.as_slice(), curves.as_slice()) {
-            ([], &[c]) => (curve_path(ctx.input().curve_at(c)), Transform::IDENTITY),
-            ([(sketch, entities)], []) => {
+        edges.sort_unstable();
+        edges.dedup();
+        let (path, to_world) = match (by_sketch.as_slice(), curves.as_slice(), edges.as_slice()) {
+            ([(sketch, entities)], [], []) => {
                 let entry = ctx.input().sketch_at(*sketch);
                 let path = entry.sketch.path(entities).map_err(FeatureError::Sketch)?;
                 match entry.place().to_world() {
@@ -610,8 +614,6 @@ impl SweepFeature {
                 }
             }
             _ => {
-                // The chains of every sketch in space and the construction curves, each a path of its own, joined where
-                // their ends meet within the linear resolution, the accuracy to which sketches are solved.
                 let mut chains = Vec::new();
                 for (sketch, entities) in &by_sketch {
                     let entry = ctx.input().sketch_at(*sketch);
@@ -620,9 +622,27 @@ impl SweepFeature {
                     }
                 }
                 for &c in &curves {
-                    chains.push(curve_path(ctx.input().curve_at(c)));
+                    let entry = ctx.input().curve_at(c);
+                    chains.push(SketchPath::in_space(
+                        entry.chain().clone(),
+                        entry.piece_names().to_vec(),
+                    ));
                 }
-                let path = SketchPath::joined(&chains, LINEAR_RESOLUTION).map_err(FeatureError::Sketch)?;
+                if !edges.is_empty() {
+                    let paths = ctx.input().curve_chains(&edges, |failure| {
+                        let (ChainFailure::Branch(names) | ChainFailure::NotOne(names)) = failure;
+                        FeatureError::Sketch(pm_sketch::SketchError::NotAChain(names))
+                    })?;
+                    for path in paths {
+                        chains.push(SketchPath::in_space(path.chain, path.sources));
+                    }
+                }
+                // A sole chain may already be closed. Joining requires open chains.
+                let path = if chains.len() == 1 {
+                    chains.remove(0)
+                } else {
+                    SketchPath::joined(&chains, LINEAR_RESOLUTION).map_err(FeatureError::Sketch)?
+                };
                 (path, Transform::IDENTITY)
             }
         };
