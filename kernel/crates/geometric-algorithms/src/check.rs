@@ -341,12 +341,19 @@ impl Gap<'_> {
     /// bisection keeps the stronger pair of bounds. Visit every current
     /// rectangle before refining its children so that a crossing cannot
     /// consume the budget ahead of a patch strictly beyond the threshold.
+    /// The rectangles of one generation are bounded side by side on the
+    /// threads of the pool and taken in their order, so the result is that
+    /// of visiting them one after the other.
     ///
     /// # Preconditions
     /// The finite rectangle lies on the Surface and the minimum is finite.
     ///
     /// # Errors
     /// The first failed bound, including where a signed gap is unavailable.
+    ///
+    /// # Cost
+    /// Per smooth span one enclosure of the gap ([`Gap::distance_bounds`]), and per rectangle that it does not
+    /// prove four more: those of its halves across each axis.
     pub(crate) fn clearance_by_derivatives(&self, region: Box2, minimum: f64) -> Result<usize, UnverifiedClearance> {
         // Every enclosure contributes both a lower bound for proving the
         // inequality and an upper bound for disproving it. Even a discarded
@@ -370,43 +377,67 @@ impl Gap<'_> {
                 "a certified bound against the required clearance, equality suffices",
             ) == Ordering::Less
         };
-        let areas = self.span_regions(region);
+        let areas: Vec<Box2> = self.span_regions(region).collect();
         let mut spans = areas.len();
         if spans > pm_geometry::FIT_MAX_SPANS {
             return Err(bound(region)?);
         }
-        let mut remaining = areas.map(bound).collect::<Result<std::collections::VecDeque<_>, _>>()?;
-        while let Some(part) = remaining.pop_front() {
-            let limits = part.bounds.ok_or(part)?;
-            if !below(limits.lo()) {
-                continue;
-            }
-            // Each split covers the same image. Its weaker lower bound holds
-            // over that whole image. Keep the pair giving the strongest proof.
-            let rect = part.region;
-            let mut candidates = [None; 2];
-            for (axis, proposal) in candidates.iter_mut().enumerate() {
-                let Some(at) = cut(Range::new(rect.min.component(axis), rect.max.component(axis)), spans) else {
+        let module = pm_trace::Module::GeometricAlgorithms;
+        let mut generation = pm_trace::map_slots(module, &areas, |&area| bound(area))
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        // The span of `rect` along `axis`.
+        let along = |rect: Box2, axis: usize| Range::new(rect.min.component(axis), rect.max.component(axis));
+        while !generation.is_empty() {
+            // The halves of every rectangle that is not proven, across each axis at the cut its middle allows, bounded
+            // side by side; whether the cut is allowed follows the order below.
+            let open: Vec<Box2> = generation
+                .iter()
+                .filter(|part| part.bounds.is_some_and(|limits| below(limits.lo())))
+                .map(|part| part.region)
+                .collect();
+            let mut halves = pm_trace::map_slots(module, &open, |&rect| {
+                [0, 1].map(|axis| {
+                    let at = along(rect, axis).resolved_middle()?;
+                    let (lo, hi) = rect.split(axis, at);
+                    Some([bound(lo), bound(hi)])
+                })
+            })
+            .into_iter();
+            let mut next = Vec::with_capacity(2 * open.len());
+            for part in generation {
+                let limits = part.bounds.ok_or(part)?;
+                if !below(limits.lo()) {
                     continue;
-                };
-                let (lo, hi) = rect.split(axis, at);
-                let children = [bound(lo)?, bound(hi)?];
-                if let [Some(a), Some(b)] = children.map(|p| p.bounds) {
-                    let score = smaller_exact(
-                        a.lo(),
-                        b.lo(),
-                        "the weaker of two certified lower bounds holds over their union",
-                    );
-                    *proposal = Some((score, children));
                 }
+                let bounded = halves.next().expect("every rectangle not proven has its halves");
+                // Each split covers the same image. Its weaker lower bound holds
+                // over that whole image. Keep the pair giving the strongest proof.
+                let rect = part.region;
+                let mut candidates = [None; 2];
+                for (axis, (proposal, halves)) in candidates.iter_mut().zip(bounded).enumerate() {
+                    let (Some(_), Some([lo, hi])) = (cut(along(rect, axis), spans), halves) else {
+                        continue;
+                    };
+                    let children = [lo?, hi?];
+                    if let [Some(a), Some(b)] = children.map(|p| p.bounds) {
+                        let score = smaller_exact(
+                            a.lo(),
+                            b.lo(),
+                            "the weaker of two certified lower bounds holds over their union",
+                        );
+                        *proposal = Some((score, children));
+                    }
+                }
+                let (_, children) = candidates
+                    .into_iter()
+                    .flatten()
+                    .max_by(|a, b| compare_exact(a.0, b.0, "the strongest lower bound, either covering in a tie"))
+                    .ok_or(part)?;
+                next.extend(children);
+                spans += 1;
             }
-            let (_, children) = candidates
-                .into_iter()
-                .flatten()
-                .max_by(|a, b| compare_exact(a.0, b.0, "the strongest lower bound, either covering in a tie"))
-                .ok_or(part)?;
-            remaining.extend(children);
-            spans += 1;
+            generation = next;
         }
         Ok(spans)
     }
