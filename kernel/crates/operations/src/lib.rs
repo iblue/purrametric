@@ -2225,6 +2225,9 @@ pub trait OperationsWorld {
     ///
     /// What is taken out at this stage, and what fails the operation as in the way ([`RebuildError::InTheWay`]), is
     /// listed by the module of the local operation.
+    /// For a parallel move of a pocket floor bounded by equal circular rounds and spherical corners, the recorded
+    /// contacts can determine a cycle of planar walls even when a whole layer cannot be removed. The operation then
+    /// rebuilds the cavity beyond its rim and trims the two sheets together. Covered bands and corners disappear.
     ///
     /// A blend whose face records no edge it was built for ([`pm_topology::BlendKind::Section`] without its
     /// [`pm_topology::BlendEdge`]) is a reading of that face, as the recognition of the blends of a body read from a
@@ -2265,7 +2268,8 @@ pub trait OperationsWorld {
     /// intersections ([`OperationsWorld::blend`] takes one round out by the same means), the search of the edges of
     /// each result for the names of the supports (O(edges)), one blend of those edges per layer, and a copy of each
     /// result from the working copy of the world. All of it once more per time the operation fails at readings: at
-    /// most once per reading of the solid and once without any.
+    /// most once per reading of the solid and once without any. An independently recovered pocket adds a blend
+    /// of the cavity, the extension of the rim and one Boolean arrangement.
     ///
     /// # Examples
     /// ```
@@ -2605,6 +2609,10 @@ pub trait OperationsWorld {
     /// | a vertex of the boundary | an edge between its two images: the line between them, which has to lie on both side faces beside it |
     /// | an edge or a vertex inside | nothing of its own: both skins have it |
     ///
+    /// Where planar walls meet smoothly through circular rounds of a common radius, the skin towards the
+    /// centres can reduce a boundary arc to a Point. The arc closes with a sector. At greater thickness the
+    /// surviving planar sheet supplies the rest of the wall, with sharp Edges between the planes.
+    ///
     /// The side face is in general a fit of the ruled surface. Special cases, each taken only where its boundary lies
     /// on it and it meets the ruled surface where that is measured: the plane (a line on a flat face, a circle or a
     /// ruling of a cylinder), the cylinder or the cone about the axis of a circle whose normal turns with it, and the
@@ -2632,7 +2640,8 @@ pub trait OperationsWorld {
     ///
     /// # Cost
     /// That of the skins; per boundary edge the curves of its boundary on a side surface, and a fit of a surface
-    /// where no special case holds.
+    /// where no special case holds. Building the sheet of centres takes O(n log n) time and O(n) storage for
+    /// n Lanes, followed by a regular sheet offset for any remaining thickness.
     ///
     /// # Examples
     /// ```

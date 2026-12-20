@@ -213,7 +213,7 @@ pub(crate) const TOOL: ParticipantId = ParticipantId(1);
 ///
 /// Invariant: `bodies` holds the `targets` bodies of the target, then the tools; `origin` names for every face the
 /// index of its body in `bodies`; `participants` holds exactly the faces of the target and of the tools, in this
-/// order, all imprinted but the faces of the tool of a sheet target, which the boolean drops whatever they are.
+/// order. A sheet result needs only the Edges of the tool. A solid result imprints both participants.
 /// Established by [`Operands::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct Operands {
@@ -222,6 +222,8 @@ pub(crate) struct Operands {
     pub(crate) targets: usize,
     /// Per side (0 the target, 1 the tools) whether its bodies are sheets.
     pub(crate) sheets: [bool; 2],
+    /// Whether the result consists only of trimmed pieces of the target sheet.
+    sheet_result: bool,
     pub(crate) participants: Participants,
     pub(crate) origin: BTreeMap<FaceId, usize>,
 }
@@ -231,7 +233,7 @@ impl Operands {
     ///
     /// # Preconditions
     /// `tools` is not empty; several tools are solids.
-    fn new(world: &World, target: &[BodyId], tools: &[BodyId]) -> Operands {
+    fn new(world: &World, target: &[BodyId], tools: &[BodyId], enclose: bool) -> Operands {
         let bodies: Vec<BodyId> = target.iter().chain(tools).copied().collect();
         let mut origin = BTreeMap::new();
         let mut faces: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
@@ -248,6 +250,7 @@ impl Operands {
             "a batch of several tools has no sheet, got {tools:?}"
         );
         let sheets = [sheet(bodies[0]), sheet(tools[0])];
+        let sheet_result = sheets[0] && !enclose;
         let [of_target, of_tools] = faces;
         let specs = vec![
             // Valid bodies, whose faces meet only along their edges.
@@ -259,13 +262,18 @@ impl Operands {
             },
             ParticipantSpec {
                 faces: of_tools,
-                imprint: if sheets[0] { Imprint::EdgesOnly } else { Imprint::Faces },
+                imprint: if sheet_result {
+                    Imprint::EdgesOnly
+                } else {
+                    Imprint::Faces
+                },
                 embedded: true,
                 continued: Vec::new(),
             },
         ];
         Operands {
             sheets,
+            sheet_result,
             targets: target.len(),
             bodies,
             participants: Participants::new(world, specs),
@@ -511,7 +519,7 @@ fn step(
         table,
         stamped,
         classes,
-    } = classified(world, bodies, round.tools)?;
+    } = classified(world, bodies, round.tools, false)?;
     let shared = tool_overlaps(world, &operands, &stamped, &classes, round.boxes);
     if let Some(at) = round.at {
         for (slot, overlap) in progress.overlaps[at..].iter_mut().zip(shared) {
@@ -574,18 +582,23 @@ pub(crate) struct Classified {
 ///
 /// # Cost
 /// The phases 1 to 6 (see the module).
-fn classified(world: &mut World, bodies: &[BodyId], tools: &[BodyId]) -> Result<Classified, BooleanError> {
-    let operands = Operands::new(world, bodies, tools);
+fn classified(
+    world: &mut World,
+    bodies: &[BodyId],
+    tools: &[BodyId],
+    enclose: bool,
+) -> Result<Classified, BooleanError> {
+    let operands = Operands::new(world, bodies, tools, enclose);
     let table = Table::build(world, &operands.participants, Neighbours::Intersected)?;
     let stamping = Stamping::plan(world, &operands.participants, &table)?;
-    // A chain that ends inside a face of a sheet target becomes a slit, at which the classification reads no side.
-    if operands.sheets[TOOL.0]
-        && !operands.sheets[TARGET.0]
-        && stamping
-            .imprints_of(TARGET)
+    // A slit in a sheet result carries no side. A solid needs a closed cut on both participants.
+    let open = |side| {
+        stamping
+            .imprints_of(side)
             .iter()
             .any(|(&face, edges)| loose_end(world, face, edges))
-    {
+    };
+    if !operands.sheet_result && operands.sheets[TOOL.0] && (open(TARGET) || (enclose && open(TOOL))) {
         return Err(BooleanError::NotDividing(operands.tools()[0]));
     }
     let stamped = stamping.imprint(world)?;
@@ -602,6 +615,33 @@ fn classified(world: &mut World, bodies: &[BodyId], tools: &[BodyId]) -> Result<
 /// tolerance on each side, so that no group of points (phase 4), whose tolerance grows up to [`MAX_LOCAL_TOL`], can
 /// reach two tools, and no object of one tool comes within its tolerance of another.
 const BATCH_GAP: f64 = MAX_LOCAL_TOL;
+
+/// Close two overlapping oriented sheets along their mutual cuts. Both sheets are imprinted and each
+/// keeps the regions behind the other. The cuts must close and consume both free boundaries.
+///
+/// # Preconditions
+/// The sheets have their material behind them and are in a working copy, discarded on failure.
+///
+/// # Cost
+/// One intersection and classification of both sheets as in a solid boolean.
+pub(crate) fn enclose(world: &mut World, a: BodyId, b: BodyId) -> Option<BodyId> {
+    let Classified {
+        operands,
+        table,
+        stamped,
+        classes,
+    } = classified(world, &[a], &[b], true).ok()?;
+    world.body_mut(a).set_kind(BodyKind::Solid);
+    let mut result = assemble::assemble(world, &operands, &table, &stamped, &classes, BoolOp::Intersect).ok()?;
+    let [body] = result.bodies[..] else { return None };
+    if !world.check_topology(CheckScope::Operation).is_empty() {
+        return None;
+    }
+    result.edges.extend(stamped.touched(world));
+    result.edges.retain(|&e| world.edges().try_get(e).is_some());
+    seal_tolerances(world, &result.edges).ok()?;
+    Some(body)
+}
 
 /// The tools in batches processed together, as consecutive ranges of the tools, from the boxes of the tools (each
 /// grown by [`BATCH_GAP`]): a batch ends before the first tool whose box meets the box of a tool in it.

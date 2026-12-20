@@ -1,0 +1,12 @@
+description = "Move the floor of a shelled tapered extrusion 6 mm toward its rim. The inset rounds keep radius 4 and the rim trims two corners without a step."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 43
+edges = 107
+vertices = 66
+genus = 0
+volume = 157396.34401042134
+area = 40695.256140002195
+centroid = [-34.935608226819255, -31.221961739798257, 20.034719118489864]

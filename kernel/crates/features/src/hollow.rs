@@ -7,7 +7,7 @@
 
 use pm_naming::{Name, Reference, Token};
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, FaceImage, SkinCell};
+use pm_operations::{BoolOp, FaceImage, SkinCell, SkinError, SolidOffsetError, ThickenCell};
 use pm_topology::{BodyId, FaceId};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
@@ -210,9 +210,50 @@ impl HollowFeature {
             };
             let offset = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
-                    world.offset_solid(solid, image, name)
+                    let error = match world.offset_solid(solid, image, name) {
+                        Err(error @ SolidOffsetError::Skin(SkinError::SurfaceEnds(_))) => error,
+                        result => return result.map(Some),
+                    };
+                    // Across a smooth opening the steps sweep exactly the free boundary of the remaining
+                    // sheet. Build them with the walls when an offset section shrinks to a Point.
+                    let opening: Vec<_> = world
+                        .body(solid)
+                        .faces()
+                        .map(|f| f.id())
+                        .filter(|f| open.contains(f))
+                        .collect();
+                    if opening.is_empty()
+                        || opening.iter().flat_map(|&f| world.face(f).lanes()).any(|lane| {
+                            lane.partner().is_some_and(|p| !opening.contains(&p.face().id()))
+                                && !lane.edge().is_smooth()
+                        })
+                    {
+                        return Err(error);
+                    }
+                    let mut work = world.clone();
+                    let [sheet] = work.delete_faces(&opening)[..] else {
+                        return Err(error);
+                    };
+                    let (front, behind) = match self.side {
+                        HollowSide::Inside => (0.0, self.thickness),
+                        HollowSide::Outside => (self.thickness, 0.0),
+                    };
+                    let wall = work
+                        .thicken(sheet, front, behind, |cell| match cell {
+                            ThickenCell::Front(source) | ThickenCell::Behind(source) => {
+                                creator.created(Token::Offset, vec![source.clone()])
+                            }
+                            ThickenCell::Side { name, .. } => {
+                                creator.created(Token::Side, name.into_iter().cloned().collect())
+                            }
+                        })
+                        .map_err(|_| error)?;
+                    work.merge_faces_along(&wall.edges);
+                    *world = work;
+                    Ok(None)
                 })
                 .map_err(|error| offset_failure(ctx.state().world(), error))?;
+            let Some(offset) = offset else { continue };
             match self.side {
                 HollowSide::Inside if offset.is_empty() => {
                     return Err(FeatureError::Parameter(ParameterError::NoRoomForWalls {

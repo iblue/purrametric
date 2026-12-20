@@ -952,6 +952,43 @@ impl Surface {
         }
     }
 
+    /// The constant radius of the balls whose envelope defines this Surface. Their centres run along a line for a
+    /// cylinder, along the middle circle for a torus, and along the curve of centres for a circular blend. A sphere
+    /// has one centre.
+    ///
+    /// # Returns
+    /// The radius in model units if the definition supplies one. A fit without a rolling ball definition has none.
+    ///
+    /// # Cost
+    /// O(1), without evaluating the Surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Surface, Torus};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+    /// let rim = Surface::Torus(Torus::new(frame, 10.0, 2.0));
+    /// assert_eq!(rim.tube_radius(), Some(2.0));
+    /// ```
+    pub fn tube_radius(&self) -> Option<f64> {
+        match self {
+            Surface::Cylinder(c) => Some(c.radius()),
+            Surface::Sphere(s) => Some(s.radius()),
+            Surface::Torus(t) => Some(t.minor()),
+            Surface::Blend(b) => b.tube_radius(),
+            Surface::Plane(_)
+            | Surface::Cone(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_)
+            | Surface::Straight(_) => None,
+        }
+    }
+
     /// Whether an offset surface can stand on this surface ([`OffsetSurface::on`]): it has fourth derivatives at a
     /// point ([`SurfaceEval::has_fourth_derivatives`]), from which the third ones of the offset come, it bounds its
     /// derivatives up to the fourth order over the regions of its spans
@@ -3849,6 +3886,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_tube_has_the_radius_of_its_balls_in_every_representation_that_records_them() {
+        use crate::test_support::blend_fixtures::{box_round, growing, rim_round};
+
+        let straight = Surface::Blend(Arc::new(box_round()));
+        let rim = Surface::Blend(Arc::new(rim_round()));
+        assert_eq!(straight.tube_radius(), Some(2.0));
+        assert_eq!(rim.tube_radius(), Some(1.0));
+        assert_eq!(
+            Surface::Cylinder(Cylinder::new(axes(), 2.0)).tube_radius(),
+            straight.tube_radius()
+        );
+        assert_eq!(
+            Surface::Torus(Torus::new(axes(), 3.0, 1.0)).tube_radius(),
+            rim.tube_radius()
+        );
+        assert_eq!(Surface::Sphere(Sphere::new(axes(), 2.0)).tube_radius(), Some(2.0));
+        assert_eq!(Surface::Blend(Arc::new(growing())).tube_radius(), None);
+        assert_eq!(Surface::Cone(Cone::new(axes(), 2.0, 0.5)).tube_radius(), None);
+        assert_eq!(Surface::Plane(Plane::new(axes())).tube_radius(), None);
     }
 
     #[test]

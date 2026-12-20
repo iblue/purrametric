@@ -92,7 +92,7 @@ pub(crate) fn shared_region(world: &mut World, a: BodyId, b: BodyId) -> Result<S
             stamped,
             classes,
             ..
-        } = classified(world, &[a], &[b])?;
+        } = classified(world, &[a], &[b], false)?;
         let world = &*world;
         let faces: Vec<FaceId> = classes
             .of_face

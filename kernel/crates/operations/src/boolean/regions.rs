@@ -41,7 +41,7 @@ use pm_numerics::{
     larger_exact, larger_tolerance, second_order_angle, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::arrangement::stamp::{Against, Stamped};
@@ -133,7 +133,7 @@ pub(crate) fn classify(
                 }
             }
             let regions = sets.groups_of(&faces);
-            if ops.sheets[0] && side == 1 {
+            if ops.sheet_result && side == 1 {
                 // The faces of the tool of a sheet target all go; nothing decides about them.
                 for region in regions.iter() {
                     for &f in region {
@@ -143,8 +143,9 @@ pub(crate) fn classify(
                 continue;
             }
             let others = OnceCell::new();
-            let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
-            let at_slits = if ops.sheets[0] && ops.sheets[1] {
+            let opposite = if side == 0 { ops.tools() } else { ops.targets() };
+            let sheet = ops.sheets[1 - side].then(|| opposite[0]);
+            let at_slits = if ops.sheet_result && ops.sheets[1] {
                 AtSlits::BoundNothing
             } else {
                 AtSlits::Read
@@ -153,7 +154,7 @@ pub(crate) fn classify(
                 let decided = match region_class(world, region, &seams, &on, at_slits) {
                     Ok(Some(class)) => Ok(class),
                     Ok(None) => {
-                        by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))).ok_or(())
+                        by_point(world, region, others.get_or_init(|| other_indices(world, opposite))).ok_or(())
                     }
                     Err(()) => Err(()),
                 };
@@ -447,8 +448,7 @@ fn at_seam(world: &World, lane: LaneRef<'_>, against_other: &Against) -> Option<
 ///
 /// # Cost
 /// O(faces of the world · log) to find the faces, an index per body.
-fn other_indices(world: &World, ops: &Operands, side: usize) -> Vec<(pm_topology::BodyId, FaceIndex)> {
-    let bodies = if side == 0 { ops.tools() } else { ops.targets() };
+fn other_indices(world: &World, bodies: &[BodyId]) -> Vec<(BodyId, FaceIndex)> {
     bodies
         .iter()
         .zip(world.faces_of_bodies(bodies))
@@ -465,7 +465,7 @@ fn other_indices(world: &World, ops: &Operands, side: usize) -> Vec<(pm_topology
 ///
 /// # Cost
 /// Per point asked a classification against every body of the other operand; one point where the first decides.
-fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, FaceIndex)]) -> Option<Class> {
+fn by_point(world: &World, region: &[FaceId], others: &[(BodyId, FaceIndex)]) -> Option<Class> {
     let mut sideless = false;
     for &f in region {
         let face = world.face(f);

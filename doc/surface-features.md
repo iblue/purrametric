@@ -850,6 +850,8 @@ An edge that has to go beyond its old end at its vertex (the boundary edges at t
 
 **The offset of a surface:** plane, cylinder, cone, sphere and torus have an offset of the same kind (exact). Every other surface (NURBS, extrusion, sweep, loft, blend) gets a fit: a NURBS with the parameters of the surface that hits S + d · n over the region of the face in the parameter plane (enlarged by the reach) within the accuracy of a fit; its deviation goes into the tolerance of the edges. This is the general case, the analytic ones are optimizations and are tested against it.
 
+Where the free rim meets a circular round whose offset shrinks to a Point, [the sheet of centres](blend-removal.md#offsetting-through-the-centres) closes the side with a sector. A greater thickness continues from the surviving walls. The following two-image construction applies on each regular interval.
+
 **Rule of Thicken: the solid between two skins of a sheet,** the skin by +`front` and the one by −`behind` (a skin by 0 is the sheet itself), **closed by one side face per boundary edge:** the ruled surface that the normal of the face sweeps along the edge, C(t) + s · n(t).
 
 | Where | What arises |

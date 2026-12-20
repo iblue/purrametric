@@ -92,7 +92,7 @@ pub(crate) fn assemble(
 ) -> Result<Assembled, BooleanError> {
     Trace::span(Span::BooleanAssemble, Module::Operations, || {
         for (&face, &(side, class)) in &classes.of_face {
-            if !kept(op, side, class) || (ops.sheets[0] && side == 1) {
+            if !kept(op, side, class) || (ops.sheet_result && side == 1) {
                 world.remove_face(face);
             }
         }
@@ -234,7 +234,7 @@ pub(crate) fn body_of_vertex(world: &World, vertex: VertexId) -> Option<BodyId> 
 /// body keeps that body (the target first), further pieces become new bodies named after the first operand body
 /// (target, then tool) whose faces they contain. Bodies left without shells are removed.
 fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> {
-    if ops.sheets[0] {
+    if ops.sheet_result {
         return arrange_sheets(world, ops);
     }
     let home = ops.bodies[0];

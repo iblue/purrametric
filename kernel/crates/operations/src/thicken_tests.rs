@@ -53,7 +53,23 @@ fn thickened(world: &mut World, sheet: BodyId, front: f64, behind: f64) -> BodyI
     name_all(world);
     let sheet_name = world.body(sheet).name().clone();
     let bodies = world.bodies().iter().count();
-    let done = world.thicken(sheet, front, behind, cell).expect("the sheet thickens");
+    let rim: Vec<_> = world
+        .body(sheet)
+        .edges()
+        .filter(|e| e.lanes().count() == 1)
+        .map(|e| (e.id(), e.name().cloned()))
+        .collect();
+    let done = world
+        .thicken(sheet, front, behind, |source| {
+            if let ThickenCell::Side { edge: Some(id), name } = source {
+                assert!(
+                    rim.contains(&(id, name.cloned())),
+                    "a side names the original boundary Edge"
+                );
+            }
+            cell(source)
+        })
+        .expect("the sheet thickens");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     world.merge_faces_along(&done.edges);
     assert_eq!(
@@ -67,6 +83,48 @@ fn thickened(world: &mut World, sheet: BodyId, front: f64, behind: f64) -> BodyI
     name_all(world);
     assert_eq!(world.deep_check(Some(done.body)), vec![], "the full check");
     done.body
+}
+
+#[test]
+fn a_round_on_an_open_sheet_shrinks_to_the_sharp_corner_and_the_walls_continue() {
+    // Two perpendicular walls 35 long, joined by a quarter circle of radius 5, all 20 high.
+    // Beyond the centre the straight strips overlap in a square. At the centre the sector has no inner arc.
+    let mut source = World::new();
+    let (body, round, _) = crate::local::tests::rounded_block(&mut source);
+    let remove: Vec<_> = source
+        .body(body)
+        .faces()
+        .filter(|f| f.id() != round && ![Vec3::X, Vec3::Y].contains(&f.normal(f.inner_point())))
+        .map(|f| f.id())
+        .collect();
+    let sheet = source.delete_faces(&remove)[0];
+    for (front, behind) in [(0.0, 4.0), (0.0, 5.0), (0.0, 6.0), (1.0, 5.0), (2.0, 6.0)] {
+        let inner = f64::max(5.0 - behind, 0.0);
+        let extra = f64::max(behind - 5.0, 0.0);
+        let outer = 5.0 + front;
+        let area = 70.0 * (front + behind) + PI / 4.0 * (outer * outer - inner * inner) - extra * extra;
+        for reverse in [false, true] {
+            let mut world = source.clone();
+            let (f, b) = if reverse {
+                let shell = world.body(sheet).shells().next().expect("a sheet").id();
+                world.reverse_shell(shell);
+                (behind, front)
+            } else {
+                (front, behind)
+            };
+            let result = thickened(&mut world, sheet, f, b);
+            assert!(
+                near(volume(&world, result), area * 20.0),
+                "{front}, {behind}, {reverse}"
+            );
+            let cylinders = world
+                .body(result)
+                .faces()
+                .filter(|f| matches!(f.surface(), Surface::Cylinder(_)))
+                .count();
+            assert_eq!(cylinders, if behind < 5.0 { 2 } else { 1 });
+        }
+    }
 }
 
 /// A square of 10 in the ground plane that faces up, as a sheet.

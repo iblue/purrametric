@@ -86,11 +86,13 @@
 //! change, a band whose sides its face does not record, an end of bands with fewer than three supports and no edge that
 //! arrives, a closed run whose edge in the result is no closed edge with that vertex. A round of a chord width is built again with its width, its ball solved anew on its new edge.
 
+mod cavity;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::BlendSection;
 use pm_naming::Name;
-use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, VertexId, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, BodyKind, EdgeId, FaceId, FaceRef, LaneRef, VertexId, World};
 
 use crate::blend::{
     BandChain, BlendError, Joint, JointNames, LeftLane, Spine, Unblended, blend_again, left_lanes, paths_of, unblend,
@@ -325,6 +327,11 @@ fn as_recorded(
         "a result that does not hold has a blend left in it, which the widest reach takes out, and that run ends with \
          its result, which holds, or with its failure",
     );
+    if let [floor] = chosen
+        && let Some(result) = cavity::edited(world, *floor, &image_of(*floor), name)
+    {
+        return Ok(vec![result]);
+    }
     Err(failure)
 }
 
@@ -332,31 +339,47 @@ fn as_recorded(
 /// result is held against, since a blend left in the solid is a face like any other for the skin and stays the blend
 /// of its edge only while what bounds it stays what it was.
 struct BlendsLeft {
-    /// Per name that a blend face left has in a result of the operation, the names there of the faces that share an
-    /// edge with a blend face of that name.
-    beside: Vec<(Name, Vec<Name>)>,
-    /// The names of the blend faces left that meet a face the operation moves, at an edge or at a vertex: what
-    /// bounds them changes with that face.
+    /// For each surviving blend name, the neighbours expected along its Edges, including their descendants
+    /// when a step merges with a wall.
+    beside: Vec<(Name, Vec<Descent>)>,
+    /// The names of blends for which the move changes an incident Edge or Vertex.
     met: Vec<Name>,
 }
 
 /// What the blend faces of `body` outside `taken` have around them ([`BlendsLeft`]), by the names the faces have in
-/// a result of the operation (`name`); `moves` says whether the operation gives a face another image than the
-/// identity.
+/// a result of the operation (`name`). A step at a cap keeps the end of the stationary blend. There the
+/// expected neighbour is the step itself and the moved cap no longer bounds the blend. At a Vertex
+/// every incident Lane of a moved Face must leave its Edge in place to keep the same bound.
 ///
 /// # Cost
-/// O(edges and vertices of the blend faces left · faces at each), and a comparison of names per name found.
+/// O(Edges and Vertices of the blend Faces left · Lanes at each), and a comparison of names per name found.
+/// For n incident Lanes moved on steps, O(n) storage and O(log n) per visit, measuring each Lane once.
+/// One pass over the Faces to find prior merges, then one pass over those merges per neighbour.
 fn blends_left(
     world: &World,
     body: BodyId,
     taken: &[FaceId],
-    moves: &impl Fn(FaceId) -> bool,
+    image: &impl Fn(FaceId) -> FaceImage,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> BlendsLeft {
     let named = |face: FaceRef<'_>| name(SkinCell::Face(face.id(), face.name()));
+    let merged: Vec<_> = world
+        .body(body)
+        .faces()
+        .filter(|f| f.name().parts().len() > 1)
+        .collect();
     let mut left = BlendsLeft {
         beside: Vec::new(),
         met: Vec::new(),
+    };
+    let mut steps = BTreeMap::new();
+    let mut stands = |lane: LaneRef<'_>, moved: &FaceImage| {
+        moved.is_on_steps()
+            && *steps.entry(lane.id()).or_insert_with(|| {
+                lane.partner().is_some_and(|p| {
+                    p.blend_side().is_none() && image(p.face().id()).is_identity() && moved.leaves_edge(lane)
+                })
+            })
     };
     for face in world.body(body).faces() {
         if face.blend().is_none() || taken.contains(&face.id()) {
@@ -370,34 +393,49 @@ fn blends_left(
                 left.beside.len() - 1
             }
         };
-        for other in face.edges().flat_map(|e| e.faces().collect::<Vec<_>>()) {
-            let other = named(other);
-            if !left.beside[at].1.contains(&other) {
-                left.beside[at].1.push(other);
+        for lane in face.lanes() {
+            for other in lane.edge().lanes() {
+                let neighbour = if stands(other, &image(other.face().id())) {
+                    Descent {
+                        name: name(SkinCell::Step(lane.edge().id(), lane.edge().name())),
+                        apart: Vec::new(),
+                    }
+                } else {
+                    Descent::among(other.face(), merged.iter().copied(), |id| named(world.face(id)))
+                };
+                if !left.beside[at].1.contains(&neighbour) {
+                    left.beside[at].1.push(neighbour);
+                }
             }
         }
-        if meets(face, moves) && !left.met.contains(&own) {
+        let changes = |lane: LaneRef<'_>| {
+            let moved = image(lane.face().id());
+            !moved.is_identity() && !stands(lane, &moved)
+        };
+        if meets(face, changes) && !left.met.contains(&own) {
             left.met.push(own);
         }
     }
     left
 }
 
-/// Whether the blend face `face` meets a face that `chosen` holds for, at an edge or at a vertex.
+/// Whether any Lane at a Vertex or an Edge of the blend satisfies `chosen`. Each Vertex starts a Lane
+/// of the blend. A closed Edge without a Vertex is visited directly.
 ///
 /// # Cost
-/// O(edges and vertices of the face · faces at each).
-fn meets(face: FaceRef<'_>, chosen: &impl Fn(FaceId) -> bool) -> bool {
-    face.edges()
-        .flat_map(|edge| edge.vertices().collect::<Vec<_>>())
-        .any(|vertex| vertex.faces().any(|g| chosen(g.id())))
-        || face.edges().any(|edge| edge.faces().any(|g| chosen(g.id())))
+/// O(Edges and Vertices of the Face · Lanes at each), without allocation.
+fn meets(face: FaceRef<'_>, chosen: impl FnMut(LaneRef<'_>) -> bool) -> bool {
+    let incident = face.lanes().filter_map(|l| l.start_vertex()).flat_map(|v| v.edges());
+    incident
+        .chain(face.edges().filter(|e| e.start().is_none()))
+        .flat_map(|e| e.lanes())
+        .any(chosen)
 }
 
 impl BlendsLeft {
-    /// Whether the blends left in the solid have beside them, in the `result` of the operation, only faces named as
-    /// those that were beside them: every blend face there with a name of a blend left shares its edges only with
-    /// faces named as those beside the blend of that name before. A face that comes to lie beside a blend (a ball
+    /// Whether the blends left in the solid have beside them, in the `result` of the operation, only descendants
+    /// of their expected neighbours. A step merging with an adjacent wall retains the identity of both.
+    /// A face that comes to lie beside a blend (a ball
     /// grown into the round of a rim) has cut its edge as well, and the blend of what is left of that edge is built
     /// anew.
     ///
@@ -415,7 +453,7 @@ impl BlendsLeft {
                     };
                     face.edges()
                         .flat_map(|e| e.faces().collect::<Vec<_>>())
-                        .all(|other| before.contains(other.name()))
+                        .all(|other| before.iter().any(|source| source.held_by(other.name())))
                 })
         })
     }
@@ -435,7 +473,7 @@ impl BlendsLeft {
     fn read(&self, world: &World, result: &[BodyId]) -> bool {
         let blends = |body: BodyId| world.body(body).faces().filter(|face| face.blend().is_some());
         // A name beside the blend of a name is lost where no face of that name in the result has it beside it.
-        let lost = |own: &Name, before: &[Name]| {
+        let lost = |own: &Name, before: &[Descent]| {
             let now: Vec<&Name> = result
                 .iter()
                 .flat_map(|&body| blends(body))
@@ -447,7 +485,7 @@ impl BlendsLeft {
                 })
                 .map(|other| other.name())
                 .collect();
-            before.iter().any(|name| !now.contains(&name))
+            before.iter().any(|source| !now.iter().any(|name| source.held_by(name)))
         };
         let changed: Vec<&Name> = self
             .beside
@@ -629,7 +667,7 @@ fn without_blends(
             Reading::Pieces,
         )
     };
-    let left = blends_left(world, body, taken, &|f| !image_of(f).is_identity(), name);
+    let left = blends_left(world, body, taken, image_of, name);
     if taken.is_empty() {
         let result =
             image(world, &Place::of(body)).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?;
@@ -1313,17 +1351,25 @@ impl Descent {
     /// # Cost
     /// Per face of the body a lookup of the parts of one name among those of another; `named` per face found.
     fn of(world: &World, body: BodyId, face: FaceId, named: impl Fn(FaceId) -> Name) -> Descent {
-        let own = world.face(face).name();
-        let mut apart: Vec<Name> = world
-            .body(body)
-            .faces()
+        Self::among(world.face(face), world.body(body).faces(), named)
+    }
+
+    /// As in [`Descent::of`], given every earlier merge in the Body. Only a merged name can hold a
+    /// different name, so unmerged Faces may be omitted from `candidates`.
+    fn among<'w>(
+        face: FaceRef<'w>,
+        candidates: impl Iterator<Item = FaceRef<'w>>,
+        named: impl Fn(FaceId) -> Name,
+    ) -> Descent {
+        let own = face.name();
+        let mut apart: Vec<Name> = candidates
             .filter(|other| other.name() != own && other.name().holds(own))
             .map(|other| named(other.id()))
             .collect();
         apart.sort();
         apart.dedup();
         Descent {
-            name: named(face),
+            name: named(face.id()),
             apart,
         }
     }
@@ -1464,7 +1510,7 @@ pub(crate) fn taken_out(
     for face in world.body(body).faces().filter(|f| f.blend().is_some()) {
         let reached = match touched {
             Touched::Standing => false,
-            Touched::Meeting => meets(face, chosen),
+            Touched::Meeting => meets(face, |l| chosen(l.face().id())),
             Touched::All => true,
         };
         if reached || chosen(face.id()) || supports(face, &named).into_iter().any(chosen) {
@@ -1844,23 +1890,30 @@ pub(crate) mod tests {
             .clone();
         assert_eq!(taken_out(&world, body, &|f| f == sphere, Touched::Meeting), vec![]);
         let name_of = |world: &World, part: Part| world.face(layout.faces(world, body, part)[0]).name().clone();
-        let left = blends_left(&world, body, &[], &|f| f == sphere, &keep);
+        let left = blends_left(
+            &world,
+            body,
+            &[],
+            &|f| FaceImage::offset(if f == sphere { 1.0 } else { 0.0 }),
+            &keep,
+        );
         let [(of, others)] = &left.beside[..] else {
             panic!("one blend is left: {:?}", left.beside);
         };
         assert_eq!(*of, round);
         let mut expected = vec![round.clone(), name_of(&world, Part::Side), name_of(&world, Part::End)];
         expected.sort();
-        let mut others = others.clone();
+        let mut others: Vec<_> = others.iter().map(|d| d.name.clone()).collect();
         others.sort();
         assert_eq!(others, expected);
         // The solid as it is holds; with the end left out of what was beside the round, it does not.
         assert!(left.hold(&world, &[body]));
         assert!(left.met.is_empty(), "the round is away from the ball");
-        let fewer = BlendsLeft {
-            beside: vec![(round.clone(), vec![round.clone(), name_of(&world, Part::Side)])],
+        let mut fewer = BlendsLeft {
+            beside: left.beside.clone(),
             met: Vec::new(),
         };
+        fewer.beside[0].1.retain(|d| d.name != name_of(&world, Part::End));
         assert!(!fewer.hold(&world, &[body]));
         // With nothing taken out, the grown ball cuts the round, which has the sphere beside it then.
         let image_of = |f: FaceId| {
@@ -2068,7 +2121,13 @@ pub(crate) mod tests {
         let start = layout.faces(&world, body, Part::Start)[0];
         // The round does not stand on the start, it ends there.
         assert_eq!(taken_out(&world, body, &|f| f == start, Touched::Standing), vec![]);
-        let left = blends_left(&world, body, &[], &|f| f == start, &keep);
+        let left = blends_left(
+            &world,
+            body,
+            &[],
+            &|f| FaceImage::offset(if f == start { 1.0 } else { 0.0 }),
+            &keep,
+        );
         let round = world
             .body(body)
             .faces()
@@ -2134,7 +2193,13 @@ pub(crate) mod tests {
         let beside_the_sphere = |f: FaceId| world.face(f).edges().any(|e| e.faces().any(|g| g.id() == sphere));
         assert_ne!(beside_the_sphere(named[0]), beside_the_sphere(named[1]));
         let end = layout.faces(&world, body, Part::End)[0];
-        let left = blends_left(&world, body, &[], &|f| f == end, &keep);
+        let left = blends_left(
+            &world,
+            body,
+            &[],
+            &|f| FaceImage::offset(if f == end { 1.0 } else { 0.0 }),
+            &keep,
+        );
         assert_eq!(left.beside.len(), 1);
         assert!(left.met.is_empty(), "the round is away from the end");
         let image_of = |f: FaceId| {
@@ -2175,12 +2240,12 @@ pub(crate) mod tests {
         let at_an_edge = |face: FaceRef<'_>, of: FaceId| face.edges().any(|e| e.faces().any(|g| g.id() == of));
         let blends = || world.body(body).faces().filter(|f| f.blend().is_some());
         assert!(
-            blends().any(|f| meets(f, &|g| g == sphere) && !at_an_edge(f, sphere)),
+            blends().any(|f| meets(f, |l| l.face().id() == sphere) && !at_an_edge(f, sphere)),
             "a blend face touches the sphere at a vertex only"
         );
-        assert!(blends().all(|f| meets(f, &|g| g == sphere) || !at_an_edge(f, sphere)));
+        assert!(blends().all(|f| meets(f, |l| l.face().id() == sphere) || !at_an_edge(f, sphere)));
         assert!(
-            blends().all(|f| !meets(f, &|g| g == end)),
+            blends().all(|f| !meets(f, |l| l.face().id() == end)),
             "the round is away from the end"
         );
         // No blend stands on the sphere; those that meet it are taken out with the blends they share an edge with.
@@ -2188,7 +2253,13 @@ pub(crate) mod tests {
         let meeting = taken_out(&world, body, &|f| f == sphere, Touched::Meeting);
         assert_eq!(meeting, blends().map(|f| f.id()).collect::<Vec<_>>());
         assert_eq!(taken_out(&world, body, &|f| f == end, Touched::Meeting), vec![]);
-        let left = blends_left(&world, body, &[], &|f| f == sphere, &keep);
+        let left = blends_left(
+            &world,
+            body,
+            &[],
+            &|f| FaceImage::offset(if f == sphere { 1.0 } else { 0.0 }),
+            &keep,
+        );
         assert!(!left.met.is_empty());
         for distance in [-38.53615796656338, -10.829625084814197] {
             assert_layout_as_built_anew(layout, &rounds, Part::Sphere, distance);
@@ -3164,6 +3235,168 @@ pub(crate) mod tests {
         blend_again(&mut work, sharp[0], &spines, &JointNames::default(), &BTreeSet::new()).expect("the round of 6");
         let general = work.body(sharp[0]).mass_properties(1e-9).expect("converges").volume;
         assert!((volume - general).abs() < 1e-6, "{volume} against {general}");
+        assert_eq!(blend_names(&world, special[0]), blend_names(&work, sharp[0]));
+    }
+
+    #[test]
+    fn a_rounded_floor_rising_through_the_rim_leaves_only_the_exposed_sections() {
+        // A 10 by 10 pocket in a block 20 by 20 by 10, made with a rounded cutter.
+        // The cross section at height z above its floor is a square of side 6 expanded by
+        // a disc of radius sqrt(4 - (2 - z)^2) to z = 2 and of radius 2 above that.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+        let tool = block(&mut world, 2, Vec3::new(5.0, 5.0, 2.0), Vec3::new(15.0, 15.0, 12.0));
+        let edges: Vec<_> = world
+            .body(tool)
+            .edges()
+            .filter(|e| e.vertices().any(|v| v.point().z == 2.0))
+            .map(|e| e.id())
+            .collect();
+        blended(&mut world, tool, &edges, BlendSection::circular(Law::Constant(2.0)));
+        world.boolean(body, &[tool], BoolOp::Subtract).expect("a pocket");
+        let floor = world
+            .body(body)
+            .faces()
+            .find(|f| f.edges().flat_map(|e| e.vertices()).all(|v| v.point().z == 2.0))
+            .expect("the bottom")
+            .id();
+        let original = blend_names(&world, body);
+        for depth in [5.0_f64, 2.0, 1.5] {
+            let image = FaceImage::offset(8.0 - depth);
+            let result = cavity::edited(&mut world, floor, &image, &keep).expect("the rim trims the round");
+            let volume = volume_of_one(&mut world, &[result]);
+            let x = (2.0 - depth).max(0.0);
+            let extra = (depth - 2.0).max(0.0);
+            let radius_integral =
+                PI - x * pm_numerics::sqrt(4.0 - x * x) / 2.0 - 2.0 * pm_numerics::asin(x / 2.0) + 2.0 * extra;
+            let squared_integral = 16.0 / 3.0 - 4.0 * x + x * x * x / 3.0 + 4.0 * extra;
+            let expected = 4000.0 - 36.0 * depth - 24.0 * radius_integral - PI * squared_integral;
+            assert!((volume - expected).abs() < 1e-6, "{depth}: {volume} against {expected}");
+            let blends = blend_names(&world, result);
+            assert_eq!(blends.len(), if depth > 2.0 { 12 } else { 8 });
+            assert!(blends.iter().all(|record| original.contains(record)));
+            if depth > 2.0 {
+                let ordinary = moved(&mut world, body, &[floor], 8.0 - depth).expect("the rounds fit");
+                assert!((volume_of_one(&mut world, &ordinary) - volume).abs() < 1e-6);
+                assert_eq!(blend_names(&world, ordinary[0]), blends);
+            }
+        }
+    }
+
+    #[test]
+    fn a_step_at_a_cap_keeps_the_end_of_the_round_only_where_it_stands() {
+        let mut world = World::new();
+        let (body, round, _) = rounded_block(&mut world);
+        let top = facing(&world, body, Vec3::Z);
+        let edge = world
+            .face(round)
+            .edges()
+            .find(|e| e.faces().any(|f| f.id() == top))
+            .expect("the cap");
+        let step = keep(SkinCell::Step(edge.id(), edge.name()));
+        for (distance, stands) in [(1.0, true), (-1.0, false)] {
+            let image = |id| {
+                if id == top {
+                    FaceImage::offset(distance).on_steps()
+                } else {
+                    FaceImage::identity()
+                }
+            };
+            let left = blends_left(&world, body, &[], &image, &keep);
+            assert_eq!(left.met.is_empty(), stands);
+            assert_eq!(left.beside[0].1.iter().any(|d| d.name == step), stands);
+            assert_ne!(
+                left.beside[0].1.iter().any(|d| &d.name == world.face(top).name()),
+                stands
+            );
+        }
+    }
+
+    #[test]
+    fn a_band_touching_a_round_at_one_vertex_can_raise_a_step_that_merges_with_the_wall() {
+        let mut world = World::new();
+        let (body, round, side) = rounded_block(&mut world);
+        let top = facing(&world, body, Vec3::Z);
+        let rim = edge(&world, body, Vec3::new(0.0, 40.0, 20.0), Vec3::new(35.0, 40.0, 20.0));
+        let band = world.split_band(&[top], &[rim], false, 1.0).expect("a straight strip");
+        let [strip] = band.faces[..] else { panic!("one strip") };
+        let touches = |l: LaneRef<'_>| l.face().id() == strip;
+        assert!(meets(world.face(round), touches));
+        assert!(!world.face(round).edges().flat_map(|e| e.lanes()).any(touches));
+        for (height, fixed) in [(1.0, true), (-1.0, false)] {
+            let image = |id| {
+                if id == strip {
+                    FaceImage::offset(height).on_steps()
+                } else {
+                    FaceImage::identity()
+                }
+            };
+            let left = blends_left(&world, body, &[], &image, &keep);
+            assert_eq!(left.met.is_empty(), fixed);
+            if fixed {
+                let result = world.offset_solid(body, image, keep).expect("raise the strip");
+                let wall = world.face(side).name();
+                assert!(
+                    world
+                        .body(result[0])
+                        .faces()
+                        .any(|f| f.name() != wall && f.name().holds(wall))
+                );
+                assert!(left.hold(&world, &result) && left.read(&world, &result));
+            }
+        }
+    }
+
+    #[test]
+    fn a_round_of_the_inset_tracks_its_renamed_supports_and_its_new_radius() {
+        let mut world = World::new();
+        let (body, _, _) = rounded_block(&mut world);
+        let bottom = facing(&world, body, -Vec3::Z);
+        let inset = world
+            .offset_solid(
+                body,
+                |f| FaceImage::offset(if f == bottom { 0.0 } else { -1.0 }),
+                |cell| match cell {
+                    SkinCell::Face(_, source) => {
+                        Name::created(named(Token::Hollow, 1), Token::Offset, vec![source.clone()])
+                    }
+                    other => keep(other),
+                },
+            )
+            .expect("the inset")[0];
+        let side = facing(&world, inset, Vec3::Y);
+        let rounds = taken_out(&world, inset, &|f| f == side, Touched::Standing);
+        let [round] = rounds[..] else { panic!("one round") };
+        let Some(BlendKind::Section(section, Some(edge))) = world.face(round).blend() else {
+            panic!("a round with its two supports");
+        };
+        assert_eq!(section.ball_radius(), Some(&Law::Constant(4.0)));
+        for lane in world.face(round).lanes() {
+            if let Some(side) = lane.blend_side() {
+                assert_eq!(edge.face(side), lane.partner().expect("a support").face().name());
+            }
+        }
+        let result = moved(&mut world, inset, &[side], 1.0).expect("the round follows the wall");
+        assert!((volume_of_one(&mut world, &result) - block_less_round(38.0, 39.0, 19.0, 4.0)).abs() < 1e-6);
+        assert_eq!(blend_names(&world, result[0]), blend_names(&world, inset));
+    }
+
+    #[test]
+    fn a_step_in_place_of_a_contact_ends_the_round_record() {
+        let mut world = World::new();
+        let (body, _, side) = rounded_block(&mut world);
+        let inset = world
+            .offset_solid(body, |f| FaceImage::offset(if f == side { 0.0 } else { -1.0 }), keep)
+            .expect("the inset with a step")[0];
+        assert_eq!(world.body(inset).faces().count(), 8);
+        assert!(blend_names(&world, inset).is_empty());
+        assert!(
+            world
+                .body(inset)
+                .faces()
+                .flat_map(|f| f.lanes())
+                .all(|l| l.blend_side().is_none())
+        );
     }
 
     /// The block 40 × 40 × 20 with the three edges at its corner (40, 40, 20) rounded by 5, which meet in a corner

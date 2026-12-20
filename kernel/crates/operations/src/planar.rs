@@ -22,6 +22,7 @@
 //! looked at. The world is changed only at step 7, after everything is decided.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveIntersection, CurveOverlap, CurvePoint, PlanarLoop, PlanarPiece};
@@ -31,10 +32,74 @@ use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance, larger_tolerance,
     same_parameter,
 };
-use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::chains::{Corner, Corners, PieceEnd};
 use crate::profile::ProfileLoop;
+use crate::ruled::line_between;
+
+/// Straight Edges shared by polygonal Faces of a single Shell. Each unordered pair of Vertices has
+/// one Edge, oriented as first given. Its two Lanes, if both requested, have opposite directions.
+#[derive(Default)]
+pub(crate) struct PolygonEdges {
+    edges: BTreeMap<(VertexId, VertexId), EdgeId>,
+}
+
+impl PolygonEdges {
+    /// The Edge joining these Vertices if a Lane has been requested for it, in either direction.
+    pub(crate) fn edge(&self, a: VertexId, b: VertexId) -> Option<EdgeId> {
+        self.edges.get(&(a.min(b), a.max(b))).copied()
+    }
+
+    /// One Lane of the segment from `a` to `b`, along it or against it. Reject a zero segment, a segment
+    /// outside the plane at either Vertex, and a second use in the same direction.
+    ///
+    /// # Cost
+    /// O(log n) for n Edges, one allocation in the World for each new segment.
+    pub(crate) fn lane(
+        &mut self,
+        world: &mut World,
+        plane: &Plane,
+        a: VertexId,
+        b: VertexId,
+        direction: Direction,
+    ) -> Option<LaneSpec> {
+        let from = world.vertex(a);
+        let to = world.vertex(b);
+        if !plane.holds(from.point(), from.tolerance()) || !plane.holds(to.point(), to.tolerance()) {
+            return None;
+        }
+        let key = (a.min(b), a.max(b));
+        let (edge, direction) = match self.edges.get(&key) {
+            Some(&edge) => {
+                let segment = world.edge(edge);
+                let direction = if segment.start()?.id() == a {
+                    direction
+                } else {
+                    direction.reversed()
+                };
+                if segment.lanes().count() != 1 || segment.lanes().next()?.direction() == direction {
+                    return None;
+                }
+                (edge, direction)
+            }
+            None => {
+                let (curve, length) = line_between(from.point(), to.point())?;
+                let edge = world.add_edge(curve, 0.0, length, Some(a), Some(b), None, None);
+                self.edges.insert(key, edge);
+                (edge, direction)
+            }
+        };
+        let Curve::Line(line) = world.edge(edge).curve() else {
+            return None;
+        };
+        Some(LaneSpec {
+            edge,
+            direction,
+            pcurve: plane.line_on_plane(line),
+        })
+    }
+}
 
 /// A curve of the boundary of planar faces that is still to be joined with others: a range of a curve in space.
 ///

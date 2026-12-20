@@ -45,6 +45,8 @@ use pm_topology::{
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
 use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError};
 
+mod centres;
+
 /// Why a sheet has no solid of a thickness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThickenError {
@@ -385,11 +387,27 @@ pub(crate) fn thicken(
             && !(zero(front) && zero(behind)),
         "a sheet is thickened by finite thicknesses that are not negative and not both zero, got {front} and {behind}"
     );
+    match between(world, sheet, front, behind, &name) {
+        Err(error @ ThickenError::Skin(SkinError::SurfaceEnds(face))) => {
+            centres::through(world, sheet, front, behind, face, &name).ok_or(error)
+        }
+        result => result,
+    }
+}
+
+/// Builds the wall where each boundary Edge has an image of positive length on both skins.
+fn between(
+    world: &mut World,
+    sheet: BodyId,
+    front: f64,
+    behind: f64,
+    name: &impl Fn(ThickenCell<'_>) -> Name,
+) -> Result<Thickened, ThickenError> {
     let faces: Vec<FaceId> = world.body(sheet).faces().map(|f| f.id()).collect();
     assert!(!faces.is_empty(), "a sheet has a face");
     // The plans of both skins and of every side, before anything changes.
     let plan_of = |distance: f64| -> Result<Option<Plan>, ThickenError> {
-        if zero(distance) {
+        if compare_exact(distance, 0.0, "the signed thickness as given") == Ordering::Equal {
             return Ok(None);
         }
         let plan = skin::planned(world, &faces, &vec![FaceImage::offset(distance); faces.len()])

@@ -243,6 +243,8 @@ Part of this is the rebuild that report 222920 demands ("should use the same alg
 
 ## Faces that vanish
 
+At a smooth opening the steps sweep the free boundary of the sheet of walls. When the inward offset reaches the common radius of circular rounds between planar walls, Hollow can use [the limiting sheet of centres](blend-removal.md#offsetting-through-the-centres) shared with Thicken. Each circular section on the rim ends in a Point. Greater thickness continues from the sharp sheet.
+
 Signed off and built on 2026-11-26 (module `skin/gap` in the kernel). The occasion are the bug reports 2026-11-26-213351 (hollow 12 mm, `Collapses`), -213448 (hollow 4 mm, `SurfaceEnds`) and -221452 (hollow 2.1 mm on a twisted sweep, `SurfaceEnds`): all three hollows should build, and in all of them a face has no room inside. For faces with one loop the section replaces open point 1. The band between two rings was added on 2026-12-10 for Move Face (report 2026-12-09-184437), with the one rule that the principle below states for every gap.
 
 In the plane, a piece of a contour whose offset keeps no length fails the wall of a thin feature (`WallTooThick`) instead of vanishing; this rule, built once in the offset of a chain of curves, would replace that failure there ([thin-features.md](thin-features.md), "Open points").

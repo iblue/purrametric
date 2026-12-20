@@ -70,8 +70,8 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendEdge, BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneRef,
-    LaneSpec, LoopId, LoopSpec, ShellId, VertexId, VertexRef, World,
+    BlendEdge, BlendKind, BlendSide, BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId,
+    LaneRef, LaneSpec, LoopId, LoopSpec, ShellId, VertexId, VertexRef, World,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -372,6 +372,18 @@ impl FaceImage {
     /// Whether the face stands on steps at its edges to the faces at rest ([`FaceImage::on_steps`]).
     pub fn is_on_steps(&self) -> bool {
         self.on_steps
+    }
+
+    /// Whether a step requested on the Face of `lane` leaves the Edge on its stationary neighbour.
+    /// A step can replace the cap of a blend without moving the end of the blend.
+    pub(crate) fn leaves_edge(&self, lane: LaneRef<'_>) -> bool {
+        if !self.is_on_steps() || self.is_identity() {
+            return false;
+        }
+        let Some(rest) = lane.partner() else { return false };
+        let moved = Moving::of(lane.face(), self);
+        let standing = Moving::of(rest.face(), &FaceImage::identity());
+        PlaceImages::step_along([lane, rest], [&moved, &standing], 0)
     }
 
     /// S′; none where the image lies on the surface of the face itself.
@@ -693,6 +705,44 @@ struct FacePlan {
 }
 
 impl FacePlan {
+    /// What the image of `old` records of its blend. A parallel Surface of a round has the same centres. It remains
+    /// a round where the images of both contacts still join the same Faces. A step at a contact breaks that relation.
+    /// `contact` tests that the Lane survives on the image of its Edge between the images of its two Faces.
+    ///
+    /// # Cost
+    /// At most one pass over the Lanes and one section allocation for a new radius.
+    fn blend(&self, old: FaceRef<'_>, contact: impl Fn(LaneRef<'_>) -> bool) -> Option<BlendKind> {
+        let blend = old.blend()?;
+        if self.identity {
+            return Some(blend.clone());
+        }
+        if !self.on_own {
+            return None;
+        }
+        let radius = self.surface.tube_radius()?;
+        match blend {
+            BlendKind::Section(section, edge) => {
+                if !section.is_ball_arc() {
+                    return None;
+                }
+                let mut left = false;
+                let mut right = false;
+                for lane in old.lanes() {
+                    let Some(side) = lane.blend_side() else { continue };
+                    if !contact(lane) {
+                        return None;
+                    }
+                    match side {
+                        BlendSide::Left => left = true,
+                        BlendSide::Right => right = true,
+                    }
+                }
+                (left && right).then(|| BlendKind::Section(Arc::new(section.with_ball_radius(radius)), edge.clone()))
+            }
+            BlendKind::Corner | BlendKind::End => old.lanes().all(contact).then(|| blend.clone()),
+        }
+    }
+
     /// The curve `pcurve` of the face in its parameter plane where it lies on the offset: under μ, then moved by the
     /// shift.
     fn carried(&self, pcurve: &PCurve) -> PCurve {
@@ -1339,6 +1389,13 @@ impl PlaceImages {
         (places, longest)
     }
 
+    /// Whether the side swept along the Edge bounds the result at one of the measured places.
+    fn step_along(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2], moved: usize) -> bool {
+        let edge = lanes[0].edge();
+        let (places, _) = Self::along(edge, lanes, moving);
+        places.iter().any(|place| place.step_stands(edge, lanes, moved))
+    }
+
     /// Whether a step stands at the place where the face of the lane `moved` (0 or 1 in `lanes`) moves on steps
     /// ([`FaceImage::on_steps`]) and the face of the other lane is at rest: whether the side at the edge of what the
     /// face sweeps bounds the result. The face adds what it sweeps where the ruling from the place to its image points
@@ -1542,14 +1599,10 @@ fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movi
     // meet as without steps.
     let on_steps = |on: &Moving, beside: &Moving| on.image.on_steps && !on.identity && beside.identity;
     let moved = [on_steps(a, b), on_steps(b, a)].iter().position(|&on| on);
-    if let Some(moved) = moved {
-        let (places, _) = PlaceImages::along(edge, [*first, *second], [a, b]);
-        if places
-            .iter()
-            .any(|place| place.step_stands(edge, [*first, *second], moved))
-        {
-            return Some(EdgeKind::Step);
-        }
+    if let Some(moved) = moved
+        && PlaceImages::step_along([*first, *second], [a, b], moved)
+    {
+        return Some(EdgeKind::Step);
     }
     // Images that agree at every place: the image where the image surfaces touch or the stored curves hold the edge.
     let agreeing = |touch: bool| (touch || edge.is_analytic()).then_some(EdgeKind::Image);
@@ -5923,9 +5976,8 @@ fn changed_faces(world: &World, plan: &Plan) -> Vec<FaceId> {
 /// edge, on which the lane of the face across the edge of the higher ID runs against that of the face across the
 /// other; a vertex of a lens that carries no shape then goes ([`merged_at`]). A loop of a face all of whose lanes lie
 /// on edges of a gap, the inner face of an annulus, is replaced by the new edges of its node that bound the face, each
-/// running against its lane in the face across it. A face whose image is the
-/// identity keeps what it records of being a blend ([`pm_topology::BlendKind`]): it lies on its surface with its cross
-/// section, whatever its neighbours do; the image of any other face is no blend the solid records.
+/// running against its lane in the face across it. A blend keeps its record where the image carries its section
+/// ([`FacePlan::blend`]), with the names of the images of the supports and the sides of the contacts that remain.
 ///
 /// # Preconditions
 /// The world is the one the plan was made in, unchanged in those faces since; a solid is built of all faces of a
@@ -6055,9 +6107,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         let mut loops_of: BTreeMap<FaceId, (Vec<LoopSpec>, Vec<Option<BlendSide>>)> = BTreeMap::new();
         for (id, face) in &plan.faces {
             let old = world.face(*id);
-            let blend = if face.identity { old.blend() } else { None };
-            // A blend face that keeps its place keeps the side of the blend on each lane along a contact curve whose
-            // edge joins it to its support as before; every other lane records none.
+            // Only a Lane that still joins the Face to its support can carry a side of the blend.
             let mut sides: Vec<Option<BlendSide>> = Vec::new();
             let loops: Vec<LoopSpec> = plan
                 .gaps
@@ -6087,7 +6137,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                             direction: new_direction(lane, image, edge),
                             pcurve: pcurve.clone(),
                         });
-                        sides.push(lane.blend_side().filter(|_| blend.is_some() && joins.contains(&image)));
+                        sides.push(lane.blend_side().filter(|_| joins.contains(&image)));
                         for &(corner, direction, pcurve) in after.get(&lane.id()).into_iter().flatten() {
                             lanes.push(LaneSpec {
                                 edge: corner,
@@ -6119,11 +6169,17 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             };
             let old = world.face(*id);
             let (facing, source) = (face.facing, old.name().clone());
-            let blend = if face.identity { old.blend().cloned() } else { None };
+            let blend = face.blend(old, |lane| {
+                lane_plans
+                    .get(&lane.id())
+                    .is_some_and(|(_, edge, image)| edge.span.is_none() && joins.contains(image))
+            });
             let new_name = name(SkinCell::Face(*id, &source));
             renamed.push((source, new_name.clone()));
             let new = world.add_face(shell, face.surface.clone(), facing, new_name, blend, loops);
-            world.face_mut(new).set_blend_sides(&sides);
+            if world.face(new).blend().is_some() {
+                world.face_mut(new).set_blend_sides(&sides);
+            }
             new_of.insert(*id, new);
         }
         // A blend kept records the faces of its edge by the names they had.

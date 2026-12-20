@@ -1,0 +1,12 @@
+description = "Open a rounded extrusion and shell it inward by the radius of its rounds. Five planes remain on the inside and the circular rim sections close at their centres."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 28
+edges = 54
+vertices = 28
+genus = 0
+volume = 184433.35995313924
+area = 41672.37016538435
+centroid = [-39.47581355724764, -29.421755832757025, 19.95779218791371]

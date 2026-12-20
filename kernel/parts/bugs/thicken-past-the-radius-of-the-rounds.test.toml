@@ -1,0 +1,12 @@
+description = "Remove the opening of a rounded extrusion and thicken behind the sheet by 11 mm. The inner walls meet along sharp Edges beyond the centres of the 10 mm rounds."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 31
+edges = 63
+vertices = 34
+genus = 0
+volume = 199626.2217951461
+area = 41432.3902229441
+centroid = [-39.58120030806958, -29.09312214761548, 19.857950740454882]
