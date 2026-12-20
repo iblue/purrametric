@@ -3,11 +3,14 @@
 
 use std::sync::Arc;
 
-use pm_analysis::{MeshQuality, Tessellation};
+use pm_analysis::{AnalysisWorld, MeshQuality, Tessellation};
 use pm_api::file::read_part;
 use pm_features::Part;
 use pm_protocol::testing::Verdict;
-use pm_testing::{BugFiles, IntersectionTest, PartTest, TestRunner, Timing, processors, repository_parts};
+use pm_testing::{
+    BugFiles, IntersectionTest, OPEN_ANGLE, OPEN_CHORD, PartTest, TestRunner, Timing, processors, repository_parts,
+};
+use pm_trace::{Counter, CounterSet, Trace, TraceLevel, counter_bound, monotonic_clock};
 
 #[test]
 fn every_part_test_of_the_repository_passes() {
@@ -44,13 +47,21 @@ fn every_part_test_of_the_repository_passes() {
     assert!(failed.is_empty(), "failed part tests:\n{}", failed.join("\n"));
 }
 
-/// A seam that crosses windows joins the windows into the boundary of the cut strip; the meshes of all faces, each
-/// from the samples they share at their edges, then still enclose the solid, whose volume by hand is
-/// π r² h − 2 · 6 · 2 (w √(r² − w²) + r² asin(w / r)) with r = 10, h = 20, w = 9.
-#[test]
-fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
-    let file = repository_parts().join("bugs/windows-of-two-rows-covering-every-meridian-of-a-cylinder.part.json");
-    let content = std::fs::read_to_string(file).expect("the part file reads");
+/// The evaluations of Surfaces and Curves that laying the regions of the sketch with fifteen shapes takes, measured.
+const FIFTEEN_EVALUATIONS: usize = 283_024;
+
+/// The triangles of the regions of the sketch with fifteen shapes, measured.
+const FIFTEEN_TRIANGLES: usize = 4_115;
+
+/// The evaluations of Surfaces and Curves that laying the regions of the first sketch of paws takes, measured.
+const PAWS_EVALUATIONS: usize = 272_818;
+
+/// The triangles of the regions of the sketch of paws with more of them, measured.
+const PAWS_TRIANGLES: usize = 4_095;
+
+/// The part of the repository whose file is `path` in the directory of the parts, built.
+fn built(path: &str) -> Part {
+    let content = std::fs::read_to_string(repository_parts().join(path)).expect("the part file reads");
     let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
     let sink = Arc::new(BugFiles::new(
         std::env::temp_dir().join("pm-parts-test"),
@@ -65,6 +76,56 @@ fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
     )
     .expect("the variables of the part apply");
     assert!(part.regenerate(0).is_ok(), "the part builds");
+    part
+}
+
+/// What showing the regions of a Surface Sketch costs: the triangles of the Faces laid into the flat, the triangles of
+/// every region laid on them, and the counters of laying the regions.
+struct RegionsShown {
+    laid: usize,
+    regions: Vec<usize>,
+    counters: CounterSet,
+}
+
+impl RegionsShown {
+    /// The evaluations of Surfaces and Curves.
+    fn evaluations(&self) -> u64 {
+        self.counters.get(Counter::SurfaceEvaluations) + self.counters.get(Counter::CurveEvaluations)
+    }
+}
+
+/// The regions of the Surface Sketch named `sketch` in `part` laid at the quality a part is opened with, as the view of
+/// the open sketch lays them, with the counters of laying the regions on the laid Faces.
+fn regions_shown(part: &Part, sketch: &str) -> RegionsShown {
+    let at = part
+        .features()
+        .iter()
+        .position(|f| f.name().to_text() == sketch)
+        .expect("the sketch is a feature of the part");
+    let state = part.state_after(at).expect("the part is built");
+    let entry = state.sketch(part.features()[at].name()).expect("a sketch");
+    let (placement, regions) = (
+        entry.faces().expect("a Surface Sketch"),
+        entry.regions_on_faces().expect("its regions"),
+    );
+    let quality = MeshQuality::new(OPEN_CHORD, OPEN_ANGLE);
+    let laid = regions.laid_faces(placement, quality);
+    let (shown, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+        regions.laid(placement, &laid, quality)
+    });
+    RegionsShown {
+        laid: laid.faces.iter().map(|f| f.triangles.len() / 3).sum(),
+        regions: shown.iter().map(|r| r.triangles.len() / 3).collect(),
+        counters: record.expect("recorded").counters,
+    }
+}
+
+/// A seam that crosses windows joins the windows into the boundary of the cut strip; the meshes of all faces, each
+/// from the samples they share at their edges, then still enclose the solid, whose volume by hand is
+/// π r² h − 2 · 6 · 2 (w √(r² − w²) + r² asin(w / r)) with r = 10, h = 20, w = 9.
+#[test]
+fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
+    let part = built("bugs/windows-of-two-rows-covering-every-meridian-of-a-cylinder.part.json");
     let world = part.current().world();
     let tessellation = Tessellation::new(world, MeshQuality::new(0.002, 0.1));
     let mut enclosed = 0.0;
@@ -89,22 +150,7 @@ fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
 /// over the top.
 #[test]
 fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
-    let file = repository_parts().join("meownurbs/a-g0-fill-of-a-nose-leaves-the-apex-of-its-v-rim-outward.part.json");
-    let content = std::fs::read_to_string(file).expect("the part file reads");
-    let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
-    let sink = Arc::new(BugFiles::new(
-        std::env::temp_dir().join("pm-parts-test"),
-        "test".to_string(),
-    ));
-    let mut part = Part::restore(
-        sink,
-        opened.features,
-        opened.rollback,
-        opened.counters,
-        opened.variables,
-    )
-    .expect("the variables of the part apply");
-    assert!(part.regenerate(0).is_ok(), "the part builds");
+    let part = built("meownurbs/a-g0-fill-of-a-nose-leaves-the-apex-of-its-v-rim-outward.part.json");
     let world = part.current().world();
     let fill = world
         .bodies()
@@ -130,4 +176,65 @@ fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
         }
     }
     assert!(near_apex > 0, "the mesh has points near the apex");
+}
+
+/// Fifteen closed curves on a quarter of a lofted belly of 40 Faces, their 16 regions laid at the quality a part is
+/// opened with: laying all of them costs fewer evaluations than the mesh of one Face of them with the samples of the
+/// Body, and their triangles and evaluations stay within the values measured.
+#[test]
+fn the_regions_of_fifteen_shapes_on_a_belly_cost_their_boundaries_and_lie_on_the_laid_triangles() {
+    let part = built("bugs/surface-sketch-with-fifteen-shapes.part.json");
+    let shown = regions_shown(&part, "SurfaceSketch 1");
+    assert_eq!(shown.regions.len(), 16);
+    let at = part
+        .features()
+        .iter()
+        .position(|f| f.name().to_text() == "SurfaceSketch 1")
+        .expect("the sketch");
+    let regions = part
+        .state_after(at)
+        .and_then(|state| state.sketch(part.features()[at].name()))
+        .and_then(|entry| entry.regions_on_faces())
+        .expect("its regions");
+    let one = regions.regions()[0].faces[0].0;
+    let (_, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+        regions.world().meshes(&[one], MeshQuality::new(OPEN_CHORD, OPEN_ANGLE))
+    });
+    let counters = record.expect("recorded").counters;
+    let mesh_of_one = counters.get(Counter::SurfaceEvaluations) + counters.get(Counter::CurveEvaluations);
+    let triangles: usize = shown.regions.iter().sum();
+    println!(
+        "{} evaluations, {triangles} triangles on {} laid, {mesh_of_one} evaluations for the mesh of one Face",
+        shown.evaluations(),
+        shown.laid
+    );
+    assert!(shown.evaluations() < mesh_of_one);
+    // The values measured.
+    assert!(shown.evaluations() <= counter_bound(FIFTEEN_EVALUATIONS) as u64);
+    assert!(triangles <= counter_bound(FIFTEEN_TRIANGLES));
+}
+
+/// The same three paws on either side of a lofted belly, each embossed, so that the second sketch lies on a Body of 102
+/// Faces and the first on one of 57: laying the regions of the second costs no more than those of the first, and the
+/// triangles and evaluations of both stay within the values measured.
+#[test]
+fn the_regions_of_paws_on_either_side_of_a_belly_cost_alike() {
+    let part = built("bugs/surface-sketches-on-both-sides-of-a-belly.part.json");
+    let (first, second) = (
+        regions_shown(&part, "SurfaceSketch 1"),
+        regions_shown(&part, "SurfaceSketch 2"),
+    );
+    let triangles = |shown: &RegionsShown| shown.regions.iter().sum::<usize>();
+    for shown in [&first, &second] {
+        println!(
+            "{} evaluations, {} triangles on {} laid",
+            shown.evaluations(),
+            triangles(shown),
+            shown.laid
+        );
+    }
+    // The values measured.
+    assert!(second.evaluations() <= counter_bound(first.evaluations() as usize) as u64);
+    assert!(first.evaluations() <= counter_bound(PAWS_EVALUATIONS) as u64);
+    assert!(triangles(&first).max(triangles(&second)) <= counter_bound(PAWS_TRIANGLES));
 }
