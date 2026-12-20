@@ -350,6 +350,76 @@ fn the_straight_rim_chamfers_across_the_fill_after_the_inner_rim_is_split() {
     check_rim_blend(SPLIT_RIM, pm_naming::Token::Chamfer);
 }
 
+/// The outside rim has seven turns. Its tangent runs cross support boundaries,
+/// including a change on the extension beyond the meeting of two bands.
+#[test]
+fn the_round_on_the_knitted_outer_rim_forms_one_closed_band() {
+    use std::collections::BTreeSet;
+
+    use pm_topology::{BlendKind, BodyKind};
+
+    let part = built("bugs/fillet-of-the-outer-rim-across-changes-of-support.part.json");
+    let fillet = part.features().last().expect("the last feature rounds the rim").name();
+    let state = part.current();
+    let world = state.world();
+    let [id] = state.bodies() else {
+        panic!("one Body after rounding")
+    };
+    let body = world.body(*id);
+    assert_eq!(body.kind(), BodyKind::Solid);
+    let errors = world.deep_check(Some(*id));
+    assert!(errors.is_empty(), "{errors:?}");
+    let tessellation = Tessellation::new(world, MeshQuality::new(OPEN_CHORD, OPEN_ANGLE));
+    let mut band = BTreeSet::new();
+    for face in body.faces() {
+        let mesh = tessellation.face(face.id()).expect("a mesh for every Face");
+        assert!(
+            mesh.complete && !mesh.triangles.is_empty(),
+            "incomplete mesh of {:?}",
+            face.id()
+        );
+        if face.name().owning_feature().as_ref() == Some(fillet) {
+            let Some(BlendKind::Section(section, _)) = face.blend() else {
+                panic!("no end Face on a closed rim")
+            };
+            assert_eq!(section.constant_ball_radius(), Some(1.0));
+            band.insert(face.id());
+        }
+    }
+
+    // One circuit must visit every section Face exactly once. Each mitre is a shared sharp Edge.
+    let start = *band.first().expect("the rim has a fillet");
+    let mut visited = BTreeSet::new();
+    let mut turns = BTreeSet::new();
+    let mut current = start;
+    let mut previous = None;
+    while visited.insert(current) {
+        let mut neighbours = BTreeSet::new();
+        for edge in world.face(current).edges() {
+            for other in edge
+                .faces()
+                .map(|f| f.id())
+                .filter(|&f| f != current && band.contains(&f))
+            {
+                neighbours.insert(other);
+                if !edge.is_smooth() {
+                    turns.insert(edge.id());
+                }
+            }
+        }
+        assert_eq!(neighbours.len(), 2);
+        let next = neighbours
+            .into_iter()
+            .find(|&f| Some(f) != previous)
+            .expect("a way forward");
+        previous = Some(current);
+        current = next;
+    }
+    assert_eq!(current, start);
+    assert_eq!(visited, band);
+    assert_eq!(turns.len(), 7);
+}
+
 #[test]
 fn the_mesh_of_a_fill_stays_inside_its_straight_rim_edge_as_the_view_zooms_in() {
     check_straight_rim(STRAIGHT_RIM, "MeowNurbs 3 · Body()");

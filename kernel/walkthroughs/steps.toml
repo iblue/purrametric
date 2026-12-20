@@ -360,7 +360,7 @@ key = "blend.B2"
 title = "B2 · Contact curves"
 text = "The contact curves over the range of the piece, cut against the loops of their supports. Every crossing later becomes a corner of the sheet."
 file = "operations/src/blend/trace.rs"
-anchor = "let (crossed, overlapping, stretch_ends) = builder.crossed(&traced, &ends)?;"
+anchor = "builder.crossed(&traced, &ends)?"
 before = 8
 after = 5
 

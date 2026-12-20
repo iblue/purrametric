@@ -1,0 +1,12 @@
+description = "A 1 mm fillet around a knitted rim. The two bands meet on a common Face before the last change of support on the extension."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 86
+edges = 196
+vertices = 112
+genus = 1
+volume = 57786.746100732635
+area = 39870.66903075206
+centroid = [-39.10286228322934, -29.16509546720152, 19.007581959709857]

@@ -232,3 +232,16 @@ An existing cap or mitre bounds the band where it meets it. At a crease that the
 | The section departs from the plane | Intersect the band with the plane between the contacts. Both Faces use that Curve. Fail if the intersection cannot connect the contacts. |
 
 The [part tests](../kernel/crates/testing/tests/parts.rs) knit each annular fill to its neighbouring sheet and repeat the operations on the same solid after a STEP round trip. They select only the straight rim Edge for a 1 mm fillet and an equal 1 mm chamfer. Each result must be a valid solid with the requested section reaching both terminal Vertices of the tangent chain.
+
+### Where two runs meet
+
+The [mitre](../kernel/crates/operations/src/blend/cap.rs) belongs to the two pieces carrying its contacts. A change of support subdivides a run without moving its end. The Vertex identifies the pair of runs and their outward directions. Their supports must account for every incident Face because any intervening Face needs its own cut. Follow both runs through their subdivisions to the meeting, using the same limit between successive crossings as for an undivided extension. Use the actual pair of supports there to walk the opposite rim.
+
+The incoming piece records the crossing even at a subdivision. To remove the joint there must be a distinct interval of both contacts between the meeting and the joint, measured by the same minimum Edge size as for a split in the band. At a shared station both pieces carry boundary information. Keep the joint for the intersection of the sheets.
+
+| Contact geometry | Limits of the mitre |
+|---|---|
+| A common support | The two contact Curves meet on that Face. The intersection of the bands goes from the meeting to the opposite rim. |
+| Separate supports | The two creases between the supports bound the intersection. Where a roll intervenes between successive crossings, apply the same rule to the two resulting pairs. |
+
+A unique meeting and the whole cut have to fit on the participating pieces. An unresolved crossing or a cut spanning a change of support cannot close a piece by itself. Only after every cap passes validation can the [tracer](../kernel/crates/operations/src/blend/trace.rs) discard the parts beyond a mitre. Otherwise the complete extensions remain available for the sheet intersection.
