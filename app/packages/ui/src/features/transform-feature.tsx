@@ -338,6 +338,7 @@ export const TRANSFORM_FEATURE: FeatureModule<'transform'> = {
       id: 'transform',
       icon: 'transform',
       label: 'token.Transform',
+      searchLabel: 'search.transform',
       tip: 'tip.transform',
       enabled: (context) => inModel(context) && hasBody(context.state),
       run: ({ app, ui, state }) => openPage(app, ui, TRANSFORM_FEATURE, newTransform(state), null),

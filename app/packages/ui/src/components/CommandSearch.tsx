@@ -38,7 +38,14 @@ function SearchField({ tabs }: CommandSearchProps) {
   const [moved, setMoved] = useState<number | null>(null);
   const entries = tabCommands(tabs, uiState.commandTab).map(({ id, tab }) => {
     const command = commandById(id);
-    return { id, tab, command, name: t(command.label), tip: t(command.tip), enabled: command.enabled(context) };
+    return {
+      id,
+      tab,
+      command,
+      name: t(command.searchLabel ?? command.label),
+      tip: t(command.tip),
+      enabled: command.enabled(context),
+    };
   });
   const matches = searchCommands(query, entries);
   const chosen =

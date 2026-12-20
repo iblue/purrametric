@@ -50,6 +50,8 @@ A button at the right end of the tabs ("Search commands", with its key) opens a 
 
 A command's match is the sum of the ranks of the words. Equal matches list the enabled commands first, then in the order of the tabs. A command that is on several tabs is listed once, under the open tab if it is on it. Each match shows its icon, its name, its tab and its shortcut; one that is not enabled is greyed and does not run.
 
+A command can supply a longer localized name for search. The field matches and displays that name while the toolbar keeps the short label. For example, “Transform (Move and Copy)” ranks Move and Copy as words of the name.
+
 The first match that can run is chosen to begin with; Down and Up choose another (and wrap around), Enter or a click runs the chosen one and closes the field, Escape or leaving the field closes it without running anything. The Debug tab is searched only where it is shown.
 
 The key S belongs to the search, so the Sketch feature has Shift+S.

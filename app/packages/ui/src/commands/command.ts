@@ -116,6 +116,8 @@ export interface Command {
   readonly id: string;
   readonly icon: IconName;
   readonly label: MessageKey;
+  /** An expanded name to match and display in command search, including the command label. */
+  readonly searchLabel?: MessageKey;
   /** The longer explanation of the tooltip. */
   readonly tip: MessageKey;
   readonly shortcut: Shortcut | null;
@@ -166,7 +168,7 @@ export function sectioned(list: readonly string[]): readonly (readonly string[])
 
 /** A command with defaults for what it leaves out: enabled, never active, without a shortcut. */
 export function command(
-  definition: Pick<Command, 'id' | 'icon' | 'label' | 'tip' | 'run'> &
+  definition: Pick<Command, 'id' | 'icon' | 'label' | 'searchLabel' | 'tip' | 'run'> &
     Partial<Pick<Command, 'enabled' | 'active'>> & { readonly shortcut?: Shortcut },
 ): Command {
   return {

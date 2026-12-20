@@ -292,6 +292,7 @@ export const en = {
   'tip.mirror': 'Mirror bodies in a plane, as bodies of their own or united with their originals.',
   'tip.linearPattern': 'Copy bodies along one or two directions, each copy a body of its own.',
   'tip.circularPattern': 'Copy bodies about an axis, each copy a body of its own.',
+  'search.transform': 'Transform (Move and Copy)',
   'tip.transform': 'Move, turn or copy bodies; a copy is a body of its own.',
   'tip.deleteFace':
     'Remove faces from their bodies. What remains of a body is a surface, or the faces around close the hole.',

@@ -295,6 +295,16 @@ describe('the search of commands', () => {
     expect(fill?.textContent).toContain(t('tab.subd'));
   });
 
+  it('finds Transform by its name and its body operations ahead of tooltip matches', async () => {
+    const { field } = await search('Copy');
+    expect(matches()[0]?.textContent).toContain(t('search.transform'));
+    for (const query of ['Transform', 'Move', 'Move and Copy', 'Copy Body', 'Move Bodies']) {
+      fireEvent.change(field, { target: { value: query } });
+      const results = matches().filter((option) => option.textContent.includes(t('search.transform')));
+      expect(results).toHaveLength(1);
+    }
+  });
+
   it('greys out a command that is not enabled, and does not run it', async () => {
     const { app } = await search('fill hole');
     const [only] = matches();

@@ -305,6 +305,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
   'tip.linearPattern': 'Körper entlang einer oder zweier Richtungen kopieren, jede Kopie ein eigener Körper.',
   'tip.circularPattern': 'Körper um eine Achse kopieren, jede Kopie ein eigener Körper.',
+  'search.transform': 'Transformation (Verschieben und Kopieren)',
   'tip.transform': 'Körper verschieben, drehen oder kopieren; eine Kopie ist ein eigener Körper.',
   'tip.deleteFace':
     'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche, oder die Flächen ringsum schließen das Loch.',
