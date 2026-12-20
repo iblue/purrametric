@@ -1,5 +1,7 @@
 //! Longitudinal sampling of a section family. A fit shares one ordered
-//! table of exact solutions through refinement and coarsening.
+//! table of exact solutions through refinement and coarsening. The
+//! stations shape the fit; the interval checks decide only a fit the
+//! stations accept, and a span they reject is halved again.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -21,12 +23,12 @@ const MERGED_GROWTH: f64 = 64.0;
 /// The results of the interval checks of a trial of [`Stations::fit`], one per interval in their order.
 pub(super) type Checks<R> = Vec<Result<R, SectionRejection>>;
 
-/// The checks of the intervals of a fit one after the other by `check`, in their order: the form of the interval checks
-/// of [`Stations::fit`] for a check that is not worth spreading over threads.
-pub(super) fn one_by_one<S, R>(
-    mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
-) -> impl FnMut(&S, &[(f64, f64)]) -> Checks<R> {
-    move |spline, intervals| intervals.iter().map(|&interval| check(spline, interval)).collect()
+/// The checks of the items of a fit one after the other by `check`, in their order: the form of the interval checks and
+/// of the measurements of [`Stations::fit`] for one that is not worth spreading over threads.
+pub(super) fn one_by_one<S, T: Copy, R>(
+    mut check: impl FnMut(&S, T) -> Result<R, SectionRejection>,
+) -> impl FnMut(&S, &[T]) -> Checks<R> {
+    move |spline, items| items.iter().map(|&item| check(spline, item)).collect()
 }
 
 /// Solutions on one march, keyed by their guide coordinate. [`Stations::new`]
@@ -156,14 +158,14 @@ impl<S, R> Trial<S, R> {
         Ok(first.map(|first| Refinement { split, first }))
     }
 
-    /// Try merges of disjoint neighbouring spans. A round removes only
+    /// Try merges of disjoint neighbouring spans, judged by the stations alone. A round removes only
     /// free nodes between spans with room for the error growth. Each rejected
     /// trial restores at least one node, each accepted round removes at
     /// least one. The last accepted interpolant survives a rejected round.
     ///
     /// # Preconditions
-    /// `ts` lists the nodes of this fit. The sorted subset `fixed` separates
-    /// fits with independent derivatives. `solve` measures all known stations.
+    /// `places` are the nodes of this fit, their parameters among `breaks` as for [`Place::t`]. The sorted parameters
+    /// `fixed` separate fits with independent derivatives. `solve` measures all known stations.
     ///
     /// # Errors
     /// The interpolation or measurement failure of a trial.
@@ -174,12 +176,13 @@ impl<S, R> Trial<S, R> {
     /// for n nodes in addition to the current and trial fits.
     fn coarsened(
         mut self,
-        mut ts: Vec<f64>,
+        mut places: Vec<Place>,
+        breaks: &[f64],
         fixed: &[f64],
         mut solve: impl FnMut(&[f64]) -> Result<Self, SectionRejection>,
-        mut check: impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
-    ) -> Result<Self, SectionRejection> {
+    ) -> Result<(Self, Vec<Place>), SectionRejection> {
         loop {
+            let ts: Vec<f64> = places.iter().map(|p| p.t(breaks)).collect();
             let mut out = vec![false; ts.len()];
             let mut i = 1;
             while i + 1 < ts.len() {
@@ -195,19 +198,19 @@ impl<S, R> Trial<S, R> {
             }
             loop {
                 if !out.contains(&true) {
-                    return Ok(self);
+                    return Ok((self, places));
                 }
-                let kept: Vec<_> = ts
+                let kept: Vec<Place> = places
                     .iter()
                     .zip(&out)
-                    .filter_map(|(&t, &removed)| (!removed).then_some(t))
+                    .filter_map(|(&p, &removed)| (!removed).then_some(p))
                     .collect();
-                let mut trial = solve(&kept)?;
-                let Some(failed) = trial.assess(&kept, &mut check, |_, _| false)? else {
+                let trial = solve(&kept.iter().map(|p| p.t(breaks)).collect::<Vec<_>>())?;
+                if trial.worst.iter().copied().all(within) {
                     self = trial;
-                    ts = kept;
+                    places = kept;
                     break;
-                };
+                }
                 // Restore the removed nodes in each failing span and its
                 // neighbours. A failure farther away rejects the entire round.
                 let mut inside = vec![None; kept.len() - 1];
@@ -219,8 +222,8 @@ impl<S, R> Trial<S, R> {
                         span += 1;
                     }
                 }
-                for (k, &missed) in failed.split.iter().enumerate() {
-                    if !missed {
+                for (k, &error) in trial.worst.iter().enumerate() {
+                    if within(error) {
                         continue;
                     }
                     let mut restored = false;
@@ -229,7 +232,7 @@ impl<S, R> Trial<S, R> {
                         restored = true;
                     }
                     if !restored {
-                        return Ok(self);
+                        return Ok((self, places));
                     }
                 }
             }
@@ -276,18 +279,18 @@ impl<'a, 's> Stations<'a, 's> {
         Ok(solution)
     }
 
-    /// Fit through the breaks, halving spans that miss at their midpoint.
-    /// Test the profile's interval requirements after meeting the estimates.
-    /// Coarsening tests each trial against all recorded sections and every
-    /// resulting interval, including those next to a removed station.
-    /// Return the fit, the largest measured section discrepancy and
-    /// the checks in span order on that very fit. A failed trial
-    /// contributes neither positions nor checks to a later fit.
+    /// Fit through the breaks, halving spans that miss at their midpoint, then coarsen the fit the stations accept
+    /// ([`Trial::coarsened`]): each merge is tested against all recorded sections. Only then are the profile's interval
+    /// requirements checked, on every span of that fit; a span that fails is halved, and the next fit is checked once
+    /// its stations accept it. No node is removed after the first check, so the repairs end. Return the fit, the
+    /// largest measured section discrepancy and the checks in span order on that very fit. A failed trial contributes
+    /// neither positions nor checks to a later fit.
     ///
     /// # Preconditions
     /// The breaks are increasing and span the march. `fixed` is the
     /// sorted subset required in every trial. `solve` interpolates
-    /// exact node values and rates. `measure` returns nonnegative errors.
+    /// exact node values and rates. `measure` gives the nonnegative errors of the stations of a trial in their order,
+    /// up to the first that fails or all of them ([`one_by_one`] for a measurement made one station after the other).
     /// `check` tests the profile's additional requirements over the fitted intervals of a trial, all at once, and
     /// gives a result per interval in their order; the result of an interval does not depend on another
     /// ([`one_by_one`] for a check made one interval after the other).
@@ -301,19 +304,21 @@ impl<'a, 's> Stations<'a, 's> {
     /// # Cost
     /// O(n) storage for n spans, including n check results (no additional
     /// storage for `()`), besides the station cache and fit. One
-    /// solve and n midpoint checks per round, then [`Trial::coarsened`].
+    /// solve and n midpoint measurements per round, [`Trial::coarsened`] once, and the interval checks of every fit
+    /// the stations accept after it.
     pub(super) fn fit<S, R>(
         &mut self,
         breaks: &[f64],
         fixed: &[f64],
         mut solve: impl FnMut(&[f64], &mut Self) -> Result<S, SectionRejection>,
-        mut measure: impl FnMut(&S, &SectionSolution) -> Result<Residual, SectionRejection>,
+        mut measure: impl FnMut(&S, &[SectionSolution]) -> Checks<Residual>,
         mut check: impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
     ) -> Result<(S, f64, Vec<R>), SectionRejection> {
         assert!(breaks.len() >= 2, "a longitudinal fit has at least one span");
         let mut requested = None;
         let mut places: Vec<_> = (0..breaks.len()).map(Place::start).collect();
         let mut progress = Progress::new(places.len() - 1);
+        let mut coarsened = false;
         loop {
             let unresolved = |interval| {
                 requested.unwrap_or(SectionRejection::Fit {
@@ -331,31 +336,46 @@ impl<'a, 's> Stations<'a, 's> {
                 return Err(unresolved((w[0], w[1])));
             }
             let mut trial = Trial::new(solve(&ts, self)?, n);
-            for (i, w) in places.windows(2).enumerate() {
-                let s = self.exact(w[0].middle(w[1]).t(breaks))?;
-                trial.record(i, measure(&trial.spline, &s)?);
+            // The midpoints up to the first that has no solution are measured together; a failed measurement before
+            // it comes first, as one after the other.
+            let mut midpoints = Vec::with_capacity(n);
+            let mut unsolved = None;
+            for w in places.windows(2) {
+                match self.exact(w[0].middle(w[1]).t(breaks)) {
+                    Ok(s) => midpoints.push(s),
+                    Err(error) => {
+                        unsolved = Some(error);
+                        break;
+                    }
+                }
             }
+            for (i, residual) in measure(&trial.spline, &midpoints).into_iter().enumerate() {
+                trial.record(i, residual?);
+            }
+            if let Some(error) = unsolved {
+                return Err(error);
+            }
+            if !coarsened && trial.worst.iter().copied().all(within) {
+                coarsened = true;
+                (trial, places) = trial.coarsened(places, breaks, fixed, |kept| {
+                    let mut trial = Trial::new(solve(kept, self)?, kept.len() - 1);
+                    let known: Vec<SectionSolution> = self.known.values().copied().collect();
+                    for (s, residual) in known.iter().zip(measure(&trial.spline, &known)) {
+                        let at = kept.partition_point(|&t| {
+                            compare_exact(t, s.u, "a stored station in the ordered table of knots") != Ordering::Greater
+                        });
+                        let span = at.saturating_sub(1).min(kept.len() - 2);
+                        trial.record(span, residual?);
+                    }
+                    Ok(trial)
+                })?;
+                progress = Progress::new(places.len() - 1);
+            }
+            let ts: Vec<_> = places.iter().map(|p| p.t(breaks)).collect();
             let Some(Refinement { split, first }) =
                 trial.assess(&ts, &mut check, |i, error| progress.stalled(i, error))?
             else {
-                let accepted = trial.coarsened(
-                    ts,
-                    fixed,
-                    |kept| {
-                        let mut trial = Trial::new(solve(kept, self)?, kept.len() - 1);
-                        for s in self.known.values() {
-                            let at = kept.partition_point(|&t| {
-                                compare_exact(t, s.u, "a stored station in the ordered table of knots")
-                                    != Ordering::Greater
-                            });
-                            let span = at.saturating_sub(1).min(kept.len() - 2);
-                            trial.record(span, measure(&trial.spline, s)?);
-                        }
-                        Ok(trial)
-                    },
-                    check,
-                )?;
-                return Ok((accepted.spline, accepted.error, accepted.checks));
+                return Ok((trial.spline, trial.error, trial.checks));
             };
             requested = Some(first);
             places = Place::halved(&places, |i| split[i]);
@@ -380,7 +400,7 @@ mod tests {
             },
         );
         let mut calls = Vec::new();
-        let mut check = one_by_one(|_: &(), span| {
+        let mut check = one_by_one(|_: &(), span: (f64, f64)| {
             calls.push(span);
             Ok(())
         });
@@ -405,7 +425,7 @@ mod tests {
     #[test]
     fn a_refinement_keeps_the_first_unresolved_interval_in_guide_order() {
         let mut trial = Trial::<_, ()>::new((), 3);
-        let mut check = one_by_one(|_: &(), (a, _)| {
+        let mut check = one_by_one(|_: &(), (a, _): (f64, f64)| {
             Err(SectionRejection::Solve {
                 at: a,
                 error: SolveError::NotConverged,
@@ -425,76 +445,81 @@ mod tests {
         );
     }
 
+    /// The places of the nodes `ts`, each the start of its own interval between them as breaks.
+    fn starts(ts: &[f64]) -> Vec<Place> {
+        (0..ts.len()).map(Place::start).collect()
+    }
+
     #[test]
     fn coarsening_preserves_the_joints_between_independent_fits() {
         let ts = vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
-        let initial = Trial::new(ts.clone(), ts.len() - 1);
-        let accepted = initial
-            .coarsened(
-                ts,
-                &[1.0, 4.0],
-                |ts| {
-                    assert!(ts.contains(&1.0) && ts.contains(&4.0));
-                    Ok(Trial::new(ts.to_vec(), ts.len() - 1))
-                },
-                one_by_one(|_, _| Ok(())),
-            )
+        let initial = Trial::<_, ()>::new(ts.clone(), ts.len() - 1);
+        let (accepted, places) = initial
+            .coarsened(starts(&ts), &ts, &[1.0, 4.0], |ts| {
+                assert!(ts.contains(&1.0) && ts.contains(&4.0));
+                Ok(Trial::new(ts.to_vec(), ts.len() - 1))
+            })
             .unwrap();
         assert_eq!(accepted.spline, [0.0, 1.0, 4.0, 5.0]);
+        assert_eq!(
+            places.iter().map(|p| p.t(&ts)).collect::<Vec<_>>(),
+            [0.0, 1.0, 4.0, 5.0]
+        );
     }
 
     #[test]
     fn a_rejected_merge_retains_the_original_fit_without_another_solve() {
-        let initial = Trial::new(0, 2);
-        let accepted = initial
-            .coarsened(
-                vec![0.0, 1.0, 2.0],
-                &[],
-                |knots| {
-                    assert_eq!(knots, [0.0, 2.0]);
-                    let mut trial = Trial::new(1, 1);
-                    trial.record(
-                        0,
-                        Residual {
-                            section: 0.0,
-                            contacts: [0.0, 2.0 * FIT_ACCURACY],
-                        },
-                    );
-                    Ok(trial)
-                },
-                one_by_one(|_, _| Ok(())),
-            )
+        let ts = [0.0, 1.0, 2.0];
+        let initial = Trial::<_, ()>::new(0, 2);
+        let (accepted, places) = initial
+            .coarsened(starts(&ts), &ts, &[], |knots| {
+                assert_eq!(knots, [0.0, 2.0]);
+                let mut trial = Trial::new(1, 1);
+                trial.record(
+                    0,
+                    Residual {
+                        section: 0.0,
+                        contacts: [0.0, 2.0 * FIT_ACCURACY],
+                    },
+                );
+                Ok(trial)
+            })
             .unwrap();
         assert_eq!(accepted.spline, 0);
+        assert_eq!(places, starts(&ts));
     }
 
+    /// A merge that the stations reject in one span keeps its nodes there and the merges far from it: the round is
+    /// tried again without the rejected ones.
     #[test]
-    fn a_merge_that_fails_the_interval_check_preserves_the_last_verified_fit() {
-        let initial = Trial::new(0, 4);
+    fn a_merge_rejected_by_its_stations_restores_only_the_nodes_near_it() {
+        let ts: Vec<f64> = (0..=8).map(f64::from).collect();
+        let initial = Trial::<_, ()>::new(ts.clone(), ts.len() - 1);
         let mut trials = Vec::new();
-        let accepted = initial
-            .coarsened(
-                vec![0.0, 1.0, 2.0, 3.0, 4.0],
-                &[],
-                |ts| {
-                    trials.push(ts.to_vec());
-                    Ok(Trial::new(trials.len(), ts.len() - 1))
-                },
-                one_by_one(|&fit, span: (f64, f64)| {
-                    if span.1 - span.0 > 2.0 {
-                        Err(SectionRejection::Fit {
-                            interval: span,
-                            error: SolveError::NotConverged,
-                            deviation: None,
-                        })
+        let (accepted, _) = initial
+            .coarsened(starts(&ts), &ts, &[], |kept| {
+                trials.push(kept.to_vec());
+                let mut trial = Trial::new(kept.to_vec(), kept.len() - 1);
+                for (span, w) in kept.windows(2).enumerate() {
+                    // Every span longer than one misses beyond 6.
+                    let error = if w[1] - w[0] > 1.0 && w[1] > 6.0 {
+                        2.0 * FIT_ACCURACY
                     } else {
-                        Ok((fit, span))
-                    }
-                }),
-            )
+                        0.0
+                    };
+                    trial.record(
+                        span,
+                        Residual {
+                            section: error,
+                            contacts: [0.0; 2],
+                        },
+                    );
+                }
+                Ok(trial)
+            })
             .unwrap();
-        assert_eq!(accepted.checks, [(1, (0.0, 2.0)), (1, (2.0, 4.0))]);
-        assert_eq!(trials, [vec![0.0, 2.0, 4.0], vec![0.0, 4.0]]);
-        assert_eq!(accepted.spline, 1);
+        assert_eq!(trials[0], [0.0, 2.0, 4.0, 6.0, 8.0]);
+        assert_eq!(trials[1], [0.0, 2.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(accepted.spline, [0.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
     }
 }

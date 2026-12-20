@@ -9,7 +9,8 @@ use pm_numerics::{
     part_bound,
 };
 
-use crate::{FIT_MAX_SPANS, Ribbon, Surface, SurfaceDerivatives, SurfaceEval};
+use crate::{FIT_MAX_SPANS, HigherDerivativeBounds, Ribbon, Surface, SurfaceDerivatives, SurfaceEval};
+use pm_cache::KeyedCache;
 
 type Vector = [Range; 3];
 
@@ -22,8 +23,26 @@ struct Cell {
 }
 
 impl Cell {
+    /// The enclosure over `region` with the bounds of the higher partials over it.
     fn new(surface: &impl SurfaceEval, region: Box2) -> Option<Self> {
+        Self::within(surface, region, |region| surface.tight_higher_derivative_bounds(region))
+    }
+
+    /// The enclosure over `region`, a region in the domain of `surface`, with the bounds of the higher partials
+    /// `higher` gives for it: bounds over `region`, or over any box that holds it. The expansion about the centre
+    /// covers a box that holds `region` to rounding, and may reach past it, and past the domain, by that rounding; the
+    /// enclosure holds for the points of `region`, whose remainders the bounds over `region` give along the segments
+    /// from the centre ([`Ribbon::within`]), and is used only for them. None for a region that is not finite, is a
+    /// sliver in either direction, or does not lie in the domain.
+    fn within(
+        surface: &impl SurfaceEval,
+        region: Box2,
+        higher: impl FnOnce(Box2) -> Option<HigherDerivativeBounds>,
+    ) -> Option<Self> {
         if !region.is_finite() || is_sliver(region.min.x, region.max.x) || is_sliver(region.min.y, region.max.y) {
+            return None;
+        }
+        if !surface.domain(region).is_whole(region) {
             return None;
         }
         let at = region.center();
@@ -33,11 +52,7 @@ impl Cell {
                 .value()
         };
         let half = Vec2::new(size(0), size(1));
-        let covered = Box2::new(at - half, at + half);
-        if !surface.domain(covered).is_whole(covered) {
-            return None;
-        }
-        let ribbon = Ribbon::of(surface, at, Vec2::X * half.x, Vec2::Y * half.y)?;
+        let ribbon = Ribbon::within(surface, at, Vec2::X * half.x, Vec2::Y * half.y, &higher(region)?)?;
         Some(Self { ribbon, half })
     }
 
@@ -128,11 +143,71 @@ pub struct GraphHeights {
 /// most one point. A zero projected chord would contradict the
 /// determinant bound for the mean partials on that chord.
 /// [`Self::new`] establishes that bound throughout the rectangle.
+///
+/// # Cost
+/// A few words, the bounds of the frame and the bounds of the higher partials of the wall kept per union of its spans
+/// that a height asked for ([`SpanBounds`]).
 pub struct SurfaceGraph<'s> {
     wall: &'s Surface,
     bounds: Box2,
     e: Vec3,
     frame: FrameBounds,
+    higher: SpanBounds,
+}
+
+/// The bounds of the higher partials of a surface over a rectangle of its parameters, kept per union of whole spans:
+/// a region takes those over the smallest union of the spans of the rectangle that holds it ([`SpanBounds::over`]).
+/// That union crosses exactly the lines between spans the region crosses, so a region within one span keeps the order
+/// of the bounds of its span, as the bounds over the region itself do; the bounds over the union hold over the region.
+///
+/// Invariant: `u` and `v` are the boundaries of the spans of the surface in the rectangle ([`SurfaceEval::spans`]),
+/// ascending with its edges; a kept entry holds the bounds of the surface over the union of the spans its key names.
+/// Established by [`SpanBounds::new`] and [`SpanBounds::over`], which builds an entry from the surface alone.
+///
+/// # Cost
+/// The boundaries of the spans; per union asked for, its key and the bounds (about a hundred bytes) and one call of
+/// [`SurfaceEval::tight_higher_derivative_bounds`]. A lookup takes O(log n) comparisons per direction.
+struct SpanBounds {
+    u: Vec<f64>,
+    v: Vec<f64>,
+    kept: KeyedCache<[usize; 4], Option<HigherDerivativeBounds>>,
+}
+
+impl SpanBounds {
+    fn new(surface: &impl SurfaceEval, rectangle: Box2) -> Self {
+        let (u, v) = surface.spans(rectangle);
+        Self {
+            u,
+            v,
+            kept: KeyedCache::new(),
+        }
+    }
+
+    /// The bounds of the higher partials of `surface`, the surface of [`SpanBounds::new`], over the smallest union of
+    /// whole spans that holds `region`; empty where the surface has none.
+    ///
+    /// # Preconditions
+    /// `region` lies in the rectangle and is not a sliver.
+    fn over(&self, surface: &impl SurfaceEval, region: Box2) -> Option<HigherDerivativeBounds> {
+        // The spans whose interior the region meets: a region that ends on a line between two spans does not reach the
+        // span beyond it. The union holds the region exactly, so the ends compare to the bit.
+        let meeting = |ends: &[f64], lo: f64, hi: f64| {
+            let first = ends[1..].partition_point(|&end| {
+                compare_exact(end, lo, "the end of a span against the start of a region it holds") != Ordering::Greater
+            });
+            let beyond = ends[..ends.len() - 1].partition_point(|&start| {
+                compare_exact(start, hi, "the start of a span against the end of a region it holds") == Ordering::Less
+            });
+            assert!(first < beyond, "the region lies in the rectangle");
+            [first, beyond]
+        };
+        let [u0, u1] = meeting(&self.u, region.min.x, region.max.x);
+        let [v0, v1] = meeting(&self.v, region.min.y, region.max.y);
+        self.kept.get_or_build([u0, u1, v0, v1], || {
+            let union = Box2::new(Vec2::new(self.u[u0], self.v[v0]), Vec2::new(self.u[u1], self.v[v1]));
+            surface.tight_higher_derivative_bounds(union)
+        })
+    }
 }
 
 impl<'s> SurfaceGraph<'s> {
@@ -170,7 +245,13 @@ impl<'s> SurfaceGraph<'s> {
             return None;
         }
         let frame = FrameBounds::over(wall, bounds, e)?;
-        Some(Self { wall, bounds, e, frame })
+        Some(Self {
+            wall,
+            bounds,
+            e,
+            frame,
+            higher: SpanBounds::new(wall, bounds),
+        })
     }
 
     /// Whether a closed parameter rectangle has a lift wholly inside
@@ -251,9 +332,10 @@ impl<'s> SurfaceGraph<'s> {
         pm_numerics::UpperBound::length_over(row) * distance
     }
 
-    /// The affine predictor w for the lift of P to S in direction e.
-    /// No accuracy of this approximation is assumed in the proof.
-    fn predictor(&self, band: &SurfaceDerivatives) -> Option<(Vec2, Vec2, Vec2, f64)> {
+    /// The affine predictor for the lift of P to S in direction e: the lift w and the height h of P, and the two
+    /// partials of P in the frame [A B e] of S at w, whose first two coordinates are the rates of the lift and whose
+    /// third is the rate of the height. No accuracy of this approximation is assumed in the proof.
+    fn predictor(&self, band: &SurfaceDerivatives) -> Option<(Vec2, Vec3, Vec3, f64)> {
         let p = band.at(0, 0);
         let frame = |at: &SurfaceDerivatives| Mat3::from_columns(at.at(1, 0), at.at(0, 1), self.e);
         let centre = self.bounds.center();
@@ -271,20 +353,26 @@ impl<'s> SurfaceGraph<'s> {
         )
         .ok()?;
         let inverse = frame(&self.wall.derivatives(u, v, 1)).inverse()?;
-        let lift = |d| {
-            let v: Vec3 = inverse * d;
-            Vec2::new(v.x, v.y)
-        };
-        Some((Vec2::new(u, v), lift(band.at(1, 0)), lift(band.at(0, 1)), height))
+        Some((
+            Vec2::new(u, v),
+            inverse * band.at(1, 0),
+            inverse * band.at(0, 1),
+            height,
+        ))
     }
 
     /// Bound the signed height of a second Surface over this graph and
     /// both its partial derivatives in the parameters of that Surface.
     ///
-    /// With D = P − S(w) − e h at a predicted height h, solve
+    /// With D = P − S(w) − e h at a predicted lift w and height h, solve
     /// D = A δu + B δv + e (g − h) for the correction δ and height g. A and B are the mean partials
     /// from w to w+δ. Along the path from zero to D the bound on
     /// the correction keeps the solution in the chart interior.
+    ///
+    /// The correction is taken from D less e times the predicted rates of the height across the cell, a residual of
+    /// the second order in the size of the cell: the first two rows of the inverse of every frame [A B e] map e to zero,
+    /// so the correction is the same, and the widths of their bounds no longer carry the change of the height across
+    /// the cell into the chart coordinates.
     ///
     /// # Parameters
     /// - `band` is the Surface to compare with the graph.
@@ -296,14 +384,16 @@ impl<'s> SurfaceGraph<'s> {
     /// that cannot be enclosed in the interior of this chart.
     ///
     /// # Preconditions
-    /// The two Surfaces are in the same coordinate system.
+    /// The two Surfaces are in the same coordinate system. `band_bounds` bounds the partials of the third and the
+    /// fourth order of `band` over a box holding `r`.
     ///
     /// # Cost
-    /// One local Newton solve and three Taylor enclosures, constant storage.
+    /// One local Newton solve and three Taylor enclosures; the bounds of the higher partials of the wall over the unions
+    /// of its spans the two lifted regions meet, built on the first height that asks for them and kept with the graph.
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::{Frame, Plane, Surface, SurfaceGraph};
+    /// use pm_geometry::{Frame, Plane, Surface, SurfaceEval, SurfaceGraph};
     /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
     /// let plane = |p| Surface::Plane(Plane::new(Frame::new(p, Vec3::Z, Vec3::X).unwrap()));
@@ -311,15 +401,22 @@ impl<'s> SurfaceGraph<'s> {
     /// let wall = plane(Vec3::ZERO);
     /// let graph = SurfaceGraph::new(&wall, chart, Vec3::Z).unwrap();
     /// let cell = Box2::new(Vec2::new(0.25, 0.25), Vec2::new(0.75, 0.75));
-    /// let h = graph.height(&plane(Vec3::Z), cell).unwrap();
+    /// let band = plane(Vec3::Z);
+    /// let bounds = band.tight_higher_derivative_bounds(cell).unwrap();
+    /// let h = graph.height(&band, cell, &bounds).unwrap();
     /// assert!(h.height.lo() > 0.0 && h.rate.lo() <= 0.0 && h.rate.hi() >= 0.0);
     /// ```
-    pub fn height(&self, band: &impl SurfaceEval, r: Box2) -> Option<GraphHeights> {
-        let source = Cell::new(band, r)?;
+    pub fn height(
+        &self,
+        band: &impl SurfaceEval,
+        r: Box2,
+        band_bounds: &HigherDerivativeBounds,
+    ) -> Option<GraphHeights> {
+        let source = Cell::within(band, r, |_| Some(*band_bounds))?;
         let at = r.center();
         let (w, u, v, height) = self.predictor(&band.derivatives(at.x, at.y, 1))?;
         let (a, b) = (source.half.x, source.half.y);
-        let (s, t) = (u * a, v * b);
+        let (s, t) = (Vec2::new(u.x, u.y) * a, Vec2::new(v.x, v.y) * b);
         let whole = Range::new(-1.0, 1.0);
         let image = |i: usize| {
             Range::point(w.component(i))
@@ -339,24 +436,29 @@ impl<'s> SurfaceGraph<'s> {
         if !(0..2).all(|i| inside(i, image(i))) {
             return None;
         }
-        let target = Ribbon::of(self.wall, w, s, t)?;
+        let lift = Box2::new(
+            Vec2::new(image(0).lo(), image(1).lo()),
+            Vec2::new(image(0).hi(), image(1).hi()),
+        );
+        let target = Ribbon::within(self.wall, w, s, t, &self.higher.over(self.wall, lift)?)?;
         // The inverse maps e to (0, 0, 1). Remove a common nominal
         // height before taking interval products so its uncertainty
         // cannot widen the correction to the chart coordinates.
         let shift = Range::point(height);
         let direction = Range::coordinates_of(self.e);
-        let apart = source
-            .ribbon
-            .minus(&target)
-            .displaced(direction.map(|x| x.times(shift)));
-        let d = apart.over(0, 0, whole);
+        let along_e = |length: f64| direction.map(|x| x.times(Range::point(length)));
+        let still = [Range::point(0.0); 3];
+        let apart = source.ribbon.minus(&target).displaced(along_e(height), still, still);
+        let d = apart
+            .displaced(still, along_e(u.z * a), along_e(v.z * b))
+            .over(0, 0, whole);
         let corrected = |i: usize| image(i).plus(Range::new(0.0, 1.0).times(self.frame.component(d, i)));
         let (x, y) = (corrected(0), corrected(1));
         if !inside(0, x) || !inside(1, y) {
             return None;
         }
         let region = Box2::new(Vec2::new(x.lo(), y.lo()), Vec2::new(x.hi(), y.hi()));
-        let partials = Cell::new(self.wall, region)?;
+        let partials = Cell::within(self.wall, region, |_| self.higher.over(self.wall, region))?;
         let local = FrameBounds::new([partials.at(1, 0), partials.at(0, 1)], direction)?;
         let axis = local.rows[2];
         let height = |across| {
@@ -399,9 +501,52 @@ impl<'s> SurfaceGraph<'s> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsCurve, Plane};
+    use crate::{Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsCurve, Plane, Sphere};
     use std::f64::consts::PI;
     use std::sync::Arc;
+
+    /// The height enclosure of `band` over `r` with the bounds of its higher partials over `r` itself.
+    fn height_over(graph: &SurfaceGraph<'_>, band: &Surface, r: Box2) -> Option<GraphHeights> {
+        graph.height(band, r, &band.tight_higher_derivative_bounds(r)?)
+    }
+
+    #[test]
+    fn a_region_takes_the_bounds_of_the_union_of_the_spans_it_meets() {
+        // A bicubic whose third derivative along u jumps at its knot 0.5: no fourth derivative across it.
+        let u = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0], false).unwrap());
+        let v = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).unwrap());
+        let points = (0..5)
+            .flat_map(|i| (0..4).map(move |j| Vec3::new(i as f64, j as f64, f64::from(u8::from((i * j) % 3 == 1)))))
+            .collect();
+        let wall = Surface::Nurbs(Arc::new(crate::NurbsSurface::new(u, v, points, vec![]).unwrap()));
+        let rectangle = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let kept = SpanBounds::new(&wall, rectangle);
+        let first = Box2::new(Vec2::ZERO, Vec2::new(0.5, 1.0));
+        let own = |r: Box2| wall.tight_higher_derivative_bounds(r).unwrap();
+        // The special case, the bounds over the region itself, against the general one, those over the union of the
+        // spans it meets: the union holds the region, so its bounds are at least as large, and it has the same order.
+        for (region, union) in [
+            (Box2::new(Vec2::new(0.1, 0.2), Vec2::new(0.4, 0.7)), first),
+            (Box2::new(Vec2::new(0.25, 0.2), Vec2::new(0.5, 0.7)), first),
+            (Box2::new(Vec2::new(0.4, 0.2), Vec2::new(0.6, 0.7)), rectangle),
+        ] {
+            let bounds = kept.over(&wall, region).unwrap();
+            assert_eq!(bounds, own(union), "{region:?}");
+            let alone = own(region);
+            let pairs = bounds
+                .third
+                .iter()
+                .zip(&alone.third)
+                .chain(bounds.fourth.iter().zip(&alone.fourth));
+            for (b, a) in pairs {
+                assert!(b.value() >= a.value(), "{region:?}: {b:?} against {a:?}");
+                assert_eq!(b.is_finite(), a.is_finite(), "{region:?}: the order of the region");
+            }
+        }
+        assert!(
+            own(rectangle).fourth.iter().all(|b| !b.is_finite()) && own(first).fourth.iter().all(|b| b.is_finite())
+        );
+    }
 
     #[test]
     fn the_chart_and_the_lift_require_two_resolved_intervals() {
@@ -411,13 +556,13 @@ mod tests {
         let graph = SurfaceGraph::new(&wall, bounds, Vec3::Z).unwrap();
         for r in [Box2::from_point(Vec2::ZERO), Box2::new(-Vec2::Y, Vec2::Y)] {
             assert!(SurfaceGraph::new(&wall, r, Vec3::Z).is_none());
-            assert!(graph.height(&wall, r).is_none());
+            assert!(height_over(&graph, &wall, r).is_none());
         }
         assert!(graph.covers(bounds));
         assert!(!graph.covers(Box2::new(-corner, corner * 2.0)));
-        assert!(graph.height(&wall, bounds).is_none());
+        assert!(height_over(&graph, &wall, bounds).is_none());
         let interior = Box2::new(-corner * 0.5, corner * 0.5);
-        let h = graph.height(&wall, interior).unwrap();
+        let h = height_over(&graph, &wall, interior).unwrap();
         for bound in [h.height, h.along, h.rate, h.ends[0], h.ends[1]] {
             assert!(bound.lo() <= 0.0 && bound.hi() >= 0.0);
         }
@@ -465,7 +610,7 @@ mod tests {
                     along,
                     rate,
                     ends,
-                } = graph.height(&plane, cell).unwrap();
+                } = height_over(&graph, &plane, cell).unwrap();
                 assert!(along.lo() <= 0.0 && along.hi() >= 0.0);
                 for (v, end) in [cell.min.y, cell.max.y].into_iter().zip(ends) {
                     let expected = sign * (x - pm_numerics::sqrt(radius * radius - v * v));
@@ -480,7 +625,7 @@ mod tests {
                     assert!(rate.lo() <= slope && slope <= rate.hi());
                 }
                 let outside = Box2::new(Vec2::new(-2.0, 0.5), Vec2::new(0.25, 1.0));
-                assert!(graph.height(&plane, outside).is_none());
+                assert!(height_over(&graph, &plane, outside).is_none());
             }
         }
     }
@@ -508,13 +653,100 @@ mod tests {
         let plane = Surface::Plane(Plane::new(Frame::new(Vec3::X + Vec3::Z, Vec3::Z, -Vec3::Y).unwrap()));
         let radius = 0.25;
         let span = Vec2::new(radius, radius);
-        let GraphHeights { height, rate, .. } = graph.height(&plane, Box2::new(-span, span)).unwrap();
+        let GraphHeights { height, rate, .. } = height_over(&graph, &plane, Box2::new(-span, span)).unwrap();
         assert!(height.lo() > 0.0 && height.hi().is_finite());
         for v in [0.0, radius] {
             let expected = 1.0 - v * v * v;
             let slope = -3.0 * v * v;
             assert!(height.lo() <= expected && expected <= height.hi());
             assert!(rate.lo() <= slope && slope <= rate.hi());
+        }
+    }
+
+    #[test]
+    fn a_cell_that_ends_at_the_end_of_the_domain_has_an_enclosure() {
+        // A bicubic whose data end at v = ±4/3, curved in both directions. The half widths about the centre of a cell
+        // are rounded up, so the box the expansion covers reaches past the end of the data for some cells that end
+        // there; the region lies in the domain, and its enclosure holds the surface at its points.
+        let end = 4.0 / 3.0;
+        let u = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).unwrap());
+        let v = Arc::new(KnotVector::new(3, [[-end; 4], [end; 4]].concat(), false).unwrap());
+        let points = (0..2)
+            .flat_map(|i| (0..4).map(move |j| Vec3::new(f64::from(i), f64::from(j), f64::from(i * j % 3) / 4.0)))
+            .collect();
+        let data = Box2::new(Vec2::new(0.0, -end), Vec2::new(1.0, end));
+        let band = Surface::Nurbs(Arc::new(
+            crate::NurbsSurface::new(u, v, points, vec![])
+                .unwrap()
+                .limited_to_data(data),
+        ));
+        const HALVINGS: i32 = 40;
+        let mut past = 0;
+        let mut width = 2.0 * end;
+        for k in 1..HALVINGS {
+            width *= 0.5;
+            let region = Box2::new(Vec2::new(0.25, end - width), Vec2::new(0.75, end));
+            // The box the expansion covers, as the cell takes it.
+            let at = region.center();
+            let half = Vec2::new(
+                Range::new(region.min.x, region.max.x).reach_from(at.x).value(),
+                Range::new(region.min.y, region.max.y).reach_from(at.y).value(),
+            );
+            let covered = Box2::new(at - half, at + half);
+            past += usize::from(!band.domain(covered).is_whole(covered));
+            let cell = Cell::new(&band, region).expect("a region in the domain has an enclosure");
+            let value = cell.at(0, 0);
+            for point in [region.min, region.max, at, Vec2::new(region.min.x, region.max.y)] {
+                let p = band.eval(point.x, point.y);
+                for (range, x) in value.iter().zip([p.x, p.y, p.z]) {
+                    assert!(range.lo() <= x && x <= range.hi(), "{k}: {x} outside {range:?}");
+                }
+            }
+        }
+        assert!(past > 0, "some of the boxes reach past the end of the domain");
+    }
+
+    #[test]
+    fn a_band_that_rises_steeply_across_a_curved_wall_is_enclosed_up_to_the_side_of_the_chart() {
+        // The unit sphere near its pole, whose partial along u is short there and turns much over the chart, so that
+        // the bounds of the inverse frame over the chart are wide, and a plane that rises across it at 30°: the height
+        // changes fast across a cell. Cells whose lifts come close to the side of the chart are enclosed, and the
+        // enclosures hold the heights of the plane over the sphere along e.
+        let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), 1.0));
+        let chart = Box2::new(Vec2::new(-0.35, 0.7), Vec2::new(0.35, 1.38));
+        let e = sphere.normal(0.0, 1.0);
+        let graph = SurfaceGraph::new(&sphere, chart, e).unwrap();
+        let q = sphere.eval(0.0, 1.34);
+        let d = sphere.derivatives(0.0, 1.34, 1);
+        let along = d.at(1, 0).normalized().unwrap();
+        let normal = sphere.normal(0.0, 1.34);
+        let tilt = PI / 6.0;
+        let (sin, cos) = pm_numerics::sin_cos(tilt);
+        let tilted = normal * cos + along.cross(normal) * sin;
+        let plane = Surface::Plane(Plane::new(Frame::new(q, tilted, along).unwrap()));
+        // The height of a point over the unit sphere along e: P − h e lies on the sphere, the root nearer zero.
+        let height_of = |p: Vec3| {
+            let pe = p.dot(e);
+            pe - pm_numerics::sqrt(pe * pe - p.dot(p) + 1.0)
+        };
+        const CELLS: usize = 8;
+        const WIDTH: f64 = 0.01;
+        for k in 0..CELLS {
+            let b = -WIDTH * k as f64;
+            let cell = Box2::new(Vec2::new(-WIDTH, b - WIDTH), Vec2::new(WIDTH, b));
+            let h = height_over(&graph, &plane, cell).unwrap_or_else(|| panic!("cell {k} has an enclosure"));
+            for (x, y) in [
+                (cell.min.x, cell.min.y),
+                (cell.max.x, cell.max.y),
+                (0.0, b - WIDTH / 2.0),
+            ] {
+                let exact = height_of(plane.eval(x, y));
+                assert!(
+                    h.height.lo() <= exact && exact <= h.height.hi(),
+                    "cell {k}: {exact} outside {:?}",
+                    h.height
+                );
+            }
         }
     }
 }

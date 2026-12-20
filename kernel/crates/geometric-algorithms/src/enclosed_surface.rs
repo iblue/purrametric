@@ -76,10 +76,10 @@ impl<'s> EnclosedSurface<'s> {
     }
 
     /// Whether the surfaces are proven to lie apart by more than `tol` over their ranges: pairs of nodes of both trees,
-    /// from their roots, the last laid out first. Discard a pair if the gap along any separating axis exceeds
-    /// `tol`. Where the projection of the control hulls leaves contact open, refresh inherited patches before
-    /// splitting the larger box. On a common base the normal reach of the joint
-    /// rectangle gives another lower bound on the gap between the two members of the family.
+    /// from their roots, the last laid out first. Discard a pair if the gap along any separating axis exceeds `tol`.
+    /// Where the projection of the control hulls leaves contact open, refresh inherited patches before splitting the
+    /// larger box. On a common base the normal reach of the joint rectangle gives another lower bound on the gap
+    /// between the two members of the family.
     ///
     /// # Parameters
     /// - `other`: the other surface.
@@ -98,35 +98,12 @@ impl<'s> EnclosedSurface<'s> {
     /// axes of its boxes per pair. For a common base at most one [`Surface::has_normal_reach`] with the same
     /// pair limit if the boxes leave the question open.
     pub fn is_apart_from(&mut self, other: &mut EnclosedSurface<'_>, tol: f64) -> bool {
-        let (Some(a), Some(b)) = (&mut self.tree, &mut other.tree) else {
-            return true;
-        };
-        if Self::boxes_apart((a, self.distance), (b, other.distance), tol, |_, _| false, |_, _| false) {
-            return true;
-        }
-
-        let x = UpperBound::new(self.distance.unwrap_or_default().abs());
-        let y = UpperBound::new(other.distance.unwrap_or_default().abs());
-        let gap = LowerBound::new(x.larger(y).value()).minus(x.smaller(y));
-        if !gap.exceeds(UpperBound::new(tol)) || a.surface() != b.surface() {
-            return false;
-        }
-
-        // At radius R the point on the longer normal is strictly farther than R from every other base point.
-        // Moving it on to D and moving the other point by E costs at most D − R + E, leaving more than tol
-        // when 2R ≥ D + E + tol. If R rounds past D the full gap holds. Equal parameters have at least the gap.
-        let radius = (x + y + UpperBound::new(tol)).scaled(0.5);
-        radius.is_finite()
-            && a.surface().has_normal_reach(
-                a.piece(Tree::ROOT).union(&b.piece(Tree::ROOT)),
-                radius.value(),
-                APART_MAX_PAIRS,
-            )
+        self.boxes_apart_on(other, tol, |_| false, |_| false) || self.family_apart(other, tol)
     }
 
-    /// Whether the parts of two Surfaces inside their trims lie more than `tol` apart.
-    /// First tries the complete ranges. Where they may meet, reuses their trees and discards a node before
-    /// subdivision if its whole parameter rectangle lies outside the trim.
+    /// Whether the parts of two Surfaces inside their trims lie more than `tol` apart, for trims that cost more than
+    /// the boxes of the patches: first [`Self::is_apart_from`], which asks no trim; where that leaves contact open, the
+    /// search of [`Self::is_apart_inside`] reuses the trees.
     ///
     /// # Parameters
     /// - `other` and `tol` as for [`Self::is_apart_from`].
@@ -166,9 +143,62 @@ impl<'s> EnclosedSurface<'s> {
         outside: impl FnMut(Box2) -> bool,
         outside_other: impl FnMut(Box2) -> bool,
     ) -> bool {
-        if self.is_apart_from(other, tol) {
-            return true;
-        }
+        self.is_apart_from(other, tol) || self.boxes_apart_on(other, tol, outside, outside_other)
+    }
+
+    /// Whether the parts of two Surfaces inside their trims lie more than `tol` apart, for a caller that knows the
+    /// whole surfaces meet outside the trims (a blend band along the support it touches): the search of
+    /// [`Self::is_apart_from`], which discards the node about to split instead where its whole parameter rectangle lies
+    /// outside its trim, and the normal reach on a common base. A trim only discards a node the search would split:
+    /// its pairs are a subset of those of the search without trims, and a trim is asked only where the boxes leave
+    /// contact open.
+    ///
+    /// # Parameters
+    /// As for [`Self::is_apart_on`].
+    ///
+    /// # Returns
+    /// True proves separation. False leaves contact possible, including when a subdivision reaches its limit without a
+    /// proof.
+    ///
+    /// # Preconditions
+    /// As for [`Self::is_apart_on`].
+    ///
+    /// # Cost
+    /// As for [`Self::is_apart_from`], and at most one trim query per node that would split, and one byte per node up
+    /// to the last queried index on each side.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::EnclosedSurface;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // The same square, restricted to two disjoint strips in u: the whole squares coincide.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes")));
+    /// let square = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+    /// let mut a = EnclosedSurface::new(&plane, square);
+    /// let mut b = EnclosedSurface::new(&plane, square);
+    /// assert!(a.is_apart_inside(&mut b, LINEAR_RESOLUTION, |p| p.min.x > -0.5, |p| p.max.x < 0.5));
+    /// assert!(!a.is_apart_from(&mut b, LINEAR_RESOLUTION));
+    /// ```
+    pub fn is_apart_inside(
+        &mut self,
+        other: &mut EnclosedSurface<'_>,
+        tol: f64,
+        outside: impl FnMut(Box2) -> bool,
+        outside_other: impl FnMut(Box2) -> bool,
+    ) -> bool {
+        self.boxes_apart_on(other, tol, outside, outside_other) || self.family_apart(other, tol)
+    }
+
+    /// The search by boxes of [`Self::is_apart_inside`], without the normal reach.
+    fn boxes_apart_on(
+        &mut self,
+        other: &mut EnclosedSurface<'_>,
+        tol: f64,
+        outside: impl FnMut(Box2) -> bool,
+        outside_other: impl FnMut(Box2) -> bool,
+    ) -> bool {
         let (Some(a), Some(b)) = (&mut self.tree, &mut other.tree) else {
             return true;
         };
@@ -179,6 +209,31 @@ impl<'s> EnclosedSurface<'s> {
             Self::cached(outside),
             Self::cached(outside_other),
         )
+    }
+
+    /// Whether two offsets of a common base lie apart by the normal reach of the base over the union of their whole
+    /// ranges; false for any other pair.
+    fn family_apart(&mut self, other: &mut EnclosedSurface<'_>, tol: f64) -> bool {
+        let (Some(a), Some(b)) = (&mut self.tree, &mut other.tree) else {
+            return true;
+        };
+        let x = UpperBound::new(self.distance.unwrap_or_default().abs());
+        let y = UpperBound::new(other.distance.unwrap_or_default().abs());
+        let gap = LowerBound::new(x.larger(y).value()).minus(x.smaller(y));
+        if !gap.exceeds(UpperBound::new(tol)) || a.surface() != b.surface() {
+            return false;
+        }
+
+        // At radius R the point on the longer normal is strictly farther than R from every other base point.
+        // Moving it on to D and moving the other point by E costs at most D − R + E, leaving more than tol
+        // when 2R ≥ D + E + tol. If R rounds past D the full gap holds. Equal parameters have at least the gap.
+        let radius = (x + y + UpperBound::new(tol)).scaled(0.5);
+        radius.is_finite()
+            && a.surface().has_normal_reach(
+                a.piece(Tree::ROOT).union(&b.piece(Tree::ROOT)),
+                radius.value(),
+                APART_MAX_PAIRS,
+            )
     }
 
     /// Memoizes a trim query by node for one traversal. A node can meet many nodes of the opposite tree.
@@ -378,6 +433,22 @@ mod tests {
         assert_eq!(a.is_apart_on(&mut b, tol, whole, whole), a.is_apart_from(&mut b, tol));
         let bottom = Box2::new(region().min, Vec2::new(region().max.x, 5.0));
         assert!(EnclosedSurface::new(&base, bottom).is_apart_from(&mut b, tol));
+        // The search inside the trims alone against the one after the whole ranges, on fresh trees.
+        let fresh = || {
+            (
+                EnclosedSurface::new(&base, region()),
+                EnclosedSurface::new(&across, Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0))),
+            )
+        };
+        for (trim, apart) in [
+            (&below as &dyn Fn(Box2) -> bool, true),
+            (&|p: Box2| p.min.y > 10.0, false),
+        ] {
+            let (mut a, mut b) = fresh();
+            assert_eq!(a.is_apart_inside(&mut b, tol, trim, whole), apart);
+            let (mut a, mut b) = fresh();
+            assert_eq!(a.is_apart_on(&mut b, tol, trim, whole), apart);
+        }
     }
 
     #[test]

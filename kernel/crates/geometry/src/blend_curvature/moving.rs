@@ -7,25 +7,30 @@ mod charts;
 mod rim;
 #[cfg(any(test, feature = "test-support"))]
 pub use charts::PolynomialSections;
+pub use charts::RowProofs;
 #[cfg(any(test, feature = "test-support"))]
 pub use rim::rim_section_error;
 
 use super::*;
-use crate::bernstein::{Patch, controls_at, hermite_controls};
+use crate::bernstein::{Around, BasisAround, Coordinates, Patch, blossoms_around, controls_at, hermite_controls};
+use crate::closed_form::radial;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
-use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide, Wave};
-use pm_numerics::{Jet, Jet3, dot_of_ranges};
+use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide};
+use pm_cache::Cache;
+use pm_numerics::{Jet, Jet3, QuinticNodes, dot_of_ranges};
 
 /// Turn, both transition lengths and middle curvature, in that order.
 const LAYOUT: usize = 4;
 
-/// The predictor has the same degree as the fit. Use the next
-/// derivative over the whole interval for the Taylor remainder.
+/// The predictor has the same degree as the fit. The derivative after it over the whole interval bounds what the
+/// nodes of the interval do not see ([`QuinticNodes`]).
 const ORDERS: usize = PIECE_POINTS + 1;
 
-/// The orders of the jets at the middle of the interval, one fewer than those over it: the Taylor polynomial about the
-/// middle reads the orders below the last, the remainder the last over the interval ([`Jet::taylor_over`]).
-const CENTRE_ORDERS: usize = ORDERS - 1;
+/// The last order of the jets over the interval, the sixth derivative.
+const SIXTH: usize = ORDERS - 1;
+
+/// The values at the nodes are ranges without derivatives.
+type Value = Jet<Range, 1>;
 type Scalar = Jet<Range, ORDERS>;
 type State<T, const V: usize> = [T; V];
 
@@ -107,51 +112,45 @@ struct Springs<const N: usize, const V: usize> {
 
 /// One smooth interval of the guide. The value and the derivative
 /// must refer to the same parameter, including for a variable law.
+///
+/// The divisions and the distances travelled ([`Course::divisions`], [`Course::travelled_over`]) depend on the curve of
+/// the course alone, not on the interval it serves: the distances kept for one course ([`Lengths`]) serve every course
+/// of the same curve.
 trait Course {
     fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2];
 
     fn divisions(&self, a: f64, b: f64) -> Vec<f64>;
 
-    /// Integrate in increasing station order and restore the sign
-    /// of travel from the original start, also on the continuation.
-    fn distance<const N: usize>(
-        &self,
-        start: f64,
-        end: f64,
-        expansion: impl Fn(Range) -> Option<[Jet<Range, N>; 2]>,
-    ) -> Option<Range> {
-        let span = Range::spanning(start, end);
-        let forward = pm_numerics::equal_exact(&start, &span.lo(), "the lower limit is one of the supplied stations");
-        let length = integrate(self.divisions(span.lo(), span.hi()), expansion)?;
-        Some(if forward { length } else { length.scaled(-1.0) })
+    /// The distance travelled between two places of `piece`, from the first to the second, by one expansion of the
+    /// speed over `piece` about its middle ([`across`]); none where the course has no expansion over `piece`. The
+    /// expansion is made once and serves every pair of places of the piece. The default expands the expression of the
+    /// course with twice as many entries as a proof takes, since the error of the integral is carried through the rest
+    /// of the course.
+    fn travelled_over(&self, piece: Range) -> Option<impl Fn(f64, f64) -> Range> {
+        const TERMS: usize = 2 * ORDERS;
+        let at = |u| {
+            let [_, t] = self.point_and_tangent::<TERMS>(Jet::variable(u));
+            primitive(t, Range::point(0.0))
+        };
+        let expansion = [at(Range::point(piece.middle())), at(piece)];
+        Some(move |a, b| across(piece, expansion, a, b))
     }
 
-    /// Distance from a to the three stations and over their interval,
-    /// together with the total distance from a to b. The default uses
-    /// the guide expression over the entire selected Edge.
-    fn travel(&self, a: f64, b: f64, at: [f64; 3], domain: Range) -> Option<Travel> {
-        // Use twice as many entries for the integral, whose error is
-        // carried through the rest of the course.
-        const TERMS: usize = 2 * ORDERS;
-        let length = |end| {
-            self.distance(a, end, |interval| {
-                let at = |u| {
-                    let [_, t] = self.point_and_tangent::<TERMS>(Jet::variable(u));
-                    primitive(t, Range::point(0.0))
-                };
-                Some([at(Range::point(interval.middle())), at(interval)])
-            })
-        };
-        let total = length(b)?;
-        let [first, middle, last] = at.map(length);
-        let lengths = [first?, middle?, last?];
+    /// Distance from the start of `lengths` to the three stations and over their interval, together with the total
+    /// distance of `lengths`. The default uses the expression of the course at the stations.
+    fn travel(&self, lengths: &Lengths, at: [f64; 3], domain: Range) -> Option<Travel> {
+        let travelled = lengths.to_each(self, at)?;
         let station = |u, l| {
             let [_, t] = self.point_and_tangent::<ORDERS>(Jet::variable(u));
             primitive(t, l)
         };
-        let samples = std::array::from_fn(|i| station(Range::point(at[i]), lengths[i]));
-        let over = station(domain, lengths[0].union(lengths[2]));
-        Some(Travel { total, samples, over })
+        let samples = std::array::from_fn(|i| station(Range::point(at[i]), travelled[i]));
+        let over = station(domain, travelled[0].union(travelled[2]));
+        Some(Travel {
+            total: lengths.total,
+            samples,
+            over,
+        })
     }
 }
 
@@ -163,6 +162,142 @@ struct Travel {
     over: Scalar,
 }
 
+/// The distance travelled along a course from `start`, kept for the places of [start, end]: the pieces of the
+/// quadrature that covered the stretch, each with the distance up to its start. A place in the stretch takes the
+/// distance before its piece and one expansion over the piece ([`Course::travelled_over`]); a place beyond the stretch the
+/// distance to its near end and the quadrature from there, with the sign of travel from `start`.
+///
+/// Invariant: the starts of `pieces` ascend from `start`, all below `end`; the distance of each encloses that from
+/// `start` to its start, `total` that to `end`, along the curve of the course. Established by [`Lengths::of`].
+///
+/// # Cost
+/// 24 bytes per piece of the quadrature, at most `QUADRATURE_MAX_INTERVALS` pieces per span of the course.
+struct Lengths {
+    start: f64,
+    end: f64,
+    pieces: Vec<(f64, Range)>,
+    total: Range,
+}
+
+impl Lengths {
+    /// The distances travelled along `course` from `start` over [start, end]; none where the quadrature does not reach
+    /// its target ([`integrate`]).
+    ///
+    /// # Preconditions
+    /// start < end, both on the curve of `course`.
+    fn of(course: &(impl Course + ?Sized), start: f64, end: f64) -> Option<Lengths> {
+        assert!(
+            compare_exact(start, end, "the ends of a stretch as given") == Ordering::Less,
+            "a stretch of a course runs forward"
+        );
+        let mut pieces = Vec::new();
+        let total = integrate(
+            course.divisions(start, end),
+            |piece| {
+                course
+                    .travelled_over(piece)
+                    .map(|travelled| travelled(piece.lo(), piece.hi()))
+            },
+            |at, before| pieces.push((at, before)),
+        )?;
+        Some(Lengths {
+            start,
+            end,
+            pieces,
+            total,
+        })
+    }
+
+    /// The distance travelled from the start to `u` along `course`, a course of the curve these distances were kept
+    /// for; negative before the start.
+    fn to(&self, course: &(impl Course + ?Sized), u: f64) -> Option<Range> {
+        self.to_each(course, [u]).map(|[distance]| distance)
+    }
+
+    /// The distances travelled from the start to each of `places` along `course`, a course of the curve these
+    /// distances were kept for; negative before the start. Places beyond the stretch take the distances kept from its
+    /// end to the farthest of them ([`Lengths::of`]), places before it those kept from the nearest of them to its
+    /// start. Places that follow each other in one piece of a quadrature share the expansion over it
+    /// ([`Course::travelled_over`]). None where a quadrature does not reach its target.
+    ///
+    /// # Cost
+    /// At most two quadratures, one beyond and one before the stretch; one expansion of the speed per run of places in
+    /// one piece; a search among the pieces per place.
+    fn to_each<const M: usize>(&self, course: &(impl Course + ?Sized), places: [f64; M]) -> Option<[Range; M]> {
+        let side = |u: f64| {
+            if compare_exact(u, self.start, "a place against the start of the kept stretch, as given") == Ordering::Less
+            {
+                Ordering::Less
+            } else if compare_exact(u, self.end, "a place against the end of the kept stretch, as given")
+                == Ordering::Greater
+            {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        };
+        let outside = |wanted: Ordering, end: f64| {
+            places
+                .iter()
+                .filter(|&&u| side(u) == wanted)
+                .fold(None, |reach: Option<f64>, &u| {
+                    Some(reach.map_or(u, |r| {
+                        if compare_exact(u, r, "two places outside the kept stretch, as given") == wanted {
+                            u
+                        } else {
+                            r
+                        }
+                    }))
+                })
+                .map(|reach| match wanted {
+                    Ordering::Less => Lengths::of(course, reach, end),
+                    _ => Lengths::of(course, end, reach),
+                })
+        };
+        let before = outside(Ordering::Less, self.start).map_or(Some(None), |kept| kept.map(Some))?;
+        let beyond = outside(Ordering::Greater, self.end).map_or(Some(None), |kept| kept.map(Some))?;
+        let mut distances = [Range::point(0.0); M];
+        let mut current = None;
+        for (distance, &u) in distances.iter_mut().zip(&places) {
+            let (which, kept, offset) = match side(u) {
+                Ordering::Less => {
+                    let kept = before
+                        .as_ref()
+                        .expect("a place before the stretch has the distances before it");
+                    (Ordering::Less, kept, kept.total.scaled(-1.0))
+                }
+                Ordering::Equal => (Ordering::Equal, self, Range::point(0.0)),
+                Ordering::Greater => {
+                    let kept = beyond
+                        .as_ref()
+                        .expect("a place beyond the stretch has the distances beyond it");
+                    (Ordering::Greater, kept, self.total)
+                }
+            };
+            // An expansion holds exactly within its piece, and the quadrature exactly from where it starts: a place is
+            // taken where it lies, to the bit.
+            let within = kept.pieces.partition_point(|&(at, _)| {
+                compare_exact(
+                    at,
+                    u,
+                    "the start of a piece against a place, which its expansion holds within it",
+                ) != Ordering::Greater
+            });
+            let k = within
+                .checked_sub(1)
+                .expect("the first piece starts at the start of the stretch");
+            let (at, before_it) = kept.pieces[k];
+            if current.as_ref().is_none_or(|&(w, piece, _)| (w, piece) != (which, k)) {
+                let next = kept.pieces.get(k + 1).map_or(kept.end, |&(n, _)| n);
+                current = Some((which, k, course.travelled_over(Range::new(at, next))?));
+            }
+            let (_, _, travelled) = current.as_ref().expect("the expansion of the piece is made above");
+            *distance = offset.plus(before_it).plus(travelled(at, u));
+        }
+        Some(distances)
+    }
+}
+
 /// The length is an antiderivative of the speed.
 fn primitive<const N: usize>(tangent: Jet3<Range, N>, value: Range) -> Jet<Range, N> {
     let mut derivatives = tangent.dot(tangent).root().derivatives();
@@ -171,13 +306,23 @@ fn primitive<const N: usize>(tangent: Jet3<Range, N>, value: Range) -> Jet<Range
     Jet::new(derivatives)
 }
 
+/// The distance from `a` to `b` by the expansion of the primitive of the speed over `piece` about its middle: `mid`
+/// holds its derivatives at the middle, `over` those over `piece` (the remainder).
+fn across<const N: usize>(piece: Range, [mid, over]: [Jet<Range, N>; 2], a: f64, b: f64) -> Range {
+    let centre = Range::point(piece.middle());
+    let at = |u| mid.taylor_over(Range::point(u).minus(centre), over);
+    at(b).minus(at(a))
+}
+
 /// Enclose the guide length. Share the station correction target
 /// among the spans and halve the share at every bisection. The final
 /// interval carries the uncertainty of both endpoint remainders and
-/// of the sum into the size law.
-fn integrate<const N: usize>(
+/// of the sum into the size law. `part` encloses the length of a piece; `piece` receives each accepted piece, in
+/// increasing order, as its start and the length before it.
+fn integrate(
     divisions: Vec<f64>,
-    expansion: impl Fn(Range) -> Option<[Jet<Range, N>; 2]>,
+    part: impl Fn(Range) -> Option<Range>,
+    mut piece: impl FnMut(f64, Range),
 ) -> Option<Range> {
     use pm_numerics::{CORRECTOR_TARGET, QUADRATURE_MAX_INTERVALS};
     let mut length = Range::point(0.0);
@@ -188,14 +333,13 @@ fn integrate<const N: usize>(
         pending.push((Range::new(pair[0], pair[1]), share));
         let mut pieces = 1;
         while let Some((whole, target)) = pending.pop() {
-            if let Some([mid, over]) = expansion(whole) {
-                let centre = Range::point(whole.middle());
-                let at = |u| mid.taylor_over(Range::point(u).minus(centre), over);
-                let part = at(whole.hi()).minus(at(whole.lo()));
-                if part.lo().is_finite() && LowerBound::new(target).exceeds(part.reach_from(part.lo())) {
-                    length = length.plus(part);
-                    continue;
-                }
+            if let Some(part) = part(whole)
+                && part.lo().is_finite()
+                && LowerBound::new(target).exceeds(part.reach_from(part.lo()))
+            {
+                piece(whole.lo(), length);
+                length = length.plus(part);
+                continue;
             }
             if pieces == QUADRATURE_MAX_INTERVALS {
                 return None;
@@ -234,6 +378,9 @@ struct Motion<'a, const V: usize, S: Supports<V>, C: Course> {
     start: f64,
     end: f64,
     shape: f64,
+    /// The distances travelled along the guide from `start` over [start, end], built by the first proof of a size
+    /// that varies and shared by the proofs of the same definition.
+    lengths: Arc<Cache<Option<Lengths>>>,
 }
 
 /// Data of the moving reference, evaluated on the predictor or on
@@ -248,36 +395,49 @@ struct Layout<const N: usize> {
     lengths: [Jet<Range, N>; 3],
 }
 
-/// The unit vector of a heading and its derivatives, cosine first.
-fn radial<const N: usize>(angle: Jet<Range, N>) -> [Jet<Range, N>; 2] {
-    let (a, b) = angle.value().ends();
-    let [cos, sin] = Wave::cosine_sine_enclosures(a, b)[0];
-    let (s, c) = angle.sin_cos_from((sin, cos));
-    [c, s]
+/// The size of the ball over one proof interval: at the three samples and over the interval as jets, for the predictor
+/// and the derivatives over the interval, and at the nodes of the interval ([`QuinticNodes::over`]), in their order.
+struct Sizes {
+    samples: [Scalar; 3],
+    over: Scalar,
+    nodes: [Range; QuinticNodes::COUNT],
+}
+
+/// The number at the share `t` of the way from `a` to `b`, in the arithmetic of `t`: the interpolation between two
+/// samples of a size law ([`Law::value_at`]).
+fn between<T: JetScalar>(a: f64, b: f64, t: T) -> T {
+    T::constant(a).plus(T::constant(b).minus(T::constant(a)).times(t))
 }
 
 impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
-    /// The size law is evaluated at the fraction of travel along the
-    /// selected Edge. Its length is monotone, so the two ends enclose
-    /// the value over the whole interval.
-    fn sizes(&self, samples: [Sample<V>; 3], domain: Range) -> Option<([Scalar; 3], Scalar)> {
+    /// The size law is evaluated at the fraction of travel along the selected Edge: at the samples and the nodes, each
+    /// at the travel to it ([`Lengths::to_each`]), and over the interval at the travel over it. Its length is monotone,
+    /// so the two ends enclose the value over the whole interval.
+    fn sizes(&self, samples: [Sample<V>; 3], domain: Range) -> Option<Sizes> {
         let law = self.size.law();
         if law.is_constant() {
             let v = Range::point(law.at(0.0));
-            return Some(([Scalar::constant(v); 3], Scalar::constant(v)));
+            return Some(Sizes {
+                samples: [Scalar::constant(v); 3],
+                over: Scalar::constant(v),
+                nodes: [v; QuinticNodes::COUNT],
+            });
         }
-        let travel = self.course.travel(self.start, self.end, samples.map(|s| s.u), domain)?;
+        let lengths = self
+            .lengths
+            .get_or_build(|| Lengths::of(&self.course, self.start, self.end))
+            .as_ref()?;
+        let travel = self.course.travel(lengths, samples.map(|s| s.u), domain)?;
         if !LowerBound::new(travel.total.lo()).exceeds(UpperBound::new(LINEAR_RESOLUTION)) {
             return None;
         }
-        let constant = <Scalar as JetScalar>::constant;
-        let size = |length: Scalar| {
-            let fraction = length.over(Scalar::constant(travel.total));
-            law.value_at(fraction, |a, b, t| {
-                constant(a).plus(constant(b).minus(constant(a)).times(t))
-            })
-        };
-        Some((travel.samples.map(size), size(travel.over)))
+        let size = |length: Scalar| law.value_at(length.over(Scalar::constant(travel.total)), between);
+        let nodes = lengths.to_each(&self.course, QuinticNodes::over(domain))?;
+        Some(Sizes {
+            samples: travel.samples.map(size),
+            over: size(travel.over),
+            nodes: nodes.map(|length| law.value_at(length.over(travel.total), between)),
+        })
     }
 
     /// The positive turn has cosine equal to the dot product of
@@ -381,25 +541,25 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
     /// Two adjacent certificates identify the same root at their
     /// shared station if both predictor boxes contain the half box
     /// about that station and both roots lie inside the half box.
-    fn sections(&self, domain: Range, samples: [Sample<V>; 3]) -> Option<(Layout<CENTRE_ORDERS>, Layout<ORDERS>)> {
-        let (values, over) = self.sizes(samples, domain)?;
-        let centre_size = values[1].lower::<CENTRE_ORDERS>();
-        if !values
+    ///
+    /// At any particular u the correction is a constant in its certified box. The same constant holds at every node
+    /// and in the sixth derivative, which is enclosed over the whole tube: no derivative of the unknown correction
+    /// enters a bound.
+    fn sections(&self, domain: Range, samples: [Sample<V>; 3]) -> Option<Sections> {
+        let sizes = self.sizes(samples, domain)?;
+        if !sizes
+            .samples
             .into_iter()
-            .chain([over])
+            .chain([sizes.over])
             .map(|s| s.value())
+            .chain(sizes.nodes)
             .all(|s| s.hi().is_finite() && LowerBound::new(s.lo()).exceeds(UpperBound::new(LINEAR_RESOLUTION)))
         {
             return None;
         }
-        let [a, m, b] = [0, 1, 2].map(|i| self.refined(samples[i], values[i]));
+        let over = sizes.over;
+        let [a, m, b] = [0, 1, 2].map(|i| self.refined(samples[i], sizes.samples[i]));
         let p = Prediction::new(domain, [a?, m?, b?]);
-        let (u_centre, u_over) = (
-            Jet::<Range, CENTRE_ORDERS>::variable(Range::point(p.centre)),
-            Scalar::variable(domain),
-        );
-        let offset = domain.minus(Range::point(p.centre));
-        let (at_centre, predicted) = (p.at(u_centre), p.at(u_over));
         let r = self.size.law().min();
         let mut levers = [0.0; V];
         self.model.contact_levers(&mut levers[LAYOUT..]);
@@ -411,23 +571,38 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
         {
             return None;
         }
-        let box_at = std::array::from_fn::<_, V, _>(|i| predicted[i].value().plus(Range::around(0.0, radii[i])));
-        let resolved = |i: usize, lever| LowerBound::new(box_at[i].lo()).times(LowerBound::new(lever));
+        let u_over = Scalar::variable(domain);
+        let predicted = p.at(u_over);
+        let tube: State<Scalar, V> =
+            std::array::from_fn(|i| predicted[i].plus(Jet::constant(Range::around(0.0, radii[i]))));
+        let resolved = |i: usize, lever| LowerBound::new(tube[i].value().lo()).times(LowerBound::new(lever));
         if !(resolved(0, r).exceeds(UpperBound::new(LINEAR_RESOLUTION))
-            && LowerBound::new(std::f64::consts::PI).exceeds(UpperBound::new(box_at[0].hi()))
+            && LowerBound::new(std::f64::consts::PI).exceeds(UpperBound::new(tube[0].value().hi()))
             && resolved(1, 1.0).exceeds(UpperBound::new(LINEAR_RESOLUTION))
             && resolved(2, 1.0).exceeds(UpperBound::new(LINEAR_RESOLUTION))
             && resolved(3, r).exceeds(UpperBound::new(PARAMETER_RESOLUTION)))
         {
             return None;
         }
-        let (mid, _) = self.evaluate(u_centre, centre_size, at_centre)?;
-        let (whole, _) = self.evaluate(u_over, over, predicted)?;
-        let residual = std::array::from_fn(|i| mid[i].taylor_over(offset, whole[i]));
-        let jacobian = self.jacobian(domain, over.value(), box_at)?;
+        let places = QuinticNodes::over(domain);
+        let nodes: [_; QuinticNodes::COUNT] = std::array::from_fn(|k| {
+            let u = Value::constant(Range::point(places[k]));
+            (u, Value::constant(sizes.nodes[k]), p.at(u))
+        });
+        let (whole, over_interval) = self.evaluate(u_over, over, tube)?;
+        let mut residuals = [[Range::point(0.0); QuinticNodes::COUNT]; V];
+        for (k, &(u, size, state)) in nodes.iter().enumerate() {
+            let (equations, _) = self.evaluate(u, size, state)?;
+            for (row, f) in residuals.iter_mut().zip(equations) {
+                row[k] = f.value();
+            }
+        }
+        let residual =
+            std::array::from_fn(|i| QuinticNodes::enclosed(residuals[i], whole[i].derivative(SIXTH), domain));
+        let jacobian = self.jacobian(domain, over.value(), tube.map(|x| x.value()))?;
         let error = Newton::certified_error(residual, jacobian, radii)?;
         for sample in [samples[0], samples[2]] {
-            let here = p.at(Scalar::variable(Range::point(sample.u)));
+            let here = p.at(Value::constant(Range::point(sample.u)));
             for i in 0..V {
                 let separation = here[i].value().reach_from(sample.values[i]) + error[i];
                 if !LowerBound::new(radii[i] / 2.0).exceeds(separation) {
@@ -435,22 +610,104 @@ impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {
                 }
             }
         }
-        // At any particular u the correction is a constant in its
-        // certified box. Use this same constant through the Taylor
-        // expansion about the middle. No derivative of the unknown
-        // correction enters a position or transverse tangent bound.
-        let correction = |i: usize| Range::around(0.0, error[i].value());
-        let (_, at_middle) = self.evaluate(
-            u_centre,
-            centre_size,
-            std::array::from_fn(|i| at_centre[i].plus(Jet::constant(correction(i)))),
-        )?;
-        let (_, over_interval) = self.evaluate(
-            u_over,
+        let mut at_nodes = Vec::with_capacity(QuinticNodes::COUNT);
+        for (u, size, state) in nodes {
+            let corrected = std::array::from_fn(|i| state[i].plus(Jet::constant(Range::around(0.0, error[i].value()))));
+            at_nodes.push(self.evaluate(u, size, corrected)?.1);
+        }
+        Some(Sections {
+            domain,
+            at_nodes,
+            over: over_interval,
+        })
+    }
+}
+
+/// The moving section over one proof interval: its layout at the nodes, in their order, and over the interval, whose
+/// sixth derivative bounds what the nodes do not see.
+struct Sections {
+    domain: Range,
+    at_nodes: Vec<Layout<1>>,
+    over: Layout<ORDERS>,
+}
+
+impl Sections {
+    /// A quantity of the layout over the interval from its values at the nodes.
+    fn enclosed(&self, quantity: impl Fn(&Layout<1>) -> Range, over: Scalar) -> Range {
+        QuinticNodes::enclosed(
+            std::array::from_fn(|k| quantity(&self.at_nodes[k])),
+            over.derivative(SIXTH),
+            self.domain,
+        )
+    }
+
+    /// Compare the centre to the same offset solution as the section. One piece of the fitted path, a quintic, spans
+    /// the interval, so the sixth derivative of the difference is that of the centre.
+    fn centre_error(&self, path: &crate::Pieces<Vec3>) -> UpperBound {
+        let index = path.piece(self.domain.middle());
+        let span = Range::new(path.breaks()[index], path.breaks()[index + 1]);
+        assert!(
+            pm_numerics::equal_exact(
+                &span.meet_exact(self.domain),
+                &Some(self.domain),
+                "containment in a single polynomial"
+            ),
+            "the centre piece must cover the proof interval"
+        );
+        let nodes = QuinticNodes::over(self.domain);
+        let gaps: [[Range; 3]; QuinticNodes::COUNT] =
+            std::array::from_fn(|k| self.at_nodes[k].off_path(path, index, span, nodes[k]));
+        UpperBound::length_over(std::array::from_fn::<_, 3, _>(|d| {
+            let sixth = self.over.centre.coordinate(d).derivative(SIXTH);
+            QuinticNodes::enclosed(gaps.map(|gap| gap[d]), sixth, self.domain)
+        }))
+    }
+
+    /// The part of the arc over the span `ends` of its nodes against the fitted row over `across` in v; none where
+    /// its width may vanish.
+    fn piece(&self, ends: [usize; 2], across: Range) -> Option<MovingPiece> {
+        let at_nodes: Vec<Piece<1>> = self.at_nodes.iter().map(|l| l.piece(ends)).collect();
+        let over = self.over.piece(ends);
+        let enclosed = |quantity: &dyn Fn(&Piece<1>) -> Range, over: Scalar| {
+            QuinticNodes::enclosed(
+                std::array::from_fn(|k| quantity(&at_nodes[k])),
+                over.derivative(SIXTH),
+                self.domain,
+            )
+        };
+        let start = enclosed(&|p| p.start.value(), over.start);
+        let width = enclosed(&|p| p.width.value(), over.width);
+        if !LowerBound::new(width.lo()).exceeds(UpperBound::ZERO) {
+            return None;
+        }
+        let limits = Range::new(
+            if ends[0] == 0 { f64::NEG_INFINITY } else { 0.0 },
+            if ends[1] == 3 { f64::INFINITY } else { 1.0 },
+        );
+        let directions = std::array::from_fn(|i| {
+            let change = over.controls[i + 1].minus(over.controls[i]);
+            std::array::from_fn(|d| {
+                let at = |p: &Piece<1>| {
+                    let [a, b] = [i, i + 1].map(|i| p.controls[i].coordinate(d).value());
+                    b.minus(a)
+                };
+                enclosed(&at, change.coordinate(d))
+            })
+        });
+        let reference = across.minus(start).over(width).meet_exact(limits)?;
+        let shared = start.plus(reference.times(width)).meet_exact(across)?;
+        let remainder = QuinticNodes::remainder(over.sixth_at_fixed_place(shared), self.domain);
+        Some(MovingPiece {
+            domain: self.domain,
+            around: at_nodes.iter().map(|p| Controls::around(&p.controls)).collect(),
+            at_nodes,
             over,
-            std::array::from_fn(|i| predicted[i].plus(Jet::constant(correction(i)))),
-        )?;
-        Some((at_middle, over_interval))
+            start,
+            width,
+            limits,
+            directions,
+            remainder,
+        })
     }
 }
 
@@ -463,53 +720,45 @@ struct Piece<const N: usize> {
     controls: [Jet3<Range, N>; PIECE_POINTS],
 }
 
-/// A section piece at the middle of the interval and over it.
-type Pieces<'a> = (&'a Piece<CENTRE_ORDERS>, &'a Piece<ORDERS>);
+/// The parts into which the place v is divided for the bound of the sixth derivative of a piece at a fixed place. Its
+/// overestimation grows with the range of the place and counts by 1/23,040 only ([`QuinticNodes::remainder`]): a
+/// quarter of a piece keeps it small against the fit, finer parts change no bound that decides.
+const PLACE_PARTS: usize = 4;
 
-impl Layout<ORDERS> {
-    /// Compare the centre to the same offset solution as the section.
-    /// Subtract the stored power polynomial before Taylor expansion so
-    /// that common travel cancels in each derivative.
-    fn centre_error(
-        (at_middle, over): (&Layout<CENTRE_ORDERS>, &Self),
-        path: &crate::Pieces<Vec3>,
-        domain: Range,
-    ) -> UpperBound {
-        let middle = Range::point(domain.middle());
-        let index = path.piece(domain.middle());
-        let span = Range::new(path.breaks()[index], path.breaks()[index + 1]);
-        assert!(
-            pm_numerics::equal_exact(
-                &span.meet_exact(domain),
-                &Some(domain),
-                "containment in a single polynomial"
-            ),
-            "the centre piece must cover the proof interval"
-        );
-        let (mid, over) = (
-            at_middle.off_path(path, index, span, middle),
-            over.off_path(path, index, span, domain),
-        );
-        let offset = domain.minus(middle);
-        UpperBound::length_over(std::array::from_fn::<_, 3, _>(|i| {
-            mid.coordinate(i).taylor_over(offset, over.coordinate(i))
-        }))
+impl Piece<ORDERS> {
+    /// A bound of |∂u⁶ S| at every fixed v in `places`: the local coordinate of a fixed place moves with the piece.
+    fn sixth_at_fixed_place(&self, places: Range) -> UpperBound {
+        let bounds: Vec<f64> = pm_numerics::part_bounds(places.lo(), places.hi(), PLACE_PARTS).collect();
+        let rate = self.width.reciprocal();
+        bounds.windows(2).fold(UpperBound::ZERO, |largest, part| {
+            let t = Scalar::constant(Range::new(part[0], part[1]))
+                .minus(self.start)
+                .times(rate);
+            let along = t.vector_interpolator();
+            let mut row = self.controls;
+            for n in (1..PIECE_POINTS).rev() {
+                for i in 0..n {
+                    row[i] = along(row[i], row[i + 1]);
+                }
+            }
+            largest.larger(UpperBound::length_over(self.origin.plus(row[0]).ranges(SIXTH)))
+        })
     }
 }
 
 impl<const N: usize> Layout<N> {
-    /// The centre of the layout less the piece `index` of the centre path `path` over `span`, both at u in `at`.
-    fn off_path(&self, path: &crate::Pieces<Vec3>, index: usize, span: Range, at: Range) -> Jet3<Range, N> {
-        let constant = <Jet<Range, N> as JetScalar>::constant;
-        let x = Jet::<Range, N>::variable(at)
-            .minus(constant(span.lo()))
-            .over(constant(span.hi()).minus(constant(span.lo())));
-        let point = |p| Jet3::<Range, N>::constant(Range::coordinates_of(p));
-        let fit = path.coefficients()[index]
-            .iter()
-            .rev()
-            .fold(point(Vec3::ZERO), |v, &p| v.times(x).plus(point(p)));
-        self.centre.minus(fit)
+    /// The centre of the layout at u less the piece `index` of the centre path `path` over `span` there.
+    fn off_path(&self, path: &crate::Pieces<Vec3>, index: usize, span: Range, u: f64) -> [Range; 3] {
+        let start = Range::point(span.lo());
+        let x = Range::point(u).minus(start).over(Range::point(span.hi()).minus(start));
+        let centre = self.centre.ranges(0);
+        std::array::from_fn(|d| {
+            let fit = path.coefficients()[index]
+                .iter()
+                .rev()
+                .fold(Range::point(0.0), |v, p| v.times(x).plus(Range::point(p.component(d))));
+            centre[d].minus(fit)
+        })
     }
 
     /// The share of the arc of the layout that the transition at the end `i` (0 at the start, 1 at the end) reaches.
@@ -558,12 +807,269 @@ impl<const N: usize> Layout<N> {
     }
 }
 
+/// The controls of a quintic about computed points: each control lies within `radius` of its point in every coordinate.
+/// The comparisons of a row run on the points alone, and one bound per polynomial carries what the radii and the
+/// roundings add.
+#[derive(Clone, Copy)]
+struct Controls {
+    points: [[f64; 3]; PIECE_POINTS],
+    radius: UpperBound,
+}
+
+impl Controls {
+    /// About the middles of the ranges of the controls.
+    fn around(controls: &[Jet3<Range, 1>; PIECE_POINTS]) -> Self {
+        let ranges = controls.each_ref().map(|c| c.ranges(0));
+        Self::about(ranges)
+    }
+
+    /// About the middles of `ranges`; an infinite radius where a range is not finite.
+    fn about(ranges: [[Range; 3]; PIECE_POINTS]) -> Self {
+        if !ranges
+            .iter()
+            .flatten()
+            .all(|r| r.lo().is_finite() && r.hi().is_finite())
+        {
+            return Self {
+                points: [[0.0; 3]; PIECE_POINTS],
+                radius: UpperBound::new(f64::INFINITY),
+            };
+        }
+        let points = ranges.map(|c| c.map(Range::middle));
+        let radius = ranges.iter().zip(&points).fold(UpperBound::ZERO, |radius, (c, p)| {
+            (0..3).fold(radius, |radius, d| radius.larger(c[d].reach_from(p[d])))
+        });
+        Self { points, radius }
+    }
+
+    /// The controls over the part from the local coordinate `a` to `b`, which also reach beyond [0, 1]: the blossoms on
+    /// the points with the radius carried step by step ([`blossoms_around`]).
+    fn restricted(&self, [a, b]: [Range; 2]) -> Self {
+        if !(self.radius.is_finite() && [a, b].iter().all(|x| x.lo().is_finite() && x.hi().is_finite())) {
+            return Self {
+                points: self.points,
+                radius: UpperBound::new(f64::INFINITY),
+            };
+        }
+        let argument = |x: Range| {
+            let middle = x.middle();
+            (middle, x.reach_from(middle))
+        };
+        let around: [Around; PIECE_POINTS] = self.points.map(|p| (p, self.radius));
+        let mut out = around;
+        blossoms_around(&around, [argument(a), argument(b)], &mut out);
+        Self {
+            points: out.map(|(p, _)| p),
+            radius: out.iter().fold(UpperBound::ZERO, |radius, (_, r)| radius.larger(*r)),
+        }
+    }
+
+    /// The controls of this polynomial less those of `other`, which is moved by `origin`, over the same part.
+    fn difference(&self, other: &Self, origin: [Range; 3]) -> Self {
+        let mut points = [[0.0; 3]; PIECE_POINTS];
+        let mut radius = UpperBound::ZERO;
+        for (point, (p, q)) in points.iter_mut().zip(self.points.iter().zip(&other.points)) {
+            for d in 0..3 {
+                let exact = Range::point(p[d]).minus(Range::point(q[d])).minus(origin[d]);
+                if !(exact.lo().is_finite() && exact.hi().is_finite()) {
+                    return Self {
+                        points: self.points,
+                        radius: UpperBound::new(f64::INFINITY),
+                    };
+                }
+                point[d] = exact.middle();
+                radius = radius.larger(exact.reach_from(point[d]));
+            }
+        }
+        Self {
+            points,
+            radius: radius + self.radius + other.radius,
+        }
+    }
+
+    /// A bound of the length of the polynomial less the one of the controls `centre`, by the convex hull.
+    fn reach_from(&self, centre: &[[f64; 3]; PIECE_POINTS]) -> UpperBound {
+        let largest = self
+            .points
+            .iter()
+            .zip(centre)
+            .fold(UpperBound::ZERO, |largest, (p, c)| {
+                largest.larger(UpperBound::length_over(std::array::from_fn::<_, 3, _>(|d| {
+                    Range::point(p[d]).minus(Range::point(c[d]))
+                })))
+            });
+        largest + UpperBound::length_over([Range::around(0.0, self.radius.value()); 3])
+    }
+}
+
+/// A bound over the whole interval of the length of a family of polynomials in v over one part of it, from its
+/// controls at the nodes, with the `remainder` at a fixed place ([`QuinticNodes::remainder`]).
+///
+/// For a fixed place v take the family less any one polynomial c(v): that difference rises between the nodes by the
+/// share of its own size only, so |c(v)| plus its bound holds the length. With c the middle of the controls over the
+/// nodes the bound approaches the size of the family as the interval shrinks; with c = 0 it is the nearer one where the
+/// family changes its sign. Both hold, and the smaller one is given.
+fn bound_over(at_nodes: &[Controls], remainder: UpperBound) -> UpperBound {
+    let none = [[0.0; 3]; PIECE_POINTS];
+    let mut middle = none;
+    for (i, point) in middle.iter_mut().enumerate() {
+        for (d, x) in point.iter_mut().enumerate() {
+            let values = at_nodes.iter().map(|c| Range::point(c.points[i][d]));
+            *x = values.reduce(Range::union).expect("an interval has nodes").middle();
+        }
+    }
+    let about = |centre| {
+        let largest = at_nodes
+            .iter()
+            .fold(UpperBound::ZERO, |largest, c| largest.larger(c.reach_from(centre)));
+        QuinticNodes::bound(largest, remainder)
+    };
+    let mean = Controls {
+        points: middle,
+        radius: UpperBound::ZERO,
+    };
+    about(&none).smaller(mean.reach_from(&none) + about(&middle))
+}
+
+/// The Bernstein bases at the nodes of `domain` ([`QuinticNodes::over`]) in the local coordinate of the span `span`
+/// in u, which all the patches of a row over that span share ([`FittedPatch::new`]).
+fn bases_at_nodes(span: (f64, f64), domain: Range) -> [BasisAround<PIECE_POINTS>; QuinticNodes::COUNT] {
+    let start = Range::point(span.0);
+    let width = Range::point(span.1).minus(start);
+    QuinticNodes::over(domain).map(|u| {
+        let x = Range::point(u).minus(start).over(width);
+        let middle = x.middle();
+        BasisAround::at((middle, x.reach_from(middle)))
+    })
+}
+
+/// The columns of a patch at one u, given by the basis there: the controls of its parameter line across the band. The
+/// weights of the basis are positive and sum to one, so the hull of the controls bounds every sum.
+fn line_at(patch: &Patch, basis: &BasisAround<PIECE_POINTS>) -> Controls {
+    let columns: [Around; PIECE_POINTS] =
+        std::array::from_fn(|j| basis.value(&std::array::from_fn(|i| patch.point(i, j).coordinates())));
+    Controls {
+        points: columns.map(|(point, _)| point),
+        radius: columns
+            .iter()
+            .fold(UpperBound::ZERO, |radius, (_, r)| radius.larger(*r)),
+    }
+}
+
+/// A fitted patch with its parameter lines at the nodes of the interval.
+struct FittedPatch<'a> {
+    patch: &'a Patch,
+    lines: Vec<Controls>,
+}
+
+impl<'a> FittedPatch<'a> {
+    /// The patch with its lines at the nodes of the interval, by the bases there ([`bases_at_nodes`]).
+    ///
+    /// # Preconditions
+    /// `bases` are those at the nodes of the interval over the span in u of `patch`, a biquintic.
+    fn new(patch: &'a Patch, bases: &[BasisAround<PIECE_POINTS>; QuinticNodes::COUNT]) -> Self {
+        Self {
+            patch,
+            lines: bases.iter().map(|basis| line_at(patch, basis)).collect(),
+        }
+    }
+
+    /// Its span across the band.
+    fn span(&self) -> Range {
+        let r = self.patch.region();
+        Range::new(r.min.y, r.max.y)
+    }
+}
+
+/// A piece of the moving section over one proof interval.
+struct MovingPiece {
+    domain: Range,
+    at_nodes: Vec<Piece<1>>,
+    /// The controls at the nodes for the comparison at fixed places.
+    around: Vec<Controls>,
+    over: Piece<ORDERS>,
+    /// Where the piece starts in v and how wide it is, over the interval.
+    start: Range,
+    width: Range,
+    /// The local coordinates compared: those of the piece, and beyond the springs its continuation.
+    limits: Range,
+    /// The differences of its controls in sequence, over the interval.
+    directions: [[Range; 3]; PIECE_DEGREE],
+    /// What the nodes do not see of the piece at a fixed place.
+    remainder: UpperBound,
+}
+
+impl MovingPiece {
+    /// Bound the distance to a fitted patch over all the places both may share, and the motion of the patch along the
+    /// piece; `Some(None)` where they share none, none where the motion has no bound.
+    fn compare(&self, fitted: &FittedPatch<'_>) -> Option<Option<(UpperBound, LowerBound)>> {
+        let Some(overlap) = Overlap::between(self.start, self.width, fitted.span(), self.limits) else {
+            return Some(None);
+        };
+        let forward = overlap.forward(&self.directions, fitted.patch)?;
+        // Any place of the overlap at any u: where the continuation that the piece needs to span them all is no longer
+        // than the piece, compare at fixed places. The fitted patch is a quintic along each, with no sixth derivative.
+        let local = overlap.shared.minus(self.start).over(self.width);
+        let one = Range::point(1.0);
+        let reach = Range::new(overlap.reference.minus(one).lo(), overlap.reference.plus(one).hi());
+        let near = pm_numerics::equal_exact(
+            &local.meet_exact(reach),
+            &Some(local),
+            "containment of two enclosures as they stand; either comparison bounds the distance",
+        );
+        let error = if near {
+            self.error_at_fixed_places(overlap.shared, fitted)
+        } else {
+            self.error_along(&overlap, fitted.patch)
+        };
+        Some(Some((error, forward)))
+    }
+
+    fn error_at_fixed_places(&self, shared: Range, fitted: &FittedPatch<'_>) -> UpperBound {
+        let span = fitted.span();
+        let ends = [shared.lo(), shared.hi()].map(Range::point);
+        let width = Range::point(span.hi()).minus(Range::point(span.lo()));
+        let on_patch = ends.map(|v| v.minus(Range::point(span.lo())).over(width));
+        let whole = pm_numerics::equal_exact(&shared, &span, "the part is the stored span");
+        let differences: Vec<Controls> = self
+            .at_nodes
+            .iter()
+            .zip(&self.around)
+            .zip(&fitted.lines)
+            .map(|((piece, controls), line)| {
+                let on_piece = ends.map(|v| v.minus(piece.start.value()).over(piece.width.value()));
+                let fit = if whole { *line } else { line.restricted(on_patch) };
+                fit.difference(&controls.restricted(on_piece), piece.origin.ranges(0))
+            })
+            .collect();
+        bound_over(&differences, self.remainder)
+    }
+
+    /// The comparison in the common coordinate of both ([`Overlap`]), for a piece that moves by more than its width.
+    fn error_along(&self, overlap: &Overlap, patch: &Patch) -> UpperBound {
+        let differences: Vec<Controls> = QuinticNodes::over(self.domain)
+            .into_iter()
+            .zip(&self.at_nodes)
+            .map(|(u, piece)| Controls::about(overlap.difference(piece, patch, Range::point(u)).map(|d| d.ranges(0))))
+            .collect();
+        let sixth = overlap
+            .difference(&self.over, patch, self.domain)
+            .iter()
+            .fold(UpperBound::ZERO, |largest, d| {
+                largest.larger(UpperBound::length_over(d.ranges(SIXTH)))
+            });
+        bound_over(&differences, QuinticNodes::remainder(sixth, self.domain))
+    }
+}
+
 /// At a common v write t for its local coordinate in the moving
 /// reference and s for that in the fixed patch. Use w = t + s to
 /// compare them. Solving for t and s divides only by the sum of
 /// widths, even on an arbitrarily short middle piece.
 struct Overlap {
     reference: Range,
+    /// The places v that both may share at some u.
+    shared: Range,
     sum: Range,
 }
 
@@ -578,6 +1084,7 @@ impl Overlap {
             .over(Range::point(span.hi()).minus(Range::point(span.lo())));
         Some(Self {
             reference,
+            shared,
             sum: reference.plus(fit),
         })
     }
@@ -598,19 +1105,12 @@ impl Overlap {
         [(t0, t1), (s0, s1)]
     }
 
-    /// Form differences on the original span. Restrict its hodograph
-    /// to all possible overlaps without ever dividing by their widths.
-    fn forward(&self, (mid, whole): Pieces<'_>, patch: &Patch, offset: Range) -> Option<LowerBound> {
-        let directions = std::array::from_fn::<_, PIECE_DEGREE, _>(|i| {
-            let (a, b) = (
-                mid.controls[i + 1].minus(mid.controls[i]),
-                whole.controls[i + 1].minus(whole.controls[i]),
-            );
-            std::array::from_fn::<_, 3, _>(|k| a.coordinate(k).taylor_over(offset, b.coordinate(k)))
-        });
-        let mut hull = directions;
+    /// Restrict the hodograph of the piece, given by its `directions`, to all
+    /// possible overlaps without ever dividing by their widths.
+    fn forward(&self, directions: &[[Range; 3]; PIECE_DEGREE], patch: &Patch) -> Option<LowerBound> {
+        let mut hull = *directions;
         let (a, b) = self.reference.ends();
-        controls_at(&directions, (Range::point(a), Range::point(b)), &mut hull, |p, q, t| {
+        controls_at(directions, (Range::point(a), Range::point(b)), &mut hull, |p, q, t| {
             let other = Range::point(1.0).minus(t);
             std::array::from_fn(|i| p[i].times(other).plus(q[i].times(t)))
         });
@@ -663,50 +1163,10 @@ impl Overlap {
         let fit = Self::restrict(&columns, s);
         std::array::from_fn(|k| fit[k].minus(reference[k]))
     }
-
-    fn error(&self, pieces: Pieces<'_>, patch: &Patch, domain: Range) -> Option<(UpperBound, LowerBound)> {
-        let centre = Range::point(domain.middle());
-        let offset = domain.minus(centre);
-        let forward = self.forward(pieces, patch, offset)?;
-        let mid = self.difference(pieces.0, patch, centre);
-        let over = self.difference(pieces.1, patch, domain);
-        let mut worst = UpperBound::ZERO;
-        for i in 0..PIECE_POINTS {
-            let delta =
-                std::array::from_fn::<_, 3, _>(|k| mid[i].coordinate(k).taylor_over(offset, over[i].coordinate(k)));
-            worst = worst.larger(UpperBound::length_over(delta));
-        }
-        Some((worst, forward))
-    }
-}
-
-/// The overlap of a section piece of the reference and a fitted patch that last rejected a proof interval of a row of a
-/// moving check ([`crate::BlendDefinition::curvature_section_error`]): the span of the arc of the section (as its pieces
-/// number it) and the index of the patch in the row. The halves of a rejected interval mostly fail where it failed, so
-/// the check of the next interval of the row compares that overlap first; whether an interval is accepted does not
-/// depend on the order in which its overlaps are compared, for one over the bound rejects it wherever it lies.
-///
-/// Invariant: none; a hint that names no overlap of the next check is passed over. Established by the check.
-///
-/// # Cost
-/// 32 bytes; a hint is not `Sync`.
-#[derive(Debug, Default)]
-pub struct OverlapHint(std::cell::Cell<Option<([usize; 2], usize)>>);
-
-impl OverlapHint {
-    /// No overlap: the check compares in its own order.
-    pub fn new() -> OverlapHint {
-        OverlapHint::default()
-    }
-
-    /// The overlap that last rejected an interval, if it is one of `spans` and of the `patches` patches.
-    fn get(&self, spans: &[[usize; 2]], patches: usize) -> Option<([usize; 2], usize)> {
-        self.0.get().filter(|(span, j)| spans.contains(span) && *j < patches)
-    }
 }
 
 impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
-    fn new(blend: &'a BlendDefinition, model: S, course: C, shape: f64) -> Self {
+    fn new(blend: &'a BlendDefinition, model: S, course: C, shape: f64, lengths: Arc<Cache<Option<Lengths>>>) -> Self {
         let [BlendSupport::Surface(left, _), BlendSupport::Surface(right, _)] = [blend.left(), blend.right()] else {
             panic!("the ball has two Surface supports")
         };
@@ -719,19 +1179,19 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
             start,
             end,
             shape,
+            lengths,
         }
     }
 
     /// The bounds of the fitted row `patches` against the moving section over the proof interval of `solutions`
     /// (its ends and middle), or none where an overlap of a section piece and a patch has no bound or the bound leaves
-    /// `within`. The overlap `hint` names is compared first, and the one that rejects the interval is kept in it.
+    /// `within`.
     fn check(
         &self,
         patches: &[Patch],
         solutions: [SectionSolution; 3],
         centres: Option<&crate::Pieces<Vec3>>,
         within: impl Fn(f64) -> bool,
-        hint: &OverlapHint,
     ) -> Option<CurvatureBounds> {
         let domain = Range::new(solutions[0].u, solutions[2].u);
         let contains_interval = |a, b, part: Range| {
@@ -777,8 +1237,8 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         let stations = [a?, m?, b?];
         let spans = stations[1].arc.spans();
         let samples = std::array::from_fn(|i| Sample::new(&solutions[i], &stations[i]));
-        let (mut at_middle, mut over) = self.sections(domain, samples)?;
-        let [left, middle, right] = over.lengths.map(|l| l.value());
+        let mut sections = self.sections(domain, samples)?;
+        let [left, middle, right] = sections.over.lengths.map(|l| l.value());
         let total = left.plus(middle).plus(right);
         if stations[1].arc.has_middle() {
             if !LowerBound::new(middle.lo()).exceeds(UpperBound::new(parameter_resolution_at(total.hi()))) {
@@ -788,75 +1248,48 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
             if !LowerBound::new(parameter_resolution_at(total.lo())).exceeds(UpperBound::new(middle.hi())) {
                 return None;
             }
-            at_middle.lengths[1] = Jet::constant(Range::point(0.0));
-            over.lengths[1] = Jet::constant(Range::point(0.0));
+            for layout in &mut sections.at_nodes {
+                layout.lengths[1] = Jet::constant(Range::point(0.0));
+            }
+            sections.over.lengths[1] = Jet::constant(Range::point(0.0));
         }
         // The fitted row can extend beyond the reach of a transition
         // between sampled stations. Compare the polynomials on the whole
         // row but certify use only over their common reach.
         let one = Range::point(1.0);
-        let ends = [
-            Range::point(-patches[0].region().min.y),
-            Range::point(patches[patches.len() - 1].region().max.y),
-        ];
-        let offset = domain.minus(Range::point(domain.middle()));
+        let across = Range::new(patches[0].region().min.y, patches[patches.len() - 1].region().max.y);
+        let ends = [Range::point(-across.lo()), Range::point(across.hi())];
         let reach = [0, 1].map(|i| {
-            let share = at_middle.reach_share(i).taylor_over(offset, over.reach_share(i));
+            let share = sections.enclosed(|l| l.reach_share(i).value(), sections.over.reach_share(i));
             LowerBound::new(ends[i].minus(one).union(share).lo())
         });
-        let mut bound = centres.map_or(UpperBound::ZERO, |path| {
-            Layout::centre_error((&at_middle, &over), path, domain)
-        });
+        let mut bound = centres.map_or(UpperBound::ZERO, |path| sections.centre_error(path));
         if !within(bound.value()) {
             return None;
         }
-        // The section piece over the span [a, b] of the arc: its parts at the middle and over the interval, and where
-        // it starts and how wide it is over the interval; none where its width may vanish.
-        let piece = |[a, b]: [usize; 2]| {
-            let parts = (at_middle.piece([a, b]), over.piece([a, b]));
-            let start = parts.0.start.taylor_over(offset, parts.1.start);
-            let width = parts.0.width.taylor_over(offset, parts.1.width);
-            LowerBound::new(width.lo())
-                .exceeds(UpperBound::ZERO)
-                .then_some((parts, start, width))
-        };
-        let limits = |[a, b]: [usize; 2]| {
-            Range::new(
-                if a == 0 { f64::NEG_INFINITY } else { 0.0 },
-                if b == 3 { f64::INFINITY } else { 1.0 },
-            )
-        };
-        let overlap = |patch: &Patch, start: Range, width: Range, at: [usize; 2]| {
-            let r = patch.region();
-            Overlap::between(start, width, Range::new(r.min.y, r.max.y), limits(at))
-        };
-        let first = hint.get(spans, patches.len());
-        let mut known = None;
-        if let Some((at, j)) = first {
-            let (parts, start, width) = piece(at)?;
-            if let Some(part) = overlap(&patches[j], start, width, at) {
-                let (error, projection) = part.error((&parts.0, &parts.1), &patches[j], domain)?;
-                if !within(bound.larger(error).value()) {
-                    return None;
-                }
-                known = Some((error, projection));
-            }
-        }
+        // The patches of the row share their span in u, and so the bases at the nodes.
+        let span = (patches[0].region().min.x, patches[0].region().max.x);
+        assert!(
+            patches.iter().all(|p| pm_numerics::equal_exact(
+                &(p.region().min.x, p.region().max.x),
+                &span,
+                "the knots of one row bound all its patches in u"
+            )),
+            "the patches of a row share their span in u"
+        );
+        let bases = bases_at_nodes(span, domain);
+        let fitted: Vec<FittedPatch<'_>> = patches.iter().map(|p| FittedPatch::new(p, &bases)).collect();
         let mut forward = None;
-        for &at in spans {
-            let (parts, start, width) = piece(at)?;
-            for (j, patch) in patches.iter().enumerate() {
-                if let Some(part) = overlap(patch, start, width, at) {
-                    let (error, projection) = match known {
-                        Some(e) if first == Some((at, j)) => e,
-                        _ => part.error((&parts.0, &parts.1), patch, domain)?,
-                    };
-                    forward = Some(forward.map_or(projection, |m: LowerBound| m.smaller(projection)));
-                    bound = bound.larger(error);
-                    if !within(bound.value()) {
-                        hint.0.set(Some((at, j)));
-                        return None;
-                    }
+        for &span in spans {
+            let piece = sections.piece(span, across)?;
+            for patch in &fitted {
+                let Some((error, projection)) = piece.compare(patch)? else {
+                    continue;
+                };
+                forward = Some(forward.map_or(projection, |m: LowerBound| m.smaller(projection)));
+                bound = bound.larger(error);
+                if !within(bound.value()) {
+                    return None;
                 }
             }
         }

@@ -68,6 +68,7 @@ mod oriented_box;
 mod parts;
 mod predicates;
 mod quadrature;
+mod quintic_nodes;
 mod range;
 mod roots;
 mod rotation;
@@ -131,6 +132,7 @@ pub use predicates::{crossing_share, in_circle, orient};
 pub use quadrature::{
     Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature, QuadratureTarget, gauss_legendre,
 };
+pub use quintic_nodes::QuinticNodes;
 pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, dot_of_ranges, product_of_bounds};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use rotation::ROTATION_SERIES_BELOW;

@@ -43,10 +43,12 @@ use crate::surface::Surface;
 
 pub(crate) mod moving;
 
-pub use moving::OverlapHint;
+mod contacts;
 mod projection;
 mod strip;
-pub use projection::{CurvatureFit, SectionResidual};
+pub use contacts::KeptContacts;
+pub use moving::RowProofs;
+pub use projection::{CurvatureFit, KeptProjections, SectionResidual};
 pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip};
 
 /// The nodes of the Gauss–Legendre rule over a transition. The tangent of a transition turns by at most shape · θ < π
@@ -1938,20 +1940,35 @@ mod tests {
         });
         let sections = balls.map(|s| CurvatureStation::from_derivatives(jets.each_ref(), &s, 0.5).unwrap());
         let [a, m, b] = sections;
-        let whole = CurvatureStrip::interpolate(&balls, &sections, &[], false, [None; 2])
+        let whole = CurvatureStrip::interpolate(&balls, &sections, &[], false, [None; 2], &KeptProjections::default())
             .unwrap()
             .pop()
             .unwrap();
-        let halves = CurvatureStrip::interpolate(&balls, &[a, m, m, b], &[1], false, [None; 2]).unwrap();
+        let halves = CurvatureStrip::interpolate(
+            &balls,
+            &[a, m, m, b],
+            &[1],
+            false,
+            [None; 2],
+            &KeptProjections::default(),
+        )
+        .unwrap();
         assert_eq!(halves.len(), 2);
         for i in [0, 1] {
             let held = halves[1 - i].boundary(i);
             let mut ends = [None; 2];
             ends[1 - i] = Some(&held);
-            let added = CurvatureStrip::interpolate(&balls[i..=i + 1], &sections[i..=i + 1], &[], false, ends)
-                .unwrap()
-                .pop()
-                .unwrap();
+            let added = CurvatureStrip::interpolate(
+                &balls[i..=i + 1],
+                &sections[i..=i + 1],
+                &[],
+                false,
+                ends,
+                &KeptProjections::default(),
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
             let join = added.boundary(1 - i);
             assert_eq!(join.u, 1.0);
             assert_eq!(join.rows[0], held.rows[0]);

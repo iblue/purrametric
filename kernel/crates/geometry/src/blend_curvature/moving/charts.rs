@@ -2,10 +2,12 @@
 //! coordinates are independent unknowns. Coincidence of the offsets
 //! supplies three equations and the normal plane of the guide one.
 
+#[cfg(any(test, feature = "test-support"))]
 mod polynomial;
 mod smooth;
 #[cfg(any(test, feature = "test-support"))]
 pub use polynomial::PolynomialSections;
+pub use smooth::RowProofs;
 
 use super::*;
 use crate::surface_curve::Form;

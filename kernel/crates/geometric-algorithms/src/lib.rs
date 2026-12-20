@@ -73,6 +73,7 @@ mod plane_crossing;
 mod rebuild;
 mod result;
 mod sample;
+mod smooth;
 mod spine;
 mod surface_axial;
 mod surface_crest;
@@ -2620,8 +2621,8 @@ pub trait GeometricAlgorithmsPCurve {
 }
 
 /// The extension of the geometric algorithms on [`CurveChain`]: the chain as a sweep carries something along it
-/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), and the chain rebuilt as one
-/// B-spline ([`Self::rebuilt`]).
+/// ([`Self::spines`]), the chain moved sideways in its plane ([`Self::offset_in`]), the chain rebuilt as one B-spline
+/// ([`Self::rebuilt`]), and the chain without the joints that are none of its shape ([`Self::smoothed`]).
 pub trait GeometricAlgorithmsChain {
     /// The chain with every piece the spine of a sweep over its range ([`GeometricAlgorithmsCurve::spine`]), in the
     /// same order and direction of travel and with the same ranges: what a sweep along the chain carries its profile
@@ -2767,6 +2768,51 @@ pub trait GeometricAlgorithmsChain {
     /// assert!(rebuilt.deviation() < 1e-9);
     /// ```
     fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError>;
+
+    /// The chain in as few pieces as follow it within `tol`: pieces that one C2 cubic follows become this cubic, and only
+    /// the joints that are part of the shape stay, a corner or a jump of the curvature. E.g. a curve of a file that its
+    /// system fitted by a cubic per span. See the module of the smoothing for the rule.
+    ///
+    /// # Parameters
+    /// - `tol`: the distance, in model units, within which a curve stands for the pieces whose place it takes. A joint at
+    ///   which the pieces lie farther apart, or turn by an angle that moves the shorter one farther, stays.
+    ///
+    /// # Returns
+    /// The chain from the same start to the same end. A piece between two joints that stay is the piece given; a cubic runs
+    /// by arc length from 0 in the direction of travel. A closed chain without a joint of its shape is one periodic curve.
+    /// Any other closed chain keeps its first joint; if that is the only one left, the result is open and ends where it
+    /// begins. A chain with an arc length that does not converge comes back as it is.
+    ///
+    /// # Preconditions
+    /// `tol` > 0.
+    ///
+    /// # Cost
+    /// O(spans) per round of cuts: an arc length per span once, then a system of the cubic and a few feet per span. One
+    /// round where the cubic follows the whole chain.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, NurbsCurve};
+    /// use pm_numerics::{Vec3, cos, sin};
+    ///
+    /// // A quarter of a circle of radius 10 as 16 cubics with its points and tangents: the curvature jumps at each joint.
+    /// let step = std::f64::consts::FRAC_PI_2 / 16.0;
+    /// let on = |i: usize| Vec3::new(cos(step * i as f64), sin(step * i as f64), 0.0) * 10.0;
+    /// let third = |i: usize| Vec3::Z.cross(on(i)) * (step / 3.0);
+    /// let cubic = |i: usize| vec![on(i), on(i) + third(i), on(i + 1) - third(i + 1), on(i + 1)];
+    /// let pieces = (0..16)
+    ///     .map(|i| Curve::Nurbs(Arc::new(NurbsCurve::bezier(cubic(i)).expect("regular"))))
+    ///     .map(|curve| ChainPiece::new(curve, 0.0, 1.0, false))
+    ///     .collect();
+    /// let smooth = CurveChain::new(pieces, false).smoothed(1e-5);
+    /// assert_eq!(smooth.pieces().len(), 1);
+    /// // It runs by arc length: 5 along the circle of radius 10 lies at the angle 0.5.
+    /// assert!(smooth.eval(5.0).dist(Vec3::new(cos(0.5), sin(0.5), 0.0) * 10.0) < 1e-4);
+    /// ```
+    fn smoothed(&self, tol: f64) -> CurveChain;
 }
 
 impl GeometricAlgorithmsCurve for Curve {
@@ -3384,6 +3430,10 @@ impl GeometricAlgorithmsChain for CurveChain {
 
     fn rebuilt(&self, kept: &[usize], rebuild: &Rebuild) -> Result<Rebuilt, RebuildError> {
         rebuild::rebuilt(self, kept, rebuild)
+    }
+
+    fn smoothed(&self, tol: f64) -> CurveChain {
+        smooth::smoothed(self, tol)
     }
 }
 

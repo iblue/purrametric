@@ -21,8 +21,8 @@
 //!   as B-spline surfaces) has needed them.
 //! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel, and a
 //!   surface curve (`SURFACE_CURVE`, `SEAM_CURVE`, `INTERSECTION_CURVE`, `BOUNDED_SURFACE_CURVE`) as its curve in
-//!   space, whose curves on the surfaces the import fits itself; an edge on a B-spline curve with such knots becomes
-//!   one edge per piece between them it runs through.
+//!   space, whose curves on the surfaces the import fits itself. A B-spline curve with such knots becomes the fewest
+//!   curves that follow it within the linear resolution, and an edge on it one edge per curve it runs through.
 //! - **Units:** the length unit and the plane angle unit of the context of the representation, SI with prefix or a
 //!   conversion-based unit on top of one (e.g. inch, degree).
 //!
@@ -706,8 +706,8 @@ impl Reader<'_> {
 
     /// The indices of an `EDGE_CURVE` in the description, in the order of its curve, and whether the edge curve runs
     /// along its curve (`same_sense`); added at the first use. The description's edge runs along the curve, so its
-    /// start is the second vertex of an edge curve against its curve. An edge on a curve with kinks becomes one edge
-    /// per piece it runs through ([`KinkedCurve::edges`]).
+    /// start is the second vertex of an edge curve against its curve. An edge on a curve with kinks that stay becomes one
+    /// edge per piece it runs through ([`KinkedCurve::edges`]).
     fn edge(&mut self, number: u64) -> Result<(Vec<usize>, bool), StepError> {
         if let Some(known) = self.edges.get(&number) {
             return Ok(known.clone());
@@ -942,7 +942,7 @@ impl Reader<'_> {
     /// A B-spline curve with knots, rational if the instance has the rational part: the knots as [`spline_knots`] reads
     /// them after [`repaired_knots`] (a closed curve in the unclamped form of STEP periodic, its repeated control points
     /// dropped, another unclamped one clamped at the ends of its range), the control points in millimetres; a curve with
-    /// a kink inside its range as its pieces ([`Cut`]). A simple instance lists the attributes of `B_SPLINE_CURVE`
+    /// a kink inside its range in as few curves as follow it within [`KNOT_REMOVAL_TOLERANCE`] ([`KinkedCurve::of`]). A simple instance lists the attributes of `B_SPLINE_CURVE`
     /// after its name and those of `B_SPLINE_CURVE_WITH_KNOTS` after them; a complex one has a part for each.
     ///
     /// # Errors
@@ -982,7 +982,7 @@ impl Reader<'_> {
             let rational = !net_weights.is_empty();
             let cut =
                 SplineCut::new(degree, closed, &knots, homogeneous(&net, &net_weights)).expect("a curve with kinks");
-            return KinkedCurve::of(number, &cut, rational);
+            return KinkedCurve::of(number, &cut, rational, KNOT_REMOVAL_TOLERANCE);
         }
         let knots = spline_knots(number, degree, closed, knots, &mut net, &mut net_weights)?;
         let (points, weights) = (
@@ -1204,7 +1204,8 @@ fn collapse_poles(rows: &mut [Vec<Vec3>]) {
 }
 
 /// The distance within which removing a knot of too high a multiplicity must leave a spline of a file where it is, in
-/// mm: the linear resolution, so that the import does not change the shape in any way the kernel could tell.
+/// mm, and within which one C2 curve must follow a curve of a file over the knots that cannot go one by one: the linear
+/// resolution, so that neither step changes the shape in any way the kernel could tell.
 const KNOT_REMOVAL_TOLERANCE: f64 = LINEAR_RESOLUTION;
 
 /// The knots of one direction of a B-spline with `count` control points (or rows of them), expanded by their
@@ -1551,6 +1552,8 @@ mod tests {
     use pm_geometry::{CurveEval, NurbsSurface, ParameterAxis, Singularity, SingularityKind, SurfaceEval};
     use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Token};
     use pm_numerics::Transform;
+
+    use pm_geometric_algorithms::prelude::*;
 
     use super::*;
 
@@ -2459,6 +2462,86 @@ mod tests {
         assert!(read.eval(1.0).dist(f) < 1e-12);
         assert!(read.eval(0.0).dist(p[0]) < 1e-12);
         assert!(read.eval(2.0).dist(p[3]) < 1e-12);
+    }
+
+    /// The multiplicities and knots, as a file lists them, and the control points of the cubics after Hermite through
+    /// `jets`, the points and derivatives at the parameters 0, 1, 2, …: a knot of multiplicity 3 at every joint.
+    fn hermite_cubics(jets: &[(Vec3, Vec3)]) -> (String, String, Vec<Vec3>) {
+        let mut points = vec![jets[0].0];
+        for w in jets.windows(2) {
+            let ((p, d), (q, e)) = (w[0], w[1]);
+            points.extend([p + d * (1.0 / 3.0), q - e * (1.0 / 3.0), q]);
+        }
+        let last = jets.len() - 1;
+        let multiplicities: Vec<&str> = (0..=last)
+            .map(|i| if i == 0 || i == last { "4" } else { "3" })
+            .collect();
+        let knots: Vec<String> = (0..=last).map(|i| format!("{i}.")).collect();
+        (multiplicities.join(","), knots.join(","), points)
+    }
+
+    /// The crossing of a cylinder of radius 6 along x with one of radius 10 along z, with its derivative, at the joint
+    /// `i` of `spans` even parts of its turn, the derivative by the index.
+    fn crossing(i: f64, spans: usize) -> (Vec3, Vec3) {
+        let step = std::f64::consts::TAU / spans as f64;
+        let (s, c) = pm_numerics::sin_cos(step * i);
+        let x = pm_numerics::sqrt(100.0 - 36.0 * c * c);
+        (
+            Vec3::new(x, 6.0 * c, 6.0 * s),
+            Vec3::new(36.0 * s * c / x, -6.0 * s, 6.0 * c) * step,
+        )
+    }
+
+    #[test]
+    fn a_crossing_fitted_with_triple_knots_reads_as_one_curve() {
+        // 76 spans of half a millimetre whose speed is a little uneven, as an exporter writes them: no knot goes within
+        // the resolution by itself, as the second derivative jumps along the curve, but its shape has no kink. Called
+        // closed it is one closed curve, otherwise one open curve.
+        let spans = 76;
+        let jets: Vec<_> = (0..=spans)
+            .map(|i| {
+                let (p, d) = crossing(i as f64, spans);
+                (p, d * if i % 2 == 0 { 1.0 + 4e-4 } else { 1.0 - 4e-4 })
+            })
+            .collect();
+        let (multiplicities, knots, points) = hermite_cubics(&jets);
+        let expanded = expanded_for_test(&multiplicities, &knots);
+        let left = repaired_knots(3, false, expanded, &mut vec![points.clone()], &mut Vec::new());
+        assert_eq!(
+            inner_kinks(3, &left, left.len() - 4).len(),
+            spans - 1,
+            "every knot stays a kink"
+        );
+        for closed in [true, false] {
+            let file = geometry(&cubic(
+                &points,
+                if closed { ".T." } else { ".F." },
+                &multiplicities,
+                &knots,
+            ));
+            let read = whole(reader(&file).curve(5).expect("reads"));
+            assert_eq!(read.period().is_some(), closed);
+            let Curve::Nurbs(n) = &read else {
+                panic!("a NURBS curve")
+            };
+            let (s0, s1) = n.knots().range();
+            for i in 0..=7 * spans {
+                let exact = crossing(i as f64 / 7.0, spans).0;
+                let (_, distance) = read.project(exact, s0, s1);
+                assert!(distance < 2.0 * LINEAR_RESOLUTION, "at {i}: {distance}");
+            }
+        }
+    }
+
+    /// The knots of the lists of a file, each as often as its multiplicity.
+    fn expanded_for_test(multiplicities: &str, knots: &str) -> Vec<f64> {
+        let (multiplicities, knots) = (multiplicities.split(','), knots.split(','));
+        multiplicities
+            .zip(knots)
+            .flat_map(|(m, k)| {
+                std::iter::repeat_n(k.parse::<f64>().expect("a knot"), m.parse().expect("a multiplicity"))
+            })
+            .collect()
     }
 
     #[test]

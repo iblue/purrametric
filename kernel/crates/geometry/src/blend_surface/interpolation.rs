@@ -127,7 +127,8 @@ impl CurvatureFit {
     /// - `joins` supplies the adjoining polygons of position, rate and acceleration.
     ///
     /// # Returns
-    /// A spline in longitudinal then transverse order over the complete common domain.
+    /// A spline in longitudinal then transverse order over the complete common domain, which ends there: it is not
+    /// continued beyond its knots ([`NurbsSurface::limited_to_data`]), as the curves of its springs end with its data.
     ///
     /// # Preconditions
     /// One pair of rows per parameter, each expressed on the clamped quintic `basis`. The parameters
@@ -198,7 +199,9 @@ impl CurvatureFit {
             });
             assert!(rows.next().is_none(), "a column fills the longitudinal basis");
         }
-        NurbsSurface::new(Arc::new(u), basis, points, Vec::new()).map_err(SectionRejection::Interpolation)
+        let net = NurbsSurface::new(Arc::new(u), basis, points, Vec::new()).map_err(SectionRejection::Interpolation)?;
+        let data = net.knot_range();
+        Ok(net.limited_to_data(data))
     }
 
     /// Extract the rows to hold when extending an open strip at `end`.

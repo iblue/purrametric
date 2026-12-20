@@ -611,13 +611,8 @@ fn continued_controls<T: Copy, S: JetScalar>(
     blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (at(a), at(b)), out, blend, |n| n);
 }
 
-/// [`continued_controls`] of controls on ranges over [t0, t1] to [a, b], on their middles with a radius per control:
-/// the blossom of the middles by steps c ← c + (c′ − c) x at the middle of the range of each argument, and per step a
-/// bound of what the radii and the roundings add, carried along. With p = pₘ ± r_p, q = qₘ ± r_q and an argument
-/// x = xₘ ± r_x (also beyond [0, 1], where the part reaches beyond the piece), p (1 − x) + q x lies within
-/// (|1 − xₘ| + r_x) r_p + (|xₘ| + r_x) r_q + r_x |qₘ − pₘ| of pₘ + (qₘ − pₘ) xₘ, which the step computes within
-/// [`STEP_ROUNDINGS`] · u · max(1, |xₘ|) (|pₘ| + |qₘ|) and [`STEP_UNDERFLOW`] (the largest over the coordinates); every
-/// bound rounded up. The coefficients hold those of the polynomial over exactly [a, b] that every choice of the
+/// [`continued_controls`] of controls on ranges over [t0, t1] to [a, b], on their middles with a radius per control
+/// ([`blossoms_around`]). The coefficients hold those of the polynomial over exactly [a, b] that every choice of the
 /// controls in their ranges gives, as the blossom in interval arithmetic does, at a fraction of its operations.
 ///
 /// # Preconditions
@@ -646,38 +641,176 @@ fn continued_controls_around(
         *slot = (middles, radius);
     }
     let mut blossomed = around;
-    // Magnitudes bounded from above: of a coordinate as it stands, of a difference as its range rounded outward.
-    let size = |p: &[f64; 3]| {
-        p.iter()
-            .fold(UpperBound::ZERO, |m, x| m.larger(UpperBound::new(x.abs())))
-    };
-    let apart = |p: f64, q: f64| UpperBound::new(Range::point(q).minus(Range::point(p)).largest_magnitude());
-    let rounding = UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0);
-    let step = |(p, rp): ([f64; 3], UpperBound), (q, rq): ([f64; 3], UpperBound), (x, rx): (f64, UpperBound)| {
-        let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x);
-        let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(apart(p[d], q[d])));
-        let (keep, take) = (apart(x, 1.0), UpperBound::new(x.abs()));
-        let reach = UpperBound::new(1.0).larger(take + rx);
-        let radius = (keep + rx) * rp
-            + (take + rx) * rq
-            + rx * spread
-            + rounding * reach * (size(&p) + size(&q))
-            + UpperBound::new(STEP_UNDERFLOW);
-        (middle, radius)
-    };
-    blossom_row::<SEGMENT_CAPACITY, _, _>(&around[..n], (at(a), at(b)), &mut blossomed[..n], step, |n| n);
+    blossoms_around(&around[..n], [at(a), at(b)], &mut blossomed[..n]);
     for (slot, (middles, radius)) in out.iter_mut().zip(&blossomed[..n]) {
         *slot = middles.map(|m| Range::around(m, radius.value()));
     }
 }
 
+/// A coefficient of a polynomial on its middle with a radius: every coordinate of the coefficient lies within the
+/// radius of that of the middle.
+pub(crate) type Around = ([f64; 3], UpperBound);
+
+/// The blossoms of the coefficients `controls` of a polynomial over [0, 1] at the two arguments `ends`, each a middle
+/// with a radius, into `out`: the coefficients over the part between them, which may reach beyond [0, 1]. Steps
+/// c ← c + (c′ − c) x at the middle of each argument, and per step a bound of what the radii and the roundings add,
+/// carried along. With p = pₘ ± r_p, q = qₘ ± r_q and an argument x = xₘ ± r_x, p (1 − x) + q x lies within
+/// (|1 − xₘ| + r_x) r_p + (|xₘ| + r_x) r_q + r_x |qₘ − pₘ| of pₘ + (qₘ − pₘ) xₘ, which the step computes within
+/// [`STEP_ROUNDINGS`] · u · max(1, |xₘ|) (|pₘ| + |qₘ|) and [`STEP_UNDERFLOW`] (the largest over the coordinates); every
+/// bound rounded up. A width of an argument thus counts by the difference of the coefficients it blends, the speed of
+/// the polynomial, and not by their size.
+///
+/// # Preconditions
+/// Middles, radii and arguments are finite; `controls` is not empty and has at most [`SEGMENT_CAPACITY`] entries, `out`
+/// as many.
+///
+/// # Cost
+/// O(n²) steps on numbers and on bounds, no allocation.
+pub(crate) fn blossoms_around(controls: &[Around], ends: [(f64, UpperBound); 2], out: &mut [Around]) {
+    let [a, b] = ends.map(StepArgument::new);
+    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (a, b), out, step_around, |n| n);
+}
+
+/// The Bernstein basis of degree N − 1 over [0, 1] at one argument, for many polynomials with exact coefficients at
+/// that argument, as the columns of all patches of one row at one parameter: each polynomial then takes N products and
+/// one bound, where de Casteljau ([`blossoms_around`]) takes N (N − 1) / 2 steps on numbers and bounds.
+///
+/// The value is taken about the first coefficient, c₀ + Σ Bᵢ (cᵢ − c₀), the same polynomial since the weights sum to
+/// one: the width of the argument and the roundings then count by the differences of the coefficients, the spread of
+/// the polynomial, and not by their size. Each weight Bᵢ is enclosed over the argument in interval arithmetic, with
+/// middle mᵢ and radius rᵢ. With dᵢ = cᵢ ⊖ c₀ and Dᵢ = (1 + 2u) |dᵢ| ≥ |cᵢ − c₀|, the sum s of mᵢ dᵢ, in order, lies
+/// within γ_{N+1} Σ |mᵢ| Dᵢ of Σ mᵢ (cᵢ − c₀) (N products of a rounded difference, γ_k = k u / (1 − k u),
+/// u = 2⁻⁵³), that within Σ rᵢ Dᵢ of Σ Bᵢ (cᵢ − c₀) anywhere in the argument, and the value v = c₀ ⊕ s within 2u |v| of
+/// c₀ + s.
+///
+/// Invariant: `middles[i]` is the middle of an enclosure of Bᵢ over the argument and `weights[i]` bounds the radius of
+/// that enclosure plus γ_{N+1} |mᵢ|, rounded up. Established by [`BasisAround::at`].
+pub(crate) struct BasisAround<const N: usize> {
+    middles: [f64; N],
+    weights: [UpperBound; N],
+}
+
+impl<const N: usize> BasisAround<N> {
+    /// The basis at the argument `at`, a middle with a radius, which may lie beyond [0, 1].
+    ///
+    /// # Preconditions
+    /// 1 ≤ N ≤ [`SEGMENT_CAPACITY`]; the middle and the radius of `at` are finite.
+    ///
+    /// # Cost
+    /// O(N²) products of ranges, once for all the polynomials evaluated at the argument.
+    pub(crate) fn at((middle, radius): (f64, UpperBound)) -> Self {
+        assert!(
+            (1..=SEGMENT_CAPACITY).contains(&N) && middle.is_finite() && radius.is_finite(),
+            "a basis of a degree a segment holds at a finite argument"
+        );
+        let x = Range::around(middle, radius.value());
+        let y = Range::point(1.0).minus(x);
+        let degree = N - 1;
+        // γ_{N+1}, rounded up: (N + 1) u over a lower bound of 1 − (N + 1) u.
+        let roundings = UpperBound::new((N + 1) as f64 * UNIT_ROUNDOFF);
+        let gamma = roundings.over(LowerBound::new(1.0).minus(roundings));
+        let mut middles = [0.0; N];
+        let mut weights = [UpperBound::ZERO; N];
+        for (i, (m, w)) in middles.iter_mut().zip(&mut weights).enumerate() {
+            let power = |base: Range, n: usize| (0..n).fold(Range::point(1.0), |p, _| p.times(base));
+            let weight = power(x, i).times(power(y, degree - i)).scaled(binomial(degree, i));
+            *m = weight.middle();
+            *w = weight.reach_from(*m) + gamma * UpperBound::new(m.abs());
+        }
+        Self { middles, weights }
+    }
+
+    /// The value at the argument of the polynomial over [0, 1] with the exact coefficients `controls`: a point with the
+    /// bound of its distance in every coordinate ([`BasisAround`]), with [`STEP_UNDERFLOW`] per product for what the
+    /// subnormal numbers add.
+    ///
+    /// # Preconditions
+    /// The coefficients are finite.
+    ///
+    /// # Cost
+    /// 3 N differences, products and sums on numbers and N products on bounds, no allocation.
+    pub(crate) fn value(&self, controls: &[[f64; 3]; N]) -> Around {
+        let first = controls[0];
+        let mut sum = [0.0; 3];
+        let mut radius = UpperBound::new(N as f64 * STEP_UNDERFLOW);
+        for ((c, m), w) in controls.iter().zip(&self.middles).zip(&self.weights) {
+            let mut spread = UpperBound::ZERO;
+            for ((s, x), x0) in sum.iter_mut().zip(c).zip(&first) {
+                let difference = x - x0;
+                *s += m * difference;
+                spread = spread.larger(UpperBound::new(difference.abs()));
+            }
+            radius = radius + *w * spread.scaled(1.0 + 2.0 * UNIT_ROUNDOFF);
+        }
+        let value = std::array::from_fn(|d| first[d] + sum[d]);
+        let size = value
+            .iter()
+            .fold(UpperBound::ZERO, |s, x| s.larger(UpperBound::new(x.abs())));
+        (value, radius + size.scaled(2.0 * UNIT_ROUNDOFF))
+    }
+}
+
+/// The unit roundoff u = 2⁻⁵³ of a rounding to the nearest: half the distance from 1 to the next number. Follows from
+/// the format.
+const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
+
+/// An argument of the steps of [`blossoms_around`], a middle xₘ with a radius r_x, with the bounds every step at it
+/// takes: the weights |1 − xₘ| + r_x and |xₘ| + r_x of the radii of the two coefficients it blends, and its rounding per
+/// magnitude of the coefficients, [`STEP_ROUNDINGS`] · u · max(1, |xₘ| + r_x) for u = 2⁻⁵³.
+///
+/// Invariant: the bounds are those of `middle` and `radius`, rounded up. Established by [`StepArgument::new`].
+#[derive(Clone, Copy)]
+struct StepArgument {
+    middle: f64,
+    radius: UpperBound,
+    keep: UpperBound,
+    take: UpperBound,
+    rounding: UpperBound,
+}
+
+impl StepArgument {
+    /// The argument `middle` ± `radius` with its bounds.
+    ///
+    /// # Preconditions
+    /// `middle` is finite.
+    fn new((middle, radius): (f64, UpperBound)) -> Self {
+        let take = UpperBound::new(middle.abs()) + radius;
+        let reach = UpperBound::new(1.0).larger(take);
+        Self {
+            middle,
+            radius,
+            keep: UpperBound::apart(1.0, middle) + radius,
+            take,
+            rounding: UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0) * reach,
+        }
+    }
+}
+
+/// One step of [`blossoms_around`]: p (1 − x) + q x on the middles, and the bound of what the radii, the width of the
+/// argument and the roundings add.
+fn step_around((p, rp): Around, (q, rq): Around, x: StepArgument) -> Around {
+    // The magnitude of a coefficient, bounded from above by its coordinates as they stand.
+    let size = |p: &[f64; 3]| {
+        p.iter()
+            .fold(UpperBound::ZERO, |m, c| m.larger(UpperBound::new(c.abs())))
+    };
+    let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x.middle);
+    let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(UpperBound::apart(q[d], p[d])));
+    let radius = x.keep * rp
+        + x.take * rq
+        + x.radius * spread
+        + x.rounding * (size(&p) + size(&q))
+        + UpperBound::new(STEP_UNDERFLOW);
+    (middle, radius)
+}
+
 /// The roundings of one step a + (b − a) x of de Casteljau at a number x of any size, in units of
 /// u · max(1, |x|) (|a| + |b|) for u = 2⁻⁵³: the difference errs by u |b − a|, the product by u |(b − a) x| and the
 /// sum by u |a + (b − a) x|, together at most u |a| + 4u |b − a| |x| to the first order, five with the second order.
-/// Follows from the step ([`continued_controls_around`]).
+/// Follows from the step ([`blossoms_around`]).
 const STEP_ROUNDINGS: f64 = 5.0;
 
-/// An absolute bound of what the subnormal numbers add to one step of [`continued_controls_around`]: up to three halves
+/// An absolute bound of what the subnormal numbers add to one step of [`blossoms_around`]: up to three halves
 /// of the least subnormal number, 2⁻¹⁰⁷⁴, below twice it. Follows from the format.
 const STEP_UNDERFLOW: f64 = 2.0 * f64::MIN_POSITIVE * f64::EPSILON;
 
@@ -2770,6 +2903,57 @@ mod tests {
                             a[d]
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// The special case against the general one: the value by the basis shares a point with the coefficients of the
+    /// polynomial over [x, x] by de Casteljau ([`blossoms_around`]), which are all its value, and holds the values of
+    /// choices of the argument within its radius, inside [0, 1] and beyond it. Inside [0, 1], where the weights are
+    /// positive and sum to one, its bound counts the width of the argument by the spread of the coefficients from the
+    /// first and de Casteljau by the differences of neighbours, at most the degree times less.
+    #[test]
+    fn the_value_by_a_shared_basis_is_the_value_by_de_casteljau() {
+        let controls: [[f64; 3]; 6] = std::array::from_fn(|i| {
+            let x = i as f64;
+            [100.0 + 0.3 * x, -0.7 * x + 0.05 * x * x, 2.0 - 0.1 * x * x * x]
+        });
+        let exact = controls.map(|c| (c, UpperBound::ZERO));
+        for (x, rx) in [
+            (0.0, 0.0),
+            (0.3, 1e-12),
+            (0.5, 1e-10),
+            (1.0, 0.0),
+            (-0.4, 1e-11),
+            (1.7, 1e-11),
+        ] {
+            let at = (x, UpperBound::new(rx));
+            let (value, bound) = BasisAround::<6>::at(at).value(&controls);
+            let mut row = exact;
+            blossoms_around(&exact, [at, at], &mut row);
+            let (general, general_bound) = row[0];
+            // A few roundings of the size of the coefficients, the order of the bounds of both.
+            let rounding = 1e-13;
+            for d in 0..3 {
+                assert!(
+                    (value[d] - general[d]).abs() <= bound.value() + general_bound.value(),
+                    "{x}: {value:?} ± {bound:?} against {general:?} ± {general_bound:?}"
+                );
+            }
+            let degree = 5.0;
+            assert!(
+                !(0.0..=1.0).contains(&x) || bound.value() <= degree * general_bound.value() + rounding,
+                "{x}: {bound:?} against {general_bound:?}"
+            );
+            let points: Vec<Vec3> = controls.iter().map(|c| Vec3::new(c[0], c[1], c[2])).collect();
+            for t in [x - rx * 0.9, x, x + rx * 0.9] {
+                let exact = Segment::polynomial(0.0, 1.0, &points).continued_over(t, t).points[0];
+                for (d, c) in exact.coordinates().into_iter().enumerate() {
+                    assert!(
+                        (c - value[d]).abs() <= bound.value() + 1e-13 * (1.0 + c.abs()),
+                        "{x}: {c} against {value:?} ± {bound:?}"
+                    );
                 }
             }
         }

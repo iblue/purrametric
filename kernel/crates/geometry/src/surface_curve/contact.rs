@@ -2,10 +2,23 @@
 //! Each second fundamental form acts on the orthogonal projection of a spatial vector
 //! onto its tangent plane. This gives both forms the same arguments in world coordinates.
 
+use std::cmp::Ordering;
+
 use super::SurfaceCurve;
 use crate::approximation::composed_rates;
+use crate::closed_form::{PlaneCurveMap, SurfaceMap, SurfaceSource};
 use crate::{NormalSide, PCurveEval, SurfaceEval};
-use pm_numerics::{ContactBudget, Jet, Jet3, LowerBound, Range, UpperBound, Vec3, largest_exact};
+use pm_numerics::{
+    Box2, ContactBudget, Jet, Jet3, LowerBound, QuinticNodes, Range, UpperBound, Vec2, Vec3, compare_exact,
+    largest_exact, parameter_resolution_at,
+};
+
+/// The orders of the jets over an interval in the bound by nodes: the value and six derivatives, the last of which
+/// bounds what the nodes do not see ([`QuinticNodes::remainder`]).
+const NODE_ORDERS: usize = 7;
+
+/// The components of the difference of two forms: three of the normal, then three of each of the three columns.
+const FORM_COMPONENTS: usize = 12;
 
 /// An interval where a Curve and its PCurve image have not been proved to agree.
 ///
@@ -85,6 +98,16 @@ impl<const N: usize> Form<N> {
         let sv = u.times(m).plus(v.times(n));
         let columns = std::array::from_fn(|i| su.times(u.coordinate(i)).plus(sv.times(v.coordinate(i))));
         Some(Self { normal, columns })
+    }
+
+    /// The components of this form less `other`: the normal, then the columns in their order.
+    fn difference(&self, other: &Self) -> [Jet<Range, N>; FORM_COMPONENTS] {
+        let normal = self.normal.minus(other.normal);
+        let columns = std::array::from_fn::<_, 3, _>(|j| self.columns[j].minus(other.columns[j]));
+        std::array::from_fn(|c| match c / 3 {
+            0 => normal.coordinate(c),
+            k => columns[k - 1].coordinate(c % 3),
+        })
     }
 }
 
@@ -180,12 +203,15 @@ impl SurfaceCurve {
     /// second its normal with the sign of `side`. Includes the mixed curvature
     /// and the conditioning of both parameter bases. Evaluate position separately.
     ///
-    /// The upper bound on the normal difference uses both the oriented
-    /// unit normals and the cross product of the area vectors. The direct
-    /// difference also bounds the mismatch from below near opposite normals.
+    /// Where each Surface is one polynomial piece or has a closed form along its PCurve over the interval and each
+    /// PCurve is a polynomial piece or a conic in the plane, all derivative orders are at hand: every component of the
+    /// two differences is bounded by its values at twelve nodes of the interval and its sixth derivative over it
+    /// ([`QuinticNodes::enclosed`]), so the bounds shrink with the true mismatch.
     ///
-    /// The point derivatives at the middle station are taken as given. The
-    /// enclosures of their variation and the arithmetic on them round outwards.
+    /// Otherwise each partial is enclosed by the mean value theorem from the middle station. The upper bound on the
+    /// normal difference then uses both the oriented unit normals and the cross product of the area vectors. The direct
+    /// difference also bounds the mismatch from below near opposite normals. The point derivatives at the middle
+    /// station are taken as given. The enclosures of their variation and the arithmetic on them round outwards.
     ///
     /// # Parameters
     /// - `other` is the corresponding Curve on the second Surface.
@@ -205,8 +231,9 @@ impl SurfaceCurve {
     /// be established on either side. Narrower intervals can give tighter bounds.
     ///
     /// # Cost
-    /// Two derivative evaluations through order three and bounds on the parts
-    /// crossed on both Surfaces and PCurves, plus constant work and storage.
+    /// By nodes: the polynomial pieces of both Surfaces (O(mn(m² + n²)) for degrees m and n), twelve evaluations of
+    /// both forms at a point and one on jets of order seven. Otherwise: two derivative evaluations through order three
+    /// and bounds on the parts crossed on both Surfaces and PCurves, plus constant work and storage.
     ///
     /// # Examples
     /// ```
@@ -227,6 +254,13 @@ impl SurfaceCurve {
     /// assert!(bounds.least_normal.value() > 1.0 && bounds.normal.value() >= 2.0);
     /// ```
     pub fn contact_bounds(&self, other: &Self, side: NormalSide, interval: Range) -> Option<ContactBounds> {
+        self.contact_at_nodes(other, side, interval)
+            .or_else(|| self.contact_by_mean_value(other, side, interval))
+    }
+
+    /// [`Self::contact_bounds`] for any two Surfaces and PCurves: each partial by the mean value theorem about the
+    /// middle of the interval, its rate by the same theorem one order higher.
+    fn contact_by_mean_value(&self, other: &Self, side: NormalSide, interval: Range) -> Option<ContactBounds> {
         let t = interval.middle();
         let reach = interval.reach_from(t);
         let a = self.contact(interval, NormalSide::Positive)?;
@@ -253,6 +287,84 @@ impl SurfaceCurve {
             least_normal: LowerBound::length_over(normal),
             least_curvature: LowerBound::new(largest_exact(
                 form.map(|column| LowerBound::length_over(column).value()),
+                0.0,
+                "the strongest lower bound on the operator norm, equal bounds are interchangeable",
+            )),
+        })
+    }
+
+    /// The surface along the curve over `interval` with every derivative order: where the surface is one polynomial
+    /// piece or has a closed form over the curve there and the curve in the plane has one ([`crate::closed_form`]); the
+    /// source of the map of the surface, which is made only once the other surface has one too. A line along a
+    /// parameter direction has a box without width across it; the piece that holds it is the one that holds the box
+    /// grown across by the parameter resolution at its coordinate, to the side of rising parameter, as a piece that
+    /// starts on a knot holds it there.
+    fn closed_form(&self, interval: Range) -> Option<(SurfaceSource, PlaneCurveMap)> {
+        let held = self.pcurve.reached_box(interval.lo(), interval.hi());
+        let across = |lo: f64, hi: f64| match compare_exact(lo, hi, "the ends of the box of a curve as computed") {
+            Ordering::Equal => lo + parameter_resolution_at(lo),
+            Ordering::Less | Ordering::Greater => hi,
+        };
+        let region = Box2::new(
+            held.min,
+            Vec2::new(across(held.min.x, held.max.x), across(held.min.y, held.max.y)),
+        );
+        if !region.is_finite() || !self.surface.domain(region).is_whole(region) {
+            return None;
+        }
+        Some((
+            SurfaceSource::of(&self.surface, region)?,
+            PlaneCurveMap::over(&self.pcurve, interval)?,
+        ))
+    }
+
+    /// The form of the surface along the curve at the jet `t` of its parameter, its normal with the sign of `side`.
+    fn form_along<const N: usize>(
+        (surface, curve): &(SurfaceMap, PlaneCurveMap),
+        t: Jet<Range, N>,
+        side: NormalSide,
+    ) -> Option<Form<N>> {
+        let (_, partials) = surface.at(curve.at(t));
+        Form::from_partials(partials, side)
+    }
+
+    /// [`Self::contact_bounds`] where both curves have every derivative order over the interval
+    /// ([`Self::closed_form`]): each component of the difference of the normals and of the forms by its values at the
+    /// nodes of the interval and its sixth derivative over it ([`QuinticNodes::enclosed`]). At the nodes the difference
+    /// is the true one; over the interval the sixth derivatives of both forms add up, as two enclosures do not cancel,
+    /// but enter times the sixth power of the half width over 23,040, where the mean value theorem takes the second
+    /// derivatives times the square. None where a map, the nodes or a parameter basis is not resolved.
+    ///
+    /// # Cost
+    /// The sources of both maps ([`SurfaceSource::of`]); where both have one, the two maps ([`SurfaceSource::map`]),
+    /// twelve evaluations of both forms at a point and one on jets of order seven.
+    fn contact_at_nodes(&self, other: &Self, side: NormalSide, interval: Range) -> Option<ContactBounds> {
+        interval.resolved_middle()?;
+        let (a, b) = (self.closed_form(interval)?, other.closed_form(interval)?);
+        let [a, b] = [a, b].map(|(surface, curve)| (surface.map(), curve));
+        let mut values = [[Range::point(0.0); QuinticNodes::COUNT]; FORM_COMPONENTS];
+        for (k, t) in QuinticNodes::over(interval).into_iter().enumerate() {
+            let at = Jet::<Range, 1>::constant(Range::point(t));
+            let difference =
+                Self::form_along(&a, at, NormalSide::Positive)?.difference(&Self::form_along(&b, at, side)?);
+            for (component, jet) in values.iter_mut().zip(difference) {
+                component[k] = jet.value();
+            }
+        }
+        let over = Jet::<Range, NODE_ORDERS>::variable(interval);
+        let sixth = Self::form_along(&a, over, NormalSide::Positive)?
+            .difference(&Self::form_along(&b, over, side)?)
+            .map(|jet| jet.derivative(NODE_ORDERS - 1));
+        let enclosed: [Range; FORM_COMPONENTS] =
+            std::array::from_fn(|c| QuinticNodes::enclosed(values[c], sixth[c], interval));
+        let normal = [enclosed[0], enclosed[1], enclosed[2]];
+        let columns: [[Range; 3]; 3] = std::array::from_fn(|j| std::array::from_fn(|i| enclosed[3 + 3 * j + i]));
+        Some(ContactBounds {
+            normal: UpperBound::length_over(normal),
+            curvature: UpperBound::matrix_norm_over(columns),
+            least_normal: LowerBound::length_over(normal),
+            least_curvature: LowerBound::new(largest_exact(
+                columns.map(|column| LowerBound::length_over(column).value()),
                 0.0,
                 "the strongest lower bound on the operator norm, equal bounds are interchangeable",
             )),
@@ -377,6 +489,26 @@ mod tests {
     }
 
     #[test]
+    fn a_surface_without_a_closed_form_takes_both_sides_to_the_mean_value() {
+        // A polynomial patch has a closed form along its curve, a loft has none: whichever comes first, the bounds are
+        // those of the mean value theorem on both.
+        let s = along(
+            patch(vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 1.0)]),
+            Vec2::X,
+        );
+        let loft = SurfaceCurve::new(
+            Surface::Loft(Arc::new(crate::approximation_tests::loft())),
+            PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::X)),
+        );
+        let span = Range::new(0.35, 0.45);
+        assert!(s.closed_form(span).is_some() && loft.closed_form(span).is_none());
+        for (a, b) in [(&s, &loft), (&loft, &s)] {
+            let bounds = a.contact_bounds(b, Positive, span).expect("regular");
+            assert_eq!(Some(bounds), a.contact_by_mean_value(b, Positive, span));
+        }
+    }
+
+    #[test]
     fn the_mixed_term_is_detected_even_when_both_coordinate_curvatures_vanish() {
         // (u,v,uv) on v=0 has unit normal (0,−u,1)/√(1+u²).
         // At the origin II has zeros on the diagonal and ones off it.
@@ -426,6 +558,68 @@ mod tests {
                 }
                 let reversed = a.contact_bounds(b, Negative, interval).unwrap();
                 assert!(reversed.normal.value() >= 2.0 && reversed.least_normal.value() > 1.0);
+            }
+        }
+    }
+
+    /// The special case against the general one: where both Surfaces and PCurves are polynomial pieces, the bounds by
+    /// nodes hold the normal differences sampled along the interval from above and from below, as those by the mean
+    /// value theorem do, and lie below them. Against itself the bound by nodes falls with the sixth power of the width
+    /// and that by the mean value theorem with its square; against a copy moved by 10⁻⁴ only the bound by nodes
+    /// separates the normals from below.
+    #[test]
+    fn the_bounds_by_nodes_hold_the_mismatch_and_fall_with_the_sixth_power_of_the_width() {
+        let cubic = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).unwrap());
+        let graph = |lift: f64| {
+            let points = (0..4)
+                .flat_map(|i| {
+                    (0..4).map(move |j| {
+                        let (x, y) = (i as f64 / 3.0, j as f64 / 3.0);
+                        let bump = if (i, j) == (1, 2) { lift } else { 0.0 };
+                        Vec3::new(x, y, 0.4 * x * x - 0.3 * x * y + 0.2 * y * y * y + bump)
+                    })
+                })
+                .collect();
+            Surface::Nurbs(Arc::new(
+                NurbsSurface::new(cubic.clone(), cubic.clone(), points, Vec::new()).unwrap(),
+            ))
+        };
+        let quadratic = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).unwrap());
+        let path = PCurve::Nurbs2(Arc::new(
+            crate::NurbsCurve2::new(
+                quadratic,
+                vec![Vec2::new(0.1, 0.2), Vec2::new(0.5, 0.7), Vec2::new(0.9, 0.4)],
+                Vec::new(),
+            )
+            .unwrap(),
+        ));
+        let a = SurfaceCurve::new(graph(0.0), path.clone());
+        let halved = [Range::new(0.0, 1.0), Range::new(0.25, 0.5), Range::new(0.25, 0.375)];
+        for lift in [0.0, 1e-4] {
+            let b = SurfaceCurve::new(graph(lift), path.clone());
+            let bounds = halved.map(|interval| {
+                let nodes = a.contact_at_nodes(&b, Positive, interval).expect("polynomial pieces");
+                let mean = a.contact_by_mean_value(&b, Positive, interval).expect("regular");
+                for t in pm_numerics::part_bounds(interval.lo(), interval.hi(), 64) {
+                    let p = path.eval(t);
+                    let actual = a.surface().normal(p.x, p.y).dist(b.surface().normal(p.x, p.y));
+                    for bound in [nodes, mean] {
+                        assert!(
+                            bound.least_normal.value() <= actual && actual <= bound.normal.value(),
+                            "{bound:?}"
+                        );
+                    }
+                }
+                assert!(nodes.normal.value() < mean.normal.value() && nodes.curvature.value() < mean.curvature.value());
+                (nodes, mean)
+            });
+            for (wide, narrow) in bounds[1..].iter().zip(&bounds[2..]) {
+                if lift == 0.0 {
+                    assert!(narrow.0.normal.value() < wide.0.normal.value() / 32.0, "{bounds:?}");
+                    assert!(narrow.1.normal.value() > wide.1.normal.value() / 8.0, "{bounds:?}");
+                } else {
+                    assert!(narrow.0.least_normal.value() > 0.0 && narrow.1.least_normal.value() == 0.0);
+                }
             }
         }
     }

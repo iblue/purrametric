@@ -3,10 +3,13 @@
 //! held exactly by their blossoms. The free controls share one factorization per grid.
 
 use std::cmp::Ordering;
+use std::hash::Hasher;
+use std::sync::Arc;
 
+use pm_cache::Memo;
 use pm_numerics::{
-    Comparison, LowerBound, Range, SolveError, UpperBound, Vec3, classify, compare_exact, dot_of_ranges, is_sliver,
-    part_bound, total_order_key,
+    Comparison, LowerBound, Range, SolveError, StableHasher, UpperBound, Vec3, classify, compare_exact, dot_of_ranges,
+    is_sliver, part_bound, total_order_key,
 };
 
 use super::{CurvatureStation, G2_JET};
@@ -74,8 +77,12 @@ impl Grid {
 
     /// One factorization per refinement. The samples and free indices stay
     /// fixed in v as the original joints move, so the same projection applies
-    /// to the positions and their derivatives at every station.
-    fn projector<'a>(&self, basis: &'a KnotVector) -> Result<impl FnMut(&[Piece]) -> Controls + use<'a>, SolveError> {
+    /// to the positions and their derivatives at every station. The projection of a station changes nothing that
+    /// another one reads, so stations may be projected side by side.
+    fn projector<'a>(
+        &self,
+        basis: &'a KnotVector,
+    ) -> Result<impl Fn(&[Piece]) -> Controls + Sync + use<'a>, SolveError> {
         let knots = basis.knots();
         let count = basis.count();
         let samples = FIT_SAMPLES_PER_SPAN * (self.breaks.len() - 1);
@@ -88,12 +95,9 @@ impl Grid {
         let mut layings = vec![ControlLaying::Free; count];
         layings[..=DEGREE].fill(ControlLaying::Held(Vec3::ZERO));
         layings[count - DEGREE - 1..].fill(ControlLaying::Held(Vec3::ZERO));
-        let mut projection = SplineProjection::new(DEGREE, knots.to_vec(), false, &layings, &ts)?;
-        let mut values = [0, 1].map(|_| Vec::with_capacity(samples));
+        let projection = SplineProjection::new(DEGREE, knots.to_vec(), false, &layings, &ts)?;
         Ok(move |reference: &[Piece]| {
-            for row in &mut values {
-                row.clear();
-            }
+            let mut values = [0, 1].map(|_| Vec::with_capacity(samples));
             for &t in &ts {
                 let r = reference
                     .iter()
@@ -107,7 +111,7 @@ impl Grid {
             }
             // The held blossom fixes both end polynomials over their continuations.
             [0, 1].map(|k| {
-                projection.set_held(|j| {
+                let held = |j| {
                     let end = if j <= DEGREE {
                         reference.first()
                     } else {
@@ -115,8 +119,8 @@ impl Grid {
                     }
                     .expect("each reference includes both transitions");
                     end[k].blossom(&knots[j + 1..=j + DEGREE])
-                });
-                projection.solve_points(&values[k]).0
+                };
+                projection.solve_points_held(held, &values[k]).0
             })
         })
     }
@@ -303,6 +307,152 @@ pub struct CurvatureFit {
     pub error: SectionResidual,
 }
 
+/// The projections of stations onto transverse bases kept across the fits of one strip ([`CurvatureFit::project_kept`]),
+/// by station and basis. Every answer it computed is kept: the fits of a strip ask each station on the few bases of
+/// their common refinement, so its memory follows the projections done.
+///
+/// Invariant: a kept answer is the projection of its station onto its basis. Established by
+/// [`CurvatureFit::project_kept`].
+///
+/// # Cost
+/// Per kept projection the station (536 bytes), the knots, the two control rows and a residual per span: a few
+/// kilobytes.
+pub struct KeptProjections(Memo<Question, Arc<Projected>>);
+
+impl Default for KeptProjections {
+    fn default() -> Self {
+        Self(Memo::with_capacity(usize::MAX))
+    }
+}
+
+/// The question of one projection: a station and the knots of the basis it is projected onto.
+///
+/// Invariant: none beyond its parts; two questions are equal if their stations are and their knots are, exactly.
+struct Question {
+    station: CurvatureStation,
+    knots: Vec<f64>,
+}
+
+impl Question {
+    /// True if this is the question of `station` on the basis with `knots`.
+    fn is(&self, station: &CurvatureStation, knots: &[f64]) -> bool {
+        self.station == *station
+            && self.knots.len() == knots.len()
+            && self.knots.iter().zip(knots).all(|(&a, &b)| {
+                compare_exact(a, b, "the knots of two questions: equal questions only") == Ordering::Equal
+            })
+    }
+}
+
+/// The hash that sorts the projections into buckets: of the centre of the ball of the station and of the knots.
+/// Equal questions have equal hashes; others share one only by chance, which costs a comparison.
+fn kept_hash(station: &CurvatureStation, knots: &[f64]) -> u64 {
+    let mut hasher = StableHasher::new();
+    let centre = station.arc.centre;
+    for x in [centre.x, centre.y, centre.z].iter().chain(knots) {
+        hasher.write_i64(total_order_key(*x));
+    }
+    hasher.finish()
+}
+
+/// What projecting one station onto one basis gives.
+///
+/// Invariant: `spans` has one entry per span of the basis. Established by [`Projected::all`].
+struct Projected {
+    /// The control rows of the position and of the rate.
+    row: Controls,
+    /// Per span the residual of the station and whether it meets the accuracy with a forward rate there.
+    spans: Vec<(SectionResidual, bool)>,
+    /// Whether both held continuations meet the accuracy beyond the springs.
+    held: bool,
+}
+
+impl Projected {
+    /// The projections of the stations `stations` with the pieces `references` onto `basis` of `grid`, in their order:
+    /// those kept in `kept` from there; the others projected by one factorization and compared with their references
+    /// ([`Projected::compared`]), side by side on the threads of the pool ([`pm_trace::map_slots`]), and kept.
+    ///
+    /// # Preconditions
+    /// As for [`CurvatureFit::project`]; `references` holds the pieces of each station, `basis` is the basis of `grid`.
+    ///
+    /// # Errors
+    /// A failed factorization ([`Grid::projector`]), where a station is not kept.
+    ///
+    /// # Cost
+    /// Per station a lookup; per station not kept two banded solves and its comparisons, and one factorization for
+    /// all of them.
+    fn all(
+        stations: &[CurvatureStation],
+        references: &[Vec<Piece>],
+        (grid, basis): (&Grid, &KnotVector),
+        domain: Range,
+        kept: &KeptProjections,
+    ) -> Result<Vec<Arc<Self>>, SolveError> {
+        let knots = basis.knots();
+        let mut found: Vec<Option<Arc<Self>>> = stations
+            .iter()
+            .map(|station| kept.0.get(kept_hash(station, knots), |q| q.is(station, knots)))
+            .collect();
+        let missing: Vec<usize> = (0..stations.len()).filter(|&i| found[i].is_none()).collect();
+        if !missing.is_empty() {
+            let project = grid.projector(basis)?;
+            let projected = pm_trace::map_slots(pm_trace::Module::Geometry, &missing, |&i| {
+                let row = project(&references[i]);
+                let (spans, held) = Self::compared(&row, basis, &references[i], domain);
+                (row, spans, held)
+            });
+            for (&i, (row, spans, held)) in missing.iter().zip(projected) {
+                let station = &stations[i];
+                let projected = Arc::new(Self { row, spans, held });
+                found[i] = Some(kept.0.get_or_build(
+                    kept_hash(station, knots),
+                    |q| q.is(station, knots),
+                    || Question {
+                        station: *station,
+                        knots: knots.to_vec(),
+                    },
+                    || projected,
+                ));
+            }
+        }
+        Ok(found
+            .into_iter()
+            .map(|projected| projected.expect("every station is kept or projected"))
+            .collect())
+    }
+
+    /// The control rows `row` of a station on `basis` compared with its pieces `reference` over each span and, in the
+    /// two outer spans, over the continuations within `domain`: per span the residual and whether it meets the accuracy
+    /// with a forward rate there, and whether both held continuations meet it.
+    ///
+    /// # Cost
+    /// The polynomial comparisons of the spans with the pieces they overlap ([`SectionResidual::include`]).
+    fn compared(
+        row: &Controls,
+        basis: &KnotVector,
+        reference: &[Piece],
+        domain: Range,
+    ) -> (Vec<(SectionResidual, bool)>, bool) {
+        let last = basis.intervals().count() - 1;
+        let mut held = true;
+        let spans = extracted(basis, row)
+            .enumerate()
+            .map(|(i, p)| {
+                let mut bound = SectionResidual::default();
+                let accepted = bound.across(&p, reference, Range::new(-1.0, 1.0));
+                if i == 0 {
+                    held &= bound.include(&p, &reference[0], (domain.lo(), -1.0));
+                }
+                if i == last {
+                    held &= bound.include(&p, &reference[reference.len() - 1], (1.0, domain.hi()));
+                }
+                (bound, accepted)
+            })
+            .collect();
+        (spans, held)
+    }
+}
+
 fn extracted<'a>(basis: &'a KnotVector, row: &'a Controls) -> impl Iterator<Item = Piece> + 'a {
     basis
         .intervals()
@@ -330,8 +480,8 @@ impl CurvatureFit {
     ///
     /// # Cost
     /// Per grid, one [`SplineProjection`] factorization. For each of n stations and m
-    /// spans, two banded solves per station and O(nm) polynomial comparisons overall.
-    /// Storage for O(nm) output controls plus the factorization and O(n + m) scratch.
+    /// spans, two banded solves per station and O(nm) polynomial comparisons overall, those of the stations side by
+    /// side on the threads of the pool. Storage for O(nm) output controls plus the factorization and O(n + m) scratch.
     ///
     /// # Examples
     /// ```
@@ -353,6 +503,24 @@ impl CurvatureFit {
     /// assert!(!a.error.unresolved_orientation);
     /// ```
     pub fn project(stations: &[CurvatureStation]) -> Result<Self, SolveError> {
+        Self::project_kept(stations, &KeptProjections::default())
+    }
+
+    /// [`Self::project`], with the projections of the stations onto each basis kept in `kept`: a station projected
+    /// onto a basis it was projected onto before takes its rows and residuals from there. The fits of one strip
+    /// refine the same grid through the same bases for the stations they share, so only their new stations are
+    /// projected again. The result is that of [`Self::project`].
+    ///
+    /// # Preconditions
+    /// As for [`Self::project`].
+    ///
+    /// # Errors
+    /// As for [`Self::project`].
+    ///
+    /// # Cost
+    /// That of [`Self::project`] for the stations not kept on a basis ([`Projected::all`]); for a kept one a comparison
+    /// of the station and of the knots, and a copy of its rows. A factorization only on a basis with a station not kept.
+    pub fn project_kept(stations: &[CurvatureStation], kept: &KeptProjections) -> Result<Self, SolveError> {
         assert!(!stations.is_empty(), "a transverse fit needs at least one station");
         let references: Vec<Vec<_>> = stations.iter().map(|s| s.normalized_pieces().collect()).collect();
         let domain = stations
@@ -373,26 +541,21 @@ impl CurvatureFit {
                 return Err(SolveError::NotConverged);
             }
             let basis = grid.knots()?;
-            let mut project = grid.projector(&basis)?;
             let spans = grid.breaks.len() - 1;
             let mut split = vec![false; spans];
             let mut bounds = vec![SectionResidual::default(); spans];
             let mut rows = Vec::with_capacity(references.len());
-            for reference in &references {
-                let row = project(reference);
-                for (i, p) in extracted(&basis, &row).enumerate() {
-                    split[i] |= !bounds[i].across(&p, reference, Range::new(-1.0, 1.0));
-                    // Refinement inside the band cannot change a held continuation.
-                    if i == 0 && !bounds[i].include(&p, &reference[0], (domain.lo(), -1.0)) {
-                        return Err(SolveError::NotConverged);
-                    }
-                    if i + 1 == spans && !bounds[i].include(&p, &reference[reference.len() - 1], (1.0, domain.hi())) {
-                        return Err(SolveError::NotConverged);
-                    }
+            for projected in Projected::all(stations, &references, (&grid, &basis), domain, kept)? {
+                // Refinement inside the band cannot change a held continuation.
+                if !projected.held {
+                    return Err(SolveError::NotConverged);
                 }
-                rows.push(row);
+                for (i, (bound, accepted)) in projected.spans.iter().enumerate() {
+                    bounds[i].combine(bound);
+                    split[i] |= !accepted;
+                }
+                rows.push(projected.row.clone());
             }
-            drop(project);
             if !split.contains(&true) {
                 let mut error = SectionResidual::default();
                 for bound in &bounds {
@@ -497,5 +660,50 @@ impl CurvatureFit {
         grid.breaks.sort_unstable_by_key(|&v| total_order_key(v));
         grid.breaks.dedup_by_key(|v| total_order_key(*v));
         grid.knots()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CurvatureArc, LayoutMotion, SpringJet};
+
+    /// The special case against the general one: projections kept across the fits of a strip give the fits that
+    /// fresh projections give, and a fit of stations that are all kept projects none again.
+    #[test]
+    fn kept_projections_give_the_fits_of_fresh_ones_and_project_only_new_stations() {
+        let plane = SpringJet {
+            curvature: 0.0,
+            rate: 0.0,
+        };
+        let motion = LayoutMotion {
+            centre: Vec3::Z,
+            springs: [Vec3::Z; 2],
+            curvatures: [0.0; 2],
+        };
+        let station = |u: f64, shape| {
+            let c = Vec3::Z * u;
+            let arc = CurvatureArc::layout(c, [c + Vec3::X, c + Vec3::Y], [plane; 2], shape, false).unwrap();
+            CurvatureStation {
+                arc,
+                rate: arc.rate(&motion).unwrap(),
+            }
+        };
+        let first = [station(0.0, 0.5), station(1.0, 0.5)];
+        let more = [station(0.0, 0.5), station(0.5, 1.0), station(1.0, 0.5)];
+        let kept = KeptProjections::default();
+        let mut added = Vec::new();
+        for stations in [&first[..], &more[..], &first[..], &more[..]] {
+            let before = kept.0.len();
+            let fit = CurvatureFit::project_kept(stations, &kept).unwrap();
+            added.push(kept.0.len() - before);
+            let fresh = CurvatureFit::project(stations).unwrap();
+            assert_eq!(fit.basis, fresh.basis);
+            assert_eq!(fit.rows, fresh.rows);
+            let fields = |e: SectionResidual| (e.position, e.tangent, e.second, e.velocity, e.unresolved_orientation);
+            assert_eq!(fields(fit.error), fields(fresh.error));
+        }
+        assert!(added[0] > 0 && added[1] > 0, "{added:?}");
+        assert_eq!(added[2..], [0, 0]);
     }
 }

@@ -20,7 +20,7 @@ impl Net {
         &self,
         build: &Build<'_>,
         interval: (f64, f64),
-        enclose: &impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+        enclose: &(impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync),
     ) -> Result<(), SectionRejection> {
         self.verify_motion(build, interval, &mut Vec::new(), enclose)
             .map(|_| ())
@@ -84,7 +84,9 @@ fn fit_with_check(
     for (i, support) in supports.into_iter().enumerate() {
         assert_eq!(support, build.definition.support_at(i).surface());
     }
-    let (nets, _) = build.curvature_fit(shape, limits, ends, check).unwrap();
+    let (nets, _) = build
+        .curvature_fit(shape, limits, ends, &Arc::default(), check)
+        .unwrap();
     for net in &nets {
         net.verify().expect("both contacts on the final net");
     }
@@ -245,7 +247,7 @@ fn the_moving_section_uses_the_sphere_frame_of_the_solve() {
             .pop()
             .unwrap();
         verify_moving(patch_rows(fit.spline()), &blend, shape, |row, data| {
-            definition.curvature_section_error(row, shape, data, None, |_| true)
+            definition.row_proofs().section_error(row, shape, data, None, |_| true)
         });
         let initial = BlendBuild::new(definition.clone(), None).unwrap();
         let bounds = initial.verified_curvature_strip(fit.spline(), shape).unwrap();
@@ -292,7 +294,8 @@ fn the_adaptive_grid_includes_the_free_ends() {
     verify_moving(patch_rows(&net), &blend, 0.5, |row, data| {
         blend
             .definition()
-            .curvature_section_error(row, 0.5, data, None, |_| true)
+            .row_proofs()
+            .section_error(row, 0.5, data, None, |_| true)
     });
     let spans: Vec<_> = net.u_knots().intervals().map(|(_, a, b)| b - a).collect();
     let longest = spans.iter().copied().fold(0.0, f64::max);
@@ -357,13 +360,13 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
             &[-half, half],
             &[],
             |_, _| Ok(()),
-            |_, _| {
+            crate::blend_build::longitudinal::one_by_one(|_, _: pm_geometry::SectionSolution| {
                 Ok(Residual {
                     section: 0.0,
                     contacts: [0.0; 2],
                 })
-            },
-            crate::blend_build::longitudinal::one_by_one(|_, _| Err::<(), _>(failure)),
+            }),
+            crate::blend_build::longitudinal::one_by_one(|_, _: (f64, f64)| Err::<(), _>(failure)),
         )
     };
     assert_eq!(run(&mut stations, w), Err(failure));
@@ -371,6 +374,57 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
         run(&mut stations, w / 2.0),
         Err(SectionRejection::Fit { deviation: None, .. })
     ));
+}
+
+/// The stations shape the fit and the interval checks decide only a fit they accept: coarsening merges every span
+/// of zero residual without a check, and the checks that reject the merged spans halve them again, at the breaks they
+/// hold, until every span passes.
+#[test]
+fn the_checks_decide_only_a_fit_its_stations_accept() {
+    use crate::blend_build::longitudinal::{Residual, Stations};
+
+    let (blend, _, _, _) = graphs(0.0, 0.0, BallSize::Radius(Law::Constant(BALL)));
+    let build = Build::of_surface(&blend);
+    let first = build.first().unwrap();
+    assert_eq!(first.u, -1.0);
+    let mut stations = Stations::new(&build, &[first]);
+    let mut checked = Vec::new();
+    let (fit, _, checks) = stations
+        .fit(
+            &[-1.0, -0.5, 0.0, 0.5, 1.0],
+            &[],
+            |ts, _| Ok(ts.to_vec()),
+            crate::blend_build::longitudinal::one_by_one(|_, _: pm_geometry::SectionSolution| {
+                Ok(Residual {
+                    section: 0.0,
+                    contacts: [0.0; 2],
+                })
+            }),
+            |ts: &Vec<f64>, intervals| {
+                checked.push(ts.clone());
+                intervals
+                    .iter()
+                    .map(|&(a, b)| {
+                        if b - a > 0.5 {
+                            Err(SectionRejection::Fit {
+                                interval: (a, b),
+                                error: pm_numerics::SolveError::NotConverged,
+                                deviation: None,
+                            })
+                        } else {
+                            Ok((a, b))
+                        }
+                    })
+                    .collect()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        checked,
+        [vec![-1.0, 1.0], vec![-1.0, 0.0, 1.0], vec![-1.0, -0.5, 0.0, 0.5, 1.0]]
+    );
+    assert_eq!(fit, [-1.0, -0.5, 0.0, 0.5, 1.0]);
+    assert_eq!(checks, [(-1.0, -0.5), (-0.5, 0.0), (0.0, 0.5), (0.5, 1.0)]);
 }
 
 /// Substituting the other spring separates the first Lane image from
@@ -490,7 +544,7 @@ fn verify_moving(
     rows: impl Iterator<Item = Vec<Patch>>,
     blend: &BlendSurface,
     shape: f64,
-    enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+    enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync,
 ) {
     let build = Build::of_surface(blend);
     let mut probed = false;
@@ -810,7 +864,8 @@ fn the_moving_comparison_includes_the_rolling_centre() {
     let check = |path| {
         blend
             .definition()
-            .curvature_section_error(&row, 0.5, stations, Some(path), |_| true)
+            .row_proofs()
+            .section_error(&row, 0.5, stations, Some(path), |_| true)
             .unwrap()
             .position
     };
@@ -848,38 +903,14 @@ fn the_moving_comparison_includes_the_rolling_centre() {
     for path in [strip.centres.as_ref(), &shifted] {
         let bounded = blend
             .definition()
-            .curvature_section_error(&row, 0.5, stations, Some(path), |error| error <= FIT_ACCURACY);
+            .row_proofs()
+            .section_error(&row, 0.5, stations, Some(path), |error| error <= FIT_ACCURACY);
         let full = check(path);
         assert_eq!(
             bounded.map(|b| b.position),
             (full.value() <= FIT_ACCURACY).then_some(full)
         );
     }
-    // The special case against the general one: a hint of the overlap that rejected changes no outcome, neither of
-    // the check it rejected nor of a check that passes, and names an overlap only where one rejected. Without the
-    // centres the overlaps alone decide: a limit below the bound of the row rejects at the overlap that reaches it.
-    let whole = |within: &dyn Fn(f64) -> bool, hint: &pm_geometry::OverlapHint| {
-        blend
-            .definition()
-            .curvature_section_error_hinted(&row, 0.5, stations, None, within, hint)
-            .map(|b| (b.position, b.forward, b.reach))
-    };
-    let free = pm_geometry::OverlapHint::new();
-    let unhinted = whole(&|_| true, &free).expect("the bounds of the row");
-    assert!(format!("{free:?}").contains("None"));
-    let below = |error: f64| error < unhinted.0.value();
-    let hint = pm_geometry::OverlapHint::new();
-    assert!(whole(&below, &hint).is_none());
-    assert!(!format!("{hint:?}").contains("None"));
-    assert!(whole(&below, &hint).is_none());
-    assert_eq!(whole(&|_| true, &hint), Some(unhinted));
-    assert_eq!(
-        blend
-            .definition()
-            .curvature_section_error(&row, 0.5, stations, None, |_| true)
-            .map(|b| (b.position, b.forward, b.reach)),
-        Some(unhinted)
-    );
     for s in &stations {
         assert!(strip.centres.eval(s.u).dist(s.ball) <= FIT_ACCURACY);
     }
@@ -1003,7 +1034,8 @@ fn the_whole_strip_between_two_moving_polynomial_supports() {
         verify_moving(patch_rows(net), &blend, shape, |row, data| {
             blend
                 .definition()
-                .curvature_section_error(row, shape, data, None, |_| true)
+                .row_proofs()
+                .section_error(row, shape, data, None, |_| true)
         });
     }
 }
@@ -1046,7 +1078,8 @@ fn the_whole_strip_follows_a_surface_curve_on_a_guided_loft() {
     verify_moving(patch_rows(nets[0].spline()), &blend, shape, |row, data| {
         blend
             .definition()
-            .curvature_section_error(row, shape, data, None, |_| true)
+            .row_proofs()
+            .section_error(row, shape, data, None, |_| true)
     });
 }
 

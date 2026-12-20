@@ -161,7 +161,13 @@ impl<P: FitPoint> Affine<P> {
 
     /// The value for the free control points `free` and the unknown lengths `lengths`.
     fn value(&self, free: &[P], lengths: &[f64]) -> P {
-        let points = self.terms.iter().fold(self.constant, |sum, &(i, c)| sum + free[i] * c);
+        self.value_at(self.constant, free, lengths)
+    }
+
+    /// The value for the free control points `free` and the unknown lengths `lengths`, with `constant` in place of
+    /// its own.
+    fn value_at(&self, constant: P, free: &[P], lengths: &[f64]) -> P {
+        let points = self.terms.iter().fold(constant, |sum, &(i, c)| sum + free[i] * c);
         self.lengths.iter().fold(points, |sum, &(l, d)| sum + d * lengths[l])
     }
 }
@@ -216,15 +222,32 @@ impl Place {
         }
     }
 
-    /// The place halfway from this place to `to`, the next one of a fit: in the interval of this place, up to the end
-    /// of it where `to` starts the next interval. Dyadic as both.
+    /// The place that halves the span from this place to `to`, the next one of a fit. Where the span holds breaks (a
+    /// fit coarsened across them), the break halfway between the first and the last of them, the lower one of two:
+    /// every halving keeps fewer breaks inside, and halving a span merged from whole intervals restores their breaks.
+    /// Otherwise the place halfway in the interval of this place, up to the end of it where `to` starts the next
+    /// interval. Dyadic as both.
     ///
     /// # Preconditions
-    /// `to` follows this place in the same refinement: in its interval or at the start of the next one.
+    /// `to` follows this place.
     ///
     /// # Cost
     /// O(1).
     pub fn middle(self, to: Place) -> Place {
+        let first = self.interval + 1;
+        let starts = compare_exact(
+            to.fraction,
+            0.0,
+            "a dyadic fraction, exact: 0 is the start of its interval",
+        ) == Ordering::Equal;
+        let last = if starts {
+            to.interval.saturating_sub(1)
+        } else {
+            to.interval
+        };
+        if first <= last {
+            return Place::start((first + last) / 2);
+        }
         let end = if to.interval == self.interval { to.fraction } else { 1.0 };
         Place {
             interval: self.interval,
@@ -488,10 +511,22 @@ impl<P: FitPoint> Design<P> {
     /// `exact` has one point per sample of the design.
     ///
     /// # Cost
+    /// As for [`Self::solve_with`].
+    fn solve(&self, exact: &[P]) -> (Vec<P>, Vec<f64>) {
+        self.solve_with(|i| self.points[i].constant, exact)
+    }
+
+    /// [`Self::solve`] with `constant(i)` in place of the constant of the control point `i` of `points`: the same
+    /// factorization for other held positions.
+    ///
+    /// # Preconditions
+    /// `exact` has one point per sample of the design; `constant` gives a constant for every index of `points`.
+    ///
+    /// # Cost
     /// O(samples · (degree + 1)) for the right-hand sides, a solve of O(n · (degree + 1)) per coordinate for n free
     /// points of an open fit (one solve of all coordinates where coupled); allocations of the right-hand sides and the
     /// result.
-    fn solve(&self, exact: &[P]) -> (Vec<P>, Vec<f64>) {
+    fn solve_with(&self, constant: impl Fn(usize) -> P, exact: &[P]) -> (Vec<P>, Vec<f64>) {
         assert_eq!(
             exact.len(),
             self.samples,
@@ -506,9 +541,10 @@ impl<P: FitPoint> Design<P> {
         let mut begin = 0;
         for (s, (&first, &point)) in self.firsts.iter().zip(exact).enumerate() {
             let values = &self.values[s * (self.degree + 1)..(s + 1) * (self.degree + 1)];
-            let target = values.iter().enumerate().fold(point, |target, (r, &n)| {
-                target - self.points[self.control(first, r)].constant * n
-            });
+            let target = values
+                .iter()
+                .enumerate()
+                .fold(point, |target, (r, &n)| target - constant(self.control(first, r)) * n);
             if self.coupled {
                 for k in 0..P::COORDINATES {
                     let end = *ends.next().expect("a row per sample and coordinate");
@@ -1610,7 +1646,7 @@ impl SplineData {
 /// The factored normal equations for samples of one spline space. The knots,
 /// sample parameters, free indices and directions are fixed by [`Self::new`].
 /// Moving a held point changes the right hand sides, including those of any
-/// controls constrained to lines through that point.
+/// controls constrained to lines through that point ([`Self::solve_points_held`]).
 pub struct SplineProjection {
     layout: SplineData,
     design: Design<Vec3>,
@@ -1702,49 +1738,7 @@ impl SplineProjection {
         })
     }
 
-    /// Replaces all held positions before the next solve.
-    ///
-    /// # Parameters
-    /// - `position` supplies the point at each held index in the original control order.
-    ///   Each such index is visited once, even on a periodic spline.
-    ///
-    /// # Returns
-    /// Updates the projection in place, retaining its factorization.
-    ///
-    /// # Preconditions
-    /// Every supplied position is finite.
-    ///
-    /// # Errors
-    /// None.
-    ///
-    /// # Cost
-    /// Linear in held and line-constrained controls plus the degree, without allocation.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::{ControlLaying, SplineProjection};
-    /// use pm_numerics::Vec3;
-    /// let mut fit = SplineProjection::new(1, vec![0., 0., 1., 1.], false,
-    ///     &[ControlLaying::Held(Vec3::ZERO), ControlLaying::Free], &[1.]).expect("one free point");
-    /// fit.set_held(|_| Vec3::Y);
-    /// assert_eq!(fit.solve(&[Vec3::X]).0.points(), &[Vec3::Y, Vec3::X]);
-    /// ```
-    pub fn set_held(&mut self, mut position: impl FnMut(usize) -> Vec3) {
-        let n = self.layout.points().len();
-        let offset = self.design.points.len() - n;
-        let (prefix, points) = self.design.points.split_at_mut(offset);
-        for &i in &self.held {
-            points[i].constant = position(i);
-        }
-        for &(i, of) in &self.along {
-            points[i].constant = points[of].constant;
-        }
-        for (i, p) in prefix.iter_mut().enumerate() {
-            p.constant = points[n - self.layout.degree() + i].constant;
-        }
-    }
-
-    /// Projects one row using the current held positions.
+    /// Projects one row with the held positions of the layings given to [`Self::new`].
     ///
     /// # Parameters
     /// - `exact` supplies one point per sample in the order given to [`Self::new`].
@@ -1805,9 +1799,54 @@ impl SplineProjection {
     /// assert_eq!(fit.solve_points(&row).0, row);
     /// ```
     pub fn solve_points(&self, exact: &[Vec3]) -> (Vec<Vec3>, Vec<f64>) {
-        let (solved, lengths) = self.design.solve(exact);
-        let laid = &self.design.points[self.design.points.len() - self.layout.points().len()..];
-        let points = laid.iter().map(|p| p.value(&solved, &lengths)).collect();
+        let offset = self.design.points.len() - self.layout.points().len();
+        self.solve_points_held(|i| self.design.points[offset + i].constant, exact)
+    }
+
+    /// [`Self::solve_points`] with the held control points at `position`: the same factorization for held positions
+    /// that differ from row to row, a control constrained to a line through a held one moved along with it. The
+    /// projection itself is not changed, so rows with their own held positions may be solved side by side.
+    ///
+    /// # Parameters
+    /// - `position` supplies the point at each held index in the original control order. Each such index is visited
+    ///   once, in ascending order, even on a periodic spline.
+    /// - `exact` supplies one point per sample in the order given to [`Self::new`].
+    ///
+    /// # Preconditions
+    /// The sample count must match and every point, supplied or exact, must be finite.
+    ///
+    /// # Cost
+    /// That of [`Self::solve_points`], plus linear work and one allocation in the controls for their positions.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ControlLaying, SplineProjection};
+    /// use pm_numerics::Vec3;
+    /// let fit = SplineProjection::new(1, vec![0., 0., 1., 1.], false,
+    ///     &[ControlLaying::Held(Vec3::ZERO), ControlLaying::Free], &[1.]).expect("one free point");
+    /// assert_eq!(fit.solve_points_held(|_| Vec3::Y, &[Vec3::X]).0, [Vec3::Y, Vec3::X]);
+    /// ```
+    pub fn solve_points_held(&self, mut position: impl FnMut(usize) -> Vec3, exact: &[Vec3]) -> (Vec<Vec3>, Vec<f64>) {
+        let n = self.layout.points().len();
+        let offset = self.design.points.len() - n;
+        let mut constants: Vec<Vec3> = self.design.points.iter().map(|p| p.constant).collect();
+        let (prefix, laid) = constants.split_at_mut(offset);
+        for &i in &self.held {
+            laid[i] = position(i);
+        }
+        for &(i, of) in &self.along {
+            laid[i] = laid[of];
+        }
+        // The periodic prefix repeats the last controls.
+        for (i, p) in prefix.iter_mut().enumerate() {
+            *p = laid[n - self.layout.degree() + i];
+        }
+        let (solved, lengths) = self.design.solve_with(|i| constants[i], exact);
+        let points = self.design.points[offset..]
+            .iter()
+            .zip(&constants[offset..])
+            .map(|(p, &constant)| p.value_at(constant, &solved, &lengths))
+            .collect();
         (points, lengths)
     }
 }
@@ -2151,6 +2190,31 @@ mod tests {
         assert_eq!(Place::halved(&[a, b], |_| false), vec![a, b]);
     }
 
+    /// A span merged across breaks is halved at the break halfway between its first and last break inside, so that
+    /// halving a span of whole intervals gives back their breaks one by one; a span inside one interval, or ending at
+    /// the start of the next, is halved as before.
+    #[test]
+    fn a_span_that_holds_breaks_is_halved_at_the_middle_one() {
+        let breaks = [0.0, 1.0, 2.0, 3.0, 4.0];
+        let ends = [Place::start(0), Place::start(4)];
+        let at = |p: Place| p.t(&breaks);
+        assert_eq!(at(ends[0].middle(ends[1])), 2.0);
+        assert_eq!(at(ends[0].middle(Place::start(2))), 1.0);
+        assert_eq!(at(ends[0].middle(Place::start(3))), 1.0);
+        let inside = Place::start(0).middle(Place::start(1));
+        assert_eq!(at(inside), 0.5);
+        // From the middle of an interval to the middle of the next: the break between them.
+        let later = Place::start(1).middle(Place::start(2));
+        assert_eq!(at(inside.middle(later)), 1.0);
+        // The special case against the general one: without breaks inside, the same place as before.
+        assert_eq!(at(inside.middle(Place::start(1))), 0.75);
+        let mut places = ends.to_vec();
+        for expected in [vec![0.0, 2.0, 4.0], vec![0.0, 1.0, 2.0, 3.0, 4.0]] {
+            places = Place::halved(&places, |_| true);
+            assert_eq!(places.iter().map(|&p| at(p)).collect::<Vec<_>>(), expected);
+        }
+    }
+
     #[test]
     fn an_error_that_falls_with_every_halving_never_stalls() {
         // The error of a quintic interpolation, falling by 64 per halving, and that of a singular end, by √2.
@@ -2445,26 +2509,31 @@ mod tests {
                 direction: Vec3::Y,
             };
             layings[5] = ControlLaying::Held(Vec3::ZERO);
-            let mut projection = SplineProjection::new(3, knots.clone(), periodic, &layings, &ts).unwrap();
+            let projection = SplineProjection::new(3, knots.clone(), periodic, &layings, &ts).unwrap();
+            // The held positions of the construction, the special case, against the general one.
+            let (data, lengths) = projection.solve(&samples);
+            assert_eq!(
+                projection.solve_points_held(|_| Vec3::ZERO, &samples),
+                (data.points().to_vec(), lengths)
+            );
             for shift in [Vec3::X, Vec3::Y, Vec3::ZERO] {
                 let mut held = Vec::new();
-                projection.set_held(|index| {
-                    held.push(index);
-                    let p = helix(index as f64) + shift;
-                    layings[index] = ControlLaying::Held(p);
-                    p
-                });
-                assert_eq!(held, [0, 5]);
                 let row: Vec<_> = samples.iter().map(|&p| p + shift).collect();
-                let (data, lengths) = projection.solve(&row);
-                let (points, signed) = projection.solve_points(&row);
-                assert_eq!(points, data.points());
-                assert_eq!(signed, lengths);
+                let (points, lengths) = projection.solve_points_held(
+                    |index| {
+                        held.push(index);
+                        let p = helix(index as f64) + shift;
+                        layings[index] = ControlLaying::Held(p);
+                        p
+                    },
+                    &row,
+                );
+                assert_eq!(held, [0, 5]);
                 let (fresh, individual) =
                     SplineData::least_squares(3, knots.clone(), periodic, &layings, &ts, &row).unwrap();
-                assert_eq!(data.points(), fresh.points());
+                assert_eq!(points, fresh.points());
                 assert_eq!(lengths, individual);
-                assert_eq!(data.points()[4], data.points()[5] + Vec3::Y * lengths[0]);
+                assert_eq!(points[4], points[5] + Vec3::Y * lengths[0]);
             }
         }
     }
@@ -2473,12 +2542,14 @@ mod tests {
     fn a_fully_held_layout_needs_no_samples_and_has_no_unknowns() {
         let knots = vec![0., 0., 1., 1.];
         let held = [ControlLaying::Held(Vec3::ZERO); 2];
-        let mut projection = SplineProjection::new(1, knots.clone(), false, &held, &[]).unwrap();
-        projection.set_held(|i| [Vec3::X, Vec3::Z][i]);
+        let projection = SplineProjection::new(1, knots.clone(), false, &held, &[]).unwrap();
         let (data, lengths) = projection.solve(&[]);
-        assert_eq!(projection.solve_points(&[]), (vec![Vec3::X, Vec3::Z], Vec::new()));
         assert!(lengths.is_empty());
-        assert_eq!(data.points(), &[Vec3::X, Vec3::Z]);
+        assert_eq!(data.points(), &[Vec3::ZERO, Vec3::ZERO]);
+        assert_eq!(
+            projection.solve_points_held(|i| [Vec3::X, Vec3::Z][i], &[]),
+            (vec![Vec3::X, Vec3::Z], Vec::new())
+        );
         assert!(matches!(
             SplineProjection::new(1, knots, false, &[ControlLaying::Free; 2], &[]),
             Err(SolveError::Singular)

@@ -1,6 +1,7 @@
 //! Both contacts of a complete biquintic net, including the intervals between fitted stations.
 
 use super::*;
+use pm_geometry::KeptProjections;
 
 mod adaptive;
 mod inverse;
@@ -32,10 +33,17 @@ fn verify(n: usize, shape: f64, size: BallSize, closed: bool) -> Result<[usize; 
         .iter()
         .map(|s| CurvatureStation::at(surfaces, s, shape).unwrap())
         .collect();
-    let strip = CurvatureStrip::interpolate(&solutions, &stations, &[], closed, [None; 2])
-        .unwrap()
-        .pop()
-        .unwrap();
+    let strip = CurvatureStrip::interpolate(
+        &solutions,
+        &stations,
+        &[],
+        closed,
+        [None; 2],
+        &KeptProjections::default(),
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
     let mut spans = [0; 2];
     for (i, support) in surfaces.into_iter().enumerate() {
         let spring = Spring::new(&strip, support, i).unwrap();
@@ -57,7 +65,8 @@ fn verify(n: usize, shape: f64, size: BallSize, closed: bool) -> Result<[usize; 
 }
 
 /// A free end of the longitudinal fit has zero fourth derivative. Refining
-/// the proof cannot repair the wrong normal curvature of the coarse fit.
+/// the proof cannot repair the wrong normal curvature of the coarse fit;
+/// the fit refined once passes, each of its spans proven.
 #[test]
 fn the_contact_between_longitudinal_stations() {
     let ball = BallSize::Radius(Law::Constant(BALL));
@@ -75,7 +84,7 @@ fn the_contact_between_longitudinal_stations() {
     assert!(budget.excludes(LowerBound::ZERO, bounds.least_curvature));
     let n = 2 * coarse;
     let spans = verify(n, 0.5, ball, false).unwrap();
-    assert!(spans.into_iter().all(|count| count > n));
+    assert!(spans.into_iter().all(|count| count >= n));
 }
 
 #[test]
