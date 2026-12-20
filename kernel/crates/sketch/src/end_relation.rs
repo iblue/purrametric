@@ -9,14 +9,17 @@
 //! the other curve it keeps the end on that curve, shows the handle of the end and adds the relation with the leg in
 //! place of the spline. What a line takes, the end of the spline takes; everything else is refused as for a line.
 
+use std::collections::BTreeMap;
+
 use pm_geometric_algorithms::prelude::*;
+use pm_geometry::CurveEval;
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, compare_with_tolerance};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
 
 use crate::constraint::{Constraint, GeometricConstraint};
-use crate::curve::beyond_resolution;
+use crate::curve::{beyond_resolution, placed_curve};
 use crate::cut::same_place;
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -44,6 +47,88 @@ struct Reach {
 }
 
 impl Sketch {
+    /// Initial positions for new or collapsed spline handles tangent to a line at a shared end.
+    /// The handle leaves the joint away from the other end of the line. Its length stays that of
+    /// the exposed leg, or comes from the natural end derivative where the leg has collapsed.
+    /// The solver still applies all constraints including those on the handle itself.
+    ///
+    /// # Cost
+    /// One scan of the entities and, with candidate handles, one of the constraints. O(log h) per
+    /// lookup and O(h) space for h handles. One interpolation per collapsed end.
+    pub(crate) fn tangent_starts(&self, before: &Sketch) -> impl Iterator<Item = (SketchPointId, Vec3)> {
+        let mut legs = BTreeMap::new();
+        for (_, entity) in self.entities() {
+            let EntityGeometry::InterpolatingSpline(spline) = &entity.geometry else {
+                continue;
+            };
+            let Some((first, last)) = entity.geometry.ends() else {
+                continue;
+            };
+            for (end, handle) in spline.handles().into_iter().enumerate() {
+                let Some(&handle) = handle else { continue };
+                let joint = [first, last][end];
+                let origin = self.point(joint).position;
+                let mut length = origin.dist(self.point(handle).position);
+                if beyond_resolution(length) {
+                    if before.try_point(handle).is_some() {
+                        continue;
+                    }
+                } else {
+                    let geometry = entity
+                        .geometry
+                        .without_point(&handle)
+                        .expect("removing a handle leaves its spline")
+                        .map(|&point| self.point(point).position);
+                    let Ok(Some(natural)) = placed_curve(&geometry) else {
+                        continue;
+                    };
+                    let derivative = natural.curve.derivative([natural.t0, natural.t1][end]);
+                    length = origin.dist(InterpolatingSplineEntity::handle_place(end, origin, derivative));
+                    if !beyond_resolution(length) {
+                        continue;
+                    }
+                }
+                legs.insert((joint, handle), length);
+            }
+        }
+        let mut starts: BTreeMap<SketchPointId, (&Name, Vec3)> = BTreeMap::new();
+        if !legs.is_empty() {
+            for (_, constraint) in self.constraints() {
+                let Constraint::Geometric(GeometricConstraint::Tangent { curve_a, curve_b }) = constraint.constraint
+                else {
+                    continue;
+                };
+                let (a, b) = (&self.entity(curve_a).geometry, &self.entity(curve_b).geometry);
+                let Some(joint) = a.shared_end(b) else { continue };
+                let (EntityGeometry::Line(a), EntityGeometry::Line(b)) = (a, b) else {
+                    continue;
+                };
+                let [left, right] = [a, b].map(|line| if line.start == joint { line.end } else { line.start });
+                for (handle, far) in [(left, right), (right, left)] {
+                    let Some(&length) = legs.get(&(joint, handle)) else {
+                        continue;
+                    };
+                    let partner = self.point(far);
+                    // Two new legs must not swap directions. Keep the one with the earlier name.
+                    if legs.contains_key(&(joint, far)) && self.point(handle).name < partner.name {
+                        continue;
+                    }
+                    // Several lines can constrain the same handle. Start on the first by name.
+                    if starts.get(&handle).is_some_and(|(name, _)| **name <= partner.name) {
+                        continue;
+                    }
+                    let origin = self.point(joint).position;
+                    let away = origin - partner.position;
+                    let distance = away.length();
+                    if beyond_resolution(distance) {
+                        starts.insert(handle, (&partner.name, origin + away * (length / distance)));
+                    }
+                }
+            }
+        }
+        starts.into_iter().map(|(handle, (_, position))| (handle, position))
+    }
+
     /// Adds a `Tangent` or a `Perpendicular` that names a spline through points: the relation of the leg of each open
     /// end of the spline that lies on the other curve (module doc). Per such end, the start first,
     ///

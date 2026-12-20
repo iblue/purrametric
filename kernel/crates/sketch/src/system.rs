@@ -1065,6 +1065,14 @@ impl System {
                 }
             }
         }
+        // The directions that select independent rows must see the same leg as the first iteration.
+        for (handle, position) in sketch.tangent_starts(before) {
+            let column = points[&handle];
+            for k in 0..dimension {
+                start[column + k] = position[k];
+                signs[column + k] = position[k];
+            }
+        }
         for (&id, &c) in &radii {
             if let Some(EntityGeometry::Circle(k)) = before.try_entity(id).map(|e| &e.geometry) {
                 signs[c] = k.radius;
@@ -1211,7 +1219,7 @@ impl System {
         self.owners.len()
     }
 
-    /// The start values: the stored state of the sketch.
+    /// The stored state of the sketch with initial positions for tangent handles.
     pub(crate) fn start(&self) -> Vector {
         Vector::from_values(self.start.clone())
     }

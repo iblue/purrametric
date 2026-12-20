@@ -278,6 +278,8 @@ The present `CurvatureContinuous` and `G3` of two lines (parallel) and of two ar
 2. shows the handle of the end where it has none, so that the spline keeps its shape;
 3. adds the relation with the leg in place of the spline.
 
+At a joint with a line the parallelism equations also vanish for a leg of zero length. To start the solve, a newly exposed handle tangent to the line points away from its far end and keeps the length given by the derivative. An existing handle retains its position unless its leg is within linear resolution, in which case the same start uses the length of the natural end with that handle removed. For two new legs the handle with the earlier name keeps its direction. For several incident lines the far point with the earliest name among the usable directions supplies the start. The choice applies to the starting coordinates and the independent rows of the cross product. All constraints still participate in the solve.
+
 What a line can do, the spline can do at its end, and nothing else: the pairs, the rows and the errors are those of the relation with a line. The solver, the file and the protocol have nothing new.
 
 | The other curve at the end | `Tangent` | `Perpendicular` |

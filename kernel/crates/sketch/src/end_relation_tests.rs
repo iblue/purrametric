@@ -889,3 +889,39 @@ fn a_relation_without_a_spline_through_points_is_the_constraint_as_it_was() {
     );
     assert_eq!(related.points().count(), s.points().count());
 }
+
+#[test]
+fn a_line_normal_to_the_fit_plane_turns_the_tangent_without_collapsing_its_handle() {
+    let mut edits = spline_edits(0, &[(0.0, 0.0), (-28.0, 34.0), (33.0, 39.0)], NATURAL);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(0.0, 0.0, 70.0),
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(4, 0),
+            end: START,
+        }),
+        construction: false,
+    });
+    let (s, c) = Sketch::new_spatial(sketch_name(), ground())
+        .edit(&edits)
+        .expect("a horizontal spline and a vertical line");
+    let (spline, line, start, far) = (&c[3][0], &c[5][0], &c[0][0], &c[4][0]);
+    for (a, b) in [(spline, line), (line, spline)] {
+        let add = tangent(named(a), named(b));
+        let (mut related, made) = s.edit(std::slice::from_ref(&add)).expect("the tangent holds");
+        let handle = &made[0][1];
+        let check = |sketch: &Sketch| {
+            assert!(position(sketch, start).dist(position(sketch, handle)) > LINEAR_RESOLUTION);
+            assert!((tangent_at(sketch, spline, false) + direction(sketch, start, far)).length() < ALIGNED);
+        };
+        check(&related);
+        let id = related.point_id(handle).expect("a handle");
+        let joint = position(&related, start);
+        related.set_position(id, joint);
+        let restored = related.solve().expect("restore the tangent of a collapsed leg");
+        check(&restored);
+        let (again, _) = restored.edit(&[add]).expect("the same relation stays satisfied");
+        check(&again);
+    }
+}
