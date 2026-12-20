@@ -12,7 +12,7 @@ pub use charts::RowProofs;
 pub use rim::rim_section_error;
 
 use super::*;
-use crate::bernstein::{Around, Patch, blossoms_around, controls_at, hermite_controls, value_around};
+use crate::bernstein::{Around, BasisAround, Coordinates, Patch, blossoms_around, controls_at, hermite_controls};
 use crate::closed_form::radial;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide};
@@ -864,17 +864,6 @@ impl Controls {
         }
     }
 
-    /// The value at the local coordinate `x`, a point with the bound of its distance in every coordinate
-    /// ([`value_around`]); an infinite bound where the radius or `x` is not finite.
-    fn at(&self, x: Range) -> Around {
-        if !(self.radius.is_finite() && x.lo().is_finite() && x.hi().is_finite()) {
-            return (self.points[0], UpperBound::new(f64::INFINITY));
-        }
-        let middle = x.middle();
-        let around: [Around; PIECE_POINTS] = self.points.map(|p| (p, self.radius));
-        value_around(&around, (middle, x.reach_from(middle)))
-    }
-
     /// The controls of this polynomial less those of `other`, which is moved by `origin`, over the same part.
     fn difference(&self, other: &Self, origin: [Range; 3]) -> Self {
         let mut points = [[0.0; 3]; PIECE_POINTS];
@@ -942,18 +931,29 @@ fn bound_over(at_nodes: &[Controls], remainder: UpperBound) -> UpperBound {
     about(&none).smaller(mean.reach_from(&none) + about(&middle))
 }
 
-/// The columns of a patch at one u: the controls of its parameter line across the band. The weights of the basis are
-/// positive and sum to one, so the hull of the controls bounds every sum.
-fn line_at(patch: &Patch, u: f64) -> Controls {
-    let rect = patch.region();
-    let start = Range::point(rect.min.x);
-    let x = Range::point(u).minus(start).over(Range::point(rect.max.x).minus(start));
-    let columns = std::array::from_fn(|j| {
-        let controls = Controls::about(std::array::from_fn(|i| Range::coordinates_of(patch.point(i, j))));
-        let (value, radius) = controls.at(x);
-        value.map(|c| Range::around(c, radius.value()))
-    });
-    Controls::about(columns)
+/// The Bernstein bases at the nodes of `domain` ([`QuinticNodes::over`]) in the local coordinate of the span `span`
+/// in u, which all the patches of a row over that span share ([`FittedPatch::new`]).
+fn bases_at_nodes(span: (f64, f64), domain: Range) -> [BasisAround<PIECE_POINTS>; QuinticNodes::COUNT] {
+    let start = Range::point(span.0);
+    let width = Range::point(span.1).minus(start);
+    QuinticNodes::over(domain).map(|u| {
+        let x = Range::point(u).minus(start).over(width);
+        let middle = x.middle();
+        BasisAround::at((middle, x.reach_from(middle)))
+    })
+}
+
+/// The columns of a patch at one u, given by the basis there: the controls of its parameter line across the band. The
+/// weights of the basis are positive and sum to one, so the hull of the controls bounds every sum.
+fn line_at(patch: &Patch, basis: &BasisAround<PIECE_POINTS>) -> Controls {
+    let columns: [Around; PIECE_POINTS] =
+        std::array::from_fn(|j| basis.value(&std::array::from_fn(|i| patch.point(i, j).coordinates())));
+    Controls {
+        points: columns.map(|(point, _)| point),
+        radius: columns
+            .iter()
+            .fold(UpperBound::ZERO, |radius, (_, r)| radius.larger(*r)),
+    }
 }
 
 /// A fitted patch with its parameter lines at the nodes of the interval.
@@ -963,13 +963,14 @@ struct FittedPatch<'a> {
 }
 
 impl<'a> FittedPatch<'a> {
-    fn new(patch: &'a Patch, domain: Range) -> Self {
+    /// The patch with its lines at the nodes of the interval, by the bases there ([`bases_at_nodes`]).
+    ///
+    /// # Preconditions
+    /// `bases` are those at the nodes of the interval over the span in u of `patch`, a biquintic.
+    fn new(patch: &'a Patch, bases: &[BasisAround<PIECE_POINTS>; QuinticNodes::COUNT]) -> Self {
         Self {
             patch,
-            lines: QuinticNodes::over(domain)
-                .into_iter()
-                .map(|u| line_at(patch, u))
-                .collect(),
+            lines: bases.iter().map(|basis| line_at(patch, basis)).collect(),
         }
     }
 
@@ -1266,7 +1267,18 @@ impl<'a, const V: usize, S: Supports<V>, C: Course> Motion<'a, V, S, C> {
         if !within(bound.value()) {
             return None;
         }
-        let fitted: Vec<FittedPatch<'_>> = patches.iter().map(|p| FittedPatch::new(p, domain)).collect();
+        // The patches of the row share their span in u, and so the bases at the nodes.
+        let span = (patches[0].region().min.x, patches[0].region().max.x);
+        assert!(
+            patches.iter().all(|p| pm_numerics::equal_exact(
+                &(p.region().min.x, p.region().max.x),
+                &span,
+                "the knots of one row bound all its patches in u"
+            )),
+            "the patches of a row share their span in u"
+        );
+        let bases = bases_at_nodes(span, domain);
+        let fitted: Vec<FittedPatch<'_>> = patches.iter().map(|p| FittedPatch::new(p, &bases)).collect();
         let mut forward = None;
         for &span in spans {
             let piece = sections.piece(span, across)?;
