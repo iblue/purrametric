@@ -115,7 +115,7 @@ Code from other projects whose copyright the user does not hold must in no case 
 
 # Memory limit
 
-**RAM** Everything you start MUST be started with a memory limit: 8 GB for a compilation (`cargo build` and every other command that compiles), 6 GB for everything else. If the kernel eats 6 GB of RAM, something is broken; a compilation may take more, because linking the whole kernel as one unit (the release profile) takes about 6 GB. If we use too much RAM, it drags the whole WSL down. We do not want that. Command: systemd-run --user --scope -p MemoryMax=6G {command}, for a compilation -p MemoryMax=8G
+**RAM** Start every command, including compilations, with an 8 GB memory limit to keep excessive memory use from slowing down WSL. Use `systemd-run --user --scope -p MemoryMax=8G {command}`.
 
 **HDD/SSD** Temporary files (old builds, worktrees that are merged) are deleted when finished. At least 100 GB must always remain free.
 
