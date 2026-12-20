@@ -373,6 +373,57 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
     ));
 }
 
+/// The stations shape the fit and the interval checks decide only a fit they accept: coarsening merges every span
+/// of zero residual without a check, and the checks that reject the merged spans halve them again, at the breaks they
+/// hold, until every span passes.
+#[test]
+fn the_checks_decide_only_a_fit_its_stations_accept() {
+    use crate::blend_build::longitudinal::{Residual, Stations};
+
+    let (blend, _, _, _) = graphs(0.0, 0.0, BallSize::Radius(Law::Constant(BALL)));
+    let build = Build::of_surface(&blend);
+    let first = build.first().unwrap();
+    assert_eq!(first.u, -1.0);
+    let mut stations = Stations::new(&build, &[first]);
+    let mut checked = Vec::new();
+    let (fit, _, checks) = stations
+        .fit(
+            &[-1.0, -0.5, 0.0, 0.5, 1.0],
+            &[],
+            |ts, _| Ok(ts.to_vec()),
+            |_, _| {
+                Ok(Residual {
+                    section: 0.0,
+                    contacts: [0.0; 2],
+                })
+            },
+            |ts: &Vec<f64>, intervals| {
+                checked.push(ts.clone());
+                intervals
+                    .iter()
+                    .map(|&(a, b)| {
+                        if b - a > 0.5 {
+                            Err(SectionRejection::Fit {
+                                interval: (a, b),
+                                error: pm_numerics::SolveError::NotConverged,
+                                deviation: None,
+                            })
+                        } else {
+                            Ok((a, b))
+                        }
+                    })
+                    .collect()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        checked,
+        [vec![-1.0, 1.0], vec![-1.0, 0.0, 1.0], vec![-1.0, -0.5, 0.0, 0.5, 1.0]]
+    );
+    assert_eq!(fit, [-1.0, -0.5, 0.0, 0.5, 1.0]);
+    assert_eq!(checks, [(-1.0, -0.5), (-0.5, 0.0), (0.0, 0.5), (0.5, 1.0)]);
+}
+
 /// Substituting the other spring separates the first Lane image from
 /// the Curve. Both sides must report the original interval and witness.
 #[test]

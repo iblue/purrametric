@@ -12,8 +12,9 @@ pub use rim::rim_section_error;
 
 use super::*;
 use crate::bernstein::{Around, Patch, blossoms_around, controls_at, hermite_controls};
+use crate::closed_form::radial;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
-use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide, Wave};
+use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide};
 use pm_numerics::{Jet, Jet3, QuinticNodes, dot_of_ranges};
 
 /// Turn, both transition lengths and middle curvature, in that order.
@@ -248,14 +249,6 @@ struct Layout<const N: usize> {
     directions: [[Jet<Range, N>; 2]; 4],
     curvatures: [Jet<Range, N>; 4],
     lengths: [Jet<Range, N>; 3],
-}
-
-/// The unit vector of a heading and its derivatives, cosine first.
-fn radial<const N: usize>(angle: Jet<Range, N>) -> [Jet<Range, N>; 2] {
-    let (a, b) = angle.value().ends();
-    let [cos, sin] = Wave::cosine_sine_enclosures(a, b)[0];
-    let (s, c) = angle.sin_cos_from((sin, cos));
-    [c, s]
 }
 
 impl<const V: usize, S: Supports<V>, C: Course> Motion<'_, V, S, C> {

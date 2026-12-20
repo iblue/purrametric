@@ -8,8 +8,8 @@ use super::longitudinal::{Residual, Stations, within};
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurfaceCurve, UnverifiedContact};
 use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, ParameterAxis, SectionStop, SupportSide};
 use pm_geometry::{
-    CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, Line2, NormalSide, NurbsSurface, PCurve,
-    PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
+    CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, KeptProjections, Line2, NormalSide, NurbsSurface,
+    PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
@@ -428,12 +428,14 @@ pub(super) struct Net {
 impl Net {
     /// Project the two limits of each joint on the same transverse basis
     /// and compare the actually shared Curve with both prescriptions.
+    /// The projections of earlier trials of the same fit come from `kept`.
     fn joined(
         solutions: &[SectionSolution],
         supports: [&Surface; 2],
         shape: f64,
         limits: Ends<'_>,
         joints: &[f64],
+        kept: &KeptProjections,
     ) -> Result<Vec<Self>, SectionRejection> {
         let index = |u| {
             solutions
@@ -459,6 +461,7 @@ impl Net {
             &ends[1..ends.len() - 1],
             limits.closed,
             limits.joins,
+            kept,
         )?;
         let mut pieces = Vec::with_capacity(strips.len());
         for (i, (strip, pair)) in strips.into_iter().zip(ends.windows(2)).enumerate() {
@@ -596,12 +599,14 @@ impl Build<'_> {
         }
         let marched = self.curvature_stations(&breaks)?;
         let mut stations = Stations::new(self, &marched);
+        // The trials share their stations, and so their transverse projections.
+        let kept = KeptProjections::default();
         let (nets, _, checks) = stations.fit(
             &breaks,
             joints,
             |ts, table| {
                 let solutions: Vec<_> = ts.iter().map(|&u| table.exact(u)).collect::<Result<_, _>>()?;
-                Net::joined(&solutions, supports, shape, limits, joints)
+                Net::joined(&solutions, supports, shape, limits, joints, &kept)
             },
             |nets, s| {
                 let net = Net::containing(nets, s.u);

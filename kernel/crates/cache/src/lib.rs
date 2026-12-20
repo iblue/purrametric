@@ -326,8 +326,8 @@ pub const MEMO_CAPACITY: usize = 2048;
 /// Deterministic: the buckets are only looked up, never walked. Which questions are kept depends on who asked before,
 /// what a lookup returns does not.
 ///
-/// Invariants: an entry never changes once inserted; at most [`MEMO_CAPACITY`] entries. Established by
-/// [`Memo::get_or_build`].
+/// Invariants: an entry never changes once inserted; at most `capacity` entries, [`MEMO_CAPACITY`] unless the owner
+/// chose another ([`Memo::with_capacity`]). Established by [`Memo::get_or_build`].
 ///
 /// # Cost
 /// Inline the lock and the empty map. Per answer kept its key, its value and about three words. A lookup takes the read
@@ -336,14 +336,23 @@ pub const MEMO_CAPACITY: usize = 2048;
 pub struct Memo<K, V> {
     buckets: RwLock<BTreeMap<u64, Vec<(K, V)>>>,
     kept: AtomicUsize,
+    capacity: usize,
 }
 
 impl<K, V: Clone> Memo<K, V> {
-    /// An empty memo.
+    /// An empty memo that keeps at most [`MEMO_CAPACITY`] answers: for an operation, whose questions are not known
+    /// in advance.
     pub const fn new() -> Memo<K, V> {
+        Memo::with_capacity(MEMO_CAPACITY)
+    }
+
+    /// An empty memo that keeps at most `capacity` answers: for an owner that bounds the questions itself, e.g. a fit
+    /// that keeps each answer it computed, whose memory then follows the work it did.
+    pub const fn with_capacity(capacity: usize) -> Memo<K, V> {
         Memo {
             buckets: RwLock::new(BTreeMap::new()),
             kept: AtomicUsize::new(0),
+            capacity,
         }
     }
 
@@ -379,7 +388,7 @@ impl<K, V: Clone> Memo<K, V> {
         if let Some(first) = find(&buckets) {
             return first;
         }
-        if self.kept.load(Ordering::Relaxed) < MEMO_CAPACITY {
+        if self.kept.load(Ordering::Relaxed) < self.capacity {
             self.kept.fetch_add(1, Ordering::Relaxed);
             buckets.entry(hash).or_default().push((key(), value.clone()));
         }
@@ -698,6 +707,24 @@ mod tests {
         };
         assert_eq!((again(5), again(MEMO_CAPACITY + 5)), (6, MEMO_CAPACITY + 6));
         assert_eq!(builds.load(Ordering::Relaxed), 1);
+    }
+
+    /// The special case against the general one: a memo with the capacity of an operation keeps what one of its own
+    /// capacity does, up to that capacity.
+    #[test]
+    fn memo_keeps_up_to_the_capacity_its_owner_chose() {
+        let own: Memo<usize, usize> = Memo::with_capacity(3);
+        let operation: Memo<usize, usize> = Memo::new();
+        for n in 0..5 {
+            for memo in [&own, &operation] {
+                assert_eq!(memo.get_or_build(n as u64, |&k| k == n, || n, || n + 1), n + 1);
+            }
+        }
+        assert_eq!((own.len(), operation.len()), (3, 5));
+        assert_eq!(
+            Memo::<usize, usize>::with_capacity(MEMO_CAPACITY).len(),
+            Memo::<usize, usize>::new().len()
+        );
     }
 
     #[test]

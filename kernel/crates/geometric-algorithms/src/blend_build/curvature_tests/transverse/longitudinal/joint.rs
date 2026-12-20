@@ -1,6 +1,7 @@
 //! C2 profiles extruded up to a plane. Check whole sweeps across their third derivative jumps.
 
 use super::*;
+use pm_geometry::KeptProjections;
 use pm_numerics::{Box2, bernstein_elevate, power_to_bernstein};
 
 /// The tangent (1 − a²t⁴, 2at²) has speed 1 + a²t⁴. With a = 1/16, the curvature
@@ -301,10 +302,26 @@ fn the_plane_spring_requires_both_accelerations_at_a_joint() {
         .iter()
         .map(|s| CurvatureStation::at(surfaces, s, SHAPE).unwrap())
         .collect();
-    let whole = CurvatureStrip::interpolate(&solutions, &stations, &[], false, [None; 2]).unwrap();
+    let whole = CurvatureStrip::interpolate(
+        &solutions,
+        &stations,
+        &[],
+        false,
+        [None; 2],
+        &KeptProjections::default(),
+    )
+    .unwrap();
     let mut limits = stations;
     limits.insert(INTERVALS, limits[INTERVALS]);
-    let split = CurvatureStrip::interpolate(&solutions, &limits, &[INTERVALS], false, [None; 2]).unwrap();
+    let split = CurvatureStrip::interpolate(
+        &solutions,
+        &limits,
+        &[INTERVALS],
+        false,
+        [None; 2],
+        &KeptProjections::default(),
+    )
+    .unwrap();
     let verify = |strip: &CurvatureStrip, ts: &[f64]| {
         assert_eq!(whole[0].net.v_knots(), strip.net.v_knots());
         for (i, s) in surfaces.into_iter().enumerate() {

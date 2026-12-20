@@ -215,15 +215,32 @@ impl Place {
         }
     }
 
-    /// The place halfway from this place to `to`, the next one of a fit: in the interval of this place, up to the end
-    /// of it where `to` starts the next interval. Dyadic as both.
+    /// The place that halves the span from this place to `to`, the next one of a fit. Where the span holds breaks (a
+    /// fit coarsened across them), the break halfway between the first and the last of them, the lower one of two:
+    /// every halving keeps fewer breaks inside, and halving a span merged from whole intervals restores their breaks.
+    /// Otherwise the place halfway in the interval of this place, up to the end of it where `to` starts the next
+    /// interval. Dyadic as both.
     ///
     /// # Preconditions
-    /// `to` follows this place in the same refinement: in its interval or at the start of the next one.
+    /// `to` follows this place.
     ///
     /// # Cost
     /// O(1).
     pub fn middle(self, to: Place) -> Place {
+        let first = self.interval + 1;
+        let starts = compare_exact(
+            to.fraction,
+            0.0,
+            "a dyadic fraction, exact: 0 is the start of its interval",
+        ) == Ordering::Equal;
+        let last = if starts {
+            to.interval.saturating_sub(1)
+        } else {
+            to.interval
+        };
+        if first <= last {
+            return Place::start((first + last) / 2);
+        }
         let end = if to.interval == self.interval { to.fraction } else { 1.0 };
         Place {
             interval: self.interval,
@@ -1968,6 +1985,31 @@ mod tests {
         assert_eq!(b.middle(Place::start(2)).t(&breaks), 2.0);
         assert_eq!(Place::halved(&[a, b], |_| true), vec![a, m, b]);
         assert_eq!(Place::halved(&[a, b], |_| false), vec![a, b]);
+    }
+
+    /// A span merged across breaks is halved at the break halfway between its first and last break inside, so that
+    /// halving a span of whole intervals gives back their breaks one by one; a span inside one interval, or ending at
+    /// the start of the next, is halved as before.
+    #[test]
+    fn a_span_that_holds_breaks_is_halved_at_the_middle_one() {
+        let breaks = [0.0, 1.0, 2.0, 3.0, 4.0];
+        let ends = [Place::start(0), Place::start(4)];
+        let at = |p: Place| p.t(&breaks);
+        assert_eq!(at(ends[0].middle(ends[1])), 2.0);
+        assert_eq!(at(ends[0].middle(Place::start(2))), 1.0);
+        assert_eq!(at(ends[0].middle(Place::start(3))), 1.0);
+        let inside = Place::start(0).middle(Place::start(1));
+        assert_eq!(at(inside), 0.5);
+        // From the middle of an interval to the middle of the next: the break between them.
+        let later = Place::start(1).middle(Place::start(2));
+        assert_eq!(at(inside.middle(later)), 1.0);
+        // The special case against the general one: without breaks inside, the same place as before.
+        assert_eq!(at(inside.middle(Place::start(1))), 0.75);
+        let mut places = ends.to_vec();
+        for expected in [vec![0.0, 2.0, 4.0], vec![0.0, 1.0, 2.0, 3.0, 4.0]] {
+            places = Place::halved(&places, |_| true);
+            assert_eq!(places.iter().map(|&p| at(p)).collect::<Vec<_>>(), expected);
+        }
     }
 
     #[test]

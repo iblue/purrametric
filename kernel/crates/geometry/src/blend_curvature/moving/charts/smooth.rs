@@ -1,10 +1,10 @@
 //! A local comparison on the original smooth supports and Edge. Supports
-//! and guides in closed form are taken as they are ([`super::closed`]). For
+//! and guides in closed form or polynomial are taken as they are ([`crate::closed_form`]). For
 //! the others the highest partials supply interval coefficients in Taylor's
 //! formula: every value in the domain is covered by a polynomial in this family.
 
-use super::closed::{CurveMap, SurfaceMap};
 use super::*;
+use crate::closed_form::{CurveMap, SurfaceMap};
 use crate::derivatives::NEXT_DERIVATIVE_ORDER;
 use crate::{CurveDerivatives, CurveEval};
 use pm_numerics::Box2;
@@ -21,14 +21,13 @@ struct Local {
     map: Map,
 }
 
-/// The polynomial on a known patch, the closed form of the type, or the
-/// family enclosing all values and partials over the correction box.
+/// The polynomial on a known patch or the closed form of the type ([`SurfaceMap`]), or the family enclosing all values
+/// and partials over the correction box.
 #[allow(
     clippy::large_enum_variant,
     reason = "only two local charts per proof interval, kept on the stack throughout subdivision"
 )]
 enum Map {
-    Polynomial(super::polynomial::Chart),
     Closed(SurfaceMap, NormalSide),
     Enclosed(Taylor),
 }
@@ -59,12 +58,9 @@ impl Local {
         if !region.is_finite() || !surface.domain(region).is_whole(region) {
             return None;
         }
-        let map = match super::polynomial::Chart::over(surface, side, region) {
-            Some(chart) => Map::Polynomial(chart),
-            None => match SurfaceMap::over(surface, region) {
-                Some(map) => Map::Closed(map, side),
-                None => Map::Enclosed(Taylor::new(surface, side, region, centre, derivatives)?),
-            },
+        let map = match SurfaceMap::over(surface, region) {
+            Some(map) => Map::Closed(map, side),
+            None => Map::Enclosed(Taylor::new(surface, side, region, centre, derivatives)?),
         };
         Some(Self { region, levers, map })
     }
@@ -127,7 +123,6 @@ impl Support for Local {
             return None;
         }
         match &self.map {
-            Map::Polynomial(chart) => chart.at(uv),
             Map::Closed(map, side) => {
                 let (point, partials) = map.at(uv);
                 Some((point, Form::from_partials(partials, *side)?))
@@ -383,7 +378,7 @@ mod tests {
         let step = Vec2::new(0.03125, 0.015625);
         for side in [NormalSide::Negative, NormalSide::Positive] {
             let chart = Local::new(&wall, side, [c - step, c, c + step]).unwrap();
-            assert!(matches!(chart.map, Map::Polynomial(_)));
+            assert!(matches!(chart.map, Map::Closed(SurfaceMap::Polynomial(_), _)));
             let derivatives = wall.derivatives(c.x, c.y, MAX_DERIVATIVE_ORDER);
             let general = Taylor::new(&wall, side, chart.region, c, derivatives).unwrap();
             for point in [c - step, c, c + step] {

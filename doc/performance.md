@@ -192,11 +192,16 @@ The delivered Surface keeps every certificate it has: each fitted row is proven 
 
 - **One proof per accepted fit.** The stations shape the fit: refinement halves a span whose midpoint misses, and coarsening merges spans while all recorded stations stay within the allowance. Only the fit the stations accept is proven over intervals. A span the proof rejects is halved, at the breaks it holds where it was merged, and nothing is merged after the first proof, so the repairs end. A proof of a row that the next fit does not change is transferred, not repeated.
 - **Enclosures from values at nodes.** A quintic over an interval is bounded by its values at twelve Chebyshev nodes and the sixth derivative over the interval, instead of a Taylor expansion whose ranges of all six derivatives widen together. Supports and guides that have a closed form are evaluated in it, so a value at a node is a point.
+- **Every proof by the values at nodes.** The contacts of the springs with the supports are bounded like the rows: by the values of the difference of the two forms at the nodes and its sixth derivative over the interval, wherever both surfaces and both curves in the parameter plane have every derivative order there.
+- **A station is projected once per basis.** The trials of one fit share their stations, and a station's transverse projection depends only on the station and the basis. The projections are kept across the trials of a fit and checked by equality of the station and the knots, so a kept projection gives the fit a fresh one gives.
 - **No search that cannot succeed.** The band touches its support along the spring, so its departure from the support is searched inside the trims only; a search over the whole surfaces runs into its limit of pairs there.
 
 ## Open points
 
-- Cache the exact station and the transverse projection of a station across the fits of one strip; the fit itself runs on one thread.
+- The domain of the transverse basis is the common reach of all stations, so a new station with a shorter reach moves the outer knots and every station is projected again; on the tee two of eight trials project all their stations. The projection runs on one thread.
+- Each trial strip proves the regularity of its extensions when a contact proof asks its domain ([`NurbsSurface::regular_range`](../kernel/crates/geometry/src/nurbs_surface.rs)); on the plain edge of a block that takes a third of the time.
+- The proof intervals of a row are limited by the certificate of forward motion, which takes the partial S_v over the whole patch, and by the Jacobian over the whole interval. The plain edge of a block needs 16 proof intervals of 6.7 ms each on a row of 20 mm whose bounds are a tenth of the allowance.
+- Guide kinks: the guide of the tee is a C1 cubic with 76 pieces whose second derivative jumps by 2 % at each knot; the fit refines around every knot (76 to 308 rows). The fit can end at joints and share the Curve there ([`Net::joined`](../kernel/crates/geometric-algorithms/src/blend_build/curvature_fit.rs)), but the production path passes no joints and the rate of a solution at a knot is one-sided.
 - Prove the rows of a fit side by side and reuse the contact proofs of the fit for the checks after it.
 - The pieces of the trace after the strip (about 0.5 s on the tee).
 - Measure the whole population for the 90th percentile.
@@ -221,5 +226,8 @@ The machine is shared, so wall times vary by a factor of two; compare instructio
 |---|---|---|---|
 | Before (Taylor proof, untrimmed search first) | 20 to 48 s | 9.2 s | 5.0 s |
 | Node proof, closed forms, one trimmed search | 11.3 s wall, 17.1 CPU-s, 150 G instructions | 4.5 s wall, 13.0 CPU-s | 5.3 s wall, 8.0 CPU-s |
+| Fit order, contacts by nodes, kept projections | 13.3 s wall, 21 CPU-s, 128 G instructions | 4.6 s wall, 7.6 CPU-s, 55 G | 8.2 s wall, 10.9 CPU-s, 73 G |
+
+The last row was measured at load 20 with more threads busy than the earlier ones; the instructions are the comparable figure (tee 150 G, rim 142 G with the mean value contacts on the plane, arch 87 G before the kept projections). On the rim, the contacts with the plane of the top face fell back to the mean value theorem until the plane had a map: 18.7 CPU-s before, 6.5 after. The population (107 parts with a fitted strip or a time-out, four at a time under load): 17 build, median 6.4 s, 90th percentile 20 s; 53 fail after the fit and 37 take more than 60 s.
 
 On the tee the 612 row proofs took 50 CPU-s with the Taylor form and 12.4 CPU-s with the nodes. The untrimmed search for the departure of the band took 14.8 s and 15.8 s on the two sides and never succeeded on its 308 rows; the trimmed search alone takes 41 ms and 47 ms with the same verdicts.

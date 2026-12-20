@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::{CurvatureFit, CurvatureStation};
+use super::{CurvatureFit, CurvatureStation, KeptProjections};
 use crate::SurfaceEval;
 use crate::{Join, KnotVector, NurbsCurve2, NurbsSurface, Pieces, SectionFit, SectionRejection, SectionSolution};
 use crate::{clamp_ends, refined_points};
@@ -253,6 +253,7 @@ impl CurvatureStrip {
     /// - `joints` lists the indices in `solutions` of the shared stations.
     /// - `closed` uses periodic interpolation, including the winding of the springs.
     /// - `joins` specifies the lower and upper boundaries held through second order.
+    /// - `kept` holds the projections of earlier fits of the same strip ([`CurvatureFit::project_kept`]).
     ///
     /// # Returns
     /// One strip between successive ends and joints, in increasing u.
@@ -273,15 +274,16 @@ impl CurvatureStrip {
     /// spline construction returns [`SectionRejection::Interpolation`].
     ///
     /// # Cost
-    /// One [`CurvatureFit::project`] over all sections. For n sections
+    /// One [`CurvatureFit::project_kept`] over all sections. For n sections
     /// and m transverse controls, O(nm) storage and interpolation work
     /// at fixed degree plus knot insertion for any common refinement.
     ///
     /// # Examples
     /// ```
-    /// # use pm_geometry::{CurvatureStrip, CurvatureStation, SectionSolution};
+    /// # use pm_geometry::{CurvatureStrip, CurvatureStation, KeptProjections, SectionSolution};
     /// # fn strips(balls: &[SectionSolution], sections: &[CurvatureStation]) {
-    /// let strips = CurvatureStrip::interpolate(balls, sections, &[], false, [None; 2]).unwrap();
+    /// let kept = KeptProjections::default();
+    /// let strips = CurvatureStrip::interpolate(balls, sections, &[], false, [None; 2], &kept).unwrap();
     /// assert_eq!(strips.len(), 1);
     /// assert_eq!(strips[0].net.u_knots(), strips[0].springs[0].knots());
     /// # }
@@ -292,6 +294,7 @@ impl CurvatureStrip {
         joints: &[usize],
         closed: bool,
         joins: [Option<&CurvatureBoundary>; 2],
+        kept: &KeptProjections,
     ) -> Result<Vec<Self>, SectionRejection> {
         assert!(solutions.len() >= 2, "a strip needs an interval");
         assert!(
@@ -320,7 +323,7 @@ impl CurvatureStrip {
             error,
             deviation: None,
         };
-        let mut fit = CurvatureFit::project(sections).map_err(reject)?;
+        let mut fit = CurvatureFit::project_kept(sections, kept).map_err(reject)?;
         let basis = if joins.iter().all(Option::is_none) {
             fit.basis
         } else {
