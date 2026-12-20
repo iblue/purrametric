@@ -49,3 +49,4 @@ blend.C5 | rerouted {FaceId(1), FaceId(4), FaceId(5)}, lost {FaceId(2), FaceId(6
 blend.C6 | 18 regions, 3 kept
 blend.C7 | 3 new faces
 blend.D | check_topology: 0 errors
+blend.D | check_topology: 0 errors

@@ -1444,11 +1444,9 @@ impl Pair<'_> {
         if u.is_parallel_within(w, extent, self.tol) {
             return self.parallel_lines(x, y);
         }
-        let n = u.cross(w);
-        let r = y.origin() - x.origin();
-        let nn = n.dot(n);
-        let t = r.cross(w).dot(n) / nn;
-        let s = r.cross(u).dot(n) / nn;
+        let (t, s) = x.closest_parameters(y).expect(
+            "lines that are not parallel within the tolerance over a range have directions not exactly parallel",
+        );
         let points = self
             .settle(t, s)
             .map(|ts| self.point(ts, Contact::Transversal))

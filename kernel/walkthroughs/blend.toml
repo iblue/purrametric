@@ -167,7 +167,7 @@ stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"]]
 id = "chamfer-mixed-convexity"
 title = "Chamfers of both convexities at a vertex"
 group = "ladder"
-why = "A concave edge and two convex ones meet: two rounds, the concave chamfer first, the convex ones then on its result."
+why = "A concave edge and two convex ones meet: two rounds, the concave chamfer first, the convex ones then on its result; then the contact lines on the lid run on to their meeting point, and a flat triangle through the three meetings closes the corner."
 part = "chamfer/mixed-convexity-at-a-vertex"
 stops = [[0.5, "Built"], [1.0, "Built"]]
 

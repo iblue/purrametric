@@ -1453,6 +1453,8 @@ fn run_rounds(
     on_common_surface: &mut Option<BTreeSet<usize>>,
     met: &Met,
 ) -> Result<BlendResult, BlendError> {
+    // The closed corners of chamfers, of every round and of either convexity, are closed once every round is built.
+    let chamfer_corners = chamfer_corner::chamfer_corners(world, &rounds, options)?;
     let traced = match phase_b(world, &rounds[0], &later_edges(&rounds[1..]), options, met)? {
         trace::Tracing::Traced(traced) => *traced,
         trace::Tracing::Overlap(..) => {
@@ -1472,16 +1474,14 @@ fn run_rounds(
         .iter()
         .map(|p| name(input, p.cell).unwrap_or_else(|| crate::unnamed(p.cell)))
         .collect();
-    let chamfer_corners = chamfer_corner::chamfer_corners(world, &rounds[0], options)?;
     let first = phase_c(world, &traced, names).inspect_err(|_| {
         *on_common_surface = traced.separable_chains();
     })?;
     let mut faces = first.faces;
-    chamfer_corner::cut_corners(world, body, &chamfer_corners, &mut faces, &mut |_: &World, cell| {
-        name(input, cell).unwrap_or_else(|| crate::unnamed(cell))
-    })?;
     check(world, body);
     let mut splits = first.splits;
+    // Per round, the pieces its imprint split the faces of the body into, by which a closed corner finds its faces.
+    let mut support_pieces = vec![first.supports];
     for (i, round) in rounds.iter().enumerate().skip(1) {
         let lineage = Lineage::new(input, world, &splits);
         let later: Vec<EdgeId> = later_edges(&rounds[i + 1..])
@@ -1509,6 +1509,15 @@ fn run_rounds(
         kept.extend(sewn.faces);
         faces = kept;
         splits.extend(sewn.splits);
+        support_pieces.push(sewn.supports);
+    }
+    let pieces = (&support_pieces[..], &faces[..]);
+    let corner_faces = chamfer_corner::cut_corners(world, body, &chamfer_corners, pieces, &mut |_: &World, cell| {
+        name(input, cell).unwrap_or_else(|| crate::unnamed(cell))
+    })?;
+    if !corner_faces.is_empty() {
+        faces.extend(corner_faces);
+        check(world, body);
     }
     // A face of the blend whose sharp rims cross bounds no region: two faces of the body reach each other in its band
     // without an edge between them. A property of the result once every round is sewn: a round may leave a rim
@@ -1848,21 +1857,8 @@ fn second_round(
         };
         names.push(name(&lineage.input, cell).unwrap_or_else(|| crate::unnamed(cell)));
     }
-    let chamfer_corners = chamfer_corner::chamfer_corners(world, &chains, options)?;
     let mut sewn = phase_c(world, &traced, names).map_err(|error| lineage.error(error, &chains))?;
     sewn.splits.splice(0..0, defined);
-    chamfer_corner::cut_corners(
-        world,
-        body,
-        &chamfer_corners,
-        &mut sewn.faces,
-        &mut |_: &World, cell| {
-            lineage
-                .cell(cell, &chains)
-                .and_then(|old| name(&lineage.input, old))
-                .unwrap_or_else(|| crate::unnamed(cell))
-        },
-    )?;
     check(world, body);
     Ok(sewn)
 }

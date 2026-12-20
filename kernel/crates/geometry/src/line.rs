@@ -82,6 +82,38 @@ impl Line {
             Comparison::Less | Comparison::Within => None,
         }
     }
+
+    /// The parameters (t, s) of the points where this line and `other` come closest: this line at t, `other` at s.
+    /// Where the lines cross, both are the same point; whether they do is the caller's to check, as whether they are
+    /// too close to parallel for the points to mean anything (two lines that deviate by less than a tolerance over the
+    /// lengths in question have no defined meeting).
+    ///
+    /// # Returns
+    /// None where the directions are exactly parallel: every point of one line is then as close as any other.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Line;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let x = Line::new(Vec3::ZERO, Vec3::X);
+    /// let y = Line::new(Vec3::new(2.0, -1.0, 3.0), Vec3::Y);
+    /// assert_eq!(x.closest_parameters(&y), Some((2.0, 1.0)));
+    /// assert_eq!(x.closest_parameters(&Line::new(Vec3::Y, Vec3::X)), None);
+    /// ```
+    pub fn closest_parameters(&self, other: &Line) -> Option<(f64, f64)> {
+        let (u, w) = (self.direction, other.direction);
+        let n = u.cross(w);
+        let nn = n.dot(n);
+        if compare_exact(nn, 0.0, "a divisor, undefined only at zero") == Ordering::Equal {
+            return None;
+        }
+        let r = other.origin - self.origin;
+        Some((r.cross(w).dot(n) / nn, r.cross(u).dot(n) / nn))
+    }
 }
 
 /// The point of `points` at which `measure` is largest, with that value: the first of equally large ones, so that the
@@ -222,6 +254,27 @@ mod tests {
         assert_eq!(line().length(-2.0, 5.0), Ok(7.0));
         assert_eq!(line().spans(-2.0, 5.0), vec![-2.0, 5.0]);
         assert_eq!(line().period(), None);
+    }
+
+    #[test]
+    fn two_crossing_lines_come_closest_where_they_cross_and_skew_ones_across_their_common_normal() {
+        let x = line();
+        let w = Vec3::new(2.0, 1.0, 0.0).normalized().expect("not zero");
+        let crossing = Line::new(x.eval(1.5) - w * 4.0, w);
+        let (t, s) = x.closest_parameters(&crossing).expect("not parallel");
+        assert!((t - 1.5).abs() < 1e-12 && (s - 4.0).abs() < 1e-12, "{t} {s}");
+        // Lifted along the common normal, the lines are skew and come closest at the same parameters.
+        let normal = x.direction().cross(w).normalized().expect("not parallel");
+        let skew = Line::new(crossing.origin() + normal * 2.0, w);
+        let (t, s) = x.closest_parameters(&skew).expect("not parallel");
+        assert!((t - 1.5).abs() < 1e-12 && (s - 4.0).abs() < 1e-12, "{t} {s}");
+        assert!((x.eval(t).dist(skew.eval(s)) - 2.0).abs() < 1e-12);
+        let parallel = Line::new(Vec3::ZERO, x.direction() * -1.0);
+        assert_eq!(
+            x.closest_parameters(&parallel),
+            None,
+            "every point is as close as any other"
+        );
     }
 
     #[test]
