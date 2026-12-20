@@ -1,6 +1,7 @@
 //! The pattern of every parallel phase: a list of fixed length, each item computed on whatever thread into its own
 //! slot, the results and the trace of the slots joined in the order of the list. The result is therefore a function
-//! of the input, whichever thread computes which slot when.
+//! of the input, whichever thread computes which slot when. A tree refined in generations ([`refine_slots`]) is a
+//! sequence of such phases, one per generation.
 //!
 //! The threads are those of the pool of the process ([`crate::pool`]), which every phase at every level shares; where
 //! it has one thread (WebAssembly without threads reports no parallelism), the slots run one after the other on the
@@ -17,7 +18,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use crate::{Module, Trace, TraceBuffer, pool, stop};
+use crate::{Module, Trace, TraceBuffer, TraceFork, pool, stop};
 
 /// The outcome of one item: its result, or the payload of the abort it ended with.
 type Outcome<R> = Result<R, Box<dyn Any + Send>>;
@@ -147,6 +148,106 @@ pub fn map_slots_until<T: Sync, R: Send>(
     results
 }
 
+/// What refining one node of a tree gives ([`refine_slots`]).
+#[derive(Debug)]
+pub enum Refined<T, R, E> {
+    /// The node is done, with its result.
+    Done(R),
+    /// The node is replaced by its children, in their order.
+    Split(Vec<T>),
+    /// The node fails, and with it the tree.
+    Fails(E),
+}
+
+/// A node of a tree refined in generations: its item and its path, the indices of the children from the root to it.
+/// The depth-first order of the nodes is the order of their paths, a parent before its children.
+struct Node<T> {
+    item: T,
+    path: Vec<u32>,
+}
+
+/// The results of the nodes that are done in the tree grown from `root` by `refine`, in depth-first order, or the
+/// failure of the first node that fails in that order: what refining the nodes one after the other gives, the children
+/// of a node before its later siblings, up to the first failure. The result of a node depends only on its item, so the
+/// tree is the same in any order of refinement; the nodes of one generation are refined side by side on the threads of
+/// the pool, each generation a parallel phase recorded under `module`, so that the time goes with the depth of the
+/// tree rather than with its size.
+///
+/// A node that a refinement one after the other would not reach, one behind the first failure known in depth-first
+/// order, is not started in a later generation, and is not started in its own generation once the failure is done
+/// ([`map_parallel_until`]). Nodes behind a failure that ran before it was known are dropped: their slots are empty
+/// in the trace, which therefore records and counts exactly the nodes refined one after the other would. The slots
+/// are joined generation by generation when the tree is done.
+///
+/// # Preconditions
+/// The tree is finite: `refine` splits no path without end. As for [`map_parallel`].
+///
+/// # Cost
+/// The work of the nodes up to the first failure, plus that of the nodes behind it that ran before it was known (at
+/// most those of the generations before it and its own). Per generation one parallel phase; per node its path,
+/// O(depth), and its trace buffer until the end.
+pub fn refine_slots<T: Send + Sync, R: Send, E: Send>(
+    module: Module,
+    root: T,
+    refine: impl Fn(&T) -> Refined<T, R, E> + Sync,
+) -> Result<Vec<R>, E> {
+    let mut generation = vec![Node {
+        item: root,
+        path: Vec::new(),
+    }];
+    let mut done: Vec<(Vec<u32>, R)> = Vec::new();
+    let mut failure: Option<(Vec<u32>, E)> = None;
+    // Per generation its phase, the buffers of its slots and the paths of its nodes, joined at the end.
+    let mut phases: Vec<(TraceFork, Vec<TraceBuffer>, Vec<Vec<u32>>)> = Vec::new();
+    while !generation.is_empty() {
+        let fork = Trace::fork(module, generation.len());
+        let slots = map_parallel_until(
+            &generation,
+            pool::threads(),
+            |i, node| fork.run_slot(i, || refine(&node.item)),
+            |(refined, _)| matches!(refined, Refined::Fails(_)),
+        );
+        let paths: Vec<Vec<u32>> = generation.iter().map(|node| node.path.clone()).collect();
+        let mut buffers = Vec::with_capacity(generation.len());
+        let mut next = Vec::new();
+        for ((refined, buffer), node) in slots.into_iter().zip(generation) {
+            buffers.push(buffer);
+            match refined {
+                Refined::Done(result) => done.push((node.path, result)),
+                Refined::Split(children) => next.extend(children.into_iter().enumerate().map(|(k, item)| {
+                    let mut path = node.path.clone();
+                    path.push(u32::try_from(k).expect("a node has at most u32::MAX children"));
+                    Node { item, path }
+                })),
+                // The generation holds only nodes before every failure known, so this one comes first.
+                Refined::Fails(error) => failure = Some((node.path, error)),
+            }
+        }
+        buffers.resize_with(paths.len(), TraceBuffer::default);
+        phases.push((fork, buffers, paths));
+        if let Some((at, _)) = &failure {
+            next.retain(|node| node.path < *at);
+        }
+        generation = next;
+    }
+    let behind = |path: &Vec<u32>| failure.as_ref().is_some_and(|(at, _)| path > at);
+    for (fork, mut buffers, paths) in phases {
+        for (buffer, path) in buffers.iter_mut().zip(&paths) {
+            if behind(path) {
+                *buffer = TraceBuffer::default();
+            }
+        }
+        fork.join(buffers);
+    }
+    match failure {
+        Some((_, error)) => Err(error),
+        None => {
+            done.sort_by(|a, b| a.0.cmp(&b.0));
+            Ok(done.into_iter().map(|(_, result)| result).collect())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::thread::{self, ThreadId};
@@ -154,6 +255,124 @@ mod tests {
 
     use super::*;
     use crate::{Counter, Span, TraceItem, TraceLevel, monotonic_clock};
+
+    /// The results and the failure of refining the tree from `root` one node after the other, depth first, and the
+    /// number of nodes refined: the general case of [`refine_slots`].
+    fn depth_first<T, R, E>(root: T, refine: impl Fn(&T) -> Refined<T, R, E>) -> (Result<Vec<R>, E>, u64) {
+        let (mut stack, mut results, mut refined) = (vec![root], Vec::new(), 0);
+        while let Some(item) = stack.pop() {
+            refined += 1;
+            match refine(&item) {
+                Refined::Done(result) => results.push(result),
+                Refined::Split(children) => stack.extend(children.into_iter().rev()),
+                Refined::Fails(error) => return (Err(error), refined),
+            }
+        }
+        (Ok(results), refined)
+    }
+
+    /// A tree of pseudo-random shape for `seed`: a node `(id, depth)` is done, fails (one in `fails_in` where that is
+    /// not zero) or splits into one to three children, and is done at the depth `deepest`. Its result and its failure
+    /// are its id; it counts one Newton step.
+    fn random_tree(seed: u64, fails_in: u64) -> impl Fn(&(u64, u32)) -> Refined<(u64, u32), u64, u64> + Sync {
+        const DEEPEST: u32 = 7;
+        const KINDS: u64 = 16;
+        const DONE_KINDS: u64 = 5;
+        const MOST_CHILDREN: u64 = 3;
+        move |&(id, depth)| {
+            Trace::count(Counter::NewtonSteps, 1);
+            // A step of a 64-bit mixing generator, so that neighbouring ids give unrelated shapes.
+            let mut v = id ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            v = (v ^ (v >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            v = (v ^ (v >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            v ^= v >> 31;
+            if fails_in != 0 && v.is_multiple_of(fails_in * KINDS) {
+                Refined::Fails(id)
+            } else if depth == DEEPEST || v % KINDS < DONE_KINDS {
+                Refined::Done(id)
+            } else {
+                let children = (v >> 8) % MOST_CHILDREN + 1;
+                Refined::Split(
+                    (0..children)
+                        .map(|k| (id * (MOST_CHILDREN + 1) + k + 1, depth + 1))
+                        .collect(),
+                )
+            }
+        }
+    }
+
+    /// The outcome of `refine` from the root `(0, 0)` and the Newton steps the recording counts.
+    fn refined_and_counted(
+        refine: impl Fn(&(u64, u32)) -> Refined<(u64, u32), u64, u64> + Sync,
+    ) -> (Result<Vec<u64>, u64>, u64) {
+        let (outcome, record) = Trace::record(TraceLevel::Spans, "Test 4".to_string(), monotonic_clock, || {
+            Trace::span(Span::SketchSolve, Module::Sketch, || {
+                refine_slots(Module::Analysis, (0, 0), refine)
+            })
+        });
+        let counted = record.expect("a recording at Spans").counters.get(Counter::NewtonSteps);
+        (outcome, counted)
+    }
+
+    #[test]
+    fn a_tree_refined_in_generations_is_the_tree_refined_depth_first_one_node_after_the_other() {
+        // The special case against the general one, on trees that end without a failure and trees that fail, among
+        // them failures in a later generation before one known earlier: the results, the failure and the work
+        // counted are those of the depth-first refinement.
+        const SEEDS: u64 = 200;
+        const FAILS_IN: [u64; 3] = [0, 3, 12];
+        let mut failed = 0;
+        for fails_in in FAILS_IN {
+            for seed in 0..SEEDS {
+                let (expected, refined) = depth_first((0, 0), random_tree(seed, fails_in));
+                let (outcome, counted) = refined_and_counted(random_tree(seed, fails_in));
+                assert_eq!(outcome, expected, "seed {seed}, one in {fails_in} fails");
+                assert_eq!(counted, refined, "seed {seed}, one in {fails_in} fails");
+                failed += usize::from(expected.is_err());
+            }
+        }
+        assert!(failed > 0, "some trees fail");
+    }
+
+    #[test]
+    fn a_failure_found_later_before_one_found_earlier_is_the_failure() {
+        // The root splits in two; the second child fails at once, the first only three generations deeper. Refined
+        // depth first, the second child is never reached, and neither are the siblings behind the deep failure.
+        let refine = |&(id, depth): &(u64, u32)| -> Refined<(u64, u32), u64, u64> {
+            Trace::count(Counter::NewtonSteps, 1);
+            match (id, depth) {
+                (0, 0) => Refined::Split(vec![(1, 1), (2, 1)]),
+                (2, 1) => Refined::Fails(2),
+                (_, 4) => Refined::Fails(id),
+                _ => Refined::Split(vec![(id * 10, depth + 1), (id * 10 + 1, depth + 1)]),
+            }
+        };
+        let (outcome, counted) = refined_and_counted(refine);
+        assert_eq!(outcome, Err(1000));
+        let (expected, refined) = depth_first((0, 0), refine);
+        assert_eq!(outcome, expected);
+        assert_eq!(counted, refined);
+        assert_eq!(refined, 5, "the root, and one node per generation down to the failure");
+    }
+
+    #[test]
+    fn alone_a_tree_is_refined_on_the_calling_thread_with_the_same_outcome() {
+        // The special case (one thread) against the general one (the pool).
+        let caller = thread::current().id();
+        for seed in 0..20 {
+            let shared = refine_slots(Module::Analysis, (0, 0), random_tree(seed, 3));
+            let alone = crate::alone(|| {
+                refine_slots(Module::Analysis, (0, 0), |node| {
+                    assert_eq!(thread::current().id(), caller);
+                    random_tree(seed, 3)(node)
+                })
+            });
+            assert_eq!(alone, shared, "seed {seed}");
+        }
+        // A root that is done at once is the whole tree.
+        let one: Result<Vec<u8>, ()> = refine_slots(Module::Analysis, 7u8, |&x| Refined::Done(x));
+        assert_eq!(one, Ok(vec![7]));
+    }
 
     #[test]
     fn results_come_in_the_order_of_the_items() {

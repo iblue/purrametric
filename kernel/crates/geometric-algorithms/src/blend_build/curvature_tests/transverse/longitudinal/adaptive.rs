@@ -20,7 +20,7 @@ impl Net {
         &self,
         build: &Build<'_>,
         interval: (f64, f64),
-        enclose: &impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+        enclose: &(impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync),
     ) -> Result<(), SectionRejection> {
         self.verify_motion(build, interval, &mut Vec::new(), enclose)
             .map(|_| ())
@@ -544,7 +544,7 @@ fn verify_moving(
     rows: impl Iterator<Item = Vec<Patch>>,
     blend: &BlendSurface,
     shape: f64,
-    enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+    enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync,
 ) {
     let build = Build::of_surface(blend);
     let mut probed = false;

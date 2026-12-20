@@ -7,6 +7,7 @@ use pm_geometry::{
     SectionSolution,
 };
 use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, equal_exact};
+use pm_trace::Refined;
 
 pub use pm_geometry::CurvatureBounds;
 
@@ -497,54 +498,57 @@ impl Build<'_> {
         Ok(stations)
     }
 
-    /// Bisect only the proof interval. Its original patches stay fixed.
-    /// Each accepted interval contributes once to the aggregate bounds.
+    /// Bisect only the proof interval. Its original patches stay fixed. An interval is proven from its ends and the
+    /// station marched from its left end to its middle; one that is not proven is halved at that station, down to
+    /// [`BLEND_MARCH_HALVINGS`] halvings. Each accepted interval contributes once to the aggregate bounds, and is
+    /// handed to `accepted`, in the order of the row.
     ///
     /// # Preconditions
     /// The ordered station pair bounds one polynomial row.
     ///
     /// # Errors
-    /// The first failed march or a remaining unverified interval.
+    /// The first failed march or a remaining unverified interval in the order of the row.
+    ///
+    /// # Cost
+    /// One march and one enclosure per interval of the bisection, those of one depth side by side on the threads of
+    /// the pool ([`pm_trace::refine_slots`]).
     pub(super) fn verify_row(
         &self,
         row: &[Patch],
         [start, end]: [SectionSolution; 2],
-        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync,
         mut accepted: impl FnMut([SectionSolution; 3], CurvatureBounds),
     ) -> Result<CurvatureBounds, SectionRejection> {
-        let mut all: Option<CurvatureBounds> = None;
-        // The next left end is always the last accepted right end.
-        // Each split saves just the right sibling above that depth.
-        let mut pending = [(end, 0); BLEND_MARCH_HALVINGS + 1];
-        let mut count = 1;
-        let mut l = start;
-        while count != 0 {
-            count -= 1;
-            let (h, depth) = pending[count];
-            let range = Range::new(l.u, h.u);
-            let reject = |deviation| SectionRejection::Fit {
-                interval: range.ends(),
-                error: SolveError::NotConverged,
-                deviation,
-            };
-            let at = range.resolved_middle().ok_or_else(|| reject(None))?;
-            let m = self
-                .march_trailed(&l, at, None, None)
-                .map_err(|failure| failure.rejection())?;
-            let samples = [l, m, h];
-            let bounds = enclose(row, samples);
-            if let Some(part) = bounds.filter(CheckedRows::accepts) {
-                all = Some(all.map_or(part, |previous| previous.combined(part)));
-                accepted(samples, part);
-                l = h;
-            } else {
-                if depth == BLEND_MARCH_HALVINGS {
-                    return Err(reject(bounds.map(|b| b.position.value())));
+        let proven = pm_trace::refine_slots(
+            pm_trace::Module::GeometricAlgorithms,
+            (start, end, 0),
+            |&(l, h, depth)| {
+                let range = Range::new(l.u, h.u);
+                let reject = |deviation| SectionRejection::Fit {
+                    interval: range.ends(),
+                    error: SolveError::NotConverged,
+                    deviation,
+                };
+                let Some(at) = range.resolved_middle() else {
+                    return Refined::Fails(reject(None));
+                };
+                let m = match self.march_trailed(&l, at, None, None) {
+                    Ok(m) => m,
+                    Err(failure) => return Refined::Fails(failure.rejection()),
+                };
+                let samples = [l, m, h];
+                let bounds = enclose(row, samples);
+                match bounds.filter(CheckedRows::accepts) {
+                    Some(part) => Refined::Done((samples, part)),
+                    None if depth == BLEND_MARCH_HALVINGS => Refined::Fails(reject(bounds.map(|b| b.position.value()))),
+                    None => Refined::Split(vec![(l, m, depth + 1), (m, h, depth + 1)]),
                 }
-                pending[count] = (h, depth + 1);
-                pending[count + 1] = (m, depth + 1);
-                count += 2;
-            }
+            },
+        )?;
+        let mut all: Option<CurvatureBounds> = None;
+        for (samples, part) in proven {
+            all = Some(all.map_or(part, |previous| previous.combined(part)));
+            accepted(samples, part);
         }
         Ok(all.expect("the accepted row covers at least one proof interval"))
     }

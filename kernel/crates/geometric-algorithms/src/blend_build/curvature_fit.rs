@@ -578,7 +578,7 @@ impl Net {
         build: &Build<'_>,
         (a, b): (f64, f64),
         row: &mut Vec<Patch>,
-        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds>,
+        enclose: impl Fn(&[Patch], [SectionSolution; 3]) -> Option<CurvatureBounds> + Sync,
     ) -> Result<CurvatureBounds, SectionRejection> {
         let i = self
             .stations
