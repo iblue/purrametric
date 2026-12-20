@@ -335,6 +335,9 @@ dependencies = [
 [[package]]
 name = "pm-cache"
 version = "1.17.12-alpha.1"
+dependencies = [
+ "pm-trace",
+]
 
 [[package]]
 name = "pm-errors"

@@ -357,13 +357,13 @@ fn the_last_resolved_grid_supplies_the_spring_failure() {
             &[-half, half],
             &[],
             |_, _| Ok(()),
-            |_, _| {
+            crate::blend_build::longitudinal::one_by_one(|_, _: pm_geometry::SectionSolution| {
                 Ok(Residual {
                     section: 0.0,
                     contacts: [0.0; 2],
                 })
-            },
-            crate::blend_build::longitudinal::one_by_one(|_, _| Err::<(), _>(failure)),
+            }),
+            crate::blend_build::longitudinal::one_by_one(|_, _: (f64, f64)| Err::<(), _>(failure)),
         )
     };
     assert_eq!(run(&mut stations, w), Err(failure));
@@ -391,12 +391,12 @@ fn the_checks_decide_only_a_fit_its_stations_accept() {
             &[-1.0, -0.5, 0.0, 0.5, 1.0],
             &[],
             |ts, _| Ok(ts.to_vec()),
-            |_, _| {
+            crate::blend_build::longitudinal::one_by_one(|_, _: pm_geometry::SectionSolution| {
                 Ok(Residual {
                     section: 0.0,
                     contacts: [0.0; 2],
                 })
-            },
+            }),
             |ts: &Vec<f64>, intervals| {
                 checked.push(ts.clone());
                 intervals

@@ -667,7 +667,8 @@ pub(crate) type Around = ([f64; 3], UpperBound);
 /// # Cost
 /// O(n²) steps on numbers and on bounds, no allocation.
 pub(crate) fn blossoms_around(controls: &[Around], ends: [(f64, UpperBound); 2], out: &mut [Around]) {
-    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (ends[0], ends[1]), out, step_around, |n| n);
+    let [a, b] = ends.map(StepArgument::new);
+    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (a, b), out, step_around, |n| n);
 }
 
 /// The value at the argument `at`, a middle with a radius, of the polynomial over [0, 1] with the coefficients
@@ -681,27 +682,59 @@ pub(crate) fn blossoms_around(controls: &[Around], ends: [(f64, UpperBound); 2],
 /// # Cost
 /// O(n²) steps on numbers and on bounds, no allocation.
 pub(crate) fn value_around(controls: &[Around], at: (f64, UpperBound)) -> Around {
-    blossom_on(controls, std::iter::repeat_n(at, controls.len() - 1), step_around)
+    blossom_on(
+        controls,
+        std::iter::repeat_n(StepArgument::new(at), controls.len() - 1),
+        step_around,
+    )
+}
+
+/// An argument of the steps of [`blossoms_around`], a middle xₘ with a radius r_x, with the bounds every step at it
+/// takes: the weights |1 − xₘ| + r_x and |xₘ| + r_x of the radii of the two coefficients it blends, and its rounding per
+/// magnitude of the coefficients, [`STEP_ROUNDINGS`] · u · max(1, |xₘ| + r_x) for u = 2⁻⁵³.
+///
+/// Invariant: the bounds are those of `middle` and `radius`, rounded up. Established by [`StepArgument::new`].
+#[derive(Clone, Copy)]
+struct StepArgument {
+    middle: f64,
+    radius: UpperBound,
+    keep: UpperBound,
+    take: UpperBound,
+    rounding: UpperBound,
+}
+
+impl StepArgument {
+    /// The argument `middle` ± `radius` with its bounds.
+    ///
+    /// # Preconditions
+    /// `middle` is finite.
+    fn new((middle, radius): (f64, UpperBound)) -> Self {
+        let take = UpperBound::new(middle.abs()) + radius;
+        let reach = UpperBound::new(1.0).larger(take);
+        Self {
+            middle,
+            radius,
+            keep: UpperBound::apart(1.0, middle) + radius,
+            take,
+            rounding: UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0) * reach,
+        }
+    }
 }
 
 /// One step of [`blossoms_around`]: p (1 − x) + q x on the middles, and the bound of what the radii, the width of the
 /// argument and the roundings add.
-fn step_around((p, rp): Around, (q, rq): Around, (x, rx): (f64, UpperBound)) -> Around {
-    // Magnitudes bounded from above: of a coordinate as it stands, of a difference as its range rounded outward.
+fn step_around((p, rp): Around, (q, rq): Around, x: StepArgument) -> Around {
+    // The magnitude of a coefficient, bounded from above by its coordinates as they stand.
     let size = |p: &[f64; 3]| {
         p.iter()
-            .fold(UpperBound::ZERO, |m, x| m.larger(UpperBound::new(x.abs())))
+            .fold(UpperBound::ZERO, |m, c| m.larger(UpperBound::new(c.abs())))
     };
-    let apart = |p: f64, q: f64| UpperBound::new(Range::point(q).minus(Range::point(p)).largest_magnitude());
-    let rounding = UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0);
-    let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x);
-    let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(apart(p[d], q[d])));
-    let (keep, take) = (apart(x, 1.0), UpperBound::new(x.abs()));
-    let reach = UpperBound::new(1.0).larger(take + rx);
-    let radius = (keep + rx) * rp
-        + (take + rx) * rq
-        + rx * spread
-        + rounding * reach * (size(&p) + size(&q))
+    let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x.middle);
+    let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(UpperBound::apart(q[d], p[d])));
+    let radius = x.keep * rp
+        + x.take * rq
+        + x.radius * spread
+        + x.rounding * (size(&p) + size(&q))
         + UpperBound::new(STEP_UNDERFLOW);
     (middle, radius)
 }

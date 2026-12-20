@@ -9,9 +9,14 @@
 //! A task carries the stop token of the request that handed it over ([`crate::Stop`]) and restores the token of the
 //! thread afterwards: a thread that waits may run a task of another request meanwhile.
 //!
+//! A thread that must not wait for the pool, because it builds a value others may wait for (the build of a `OnceLock`),
+//! runs the phases it starts alone ([`alone`]): on itself, one item after the other, with the same results.
+//!
 //! The number of threads is one per hardware thread, or the value of the environment variable `RAYON_NUM_THREADS` if
 //! it is set (1 runs everything on the calling thread, which keeps a measurement by instructions free of the
 //! scheduling of the threads).
+
+use std::cell::Cell;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod platform {
@@ -105,13 +110,44 @@ pub fn threads() -> usize {
 /// when all have returned. Every participant works for the request of the calling thread: it checks its stop token
 /// ([`crate::Stop`]). The participants beyond the threads the pool has free start when a thread frees up; `work`
 /// therefore must take its share from a shared counter, and one that comes late finds nothing left. With a single
-/// participant, or without a pool, `work` runs once on the calling thread.
+/// participant, without a pool, or [`alone`], `work` runs once on the calling thread.
 ///
 /// # Preconditions
 /// `participants` ≥ 1.
 pub(crate) fn together(participants: usize, work: impl Fn() + Sync) {
     assert!(participants >= 1, "work runs on at least one thread");
-    platform::together(participants, work);
+    platform::together(if is_alone() { 1 } else { participants }, work);
+}
+
+thread_local! {
+    /// How many scopes of [`alone`] the thread is in.
+    static ALONE: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `f` with every parallel phase it starts on the calling thread alone ([`crate::map_parallel`]), one item after
+/// the other: for work during which the thread must not wait for the pool, the build of a `OnceLock` above all. A
+/// thread that waits for the pool takes tasks of other phases meanwhile, and one of them may want the value the thread
+/// is building: the thread would wait for itself. The phases give the same results as on the pool. Scopes nest; the
+/// thread leaves a scope also where `f` aborts.
+///
+/// # Cost
+/// Two accesses to a counter of the thread; the phases inside on one thread.
+pub fn alone<R>(f: impl FnOnce() -> R) -> R {
+    /// Leaves the scope when dropped, also on an abort.
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            ALONE.with(|depth| depth.set(depth.get() - 1));
+        }
+    }
+    ALONE.with(|depth| depth.set(depth.get() + 1));
+    let _leave = Leave;
+    f()
+}
+
+/// Whether the calling thread is in a scope of [`alone`].
+pub(crate) fn is_alone() -> bool {
+    ALONE.with(|depth| depth.get() > 0)
 }
 
 /// Runs `op` on a thread of the pool, and on the calling thread if that is one already or there is no pool; the

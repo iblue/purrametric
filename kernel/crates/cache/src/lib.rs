@@ -10,6 +10,9 @@
 //!
 //! A build that aborts (a panic in the build function) leaves the cache empty, and the next access builds again.
 //!
+//! A build that others wait for runs alone ([`pm_trace::alone`]): a parallel phase it starts runs on the building
+//! thread, which so never waits for the pool, where it could take up a task that waits for the value it builds.
+//!
 //! The crate is a module of its own below numerics: geometry needs caches, so they must lie in numerics or below, but
 //! they have nothing to do with numerics.
 
@@ -50,15 +53,16 @@ impl<T> Cache<T> {
         }
     }
 
-    /// The value, built with `build` on the first call. A concurrent first call waits for the build.
+    /// The value, built with `build` on the first call. A concurrent first call waits for the build, which runs alone
+    /// ([`pm_trace::alone`]).
     ///
     /// # Preconditions
     /// `build` depends only on the object that owns the cache, so that every call would build the same value.
     ///
     /// # Cost
-    /// One atomic load when built; otherwise what `build` costs.
+    /// One atomic load when built; otherwise what `build` costs, its parallel phases on the calling thread.
     pub fn get_or_build(&self, build: impl FnOnce() -> T) -> &T {
-        self.value.get_or_init(build)
+        self.value.get_or_init(|| pm_trace::alone(build))
     }
 
     /// The value if it is built, without building it.
@@ -125,13 +129,14 @@ impl<T> ChainCache<T> {
     }
 
     /// Link `k`, building every missing link up to it first. `build` gets the predecessor (`None` for the first link)
-    /// and returns the next link, or `None` if the chain ends there. Empty if the chain ends before `k`.
+    /// and returns the next link, or `None` if the chain ends there. Empty if the chain ends before `k`. Each build runs
+    /// alone ([`pm_trace::alone`]).
     ///
     /// # Preconditions
     /// `k` < [`CHAIN_CAPACITY`]. `build` depends only on the owning object and the predecessor.
     ///
     /// # Cost
-    /// O(1) if link `k` is built; otherwise O(k − built) calls of `build`.
+    /// O(1) if link `k` is built; otherwise O(k − built) calls of `build`, their parallel phases on the calling thread.
     pub fn get(&self, k: usize, mut build: impl FnMut(Option<&T>) -> Option<T>) -> Option<&T> {
         assert!(k < CHAIN_CAPACITY, "link {k} exceeds the capacity of a chain");
         if let Some(link) = self.slot(k).get() {
@@ -143,11 +148,12 @@ impl<T> ChainCache<T> {
         }
         for j in first..=k {
             if j == 0 {
-                self.slot(0).get_or_init(|| build(None));
+                self.slot(0).get_or_init(|| pm_trace::alone(|| build(None)));
                 continue;
             }
             let previous = self.slot(j - 1).get().and_then(Option::as_ref);
-            self.slot(j).get_or_init(|| previous.and_then(|p| build(Some(p))));
+            self.slot(j)
+                .get_or_init(|| pm_trace::alone(|| previous.and_then(|p| build(Some(p)))));
         }
         self.slot(k).get().and_then(Option::as_ref)
     }
@@ -374,18 +380,12 @@ impl<K, V: Clone> Memo<K, V> {
         key: impl FnOnce() -> K,
         build: impl FnOnce() -> V,
     ) -> V {
-        let find = |buckets: &BTreeMap<u64, Vec<(K, V)>>| {
-            buckets
-                .get(&hash)
-                .and_then(|bucket| bucket.iter().find(|(k, _)| is_key(k)))
-                .map(|(_, v)| v.clone())
-        };
-        if let Some(value) = find(&self.buckets.read().unwrap_or_else(PoisonError::into_inner)) {
+        if let Some(value) = self.get(hash, &is_key) {
             return value;
         }
         let value = build();
         let mut buckets = self.buckets.write().unwrap_or_else(PoisonError::into_inner);
-        if let Some(first) = find(&buckets) {
+        if let Some(first) = Self::find(&buckets, hash, &is_key) {
             return first;
         }
         if self.kept.load(Ordering::Relaxed) < self.capacity {
@@ -393,6 +393,31 @@ impl<K, V: Clone> Memo<K, V> {
             buckets.entry(hash).or_default().push((key(), value.clone()));
         }
         value
+    }
+
+    /// The answer kept for the question with the identity `hash` whose key `is_key` recognizes, none where no answer to
+    /// it is kept: for an owner that computes the answers it misses together, e.g. side by side, and keeps them with
+    /// [`Memo::get_or_build`] afterwards.
+    ///
+    /// # Preconditions
+    /// Questions that are equal have the same `hash`.
+    ///
+    /// # Cost
+    /// A read lock and a bucket of comparisons.
+    pub fn get(&self, hash: u64, is_key: impl Fn(&K) -> bool) -> Option<V> {
+        Self::find(
+            &self.buckets.read().unwrap_or_else(PoisonError::into_inner),
+            hash,
+            is_key,
+        )
+    }
+
+    /// The answer in `buckets` to the question with the identity `hash` whose key `is_key` recognizes.
+    fn find(buckets: &BTreeMap<u64, Vec<(K, V)>>, hash: u64, is_key: impl Fn(&K) -> bool) -> Option<V> {
+        buckets
+            .get(&hash)
+            .and_then(|bucket| bucket.iter().find(|(k, _)| is_key(k)))
+            .map(|(_, v)| v.clone())
     }
 
     /// The number of answers kept.
@@ -490,6 +515,23 @@ mod tests {
     use std::thread;
 
     use super::*;
+
+    /// A build that starts a parallel phase runs it on the building thread, which so never waits for the pool.
+    #[test]
+    fn a_build_runs_its_parallel_phases_on_the_building_thread() {
+        let caller = thread::current().id();
+        let on = |_: usize, _: &u8| thread::current().id();
+        let cache = Cache::new();
+        assert!(
+            cache
+                .get_or_build(|| pm_trace::map_parallel(&[0; 64], 8, on))
+                .iter()
+                .all(|&t| t == caller)
+        );
+        let chain = ChainCache::new();
+        let link = chain.get(1, |_| Some(pm_trace::map_parallel(&[0; 64], 8, on)));
+        assert!(link.is_some_and(|threads| threads.iter().all(|&t| t == caller)));
+    }
 
     #[test]
     fn cache_builds_once() {
@@ -683,6 +725,18 @@ mod tests {
         // 4, 7 and 10 share a bucket (hash 1): the key decides, not the hash.
         assert_eq!(builds.load(Ordering::Relaxed), 3);
         assert_eq!(memo.len(), 3);
+    }
+
+    #[test]
+    fn memo_gives_the_kept_answer_and_none_for_a_question_not_kept() {
+        let memo: Memo<u32, u32> = Memo::new();
+        assert_eq!(memo.get(1, |&k| k == 4), None);
+        assert_eq!(memo.get_or_build(1, |&k| k == 4, || 4, || 16), 16);
+        assert_eq!(memo.get(1, |&k| k == 4), Some(16));
+        // Another question in the same bucket is not kept: the key decides.
+        assert_eq!(memo.get(1, |&k| k == 7), None);
+        // A question kept keeps its first answer.
+        assert_eq!(memo.get_or_build(1, |&k| k == 4, || 4, || 0), 16);
     }
 
     #[test]

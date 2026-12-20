@@ -23,12 +23,12 @@ const MERGED_GROWTH: f64 = 64.0;
 /// The results of the interval checks of a trial of [`Stations::fit`], one per interval in their order.
 pub(super) type Checks<R> = Vec<Result<R, SectionRejection>>;
 
-/// The checks of the intervals of a fit one after the other by `check`, in their order: the form of the interval checks
-/// of [`Stations::fit`] for a check that is not worth spreading over threads.
-pub(super) fn one_by_one<S, R>(
-    mut check: impl FnMut(&S, (f64, f64)) -> Result<R, SectionRejection>,
-) -> impl FnMut(&S, &[(f64, f64)]) -> Checks<R> {
-    move |spline, intervals| intervals.iter().map(|&interval| check(spline, interval)).collect()
+/// The checks of the items of a fit one after the other by `check`, in their order: the form of the interval checks and
+/// of the measurements of [`Stations::fit`] for one that is not worth spreading over threads.
+pub(super) fn one_by_one<S, T: Copy, R>(
+    mut check: impl FnMut(&S, T) -> Result<R, SectionRejection>,
+) -> impl FnMut(&S, &[T]) -> Checks<R> {
+    move |spline, items| items.iter().map(|&item| check(spline, item)).collect()
 }
 
 /// Solutions on one march, keyed by their guide coordinate. [`Stations::new`]
@@ -289,7 +289,8 @@ impl<'a, 's> Stations<'a, 's> {
     /// # Preconditions
     /// The breaks are increasing and span the march. `fixed` is the
     /// sorted subset required in every trial. `solve` interpolates
-    /// exact node values and rates. `measure` returns nonnegative errors.
+    /// exact node values and rates. `measure` gives the nonnegative errors of the stations of a trial in their order,
+    /// up to the first that fails or all of them ([`one_by_one`] for a measurement made one station after the other).
     /// `check` tests the profile's additional requirements over the fitted intervals of a trial, all at once, and
     /// gives a result per interval in their order; the result of an interval does not depend on another
     /// ([`one_by_one`] for a check made one interval after the other).
@@ -310,7 +311,7 @@ impl<'a, 's> Stations<'a, 's> {
         breaks: &[f64],
         fixed: &[f64],
         mut solve: impl FnMut(&[f64], &mut Self) -> Result<S, SectionRejection>,
-        mut measure: impl FnMut(&S, &SectionSolution) -> Result<Residual, SectionRejection>,
+        mut measure: impl FnMut(&S, &[SectionSolution]) -> Checks<Residual>,
         mut check: impl FnMut(&S, &[(f64, f64)]) -> Checks<R>,
     ) -> Result<(S, f64, Vec<R>), SectionRejection> {
         assert!(breaks.len() >= 2, "a longitudinal fit has at least one span");
@@ -335,20 +336,36 @@ impl<'a, 's> Stations<'a, 's> {
                 return Err(unresolved((w[0], w[1])));
             }
             let mut trial = Trial::new(solve(&ts, self)?, n);
-            for (i, w) in places.windows(2).enumerate() {
-                let s = self.exact(w[0].middle(w[1]).t(breaks))?;
-                trial.record(i, measure(&trial.spline, &s)?);
+            // The midpoints up to the first that has no solution are measured together; a failed measurement before
+            // it comes first, as one after the other.
+            let mut midpoints = Vec::with_capacity(n);
+            let mut unsolved = None;
+            for w in places.windows(2) {
+                match self.exact(w[0].middle(w[1]).t(breaks)) {
+                    Ok(s) => midpoints.push(s),
+                    Err(error) => {
+                        unsolved = Some(error);
+                        break;
+                    }
+                }
+            }
+            for (i, residual) in measure(&trial.spline, &midpoints).into_iter().enumerate() {
+                trial.record(i, residual?);
+            }
+            if let Some(error) = unsolved {
+                return Err(error);
             }
             if !coarsened && trial.worst.iter().copied().all(within) {
                 coarsened = true;
                 (trial, places) = trial.coarsened(places, breaks, fixed, |kept| {
                     let mut trial = Trial::new(solve(kept, self)?, kept.len() - 1);
-                    for s in self.known.values() {
+                    let known: Vec<SectionSolution> = self.known.values().copied().collect();
+                    for (s, residual) in known.iter().zip(measure(&trial.spline, &known)) {
                         let at = kept.partition_point(|&t| {
                             compare_exact(t, s.u, "a stored station in the ordered table of knots") != Ordering::Greater
                         });
                         let span = at.saturating_sub(1).min(kept.len() - 2);
-                        trial.record(span, measure(&trial.spline, s)?);
+                        trial.record(span, residual?);
                     }
                     Ok(trial)
                 })?;
@@ -383,7 +400,7 @@ mod tests {
             },
         );
         let mut calls = Vec::new();
-        let mut check = one_by_one(|_: &(), span| {
+        let mut check = one_by_one(|_: &(), span: (f64, f64)| {
             calls.push(span);
             Ok(())
         });
@@ -408,7 +425,7 @@ mod tests {
     #[test]
     fn a_refinement_keeps_the_first_unresolved_interval_in_guide_order() {
         let mut trial = Trial::<_, ()>::new((), 3);
-        let mut check = one_by_one(|_: &(), (a, _)| {
+        let mut check = one_by_one(|_: &(), (a, _): (f64, f64)| {
             Err(SectionRejection::Solve {
                 at: a,
                 error: SolveError::NotConverged,

@@ -1735,6 +1735,9 @@ impl NurbsSurface {
     /// A pair of knot intervals is not proven where `previous` has the same knots, the same poles and the same control
     /// points and weights over the pair: its piece is the same polynomial, so `previous`, regular by its invariant, has
     /// the proof.
+    ///
+    /// The pieces are independent proofs: side by side on the threads of the pool ([`pm_trace::map_slots_until`]), up
+    /// to the first that fails in their order, whose failure is that of the pieces one after the other.
     fn check_regular(&self, previous: Option<&NurbsSurface>) -> Result<(), NurbsError> {
         let known = previous.filter(|known| {
             self.u_knots == known.u_knots
@@ -1743,18 +1746,28 @@ impl NurbsSurface {
                 && self.weights.is_empty() == known.weights.is_empty()
         });
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
-        let mut patch = Patch::new(p, q, self.knot_range(), self.is_rational());
-        for (su, u0, u1) in self.u_knots.intervals() {
-            for (sv, v0, v1) in self.v_knots.intervals() {
-                if known.is_some_and(|known| self.same_over(known, su, sv)) {
-                    continue;
-                }
-                patch.region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+        let rational = self.is_rational();
+        let pieces: Vec<(usize, usize, Box2)> = self
+            .u_knots
+            .intervals()
+            .flat_map(|(su, u0, u1)| {
+                self.v_knots
+                    .intervals()
+                    .map(move |(sv, v0, v1)| (su, sv, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))))
+            })
+            .filter(|&(su, sv, _)| !known.is_some_and(|known| self.same_over(known, su, sv)))
+            .collect();
+        let proven = pm_trace::map_slots_until(
+            pm_trace::Module::Geometry,
+            &pieces,
+            |&(su, sv, region)| {
+                let mut patch = Patch::new(p, q, region, rational);
                 self.extract_into(su, sv, &mut patch);
-                self.prove_regular(&patch, 0)?;
-            }
-        }
-        Ok(())
+                self.prove_regular(&patch, 0)
+            },
+            Result::is_err,
+        );
+        proven.into_iter().collect()
     }
 
     /// Whether the control points and weights that make the piece over the knot intervals `su` × `sv` (those of index

@@ -79,7 +79,7 @@
 
 use std::cmp::Ordering;
 use std::ops::{Add, Mul, Sub};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use pm_cache::{Cache, ChainCache, KeyedCache};
 use pm_geometry::{
@@ -738,8 +738,8 @@ pub struct IntersectionContinuation {
 #[derive(Debug)]
 struct ContinuationLevel {
     surfaces: [Surface; 2],
-    ends: [OnceLock<Result<ContinuedEnd, DomainLimit>>; 2],
-    more: OnceLock<Option<Box<ContinuationLevel>>>,
+    ends: [Cache<Result<ContinuedEnd, DomainLimit>>; 2],
+    more: Cache<Option<Box<ContinuationLevel>>>,
 }
 
 impl ContinuationLevel {
@@ -747,8 +747,8 @@ impl ContinuationLevel {
     fn new(surfaces: [Surface; 2]) -> ContinuationLevel {
         ContinuationLevel {
             surfaces,
-            ends: [OnceLock::new(), OnceLock::new()],
-            more: OnceLock::new(),
+            ends: [Cache::new(), Cache::new()],
+            more: Cache::new(),
         }
     }
 
@@ -758,7 +758,7 @@ impl ContinuationLevel {
     /// Once per level, a chunk of data at each end of each surface where its window ends.
     fn more(&self) -> Option<&ContinuationLevel> {
         self.more
-            .get_or_init(|| {
+            .get_or_build(|| {
                 let grown = self.surfaces.each_ref().map(|surface| surface.with_more_data());
                 if grown.iter().all(Option::is_none) {
                     return None;
@@ -794,7 +794,7 @@ impl ContinuationLevel {
         };
         let (a, b) = (carrier(0), carrier(1));
         let continued = self.ends[end]
-            .get_or_init(|| ContinuedEnd::new(&known.curve, [&a, &b], end))
+            .get_or_build(|| ContinuedEnd::new(&known.curve, [&a, &b], end))
             .as_ref()
             .map_err(|&why| why)?;
         continued.data(end, (at, target))

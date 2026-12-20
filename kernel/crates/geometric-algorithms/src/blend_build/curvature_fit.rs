@@ -54,9 +54,9 @@ pub trait GeometricAlgorithmsCurvatureStrip {
     /// # Cost
     /// A scan of the patches and one [`pm_geometry::SurfaceGraph::new`]
     /// per row followed by [`crate::GeometricAlgorithmsSurfaceGraph::verified_departure`]
-    /// with a shared subdivision budget over all rows. One [`crate::EnclosedSurface::is_apart_inside`] per row: the band
-    /// touches the support along its spring, outside the graph. The support tree is shared and each row tree is
-    /// released before the next.
+    /// with a subdivision budget per row. One [`crate::EnclosedSurface::is_apart_inside`] per row: the band
+    /// touches the support along its spring, outside the graph. The rows are proven side by side on the threads of the
+    /// pool ([`pm_trace::map_slots_until`]), each with its own trees of the support and of the band.
     ///
     /// # Examples
     /// ```
@@ -109,7 +109,7 @@ pub trait GeometricAlgorithmsCurvatureStrip {
     /// # Cost
     /// One parameter line and one possible frame conversion. Two
     /// Curve-to-PCurve checks and a contact proof on each retained
-    /// part of a row. Split at the [parameter crossings](GeometricAlgorithmsPCurve::parameter_crossings)
+    /// part of a row, the parts side by side on the threads of the pool. Split at the [parameter crossings](GeometricAlgorithmsPCurve::parameter_crossings)
     /// of support joints through third order, sorting k crossings in O(k log k).
     /// Store the joints, crossings and interior knots, and a stack
     /// proportional to the subdivision depth.
@@ -191,12 +191,11 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
             search.is_finite() && !search.is_empty() && wall.domain(search).is_whole(search),
             "a finite part of the solver support"
         );
-        let mut support = crate::EnclosedSurface::new(wall, search);
         let band = Surface::Nurbs(self.net.clone());
         let domain = self.net.domain(self.net.knot_range()).range;
         let on = &self.springs[i];
-        let rows = self.retained_rows(retained).map(|(_, part)| part);
-        crate::departure::check_rows(&self.net, rows, side, tolerance, distance, |row| {
+        let rows: Vec<Range> = self.retained_rows(retained).map(|(_, part)| part).collect();
+        crate::departure::check_rows(&self.net, &rows, side, tolerance, distance, |row| {
             let at = on.eval(row.middle());
             let e = wall.normal(at.x, at.y) * -centre.sign();
             // Use the diameter of the row in each coordinate of the
@@ -230,6 +229,7 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
             let graph = SurfaceGraph::new(wall, bounds, e)?;
             let rect = Box2::new(Vec2::new(row.lo(), domain.min.y), Vec2::new(row.hi(), domain.max.y));
             let mut strip = crate::EnclosedSurface::new(&band, rect);
+            let mut support = crate::EnclosedSurface::new(wall, search);
             support
                 .is_apart_inside(&mut strip, distance, |part| graph.covers(part), |_| false)
                 .then_some(graph)
@@ -320,6 +320,7 @@ impl Spring {
                 )
             })?;
         let mut remaining = cuts.as_slice();
+        let mut parts = Vec::new();
         for (span, part) in rows {
             let end = remaining.partition_point(|&u| pm_numerics::compare_parameters(u, part.hi()) == Comparison::Less);
             let inside = remaining[..end]
@@ -328,13 +329,23 @@ impl Spring {
                 .filter(|&u| pm_numerics::compare_parameters(u, part.lo()) == Comparison::Greater);
             let mut start = part.lo();
             for stop in inside.chain([part.hi()]) {
-                self.verify_on(&given, side, span, Range::new(start, stop))
-                    .map_err(|error| stopped(start, error))?;
+                parts.push((span, Range::new(start, stop)));
                 start = stop;
             }
             remaining = &remaining[end..];
         }
-        Ok(())
+        // The parts are independent proofs: side by side on the threads of the pool, up to the first that fails in
+        // their order, whose failure is that of the parts one after the other.
+        let proven = pm_trace::map_slots_until(
+            Module::GeometricAlgorithms,
+            &parts,
+            |&(span, part)| {
+                self.verify_on(&given, side, span, part)
+                    .map_err(|error| stopped(part.lo(), error))
+            },
+            Result::is_err,
+        );
+        proven.into_iter().collect()
     }
 }
 
@@ -608,12 +619,21 @@ impl Build<'_> {
                 let solutions: Vec<_> = ts.iter().map(|&u| table.exact(u)).collect::<Result<_, _>>()?;
                 Net::joined(&solutions, supports, shape, limits, joints, &kept)
             },
-            |nets, s| {
-                let net = Net::containing(nets, s.u);
-                let (lo, hi) = net.spline().u_knots().range();
-                let station = CurvatureStation::on_interval(supports, s, shape, Range::new(lo, hi))
-                    .map_err(|error| SectionRejection::Layout { at: s.u, error })?;
-                Ok(net.measure(s, &station))
+            // The stations of a trial are independent measurements: side by side on the threads of the pool, up to the
+            // first that fails in their order.
+            |nets, solutions| {
+                pm_trace::map_slots_until(
+                    Module::GeometricAlgorithms,
+                    solutions,
+                    |s| {
+                        let net = Net::containing(nets, s.u);
+                        let (lo, hi) = net.spline().u_knots().range();
+                        let station = CurvatureStation::on_interval(supports, s, shape, Range::new(lo, hi))
+                            .map_err(|error| SectionRejection::Layout { at: s.u, error })?;
+                        Ok(net.measure(s, &station))
+                    },
+                    Result::is_err,
+                )
             },
             // The rows of a trial are independent proofs: side by side on the threads of the pool, in their order.
             |nets, intervals| {

@@ -32,8 +32,8 @@ type Outcome<R> = Result<R, Box<dyn Any + Send>>;
 ///
 /// # Preconditions
 /// `participants` ≥ 1. `f` must not wait for an item of its own phase (the participants may be one thread), nor hold a
-/// lock or a `OnceLock` build while it starts a phase of its own: a thread that waits takes tasks of other phases
-/// meanwhile, which may want that lock.
+/// lock or build a `OnceLock` while it starts a phase of its own outside [`crate::alone`]: a thread that waits takes
+/// tasks of other phases meanwhile, which may want that lock.
 ///
 /// # Cost
 /// The work of the items divided over the threads; per item one claim of an index, one lock of its own slot and two
@@ -178,6 +178,21 @@ mod tests {
         // One item has nobody to share with, however many participants are asked for.
         let one = map_parallel(&items[..1], 16, |_, _| thread::current().id());
         assert_eq!(one, [caller]);
+    }
+
+    #[test]
+    fn alone_every_phase_runs_on_the_calling_thread_and_gives_the_same_results() {
+        // The special case (one thread) against the general one (the pool).
+        let caller = thread::current().id();
+        let items: Vec<u64> = (0..200).collect();
+        let shared = map_slots(Module::Analysis, &items, |&x| x * 3);
+        let alone = crate::alone(|| crate::alone(|| map_parallel(&items, 7, |_, &x| (x * 3, thread::current().id()))));
+        assert!(alone.iter().all(|&(_, t)| t == caller));
+        assert_eq!(alone.iter().map(|&(x, _)| x).collect::<Vec<_>>(), shared);
+        // The scopes end with the outer one, also where the work inside aborts.
+        assert!(!pool::is_alone());
+        let aborted = panic::catch_unwind(|| crate::alone(|| crate::alone(|| panic!("an abort inside"))));
+        assert!(aborted.is_err() && !pool::is_alone());
     }
 
     #[test]

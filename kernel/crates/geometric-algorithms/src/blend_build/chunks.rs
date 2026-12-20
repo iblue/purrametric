@@ -357,10 +357,10 @@ impl Build<'_> {
                 })?;
                 Ok(Pieces::from_bezier(ts.to_vec(), &columns))
             },
-            |spline, solution| {
+            super::longitudinal::one_by_one(|spline: &Pieces<SectionPoint>, solution: SectionSolution| {
                 let fitted = spline.eval(solution.u);
                 let section = self
-                    .section_deviation(fitted, solution)
+                    .section_deviation(fitted, &solution)
                     .map_err(solve_error(solution.u))?;
                 // On an independent roll the two contact normals are
                 // the radii of the exact ball. A small centre speed can
@@ -368,10 +368,10 @@ impl Build<'_> {
                 let rate = self.regular_spine().then(|| spline.derivatives_at(solution.u, 1)[1]);
                 Ok(Residual {
                     section,
-                    contacts: self.contact_residual(&fitted, solution, rate),
+                    contacts: self.contact_residual(&fitted, &solution, rate),
                 })
-            },
-            super::longitudinal::one_by_one(|_, _| Ok(())),
+            }),
+            super::longitudinal::one_by_one(|_, _: (f64, f64)| Ok(())),
         )?;
         let contact_error = self.contact_error(&spline, &stations.known);
         Ok(Fitted {
