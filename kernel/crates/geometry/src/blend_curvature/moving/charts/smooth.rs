@@ -2,6 +2,8 @@
 //! and guides in closed form or polynomial are taken as they are ([`crate::closed_form`]). For
 //! the others the highest partials supply interval coefficients in Taylor's
 //! formula: every value in the domain is covered by a polynomial in this family.
+//! Each use expands about the middle of its argument, so that the family narrows with the argument: at a place it
+//! holds the derivatives there, to rounding.
 
 use super::*;
 use crate::closed_form::{CurveMap, SurfaceMap};
@@ -15,10 +17,10 @@ type Derivatives = Jet<Range, TERMS>;
 
 /// A rectangle containing the entire prediction and correction.
 /// Both representations use the same local scale for the unknowns.
-struct Local {
+struct Local<'a> {
     region: Box2,
     levers: [f64; 2],
-    map: Map,
+    map: Map<'a>,
 }
 
 /// The polynomial on a known patch or the closed form of the type ([`SurfaceMap`]), or the family enclosing all values
@@ -27,24 +29,28 @@ struct Local {
     clippy::large_enum_variant,
     reason = "only two local charts per proof interval, kept on the stack throughout subdivision"
 )]
-enum Map {
+enum Map<'a> {
     Closed(SurfaceMap, NormalSide),
-    Enclosed(Taylor),
+    Enclosed(Taylor<'a>),
 }
 
-/// The six required partials share one expansion point.
-struct Taylor {
-    centre: Vec2,
-    derivatives: SurfaceDerivatives,
+/// The six required partials of a surface, each use expanded about the middle of its argument: the derivatives of the
+/// surface there, and the highest partials over the whole region as the remainder. The argument lies in the region, so
+/// the place of the remainder between the middle and any of its values does too.
+///
+/// Invariant: `remainder` bounds the partials of order `order` over the region of the chart; [`Taylor::new`]
+/// establishes it.
+struct Taylor<'a> {
+    surface: &'a Surface,
     order: usize,
     remainder: [[Range; 3]; TERMS],
     side: NormalSide,
 }
 
-impl Local {
+impl<'a> Local<'a> {
     /// Propose the two excursions about the middle plus the width of
     /// the correction tube. The complete argument is tested at every use.
-    fn new(surface: &Surface, side: NormalSide, [a, centre, b]: [Vec2; 3]) -> Option<Self> {
+    fn new(surface: &'a Surface, side: NormalSide, [a, centre, b]: [Vec2; 3]) -> Option<Self> {
         let derivatives = surface.derivatives(centre.x, centre.y, MAX_DERIVATIVE_ORDER);
         let levers = [derivatives.at(1, 0).length(), derivatives.at(0, 1).length()];
         let extent = |i: usize| {
@@ -60,20 +66,15 @@ impl Local {
         }
         let map = match SurfaceMap::over(surface, region) {
             Some(map) => Map::Closed(map, side),
-            None => Map::Enclosed(Taylor::new(surface, side, region, centre, derivatives)?),
+            None => Map::Enclosed(Taylor::new(surface, side, region)?),
         };
         Some(Self { region, levers, map })
     }
 }
 
-impl Taylor {
-    fn new(
-        surface: &Surface,
-        side: NormalSide,
-        region: Box2,
-        centre: Vec2,
-        derivatives: SurfaceDerivatives,
-    ) -> Option<Self> {
+impl<'a> Taylor<'a> {
+    /// The chart of `surface` over `region`, on the side `side`; none where the highest partials have no bound there.
+    fn new(surface: &'a Surface, side: NormalSide, region: Box2) -> Option<Self> {
         // A common remainder order supplies the six partials and
         // their first derivatives in the interval Jacobian. At a C2
         // joint the third derivatives bound the variation of the
@@ -94,8 +95,7 @@ impl Taylor {
             }
         }
         Some(Self {
-            centre,
-            derivatives,
+            surface,
             order,
             remainder,
             side,
@@ -112,7 +112,7 @@ fn powers<const N: usize>(x: Jet<Range, N>) -> [Jet<Range, N>; TERMS] {
     result
 }
 
-impl Support for Local {
+impl Support for Local<'_> {
     fn levers(&self) -> [f64; 2] {
         self.levers
     }
@@ -132,9 +132,19 @@ impl Support for Local {
     }
 }
 
-impl Taylor {
+impl Taylor<'_> {
+    /// The point and the form of the surface at `uv`, expanded about the middle of `uv`; none where the form is not
+    /// regular.
+    ///
+    /// # Preconditions
+    /// `uv` lies in the region of the chart.
+    ///
+    /// # Cost
+    /// One evaluation of the derivatives of the surface through the third order, and the products of the expansion.
     fn at<const N: usize>(&self, uv: [Jet<Range, N>; 2]) -> Option<(Jet3<Range, N>, Form<N>)> {
-        let [x, y] = [0, 1].map(|i| powers(uv[i].minus(Jet::constant(Range::point(self.centre.component(i))))));
+        let middle = uv.map(|s| s.value().middle());
+        let derivatives = self.surface.derivatives(middle[0], middle[1], MAX_DERIVATIVE_ORDER);
+        let [x, y] = [0, 1].map(|i| powers(uv[i].minus(Jet::constant(Range::point(middle[i])))));
         // The highest mixed partials take their bounds on the whole
         // rectangle. Different arguments can use different values.
         // Differentiation by one coordinate gives the expansion of
@@ -147,7 +157,7 @@ impl Taylor {
                     let coefficient = if i + j == order {
                         self.remainder[a + i]
                     } else {
-                        Range::coordinates_of(self.derivatives.at(a + i, b + j))
+                        Range::coordinates_of(derivatives.at(a + i, b + j))
                     };
                     sum = sum.plus(Jet3::constant(coefficient).times(p.times(q)));
                 }
@@ -183,7 +193,8 @@ struct Guide<'a> {
 enum Path {
     Closed(CurveMap),
     /// Point, tangent and distance travelled have separate Taylor
-    /// remainders over the interval.
+    /// remainders over the interval. Point and tangent expand about the middle of each argument, the distance
+    /// travelled about the middle of the interval, whose `derivatives` it takes.
     Enclosed {
         derivatives: CurveDerivatives,
         bounds: [[Range; 3]; TERMS],
@@ -247,14 +258,16 @@ fn evaluate<const K: usize, const N: usize>(
 
 impl Course for Guide<'_> {
     fn point_and_tangent<const N: usize>(&self, u: Jet<Range, N>) -> [Jet3<Range, N>; 2] {
-        let (derivatives, bounds) = match &self.path {
+        let bounds = match &self.path {
             Path::Closed(map) => {
                 let [point, tangent, _] = map.at(u);
                 return [point, tangent];
             }
-            Path::Enclosed { derivatives, bounds } => (derivatives, bounds),
+            Path::Enclosed { bounds, .. } => bounds,
         };
-        let delta = u.minus(Jet::constant(Range::point(self.interval.middle())));
+        let middle = u.value().middle();
+        let derivatives = self.curve.derivatives(middle, MAX_DERIVATIVE_ORDER);
+        let delta = u.minus(Jet::constant(Range::point(middle)));
         let coordinate = |i: usize| {
             let [p, a, b, c] = [0, 1, 2, 3].map(|k| Range::point(derivatives.at(k).component(i)));
             let fourth = bounds[NEXT_DERIVATIVE_ORDER - 1][i];
@@ -379,8 +392,7 @@ mod tests {
         for side in [NormalSide::Negative, NormalSide::Positive] {
             let chart = Local::new(&wall, side, [c - step, c, c + step]).unwrap();
             assert!(matches!(chart.map, Map::Closed(SurfaceMap::Polynomial(_), _)));
-            let derivatives = wall.derivatives(c.x, c.y, MAX_DERIVATIVE_ORDER);
-            let general = Taylor::new(&wall, side, chart.region, c, derivatives).unwrap();
+            let general = Taylor::new(&wall, side, chart.region).unwrap();
             for point in [c - step, c, c + step] {
                 for variable in 0..2 {
                     let uv = [0, 1].map(|i| {
@@ -406,6 +418,83 @@ mod tests {
             }
             let outside = Jet::<_, 2>::constant(Range::point(1.0));
             assert!(chart.at([outside; 2]).is_none());
+        }
+    }
+
+    /// The width of the coordinates of an enclosure of points.
+    fn widest(points: &[Jet3<Range, 1>]) -> f64 {
+        points
+            .iter()
+            .flat_map(|p| p.ranges(0))
+            .map(|r| r.hi() - r.lo())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn a_taylor_chart_at_a_place_holds_the_partials_there_wherever_the_place_lies_in_its_region() {
+        // A bicubic bump: its partials of the fourth order, the remainder, do not vanish.
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).unwrap());
+        let points = (0..4)
+            .flat_map(|i| (0..4).map(move |j| (i, j)))
+            .map(|(i, j)| Vec3::new(i as f64, j as f64, f64::from(u8::from((i + j) % 3 == 0)) / 4.0))
+            .collect();
+        let wall = Surface::Nurbs(NurbsSurface::new(knots.clone(), knots, points, vec![]).unwrap().into());
+        let region = Box2::new(Vec2::new(0.25, 0.25), Vec2::new(0.75, 0.75));
+        let chart = Taylor::new(&wall, NormalSide::Positive, region).unwrap();
+        let data = |(p, f): (Jet3<Range, 1>, Form<1>)| [p, f.normal, f.columns[0], f.columns[1], f.columns[2]];
+        let at = |q: Vec2| data(chart.at([q.x, q.y].map(|x| Jet::constant(Range::point(x)))).unwrap());
+        // The special case, a place, against the general one, the whole region: the place holds the partials there to
+        // rounding, at the middle of the region as at its corner, and shares them with the region.
+        let whole = data(chart.at([Jet::constant(Range::new(0.25, 0.75)); 2]).unwrap());
+        let resolution = 1e-12;
+        for q in [Vec2::new(0.5, 0.5), Vec2::new(0.25, 0.75), Vec2::new(0.75, 0.25)] {
+            let here = at(q);
+            assert!(widest(&here) < resolution, "{q:?}: {}", widest(&here));
+            for (a, b) in here.iter().zip(&whole) {
+                for (x, y) in a.ranges(0).into_iter().zip(b.ranges(0)) {
+                    assert!(x.meet_exact(y).is_some(), "{x:?} {y:?}");
+                }
+            }
+            let exact = wall.derivatives(q.x, q.y, 1);
+            let point = here[0].ranges(0);
+            for (r, x) in point
+                .into_iter()
+                .zip([exact.at(0, 0).x, exact.at(0, 0).y, exact.at(0, 0).z])
+            {
+                assert!(r.lo() <= x + resolution && x - resolution <= r.hi(), "{r:?} {x}");
+            }
+        }
+        assert!(widest(&whole) > resolution);
+    }
+
+    #[test]
+    fn an_enclosed_guide_at_a_place_holds_its_point_and_tangent_there() {
+        // A quarter circle as a rational quadratic has no closed form of a polynomial: the guide is enclosed.
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).unwrap());
+        let points = vec![Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+        let curve = Curve::Nurbs(Arc::new(crate::nurbs::NurbsCurve::new(knots, points, weights).unwrap()));
+        let interval = Range::new(0.25, 0.75);
+        let guide = Guide::new(&curve, interval).unwrap();
+        assert!(matches!(guide.path, Path::Enclosed { .. }));
+        let resolution = 1e-12;
+        let whole = guide.point_and_tangent(Jet::<_, 1>::constant(interval));
+        for u in [0.25, 0.4, 0.75] {
+            let here = guide.point_and_tangent(Jet::<_, 1>::constant(Range::point(u)));
+            assert!(widest(&here) < resolution, "{u}: {}", widest(&here));
+            let exact = curve.derivatives(u, 1);
+            for (k, (enclosure, reference)) in here.iter().zip(&whole).enumerate() {
+                let value = exact.at(k);
+                for ((r, w), x) in enclosure
+                    .ranges(0)
+                    .into_iter()
+                    .zip(reference.ranges(0))
+                    .zip([value.x, value.y, value.z])
+                {
+                    assert!(w.meet_exact(r).is_some(), "{u}: {r:?} {w:?}");
+                    assert!(r.lo() <= x + resolution && x - resolution <= r.hi(), "{u}: {r:?} {x}");
+                }
+            }
         }
     }
 }

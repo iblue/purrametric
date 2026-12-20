@@ -4112,8 +4112,10 @@ fn verify_springs(pieces: &mut [TracedPiece], world: &World) -> Result<(), Blend
     for zone in proven {
         zones.push(zone?);
     }
-    for (pair, zone) in checks.chunks_exact(2).zip(zones.chunks_exact(2)) {
-        pieces[pair[0].0].zones = Some(Arc::new([zone[0], zone[1]]));
+    let (pairs, _) = checks.as_chunks::<2>();
+    let (sides, _) = zones.as_chunks::<2>();
+    for ([(i, _), _], &both) in pairs.iter().zip(sides) {
+        pieces[*i].zones = Some(Arc::new(both));
     }
     Ok(())
 }

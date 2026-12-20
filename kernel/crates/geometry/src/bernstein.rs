@@ -2879,7 +2879,7 @@ mod tests {
                 );
             }
             for corner in 0..4_usize {
-                let sign = |i: usize| if (i + corner) % 2 == 0 { 1.0 } else { -1.0 };
+                let sign = |i: usize| if (i + corner).is_multiple_of(2) { 1.0 } else { -1.0 };
                 let chosen: Vec<Vec3> = (0..6)
                     .map(|i| {
                         Vec3::new(middles[i][0], middles[i][1], middles[i][2])
