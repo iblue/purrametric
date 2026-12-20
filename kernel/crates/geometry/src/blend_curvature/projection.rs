@@ -77,8 +77,12 @@ impl Grid {
 
     /// One factorization per refinement. The samples and free indices stay
     /// fixed in v as the original joints move, so the same projection applies
-    /// to the positions and their derivatives at every station.
-    fn projector<'a>(&self, basis: &'a KnotVector) -> Result<impl FnMut(&[Piece]) -> Controls + use<'a>, SolveError> {
+    /// to the positions and their derivatives at every station. The projection of a station changes nothing that
+    /// another one reads, so stations may be projected side by side.
+    fn projector<'a>(
+        &self,
+        basis: &'a KnotVector,
+    ) -> Result<impl Fn(&[Piece]) -> Controls + Sync + use<'a>, SolveError> {
         let knots = basis.knots();
         let count = basis.count();
         let samples = FIT_SAMPLES_PER_SPAN * (self.breaks.len() - 1);
@@ -91,12 +95,9 @@ impl Grid {
         let mut layings = vec![ControlLaying::Free; count];
         layings[..=DEGREE].fill(ControlLaying::Held(Vec3::ZERO));
         layings[count - DEGREE - 1..].fill(ControlLaying::Held(Vec3::ZERO));
-        let mut projection = SplineProjection::new(DEGREE, knots.to_vec(), false, &layings, &ts)?;
-        let mut values = [0, 1].map(|_| Vec::with_capacity(samples));
+        let projection = SplineProjection::new(DEGREE, knots.to_vec(), false, &layings, &ts)?;
         Ok(move |reference: &[Piece]| {
-            for row in &mut values {
-                row.clear();
-            }
+            let mut values = [0, 1].map(|_| Vec::with_capacity(samples));
             for &t in &ts {
                 let r = reference
                     .iter()
@@ -110,7 +111,7 @@ impl Grid {
             }
             // The held blossom fixes both end polynomials over their continuations.
             [0, 1].map(|k| {
-                projection.set_held(|j| {
+                let held = |j| {
                     let end = if j <= DEGREE {
                         reference.first()
                     } else {
@@ -118,8 +119,8 @@ impl Grid {
                     }
                     .expect("each reference includes both transitions");
                     end[k].blossom(&knots[j + 1..=j + DEGREE])
-                });
-                projection.solve_points(&values[k]).0
+                };
+                projection.solve_points_held(held, &values[k]).0
             })
         })
     }
@@ -368,9 +369,8 @@ struct Projected {
 
 impl Projected {
     /// The projections of the stations `stations` with the pieces `references` onto `basis` of `grid`, in their order:
-    /// those kept in `kept` from there; the others projected by one factorization one after the other, compared with
-    /// their references ([`Projected::compared`]) side by side on the threads of the pool ([`pm_trace::map_slots`]),
-    /// and kept.
+    /// those kept in `kept` from there; the others projected by one factorization and compared with their references
+    /// ([`Projected::compared`]), side by side on the threads of the pool ([`pm_trace::map_slots`]), and kept.
     ///
     /// # Preconditions
     /// As for [`CurvatureFit::project`]; `references` holds the pieces of each station, `basis` is the basis of `grid`.
@@ -395,12 +395,13 @@ impl Projected {
             .collect();
         let missing: Vec<usize> = (0..stations.len()).filter(|&i| found[i].is_none()).collect();
         if !missing.is_empty() {
-            let mut project = grid.projector(basis)?;
-            let rows: Vec<(usize, Controls)> = missing.iter().map(|&i| (i, project(&references[i]))).collect();
-            let compared = pm_trace::map_slots(pm_trace::Module::Geometry, &rows, |(i, row)| {
-                Self::compared(row, basis, &references[*i], domain)
+            let project = grid.projector(basis)?;
+            let projected = pm_trace::map_slots(pm_trace::Module::Geometry, &missing, |&i| {
+                let row = project(&references[i]);
+                let (spans, held) = Self::compared(&row, basis, &references[i], domain);
+                (row, spans, held)
             });
-            for ((i, row), (spans, held)) in rows.into_iter().zip(compared) {
+            for (&i, (row, spans, held)) in missing.iter().zip(projected) {
                 let station = &stations[i];
                 let projected = Arc::new(Self { row, spans, held });
                 found[i] = Some(kept.0.get_or_build(
