@@ -7,8 +7,32 @@
 // the error `stopped`; the session lives on, unchanged by it.
 import { type CancellableTransport, TransportError } from './transport';
 
-/** Creates the id of a new session, e.g. `crypto.randomUUID`. */
+/** Creates the id of a new session, e.g. `randomSessionId`. */
 export type NewSessionId = () => string;
+
+/**
+ * The random bytes of a session id: 128 bits, as many as a UUID carries, so that two transports never draw the same id.
+ */
+const SESSION_ID_BYTES = 16;
+
+/** The radix of the hexadecimal digits a session id is written in. */
+const HEX_RADIX = 16;
+
+/** The digits of one byte in hexadecimal. */
+const HEX_DIGITS_PER_BYTE = 2;
+
+/**
+ * Draws a new session id: `SESSION_ID_BYTES` random bytes from `crypto.getRandomValues`, as lowercase hexadecimal.
+ * Unlike `crypto.randomUUID`, which a browser offers only to secure contexts, it also works on a page served over plain
+ * HTTP from another machine.
+ *
+ * # Preconditions
+ * Runs where the Web Crypto API is available (browsers, webviews, Node).
+ */
+export function randomSessionId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(SESSION_ID_BYTES));
+  return Array.from(bytes, (byte) => byte.toString(HEX_RADIX).padStart(HEX_DIGITS_PER_BYTE, '0')).join('');
+}
 
 /** Carries exchanges and stops to a native kernel that hosts sessions by id. */
 export interface SessionChannel {
@@ -55,7 +79,7 @@ export class SessionTransport implements CancellableTransport {
    * Creates the transport with a new session.
    *
    * # Preconditions
-   * `newSession` returns ids no other transport uses (UUIDs).
+   * `newSession` returns ids no other transport uses (e.g. `randomSessionId`).
    */
   constructor(channel: SessionChannel, newSession: NewSessionId) {
     this.#channel = channel;

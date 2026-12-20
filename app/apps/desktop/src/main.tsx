@@ -9,6 +9,7 @@ import {
   EarlierKernel,
   ipcChannel,
   keyValueAutosave,
+  randomSessionId,
   safeStorage,
   SessionTransport,
 } from '@purrametric/kernel-client';
@@ -28,7 +29,7 @@ if (!root) {
 const storage = safeStorage(() => window.localStorage);
 const windowStorage = safeStorage(() => window.sessionStorage);
 const app = createApp({
-  transport: new SessionTransport(ipcChannel(invoke), () => crypto.randomUUID()),
+  transport: new SessionTransport(ipcChannel(invoke), randomSessionId),
   storage: keyValueAutosave(storage),
   library: indexedDbLibrary(
     () => window.indexedDB,
