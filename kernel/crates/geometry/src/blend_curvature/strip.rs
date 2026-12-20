@@ -59,7 +59,8 @@ impl CurvatureBounds {
 
     /// Transfer the comparison to a refinement of the same rows.
     /// For each u control compare the v polynomials and their first
-    /// derivatives. The Bernstein weights in u sum to one throughout.
+    /// derivatives ([`refinement_change`]), the rows side by side on the
+    /// threads of the pool. The Bernstein weights in u sum to one throughout.
     /// A change in the derivative can reduce its component along
     /// any unit reference tangent by at most the length of the change.
     fn on_refinement(
@@ -69,46 +70,19 @@ impl CurvatureBounds {
         rows: impl Iterator<Item = f64>,
         centre_gap: UpperBound,
     ) -> Option<Self> {
-        use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
-        use crate::{Patch, Segment};
-        use pm_numerics::compare_exact;
+        let rows: Vec<f64> = rows.collect();
+        let changes = pm_trace::map_slots_until(
+            pm_trace::Module::Geometry,
+            &rows,
+            |&u| refinement_change(source, joined, u),
+            Option::is_none,
+        );
         let mut position = centre_gap;
         let mut speed = UpperBound::ZERO;
-        for u in rows {
-            let mut row = source.patch_row(u).peekable();
-            for patch in joined.patch_row(u) {
-                let r = patch.region();
-                let span = Range::new(r.min.y, r.max.y);
-                while compare_exact(row.peek()?.region().max.y, span.lo(), "ordered knots of the refinement")
-                    != std::cmp::Ordering::Greater
-                {
-                    row.next();
-                }
-                let old = row.peek()?;
-                let before = old.region();
-                if !equal_exact(
-                    &(before.min.x, before.max.x),
-                    &(r.min.x, r.max.x),
-                    "preserve each u interval",
-                ) || !equal_exact(
-                    &Range::new(before.min.y, before.max.y).meet_exact(span),
-                    &Some(span),
-                    "each refined patch lies in one original patch",
-                ) {
-                    return None;
-                }
-                for i in 0..=PIECE_DEGREE {
-                    let line = |p: &Patch| {
-                        let rect = p.region();
-                        let points = std::array::from_fn::<_, PIECE_POINTS, _>(|j| p.point(i, j));
-                        Segment::polynomial(rect.min.y, rect.max.y, &points)
-                    };
-                    let [gap, change] =
-                        line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _, _| {});
-                    position = position.larger(gap);
-                    speed = speed.larger(change);
-                }
-            }
+        for change in changes {
+            let [gap, rate] = change?;
+            position = position.larger(gap);
+            speed = speed.larger(rate);
         }
         let forward = self.forward.minus(speed);
         let (lo, hi) = joined.v_knots().range();
@@ -187,6 +161,60 @@ impl CurvatureBounds {
         let [a, b] = self.reach.map(|r| Range::point(1.0).plus(Range::point(r.value())).lo());
         Range::new(-a, b)
     }
+}
+
+/// The largest separation and the largest change of the first derivative in v, in that order, between the row of
+/// `source` at `u` and the patches of `joined` on that row, which refines it: per patch of `joined` and each of its
+/// polynomial lines in v, the line of the patch of `source` that holds it, compared over the span of the patch. None
+/// where a patch of `joined` has another u interval than the row of `source`, or lies in no single patch of it.
+///
+/// # Preconditions
+/// Both nets are polynomial biquintics, and `u` lies in their knot domains in u.
+///
+/// # Cost
+/// One extraction of the row of each net and, per patch of `joined`, six comparisons of two quintics over a part
+/// ([`Segment::compare_polynomial_controls_over`]); fixed buffers on the stack besides the rows.
+fn refinement_change(source: &NurbsSurface, joined: &NurbsSurface, u: f64) -> Option<[UpperBound; 2]> {
+    use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
+    use crate::{Patch, Segment};
+    use pm_numerics::compare_exact;
+    let mut position = UpperBound::ZERO;
+    let mut speed = UpperBound::ZERO;
+    let mut row = source.patch_row(u).peekable();
+    for patch in joined.patch_row(u) {
+        let r = patch.region();
+        let span = Range::new(r.min.y, r.max.y);
+        while compare_exact(row.peek()?.region().max.y, span.lo(), "ordered knots of the refinement")
+            != std::cmp::Ordering::Greater
+        {
+            row.next();
+        }
+        let old = row.peek()?;
+        let before = old.region();
+        if !equal_exact(
+            &(before.min.x, before.max.x),
+            &(r.min.x, r.max.x),
+            "preserve each u interval",
+        ) || !equal_exact(
+            &Range::new(before.min.y, before.max.y).meet_exact(span),
+            &Some(span),
+            "each refined patch lies in one original patch",
+        ) {
+            return None;
+        }
+        for i in 0..=PIECE_DEGREE {
+            let line = |p: &Patch| {
+                let rect = p.region();
+                let points = std::array::from_fn::<_, PIECE_POINTS, _>(|j| p.point(i, j));
+                Segment::polynomial(rect.min.y, rect.max.y, &points)
+            };
+            let [gap, change] =
+                line(old).compare_polynomial_controls_over::<2>(&line(&patch), span.ends(), |_, _, _| {});
+            position = position.larger(gap);
+            speed = speed.larger(change);
+        }
+    }
+    Some([position, speed])
 }
 
 /// End data of an open strip in its original coordinates. The three
@@ -411,7 +439,8 @@ impl CurvatureStrip {
     /// # Cost
     /// O(rows × columns) new controls and the cost of transverse
     /// knot insertion and the regularity check. Transferring motion
-    /// bounds visits each patch once with fixed-size stack buffers.
+    /// bounds visits each patch once with fixed-size stack buffers, the
+    /// rows side by side on the threads of the pool.
     ///
     /// # Examples
     /// ```
@@ -712,5 +741,65 @@ impl CurvatureStrip {
             rows,
             images,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_numerics::Vec3;
+
+    use super::*;
+
+    /// The degree of the nets of a strip in both directions.
+    const DEGREE: usize = 5;
+
+    /// A clamped quintic basis over [a, b] with the inner knots `inner`, each once.
+    fn basis(a: f64, b: f64, inner: &[f64]) -> Arc<KnotVector> {
+        let knots = [vec![a; DEGREE + 1], inner.to_vec(), vec![b; DEGREE + 1]].concat();
+        Arc::new(KnotVector::new(DEGREE, knots, false).unwrap())
+    }
+
+    /// A biquintic bump over [0, 1] × [−1, 1] in one patch.
+    fn bump() -> NurbsSurface {
+        let points = (0..=DEGREE)
+            .flat_map(|i| (0..=DEGREE).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                let height = f64::from(u8::from((i * j) % 4 == 1)) / 8.0;
+                Vec3::new(i as f64 / 5.0, -1.0 + 2.0 * j as f64 / 5.0, height)
+            })
+            .collect();
+        NurbsSurface::new(basis(0.0, 1.0, &[]), basis(-1.0, 1.0, &[]), points, Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn a_refined_row_changes_by_rounding_and_a_moved_control_by_no_more_than_its_move() {
+        let net = bump();
+        let rounding = 1e-12;
+        // The special case, the net itself, against the general one, a refinement in v: both leave the row as it is,
+        // to rounding.
+        let refined = net
+            .refined(net.u_knots().clone(), basis(-1.0, 1.0, &[-0.25, 0.5]))
+            .unwrap();
+        for joined in [&net, &refined] {
+            let [gap, change] = refinement_change(&net, joined, 0.5).unwrap();
+            assert!(
+                gap.value() < rounding && change.value() < rounding,
+                "{gap:?} {change:?}"
+            );
+        }
+        // A control of the refinement moved by `step`: the row changes, by no more than the move.
+        let step = 1.0 / 64.0;
+        let mut points = refined.points().to_vec();
+        points[2 * refined.v_knots().count() + 3] = points[2 * refined.v_knots().count() + 3] + Vec3::Z * step;
+        let moved =
+            NurbsSurface::new(refined.u_knots().clone(), refined.v_knots().clone(), points, Vec::new()).unwrap();
+        let [gap, change] = refinement_change(&net, &moved, 0.5).unwrap();
+        assert!(gap.value() > rounding && gap.value() <= step + rounding, "{gap:?}");
+        assert!(change.value() > rounding, "{change:?}");
+        // A net cut in u has rows of another u interval: no transfer.
+        let cut = net.refined(basis(0.0, 1.0, &[0.25]), net.v_knots().clone()).unwrap();
+        assert!(refinement_change(&net, &cut, 0.5).is_none());
     }
 }
