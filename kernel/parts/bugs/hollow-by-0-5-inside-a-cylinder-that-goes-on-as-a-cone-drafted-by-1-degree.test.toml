@@ -1,0 +1,20 @@
+description = "A circle of radius 10 extruded by 20 to each side, the first side drafted inwards by 1°: a cylinder that goes on as a narrowing cone, which meet in a ring without vertices, creased by 0.017 rad. Hollowed inside by 0.5 with the end of the cylinder open. The ring closes nowhere: the images of its places under the two faces part by 8.7e-3 all around, and the walls meet where the offsets of the cylinder and the cone cut. Taken as its image, the ring was lost."
+
+# Checked by hand: open at the end of the cylinder, the cylinder, the cone and the end of the cone each keep their
+# image, with the rim between the cylinder and its image: 7 faces, 6 rings, no vertices. The offsets of the cylinder
+# (radius 9.5) and of the cone meet at z = −0.5 · (1/cos 1° − 1) / tan 1° = −4.36e-3, below the ring at z = 0. The
+# solid less the region within those offsets and the offset end of the cone has by the closed form the volume
+# 1346.0031890378723, the centroid at z = 1.82386855290420 and the area 5415.415289438446, each to 1e-14 of these; the
+# 112 such hollows from 0.1° to 10°, narrowing and widening, inside and outside, by 0.2 to 2, match the closed form to
+# 3e-13 and the earlier kernel bit for bit.
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 7
+edges = 6
+vertices = 0
+genus = 0
+volume = 1346.0031890378725
+area = 5415.415289438447
+centroid = [0.0000000000000005799581832696525, -0.0000000000000017108766406454751, 1.8238685529041723]

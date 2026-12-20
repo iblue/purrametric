@@ -39,12 +39,13 @@ pub use continuity::{
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
-pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
+pub use mesh::{BoundaryMesh, FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use nearest::NearestPoint;
 pub use surface_curvature::{
     CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
     PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,
 };
+pub use tessellate::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
 use pm_geometric_algorithms::IntersectionError;
@@ -617,6 +618,29 @@ pub trait AnalysisWorld {
     /// [`AnalysisFaceRef::mesh`] tessellates the body of each face asked).
     fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh>;
 
+    /// The triangulation of the boundary of every face of `faces` alone, in their order: what each covers of its
+    /// surface, without a point inside it. For whoever needs the region and not the shape of the surface in it, at a
+    /// cost that depends on the faces asked alone.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces, each with the chord it samples its boundary from (at most the chord of `quality`; a finer
+    ///   one where its boundary crossed where it was used, [`finer_boundary_chord`]); they share the samples of the
+    ///   edges between them, each edge at the finest chord of its faces, and no other face at such an edge is asked
+    ///   for its own.
+    /// - `quality`: how far the polylines of the edges may turn from point to point, and the chord of the faces that
+    ///   ask for no finer one.
+    ///
+    /// # Returns
+    /// One triangulation per face of `faces`.
+    ///
+    /// # Preconditions
+    /// The faces exist, each once; as for [`Tessellation::new`], their loops are closed.
+    ///
+    /// # Cost
+    /// One or two triangulations of the boundary per face of `faces`, spread over the threads; none of any other face
+    /// of their bodies.
+    fn boundary_meshes(&self, faces: &[(FaceId, f64)], quality: MeshQuality) -> Vec<BoundaryMesh>;
+
     /// The volume, the centroid and the inertia tensor about the centroid (density 1) of the region the faces `faces`
     /// enclose, by the divergence theorem over them as [`AnalysisBodyRef::mass_properties`] takes it over the faces of
     /// a solid, which is this for all faces of the solid: e.g. the region two solids share, bounded by pieces of the
@@ -1024,6 +1048,10 @@ impl AnalysisWorld for World {
 
     fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh> {
         mesh::meshes_of(self, faces, quality)
+    }
+
+    fn boundary_meshes(&self, faces: &[(FaceId, f64)], quality: MeshQuality) -> Vec<BoundaryMesh> {
+        mesh::boundary_meshes_of(self, faces, quality)
     }
 
     fn enclosed_mass_properties(&self, faces: &[FaceId], target: f64) -> Result<MassProperties, SolveError> {

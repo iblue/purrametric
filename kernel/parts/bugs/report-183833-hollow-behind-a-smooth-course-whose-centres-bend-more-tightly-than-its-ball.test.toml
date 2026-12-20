@@ -1,0 +1,24 @@
+description = "Bug report 2026-12-19-183833: a spout lofted along a spline and joined to a lofted belly, the joint rounded with a smooth course from 16 to 8 between two control places, hollowed by 2 inward with the top of the belly and the end of the spout open. At the crotch the centres of the balls run on a path bent with a radius of 15.25 against the ball of 15.91 there, which leaves the round a radius of curvature of 0.09 towards the wall. The wall would reach its centre of curvature there and is no surface, so the Hollow is refused."
+
+# Checked by hand: the refusal on exact cross sections of the round near the crotch (u = 61.49): the centres run on a
+# path of the radius 15.2478 against the ball of 15.9102, the radius of curvature of the round towards the wall is
+# 0.0923 (0.0922 on its fit), and moved by 2 it is no surface. The body is the solid before the Hollow: the belly of
+# four sides, top and bottom, the side and the end of the spout, two pieces of the round (10 faces); 12 edges and 8
+# vertices of the belly, the end of the spout, the two contact rings in two pieces each and the two cross edges between
+# the pieces (19 edges, 12 vertices). Its volume lies between that of the round of 12 to 11 and that of 16 throughout,
+# near the latter, as the course has 16 at the crotch, where the wedge between the spout and the belly is narrowest.
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.SurfaceEnds"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 19
+vertices = 12
+genus = 0
+volume = 634733.1079837601
+area = 42435.44930542777
+centroid = [3.13128201748313, -0.0024054897215140983, 52.50104340580996]

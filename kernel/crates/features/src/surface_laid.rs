@@ -26,26 +26,35 @@
 //! is computed, no such bending is known, and every corner moves straight from its point on the Faces to its point in
 //! the flat, on every turn its point on that turn.
 //!
-//! **Regions.** A region of the sketch ([`SurfaceRegions`]) is laid on the laid Faces. Each mesh of the imprint is
-//! translated by whole periods into the parameter layout of its patch before the flattening maps it. The triangles
-//! of the laid Faces cut these meshes in the flat ([`overlay`]). Each corner of a region has weights in one of
-//! those triangles. Interpolating with the same weights in the flat, on the Faces and at every stage keeps the
-//! region on the triangles the view shows. A Face with the same boundary before and after the imprint has the same
-//! mesh, so its pieces are the triangles of the laid Face, without a second mesh and overlay.
+//! **Regions.** A region of the sketch ([`SurfaceRegions`]) is laid on the laid Faces: it consists of their triangles,
+//! whole where its boundary does not touch them and cut where it does ([`OverlayBase::within`]). Each corner of a
+//! region has weights in one of those triangles. Interpolating with the same weights in the flat, on the Faces and at
+//! every stage keeps the region on the triangles the view shows, so a region is as fine as the laid Faces are and needs
+//! no mesh of its own: only its boundary, the lanes of its Faces of the imprint sampled to the quality of the view
+//! ([`AnalysisWorld::boundary_meshes`]), translated by whole periods into the parameter layout of the patch and laid
+//! onto the main turn ([`Flattening::laid_region`](pm_geometric_algorithms::Flattening::laid_region)). All regions
+//! share the samples, so that two beside each other meet. Where two sides of the boundary of a Face cross in the flat,
+//! because they lie closer than the chord, that Face asks for its boundary from a finer chord, as a Face whose loops
+//! cross in its parameters does ([`finer_boundary_chord`]), until none cross. A Face with the same boundary before and
+//! after the imprint is the laid Face, whose triangles are its pieces.
 //!
 //! **Cost** per Face its mesh and that of [`Flattening::laid_mesh`](pm_geometric_algorithms::Flattening::laid_mesh),
 //! three normals per laid triangle, and per Edge of a join one polyline laid
 //! ([`Flattening::laid_polyline`](pm_geometric_algorithms::Flattening::laid_polyline)); everything is allocated anew. A
-//! stage costs one point and one normal per corner, three normals per triangle and one point per corner and turn. A
-//! region costs per Face of the imprint its mesh, a shift in place per corner where the layout moved, the laying
-//! of the mesh and the overlay.
+//! stage costs one point and one normal per corner, three normals per triangle and one point per corner and turn. The
+//! regions cost per laid Face the curves cut the preparation of its triangles, and per Face of the imprint on it the
+//! triangulation of its boundary and the cut of the triangles its boundary touches; no other Face of the Body costs
+//! anything.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
-use pm_analysis::{AnalysisFaceRef, AnalysisWorld, MeshQuality};
-use pm_geometric_algorithms::{LaidMesh, LargestChange, Overlay, OverlayCorner, overlay};
+use pm_analysis::{AnalysisFaceRef, AnalysisWorld, MeshQuality, finer_boundary_chord};
+use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::{LaidMesh, LargestChange, Overlay, OverlayBase, OverlayCorner, TriangulationError};
 use pm_numerics::{Transform, Vec2, Vec3, compare_exact, equal_exact};
 use pm_topology::{Direction, EdgeId, FaceId, FaceRef, World};
+use pm_trace::Module;
 
 use crate::reference::Located;
 use crate::state::State;
@@ -351,8 +360,8 @@ impl LaidRegion {
 
 impl SurfaceRegions {
     /// The regions laid on `laid`, the Faces of `placement` laid into the flat, each in the order of
-    /// [`SurfaceRegions::regions`] (module doc), their Faces of the imprint meshed at `quality`. A Face of a region on
-    /// a patch whose Face `laid` leaves out is left out of it.
+    /// [`SurfaceRegions::regions`] (module doc), their boundaries sampled at `quality`. A Face of a region on a patch
+    /// whose Face `laid` leaves out is left out of it.
     ///
     /// # Preconditions
     /// These regions were found on `placement`, and `laid` are its Faces laid in the state they were found on.
@@ -360,22 +369,18 @@ impl SurfaceRegions {
     /// # Cost
     /// See the module.
     pub fn laid(&self, placement: &SurfacePlacement, laid: &LaidFaces, quality: MeshQuality) -> Vec<LaidRegion> {
-        let flattening = placement.flattening();
         let place_of = |patch: usize| laid.faces.iter().position(|l| l.face == patch);
-        let as_it_was =
-            |face: FaceId, patch: usize| same_boundary(self.input().face(self.faces()[patch]), self.world().face(face));
-        // The Faces of the imprint that are no longer the Faces as they were, meshed at once: a Face is meshed with
-        // the Faces of its Body, so one by one each would mesh that Body again.
-        let mut changed: Vec<FaceId> = self
+        let cut: Vec<CutFace> = self
             .regions()
             .iter()
             .flat_map(|region| &region.faces)
-            .filter(|&&(face, patch)| place_of(patch).is_some() && !as_it_was(face, patch))
-            .map(|&(face, _)| face)
+            .filter(|&&(face, patch)| !same_boundary(self.input().face(self.faces()[patch]), self.world().face(face)))
+            .filter_map(|&(face, patch)| {
+                let place = place_of(patch)?;
+                Some(CutFace { face, patch, place })
+            })
             .collect();
-        changed.sort_unstable();
-        changed.dedup();
-        let meshes = self.world().meshes(&changed, quality);
+        let cut = self.cut(placement, laid, &cut, quality);
         self.regions()
             .iter()
             .map(|region| {
@@ -384,28 +389,18 @@ impl SurfaceRegions {
                     let Some(place) = place_of(patch) else {
                         continue;
                     };
-                    let base = &laid.faces[place];
-                    let pieces = if as_it_was(face, patch) {
-                        // The Face of the region is the Face as it was: its mesh is that of the laid Face, whose
-                        // triangles are the pieces.
-                        whole(&base.triangles)
-                    } else {
-                        let at = changed
-                            .binary_search(&face)
-                            .expect("every Face of a region that is no longer as it was is among those meshed");
-                        let mut mesh = meshes[at].clone();
-                        if let Some(shift) = self.mesh_shift(face) {
-                            for uv in &mut mesh.uvs {
-                                *uv = *uv + shift;
-                            }
+                    // A Face the curves do not cut is the Face as it was: its mesh is that of the laid Face, whose
+                    // triangles are the pieces.
+                    let uncut;
+                    let pieces = match cut.get(&face) {
+                        Some(pieces) => pieces,
+                        None => {
+                            uncut = whole(&laid.faces[place].triangles);
+                            &uncut
                         }
-                        let cover = flattening.laid_mesh(patch, &mesh.uvs, &mesh.triangles);
-                        overlay(&base.flat, &base.triangles, &cover.flat, &cover.triangles)
                     };
                     let first = laid_region.corners.len() as u32;
-                    laid_region
-                        .corners
-                        .extend(pieces.corners.into_iter().map(|c| (place, c)));
+                    laid_region.corners.extend(pieces.corners.iter().map(|&c| (place, c)));
                     laid_region
                         .triangles
                         .extend(pieces.triangles.iter().map(|&i| first + i));
@@ -413,6 +408,77 @@ impl SurfaceRegions {
                 laid_region
             })
             .collect()
+    }
+
+    /// The pieces of the laid Faces under the Faces `faces` of the imprint, by Face: their boundaries sampled together
+    /// at `quality`, a Face whose boundary crosses itself in the flat again from a finer chord
+    /// ([`finer_boundary_chord`]) until none does (module doc).
+    ///
+    /// Raises [`BugKind::Inconsistent`] with the names of the Faces whose boundaries still cross at the finest chord,
+    /// at which the loops of a valid Face do not.
+    fn cut(
+        &self,
+        placement: &SurfacePlacement,
+        laid: &LaidFaces,
+        faces: &[CutFace],
+        quality: MeshQuality,
+    ) -> BTreeMap<FaceId, Overlay> {
+        let mut bases: BTreeMap<usize, OverlayBase> = BTreeMap::new();
+        for cut in faces {
+            let on = &laid.faces[cut.place];
+            bases
+                .entry(cut.place)
+                .or_insert_with(|| OverlayBase::new(&on.flat, &on.triangles));
+        }
+        let mut asked: Vec<(FaceId, f64)> = faces.iter().map(|cut| (cut.face, quality.chord())).collect();
+        loop {
+            let boundaries = self.world().boundary_meshes(&asked, quality);
+            let mut pieces = BTreeMap::new();
+            let mut finest = Vec::new();
+            let mut crossed = false;
+            for ((cut, mut boundary), (_, chord)) in faces.iter().zip(boundaries).zip(&mut asked) {
+                if let Some(shift) = self.mesh_shift(cut.face) {
+                    for uv in &mut boundary.uvs {
+                        *uv = *uv + shift;
+                    }
+                }
+                let region = placement
+                    .flattening()
+                    .laid_region(cut.patch, &boundary.uvs, &boundary.triangles);
+                let base = bases
+                    .get(&cut.place)
+                    .expect("every laid Face under a cut Face has its base");
+                match base.within(&region) {
+                    Ok(overlay) => {
+                        pieces.insert(cut.face, overlay);
+                    }
+                    Err(TriangulationError::Crossing) => {
+                        crossed = true;
+                        match finer_boundary_chord(*chord) {
+                            Some(finer) => *chord = finer,
+                            None => finest.push(self.world().face(cut.face).name().clone()),
+                        }
+                    }
+                    Err(TriangulationError::Open) => Bug::raise(
+                        BugKind::Inconsistent,
+                        Module::Features,
+                        vec![self.world().face(cut.face).name().clone()],
+                        "a laid triangle cut by the boundary of a region bounds nothing".to_string(),
+                    ),
+                }
+            }
+            if !finest.is_empty() {
+                Bug::raise(
+                    BugKind::Inconsistent,
+                    Module::Features,
+                    finest,
+                    "the boundaries of regions cross in the flat at the finest chord".to_string(),
+                );
+            }
+            if !crossed {
+                return pieces;
+            }
+        }
     }
 
     /// The Faces of `placement` laid into the flat ([`SurfacePlacement::laid_faces`]) as they lie in the state these
@@ -430,6 +496,15 @@ impl SurfaceRegions {
             quality,
         )
     }
+}
+
+/// A Face of the imprint that the curves of the sketch cut out of a Face of the placement: the patch that Face is, and
+/// its place among the laid Faces.
+#[derive(Clone, Copy, Debug)]
+struct CutFace {
+    face: FaceId,
+    patch: usize,
+    place: usize,
 }
 
 /// True if the Faces `a` and `b`, of one surface, have the same boundary: loops of the same lanes in their order, each

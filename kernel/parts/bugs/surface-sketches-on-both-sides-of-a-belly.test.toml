@@ -1,0 +1,19 @@
+description = "The same drawing of three paws, fifteen regions, embossed by 1.2 on opposite sides of a lofted belly from two Surface Sketches. Showing the second sketch took longer than the first because it lies on the Body after the first emboss, 102 Faces instead of 57, and every region was meshed with the samples of all of them; the region around the paws had about 70 000 triangles, the overlay of its own mesh with the laid Face. A region now consists of the triangles of the laid Faces it covers, cut along its boundary alone, which costs the same on either side."
+
+# Checked: the two embosses are mirror images. Without both the Body has 42 Faces, volume 92 855.36003, area
+# 74 957.82985, centroid y 0.01290; each alone adds 45 Faces (15 ends and 30 sides), 426.67813 to the volume and
+# 311.28377 to the area, and moves the centroid by -0.18624 and +0.18612 in y. Both: 42 + 2 · 45 = 132 Faces, volume
+# 92 855.36003 + 2 · 426.67813 = 93 708.71629, area 74 957.82985 + 2 · 311.28377 = 75 580.39739, as below. The added
+# volume over the emboss height 1.2 gives 355.6 of drawn area and the added area over it 259.4 of boundary, for 15
+# regions 23.7 and 17.3 each: that of round toes of radius 2.75 (area 23.8, perimeter 17.3).
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 132
+edges = 278
+vertices = 180
+genus = 1
+volume = 93708.71629051768
+area = 75580.39739547718
+centroid = [-12.853342033559676, 0.012780067022040388, 55.86100031773723]

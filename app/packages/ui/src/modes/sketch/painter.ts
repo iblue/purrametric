@@ -23,7 +23,7 @@ import {
   strokeScreenPath,
   vec3,
 } from '@purrametric/viewer/api';
-import type { OverlayContext, ScreenPoint, Vec3 } from '@purrametric/viewer/api';
+import type { OverlayContext, ScreenPoint } from '@purrametric/viewer/api';
 
 import { BADGE_SIZE, constraintSymbol, drawBadge, inferenceSymbol } from './badges';
 import { DIMENSION_COLORS, paintDimension } from './dimension-painter';
@@ -192,8 +192,6 @@ export interface WrappedPaint {
    * move, when each object is drawn as itself.
    */
   readonly place: SketchPosition | null;
-  /** Whether faces of the view lie in front of a point in world coordinates. */
-  readonly occluded: (point: Vec3) => boolean;
 }
 
 /**
@@ -216,7 +214,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   const projection = wrapped
     ? wrappedProjection(wrapped.wrapping, turns, wrapped.place, {
         project: (point) => overlay.project(point),
-        occluded: wrapped.occluded,
+        occluded: (point) => overlay.occluded(point),
       })
     : planeProjection(project, turns);
   context.save();
@@ -616,6 +614,14 @@ function drawTurnLabels(
   }
 }
 
+/**
+ * Fills the regions of a sketch, each as one path of its triangles, their points placed on the screen by `project`; a
+ * triangle with a corner off the screen is left out. Filling closes every triangle: closing each explicitly would cost
+ * the canvas time that grows with the square of the triangles in the path.
+ *
+ * # Cost
+ * O(t) for the t triangles of the regions.
+ */
 function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchView>, project: Project): void {
   context.fillStyle = SKETCH_COLORS.region;
   for (const region of sketch.regions) {
@@ -634,7 +640,6 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
       context.moveTo(a.x, a.y);
       context.lineTo(b.x, b.y);
       context.lineTo(c.x, c.y);
-      context.closePath();
     }
     context.fill();
   }

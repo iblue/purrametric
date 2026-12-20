@@ -70,7 +70,7 @@ describe('combinedHandles', () => {
     const handles = combinedHandles([first.controller, second.controller]);
     expect(handles.pointerDown(INPUT)).toBe(true);
     expect(handles.pointerUp()).toBe(false);
-    handles.paint({ context: silentContext(), project: () => null, pixel: 1 });
+    handles.paint({ context: silentContext(), project: () => null, pixel: 1, occluded: () => false });
     handles.pointerLeave();
     handles.dispose();
     expect(first.calls).toEqual(['down', 'up', 'paint', 'leave', 'dispose']);

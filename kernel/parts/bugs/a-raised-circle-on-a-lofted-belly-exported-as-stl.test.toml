@@ -1,0 +1,12 @@
+description = "A circle of radius 4 of a Surface Sketch raised by 1.2 on a doubly curved Face of a loft, whose meshes meet along the ring of the circle: the export as STL aborted with an unpaired side, because the curve of the ring in the parameter plane kept the rounding between its two ends as a winding and was not closed. The disc covers 1.045 times its area in the flat, the stretch of the flat of least strain there."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 606911.2001804814
+area = 37476.382078101014
+centroid = [0.000000000002424401792489244, -0.004859648244866399, 52.0056925711519]

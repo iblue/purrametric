@@ -188,6 +188,25 @@ describe('expandFaceCorners', () => {
 describe('ViewState', () => {
   const { body: box, faces } = cube([0, 0, 0], [10, 10, 10]);
 
+  it('keeps the tree of a region a ray has built while the kernel sends the same region again', () => {
+    const view = new ViewState();
+    const down = { origin: [1, 0.5, 100] as const, direction: [0, 0, -1] as const };
+    const show = (half: number, bodies = [box]) => {
+      view.set(composedView({ bodies, faces, sketches: [squareSketch(100, 101, [], half, 20)] }));
+      return view.regions.get(101);
+    };
+    expect(show(5)?.tree.built).toBe(false);
+    expect(view.regions.get(101)?.tree.nearest(down, Infinity, () => true)?.t).toBe(80);
+    const before = view.revision;
+    // Another body: the view changes, the region arrives again with numbers of its own arrays.
+    expect(show(5, [box, body(2, [])])?.tree.built).toBe(true);
+    expect(view.revision).toBe(before + 1);
+    expect(show(6)?.tree.built).toBe(false);
+    expect(view.regions.get(101)?.bounds?.max).toEqual([6, 6, 20]);
+    view.set(composedView({ bodies: [box], faces }));
+    expect(view.regions.size).toBe(0);
+  });
+
   it('keeps the entries of the faces whose meshes stay, and derives new ones for new meshes', () => {
     const view = new ViewState();
     const first = composedView({ bodies: [box], faces });

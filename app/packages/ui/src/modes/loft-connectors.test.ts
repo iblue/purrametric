@@ -225,11 +225,15 @@ describe('paintConnector', () => {
       arc: (x: number) => arcs.push(x),
       lineTo: (x: number) => lines.push(x),
     });
-    paintConnector({ context, project: TOP_VIEW.project, pixel: 1 }, connector(1, 2, null), 'red');
+    paintConnector(
+      { context, project: TOP_VIEW.project, pixel: 1, occluded: () => false },
+      connector(1, 2, null),
+      'red',
+    );
     expect(arcs).toEqual([100, 100]);
     expect(lines).toEqual([100]);
     arcs.length = 0;
-    paintConnector({ context, project: () => null, pixel: 1 }, connector(1, 2, null), 'red');
+    paintConnector({ context, project: () => null, pixel: 1, occluded: () => false }, connector(1, 2, null), 'red');
     expect(arcs).toEqual([]);
   });
 
@@ -240,7 +244,11 @@ describe('paintConnector', () => {
       arc: (x: number) => arcs.push(x),
       lineTo: (x: number) => lines.push(x),
     });
-    paintConnector({ context, project: TOP_VIEW.project, pixel: 1 }, connector(1, 2, null, true), 'red');
+    paintConnector(
+      { context, project: TOP_VIEW.project, pixel: 1, occluded: () => false },
+      connector(1, 2, null, true),
+      'red',
+    );
     expect(arcs).toEqual([]);
     expect(lines).toEqual([100]);
   });

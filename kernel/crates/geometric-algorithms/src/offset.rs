@@ -835,6 +835,60 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_is_fitted_however_near_a_quarter_of_its_curve_the_range_or_the_feet_end() {
+        // The points at a distance come from geodesics, accurate to their own tolerance: over a span between a quarter of
+        // the ellipse and an end beside it that is not longer than that they do not advance by more than they may miss.
+        // The span of the offset is the span of the curve times the spread, small inward of a bent curve.
+        // Beside values from about 7e-8 to 1.4e-7 rad are left out: there the piece of the offset of the first case (a
+        // spread of 61) is 1.0e-6 to 2.0e-6 mm long, longer than the accuracy, so the fit keeps it as a span, and the
+        // spline is irregular in that span while the spans beside it are still coarse, round after round.
+        let torus = Surface::Torus(pm_geometry::Torus::new(frame(), 20.0, 8.0));
+        let sphere = Surface::Sphere(Sphere::new(frame(), 10.0));
+        let ellipse = |size: f64| PCurve::Ellipse2(Ellipse2::new(axes(Vec2::new(0.3, 0.2)), size, 0.6 * size));
+        let besides = [
+            0.0, 1e-11, 1e-9, 1e-8, 5e-8, 2e-7, 4.4e-7, 5e-7, 5.9e-7, 1e-6, 3e-6, 1e-5, 1e-4,
+        ];
+        let mut cases = vec![
+            (&torus, ellipse(0.05), -2.5),
+            (&torus, ellipse(0.5), 0.3),
+            (&sphere, ellipse(0.5), 1.5),
+        ];
+        // Inward of the ellipse on the torus, where the points at the quarter spread by 0.1, 0.03 and 0.003: the
+        // distance by the secant from 0.1 and 0.2.
+        let bent = ellipse(0.5);
+        let inward = Offsets::new(&bent, &torus, 0.0, PI).expect("regular");
+        let spread = |d: f64| inward.point(PI, d).expect("on the torus").spread;
+        for target in [0.1, 0.03, 0.003] {
+            let (mut a, mut b) = (0.1, 0.2);
+            for _ in 0..8 {
+                let (fa, fb) = (spread(a) - target, spread(b) - target);
+                if fb.abs() < 1e-6 * target {
+                    break;
+                }
+                (a, b) = (b, b - fb * (b - a) / (fb - fa));
+            }
+            assert!((spread(b) - target).abs() < 1e-3 * target, "{} for {target}", spread(b));
+            cases.push((&torus, ellipse(0.5), b));
+        }
+        for (surface, curve, distance) in cases {
+            for beside in besides {
+                // The range ends beyond a quarter, starts before one, or the feet lie beyond both ends of the range.
+                for (lo, hi, from, to) in [
+                    (0.0, PI + beside, 0.0, PI + beside),
+                    (-beside, PI, -beside, PI),
+                    (0.0, PI, -beside, PI + beside),
+                ] {
+                    let offsets = Offsets::new(&curve, surface, lo, hi).expect("regular");
+                    let (_, deviation) = offsets
+                        .curve(Foot { t: from, distance }, Foot { t: to, distance }, false)
+                        .unwrap_or_else(|e| panic!("{e:?} for {curve} at {distance} over [{from}, {to}]"));
+                    assert!(deviation <= FIT_ACCURACY, "{deviation}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_offset_past_a_centre_of_curvature_is_no_curve() {
         // A circle of radius 2 run counterclockwise: its inside lies to its left.
         let plane = Surface::Plane(Plane::new(frame()));

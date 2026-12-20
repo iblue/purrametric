@@ -225,12 +225,13 @@ For a Face with b samples on its rim and n points in all:
 5. **Rows without a search around two periods.** A whole torus is triangulated by search.
 6. **Evaluations spent twice.** The points of the rim are evaluated when a Face asks for the halvings of its Lanes and again when it is triangulated.
 7. **The memory of the mesh of a Body.** The rounds hold the Faces of a Body at once, because a Face is settled only when no Face of its group asks any more. Tessellating group by group as the groups settle, and joining and dropping their meshes, would bound it again; it is not designed.
-8. **The normals at the poles of a torus whose tube reaches the axis and on NURBS Surfaces** differ along a side by up to 1.82 and 1.34 times the angle in the measure of the bench (before: 2.50 and 1.29). Where they come from is not found.
+8. **The normals at the poles of a torus whose tube reaches the axis and on NURBS Surfaces** differ along a side by up to 1.55 and 1.34 times the angle in the measure of the bench (before: 2.50 and 1.29). Where they come from is not found.
 9. **The time of a triangle** is profiled, and lowered where the profile showed work without use ([Measurements](#measurements)). What is left is led by the evaluations of the types that are measured: six measures of a side and three and a half looks at a triangle per point of the mesh, each one or two evaluations, about a quarter of the whole time. That follows from measuring every side and every triangle the refinement passes through, half of which do not last. A lattice ([point 2](#open-points)) would put the points without passing through them; a bound for a triangle from the measures of its three sides would spare the look at its centre. Neither is designed.
 10. **The grid of the chart.** On every type whose lengths depend on both coordinates the chart is fitted over 33 × 33 evaluations per Face: 7.6 % of the time and about a third of all evaluations of a Surface, for Faces of 50 to 500 triangles on average. The chart takes the size of its grid, and a grid of one piece per step was measured: 30.6 million evaluations of a Surface instead of 44.8 million. Two parts failed with it, so the lay still asks for the finest grid. What a coarser grid needs first: an axis without bends. The axis is piecewise linear and bends at each node by up to the ratio of the slopes there (1.25 at most); with the nodes far apart that bends a side of the rim that is straight in (u, v), and two Lanes closer than the bend cross in the chart though they do not on the Surface. An axis whose slope runs linearly between its nodes, inverted in closed form, has no bend; it is not built. The second of the two parts failed in the way from a triangle to a point, which started at a centre as computed; it starts at a corner now ([The triangulation](#4-the-triangulation)), and the grid has not been measured again since.
 11. **The normals of the sides** cost one evaluation per side when the mesh is written, 5.4 % of the time on the types that are measured. The measure of a side evaluates the Surface at the same place. Keeping that normal with the side would save the evaluation where the triangle takes its corners from the sheets the measure saw, for 24 bytes per side, and the contract that the normals are those of the Face at the delivered (u, v) to the bit would hold only up to how the two are computed.
 12. **The queue.** The triangles wait in a heap ordered by their longest side. On the types that are measured a triangle taken from it costs seven times what it costs on a plane, 4 % of the whole time: the evaluations between two looks push the heap out of the fast memory. Lists by classes of length would cost a constant per triangle. They change the order within a class, and with it the mesh.
 13. **The lattice of a torus** leaves 37 % of the points of the tori to the refinement for the quality, most of them on the tori whose tube reaches the axis.
+14. **A long triangle is judged at four places.** The middles of its sides and its centre. On a Surface that is nearly straight in one direction a triangle that reaches far along that direction can deviate more at another place: two triangles of the parts do, by 1.26 chords ([Measurements](#measurements)). The measure of a triangle would have to follow its length, or a triangle that is long without being a strip would have to be refined for that; neither is designed.
 
 ## Decisions
 
@@ -369,6 +370,41 @@ The steps that only save time left every mesh as it was, in every bit: the diges
 The new order of a rim brought two cases to light that the order of the polygons had not reached; each is mended at its rule. In a plane that closes, a flip that joins a new vertex to itself a period on left the side opposite its second corner unchecked ([The triangulation](#4-the-triangulation)). And the rule of the shape divided two numbers that both vanish, for a triangle between points of a rim that lie 10⁻¹⁴⁷ apart: there the condition has no constant part, and its interval is exact without the division.
 
 A coarser grid for the chart was measured and is not built in ([Open points](#open-points)): 30.6 million evaluations of a Surface instead of 44.8 million, and two parts that failed.
+
+**Without the rule of the shape.** The tessellator as it is now, after the rule was taken out ([Decisions](#decisions)) and the way to a point starts at a corner. The same 927 parts, one thread; no part fails. The instructions are those of one pass in user mode, the same on every run.
+
+| | Tessellator before (main) | First build | With the time lowered | Without the rule of the shape | Against main |
+|---|---|---|---|---|---|
+| Instructions, all parts | 269.8 billion | 183.8 billion | 155.8 billion | 121.5 billion | 0.45 |
+| Instructions, the 431 parts that took less than 5 ms before | 6.65 billion | 10.29 billion | 8.65 billion | 4.78 billion | 0.72 |
+| Instructions, the plate with 900 holes | 3.67 billion | 5.61 billion | 4.36 billion | 2.31 billion | 0.63 |
+| Triangles | 8,803,829 | 6,083,262 | 6,082,410 | 4,584,129 | 0.52 |
+| Points | 4,972,578 | 3,742,874 | 3,741,963 | 2,863,954 | 0.58 |
+| Points on the rims | 1,174,036 | 1,438,588 | | 1,182,132 | 1.01 |
+| Evaluations of a Surface | 92.7 million | 44.8 million | 44.8 million | 39.0 million | 0.42 |
+| Evaluations of a Curve | 52.1 million | 22.9 million | 22.9 million | 19.4 million | 0.37 |
+
+| Surface | Faces | Triangles | Per rim point | Stretch: median | 0.9 quantile | 0.99 quantile | Largest deviation over the chord | Normals of a side over the angle |
+|---|---|---|---|---|---|---|---|---|
+| Plane | 6,519 | 226,891 | 0.85 | 10.08 | 65.2 | 774 | | |
+| Cylinder | 3,810 | 219,486 | 0.92 | 40.83 | 102 | 1,402 | 1.00 | 1.00 |
+| Cone | 361 | 26,692 | 0.95 | 7.51 | 25.7 | 220 | 0.93 | 0.98 |
+| Sphere | 353 | 534,051 | 22.31 | 1.50 | 1.93 | 3.15 | 1.00 | 1.00 |
+| Torus | 1,140 | 1,946,707 | 15.82 | 2.17 | 81.8 | 171 | 1.00 | 1.55 |
+| Extrusion | 53 | 3,096 | 0.91 | 25.41 | 112 | 13,477 | 0.96 | 0.98 |
+| Blend | 2,001 | 848,314 | 4.21 | 5.35 | 54.7 | 213 | 1.00 | 1.00 |
+| Sweep | 192 | 113,783 | 3.44 | 4.51 | 16.5 | 67.9 | 1.00 | 1.00 |
+| Loft | 496 | 163,157 | 3.95 | 15.18 | 196 | 5,971 | 1.26 | 1.25 |
+| GuidedLoft | 192 | 63,279 | 4.61 | 2.07 | 3.94 | 13.6 | 1.00 | 1.00 |
+| NURBS | 9,034 | 359,883 | 2.03 | 3.80 | 10.3 | 62.2 | 1.00 | 1.34 |
+| Offset | 690 | 78,790 | 2.43 | 3.06 | 34.3 | 4,841 | 1.00 | 1.00 |
+| all | 24,841 | 4,584,129 | | 3.14 | 65.1 | 248 | | |
+
+- **Planes** have the triangles of their rims again: 226,891, where the tessellator before had 226,236 and the rule of the shape 1,055,824. They are as stretched as before the rewrite (median 10.1, before 10.5).
+- **Small parts and parts of many planes** take less than on main, where under the rule of the shape they took more.
+- **Spheres** keep their rings: the median triangle has a stretch of 1.50, 99 % stay below 3.15. Next to a rim 3,071 of 534,051 triangles are stretched beyond 4, where the rule of the shape left 240.
+- **Two triangles of a Loft Surface deviate by 1.26 chords** in the measure of the bench, in one part (a loft at the cut end of tubes, meshed in strips with a median stretch of 269). The tessellator judges a triangle at the middles of its sides and at its centre; these two deviate more at a place between them. Under the rule of the shape no triangle of the parts did; the rule had refined the long triangles that are no strips. Open ([Open points](#open-points)).
+- **The normals of a side** exceed the angle on three types: tori whose tube reaches the axis (1.55), NURBS Surfaces (1.34), and a Loft Surface of one part whose Loops run along each other within the rounding (1.25).
 
 **What the measurement found while building.** The first measurement of the built tessellator was 7 % slower than before, with 1.1 times the triangles, one part failing and the normals of sides 15 times over the angle on three types. The causes, each mended at its rule ([Changed while building](#changed-while-building)): the chart stretched every Face smaller than 2π steps to that size, so that the shapes it judged were not those of the Surface (planes: 14 % of the triangles stretched beyond 4, unseen); the lattice of a blend took 85 times the triangles of the refinement alone on a blend that passes a hole; a point for the shape placed by the true angles lay several turns around a tube from its triangle; and a point a rounding beyond a pole took the normal of S_u × S_v, which points the other way there.
 

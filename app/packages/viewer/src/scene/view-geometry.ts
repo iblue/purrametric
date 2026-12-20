@@ -8,6 +8,7 @@ import type { Vec3 } from '../api';
 import { check, element } from '../bug';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
+import type { TriangleTree } from '../math/triangle-tree';
 import { pointAt } from '../math/vec3';
 import { SHEET_LOOK_ROW, SOLID_LOOK_ROW } from '../render/looks';
 import { CORNER_SLOT, CORNER_STRIDE } from './face-corners';
@@ -85,13 +86,21 @@ export const THREAD_RECORD_FLOATS = 12;
 /** Vertices per line segment: a segment record is its start and its end, each of [`SLOT_VERTEX_STRIDE`] floats. */
 export const SEGMENT_VERTICES = 2;
 
-/** A triangle mesh as picking sees it. Invariant: `bounds` holds every point of `positions`. */
+/**
+ * A triangle mesh as picking sees it. Invariant: `bounds` holds every point of `positions`; `tree`, if any, is the tree
+ * of `positions` and `triangles`.
+ */
 export interface MeshShape {
   /** `x, y, z` per point, world coordinates. */
   readonly positions: ArrayLike<number>;
   /** Three point indices per triangle. */
   readonly triangles: ArrayLike<number>;
   readonly bounds: Bounds | null;
+  /**
+   * The tree of the triangles, by which a ray finds those near it; none for a mesh that changes in place (a cage),
+   * whose triangles are tested one by one.
+   */
+  readonly tree: TriangleTree | null;
 }
 
 /** A polyline as picking sees it. */
@@ -308,13 +317,6 @@ export interface ViewGeometry {
   readonly bounds: Bounds | null;
 }
 
-/** The box around the points of a packed `x, y, z` array, or none if it is empty. */
-function boundsOf(values: ArrayLike<number>): Bounds | null {
-  const builder = new BoundsBuilder();
-  builder.addPoints(values);
-  return builder.build();
-}
-
 /** The points of a mesh selected by indices, in their order, packed `x, y, z`. */
 function gather(positions: ArrayLike<number>, indices: ArrayLike<number>): Float32Array<ArrayBuffer> {
   const out = new Float32Array(indices.length * 3);
@@ -474,6 +476,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
         positions: mesh.positions,
         triangles: mesh.triangles,
         bounds: entry.bounds,
+        tree: entry.tree,
         solid: isSolid,
       });
       faceBounds.addBounds(entry.bounds);
@@ -529,14 +532,16 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       if (selected !== undefined && !selected.has(sketch.feature) && !selected.has(region.name)) {
         continue;
       }
-      const regionBounds = boundsOf(region.positions);
+      const entry = view.regions.get(region.name);
+      check(entry !== undefined, `region ${region.name} without its entry`);
       regions.push({
         name: region.name,
         positions: region.positions,
         triangles: region.triangles,
-        bounds: regionBounds,
+        bounds: entry.bounds,
+        tree: entry.tree,
       });
-      bounds.addBounds(regionBounds);
+      bounds.addBounds(entry.bounds);
       regionCorners += region.triangles.length;
     }
     const cut = new Set(sketch.pieces.map((piece) => piece.entity));

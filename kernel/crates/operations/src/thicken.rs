@@ -10,7 +10,8 @@
 //! | a face | two faces, one per skin; the one behind faces the other way. For a skin at 0 it is the face of the sheet itself |
 //! | a boundary edge | a side face between its two images |
 //! | a vertex of the boundary | an edge between its two images: the line between them, which has to lie on both side faces beside it |
-//! | a vertex of the boundary that only one edge passes, which starts and ends at it | nothing of its own: it lies inside the one side face of that edge, a band between its two images as for a ring |
+//! | a vertex of the boundary that only one edge passes, which starts and ends at it and runs on across it: its curves repeat over its range ([`EdgeRef::repeats_over_range`]) | nothing of its own: it marks no place of the edge and lies inside the one side face of that edge, a band between its two images as for a ring |
+//! | a vertex of the boundary that only one edge passes, which starts and ends at it and does not run on across it (a corner, or a curve in the parameter plane that jumps at a pole) | not built: the side face would be closed at both ends by the one line between the images of the vertex |
 //! | a vertex of the boundary that splits in one skin | a line to each of its points, a cone per new edge of them |
 //! | an edge or a vertex inside | nothing of its own: both skins have it |
 //!
@@ -53,7 +54,10 @@ pub enum ThickenError {
     /// not close there with a straight edge.
     SidesDoNotClose(VertexId),
     /// The side face at the boundary edge cannot be built: the ruled surface along it has no fit, an image of the edge
-    /// does not lie on it, or the edge starts and ends at one vertex that another edge of the boundary passes as well.
+    /// does not lie on it, or the edge starts and ends at one vertex that marks a place of it: another edge of the
+    /// boundary passes the vertex as well, or the edge does not run on across it
+    /// ([`EdgeRef::repeats_over_range`]), so that the side would be closed at both ends by the one line between the
+    /// images of the vertex.
     SideFails(EdgeId),
 }
 
@@ -159,17 +163,20 @@ type Line = (VertexId, [usize; 2]);
 /// # Errors
 /// [`ThickenError::SidesDoNotClose`] where a line between the images of a vertex lies off the side by more than the
 /// tolerance; [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
-/// vertex that another edge of the boundary passes as well.
+/// vertex that marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across
+/// it ([`EdgeRef::repeats_over_range`]).
 fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Result<SidePlan, ThickenError> {
     let edge = lane.edge();
     let fails = ThickenError::SideFails(edge.id());
     let ends = match (edge.start(), edge.end()) {
-        // A vertex no other edge of the boundary passes lies inside the one side of the edge, which is a band.
+        // A vertex that marks no place of the edge lies inside the one side of the edge, which is a band: no other
+        // edge of the boundary passes it, and the edge runs on across it as a ring does, so that the images of the edge
+        // and the side between them close on themselves.
         (Some(start), Some(end)) if start.id() == end.id() => {
             let alone = start
                 .edges()
                 .all(|other| other.id() == edge.id() || other.lanes().count() != 1);
-            if !alone {
+            if !(alone && edge.repeats_over_range()) {
                 return Err(fails);
             }
             None
@@ -438,6 +445,7 @@ pub(crate) fn thicken(
             })
         })
         .collect();
+    skin::faces_hold(world, skins.iter().flatten()).map_err(ThickenError::Skin)?;
     let layer_body = |k: usize| skins[k].as_ref().map_or(sheet, |skin| skin.body);
     let behind_shells: Vec<_> = world.body(layer_body(1)).shells().map(|shell| shell.id()).collect();
     for shell in behind_shells {

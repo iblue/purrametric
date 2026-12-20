@@ -145,7 +145,14 @@ describe('netHandleAt', () => {
 function knobs(picked: readonly number[], hot: number | null): readonly string[] {
   const filled: string[] = [];
   const methods = { fillStyle: '', fill: () => filled.push(methods.fillStyle) };
-  paintNets({ context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL }, FOUND, picked, hot, null, null);
+  paintNets(
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false },
+    FOUND,
+    picked,
+    hot,
+    null,
+    null,
+  );
   return filled.slice(0, NET.nodes.length);
 }
 
@@ -153,7 +160,14 @@ function knobs(picked: readonly number[], hot: number | null): readonly string[]
 function strokes(picked: readonly number[]): number {
   let count = 0;
   const methods = { stroke: () => (count += 1) };
-  paintNets({ context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL }, FOUND, picked, null, null, null);
+  paintNets(
+    { context: silentContext(methods), project: TOP_VIEW, pixel: PIXEL, occluded: () => false },
+    FOUND,
+    picked,
+    null,
+    null,
+    null,
+  );
   return count;
 }
 

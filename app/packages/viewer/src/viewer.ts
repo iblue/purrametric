@@ -90,7 +90,7 @@ import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { pickCage, pickCageBox } from './pick/cage-picking';
-import { faceAt, occluded, pick } from './pick/picking';
+import { faceAt, occlusion, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
 import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
@@ -532,7 +532,7 @@ class ViewerImpl implements Viewer {
   occluded(point: Vec3): boolean {
     const pose = this.currentPose();
     const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
-    return occluded(this.scene.pickingGeometry(), camera, point, this.section);
+    return occlusion(this.scene.pickingGeometry(), camera, this.section)(point);
   }
 
   setPickable(kinds: readonly PickKind[]): void {
@@ -1134,8 +1134,14 @@ class ViewerImpl implements Viewer {
     }
     const projection = new ScreenProjection(pose, this.viewport);
     const pixel = pixelSize(pose, this.viewport);
+    // Set up for the first painter that asks: most frames ask nothing, and the picked view may not be assembled.
+    let hides: ((point: Vec3) => boolean) | null = null;
+    const occluded = (point: Vec3): boolean => {
+      hides ??= occlusion(this.scene.pickingGeometry(), { pose, viewport: this.viewport, reach }, this.section);
+      return hides(point);
+    };
     paintOverlay(
-      overlayContext(this.overlay, projection, reach, pixel),
+      overlayContext(this.overlay, projection, reach, pixel, occluded),
       this.pixelRatio,
       projection,
       {

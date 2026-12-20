@@ -49,6 +49,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
@@ -65,7 +66,7 @@ use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MODEL_EXTENT, Range,
     Transform, Vec2, Vec3, classify, compare_exact, compare_parameters, equal_exact, floored_tolerance, larger_exact,
-    larger_tolerance, part_bound, same_parameter, smaller_exact,
+    larger_tolerance, part_bound, same_parameter, second_order_step, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -95,6 +96,8 @@ pub enum SkinError {
     /// none anywhere (a cylinder of radius 20 by 25 towards its axis) and the faces around the face do not close the
     /// gap it leaves ([`gap`]). For an image onto another surface: that surface is not proven regular over what the
     /// face needs of it (a drafted cone beyond its apex, a drafted sweep beyond a centre of curvature of its spine).
+    /// Also where the image of the face folds over itself inside its loops ([`Skin::folded`]): a round whose path of
+    /// centres bends more tightly than its new radius, which its offset holds between the supports.
     SurfaceEnds(FaceId),
     /// The edge would keep no length or turn around: its new vertices pass each other, and no face of it vanishes
     /// with it, or the faces around the one that does do not close the gap (the middle one of three walls, 20 wide,
@@ -587,11 +590,53 @@ impl Skin {
     /// # Cost
     /// Per such face [`AnalysisFaceRef::loop_crossings`].
     pub(crate) fn crossed(&self, world: &World) -> Option<FaceId> {
+        self.changed_images()
+            .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
+            .map(|&(old, _)| old)
+    }
+
+    /// A face given whose image in the skin folds over itself inside its loops ([`AnalysisWorld::fold_check_faces`]):
+    /// there its distance reaches a centre of curvature, and the image is no surface. None where the image of every
+    /// face is one. The producer of an offset proves it regular over the region it is asked for, as far as its type
+    /// allows ([`GeometricAlgorithmsSurface::offset`]): the offset of a round is compared with the radius of its balls
+    /// and with the offsets of its supports, and its band may still fold between them, where the path of the centres
+    /// bends more tightly than the new radius. Whether it does so inside the face, the producer does not know: a hole
+    /// or a mitre may have taken that place out of it. Asked of the faces whose image may fold
+    /// ([`Skin::foldable_images`]); the first of them in the order of [`Skin::faces`].
+    ///
+    /// # Preconditions
+    /// `world` holds the skin as it was built, and the loops of those faces bound a region ([`Skin::crossed`]).
+    ///
+    /// # Cost
+    /// [`AnalysisWorld::fold_check_faces`] for those faces, in one call.
+    pub(crate) fn folded(&self, world: &World) -> Option<FaceId> {
+        let asked: Vec<(FaceId, FaceId)> = self.foldable_images(world).copied().collect();
+        first_folded(world, &asked)
+    }
+
+    /// The faces given whose image differs from the face as a point set ([`Skin::changed`]), each with its image, in
+    /// the order of [`Skin::faces`].
+    ///
+    /// # Cost
+    /// O(log changed) per face given.
+    fn changed_images(&self) -> impl Iterator<Item = &(FaceId, FaceId)> {
         self.faces
             .iter()
             .filter(|(old, _)| self.changed.binary_search(old).is_ok())
-            .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
-            .map(|&(old, _)| old)
+    }
+
+    /// Those of [`Skin::changed_images`] whose image may fold: it lies on a surface that can fold by its type
+    /// ([`Surface::can_fold`]) and is not proven regular over the range of the face
+    /// ([`Surface::is_proven_regular_over`], e.g. an offset surface whose base stays clear of its centres of curvature
+    /// there). The others are regular.
+    ///
+    /// # Cost
+    /// O(log changed) per face given; per changed face on a surface that can fold the range of the face and the proof.
+    fn foldable_images<'a>(&'a self, world: &'a World) -> impl Iterator<Item = &'a (FaceId, FaceId)> {
+        self.changed_images().filter(|&&(_, new)| {
+            let face = world.face(new);
+            face.surface().can_fold() && !face.surface().is_proven_regular_over(face.uv_box())
+        })
     }
 
     /// What the face `face` of the new body comes from: the face it is the image of, or the step edge it is the step
@@ -617,6 +662,13 @@ impl Skin {
 /// image against the curve on the offset. Four parts: the ends, the middle and the quarters, where a curve between
 /// two analytic surfaces that agrees at the ends and in the middle may still leave.
 const EDGE_PLACES: usize = 4;
+
+/// The distances whose sum bounds how far the image of a crease under its first face lies from the exact offset of the
+/// second, along the plan of that image ([`crease_kind`]): from the image to the curve the plan keeps on the fitted
+/// offset of the first face ([`image`]), from that offset to the exact one, from that curve to the curve of the feet on
+/// the fitted offset of the second face ([`feet_of`]), and from that offset to the exact one. The plan holds each
+/// within its tolerance ([`edge_plan`]).
+const CREASE_PLAN_TERMS: f64 = 4.0;
 
 /// The image of a face: the offset of its base surface.
 struct FacePlan {
@@ -651,6 +703,37 @@ impl FacePlan {
     fn normal(&self, uv: Vec2) -> Vec3 {
         self.surface.normal(uv.x, uv.y) * sign_of(self.facing)
     }
+
+    /// The largest magnitude of a normal curvature of the offset at `uv`, a place of it
+    /// ([`pm_geometry::Principal::largest_magnitude`]); 0 where it has no normal there.
+    ///
+    /// # Cost
+    /// The second derivatives of the offset.
+    fn bend_at(&self, uv: Vec2) -> f64 {
+        self.surface
+            .derivatives(uv.x, uv.y, 2)
+            .fundamental_forms()
+            .map_or(0.0, |forms| forms.principal().largest_magnitude())
+    }
+}
+
+/// Whether a point `distance` from a curve along which two surfaces cross lies on the crossing within what the surfaces
+/// are tolerated, `tol`: within the zone in which they stay within `tol` of each other across it, by their first and
+/// second order. At the distance x across the curve they part by x · sin α, `sine` that of the angle α between them
+/// there, and their bending apart by at most ½ · κ · x², `bend` the bound κ of the difference of their normal
+/// curvatures; the zone ends where that reaches `tol` ([`second_order_step`]). At a large angle it is the zone of the
+/// first order, tol / sin α ([`pm_numerics::first_order_reach`]); where they touch it is that of the second order,
+/// √(2 · tol / κ); where they neither part nor bend apart, as two planes on each other, they lie on each other within
+/// `tol` there and every point does.
+///
+/// # Preconditions
+/// `distance` ≥ 0, `sine` ≥ 0, `bend` ≥ 0, `tol` ≥ 0.
+///
+/// # Cost
+/// O(1).
+fn on_crossing(distance: f64, sine: f64, bend: f64, tol: f64) -> bool {
+    let zone = second_order_step(tol, -sine, bend);
+    zone.is_infinite() || classify(distance, zone) != Comparison::Greater
 }
 
 /// The new geometry of an edge.
@@ -1202,7 +1285,8 @@ const FACES_OF_A_JOIN: usize = 2;
 enum EdgeKind {
     /// Its image: an edge of one face of the skin, or between two faces whose images of it agree (they are tangent
     /// along it and move by one distance, or neither moves), where the image surfaces touch along it or its stored
-    /// curves hold the new edge ([`edge_kinds`]).
+    /// curves hold the new edge ([`edge_kinds`]); or across a crease between two faces offset by one distance that
+    /// closes at its ends, where the plan holds it ([`crease_kind`]).
     Image,
     /// An image on each image of its two faces, whose images of it differ and whose normals there agree: an offset of
     /// two faces tangent along it by different distances.
@@ -1347,8 +1431,9 @@ fn edge_kinds(
     let mut pending = Vec::new();
     for &id in ids {
         let edge = world.edge(id);
-        // The faces across a vanished lens and those at the ring of a met pair meet along a new branch.
-        let kind = if gaps.drawn_into(id).is_some() || gaps.is_met_ring(edge) {
+        // The faces across a vanished lens and those at the ring of a met pair meet along a new branch, and so do those
+        // of a crease that does not hold its image.
+        let kind = if gaps.drawn_into(id).is_some() || gaps.is_met_ring(edge) || gaps.is_cut(id) {
             Some(EdgeKind::Sharp)
         } else {
             kind_along(edge, index, moving)
@@ -1419,6 +1504,7 @@ fn keeps_end(
 /// | one face at rest (the identity), the other moved on steps ([`FaceImage::on_steps`]), the step standing at a place ([`PlaceImages::step_stands`]) | – | [`EdgeKind::Step`] |
 /// | agree at every place | the image surfaces touch at every place ([`PlaceImages::touch`]) | [`EdgeKind::Image`] |
 /// | agree at every place | the image surfaces cross at a place | [`EdgeKind::Sharp`]; [`EdgeKind::Image`] where the stored curves hold the new edge (below) |
+/// | differ at a place, across a crease ([`is_crease`]) | – | none where they agree at both ends of the edge, which decide; [`EdgeKind::Sharp`] where they part at an end, around a ring, or where no plan holds the image ([`crease_kind`]) |
 /// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
 /// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
 ///
@@ -1435,10 +1521,14 @@ fn keeps_end(
 /// without an evaluation: between two faces whose images are the identity the images agree, and the image surfaces
 /// are the faces, which touch where the edge is stored as smooth; along an edge stored as smooth between two faces
 /// offset on their own surfaces the normals agree, and the images differ by the difference of the two distances.
+/// Between two faces offset on their own surfaces by one distance along an edge not stored as smooth whose images
+/// differ at a place, a crease, they part there by the distance times the angle between the faces, and the image is
+/// the new edge where the crease closes at its ends and its plan holds it ([`crease_kind`]); otherwise the offsets are
+/// intersected.
 ///
 /// # Cost
-/// O(1) for the special cases; otherwise per place the displacement of both faces, and where the images differ, or
-/// agree and something moves the edge, the normals of both image surfaces.
+/// O(1) for the special cases; for a crease that of [`crease_kind`]; otherwise per place the displacement of both
+/// faces, and where the images differ, or agree and something moves the edge, the normals of both image surfaces.
 fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> Option<EdgeKind> {
     let lanes = lanes_in(edge, index);
     let [first, second] = lanes.as_slice() else {
@@ -1476,11 +1566,185 @@ fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movi
     if places.iter().all(PlaceImages::agree) {
         return agreeing(places.iter().all(|place| place.touch(edge, [a, b], lever)));
     }
+    if is_crease(edge, [a, b]) {
+        return crease_kind(edge, [*first, *second], [a, b], &places);
+    }
     let normals_agree = places.iter().all(|place| {
         let (na, nb) = (a.normal_of(place.uv[0]), b.normal_of(place.uv[1]));
         na.is_same_direction_within(nb, lever, LINEAR_RESOLUTION)
     });
     Some(if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp })
+}
+
+/// Whether `edge` is a crease of the skin: an edge between two faces, `a` and `b`, offset on their own surfaces by one
+/// distance beyond the linear resolution, that is not stored as smooth. Its images under the two faces part by the
+/// distance times the angle between the faces; at the distance 0 they are the edge. Whether the image under one is the
+/// new edge, its ends and its plan decide ([`crease_kind`]).
+fn is_crease(edge: EdgeRef<'_>, [a, b]: [&Moving; 2]) -> bool {
+    a.on_own
+        && b.on_own
+        && !edge.is_smooth()
+        && classify(a.distance.abs(), LINEAR_RESOLUTION) == Comparison::Greater
+        && matches!(
+            classify((a.distance - b.distance).abs(), LINEAR_RESOLUTION),
+            Comparison::Less | Comparison::Within
+        )
+}
+
+/// A place of a crease ([`is_crease`]) as the image under one face lies over the other: the foot of the image on the
+/// base surface of the other face, the distance of the image from the exact offset of the other face there, and how far
+/// the two images of the place lie apart.
+struct CreasePlace {
+    /// (u, v) of the foot on the base surface of the other face.
+    foot: Vec2,
+    /// The distance of the image from the exact offset of the other face, along the normal at the foot.
+    off: f64,
+    /// The distance between the images of the place under the two faces.
+    apart: f64,
+}
+
+/// The places of the crease `edge` ([`EDGE_PLACES`] parts with both ends) as its image under the face of `lanes[0]`,
+/// moved by `a`, lies over the face of `lanes[1]`, moved by `b` ([`CreasePlace`]). The foot is sought on the base
+/// surface of the second face wherever it is defined, from the place of its lane: across a crease that opens towards
+/// the offset the image lies beyond the edge, over the continuation of the second face, which grows to it.
+///
+/// # Returns
+/// None where a place has no foot.
+///
+/// # Cost
+/// Per place two images and a foot on the base surface of the second face.
+fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> Option<Vec<CreasePlace>> {
+    let domain = b.surface.domain(Box2::unbounded()).range;
+    (0..=EDGE_PLACES)
+        .map(|k| {
+            let t = part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k);
+            let (uv_a, uv_b) = (lanes[0].pcurve().eval(t), lanes[1].pcurve().eval(t));
+            let image = a.image_of(uv_a);
+            let foot = b
+                .surface
+                .foot(image, b.carry.point(uv_b), domain, PROJECTION_TARGET)
+                .ok()?;
+            let on = b.surface.eval(foot.x, foot.y) + b.surface.normal(foot.x, foot.y) * b.signed;
+            Some(CreasePlace {
+                foot,
+                off: image.dist(on),
+                apart: image.dist(b.image_of(uv_b)),
+            })
+        })
+        .collect()
+}
+
+/// The kind of the crease `edge` ([`is_crease`]) between the faces of `lanes` under `moving`, with the images of its
+/// places `places` ([`PlaceImages::along`]): none where the two images agree at both its ends, where the ends decide
+/// ([`edge_kinds`]); a sharp edge where they part at an end, or around a ring, an edge without ends, or where no plan
+/// can hold the image (below). Across a crease at the angle α the images of a place under the two
+/// faces part by d · sin α, but the image under either face lies on the offset of the other within d · (1 − cos α) and
+/// the bend of that offset over the parting: second order. So the image is the new edge where the crease closes at
+/// its ends: where they keep one image of their vertices ([`keeps_end`]), as between the pieces of a round, which are
+/// tangent to the supports at the ends of their edge. Where the faces part at an end as along the edge, as two planes
+/// creased by 0.003 rad do, and around a ring, which closes nowhere, the image ends nowhere the offsets meet, and they
+/// are intersected. A crease that closes is still cut where its plan does not hold the image ([`Stop::Cut`]): its curve on
+/// the other face, that of the feet of its points ([`feet_of`]), lies off the image by more than a plan may hold
+/// ([`storable`]), or is not found. Its tolerance is that of its plan, and so is the decision. The tolerance of the plan
+/// holds each of four distances whose sum bounds how far the exact image under the first face lies from the exact
+/// offset of the second ([`CREASE_PLAN_TERMS`]): so where that distance exceeds four times what a plan may hold at one
+/// of the places of the crease ([`crease_places`]), either way, no plan holds it, and it is cut before one is made. The tolerance of the image and
+/// the zone of the crossing ([`on_crossing`]) part at small angles in opposite directions: of two pieces of a round
+/// that part along their edge by 0.003 rad, offset by 2, the image lies 1.2·10⁻⁵ from the other offset, while their
+/// crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
+///
+/// # Cost
+/// O(1) where it does not close; otherwise that of [`crease_places`] either way.
+fn crease_kind(
+    edge: EdgeRef<'_>,
+    lanes: [LaneRef<'_>; 2],
+    [a, b]: [&Moving; 2],
+    places: &[PlaceImages],
+) -> Option<EdgeKind> {
+    let closes = edge.start().is_some()
+        && [places.first(), places.last()]
+            .iter()
+            .all(|end| end.is_some_and(PlaceImages::agree));
+    // Where the distance at a place exceeds the sum of its terms at what a plan may hold, one of them exceeds it.
+    let unheld = |lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]| {
+        crease_places(edge, lanes, moving)
+            .is_some_and(|places| places.iter().any(|place| !storable(place.off / CREASE_PLAN_TERMS)))
+    };
+    (!closes || (unheld(lanes, [a, b]) && unheld([lanes[1], lanes[0]], [b, a]))).then_some(EdgeKind::Sharp)
+}
+
+/// Whether `edge` is a crease ([`is_crease`]) between two faces of the skin (`index` by their IDs) under `moving`.
+///
+/// # Cost
+/// O(lanes of the edge · log faces).
+fn is_crease_in(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving]) -> bool {
+    match lanes_in(edge, index).as_slice() {
+        [first, second] => {
+            let faces = [first, second].map(|lane| index[&lane.face().id()]);
+            faces[0] != faces[1] && is_crease(edge, [&moving[faces[0]], &moving[faces[1]]])
+        }
+        _ => false,
+    }
+}
+
+/// Holds on each face of the crease `edge` ([`is_crease`]) that is its image the feet of the image under the other face
+/// ([`crease_places`]), as [`Needed::hold_beside`] holds the points of a sharp edge, with the room of how far the two
+/// images of a place lie apart: across a crease that opens towards the offset the new edge lies beyond the old one on
+/// the continuation of the face it is not the image under, which grows to it. Nothing for an image edge of another
+/// kind.
+///
+/// # Cost
+/// That of [`crease_places`] either way, and per place a box of a curve in the parameter plane.
+fn hold_crease(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Moving], needed: &mut [Needed]) {
+    if !is_crease_in(edge, index, moving) {
+        return;
+    }
+    let lanes = lanes_in(edge, index);
+    let faces = [lanes[0], lanes[1]].map(|lane| index[&lane.face().id()]);
+    for (from, onto) in [(0, 1), (1, 0)] {
+        let lanes = [lanes[from], lanes[onto]];
+        let Some(places) = crease_places(edge, lanes, [&moving[faces[from]], &moving[faces[onto]]]) else {
+            continue;
+        };
+        let room = places.iter().fold(0.0, |most, place| {
+            larger_exact(
+                most,
+                place.apart,
+                "distances between two images of a place, the largest of which is the room; a tie changes nothing",
+            )
+        });
+        let carried = moving[faces[onto]].carry.pcurve(lanes[1].pcurve());
+        needed[faces[onto]].hold_beside(&carried, (edge.t0(), edge.t1()), |place| Some(places[place].foot), room);
+    }
+}
+
+/// The curve in the parameter plane of the offset of `plan` through the feet of the points of `curve` over `range`,
+/// each sought from the place of `near` at the same parameter, which also unrolls a periodic direction as `near` does:
+/// a curve of the face beside the image of the curve. With the largest distance of the curve from it in space, which
+/// holds the distance of the curve from the offset and the error of the fit. The special case of a curve on the
+/// offset is `near` itself, which the caller keeps where it holds the curve within the linear resolution.
+///
+/// # Returns
+/// None where a foot is not found within the region of the plan or the fit does not reach its accuracy.
+///
+/// # Cost
+/// That of the fit ([`Surface::fit_pcurve`]) with a foot per place, and the measurement of the curve against it.
+fn feet_of(curve: &Curve, range: (f64, f64), plan: &FacePlan, near: &PCurve) -> Option<(PCurve, f64)> {
+    let surface = &plan.surface;
+    let exact = |t: f64| surface.foot(curve.eval(t), near.eval(t), plan.region, PROJECTION_TARGET);
+    let (pcurve, _) = surface.fit_pcurve(vec![range.0, range.1], None, exact).ok()?;
+    let off = curve.deviation_on_surface(surface, &pcurve, range.0, range.1);
+    Some((pcurve, off))
+}
+
+/// Whether a plan may hold the tolerance `tol`: within the largest local tolerance, whatever the world admits for the
+/// bodies of a file. An edge or a point of a vertex that would need more is not where the plan put it.
+fn storable(tol: f64) -> bool {
+    compare_exact(
+        tol,
+        MAX_LOCAL_TOL,
+        "a tolerance against the bound of the model, which holds it exactly: a tolerance at it is kept",
+    ) != Ordering::Greater
 }
 
 /// The other lane of the new edge of `lane` in the faces of the skin (`index` by their IDs) around `gaps`
@@ -2508,8 +2772,10 @@ fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec
 /// one the branch of the intersection of the offsets of its two faces through the points of it that are known,
 /// `places` ([`beside`], [`drawn_beside`]): beside the edge, and for the edge a face of two edges draws its edges into
 /// also beside the edge drawn into it (empty otherwise). It is followed from the place nearest to the middle of its
-/// edge, of the edge that stays where two are equally near ([`GeometricAlgorithmsSurface::branch_near`]), and runs
-/// straight through a place at an end where the offsets are tangent. `lanes` are its lanes in the faces of the skin
+/// edge, of the edge that stays where two are equally near ([`GeometricAlgorithmsSurface::branch_near`]), runs through
+/// that place within the zone of the crossing of the offsets there ([`on_crossing`]: where they cross at a small
+/// angle, the tolerances of the offsets move their crossing far along the plane across), and runs straight through a
+/// place at an end where the offsets are tangent. `lanes` are its lanes in the faces of the skin
 /// ([`lanes_around`]): for the edge a face of two edges that vanishes draws its edges into, the lane of the face across
 /// it and then that of the face across the edge drawn into it.
 ///
@@ -2524,7 +2790,8 @@ fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec
 ///
 /// # Errors
 /// [`SkinError::EdgeLost`] where a sharp edge has no place between its ends at which the offsets of its faces meet,
-/// or their intersection there fails or does not run through that place; where the branch of a ring does not close.
+/// or their intersection there fails or does not run through that place within the zone of their crossing; where the
+/// branch of a ring does not close.
 fn edge_plan(
     edge: EdgeRef<'_>,
     lanes: &[LaneRef<'_>],
@@ -2566,7 +2833,9 @@ fn edge_plan(
         }
         EdgeKind::Image => {
             // The image on the offset of the face of the first lane; on the offset of a second face tangent along the
-            // edge it is the same curve within what the edge holds.
+            // edge it is the same curve within what the edge holds, and so is it on that of a second face across a
+            // crease: there its curve is that of the feet of the image, where the image of the edge under the second
+            // face lies beside it by the distance times the angle of the crease.
             let first = lanes[0];
             let plan = plan_of(first.face().id());
             let on_offset = moved(&first);
@@ -2574,10 +2843,13 @@ fn edge_plan(
             let mut on = Vec::with_capacity(lanes.len());
             for lane in lanes {
                 let there = plan_of(lane.face().id());
-                let pcurve = moved(lane);
+                let mut pcurve = moved(lane);
                 // On a face whose image is the identity, the edge lies on its surface within its own tolerance already.
                 if !there.identity {
-                    let off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
+                    let mut off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
+                    if classify(off, LINEAR_RESOLUTION) == Comparison::Greater {
+                        (pcurve, off) = feet_of(&curve, range, there, &pcurve).ok_or(SkinError::EdgeLost(edge.id()))?;
+                    }
                     deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
                 }
                 on.push((lane.id(), pcurve));
@@ -2692,13 +2964,18 @@ fn edge_plan(
         None => return Err(lost),
     };
     let (branch, at_start) = (&found.branch, found.at);
-    // The branch runs through the place it was followed from.
-    match classify(
+    // The branch runs through the place it was followed from, within the zone of the crossing of the offsets there:
+    // the place lies at the distances of the faces and the branch on the offsets, each offset within the tolerance of
+    // where those distances put it.
+    let sine = a.normal(guess.uv_a).cross(b.normal(guess.uv_b)).length();
+    let bend = a.bend_at(guess.uv_a) + b.bend_at(guess.uv_b);
+    if !on_crossing(
         branch.curve.eval(at_start).dist(from.position),
+        sine,
+        bend,
         tol + branch.tolerance(),
     ) {
-        Comparison::Less | Comparison::Within => {}
-        Comparison::Greater => return Err(lost),
+        return Err(lost);
     }
     let reversed = compare_exact(
         branch.curve.derivatives(at_start, 1).at(1).dot(along),
@@ -4006,6 +4283,7 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
                     let why = gaps.cause(world, node).expect("an annulus is a gap");
                     gaps = gaps.banded(world, &all, node).ok_or(why)?;
                 }
+                Err(Stop::Cut(edges)) => gaps = gaps.with_cut(&edges),
                 Err(Stop::Gone(gone, dropped, why)) => {
                     let mut grown = !dropped.is_empty();
                     gaps = gaps.with_dropped(world, &dropped);
@@ -4085,6 +4363,7 @@ pub(crate) fn patched(world: &World, faces: &[FaceId], gone: &[FaceId]) -> Resul
                 let why = gaps.cause(world, node).expect("an annulus is a gap");
                 gaps = gaps.banded(world, &all, node).ok_or(Unpatched::Fails(why))?;
             }
+            Err(Stop::Cut(edges)) => gaps = gaps.with_cut(&edges),
         }
     }
 }
@@ -4113,6 +4392,9 @@ enum Stop {
     /// The gap at this node is an annulus no face around which has a corner, two faces each with a loop wholly on it:
     /// the band between two rings, drawn together to one ring edge in the next plan ([`Gaps::banded`]).
     Banded(VertexId),
+    /// The plans of the images of these creases do not hold them ([`crease_kind`]): their offsets are intersected in
+    /// the next plan ([`Gaps::with_cut`]).
+    Cut(BTreeSet<EdgeId>),
 }
 
 /// The plan of the skin of `faces` under `images` around `gaps` ([`planned`]): the faces that vanish are none of
@@ -4136,7 +4418,8 @@ enum Stop {
 /// before any new edge; where a ring of a met pair is dropped by one face and kept by the other, [`Stop::Fails`] with
 /// what showed the pair. [`Stop::Banded`] where the faces around a node have no corner and two of them each a loop
 /// wholly on the gap; where a face has such a loop at a node where no face has a corner otherwise, [`Stop::Fails`]
-/// with what showed the first gap.
+/// with what showed the first gap. [`Stop::Cut`] with every crease whose image is not planned within what a plan may
+/// hold ([`storable`]), or whose curve on a face is not found, where no other edge fails.
 fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &Gaps) -> Result<Plan, Stop> {
     // A failure at the node `node` of a gap is the failure that showed the gap.
     let at_node = |node: VertexId, error: SkinError| gaps.cause(world, node).unwrap_or(error);
@@ -4254,6 +4537,9 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 // drawn into it.
                 let mut drawn_places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
                 for &id in &edge_ids {
+                    if kinds[&id] == EdgeKind::Image {
+                        hold_crease(world.edge(id), &index, &moving, &mut needed);
+                    }
                     if kinds[&id] != EdgeKind::Sharp {
                         continue;
                     }
@@ -4340,8 +4626,12 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         }
         // 3. The new edges, through their known points; the empty rings of met pairs have none.
         let mut empty: BTreeSet<EdgeId> = BTreeSet::new();
+        // A crease planned as its image whose plan does not hold it is cut ([`crease_kind`]).
+        let is_image_crease =
+            |id: EdgeId| kinds.get(&id) == Some(&EdgeKind::Image) && is_crease_in(world.edge(id), &index, &moving);
         let mut edge_plans = Trace::span(Span::SkinEdges, Module::Operations, || {
             let mut edge_plans = Vec::with_capacity(edge_ids.len());
+            let mut cut = BTreeSet::new();
             for &id in &edge_ids {
                 let edge = world.edge(id);
                 let beside = places.get(&id).map_or(&[][..], Vec::as_slice);
@@ -4351,20 +4641,32 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 // gap. A ring of a met pair fails as the pair, and is empty where the images of its faces do not meet
                 // beside it.
                 let ring = gaps.rings_anew(edge);
-                let planned = edge_plan(edge, &lanes, kinds[&id], &index, &face_plans, [beside, drawn], ring)
-                    .map_err(|error| gaps.drawn_cause(id).or(gaps.met_cause(edge)).unwrap_or(error))?;
+                let planned = match edge_plan(edge, &lanes, kinds[&id], &index, &face_plans, [beside, drawn], ring) {
+                    Ok(planned) => planned,
+                    Err(_) if is_image_crease(id) => {
+                        cut.insert(id);
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(Stop::Fails(
+                            gaps.drawn_cause(id).or(gaps.met_cause(edge)).unwrap_or(error),
+                        ));
+                    }
+                };
                 if planned.is_empty() {
                     // Only the ring of a met pair may be empty: the faces across a band meet, as told before.
                     if !gaps.is_met_ring(edge) {
-                        return Err(gaps.drawn_cause(id).unwrap_or(SkinError::EdgeLost(id)));
+                        return Err(Stop::Fails(gaps.drawn_cause(id).unwrap_or(SkinError::EdgeLost(id))));
                     }
                     empty.insert(id);
                 }
                 edge_plans.extend(planned);
             }
+            if !cut.is_empty() {
+                return Err(Stop::Cut(cut));
+            }
             Ok(edge_plans)
-        })
-        .map_err(Stop::Fails)?;
+        })?;
         // 4. The new vertices on those edges, and the ranges of the edges between them.
         Trace::span(Span::SkinVertices, Module::Operations, || {
             let by_edge: BTreeMap<Image, &EdgePlan> = edge_plans.iter().map(|(image, plan)| (*image, plan)).collect();
@@ -4449,21 +4751,20 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     corner.tol = floored_tolerance(larger_tolerance(corner.tol, deviation));
                 }
             }
-            // A plan holds only tolerances within the largest local tolerance, whatever the world admits for the
-            // bodies of a file: an edge or a point of a vertex that would need more is not where the plan put it.
-            let stored = |tol: f64| {
-                compare_exact(
-                    tol,
-                    MAX_LOCAL_TOL,
-                    "a tolerance against the bound of the model, which holds it exactly: a tolerance at it is kept",
-                ) != Ordering::Greater
-            };
-            if let Some((image, _)) = edge_plans.iter().find(|(_, plan)| !stored(plan.tol)) {
-                return Err(Stop::Fails(SkinError::EdgeLost(image.edge())));
+            let unheld: BTreeSet<EdgeId> = edge_plans
+                .iter()
+                .filter(|(_, plan)| !storable(plan.tol))
+                .map(|(image, _)| image.edge())
+                .collect();
+            if let Some(&lost) = unheld.iter().find(|&&id| !is_image_crease(id)) {
+                return Err(Stop::Fails(SkinError::EdgeLost(lost)));
+            }
+            if !unheld.is_empty() {
+                return Err(Stop::Cut(unheld));
             }
             if let Some((id, _)) = vertex_plans.iter().find(|(_, vertex)| {
-                !(vertex.points.iter().all(|&(_, tol)| stored(tol))
-                    && vertex.corners.iter().all(|corner| stored(corner.tol)))
+                !(vertex.points.iter().all(|&(_, tol)| storable(tol))
+                    && vertex.corners.iter().all(|corner| storable(corner.tol)))
             }) {
                 return Err(Stop::Fails(at_node(*id, SkinError::VertexSplits(*id))));
             }
@@ -5204,10 +5505,72 @@ pub(crate) fn offset_faces(
         }
         plans.push(plan);
     }
-    Ok(plans
+    let skins: Vec<Skin> = plans
         .iter()
         .map(|plan| built(world, plan, BodyKind::Sheet, &name))
-        .collect())
+        .collect();
+    faces_hold(world, skins.iter())?;
+    Ok(skins)
+}
+
+/// The first of the faces given in `images`, each with its image, whose image folds over itself
+/// ([`AnalysisWorld::fold_check_faces`]); none where none does.
+///
+/// # Preconditions
+/// The loops of the images bound a region.
+///
+/// # Cost
+/// [`AnalysisWorld::fold_check_faces`] for the images, in one call.
+fn first_folded(world: &World, images: &[(FaceId, FaceId)]) -> Option<FaceId> {
+    let asked: Vec<FaceId> = images.iter().map(|&(_, new)| new).collect();
+    let folds: BTreeSet<FaceId> = world
+        .fold_check_faces(&asked)
+        .into_iter()
+        .filter_map(|error| match error {
+            DeepCheckError::FaceFolds { face, .. } => Some(face),
+            _ => None,
+        })
+        .collect();
+    images.iter().find(|(_, new)| folds.contains(new)).map(|&(old, _)| old)
+}
+
+/// Checks that no face of the skins `skins`, as they were built, folds over itself ([`Skin::folded`]): sheets, and the
+/// patch of a body at distance 0 ([`patched`]) before its other checks. The fold check takes points in a face, which
+/// only loops that bound a region have, so the loops of the faces it asks are asked first
+/// ([`AnalysisFaceRef::loop_crossings`]): those whose image may fold ([`Skin::foldable_images`]). The loops of the
+/// other faces are those of the plan, which the full check of the feature asks; the skin of a solid asks them all
+/// ([`Skin::crossed`]).
+///
+/// # Errors
+/// [`SkinError::LoopsPass`] with the first face given whose image may fold and has loops that cross, else
+/// [`SkinError::SurfaceEnds`] with the first face given whose image folds, both in the order of the skins and their
+/// faces; every skin is removed then.
+///
+/// # Cost
+/// Per changed face whose image may fold [`AnalysisFaceRef::loop_crossings`], and the fold check of those faces of
+/// all skins in one call.
+pub(crate) fn faces_hold<'a>(
+    world: &mut World,
+    skins: impl Iterator<Item = &'a Skin> + Clone,
+) -> Result<(), SkinError> {
+    let asked: Vec<(FaceId, FaceId)> = skins
+        .clone()
+        .flat_map(|skin| skin.foldable_images(world).copied())
+        .collect();
+    let crossed = asked
+        .iter()
+        .find(|(_, new)| !world.face(*new).loop_crossings().is_empty());
+    let failure = match crossed {
+        Some(&(old, _)) => Some(SkinError::LoopsPass(old)),
+        None => first_folded(world, &asked).map(SkinError::SurfaceEnds),
+    };
+    let Some(failure) = failure else {
+        return Ok(());
+    };
+    for skin in skins {
+        world.remove_body(skin.body);
+    }
+    Err(failure)
 }
 
 /// The connected pieces of `faces`: two faces are connected that share an edge, directly or over others of `faces`.
@@ -5247,15 +5610,18 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
 /// # Errors
 /// Those of [`planned`]; [`SkinError::LoopsPass`] with a face that changed whose loops cross or lie on each other in
 /// the new solid ([`Skin::crossed`]), before any other question of the new solid, each of which takes points in its
-/// faces; [`SkinError::Crosses`] where two faces of the new solid that share no edge and no vertex cut each other;
+/// faces; [`SkinError::SurfaceEnds`] with the first face whose image folds over itself inside its loops
+/// ([`Skin::folded`]: a round whose band folds between its supports); [`SkinError::Crosses`] where two faces of the new
+/// solid that share no edge and no vertex cut each other;
 /// the failure that showed the first gap of the plan where the image of a cavity is turned inside out, or the faces
 /// of one shell fall apart into several shells: the skin builds one solid with the shells of the solid given. The
 /// world is unchanged then.
 ///
 /// # Cost
 /// That of the plan for all faces of the solid, the loops of the faces that changed ([`Skin::crossed`]; for the offset
-/// of a whole solid, where every face changes, the loop part of the full check over the new solid once more), the
-/// check of the changed faces of the new solid against every face of it
+/// of a whole solid, where every face changes, the loop part of the full check over the new solid once more), the fold
+/// check of those whose image may fold ([`Skin::folded`]), the check of the changed faces of the new solid against
+/// every face of it
 /// ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and, only where a face vanishes, per shell of
 /// the solid and of its image the orientation of the shell ([`FaceAlgorithmsShellRef::points_outward`]): a shell
 /// turns only through a face that keeps no region.
@@ -5290,6 +5656,10 @@ pub(crate) fn solid_skin(
     if let Some(face) = skin.crossed(world) {
         world.remove_body(skin.body);
         return Err(SkinError::LoopsPass(face));
+    }
+    if let Some(face) = skin.folded(world) {
+        world.remove_body(skin.body);
+        return Err(SkinError::SurfaceEnds(face));
     }
     let crossing = world.body(skin.body).crossing_faces_of(&asked);
     // In the tests of this crate every answer is compared with the one over all pairs.
@@ -6028,9 +6398,89 @@ fn merged_at(world: &mut World, skin: &mut Skin, vertices: &BTreeSet<VertexId>) 
 mod tests {
     use std::f64::consts::{PI, TAU};
 
-    use pm_numerics::sin_cos;
+    use pm_numerics::{sin_cos, sqrt};
 
     use super::*;
+
+    #[test]
+    fn a_crease_cut_before_its_plan_is_one_its_plan_does_not_hold() {
+        // The bands of a course from 1 to 2 and back, creased by up to 0.083 rad and closed at the ends of their edge,
+        // offset outwards: the image under either band lies off the exact offset of the other by about
+        // d · (1 − cos 0.083) in the middle. At the distance where that first exceeds four times what a plan may hold,
+        // either way, the crease is cut before a plan, and just below it is not; just above it, the plan of the image
+        // made anyway does not hold it. Measured: the bound is reached at d = 1.1678, where the plan holds the image to
+        // 4.0003·10⁻³, the distance at the places itself.
+        let (world, body, edge) = crate::blend_tests::creased_bands();
+        let edge = world.edge(edge);
+        let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+        let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+        let lanes = lanes_in(edge, &index);
+        let lanes = [lanes[0], lanes[1]];
+        let of = [0, 1].map(|k| index[&lanes[k].face().id()]);
+        let moving_by = |distance: f64| -> Vec<Moving> {
+            faces
+                .iter()
+                .map(|&f| Moving::of(world.face(f), &FaceImage::offset(distance)))
+                .collect()
+        };
+        // The largest distance at a place of the image from the other offset, the smaller of the two ways.
+        let off = |moving: &[Moving]| {
+            let largest = |lanes: [LaneRef<'_>; 2], pair: [usize; 2]| {
+                let places = crease_places(edge, lanes, [&moving[pair[0]], &moving[pair[1]]]).expect("the feet");
+                places.iter().fold(0.0, |most, place| {
+                    larger_exact(most, place.off, "distances, the largest of which counts")
+                })
+            };
+            smaller_exact(
+                largest(lanes, of),
+                largest([lanes[1], lanes[0]], [of[1], of[0]]),
+                "the largest distances either way, the smaller of which decides",
+            )
+        };
+        let bound = CREASE_PLAN_TERMS * MAX_LOCAL_TOL;
+        let (mut below, mut above) = (0.1, 3.0);
+        assert!(off(&moving_by(below)) < bound && off(&moving_by(above)) > bound);
+        while above - below > 1e-4 * above {
+            let middle = 0.5 * (below + above);
+            if off(&moving_by(middle)) > bound {
+                above = middle;
+            } else {
+                below = middle;
+            }
+        }
+        let kind = |distance: f64| {
+            let moving = moving_by(distance);
+            let (places, _) = PlaceImages::along(edge, lanes, [&moving[of[0]], &moving[of[1]]]);
+            crease_kind(edge, lanes, [&moving[of[0]], &moving[of[1]]], &places)
+        };
+        assert_eq!(kind(below), None, "below the bound at {below}");
+        assert_eq!(kind(above), Some(EdgeKind::Sharp), "above the bound at {above}");
+        // The plan of the image at the distance above: the two offsets over the faces and the feet of the image, as
+        // the plan of a skin holds them, and the image on them.
+        let moving = moving_by(above);
+        let mut needed: Vec<Needed> = moving.iter().map(Needed::of).collect();
+        hold_crease(edge, &index, &moving, &mut needed);
+        let plans: Vec<(FaceId, FacePlan)> = faces
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| {
+                (
+                    f,
+                    face_plan(f, &moving[k], &needed[k]).expect("an offset over the face"),
+                )
+            })
+            .collect();
+        let planned = edge_plan(edge, &lanes, EdgeKind::Image, &index, &plans, [&[], &[]], false);
+        match planned {
+            Ok(planned) => {
+                let tol = planned.iter().fold(0.0, |most, (_, plan)| {
+                    larger_exact(most, plan.tol, "tolerances, the largest of which is held")
+                });
+                assert!(!storable(tol), "the plan holds the image to {tol} at {above}");
+            }
+            Err(error) => assert_eq!(error, SkinError::EdgeLost(edge.id()), "no curve of the feet at {above}"),
+        }
+    }
 
     /// The plan of an edge on the unit circle about z, a branch over one period from 0, followed from `around` where
     /// the branch closes while the edge does not.
@@ -6064,6 +6514,24 @@ mod tests {
         assert_eq!(against.in_turn(1, 6.0), 6.0 - TAU);
         // A branch that does not close keeps the parameter.
         assert_eq!(on_a_circle(None, false).in_turn(0, 6.0), 6.0);
+    }
+
+    #[test]
+    fn a_crossing_has_a_zone_also_where_the_surfaces_touch() {
+        let tol = 1e-5;
+        // At a large angle the zone of the first order: 1e-5 / 0.5 = 2e-5, which the bend changes by 4e-11 only.
+        assert!(on_crossing(1.99e-5, 0.5, 0.1, tol));
+        assert!(!on_crossing(2.01e-5, 0.5, 0.1, tol));
+        // Where they touch, the zone of the second order: √(2 · 1e-5 / 0.2) = 0.01.
+        assert!(on_crossing(0.0099, 0.0, 0.2, tol));
+        assert!(!on_crossing(0.0101, 0.0, 0.2, tol));
+        // Between, the root of 1e-5 − 1e-3 · x − 0.1 · x² = 0: x = 2 · 1e-5 / (√(1e-6 + 4e-6) + 1e-3) = 0.00618.
+        let x = 2.0 * tol / (sqrt(1e-6 + 4e-6) + 1e-3);
+        assert!((x - 0.00618).abs() < 1e-5, "{x}");
+        assert!(on_crossing(0.99 * x, 1e-3, 0.2, tol));
+        assert!(!on_crossing(1.01 * x, 1e-3, 0.2, tol));
+        // Neither parting nor bending apart, they lie on each other within the tolerance there.
+        assert!(on_crossing(1.0, 0.0, 0.0, tol));
     }
 
     #[test]

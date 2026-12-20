@@ -29,6 +29,20 @@ const EDGE_ON_DETERMINANT = 1e-12;
  */
 const BARYCENTRIC_SLACK = 1e-9;
 
+/**
+ * The margin of the boxes around meshes, in millimetres: rounding never culls a hit on a box's side. It covers the
+ * rounding of a ray's entry into the box; how far beyond its sides a triangle is hit adds [`hitSlack`].
+ */
+export const BOX_MARGIN = 1e-6;
+
+/**
+ * How far outside a triangle whose sides are at most `size` long [`rayTriangle`] still finds a hit, across the ray: by
+ * [`BARYCENTRIC_SLACK`] of each of the two sides its coordinates count along.
+ */
+export function hitSlack(size: number): number {
+  return 2 * BARYCENTRIC_SLACK * size;
+}
+
 /** The point at distance `t` along the ray. */
 export function pointOnRay(ray: Ray, t: number): Vec3 {
   return addScaled(ray.origin, ray.direction, t);
@@ -144,22 +158,35 @@ export function facesAway(ray: Ray, positions: ArrayLike<number>, a: number, b: 
 }
 
 /**
- * Whether the ray passes through the box grown by `margin` on every side (slab test). A ray that starts inside counts.
+ * Where the ray enters the box grown by `margin` on every side (slab test), as the parameter along the ray: negative
+ * for a ray that starts inside, infinity for one that misses the box or has it behind it. The lower corner of the box
+ * is the three numbers of `lows` from `low` on, the upper one those of `highs` from `high` on, so that boxes packed in
+ * one array are read where they lie.
+ *
+ * # Preconditions
+ * Both arrays hold three numbers from there on.
  *
  * # Cost
  * Constant, no allocation.
  */
-export function rayHitsBox(ray: Ray, bounds: Bounds, margin: number): boolean {
+export function rayEntersBox(
+  ray: Ray,
+  lows: ArrayLike<number>,
+  low: number,
+  highs: ArrayLike<number>,
+  high: number,
+  margin: number,
+): number {
   let near = -Infinity;
   let far = Infinity;
   for (let axis = 0; axis < 3; axis++) {
     const o = element(ray.origin, axis);
     const d = element(ray.direction, axis);
-    const lo = element(bounds.min, axis) - margin;
-    const hi = element(bounds.max, axis) + margin;
+    const lo = element(lows, low + axis) - margin;
+    const hi = element(highs, high + axis) + margin;
     if (d === 0) {
       if (o < lo || o > hi) {
-        return false;
+        return Infinity;
       }
       continue;
     }
@@ -168,5 +195,15 @@ export function rayHitsBox(ray: Ray, bounds: Bounds, margin: number): boolean {
     near = Math.max(near, Math.min(t1, t2));
     far = Math.min(far, Math.max(t1, t2));
   }
-  return near <= far && far >= 0;
+  return near <= far && far >= 0 ? near : Infinity;
+}
+
+/**
+ * Whether the ray passes through the box grown by `margin` on every side. A ray that starts inside counts.
+ *
+ * # Cost
+ * Constant, no allocation.
+ */
+export function rayHitsBox(ray: Ray, bounds: Bounds, margin: number): boolean {
+  return rayEntersBox(ray, bounds.min, 0, bounds.max, 0, margin) < Infinity;
 }

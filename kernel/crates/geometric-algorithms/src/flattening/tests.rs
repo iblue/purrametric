@@ -1506,6 +1506,64 @@ fn a_patch_that_does_not_wind_is_laid_as_it_is() {
 }
 
 #[test]
+fn the_region_of_a_mesh_of_a_band_is_bounded_by_the_ends_of_the_main_turn_and_not_by_the_line_it_closes_on() {
+    // The mesh closes at u = 0, inside the main turn centred on u = 0.3: its region is the band on the main turn, one
+    // polygon, whether the mesh is fine or only two triangles over the whole turn.
+    let flat = cylinder_band(0.3);
+    for (columns, rows) in [(1, 1), (13, 2)] {
+        let (uvs, triangles) = grid_mesh((0.0, TAU), (0.0, 3.0), columns, rows);
+        let region = flat.laid_region(0, &uvs, &triangles);
+        let [band] = &region[..] else {
+            panic!("one polygon, not {}", region.len())
+        };
+        let n = band.points.len();
+        assert_eq!(band.splittable, vec![false; n]);
+        let area: f64 = (0..n)
+            .map(|k| band.points[k].cross(band.points[(k + 1) % n]) / 2.0)
+            .sum();
+        assert!((area - 2.0 * TAU * 3.0).abs() < 1e-9, "{area}");
+        // No side runs across the band where the mesh closes.
+        let seam = flat.point_on_main_turn(0, Vec2::new(0.0, 1.0)).x;
+        for k in 0..n {
+            let (p, q) = (band.points[k], band.points[(k + 1) % n]);
+            assert!(
+                (p.x - seam).abs() > 1e-9 || (q.x - seam).abs() > 1e-9,
+                "a side along the line where the mesh closes: {p:?} to {q:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_region_of_a_mesh_with_a_hole_is_bounded_by_both_its_loops() {
+    // The grid of 3 by 3 cells over a rectangle without its middle cell: 12 sides around it, 4 around the hole, which
+    // runs the other way.
+    let flat = Flattening::new(
+        vec![rectangle(0.0, 0.0, 3.0, 3.0, [None; 4])],
+        Vec::new(),
+        FlatOrigin {
+            patch: 0,
+            uv: Vec2::new(1.0, 1.0),
+        },
+    )
+    .expect("a flattening");
+    let (uvs, mut triangles) = grid_mesh((0.0, 3.0), (0.0, 3.0), 3, 3);
+    triangles.drain(4 * 6..5 * 6);
+    let region = flat.laid_region(0, &uvs, &triangles);
+    let mut corners: Vec<usize> = region.iter().map(|p| p.points.len()).collect();
+    corners.sort_unstable();
+    assert_eq!(corners, [4, 12]);
+    let parity = |x: f64, y: f64| {
+        region
+            .iter()
+            .map(|p| p.winding(Vec2::new(x - 1.0, y - 1.0)))
+            .sum::<i32>()
+            % 2
+    };
+    assert_eq!((parity(0.5, 1.4), parity(1.5, 1.4), parity(-0.5, 1.4)), (1, 0, 0));
+}
+
+#[test]
 fn a_polyline_around_a_band_is_laid_in_parts_that_end_at_the_window() {
     let flat = cylinder_band(0.3);
     let ring: Vec<Vec2> = (0..=16).map(|i| Vec2::new(TAU * i as f64 / 16.0, 1.5)).collect();
@@ -2097,7 +2155,7 @@ fn cap_about_its_pole(angle: f64) -> (Result<Flattening, FlatteningError>, Vec2)
 
 /// The cap of [`CAP_ANGLE`] about the north pole of the sphere whose poles lie on z ([`cap_about_its_pole`]): the
 /// flattening and the middle of its height.
-fn cap_over_its_pole() -> (Flattening, Vec2) {
+pub(super) fn cap_over_its_pole() -> (Flattening, Vec2) {
     let (flat, middle) = cap_about_its_pole(CAP_ANGLE);
     (flat.expect("the cap lies flat"), middle)
 }
@@ -2604,15 +2662,6 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
     // R comes from the energy where no pole closes the region: the band about the equator, whose rims are equally long,
     // lies flat as a strip beside itself (an annulus would strain it by about a fifth); a band beside the equator and a
     // dome with a vent as sectors about a point. A cap that reaches its pole closes there instead (tested with it).
-    let band = |lo: f64, hi: f64| FlatPatch {
-        surface: sphere(Vec3::Z, Vec3::X),
-        against: false,
-        loops: vec![
-            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
-        ],
-        winds: Some(0),
-    };
     for (lo, hi, strip, at_most) in [
         (-0.1745, 0.1745, true, 0.02),
         (0.698, 1.047, false, 0.02),
@@ -2622,7 +2671,7 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
             patch: 0,
             uv: Vec2::new(1.0, (lo + hi) / 2.0),
         };
-        let flat = Flattening::new(vec![band(lo, hi)], Vec::new(), origin).expect("the band lies flat");
+        let flat = Flattening::new(vec![sphere_band(lo, hi)], Vec::new(), origin).expect("the band lies flat");
         let r = flat.turns().motion().expect("the band goes around");
         assert_eq!(
             matches!(flat.turns(), Turns::Beside(_)),
@@ -2640,20 +2689,26 @@ fn a_band_of_a_sphere_and_a_dome_with_a_vent_go_around_as_their_least_strain_lay
     }
 }
 
+/// The band of the sphere of [`SPHERE_RADIUS`] with its poles on z between the latitudes `lo` and `hi`, as one patch
+/// that winds, bounded by its two parallels.
+pub(super) fn sphere_band(lo: f64, hi: f64) -> FlatPatch {
+    FlatPatch {
+        surface: sphere(Vec3::Z, Vec3::X),
+        against: false,
+        loops: vec![
+            vec![lane(Vec2::new(0.0, lo), Vec2::X, TAU, false, None)],
+            vec![lane(Vec2::new(0.0, hi), Vec2::X, TAU, true, None)],
+        ],
+        winds: Some(0),
+    }
+}
+
 /// The band of a sphere of radius 10 from the equator to 20° north, flattened from (1, 10°): as one patch that winds,
 /// and as two halves joined along the meridians u = π and u = 0, a ring of two bent pieces whose R the energy decides.
 pub(super) fn sphere_band_whole_and_halves() -> (Flattening, Flattening) {
     let height = 20f64.to_radians();
     let surface = sphere(Vec3::Z, Vec3::X);
-    let whole = FlatPatch {
-        surface: surface.clone(),
-        against: false,
-        loops: vec![
-            vec![lane(Vec2::ZERO, Vec2::X, TAU, false, None)],
-            vec![lane(Vec2::new(0.0, height), Vec2::X, TAU, true, None)],
-        ],
-        winds: Some(0),
-    };
+    let whole = sphere_band(0.0, height);
     let origin = FlatOrigin {
         patch: 0,
         uv: Vec2::new(1.0, height / 2.0),

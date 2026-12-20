@@ -555,6 +555,14 @@ export interface OverlayContext {
    * screen.
    */
   readonly pixel: number;
+  /**
+   * What `Viewer.occluded` tells of a point in world coordinates, for the camera this frame is painted with: for a
+   * painter that asks of many points.
+   *
+   * # Cost
+   * As `Viewer.occluded`, without finding the camera again.
+   */
+  occluded(point: Vec3): boolean;
 }
 
 /**
@@ -888,7 +896,8 @@ export interface Viewer {
    * point in world coordinates, beyond a few pixels of depth, as seen now; e.g. to hide the label of a mark there.
    *
    * # Cost
-   * O(t) for the t triangles of the faces whose boxes the ray to the point passes.
+   * O(f + log t) for f faces and the t triangles of those whose boxes the ray to the point passes, O(t) where many of
+   * them lie one behind the other; the first ray at a face builds the tree of its triangles.
    */
   occluded(point: Vec3): boolean;
   /**

@@ -135,6 +135,19 @@ pub struct MeshVertex {
     pub index: u32,
 }
 
+/// The triangulation of the boundary of one face alone ([`crate::AnalysisWorld::boundary_meshes`]): the region it covers
+/// in the parameters of its surface.
+///
+/// Invariant: every index of `triangles` is below the number of corners. Established by the tessellation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoundaryMesh {
+    /// (u, v) at each corner, unrolled as in [`FaceMesh::uvs`]: the samples of the lanes, and on a face that closes
+    /// around a period a sample once on every sheet a triangle takes it from.
+    pub uvs: Vec<Vec2>,
+    /// Indices into `uvs`, three per triangle, counterclockwise seen from outside.
+    pub triangles: Vec<u32>,
+}
+
 /// The meshes of the faces of one version of a world, at one quality. Lies next to the state, not in it: the state
 /// belongs to the feature layer above. The faces are tessellated together, in rounds in which every edge takes the
 /// samples its faces ask for, so that the meshes of two faces meet at their edge in the same points.
@@ -232,6 +245,14 @@ impl Tessellation {
     pub fn quality(&self) -> MeshQuality {
         self.quality
     }
+}
+
+/// See [`crate::AnalysisWorld::boundary_meshes`].
+pub(crate) fn boundary_meshes_of(world: &World, faces: &[(FaceId, f64)], quality: MeshQuality) -> Vec<BoundaryMesh> {
+    tessellate::regions_among(world, faces, quality)
+        .iter()
+        .map(tessellate::PlaneRegion::boundary_mesh)
+        .collect()
 }
 
 /// See [`crate::AnalysisWorld::meshes`].

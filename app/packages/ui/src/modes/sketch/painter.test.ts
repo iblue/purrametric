@@ -19,6 +19,7 @@ const OVERLAY: OverlayContext = {
   context: SILENT_CONTEXT,
   project: (point) => ({ x: point[0], y: point[1] }),
   pixel: 1,
+  occluded: () => false,
 };
 
 const LABELS: SketchLabels = { dimension: () => 'D', workPlane: (plane) => plane, turn: (turn) => String(turn) };
@@ -276,11 +277,11 @@ const SQUARE_ABOVE = Wrapping.of({
 });
 
 /** The screen index of the Surface Sketch of the tests drawn wrapped with the pointer at `place`, and the texts. */
-function wrappedIndex(place: readonly [number, number, number]) {
+function wrappedIndex(place: readonly [number, number, number], occluded: OverlayContext['occluded'] = () => false) {
   const texts: string[] = [];
   const context = silentContext({ measureText: () => ({ width: 0 }), fillText: (text: string) => texts.push(text) });
   const index = paintSketch(
-    { ...OVERLAY, context },
+    { ...OVERLAY, context, occluded },
     {
       sketch: SURFACE_SKETCH,
       frame: SURFACE_SKETCH.frame,
@@ -295,7 +296,7 @@ function wrappedIndex(place: readonly [number, number, number]) {
       workPlane: null,
       facing: [0, 0, 1],
       laid: LAID_SQUARE,
-      wrapped: { wrapping: SQUARE_ABOVE, place, occluded: () => false },
+      wrapped: { wrapping: SQUARE_ABOVE, place },
       shadows: 1,
     },
   );
@@ -394,6 +395,34 @@ describe('a Surface Sketch', () => {
     // The turns of the flat are not drawn: their labels are not written.
     expect(texts).not.toContain(sketchLabels('en').turn(1));
     expect(surfaceIndex().texts).toContain(sketchLabels('en').turn(1));
+  });
+
+  it('leaves out wrapped what the overlay says the faces hide, asked of the points on the Faces', () => {
+    const seen = wrappedIndex([0, 0, 0]).index;
+    expect(seen.points.length).toBeGreaterThan(0);
+    expect(seen.curves.length).toBeGreaterThan(0);
+    const asked: (readonly number[])[] = [];
+    const hidden = wrappedIndex([0, 0, 0], (point) => {
+      asked.push(point);
+      return true;
+    }).index;
+    expect(hidden.points).toEqual([]);
+    expect(hidden.curves).toEqual([]);
+    expect(hidden.origin).toBeNull();
+    // The Faces lie 100 above their flat; the overlay of the tests shows a point of the world at its x and y.
+    expect(asked.length).toBeGreaterThan(0);
+    for (const [, , z] of asked) {
+      expect(z).toBeCloseTo(100, 9);
+    }
+    for (const { screen } of seen.points) {
+      expect(asked.some(([x, y]) => x === screen.x && y === screen.y)).toBe(true);
+    }
+    // One point hidden takes away that point alone.
+    const [first] = seen.points;
+    const others = wrappedIndex([0, 0, 0], ([x, y]) => x === first?.screen.x && y === first.screen.y).index;
+    expect(others.points).toEqual(
+      seen.points.filter(({ screen }) => screen.x !== first?.screen.x || screen.y !== first.screen.y),
+    );
   });
 
   it('finds wrapped what lies on the Faces as its copy on the turn the pointer went to', () => {
@@ -576,7 +605,7 @@ describe('a Surface Sketch', () => {
           workPlane: null,
           facing: [0, 0, 1],
           laid: LAID_SQUARE,
-          wrapped: wrapped ? { wrapping: SQUARE_ABOVE, place: [0, 0, 0], occluded: () => false } : null,
+          wrapped: wrapped ? { wrapping: SQUARE_ABOVE, place: [0, 0, 0] } : null,
           shadows: 0.25,
         },
       );
@@ -587,6 +616,64 @@ describe('a Surface Sketch', () => {
     expect(flat.map(({ alpha }) => alpha)).toEqual([1, 0.25, 0.25]);
     expect(flat.map(({ x }) => x)).toEqual([0, -40, 40]);
     expect(fills(true)).toEqual([]);
+  });
+
+  it('fills a region as one path of its triangles, which the fill closes, leaving out one off the screen', () => {
+    // Two triangles of a square and one beyond it, whose corner the projection does not place.
+    const sketch = {
+      ...TEST_SKETCH,
+      regions: [
+        {
+          name: 70,
+          positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 99, 99, 0]),
+          triangles: new Uint32Array([0, 1, 2, 0, 2, 3, 2, 4, 3]),
+          inSketchProfile: false,
+          laid: null,
+        },
+      ],
+    };
+    const paths: string[][] = [];
+    let path: string[] = [];
+    const recorder = {
+      fillStyle: '' as unknown,
+      measureText: () => ({ width: 0 }),
+      beginPath() {
+        path = [];
+      },
+      moveTo: (x: number, y: number) => path.push(`M ${x} ${y}`),
+      lineTo: (x: number, y: number) => path.push(`L ${x} ${y}`),
+      closePath: () => path.push('Z'),
+      fill() {
+        if (recorder.fillStyle === REGION_FILL_CSS) {
+          paths.push(path);
+        }
+      },
+    };
+    paintSketch(
+      {
+        ...OVERLAY,
+        context: silentContext(recorder),
+        project: (point) => (point[0] > 50 ? null : { x: point[0], y: point[1] }),
+      },
+      {
+        sketch,
+        frame: sketch.frame,
+        selection: new Set(),
+        hover: null,
+        preview: NO_PREVIEW,
+        labels: sketchLabels('en'),
+        originShown: false,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+        laid: null,
+        wrapped: null,
+        shadows: 1,
+      },
+    );
+    expect(paths).toEqual([['M 0 0', 'L 10 0', 'L 10 10', 'M 0 0', 'L 10 10', 'L 0 10']]);
   });
 
   it('draws a sketch in a plane on its main turn alone', () => {

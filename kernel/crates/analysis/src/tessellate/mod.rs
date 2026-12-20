@@ -53,7 +53,7 @@ use pm_trace::Module;
 use crate::mesh::MeshQuality;
 
 pub(crate) use edges::{SpanSamples, edge_samples};
-pub(crate) use region::PlaneRegion;
+pub(crate) use region::{PlaneRegion, regions_among};
 pub(crate) use rounds::{Groups, tessellate, tessellate_among, tessellate_some, update};
 
 /// Most points of the mesh of one face. Bounds the memory of a face whose refinement does not converge (a deviation
@@ -73,7 +73,32 @@ pub(crate) const PERIOD_PIECES: usize = 4;
 /// minimum size of a feature at the linear resolution. Two loops of a valid face lie at least the minimum size apart,
 /// so their polylines, each within the chord of its curve, cannot cross below half of it; a face whose polygons still
 /// cross there is not valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
-pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
+pub const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
+
+/// The chord at which a boundary is sampled again whose polygons crossed when it was sampled at `chord`, because two of
+/// its loops lie closer than the chord: half of it. None at or below [`FINEST_BOUNDARY_CHORD`], where the loops of a
+/// valid face do not cross, so that a crossing there is a bug of whoever made the face. The angle of the samples stays:
+/// two loops closer than the chord come apart with the chord.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_analysis::{FINEST_BOUNDARY_CHORD, finer_boundary_chord};
+///
+/// assert_eq!(finer_boundary_chord(0.1), Some(0.05));
+/// assert_eq!(finer_boundary_chord(FINEST_BOUNDARY_CHORD), None);
+/// ```
+pub fn finer_boundary_chord(chord: f64) -> Option<f64> {
+    let finest = compare_exact(
+        chord,
+        FINEST_BOUNDARY_CHORD,
+        "a chord halved from the quality against the finest one, which is the bound of the halving: a chord at it is \
+         not halved again",
+    ) != Ordering::Greater;
+    (!finest).then_some(chord / 2.0)
+}
 
 /// What a mesh is made on: its surface and the side its normal points to. Implemented by a face (the normal out of the
 /// material) and by a bare surface (its own normal); generic, so the inner loop of the refinement makes no dynamic

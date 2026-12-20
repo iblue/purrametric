@@ -1,0 +1,20 @@
+description = "The D-shaped block whose top chain is rounded with a course from 1 to 2, hollowed by 0.3 inside and open at the bottom: the Edges between the pieces of the round are tangent at their ends and creased by up to 0.0014 rad between them. Each is the image of the Edge under one of its Faces, which lies on the offset of the other within 10⁻⁶; the image under the other Face lies 4.2·10⁻⁴ off it."
+
+# Checked by hand: the block before the Hollow has 9 faces, 19 edges and 12 vertices
+# (fillet/variable-linear-course-along-the-top-chain-of-a-d); open at the bottom it keeps 8, each with its image, and
+# the face of the rim: 17 faces, 38 edges and 24 vertices, twice those of the block, genus 0. Hollowed by 0.1, 0.2,
+# 0.3, 0.4 and 0.6 the volume follows A·t − H·t² + K·t³/3 (the formula of Steiner) to 7·10⁻⁶ with A = 530.37173, the
+# area of the kept faces to 5·10⁻⁵ (769.64159 of the block less its bottom, 200 + 12.5π). The area is that of the kept
+# faces, of the inner faces by the derivative of the volume at 0.3 (489.6953) and of the rim, the bottom of the D less
+# the D moved in by 0.3 (239.2699 − 19.7 · 9.4 − 4.7² · π / 2 = 19.3912): 1039.4582.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 38
+vertices = 24
+genus = 0
+volume = 152.97472450792125
+area = 1039.458092391458
+centroid = [11.69262437399554, 4.934404015128916, 3.3473045862985393]

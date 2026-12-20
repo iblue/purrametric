@@ -1896,6 +1896,31 @@ pub(crate) fn dome() -> (Part, usize, Reference) {
     revolved_ball(part, profile)
 }
 
+/// The place of the pole of the dome of [`dome`] on its Face `dome` after `at`, the first Face of a sketch, with
+/// u = 0.3 on the pole line, and those parameters.
+pub(crate) fn pole_of_dome(part: &Part, at: usize, dome: &Reference) -> (SurfacePlace, Vec2) {
+    let state = part.state_after(at).expect("computed");
+    let Some(Located::Face(id)) = state.locate(dome.name()) else {
+        panic!("the dome")
+    };
+    let face = state.world().face(id);
+    let pole_uv = face
+        .surface()
+        .poles()
+        .into_iter()
+        .map(|pole| Vec2::new(0.3, pole.at))
+        .min_by(|a, b| {
+            let middle = face.uv_box().center().y;
+            (a.y - middle).abs().total_cmp(&(b.y - middle).abs())
+        })
+        .expect("the sphere has poles; the dome reaches the nearer");
+    let place = SurfacePlace {
+        face: 0,
+        parameters: face.surface().carried(pole_uv),
+    };
+    (place, pole_uv)
+}
+
 /// Revolves the region of the sketch at `profile`, bounded by an arc about the origin of Top and by its second line
 /// on the y axis, once about that line: the part, the index of the revolve and the Face on the sphere.
 fn revolved_ball(mut part: Part, profile: usize) -> (Part, usize, Reference) {
@@ -2012,20 +2037,7 @@ fn a_dome_lies_flat_over_its_pole_and_a_line_through_its_pole_halves_it() {
         panic!("the dome")
     };
     let face = input.world().face(id);
-    let pole_uv = face
-        .surface()
-        .poles()
-        .into_iter()
-        .map(|pole| Vec2::new(0.3, pole.at))
-        .min_by(|a, b| {
-            let middle = face.uv_box().center().y;
-            (a.y - middle).abs().total_cmp(&(b.y - middle).abs())
-        })
-        .expect("the sphere has poles; the dome reaches the nearer");
-    let pole = SurfacePlace {
-        face: 0,
-        parameters: face.surface().carried(pole_uv),
-    };
+    let (pole, pole_uv) = pole_of_dome(&part, at, &dome);
     let placement = SurfacePlacement::new(
         &input,
         &resolve_faces(std::slice::from_ref(&dome), &input).expect("resolved"),

@@ -9,8 +9,10 @@ import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
 import { frameToWorld, worldToFrame } from '../math/frame';
 import type { Ray } from '../math/ray';
-import { facesAway, pointOnRay, rayHitsBox, rayPlane, rayTriangle } from '../math/ray';
+import { BOX_MARGIN, facesAway, pointOnRay, rayHitsBox, rayPlane } from '../math/ray';
 import { nearestOnScreen, segmentParameter } from '../math/screen';
+import type { TriangleHit } from '../math/triangle-tree';
+import { nearestOfAll } from '../math/triangle-tree';
 import { dot, lerp, pointAt, scale, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
 import { keeps } from '../scene/section';
@@ -55,9 +57,6 @@ export function occlusionTolerance(pixel: number): number {
   return Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
 }
 
-/** The margin of the boxes around faces and regions, in millimetres: rounding never culls a hit on a box's side. */
-const BOX_MARGIN = 1e-6;
-
 /** The camera as the picking sees it. */
 export interface PickCamera {
   readonly pose: CameraPose;
@@ -92,8 +91,8 @@ export interface PlacedHit {
  * the ray, as a pose is rigid. Instances whose unit's box the ray misses are passed over.
  *
  * # Cost
- * O(i) for i instances, and O(t) for the t triangles of the faces of the units whose boxes the ray passes, per
- * instance; no allocation per triangle.
+ * O(i) for i instances, and that of [`nearestMeshHit`] over the faces of the unit per instance whose box the ray
+ * passes.
  */
 export function nearestPlacedHit(
   ray: Ray,
@@ -184,52 +183,47 @@ function placedObjectHit(found: PlacedScreenHit, object: MeshObjectKind): PickHi
 }
 
 /**
- * The mesh among `meshes` whose triangle the ray hits first at a parameter `accept` takes, or none.
+ * The mesh among `meshes` whose triangle the ray hits first at a parameter `accept` takes, or none; of triangles hit at
+ * one parameter the first of the first mesh. A mesh with a tree of its triangles is searched through it, one without
+ * triangle by triangle (see `MeshShape`).
  *
  * # Cost
- * O(t) for the t triangles of the meshes whose boxes the ray passes; no allocation per triangle, a call of `accept` per
- * hit.
+ * O(m) for m meshes, and for each whose box the ray passes O(log t) for its t triangles in a tree (see `TriangleTree`),
+ * O(t) without one; an allocation per mesh hit, a call of `accept` per triangle hit nearer than those before it.
  */
 export function nearestMeshHit<M extends MeshShape>(
   ray: Ray,
   meshes: readonly M[],
   accept: (t: number) => boolean = acceptEveryHit,
 ): MeshHit<M> | null {
-  let best: M | null = null;
-  let bestT = 0;
-  let bestTriangle = 0;
-  for (const mesh of meshes) {
-    if (mesh.bounds === null || !rayHitsBox(ray, mesh.bounds, BOX_MARGIN)) {
+  let mesh: M | null = null;
+  let best: TriangleHit | null = null;
+  for (const candidate of meshes) {
+    const { bounds, tree, positions, triangles } = candidate;
+    if (bounds === null || !rayHitsBox(ray, bounds, BOX_MARGIN)) {
       continue;
     }
-    const { positions, triangles } = mesh;
-    for (let i = 0; i + 2 < triangles.length; i += 3) {
-      const t = rayTriangle(
-        ray,
-        positions,
-        element(triangles, i),
-        element(triangles, i + 1),
-        element(triangles, i + 2),
-      );
-      if (t !== null && (best === null || t < bestT) && accept(t)) {
-        best = mesh;
-        bestT = t;
-        bestTriangle = i;
-      }
+    const limit: number = best === null ? Infinity : best.t;
+    const hit: TriangleHit | null =
+      tree === null ? nearestOfAll(ray, positions, triangles, limit, accept) : tree.nearest(ray, limit, accept);
+    if (hit !== null) {
+      mesh = candidate;
+      best = hit;
     }
   }
-  if (best === null) {
+  if (mesh === null || best === null) {
     return null;
   }
-  const { positions, triangles } = best;
+  const { positions, triangles } = mesh;
+  const first = best.triangle * 3;
   const back = facesAway(
     ray,
     positions,
-    element(triangles, bestTriangle),
-    element(triangles, bestTriangle + 1),
-    element(triangles, bestTriangle + 2),
+    element(triangles, first),
+    element(triangles, first + 1),
+    element(triangles, first + 2),
   );
-  return { mesh: best, t: bestT, triangle: bestTriangle / 3, back };
+  return { mesh, t: best.t, triangle: best.triangle, back };
 }
 
 /**
@@ -406,7 +400,7 @@ function acceptAll(): boolean {
  * radius, then the triangle mesh the ray meets first. Debug shapes are drawn over the model, so nothing hides them.
  *
  * # Cost
- * O(t + p) for t triangles of the meshes whose boxes the ray passes and p points of polylines and points.
+ * That of [`nearestMeshHit`] over the meshes, and O(p) for p points of polylines and points.
  */
 export function pickDebug(
   debug: DebugGeometry,
@@ -448,8 +442,8 @@ const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
  * cut.
  *
  * # Cost
- * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
- * and debug shapes, plus the vertices; where edges or vertices of placed definitions are pickable, those of every
+ * That of [`nearestMeshHit`] over faces, regions and debug meshes, and O(p) for p points of edges, curves and debug
+ * shapes, plus the vertices; where edges or vertices of placed definitions are pickable, those of every
  * instance; a few allocations, and one per instance for its projection.
  */
 export function pick(
@@ -615,7 +609,7 @@ export function pick(
  * and the triangle of its mesh the ray meets. None where no face lies under the position.
  *
  * # Cost
- * O(t) for the t triangles of the faces whose boxes the ray passes.
+ * That of [`nearestMeshHit`] over the faces.
  */
 export function faceAt(
   geometry: ViewGeometry | null,
@@ -635,16 +629,23 @@ export function faceAt(
 }
 
 /**
- * Whether faces of `geometry` lie in front of a point as the camera sees it, by more than the tolerance of the
- * occlusion (see [`occlusionTolerance`]); faces cut away by `section` (with a unit normal) hide nothing.
+ * Tells of points whether faces of `geometry` lie in front of them as the camera sees them, by more than the tolerance
+ * of the occlusion (see [`occlusionTolerance`]); faces cut away by `section` (with a unit normal) hide nothing. The
+ * answers hold for this geometry, camera and section only.
  *
  * # Cost
- * O(t) for the t triangles of the faces whose boxes the ray through the point passes.
+ * Constant to set up; per point that of [`nearestMeshHit`] over the faces, and a few allocations.
  */
-export function occluded(geometry: ViewGeometry, camera: PickCamera, point: Vec3, section: Section | null): boolean {
-  const at = new ScreenProjection(camera.pose, camera.viewport).point(point);
-  const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
+export function occlusion(
+  geometry: ViewGeometry,
+  camera: PickCamera,
+  section: Section | null,
+): (point: Vec3) => boolean {
+  const projection = new ScreenProjection(camera.pose, camera.viewport);
   const tolerance = occlusionTolerance(pixelSize(camera.pose, camera.viewport));
-  const hit = nearestMeshHit(ray, geometry.faces, (t) => keeps(section, pointOnRay(ray, t), tolerance));
-  return hit !== null && seenAt(hit, ray, section) < dot(sub(point, ray.origin), ray.direction) - tolerance;
+  return (point) => {
+    const ray = screenRay(camera.pose, camera.viewport, camera.reach, projection.point(point));
+    const hit = nearestMeshHit(ray, geometry.faces, (t) => keeps(section, pointOnRay(ray, t), tolerance));
+    return hit !== null && seenAt(hit, ray, section) < dot(sub(point, ray.origin), ray.direction) - tolerance;
+  };
 }

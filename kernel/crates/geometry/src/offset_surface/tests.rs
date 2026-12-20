@@ -628,8 +628,79 @@ fn a_fit_on_an_offset_breaks_where_it_crosses_a_kink() {
         unreachable!("an offset")
     };
     assert_eq!(o.base().breaks_at_kinks(vec![0.5, 1.5], &across), Ok(vec![0.5, 1.5]));
-    // A fit through such places has the breaks and stays within its accuracy on both sides.
+    // A fit through such places keeps the breaks as knots and stays within its accuracy on both sides.
     let (pcurve, deviation) = wall.fit_pcurve(vec![0.5, 1.5], None, across).expect("a fit");
     assert!(deviation < pm_numerics::FIT_ACCURACY, "{deviation}");
     assert!((pcurve.eval(1.25) - Vec2::new(1.25, 0.5)).length() < 1e-9);
+    let PCurve::Nurbs2(fitted) = &pcurve else {
+        panic!("a fit is a spline: {pcurve:?}")
+    };
+    for b in &breaks {
+        assert!(
+            fitted.knots().knots().contains(b),
+            "{b} in {:?}",
+            fitted.knots().knots()
+        );
+    }
+}
+
+#[test]
+fn the_breaks_beside_a_kink_lie_twice_the_accuracy_away_in_space_on_either_side_and_the_fit_keeps_them() {
+    // A curve smooth in space across the kink: in the parameter plane its speed jumps by the ratio of the speeds of
+    // the wall on both sides, 2.3 within the quarter against 2 beyond it, and it climbs as it goes.
+    let wall = kinked_wall();
+    let at = |uv: Vec2| wall.eval(uv.x, uv.y);
+    for (climb, ratio) in [(0.0, 2.3 / 2.0), (0.2, 2.3 / 2.0), (0.2, 0.5), (0.2, 3.0)] {
+        let smooth = move |t: f64| {
+            let s = t - 1.0;
+            let u = if s < 0.0 { t } else { 1.0 + s * ratio };
+            Ok(Vec2::new(u, 0.5 + climb * s))
+        };
+        let breaks = wall.breaks_at_kinks(vec![0.5, 1.5], &smooth).expect("exact places");
+        assert_eq!(breaks.len(), 5, "{breaks:?}");
+        let place = |t: f64| at(smooth(t).expect("exact"));
+        for side in [1, 3] {
+            let chord = place(breaks[side]).dist(place(breaks[2]));
+            assert!(
+                (chord - 2.0 * pm_numerics::FIT_ACCURACY).abs() < 1e-9,
+                "{chord} for {ratio}"
+            );
+        }
+        let (pcurve, deviation) = wall.fit_pcurve(vec![0.5, 1.5], None, smooth).expect("a fit");
+        assert!(deviation <= pm_numerics::FIT_ACCURACY, "{deviation}");
+        let PCurve::Nurbs2(fitted) = &pcurve else {
+            panic!("a fit is a spline: {pcurve:?}")
+        };
+        for b in &breaks {
+            assert!(fitted.knots().knots().contains(b), "{b} for {ratio}");
+        }
+    }
+}
+
+#[test]
+fn a_side_of_a_kink_gets_no_break_where_the_curve_stands_still_or_the_range_ends() {
+    let wall = kinked_wall();
+    // The range ends well within the step beyond the kink: the break behind it would lie outside.
+    let across = |t: f64| Ok(Vec2::new(t, 0.5));
+    let end = 1.0 + 1e-9;
+    let breaks = wall.breaks_at_kinks(vec![0.5, end], &across).expect("exact places");
+    assert_eq!(breaks.len(), 4, "{breaks:?}");
+    assert!(
+        breaks[1] < breaks[2] && (breaks[2] - 1.0).abs() < 1e-11 && breaks[3] == end,
+        "{breaks:?}"
+    );
+    // Beyond the kink the curve stands still: no break behind the crossing, the one before it stays.
+    let stopping = |t: f64| {
+        Ok(if t < 1.0 {
+            Vec2::new(t, 0.5)
+        } else {
+            Vec2::new(1.0 + 1e-9, 0.5)
+        })
+    };
+    let breaks = wall.breaks_at_kinks(vec![0.5, 1.5], &stopping).expect("exact places");
+    assert_eq!(breaks.len(), 4, "{breaks:?}");
+    assert!(
+        breaks[1] < breaks[2] && (breaks[2] - 1.0).abs() < 1e-11 && breaks[3] == 1.5,
+        "{breaks:?}"
+    );
 }

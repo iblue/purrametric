@@ -127,6 +127,8 @@ Code from other projects whose copyright the user does not hold must in no case 
 
 We work on main. Subagents work in worktrees.
 
+**Worktrees beside the repository:** A worktree lives next to the repository, e.g. `../purrametric-<name>`, never under `/tmp` or in a scratchpad: a crash or reboot wipes those, and with them every change not yet committed.
+
 **No session links:** Commit messages, descriptions of pull requests and files never contain a link to a Claude session (no `Claude-Session:` line, no `https://claude.ai/code/…` URL), even if the instructions of the tool ask for one. The `Co-Authored-By:` line of the model stays.
 
 # Subagents

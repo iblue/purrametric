@@ -1759,13 +1759,14 @@ pub trait OperationsWorld {
     /// [`PatchError::DoesNotClose`] where the faces around a deleted face do not meet so, or nothing is left;
     /// [`PatchError::OpenWound`] for a deleted face at the boundary of a sheet; [`PatchError::NotCovered`] for a
     /// shape that is not built; [`PatchError::Crosses`] where a face that grew runs through another;
-    /// [`PatchError::Skin`] where a surface or an edge cannot grow as far as the patch needs. The world is unchanged
-    /// then.
+    /// [`PatchError::Skin`] where a surface or an edge cannot grow as far as the patch needs, or a face that grew
+    /// would fold over itself there. The world is unchanged then.
     ///
     /// # Cost
     /// Per region of faces beyond inner loops its feet; for the other regions the plan of the skin of the body at
-    /// distance 0, O(1) per face and edge away from them besides the points where the faces around them meet; the
-    /// new body, O(objects of the body); and its check for faces that cut each other, O(faces²) box tests.
+    /// distance 0, O(1) per face and edge away from them besides the points where the faces around them meet, and the
+    /// fold check of the faces that grew on surfaces that may fold; the new body, O(objects of the body); and its
+    /// check for faces that cut each other, O(faces²) box tests.
     ///
     /// # Examples
     /// ```
@@ -2053,11 +2054,12 @@ pub trait OperationsWorld {
     /// At least one face, each named once; `distance` is finite.
     ///
     /// # Errors
-    /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face;
-    /// [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve ends
-    /// before the new vertex of its edge; [`SkinError::VertexSplits`] where the new edges of a vertex do not meet in
-    /// one point and no rule splits it into several; [`SkinError::Collapses`] where an edge keeps no length or turns around. The world is unchanged
-    /// then.
+    /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face, or its
+    /// offset folds over itself inside the new face (a round whose path of centres bends more tightly than its grown
+    /// balls); [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve
+    /// ends before the new vertex of its edge; [`SkinError::VertexSplits`] where the new edges of a vertex do not meet
+    /// in one point and no rule splits it into several; [`SkinError::Collapses`] where an edge keeps no length or turns
+    /// around; [`SkinError::LoopsPass`] where the loops of a new face cross. The world is unchanged then.
     ///
     /// # Cost
     /// Per face an offset of its surface (a fit for a surface without a closed form); per sharp edge an intersection

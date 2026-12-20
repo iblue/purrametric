@@ -19,7 +19,7 @@
 //! result is a function of the faces.
 //!
 //! Where the polygons of two loops of a face cross because the loops lie closer than the chord, the face samples its
-//! edges at half the chord, and so on down to [`FINEST_BOUNDARY_CHORD`]. An edge is sampled at the finest chord its
+//! edges at half the chord, and so on down to [`FINEST_BOUNDARY_CHORD`](super::FINEST_BOUNDARY_CHORD). An edge is sampled at the finest chord its
 //! faces ask for.
 //!
 //! **Groups.** An edge carries a request if its samples are not those of its curve at the chord of the quality: a
@@ -48,7 +48,7 @@ use super::lay::Lay;
 use super::refine::Mesher;
 use super::rim::Outline;
 use super::unroll::{LaneOnMesh, face_mesh};
-use super::{Corner, FINEST_BOUNDARY_CHORD, invalid_face, misses_quality};
+use super::{Corner, finer_boundary_chord, invalid_face, misses_quality};
 use crate::mesh::{FaceMesh, MeshQuality};
 
 /// The samples of edges: per edge its parameters, ascending from t0 to t1.
@@ -388,16 +388,9 @@ fn chord_of(chords: &BTreeMap<FaceId, f64>, face: FaceId, quality: MeshQuality) 
 /// no region.
 fn half_chord(world: &World, chords: &mut BTreeMap<FaceId, f64>, face: FaceId, quality: MeshQuality) {
     let chord = chord_of(chords, face, quality);
-    let finest = compare_exact(
-        chord,
-        FINEST_BOUNDARY_CHORD,
-        "a chord halved from the quality against the finest one, which is the bound of the halving: a chord at it is \
-         not halved again",
-    ) != Ordering::Greater;
-    if finest {
-        invalid_face(world.face(face), format!("its loops cross at a chord of {chord}"));
-    }
-    chords.insert(face, chord / 2.0);
+    let finer = finer_boundary_chord(chord)
+        .unwrap_or_else(|| invalid_face(world.face(face), format!("its loops cross at a chord of {chord}")));
+    chords.insert(face, finer);
 }
 
 /// The samples of an edge with the halvings `halvings` put among them; the same list if it has them all. A halving

@@ -4,17 +4,20 @@ import type { SubdSurfaceMesh } from '../api';
 import { check } from '../bug';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
+import { TriangleTree } from '../math/triangle-tree';
 
 /** The coordinates of a point and the corners of a triangle. */
 const AXES = 3;
 const TRIANGLE_CORNERS = 3;
 
 /**
- * A mesh of the surface, checked; it is also a triangle mesh for picking (see `MeshShape`). Invariant: the arrays are those of the mesh the caller gave, which are consistent
- * (see `SubdSurfaceMesh`); `bounds` holds every point, none without points.
+ * A mesh of the surface, checked; it is also a triangle mesh for picking (see `MeshShape`). Invariant: the arrays are
+ * those of the mesh the caller gave, which are consistent (see `SubdSurfaceMesh`); `bounds` holds every point, none
+ * without points; `tree` is the tree of the triangles.
  */
 export interface SurfacePiece extends SubdSurfaceMesh {
   readonly bounds: Bounds | null;
+  readonly tree: TriangleTree;
 }
 
 /**
@@ -25,7 +28,7 @@ export interface SurfacePiece extends SubdSurfaceMesh {
  * has a corner beyond the points, or `cageFaces` has not one entry per triangle.
  *
  * # Cost
- * O(p + t) for p points and t triangles; no allocation but the box.
+ * O(p + t) for p points and t triangles; no allocation but the box and the tree, which the first ray builds.
  */
 export function checkedPiece(mesh: SubdSurfaceMesh): SurfacePiece {
   const points = mesh.positions.length / AXES;
@@ -40,7 +43,7 @@ export function checkedPiece(mesh: SubdSurfaceMesh): SurfacePiece {
   );
   const bounds = new BoundsBuilder();
   bounds.addPoints(mesh.positions);
-  return { ...mesh, bounds: bounds.build() };
+  return { ...mesh, bounds: bounds.build(), tree: new TriangleTree(mesh.positions, mesh.triangles) };
 }
 
 /**

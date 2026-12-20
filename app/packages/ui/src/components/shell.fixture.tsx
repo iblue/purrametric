@@ -837,6 +837,7 @@ export class ViewerDouble implements Viewer {
     context: recordingContext(),
     project: (point) => ({ x: point[0], y: -point[1] }),
     pixel: 1,
+    occluded: () => this.occluded(),
   };
 
   setModelViews(views: ModelViews): void {

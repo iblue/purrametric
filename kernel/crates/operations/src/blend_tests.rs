@@ -2,7 +2,8 @@
 //! edges, caps that shrink and grow, mitres, corners of three blends, and the failures; each result checked for valid
 //! topology and geometry and for its volume against the hand calculation.
 
-use crate::SectionCourses;
+use crate::local::tests::blended_with;
+use crate::{Control, ControlPlace, SectionCourses, Transition};
 use pm_geometry::SectionStop;
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use pm_numerics::{
     classify, compare_with_tolerance, cos, larger_exact, sin, sin_cos, sqrt, tan,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, Direction, EdgeId, FaceId, Facing, VertexId, World};
 
 use std::collections::BTreeMap;
 
@@ -48,6 +49,78 @@ pub(crate) fn edge_between(world: &World, body: BodyId, a: Vec3, b: Vec3) -> Edg
         .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
         .map(|e| e.id())
         .expect("an edge between the two points")
+}
+
+/// A block of 20 × 10 × 5 with its top edges along x at y = 0 (`a`) and along y at x = 20 (`b`), which meet at the
+/// vertex (20, 0, 5); with the vertices at x = 0, at the corner and at (20, 10, 5).
+pub(crate) fn block_with_two_top_edges() -> (World, [EdgeId; 2], [VertexId; 3]) {
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
+    let (p0, corner, p2) = (
+        Vec3::new(0.0, 0.0, 5.0),
+        Vec3::new(20.0, 0.0, 5.0),
+        Vec3::new(20.0, 10.0, 5.0),
+    );
+    let a = edge_between(&world, body, p0, corner);
+    let b = edge_between(&world, body, corner, p2);
+    let vertex = |p: Vec3| {
+        world
+            .vertices()
+            .iter()
+            .find(|(_, v)| v.point().dist(p) < 1e-9)
+            .map(|(id, _)| id)
+            .expect("a vertex there")
+    };
+    let vertices = [vertex(p0), vertex(corner), vertex(p2)];
+    (world, [a, b], vertices)
+}
+
+/// The controls of a course at the places `places` with the values `values`.
+pub(crate) fn controls(places: &[ControlPlace], values: &[f64]) -> Vec<Control> {
+    places
+        .iter()
+        .zip(values)
+        .map(|(place, &value)| Control {
+            place: place.clone(),
+            value,
+        })
+        .collect()
+}
+
+/// The course straight from 1 to 2 and back over the top edge at y = 0 of [`block_with_two_top_edges`], with a circular
+/// section: the two bands open by 0.083 rad in the middle of the edge between them and are tangent at its ends, so that
+/// the crease between them closes there. With the world, the body and that edge.
+pub(crate) fn creased_bands() -> (World, BodyId, EdgeId) {
+    let (mut world, [edge, _], [first, corner, _]) = block_with_two_top_edges();
+    let body = world.edge(edge).faces().next().expect("a face").body().id();
+    let places = [
+        ControlPlace::Vertex(first),
+        ControlPlace::Along {
+            path: vec![edge],
+            from: Some(first),
+            fraction: 0.5,
+        },
+        ControlPlace::Vertex(corner),
+    ];
+    let courses = SectionCourses {
+        size: controls(&places, &[1.0, 2.0, 1.0]),
+        rho: Vec::new(),
+        transition: Transition::Straight,
+    };
+    blended_with(
+        &mut world,
+        body,
+        &[edge],
+        BlendSection::circular(Law::Constant(1.0)),
+        &courses,
+    );
+    let between = world
+        .body(body)
+        .edges()
+        .find(|e| e.lanes().count() == 2 && e.faces().all(|f| f.blend().is_some()))
+        .expect("the edge of the cross section at the place")
+        .id();
+    (world, body, between)
 }
 
 /// The section of constant radius `r`.

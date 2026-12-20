@@ -2,7 +2,8 @@
 //! exact points, refined adaptively until it deviates from the exact geometry by at most [`FIT_ACCURACY`], e.g. the
 //! curve in the parameter plane of a surface on which a curve in space lies.
 //!
-//! The steps: start knots at the given breaks (the spans of the curve fitted); least squares on
+//! The steps: start knots at the given breaks (the spans of the curve fitted) without one that bounds a piece within
+//! the accuracy ([`fit_breaks`]); least squares on
 //! [`FIT_SAMPLES_PER_SPAN`] exact points per span; the error measured per span at [`FIT_SAMPLES_PER_SPAN`] places
 //! between them; every span above [`FIT_ACCURACY`] halved, and again from the least squares; more than
 //! [`FIT_MAX_SPANS`] spans fail.
@@ -609,6 +610,54 @@ type Laid<P> = (Arc<KnotVector>, Vec<Affine<P>>, isize, usize);
 /// for the first derivative there. Follows from the order of the derivative held.
 const HELD_PER_END: usize = 2;
 
+/// The breaks a fit starts from, out of the boundaries `spans` of the spans of what it fits: both ends of the range,
+/// and every boundary between them but one that bounds a piece not longer than [`FIT_ACCURACY`] from the break before
+/// it or to the end; that piece joins the span beside it. A range cut or computed elsewhere ends anywhere beside a
+/// boundary. A piece within the accuracy holds nothing the fit could tell apart from the span beside it, while as a span
+/// of its own it would have to be regular: exact points that come from an iteration are accurate only to a fraction of
+/// the accuracy, and over such a piece they do not advance by more than they may miss.
+///
+/// # Parameters
+/// - `spans`: the boundaries of the spans over the range, with its ends.
+/// - `longer`: whether the piece between `spans[i]` and `spans[j]`, i < j, is longer than [`FIT_ACCURACY`], measured
+///   as the fit measures its deviation.
+///
+/// # Returns
+/// The indices in `spans` of the breaks, ascending, with the first and the last.
+///
+/// # Preconditions
+/// `spans` ascends and holds at least two parameters.
+///
+/// # Cost
+/// `longer` up to twice per inner boundary; one allocation.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::fit_breaks;
+/// use pm_numerics::FIT_ACCURACY;
+///
+/// // A curve of speed 1 whose range ends a ten-thousandth of the accuracy behind a boundary of its spans.
+/// let spans = [0.0, 1.0, 2.0, 2.0 + 1e-4 * FIT_ACCURACY];
+/// assert_eq!(fit_breaks(&spans, |i, j| spans[j] - spans[i] > FIT_ACCURACY), [0, 1, 3]);
+/// ```
+pub fn fit_breaks(spans: &[f64], longer: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    assert!(
+        spans.len() >= 2,
+        "the spans of a range hold its two ends, got {spans:?}"
+    );
+    let end = spans.len() - 1;
+    let mut breaks = Vec::with_capacity(spans.len());
+    breaks.push(0);
+    for b in 1..end {
+        let last = *breaks.last().expect("the breaks start with the start of the range");
+        if longer(last, b) && longer(b, end) {
+            breaks.push(b);
+        }
+    }
+    breaks.push(end);
+    breaks
+}
+
 /// How the control points of a fit hang on its knots.
 #[derive(Clone, Copy, Debug)]
 enum Layout<P> {
@@ -622,8 +671,8 @@ enum Layout<P> {
     Periodic(P),
 }
 
-/// The fit of [`Nurbs::fit_held`], [`Nurbs::fit_with_ends`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`,
-/// laid out by `layout`, refined until it meets
+/// The fit of [`Nurbs::fit_held`], [`Nurbs::fit_with_ends`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`
+/// without one that bounds a piece within the accuracy ([`fit_breaks`]), laid out by `layout`, refined until it meets
 /// [`FIT_ACCURACY`] with its free control points held by `hold`; with the largest deviation measured on the held
 /// spline.
 ///
@@ -648,11 +697,32 @@ fn refine<P: FitPoint>(
             "a fit needs ascending breaks, got {breaks:?}"
         );
         Trace::count(pm_trace::Counter::Fits, 1);
+        // The start without a break that bounds a piece within the accuracy ([`fit_breaks`]), measured as the fit
+        // measures: a piece is longer where the exact point at its end or at its middle deviates from the one at its
+        // start by more than the accuracy. A middle that cannot be found keeps the break.
+        let given: Vec<P> = breaks.iter().map(|&t| exact(t)).collect::<Result<_, _>>()?;
+        let beyond = |a: f64, at: P, from: P| {
+            compare_exact(
+                deviation(a, at, from),
+                FIT_ACCURACY,
+                "a deviation against the accuracy of the fit, which is the decision: a piece within it holds nothing \
+                 the fit could tell apart from the span beside it",
+            ) == Ordering::Greater
+        };
+        let kept = fit_breaks(&breaks, |i, j| {
+            let (a, b) = (breaks[i], breaks[j]);
+            beyond(a, given[j], given[i]) || exact((a + b) / 2.0).map_or(true, |middle| beyond(a, middle, given[i]))
+        });
+        let breaks: Vec<f64> = kept.iter().map(|&i| breaks[i]).collect();
         let last = breaks.len() - 1;
         let mut places = Places {
             breaks: &breaks,
             exact,
-            known: BTreeMap::new(),
+            known: kept
+                .iter()
+                .enumerate()
+                .map(|(k, &i)| (Place::start(k).key(), given[i]))
+                .collect(),
         };
         let mut spans: Vec<Place> = (0..=last).map(Place::start).collect();
         let mut irregular = 0;
@@ -741,8 +811,9 @@ fn refine<P: FitPoint>(
 
 /// The failure of a refinement whose spline cannot be built: the halving brought two knots within the parameter
 /// resolution ([`NurbsError::KnotsTooClose`]), or the least squares gave a spline that is not regular
-/// ([`NurbsError::Singular`]; the fit of a smooth curve is regular, so it would not converge either). Both mean that
-/// the refinement cannot reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
+/// ([`NurbsError::Singular`] after [`FIT_IRREGULAR_HALVINGS`] rounds in a row: at a jump or a standstill of the exact
+/// curve, or in a span a little longer than the accuracy beside long spans that are still coarse, see [`Nurbs::fit`]).
+/// Both mean that the refinement does not reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
 /// fit builds ordered knots with admissible multiplicities and the corresponding number of control points.
 ///
 /// # Preconditions
@@ -827,20 +898,26 @@ impl<P: FitPoint> Nurbs<P> {
     /// The cubic B-spline of a fit to `exact` over the range of `breaks`, with clamped ends: start knots at the
     /// breaks, refined until `deviation(t, fitted, exact)` is at most [`FIT_ACCURACY`] at every place of measurement.
     /// With the largest deviation measured. E.g. the curve in the parameter plane of a surface on which a curve in
-    /// space lies, measured in space.
+    /// space lies, measured in space. A break that bounds a piece whose exact points at its end or its middle deviate
+    /// from the one at its start by no more than the accuracy is left out, the piece joins the span beside it
+    /// ([`fit_breaks`]): the range of what is fitted may end anywhere beside a boundary of its spans.
     ///
     /// # Preconditions
-    /// `breaks` ascend (at least two) and differ by more than the parameter resolution.
+    /// `breaks` ascend (at least two) and differ by more than the parameter resolution; `deviation(t, p, exact(t))`
+    /// measures how far any point p lies from the exact point at t, also an exact point at another parameter.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
     /// knots within the parameter resolution, or if more than [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a spline
-    /// that is not regular: the refinement cannot reach the accuracy, e.g. at a jump of `exact`; the error of `exact`
-    /// where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
+    /// that is not regular: at a jump or a standstill of `exact` the refinement cannot reach the accuracy, and a smooth
+    /// curve can fail so too where a break keeps a piece only a little longer than the accuracy beside long spans:
+    /// while those are still coarse, the least-squares spline can be irregular in the short span round after round,
+    /// as halving every span keeps the ratio of their lengths. The error of `exact` where it fails;
+    /// [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
-    /// 2 · [`FIT_SAMPLES_PER_SPAN`] places per span.
+    /// 2 · [`FIT_SAMPLES_PER_SPAN`] places per span, and at the middles of up to two pieces per inner break.
     pub fn fit(
         breaks: Vec<f64>,
         exact: impl Fn(f64) -> Result<P, SolveError>,
@@ -978,7 +1055,8 @@ pub const FIT_STALLED_HALVINGS: usize = 3;
 /// A spline too coarse for a steep stretch can stand still between its knots although the curve never does, and then
 /// only says that the spans are too long. The curve of a rim on a round whose ball pivots about it, with u moving
 /// thousands of times as fast as the parameter of the rim, can be irregular once at a coarse number of spans and meet
-/// the accuracy later. A jump or a real standstill of the exact curve is irregular round after round. Three, as for a
+/// the accuracy later. A jump or a real standstill of the exact curve is irregular round after round, and so can be a
+/// span a little longer than the accuracy beside long coarse ones ([`Nurbs::fit`]). Three, as for a
 /// stall of a refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
@@ -1743,9 +1821,112 @@ mod tests {
     use super::*;
     use crate::eval::{CurveEval, SurfaceEval};
 
+    #[test]
+    fn the_breaks_of_a_fit_are_the_spans_without_one_that_bounds_a_piece_within_the_accuracy() {
+        // Along a curve of speed 2.
+        let breaks = |spans: &[f64]| -> Vec<f64> {
+            let longer = |i: usize, j: usize| 2.0 * (spans[j] - spans[i]) > FIT_ACCURACY;
+            fit_breaks(spans, longer).into_iter().map(|i| spans[i]).collect()
+        };
+        let short = 0.4 * FIT_ACCURACY;
+        // The spans themselves where every piece is longer, also by little.
+        for spans in [vec![0.0, 1.0], vec![0.0, 1.0, 2.0], vec![0.0, 0.6 * FIT_ACCURACY, 1.0]] {
+            assert_eq!(breaks(&spans), spans);
+        }
+        // Behind the start, before the end, at both, and between two boundaries, of which the first stays.
+        assert_eq!(breaks(&[-short, 0.0, 1.0]), [-short, 1.0]);
+        assert_eq!(breaks(&[0.0, 1.0, 1.0 + short]), [0.0, 1.0 + short]);
+        assert_eq!(
+            breaks(&[-short, 0.0, 1.0, 2.0, 2.0 + short]),
+            [-short, 1.0, 2.0 + short]
+        );
+        assert_eq!(breaks(&[0.0, 1.0, 1.0 + short, 2.0]), [0.0, 1.0, 2.0]);
+        // Short pieces in a row count from the break that stays, so that they do not add up unseen.
+        assert_eq!(
+            breaks(&[0.0, 1.0, 1.0 + short, 1.0 + 2.0 * short, 2.0]),
+            [0.0, 1.0, 1.0 + 2.0 * short, 2.0]
+        );
+        // The range stays as it is, however short.
+        assert_eq!(breaks(&[0.0, short]), [0.0, short]);
+    }
+
     /// A helix of radius 5 and pitch 3.
     fn helix(t: f64) -> Vec3 {
         Vec3::new(5.0 * cos(t), 5.0 * sin(t), 3.0 * t / TAU)
+    }
+
+    /// The same spline: equal knots and control points, and the same deviation.
+    fn assert_same_fit<P: FitPoint + PartialEq + std::fmt::Debug>(
+        special: Result<(Nurbs<P>, f64), SolveError>,
+        general: Result<(Nurbs<P>, f64), SolveError>,
+    ) {
+        let ((special, a), (general, b)) = (special.expect("a smooth curve"), general.expect("a smooth curve"));
+        assert!(a <= FIT_ACCURACY, "{a}");
+        assert_eq!(a, b);
+        assert_eq!(special.knots().knots(), general.knots().knots());
+        assert_eq!(special.knots().is_periodic(), general.knots().is_periodic());
+        assert_eq!(special.points(), general.points());
+    }
+
+    #[test]
+    fn a_fit_leaves_out_a_break_that_bounds_a_piece_within_its_accuracy() {
+        // The helix runs at a speed of about 5: a tenth of the accuracy along it is a short piece, three times the
+        // accuracy a long one. The fit from breaks with a short piece is the fit from the breaks without it.
+        let short = 0.02 * FIT_ACCURACY;
+        let quarter = TAU / 4.0;
+        let open = |extra: &[f64], without: &[f64]| {
+            let mut with: Vec<f64> = breaks(4, TAU).into_iter().filter(|t| !without.contains(t)).collect();
+            with.extend_from_slice(extra);
+            with.sort_by(f64::total_cmp);
+            with
+        };
+        for (special, general) in [
+            // The range ends beyond a break, starts before one, or a break lies beside another inside it.
+            (open(&[TAU + short], &[]), open(&[TAU + short], &[TAU])),
+            (open(&[-short], &[]), open(&[-short], &[0.0])),
+            (open(&[quarter + short], &[]), open(&[], &[])),
+        ] {
+            assert_same_fit(
+                Nurbs::fit(special.clone(), |t| Ok(helix(t)), distance),
+                Nurbs::fit(general.clone(), |t| Ok(helix(t)), distance),
+            );
+            let derivative = |t: f64| Vec3::new(-5.0 * sin(t), 5.0 * cos(t), 3.0 / TAU);
+            let (t0, t1) = (special[0], special[special.len() - 1]);
+            let ends = [[helix(t0), derivative(t0)], [helix(t1), derivative(t1)]];
+            assert_same_fit(
+                Nurbs::fit_with_ends(special, ends, |t| Ok(helix(t)), distance),
+                Nurbs::fit_with_ends(general, ends, |t| Ok(helix(t)), distance),
+            );
+        }
+        // Closed: a break just after the start of the period, or just before its end.
+        let plane = |t: f64| Vec2::new(t, 3.0 * t / TAU + 0.4 * sin(2.0 * t));
+        let winding = plane(TAU) - plane(0.0);
+        let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
+        for extra in [short, TAU - short] {
+            let mut special = breaks(4, TAU);
+            special.push(extra);
+            special.sort_by(f64::total_cmp);
+            assert_same_fit(
+                Nurbs::fit_closed(special, winding, |t| Ok(plane(t)), measure),
+                Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure),
+            );
+        }
+    }
+
+    #[test]
+    fn a_fit_keeps_a_break_that_bounds_a_piece_longer_than_its_accuracy_or_one_that_comes_back() {
+        // Three times the accuracy along the helix beyond its last break: the break stays a knot.
+        let long = 0.6 * FIT_ACCURACY;
+        let mut beyond = breaks(4, TAU);
+        beyond.push(TAU + long);
+        let (fit, error) = Nurbs::fit(beyond, |t| Ok(helix(t)), distance).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        assert!(fit.knots().knots().contains(&TAU), "{:?}", fit.knots().knots());
+        // A whole circle ends where it starts, but its middle lies across it: the break after it stays.
+        let circle = |t: f64| Ok(Vec3::new(cos(t), sin(t), 0.0));
+        let (fit, error) = Nurbs::fit(vec![0.0, TAU, TAU + 1.0], circle, distance).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        assert!(fit.knots().knots().contains(&TAU), "{:?}", fit.knots().knots());
     }
 
     #[test]

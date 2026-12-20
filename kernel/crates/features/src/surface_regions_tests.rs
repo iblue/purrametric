@@ -1,5 +1,6 @@
 //! Tests of the regions of a Surface Sketch: the pieces into which the images of its curves cut its Faces.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
@@ -13,10 +14,12 @@ use pm_topology::FaceId;
 use crate::surface_sketch_tests::{
     CARRIED, HEIGHT, RADIUS, cylinder, line_edits, line_edits_after, middle_of, slot, surface_sketch, teardrop,
 };
-use crate::tests::{Collect, convert, created, face_reference, near, sketch_on};
+use crate::tests::{Collect, body_reference, convert, created, extrude_into, face_reference, near, sketch_on};
+use crate::tool::ToolOperation;
 use crate::{
-    BasePlane, Feature, FeatureError, FeaturesReference, Located, Part, PlaneChoice, ProfileResult, RevolveExtent,
-    RevolveFeature, SketchFeature, SurfacePlacement, SurfaceRegion, SurfaceRegions, resolve_faces,
+    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FeaturesReference, Located, Part, PlaneChoice,
+    ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SurfacePlacement, SurfaceRegion, SurfaceRegions,
+    resolve_faces,
 };
 
 /// The Faces `faces` of the state after `at` laid flat from `origin`, as a Surface Sketch on them will have them.
@@ -546,18 +549,8 @@ fn where_the_flat_goes_nowhere_around_the_regions_on_the_faces_are_those_of_the_
     let corners = [-normal, target - normal, target + normal, normal];
     let mut edits = polygon(0, &corners);
     // A circle on the lid inside the band, and a slit from the band's side into the lid.
-    let centre = -across * 3.0;
-    edits.push(SketchEdit::AddPoint {
-        position: centre.with_z(0.0),
-    });
-    edits.push(SketchEdit::AddEntity {
-        geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
-            center: created(8),
-            radius: 1.0,
-        }),
-        construction: false,
-    });
-    edits.extend(line_edits_after(10, -normal * 3.0, -normal));
+    edits.extend(circle_edits_after(edits.len(), &[(-across * 3.0, 1.0)]));
+    edits.extend(line_edits_after(edits.len(), -normal * 3.0, -normal));
     let (sketch, _) = surface_sketch(&mut part, faces.to_vec(), origin, &edits).expect("flat");
     let regions = regions(&part, sketch);
     let flat = crate::tests::solved_sketch(&part, sketch)
@@ -639,6 +632,120 @@ fn flat_area(points: &[Vec2], triangles: &[u32]) -> f64 {
             (b - a).cross(c - a) / 2.0
         })
         .sum()
+}
+
+/// The edits of circles about the centres `circles` with their radii, after `first` edits of the same batch: each
+/// centre a point of its own, made just before its circle.
+fn circle_edits_after(first: usize, circles: &[(Vec2, f64)]) -> Vec<SketchEdit> {
+    circles
+        .iter()
+        .enumerate()
+        .flat_map(|(k, &(center, radius))| {
+            [
+                SketchEdit::AddPoint {
+                    position: center.with_z(0.0),
+                },
+                SketchEdit::AddEntity {
+                    geometry: EntityGeometry::Circle(pm_sketch::CircleEntity {
+                        center: created(first + 2 * k),
+                        radius,
+                    }),
+                    construction: false,
+                },
+            ]
+        })
+        .collect()
+}
+
+/// Per triangle of every laid Face the area the regions `laid_regions` cover of it in the flat, and the length of its
+/// sides on the boundary of its laid Face (sides of no other triangle).
+fn covered(laid: &crate::LaidFaces, laid_regions: &[crate::LaidRegion]) -> Vec<Vec<(f64, f64)>> {
+    let mut covered: Vec<Vec<(f64, f64)>> = laid
+        .faces
+        .iter()
+        .map(|face| {
+            let mut uses: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+            for t in face.triangles.chunks(3) {
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    *uses.entry((a.min(b), a.max(b))).or_default() += 1;
+                }
+            }
+            face.triangles
+                .chunks(3)
+                .map(|t| {
+                    let rim: f64 = (0..3)
+                        .map(|k| (t[k], t[(k + 1) % 3]))
+                        .filter(|&(a, b)| uses[&(a.min(b), a.max(b))] == 1)
+                        .map(|(a, b)| (face.flat[b as usize] - face.flat[a as usize]).length())
+                        .sum();
+                    (0.0, rim)
+                })
+                .collect()
+        })
+        .collect();
+    for region in laid_regions {
+        let flat = region.flat(laid);
+        for t in region.triangles.chunks(3) {
+            let (face, corner) = region.corners[t[0] as usize];
+            let [a, b, c] = [0, 1, 2].map(|i| flat[t[i] as usize]);
+            covered[face][corner.triangle as usize].0 += (b - a).cross(c - a) / 2.0;
+        }
+    }
+    covered
+}
+
+#[test]
+fn regions_at_the_end_of_the_turn_of_a_frustum_cover_its_laid_mantle_once_at_every_quality() {
+    // A circle about the origin and one a little short of the end of the main turn: the flat of the frustum turns
+    // about the apex, so that the sides of the laid mantle along the end and the sides of the regions near it lie on
+    // one ray up to the rounding of their corners, and sides of the regions lie within rounding of sides of the laid
+    // triangles. At every quality the regions are laid, each with an area, and they cover every laid triangle once:
+    // fully, but along the boundary of the laid mantle, where the boundaries of the regions sample the Edges of the
+    // imprint and the laid mantle those of the Face, so that two samples of a rim may differ and leave a gap within the
+    // chord along the side there. Within the rounding of the corners of the pieces, which a part in 10^12 of the laid
+    // mantle bounds also for its slivers.
+    for short in [0.02, 0.05, 0.11] {
+        let (mut part, at, mantle) = frustum();
+        let origin = middle_of(&part, at, &mantle, 0);
+        let Turns::About { center, angle, .. } = placement(&part, at, std::slice::from_ref(&mantle), &origin)
+            .flattening()
+            .turns()
+        else {
+            panic!("a cone turns about its apex")
+        };
+        let near_the_end = pm_numerics::Motion2::rotation_about(center, angle / 2.0 - short).apply(Vec2::ZERO);
+        let edits = circle_edits_after(0, &[(Vec2::ZERO, 1.5), (near_the_end, 1.2)]);
+        let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+        let (placement, regions) = (
+            entry.faces().expect("on Faces"),
+            entry.regions_on_faces().expect("on Faces"),
+        );
+        for (chord, angle) in [(0.0625, 0.2), (0.03, 0.1), (0.01, 0.05)] {
+            let quality = pm_analysis::MeshQuality::new(chord, angle);
+            let laid = regions.laid_faces(placement, quality);
+            let laid_regions = regions.laid(placement, &laid, quality);
+            assert_eq!(laid_regions.len(), 3);
+            for region in &laid_regions {
+                let area = flat_area(&region.flat(&laid), &region.triangles);
+                assert!(area > 0.0, "{short} at {chord}: {area}");
+            }
+            let whole: f64 = laid.faces.iter().map(|f| flat_area(&f.flat, &f.triangles)).sum();
+            let rounding = 1e-12 * whole;
+            for (face, per_triangle) in laid.faces.iter().zip(covered(&laid, &laid_regions)) {
+                for (t, (corners, (found, rim))) in face.triangles.chunks(3).zip(per_triangle).enumerate() {
+                    let [a, b, c] = [0, 1, 2].map(|k| face.flat[corners[k] as usize]);
+                    let area = (b - a).cross(c - a) / 2.0;
+                    assert!(
+                        found < area + rounding && found > area - chord * rim - rounding,
+                        "{short} at {chord}: triangle {t} of {area} covered by {found}, {rim} of it on the rim"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -818,13 +925,186 @@ fn a_region_of_a_face_no_curve_cuts_is_the_laid_face_triangle_by_triangle_as_the
     };
     let mesh = pm_analysis::AnalysisFaceRef::mesh(regions.world().face(of_region), laid_quality());
     let cover = placement.flattening().laid_mesh(patch, &mesh.uvs, &mesh.triangles);
-    let general = pm_geometric_algorithms::overlay(&face.flat, &face.triangles, &cover.flat, &cover.triangles);
+    let general =
+        pm_geometric_algorithms::OverlayBase::new(&face.flat, &face.triangles).overlay(&cover.flat, &cover.triangles);
     let general_area = flat_area(&general.interpolated(&face.flat, &face.triangles), &general.triangles);
     let area = flat_area(&region.flat(&laid), &region.triangles);
     assert!(
         (area - general_area).abs() < 1e-9 * area,
         "{area} against {general_area}"
     );
+}
+
+#[test]
+fn a_circle_touching_a_ring_bounds_regions_that_meet_at_the_point_of_touch_and_tile_the_laid_mantle() {
+    // The ring around the mantle and a circle below it that touches it: two curves leave the point of touch in the
+    // same direction, so that the sides of the boundaries of the regions there lie closer than any chord. The three
+    // regions are laid and cover the laid mantle once; the circle covers its area within the chord of its polygon.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let placed = placement(&part, at, std::slice::from_ref(&mantle), &origin);
+    let Turns::Beside(r) = placed.flattening().turns() else {
+        panic!("a cylinder turns by a translation")
+    };
+    let p = Vec2::new(-1.0, RING);
+    let radius = 0.6;
+    let mut edits = line_edits(p, r.apply(p));
+    edits.extend(circle_edits_after(
+        edits.len(),
+        &[(Vec2::new(0.5, RING - radius), radius)],
+    ));
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let (placement, regions) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    let laid = regions.laid_faces(placement, laid_quality());
+    let laid_regions = regions.laid(placement, &laid, laid_quality());
+    assert_eq!(laid_regions.len(), 3);
+    let whole: f64 = laid.faces.iter().map(|f| flat_area(&f.flat, &f.triangles)).sum();
+    let mut areas: Vec<f64> = laid_regions
+        .iter()
+        .map(|r| flat_area(&r.flat(&laid), &r.triangles))
+        .collect();
+    assert!(areas.iter().all(|&a| a > 0.0), "{areas:?}");
+    assert!(
+        (areas.iter().sum::<f64>() - whole).abs() < 1e-9 * whole,
+        "{areas:?} of {whole}"
+    );
+    areas.sort_by(f64::total_cmp);
+    let circle = std::f64::consts::PI * radius * radius;
+    // A polygon within the chord of its circle lacks at most the chord times the perimeter.
+    let missing = laid_quality().chord() * std::f64::consts::TAU * radius;
+    assert!(
+        areas[0] < circle + 1e-9 && areas[0] > circle - missing,
+        "{} against {circle}",
+        areas[0]
+    );
+}
+
+#[test]
+fn the_regions_a_curve_cuts_have_on_every_laid_triangle_the_area_the_overlay_with_their_meshes_has() {
+    // Three circles on the mantle, one across the end of the main turn, where the mesh of the mantle closes. The
+    // general way, the overlay of the laid Face with the mesh of each region laid alike, has the same area on every
+    // triangle.
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let seam = std::f64::consts::PI * RADIUS;
+    let edits = circle_edits_after(
+        0,
+        &[
+            (Vec2::new(-1.5, 0.3), 0.8),
+            (Vec2::new(1.5, -0.4), 1.1),
+            (Vec2::new(seam - 0.2, 0.1), 0.7),
+        ],
+    );
+    let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let (placement, regions) = (
+        entry.faces().expect("on Faces"),
+        entry.regions_on_faces().expect("on Faces"),
+    );
+    let laid = regions.laid_faces(placement, laid_quality());
+    let [face] = &laid.faces[..] else { panic!("one Face") };
+    let per_triangle = |corner_triangle: &dyn Fn(u32) -> u32, points: &[Vec2], triangles: &[u32]| {
+        let mut areas = vec![0.0; face.triangles.len() / 3];
+        for t in triangles.chunks(3) {
+            areas[corner_triangle(t[0]) as usize] += flat_area(points, t);
+        }
+        areas
+    };
+    let laid_regions = regions.laid(placement, &laid, laid_quality());
+    assert_eq!(laid_regions.len(), 4);
+    for (region, on) in regions.regions().iter().zip(&laid_regions) {
+        let [(of_region, patch)] = region.faces[..] else {
+            panic!("one Face of the region")
+        };
+        let mut mesh = pm_analysis::AnalysisFaceRef::mesh(regions.world().face(of_region), laid_quality());
+        if let Some(shift) = regions.mesh_shift(of_region) {
+            mesh.uvs.iter_mut().for_each(|uv| *uv = *uv + shift);
+        }
+        let cover = placement.flattening().laid_mesh(patch, &mesh.uvs, &mesh.triangles);
+        let general = pm_geometric_algorithms::OverlayBase::new(&face.flat, &face.triangles)
+            .overlay(&cover.flat, &cover.triangles);
+        let expected = per_triangle(
+            &|c| general.corners[c as usize].triangle,
+            &general.interpolated(&face.flat, &face.triangles),
+            &general.triangles,
+        );
+        let found = per_triangle(&|c| on.corners[c as usize].1.triangle, &on.flat(&laid), &on.triangles);
+        for (t, (a, b)) in found.iter().zip(&expected).enumerate() {
+            assert!((a - b).abs() < 1e-9, "triangle {t}: {a} against {b}");
+        }
+    }
+}
+
+#[test]
+fn laying_the_regions_costs_the_same_however_many_faces_the_body_has_besides_theirs() {
+    // Three circles on the mantle of the cylinder, once alone and once with nine bosses added under its bottom, which
+    // give the Body 18 more Faces: the regions are laid from their own boundaries on the laid mantle, which is the
+    // same in both, so they cost the same evaluations of Surfaces and Curves.
+    let laid_with = |bosses: bool| {
+        let (mut part, cylinder_at) = cylinder();
+        let mantle = face_reference(&part, cylinder_at, Token::Side);
+        let mut at = cylinder_at;
+        if bosses {
+            let bosses: Vec<(Vec2, f64)> = (0..9)
+                .map(|k| (Vec2::new(f64::from(k % 3) - 1.0, f64::from(k / 3) - 1.0) * 1.2, 0.3))
+                .collect();
+            let edits = circle_edits_after(0, &bosses);
+            let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+            let scope = vec![body_reference(&part, cylinder_at)];
+            let regions: Vec<usize> = (0..9).collect();
+            let extent = ExtrudeExtent::OneSide(EndCondition::Blind(1.0));
+            at = extrude_into(&mut part, sketch, &regions, extent, true, ToolOperation::Add(scope)).expect("added");
+        }
+        let origin = middle_of(&part, at, &mantle, 0);
+        let edits = circle_edits_after(
+            0,
+            &[
+                (Vec2::new(-1.5, 0.3), 0.8),
+                (Vec2::new(1.5, -0.4), 1.1),
+                (Vec2::new(4.0, 0.0), 0.6),
+            ],
+        );
+        let (sketch, _) = surface_sketch(&mut part, vec![mantle], origin, &edits).expect("flat");
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+        let (placement, regions) = (
+            entry.faces().expect("on Faces"),
+            entry.regions_on_faces().expect("on Faces"),
+        );
+        let laid = regions.laid_faces(placement, laid_quality());
+        let (laid_regions, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "Test".to_string(),
+            pm_trace::monotonic_clock,
+            || regions.laid(placement, &laid, laid_quality()),
+        );
+        let counters = record.expect("recorded").counters;
+        let body = state.world().body(state.bodies()[0]);
+        (
+            body.faces().count(),
+            laid,
+            laid_regions,
+            [
+                counters.get(pm_trace::Counter::SurfaceEvaluations),
+                counters.get(pm_trace::Counter::CurveEvaluations),
+            ],
+        )
+    };
+    let (alone, laid_alone, regions_alone, work_alone) = laid_with(false);
+    let (with_bosses, laid_with_bosses, regions_with_bosses, work_with_bosses) = laid_with(true);
+    assert_eq!((alone, with_bosses), (3, 21));
+    assert_eq!(laid_alone, laid_with_bosses);
+    assert_eq!(regions_alone, regions_with_bosses);
+    assert!(work_alone.iter().all(|&count| count > 0), "{work_alone:?}");
+    assert_eq!(work_alone, work_with_bosses);
 }
 
 #[test]

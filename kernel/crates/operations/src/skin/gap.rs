@@ -126,9 +126,9 @@ const JUDGED_EDGES_MIN: usize = 3;
 /// ring away from it, a disc of its surface; no such edge is one of `edges` or of `pairs`. `met` maps each vertex of a
 /// pair that met to the other, two different vertices of no edge of `edges` that share every edge at them; `dropped`
 /// are edges between such a pair. `dissolved` are all the vertices of nodes of annuli that are bands; the two edges of
-/// such a band in `pairs` run between them and are rings around the gaps. Established by [`Gaps::with`],
-/// [`Gaps::with_drawn`], [`Gaps::with_collapsed`], [`Gaps::parted`], [`Gaps::with_met`], [`Gaps::with_dropped`] and
-/// [`Gaps::banded`].
+/// such a band in `pairs` run between them and are rings around the gaps. `cut` are creases whose image a plan did not
+/// hold. Established by [`Gaps::with`], [`Gaps::with_drawn`], [`Gaps::with_collapsed`], [`Gaps::parted`],
+/// [`Gaps::with_met`], [`Gaps::with_dropped`], [`Gaps::banded`] and [`Gaps::with_cut`].
 #[derive(Clone, Debug, Default)]
 pub(super) struct Gaps {
     /// Per face that vanishes, the failure that showed it.
@@ -159,6 +159,8 @@ pub(super) struct Gaps {
     /// Per edge of `edges` drawn to a point because it collapsed between two corners ([`Gaps::with_collapsed`]): the
     /// failure that showed it.
     collapsed: BTreeMap<EdgeId, SkinError>,
+    /// The creases whose image a plan did not hold ([`Gaps::with_cut`]): the offsets of their faces are intersected.
+    cut: BTreeSet<EdgeId>,
 }
 
 /// A ring that closed on a face that stays ([`Gaps::closing`]).
@@ -286,6 +288,29 @@ impl Gaps {
                 .map(|(&vertex, _)| vertex),
         );
         Some(gaps)
+    }
+
+    /// Whether `edge` is a crease whose image a plan did not hold ([`Gaps::with_cut`]).
+    pub(super) fn is_cut(&self, edge: EdgeId) -> bool {
+        self.cut.contains(&edge)
+    }
+
+    /// The gaps with the creases `edges` cut: a plan did not hold their images, and the next intersects the offsets of
+    /// their faces ([`super::crease_kind`]).
+    ///
+    /// # Preconditions
+    /// `edges` are not cut yet, one at least: a cut crease is planned as a sharp edge.
+    ///
+    /// # Cost
+    /// O(log creases cut) per edge.
+    pub(super) fn with_cut(&self, edges: &BTreeSet<EdgeId>) -> Gaps {
+        assert!(
+            !edges.is_empty() && edges.iter().all(|&edge| !self.is_cut(edge)),
+            "a crease is cut once"
+        );
+        let mut gaps = self.clone();
+        gaps.cut.extend(edges);
+        gaps
     }
 
     /// Whether `edge` runs between the two vertices of a pair that met: it closes to a ring ([`Gaps::with_met`]).

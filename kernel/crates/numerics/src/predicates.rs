@@ -1,6 +1,8 @@
 //! Exact predicates in the plane: on which side of a line a point lies, and whether a point lies inside the circle
 //! through three others. Both decide by the sign of a determinant, and a wrong sign makes a triangulation
-//! inconsistent (e.g. flips that never end on four points of a circle, as every sampled circle delivers).
+//! inconsistent (e.g. flips that never end on four points of a circle, as every sampled circle delivers). Where a
+//! segment crosses a line, the share along it comes from the determinants that decide its ends' sides, so that it is
+//! never undefined or beyond the segment however close to the line the ends lie ([`crossing_share`]).
 //!
 //! Adaptive: the determinant is first computed in `f64` with a bound of its rounding error; only if the value lies
 //! within the bound is it computed exactly as a sum of non-overlapping `f64` numbers (an expansion), whose sign is that
@@ -83,6 +85,44 @@ const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
 /// have a factor 0 (c is one of a and b, or the three lie on a line parallel to an axis), which four comparisons decide.
 #[inline]
 pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
+    orientation(a, b, c).0
+}
+
+/// The share t of the way from `a` to `b` at which the segment between them crosses the line through `p` and `q`: the
+/// point a + (b − a) · t lies on the line up to rounding. It is the ratio of the signed distances of a and b from the
+/// line, each as twice the area of the triangle it makes with p and q, with the sign [`orient`] gives it: the two
+/// have opposite signs and neither is zero, so that the share lies in [0, 1] however close to the line a and b lie.
+///
+/// # Preconditions
+/// a and b lie on opposite sides of the line: [`orient`] of p, q with one of them is `Greater`, with the other `Less`.
+///
+/// # Cost
+/// That of two orientations ([`orient`]).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{Vec2, crossing_share};
+///
+/// // The line y = 1 crosses the segment from (0, 0) to (2, 4) a quarter of the way along.
+/// let share = crossing_share(Vec2::new(0.0, 1.0), Vec2::new(1.0, 1.0), Vec2::ZERO, Vec2::new(2.0, 4.0));
+/// assert_eq!(share, 0.25);
+/// ```
+pub fn crossing_share(p: Vec2, q: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let ((side_a, area_a), (side_b, area_b)) = (orientation(p, q, a), orientation(p, q, b));
+    assert!(
+        side_a != Ordering::Equal && side_b == side_a.reverse(),
+        "the ends of a segment crossing a line lie on opposite sides of it, got {side_a:?} and {side_b:?}"
+    );
+    // Rounded, the magnitude of a sum of two numbers of one sign is at least that of each: the quotient is defined and
+    // at most 1.
+    area_a / (area_a - area_b)
+}
+
+/// [`orient`] with twice the signed area of the triangle a, b, c, (a − c) × (b − c): exactly zero where the sign is
+/// `Equal`, of that sign otherwise. The area is the determinant in `f64` where its sign is certain, and the sum of the
+/// components of its exact expansion otherwise, within [`ESTIMATE_BOUND`] of the exact value.
+#[inline]
+fn orientation(a: Vec2, b: Vec2, c: Vec2) -> (Ordering, f64) {
     let (acx, bcy) = (a.x - c.x, b.y - c.y);
     let (acy, bcx) = (a.y - c.y, b.x - c.x);
     let left = acx * bcy;
@@ -90,7 +130,7 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
     let det = left - right;
     let bound = ORIENT_BOUND * (left.abs() + right.abs());
     if let Some(sign) = certain_sign(det, bound) {
-        return sign;
+        return (sign, det);
     }
     // The difference of two finite numbers is rounded to 0 only where they are equal (it is exact where it is that
     // small), so a factor 0 here is a factor 0 of the exact determinant: where each product has one, that is 0.
@@ -98,13 +138,14 @@ pub fn orient(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
         compare_exact(x, 0.0, "a difference of coordinates, 0 exactly where they are equal") == Ordering::Equal
     };
     if (zero(acx) || zero(bcy)) && (zero(acy) || zero(bcx)) {
-        return Ordering::Equal;
+        return (Ordering::Equal, 0.0);
     }
     orient_exact(a, b, c)
 }
 
-/// [`orient`] evaluated exactly, from the exact differences of the coordinates as expansions.
-fn orient_exact(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
+/// [`orientation`] evaluated exactly, from the exact differences of the coordinates as expansions: the sign of the
+/// expansion, that of its largest component, and the sum of its components, which has that sign.
+fn orient_exact(a: Vec2, b: Vec2, c: Vec2) -> (Ordering, f64) {
     let mut form = Small::<FORM_PARTS>::new();
     form.set_cross(
         &two_diff(a.x, c.x),
@@ -112,7 +153,7 @@ fn orient_exact(a: Vec2, b: Vec2, c: Vec2) -> Ordering {
         &two_diff(b.x, c.x),
         &two_diff(b.y, c.y),
     );
-    form.sign()
+    (form.sign(), form.estimate())
 }
 
 /// The sign of the in-circle determinant: `Greater` if d lies inside the circle through a, b, c (counterclockwise),
@@ -509,6 +550,34 @@ mod tests {
     }
 
     #[test]
+    fn a_segment_whose_ends_lie_within_rounding_of_the_line_crosses_it_on_the_segment() {
+        // Segments between points of a line, each end moved off it by a few units in the last place: where the cross
+        // products in f64 vanish or take the wrong sign, the share in f64 is undefined or off the segment, the share
+        // from the exact orientations lies on it.
+        let (p, q) = (Vec2::new(0.3, 0.7), Vec2::new(7.3, 2.9));
+        let on = |t: f64| p + (q - p) * t;
+        let moved = |x: Vec2, units: i64| Vec2::new(x.x, f64::from_bits(x.y.to_bits().wrapping_add_signed(units)));
+        let mut failing_in_f64 = 0;
+        for i in 1..40 {
+            let (a, b) = (on(f64::from(i) * 0.37), on(f64::from(i) * 0.37 + 0.5));
+            for (ka, kb) in (-3..=3).flat_map(|ka| (-3..=3).map(move |kb| (ka, kb))) {
+                let (a, b) = (moved(a, ka), moved(b, kb));
+                let side = orient(p, q, a);
+                if side == Ordering::Equal || orient(p, q, b) != side.reverse() {
+                    continue;
+                }
+                let share = crossing_share(p, q, a, b);
+                assert!((0.0..=1.0).contains(&share), "{share} for {a:?} to {b:?}");
+                let (da, db) = ((q - p).cross(a - p), (q - p).cross(b - p));
+                if !(0.0..=1.0).contains(&(da / (da - db))) {
+                    failing_in_f64 += 1;
+                }
+            }
+        }
+        assert!(failing_in_f64 > 0, "the share in f64 fails for some of these segments");
+    }
+
+    #[test]
     fn orientation_with_zero_factors_is_that_of_the_exact_evaluation() {
         // Every triple of points of a grid with equal coordinates (coinciding points, lines parallel to an axis, one
         // product 0 and the other not), numbers that are no sums of powers of two, ones a rounding apart, large ones
@@ -521,7 +590,7 @@ mod tests {
         for &a in &points {
             for &b in &points {
                 for &c in &points {
-                    assert_eq!(orient(a, b, c), orient_exact(a, b, c), "{a:?} {b:?} {c:?}");
+                    assert_eq!(orient(a, b, c), orient_exact(a, b, c).0, "{a:?} {b:?} {c:?}");
                 }
             }
         }

@@ -32,7 +32,7 @@ import {
   nearestPlacedOnScreen,
   nearestPlaneHit,
   nearestPolyline,
-  occluded,
+  occlusion,
   occlusionTolerance,
   pick,
   POINT_PICK_RADIUS,
@@ -373,6 +373,25 @@ describe('nearestMeshHit', () => {
     const miss = screenRay(TOP, VIEWPORT, 100, screen(TOP, [5, 5, 0]));
     expect(nearestMeshHit(miss, geometry.faces)).toBeNull();
   });
+
+  it('finds the same with trees as without, across meshes, and the first of two that lie on each other', () => {
+    const boxes = [cube([0, 0, 0], [4, 4, 4]), cube([1, 1, 2], [3, 3, 6]), cube([1, 1, 2], [3, 3, 6])];
+    const withTrees = boxes.flatMap((box) => geometryOf({ bodies: [box.body], faces: box.faces }).faces);
+    const without = withTrees.map((face) => ({ ...face, tree: null }));
+    const tilted: CameraPose = { orientation: standardOrientation('isometric'), target: [2, 2, 2], height: 100 };
+    for (const pose of [TOP, tilted]) {
+      for (let x = -1; x <= 5; x += 0.5) {
+        for (let y = -1; y <= 5; y += 0.5) {
+          const ray = screenRay(pose, VIEWPORT, 100, screen(pose, [x, y, 3]));
+          const [fast, plain] = [nearestMeshHit(ray, withTrees), nearestMeshHit(ray, without)];
+          expect([fast?.t, fast?.triangle, fast?.back]).toEqual([plain?.t, plain?.triangle, plain?.back]);
+          expect(withTrees.findIndex((face) => face === fast?.mesh)).toBe(
+            without.findIndex((face) => face === plain?.mesh),
+          );
+        }
+      }
+    }
+  });
 });
 
 describe('faceAt', () => {
@@ -420,27 +439,27 @@ describe('nearestPlaneHit', () => {
   });
 });
 
-describe('occluded', () => {
+describe('occlusion', () => {
   const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
   const geometry = geometryOf({ bodies: [body], faces });
 
   it('finds a point behind the faces in front of it, and none on the faces it lies on', () => {
-    expect(occluded(geometry, camera(TOP), [0, 0, 0], null)).toBe(true);
-    expect(occluded(geometry, camera(TOP), [0, 0, 10], null)).toBe(true);
-    expect(occluded(geometry, camera(TOP), [2, 3, 20], null)).toBe(false);
-    expect(occluded(geometry, camera(TOP), [20, 0, 0], null)).toBe(false);
+    expect(occlusion(geometry, camera(TOP), null)([0, 0, 0])).toBe(true);
+    expect(occlusion(geometry, camera(TOP), null)([0, 0, 10])).toBe(true);
+    expect(occlusion(geometry, camera(TOP), null)([2, 3, 20])).toBe(false);
+    expect(occlusion(geometry, camera(TOP), null)([20, 0, 0])).toBe(false);
   });
 
   it('lets faces cut away by a section hide nothing, and the cap hide what lies behind the plane', () => {
     const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
     // The top face is cut away; the cap at z = 10 hides the inside of the cube below the plane, and the bottom face.
-    expect(occluded(geometry, camera(TOP), [0, 10, 10], section)).toBe(false);
-    expect(occluded(geometry, camera(TOP), [0, 0, 5], section)).toBe(true);
-    expect(occluded(geometry, camera(TOP), [0, 0, 0], section)).toBe(true);
-    expect(occluded(geometry, camera(TOP), [0, 0, -5], section)).toBe(true);
+    expect(occlusion(geometry, camera(TOP), section)([0, 10, 10])).toBe(false);
+    expect(occlusion(geometry, camera(TOP), section)([0, 0, 5])).toBe(true);
+    expect(occlusion(geometry, camera(TOP), section)([0, 0, 0])).toBe(true);
+    expect(occlusion(geometry, camera(TOP), section)([0, 0, -5])).toBe(true);
     // A sheet has no inside: its back is no cap and hides only what lies behind it.
     const sheet = geometryOf({ bodies: [{ ...body, solid: false }], faces });
-    expect(occluded(sheet, camera(TOP), [0, 0, 5], section)).toBe(false);
+    expect(occlusion(sheet, camera(TOP), section)([0, 0, 5])).toBe(false);
   });
 });
 

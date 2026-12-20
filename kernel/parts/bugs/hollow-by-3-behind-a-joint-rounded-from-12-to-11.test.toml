@@ -1,0 +1,19 @@
+description = "The joint of report 183834 hollowed by 3: near the middle of the Edge at a control place the offsets of the two pieces cross at 0.0033 rad. Taken as sharp, the branch where they cut ran 4.4e-5 from the point at the distances of the two pieces there, within the zone of their crossing but beyond the tolerances of 2.0e-5, and the Hollow failed with EdgeLost. That Edge is the image under one piece, which lies 1.4e-5 from the offset of the other; the Edge creased by 0.043 rad is where the offsets cut."
+
+# Checked by hand: the counts as for report 183834. The volume by the formula of Steiner from the mesh of the solid
+# before the Hollow (as there) is 110744 at the thickness 3, 0.25 % below this one; the mesh of the result has
+# 110761. The inner faces lie 2.98 from the solid at the median, 2.87 to 3.05 between the percentiles 1 and 99. From
+# the log of the skin: the image of the first Edge lies 1.41e-5 from the other offset, against 8.5e-3 for the image
+# under the other piece; the offsets at the second cross at the sine 0.043, and their branch runs 1.4e-6 from the
+# point at the distances.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 38
+vertices = 24
+genus = 1
+volume = 111026.8091333111
+area = 74679.90763566208
+centroid = [8.839075665080742, -0.0003148252817393229, 50.97566599778712]

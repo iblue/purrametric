@@ -30,7 +30,9 @@
 //! ([`Principal::radius_clears`]): the radius of a cylinder, a sphere or the tube of a torus offset inwards; an offset
 //! surface where that is proven over every part of the region it is needed over
 //! ([`pm_geometry::OffsetSurface::is_regular_over`]); and the principal radii of a fitted surface at every place the
-//! fit takes a point.
+//! fit takes a point. A round is asked for the radius of its balls; whether its band folds between its supports, where
+//! the path of the centres bends more tightly than the new radius, depends on the part of the region that is used, and
+//! asks the caller, as of every surface that can fold ([`pm_geometry::Surface::can_fold`]).
 //!
 //! **Over parts.** A region the offset is needed over may be given as parts ([`offset_over`]): what a face needs of
 //! its offset is its own box and the places of its new edges and vertices, which may lie beyond it in a few places,

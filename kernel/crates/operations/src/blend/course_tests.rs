@@ -6,57 +6,25 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{BlendSection, Frame, Law};
-use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, cos, sin};
-use pm_topology::{BodyId, EdgeId, VertexId, World};
+use pm_geometry::{BlendSection, CurveEval, Frame, Law, PCurveEval, Surface, SurfaceEval};
+use pm_naming::{Name, Token};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, atan2, cos, sin, sqrt};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BlendKind, BodyId, EdgeId, FaceId, VertexId, World};
 
 use super::*;
-use crate::blend_tests::edge_between;
-use crate::boolean_tests::{block, column_on, name_all};
+use crate::blend_tests::{block_with_two_top_edges, controls, creased_bands};
+use crate::boolean_tests::{column_on, name_all};
 use crate::local::tests::blended_with;
 use crate::prelude::*;
-
-/// A block of 20 × 10 × 5 with its top edges along x at y = 0 (`a`) and along y at x = 20 (`b`), which meet at the
-/// vertex (20, 0, 5); with the vertices at x = 0, at the corner and at (20, 10, 5).
-fn block_with_two_top_edges() -> (World, [EdgeId; 2], [VertexId; 3]) {
-    let mut world = World::new();
-    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 5.0));
-    let (p0, corner, p2) = (
-        Vec3::new(0.0, 0.0, 5.0),
-        Vec3::new(20.0, 0.0, 5.0),
-        Vec3::new(20.0, 10.0, 5.0),
-    );
-    let a = edge_between(&world, body, p0, corner);
-    let b = edge_between(&world, body, corner, p2);
-    let vertex = |p: Vec3| {
-        world
-            .vertices()
-            .iter()
-            .find(|(_, v)| v.point().dist(p) < 1e-9)
-            .map(|(id, _)| id)
-            .expect("a vertex there")
-    };
-    let vertices = [vertex(p0), vertex(corner), vertex(p2)];
-    (world, [a, b], vertices)
-}
+use crate::{CONVEXITY_SAMPLES, SkinCell};
 
 /// The run of the two top edges of [`block_with_two_top_edges`], from x = 0 over the corner to (20, 10, 5).
 fn run_of_two_edges(world: &World, [a, b]: [EdgeId; 2], [p0, corner, _]: [VertexId; 3]) -> Run {
     let along = |e: EdgeId, from: VertexId| world.edge(e).start().is_some_and(|v| v.id() == from);
     Run::new(world, vec![(a, along(a, p0)), (b, along(b, corner))], false).expect("lines have a length")
-}
-
-/// The controls of a course at the places `places` with the values `values`.
-fn controls(places: &[ControlPlace], values: &[f64]) -> Vec<Control> {
-    places
-        .iter()
-        .zip(values)
-        .map(|(place, &value)| Control {
-            place: place.clone(),
-            value,
-        })
-        .collect()
 }
 
 /// The controls of `controls` placed on `run`, with the vertices of the run as anchors.
@@ -262,6 +230,173 @@ fn a_value_of_zero_is_not_supported_in_stage_one() {
         placed(&world, &run, &course),
         Err(BlendError::Unsupported(BlendUnsupported::RunOut(_)))
     ));
+}
+
+#[test]
+fn the_edge_of_a_cross_section_is_smooth_only_where_its_two_bands_are_tangent() {
+    // One edge of the block, 20 long, with a course through a place in its middle. Between two perpendicular planes the
+    // section at x lies in the plane across the edge, and where the radius grows by r′ per length the band leans in its
+    // middle by atan(r′ · (√2 − 1)) against the edge. Straight from 1 to 2 and back the rate turns over at the place
+    // (±0.1): the two bands open by twice that angle there and agree at both contact points. A course of one rate
+    // through the place, or one that is stationary there, has no crease. A course of one value through the place has
+    // the arc of one ball on both sides, whose flag is set without a measurement; their joint is exact, the quarter
+    // cylinder about the edge on both sides, so the measurement gives the same. The flag agrees with the measurement
+    // on every course.
+    let opening = |values: [f64; 3], how: Transition| {
+        let (mut world, [edge, _], [first, corner, _]) = block_with_two_top_edges();
+        let body = world.edge(edge).faces().next().expect("a face").body().id();
+        let places = [
+            ControlPlace::Vertex(first),
+            ControlPlace::Along {
+                path: vec![edge],
+                from: Some(first),
+                fraction: 0.5,
+            },
+            ControlPlace::Vertex(corner),
+        ];
+        let courses = SectionCourses {
+            size: controls(&places, &values),
+            rho: Vec::new(),
+            transition: how,
+        };
+        blended_with(
+            &mut world,
+            body,
+            &[edge],
+            BlendSection::circular(Law::Constant(1.0)),
+            &courses,
+        );
+        let between = world
+            .body(body)
+            .edges()
+            .find(|e| e.lanes().count() == 2 && e.faces().all(|f| f.blend().is_some()))
+            .expect("the edge of the cross section at the place");
+        let lanes: Vec<_> = between.lanes().collect();
+        let angle = |t: f64| {
+            let [a, b] = [0, 1].map(|k| lanes[k].face().normal(lanes[k].pcurve().eval(t)));
+            a.angle(b)
+        };
+        let (t0, t1) = (between.t0(), between.t1());
+        let measured = between.joins_smoothly_along(CONVEXITY_SAMPLES);
+        let angles = [angle(t0), angle((t0 + t1) / 2.0), angle(t1)];
+        assert_eq!(between.is_smooth(), measured, "{values:?} {how:?}: {angles:?}");
+        let one_ball = between.faces().all(
+            |face| matches!(face.blend(), Some(BlendKind::Section(section, _)) if section.constant_size().is_some()),
+        );
+        (between.is_smooth(), one_ball, angles)
+    };
+    let (smooth, one_ball, [start, middle, end]) = opening([1.0, 2.0, 1.0], Transition::Straight);
+    assert!(!one_ball);
+    let expected = 2.0 * atan2(0.1 * (sqrt(2.0) - 1.0), 1.0);
+    assert!(!smooth, "the bands open by {middle} in the middle");
+    assert!((middle - expected).abs() < 1e-6, "{middle} against {expected}");
+    assert!(
+        start < 1e-6 && end < 1e-6,
+        "tangent at both contact points: {start} and {end}"
+    );
+    for (values, how, by_construction) in [
+        ([1.0, 1.5, 2.0], Transition::Straight, false),
+        ([1.0, 2.0, 1.0], Transition::Smooth, false),
+        ([1.0, 1.0, 1.0], Transition::Straight, true),
+    ] {
+        let (smooth, one_ball, angles) = opening(values, how);
+        assert_eq!(one_ball, by_construction, "{values:?} {how:?}");
+        assert!(smooth, "{values:?} {how:?}: {angles:?}");
+    }
+}
+
+/// The creased bands of [`creased_bands`] offset outwards by `distance`. With the world, the new edge of the crease, its
+/// parameter in the middle, the images of the middle of the old edge under the two bands, and the surfaces of the
+/// bands with the places of the middle on them.
+fn creased_bands_offset(distance: f64) -> (World, EdgeId, f64, Vec<Vec3>, Vec<(Surface, Vec2)>) {
+    let (mut world, body, between) = creased_bands();
+    let between = world.edge(between);
+    let middle = 0.5 * (between.t0() + between.t1());
+    let (images, bands) = between
+        .lanes()
+        .map(|lane| {
+            let uv = lane.pcurve().eval(middle);
+            let surface = lane.face().surface().clone();
+            (
+                surface.eval(uv.x, uv.y) + lane.face().normal(uv) * distance,
+                (surface, uv),
+            )
+        })
+        .unzip();
+    let between = between.id();
+    name_all(&mut world);
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    let feature = Name::numbered(None, Token::Extrude, 9);
+    let skins = world
+        .offset_faces(&faces, distance, |cell| match cell {
+            SkinCell::Body => Name::numbered(None, Token::Body, 9),
+            SkinCell::Face(_, source) => Name::created(feature.clone(), Token::Face, vec![source.clone()]),
+            SkinCell::Step(_, source) => {
+                Name::created(feature.clone(), Token::Side, source.into_iter().cloned().collect())
+            }
+        })
+        .expect("the faces have a skin");
+    let [skin] = skins.as_slice() else {
+        panic!("the faces of one shell have one skin, not {}", skins.len());
+    };
+    let (body, new) = (
+        skin.body,
+        skin.edges
+            .iter()
+            .find(|&&(old, _)| old == between)
+            .map(|&(_, new)| new)
+            .expect("the image of the edge"),
+    );
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check");
+    (world, new, middle, images, bands)
+}
+
+#[test]
+fn the_skin_of_two_creased_bands_keeps_the_edge_between_them_as_its_image() {
+    // Offset by 0.1, the image of the edge under either band lies off the offset of the other by about
+    // 0.1 · (1 − cos 0.083) = 3.4·10⁻⁴ in its middle, within what an edge holds (MAX_LOCAL_TOL, 10⁻³), and the images of
+    // its ends agree: the new edge is the image under one band, through the image of the middle of the old edge within
+    // the linear resolution, while the offsets cross 0.1 · tan(0.083 / 2) = 0.0041 from it.
+    let (world, new, middle, images, _) = creased_bands_offset(0.1);
+    let new = world.edge(new);
+    let at = new.curve().eval(middle);
+    assert!(
+        images.iter().any(|image| image.dist(at) < LINEAR_RESOLUTION),
+        "{at:?} against the images {images:?}"
+    );
+    assert!(new.tolerance() <= MAX_LOCAL_TOL, "{}", new.tolerance());
+}
+
+#[test]
+fn the_skin_of_two_creased_bands_cuts_the_edge_between_them_where_the_image_lies_off_by_more_than_an_edge_holds() {
+    // Offset by 0.5, the image lies off the other offset by about 0.5 · (1 − cos 0.083) = 1.7·10⁻³ in the middle,
+    // beyond what an edge holds, though the crease closes at its ends: the plan does not hold the image, and the new
+    // edge is where the offsets cross, 0.5 · tan(0.083 / 2) = 0.021 from either image, at the distance from both bands.
+    let distance = 0.5;
+    let (world, new, middle, images, bands) = creased_bands_offset(distance);
+    let new = world.edge(new);
+    let at = new.curve().eval(middle);
+    let off = 0.5 * distance * 0.083;
+    for image in &images {
+        assert!(
+            (image.dist(at) - off).abs() < 0.1 * off,
+            "{at:?} against the image {image:?}"
+        );
+    }
+    for (surface, uv) in &bands {
+        let domain = surface.domain(Box2::unbounded()).range;
+        let foot = surface
+            .foot(at, *uv, domain, LINEAR_RESOLUTION)
+            .expect("a foot on the band");
+        let from = surface.eval(foot.x, foot.y).dist(at);
+        assert!(
+            (from - distance).abs() <= new.tolerance(),
+            "{from} from a band, the tolerance {}",
+            new.tolerance()
+        );
+    }
+    assert!(new.tolerance() <= MAX_LOCAL_TOL, "{}", new.tolerance());
 }
 
 #[test]
