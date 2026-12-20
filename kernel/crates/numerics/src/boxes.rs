@@ -81,6 +81,15 @@ impl Box2 {
         Box2 { min: p, max: p }
     }
 
+    /// The box of `reach` about `center` in each direction, from `center − reach` to `center + reach`; unbounded in a
+    /// direction whose reach is infinite.
+    ///
+    /// # Preconditions
+    /// Both components of `reach` are not negative; no coordinate is NaN.
+    pub fn around(center: Vec2, reach: Vec2) -> Box2 {
+        Box2::new(center - reach, center + reach)
+    }
+
     /// The smallest box around `points`; empty for none.
     ///
     /// # Cost
@@ -738,6 +747,23 @@ mod tests {
         assert!(grown.contains(along_x.min) && grown.contains(along_x.max));
         assert!(grown.max.y - grown.min.y == 1.0);
         assert_eq!(Box2::from_point(Vec2::new(2.0, 2.0)).with_width(), None);
+    }
+
+    #[test]
+    fn a_box_around_a_center_reaches_as_far_in_both_directions_of_each_axis() {
+        let b = Box2::around(Vec2::new(1.0, 2.0), Vec2::new(0.5, 3.0));
+        assert_eq!(b, Box2::new(Vec2::new(0.5, -1.0), Vec2::new(1.5, 5.0)));
+        // No reach is the point itself.
+        assert_eq!(
+            Box2::around(Vec2::new(1.0, 2.0), Vec2::ZERO),
+            Box2::from_point(Vec2::new(1.0, 2.0))
+        );
+        // An infinite reach leaves the box unbounded in that direction only.
+        let open = Box2::around(Vec2::new(1.0, 2.0), Vec2::new(f64::INFINITY, 1.0));
+        assert_eq!(
+            open,
+            Box2::new(Vec2::new(f64::NEG_INFINITY, 1.0), Vec2::new(f64::INFINITY, 3.0))
+        );
     }
 
     #[test]

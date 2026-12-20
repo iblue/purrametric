@@ -331,8 +331,7 @@ impl Surface {
     /// # Cost
     /// The span widths at `uv`.
     pub fn span_window(&self, uv: Vec2, spans: f64) -> Box2 {
-        let reach = self.span_widths(uv.x, uv.y) * spans;
-        Box2::new(uv - reach, uv + reach)
+        Box2::around(uv, self.span_widths(uv.x, uv.y) * spans)
     }
 
     /// The domain over `window`, or over the whole plane where the surface ends before the window begins (the window

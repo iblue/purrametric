@@ -12,9 +12,10 @@
 //! span; the predictor p = x + h · T + h²/2 · κ with (u, v) from the displacement by the derivatives of both surfaces;
 //! the corrector pulls p onto both surfaces in the plane through p perpendicular to T. A step is halved where the
 //! corrector does not converge, moves p further than h · [`MARCH_TARGET_ANGLE`] (it would have found another branch),
-//! moves (u, v) by more than [`MARCH_JUMP_SPANS`] (it would have found another sheet) or the tangent turns by more than
-//! [`MARCH_MAX_ANGLE`]. Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam of a periodic
-//! surface (unrolled).
+//! moves (u, v) by more than [`MARCH_JUMP_SPANS`] spans (it would have found another sheet) or the tangent turns by
+//! more than [`MARCH_MAX_ANGLE`]. The spans are those of the surface, but no narrower than [`MARCH_STEPS_PER_SPAN`]
+//! steps of [`MARCH_MIN_STEP`] move the parameter: a span below the minimum size holds no shape the march resolves.
+//! Ahead runs along n_a × n_b, behind against it; (u, v) run on across the seam of a periodic surface (unrolled).
 //!
 //! **The end of a branch**: where its predictor crosses the bound of the range of a surface, at the point of the bound,
 //! with the reason of the surface there; where the step falls below [`MARCH_MIN_STEP`] ([`DomainLimit::Singular`]), at
@@ -175,8 +176,9 @@ pub const MARCH_CORRECTOR_SHRINKS: usize = 4;
 /// The fewest steps with which tracing crosses a span of each surface: two, the inverse of the window within which the
 /// ends of a surface bound a search about a place ([`SEARCH_WINDOW_SPANS`], half a span), so that a step and its
 /// corrector stay within the window that sees the ends near its start. So every span holds at least one inner node,
-/// and a shape within a span cannot vanish between two nodes whose tangents happen to match. Depends on that window
-/// alone, its one source.
+/// and a shape within a span cannot vanish between two nodes whose tangents happen to match; a span narrower than
+/// that many steps of [`MARCH_MIN_STEP`] counts as that wide, since what it holds lies below the minimum size. Depends
+/// on that window alone, its one source.
 pub const MARCH_STEPS_PER_SPAN: f64 = 1.0 / SEARCH_WINDOW_SPANS;
 
 /// How many spans of a surface a step of tracing may move (u, v) in each direction, measured from its node, before it
@@ -1482,9 +1484,38 @@ impl SurfacePair {
         determined.then_some(node)
     }
 
+    /// The widths of the spans of the surface of `side` at `node` as the march sees them, in each direction of its
+    /// parameter plane: the span of the surface ([`SurfaceEval::span_widths`]), but at least the change of that
+    /// parameter over [`MARCH_STEPS_PER_SPAN`] steps of the smallest width ([`MARCH_MIN_STEP`]) at the rate of the
+    /// node. A span narrower than that lies below the minimum size along the branch and holds no shape the march has
+    /// to resolve: a fit refined towards a place, e.g. that of a blend towards the end of its edge, asks for no step
+    /// narrower than the smallest one ([`SurfacePair::step_width`]) and narrows no window of a jump
+    /// ([`SurfacePair::on_sheet`]). Unbounded where the spans are.
+    ///
+    /// # Cost
+    /// The span widths of the surface at the node.
+    fn spans_seen(&self, node: &GuideNode, side: Side) -> Vec2 {
+        let uv = node.point().uv(side);
+        let widths = self.surface(side).span_widths(uv.x, uv.y);
+        let rate = node.rate(side);
+        let least = |axis: usize| MARCH_STEPS_PER_SPAN * MARCH_MIN_STEP * rate.component(axis).abs();
+        Vec2::new(
+            larger_exact(
+                widths.x,
+                least(0),
+                "a span against the change of the smallest steps across it, the wider of which the march sees",
+            ),
+            larger_exact(
+                widths.y,
+                least(1),
+                "a span against the change of the smallest steps across it, the wider of which the march sees",
+            ),
+        )
+    }
+
     /// The width of the next step from `node`: [`MARCH_TARGET_ANGLE`] / |κ|, at most so large that (u, v) of each
-    /// surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of its span, and at most
-    /// [`MARCH_MAX_STEP`].
+    /// surface changes in each direction by at most 1 / [`MARCH_STEPS_PER_SPAN`] of its span as the march sees it
+    /// ([`SurfacePair::spans_seen`]), so never by the spans below [`MARCH_MIN_STEP`], and at most [`MARCH_MAX_STEP`].
     fn step_width(&self, node: &GuideNode) -> f64 {
         let kappa = node.curvature.length();
         // A step width is no measurement but a bound of the march: only a curvature or a rate of exactly zero has no
@@ -1495,8 +1526,7 @@ impl SurfacePair {
         };
         h = smaller_exact(h, MARCH_MAX_STEP, "widths of a step, the smallest of which bounds it");
         for side in [Side::A, Side::B] {
-            let uv = node.point().uv(side);
-            let widths = self.surface(side).span_widths(uv.x, uv.y);
+            let widths = self.spans_seen(node, side);
             let rate = node.rate(side);
             for axis in 0..2 {
                 let r = rate.component(axis).abs();
@@ -1790,9 +1820,10 @@ impl SurfacePair {
 
     /// The end `to` of a step from `node` as the guide goes on with it: unrolled to `node` on the periodic surfaces
     /// ([`Self::unrolled`]), where the step keeps to the sheet of each surface, (u, v) moved by at most
-    /// [`MARCH_JUMP_SPANS`]; empty where it does not. The curves of the guide in the parameter planes so run on from
-    /// node to node, as the step was judged, whatever period the corrector returned: near a pole, where u turns fast,
-    /// the prediction and with it the corrector may lie a period away from the node.
+    /// [`MARCH_JUMP_SPANS`] spans as the march sees them ([`SurfacePair::spans_seen`]); empty where it does not. The
+    /// curves of the guide in the parameter planes so run on from node to node, as the step was judged, whatever period
+    /// the corrector returned: near a pole, where u turns fast, the prediction and with it the corrector may lie a
+    /// period away from the node.
     ///
     /// A step onto the bound of a surface is not asked: it is bounded by its reach ([`step_reach`]), and at a pole,
     /// where the parameter along the pole is free, a move in the parameters says nothing about the sheet. The step
@@ -1807,9 +1838,7 @@ impl SurfacePair {
             .into_iter()
             .all(|side| {
                 let uv = node.point().uv(side);
-                self.surface(side)
-                    .span_window(uv, MARCH_JUMP_SPANS)
-                    .contains(to.uv(side))
+                Box2::around(uv, self.spans_seen(node, side) * MARCH_JUMP_SPANS).contains(to.uv(side))
             })
             .then_some(to)
     }

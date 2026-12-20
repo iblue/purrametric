@@ -1103,14 +1103,15 @@ fn the_arms_of_a_hyperbola_on_a_wide_cone_lie_on_both_surfaces_out_to_the_model_
     }
 }
 
-/// The plane z = 0 over [0, 100]² as a NURBS surface, x = 100 u and y = 100 v, cubic in u with four narrow spans of
-/// 0.01 at the start and one wide span after them, linear in v: the step width of a guide along x grows from 0.5 to
-/// 48 where it enters the wide span. The control points in u lie at the Greville abscissae, where a spline of degree 3
-/// reproduces the linear x exactly.
-fn narrow_then_wide_plane() -> Surface {
-    let u_knots = [0.0, 0.0, 0.0, 0.0, 0.01, 0.02, 0.03, 0.04, 1.0, 1.0, 1.0, 1.0];
-    let u = Arc::new(KnotVector::new(3, u_knots.to_vec(), false).expect("valid knots"));
-    let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+/// The plane z = 0 over [0, 100]² as a NURBS surface, x = 100 u and y = 100 v, cubic in u with the inner knots
+/// `inner` (increasing, inside (0, 1)), linear in v. The control points in u lie at the Greville abscissae, where a
+/// spline of degree 3 reproduces the linear x exactly.
+fn plane_with_knots_in_u(inner: &[f64]) -> Surface {
+    let u_knots: Vec<f64> = [0.0; 4]
+        .into_iter()
+        .chain(inner.iter().copied())
+        .chain([1.0; 4])
+        .collect();
     let mut points = Vec::new();
     for i in 0..u_knots.len() - 4 {
         let greville = (u_knots[i + 1] + u_knots[i + 2] + u_knots[i + 3]) / 3.0;
@@ -1118,9 +1119,30 @@ fn narrow_then_wide_plane() -> Surface {
             points.push(Vec3::new(100.0 * greville, 100.0 * j as f64, 0.0));
         }
     }
+    let u = Arc::new(KnotVector::new(3, u_knots, false).expect("valid knots"));
+    let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
     Surface::Nurbs(Arc::new(
         NurbsSurface::new(u, v, points, Vec::new()).expect("a regular plane"),
     ))
+}
+
+/// [`plane_with_knots_in_u`] with four narrow spans of 0.01 at the start and one wide span after them: the step width
+/// of a guide along x grows from 0.5 to 48 where it enters the wide span.
+fn narrow_then_wide_plane() -> Surface {
+    plane_with_knots_in_u(&[0.01, 0.02, 0.03, 0.04])
+}
+
+/// [`plane_with_knots_in_u`] refined geometrically towards u = 1/2 from both sides, as a fit refines towards a place:
+/// knots at 1/2 ± 10⁻³ · 10⁻ᵏ for k from 0 to 6, the narrowest spans 10⁻⁹ in u, 10⁻⁷ along x, far below the smallest
+/// step of the march.
+fn plane_refined_towards_its_middle() -> Surface {
+    let reaches = [1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9];
+    let inner: Vec<f64> = reaches
+        .iter()
+        .map(|r| 0.5 - r)
+        .chain(reaches.iter().rev().map(|r| 0.5 + r))
+        .collect();
+    plane_with_knots_in_u(&inner)
 }
 
 /// The saddle z = ±x·y over [−1, 1]² as a bilinear NURBS patch, x = 2u − 1 and y = 2v − 1 (`sign` the sign of z):
@@ -1195,6 +1217,95 @@ fn a_step_width_that_grows_beyond_the_way_back_to_the_seed_is_no_return() {
         (Some(DomainLimit::ModelExtent), Some(DomainLimit::ModelExtent)),
         "{d:?}"
     );
+}
+
+/// The line y = 50 where a wall cuts [`plane_refined_towards_its_middle`], seeded at x = 50, z = 0, in its narrowest
+/// span.
+fn line_across_the_refined_middle() -> TracedBranch {
+    let wall = Frame::new(Vec3::new(0.0, 50.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(
+        plane_refined_towards_its_middle(),
+        Surface::Plane(Plane::new(wall)),
+        None,
+    );
+    let near = Vec3::new(50.0, 50.0, 0.0);
+    let on_wall = pair
+        .surface(Side::B)
+        .implicit()
+        .expect("analytic")
+        .uv_of(near, Vec2::ZERO);
+    let start = pair
+        .correct(near, Vec3::X, Vec2::new(0.5, 0.5), on_wall)
+        .expect("the corrector converges on the line");
+    TracedBranch::new(pair, start, false)
+}
+
+#[test]
+fn the_march_sees_a_span_no_narrower_than_the_smallest_steps_across_it() {
+    // In the wide spans the march sees the spans of the surface: at x = 10 the span in u reaches from 0 to 0.499, the
+    // linear v has one span, both as the surface gives them.
+    let branch = line_across_the_refined_middle();
+    let pair = &branch.pair;
+    let node_at = |x: f64| {
+        let position = Vec3::new(x, 50.0, 0.0);
+        let point = GuidePoint {
+            position,
+            uv_a: Vec2::new(x / 100.0, 0.5),
+            uv_b: pair
+                .surface(Side::B)
+                .implicit()
+                .expect("analytic")
+                .uv_of(position, Vec2::ZERO),
+        };
+        pair.node(point, 0.0).expect("a regular node")
+    };
+    let wide = node_at(10.0);
+    let spans = pair.surface(Side::A).span_widths(0.1, 0.5);
+    assert_eq!(pair.spans_seen(&wide, Side::A), spans);
+    // In the narrowest span, 10⁻⁹ in u at u = 1/2, the march sees the change of u over its smallest steps: u moves by
+    // 1/100 per unit along x, by 2 · 10⁻⁶ over two steps of 10⁻⁴. The step from there is the smallest step, where
+    // the spans of the surface would ask for 5 · 10⁻⁸; v does not change along the line, and its span stays.
+    let narrow = node_at(50.0);
+    let seen = pair.spans_seen(&narrow, Side::A);
+    let least = MARCH_STEPS_PER_SPAN * MARCH_MIN_STEP / 100.0;
+    // The rate of u at the node is 1/100 up to the rounding of the control points between the dense knots.
+    assert!((seen.x / least - 1.0).abs() < 1e-6, "{seen:?} against {least}");
+    assert_eq!(seen.y, pair.surface(Side::A).span_widths(0.5, 0.5).y);
+    let h = pair.step_width(&narrow);
+    assert!((h / MARCH_MIN_STEP - 1.0).abs() < 1e-6, "{h}");
+}
+
+#[test]
+fn a_branch_runs_through_spans_below_the_smallest_step_as_through_wide_ones() {
+    // The line seeded in the narrowest span of the refined middle runs on both ways to the edge of the model space, as
+    // the same line on the plane without the refined knots does: the knots change the parameters, not the shape. Spans
+    // of 10⁻⁷ along x stop no step of the smallest width and hold no jump to another sheet.
+    let refined = line_across_the_refined_middle();
+    let d = refined.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(
+        (d.start, d.end),
+        (Some(DomainLimit::ModelExtent), Some(DomainLimit::ModelExtent)),
+        "{d:?}"
+    );
+    let wall = Frame::new(Vec3::new(0.0, 50.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let pair = SurfacePair::new(plane_with_knots_in_u(&[]), Surface::Plane(Plane::new(wall)), None);
+    let near = Vec3::new(50.0, 50.0, 0.0);
+    let on_wall = pair
+        .surface(Side::B)
+        .implicit()
+        .expect("analytic")
+        .uv_of(near, Vec2::ZERO);
+    let start = pair
+        .correct(near, Vec3::X, Vec2::new(0.5, 0.5), on_wall)
+        .expect("on the line");
+    let plain = TracedBranch::new(pair, start, false).domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!((plain.start, plain.end), (d.start, d.end));
+    // In and beyond the refined middle the branch lies on the line, its parameter the length from the seed.
+    for t in [-40.0, -0.1, 0.0, 1e-6, 0.1, 40.0] {
+        let p = refined.eval(t);
+        assert!(p.dist(Vec3::new(p.x, 50.0, 0.0)) < 1e-9, "{p:?} at {t}");
+        assert!(((p.x - 50.0).abs() - t.abs()).abs() < 1e-9, "{p:?} at {t}");
+    }
 }
 
 #[test]
