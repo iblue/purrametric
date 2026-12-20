@@ -196,21 +196,25 @@ The delivered Surface keeps every certificate it has: each fitted row is proven 
 - **A station is projected once per basis.** The trials of one fit share their stations, and a station's transverse projection depends only on the station and the basis. The projections are kept across the trials of a fit and checked by equality of the station and the knots, so a kept projection gives the fit a fresh one gives.
 - **No search that cannot succeed.** The band touches its support along the spring, so its departure from the support is searched inside the trims only; a search over the whole surfaces runs into its limit of pairs there.
 - **A proof is kept by what it reads.** The proof that a row of a strip touches its support along the spring reads the row's controls, its knots and domain near the row, the spring and the support; a later strip of the same fit or of its extension whose row reads the same data has the proof ([`KeptContacts`](../kernel/crates/geometry/src/blend_curvature/contacts.rs)).
-- **Independent questions side by side.** The crossings and triple points of the sewing, the rows a joined strip compares with its source, and the rectangles of one generation of a clearance proof are asked on the threads of the pool, and taken in their order, so that the outcome is the one of the serial order.
+- **Independent questions side by side.** The crossings, triple points and rim events of the sewing, the rows a joined strip compares with its source, the stations of a transverse projection, and the rectangles of one generation of a clearance proof are asked on the threads of the pool, and taken in their order, so that the outcome is the one of the serial order. The intervals of a row proof are refined in generations ([`refine_slots`](../kernel/crates/trace/src/parallel.rs)): its outcome and its counted work are those of the depth-first refinement one interval after the other. The rows of a trial move the bounds of the previous trial without holding the lock of the trials.
 - **The size at a place is the law at the travel to it.** For a size that varies along the edge, the size at a node of a row proof is the law at the distance travelled to the node, from the kept quadrature, instead of an expansion from the middle of the interval whose remainder widened every equation at the nodes. Places of one piece of the quadrature share its expansion, places beyond the kept stretch one quadrature from its end.
 - **One basis per node.** The patches of a row share their span in u, so the Bernstein basis at a node of a proof is enclosed once and every column of every patch is a sum by it with one bound ([`BasisAround`](../kernel/crates/geometry/src/bernstein.rs)).
+- **A lift is corrected from what the prediction misses.** The height enclosure of the departure proof predicts the lift of a cell and its height affinely, both rates included, and corrects the lift from the residual of the second order ([`SurfaceGraph::height`](../kernel/crates/geometry/src/surface_graph.rs)); a Taylor cell checks the domain on its region, where it is used, not on the box its rounded half widths cover.
 
 ## Open points
 
-- The domain of the transverse basis is the common reach of all stations, so a new station with a shorter reach moves the outer knots and every station is projected again; on the tee two of eight trials project all their stations. The projection runs on one thread.
+- The domain of the transverse basis is the common reach of all stations, so a new station with a shorter reach moves the outer knots and every station is projected again; on the tee two of eight trials project all their stations.
 - Each trial strip proves the regularity of its extensions when a contact proof asks its domain ([`NurbsSurface::regular_range`](../kernel/crates/geometry/src/nurbs_surface.rs)); on the plain edge of a block that takes a third of the time.
 - The proof intervals of a row are limited by the certificate of forward motion, which takes the partial S_v over the whole patch, and by the Jacobian over the whole interval. The plain edge of a block needs 16 proof intervals of 6.7 ms each on a row of 20 mm whose bounds are a tenth of the allowance.
 - Guide kinks: the guide of the tee is a C1 cubic with 76 pieces whose second derivative jumps by 2 % at each knot; the fit refines around every knot (76 to 308 rows). The fit can end at joints and share the Curve there ([`Net::joined`](../kernel/crates/geometric-algorithms/src/blend_build/curvature_fit.rs)), but the production path passes no joints and the rate of a solution at a knot is one-sided.
-- The goal is not reached: at a load of 30 to 50 from other work, 24 of the 25 parts measured take 500 ms or more (below). The profile of the main thread is flat; no single part of the work holds more than a third.
+- The goal is not reached: at a load of 2 to 9, 15 of the 25 parts take 500 ms or more (below). The parts above it use 9 to 17 CPU-s, so at 16 threads they need half to a third of their work, not only more threads.
+- The departure from a support along a curvature-continuous spring. The height of the band over the support grows like c·d³ with the distance d from the spring, so it reaches the exit level (the tolerance, 10⁻⁶) where its rate is only about 3·c^⅓·10⁻⁴; the proof certifies the crossing by a positive rate, so its cells must resolve the rate to that, cells of 0.002 to 0.005 across the whole length of the spring: the boss with a rounded foot takes 123,354 height enclosures (5.5 CPU-s), the crossing cylinders 51,156. A certificate of the third order next to the spring (the third derivative of the height away from it positive, its value and first two derivatives bounded at the spring, as the contact proof bounds them) would need a few cells there; it is a new rule of the proof and needs a decision.
+- The walk beyond a change of support along a cliff edge grows its reach in doubling steps, and every step is a complete certified fit (contacts, retained springs, departure) that only serves to find where the ball leaves the edge: on the revolved teardrop two walks take 942 of 1822 ms, with 18 certified fits each. Searching on the fit alone, or on the exact sections, and certifying the piece that is kept would leave one certificate per walk.
+- The contact of a spring with a guided loft has no closed form for the enclosure by nodes and falls back to the mean value theorem, which converges linearly: on the report 021225 the proofs need 51,220 enclosures for 342 contacts (150 each, against one or two elsewhere), the curvature mismatch of the fit being half the allowance.
 - Row proofs are a third of the main thread. Where a size is constant they halve their interval for three reasons: the Newton certificate over the interval does not contract with one preconditioner (the hollow sphere with a collar: 477 of 563 failed proofs, intervals of 0.05 against rows of 1.4), the true error of the fit lies just below the budget (the crossing cylinders: the centre at 0.91 to 0.98 · 10⁻⁶), or the motion is fast (sixth derivatives of 10⁴). Certifying the halves of an interval each with its own preconditioner saves a fifth of the proofs of the sphere and nothing elsewhere. A preconditioner that varies along the interval, from the derivative of the Jacobian, would contract over longer intervals; it needs the Jacobian as a jet in u.
 - A share of the budget for the stations of the fit (the stations accept within ¾ or ½ of it, the proof keeps the rest as its margin) gives the crossing cylinders 14 % and the oblique rim 24 % fewer instructions, the sphere and the boss nothing, and is not monotone in the share; not done.
 - The Newton steps at the three samples of a proof (a fifth of its time) repeat between neighbouring intervals; keeping them per row would make the predictor depend on the order of the proofs.
-- The cuts of the sewing with the faces of the body (about 0.8 s on the report 001314) interleave the table of points with retries; computed per pair of piece and face and committed in order, they could run side by side.
+- The cuts of the sewing with the faces of the body (about 0.8 s on the report 001314) interleave the table of points with retries; computed per pair of piece and face and committed in order, they could run side by side. The rim events are asked side by side now; cutting the rims of the face loop side by side gave nothing measurable.
 - The material check after the sewing proves the clearance of each retained band from each wall one after the other.
 - The pieces of the trace after the strip (about 0.5 s on the tee).
 
@@ -246,5 +250,39 @@ The last row was measured at load 20 with more threads busy than the earlier one
 | Kept contacts, sewing and refinement side by side, clearance by generations, sizes by travel, one basis per node | 1517 ms | 2723 ms | 5098 ms | 6399 ms | 24 |
 
 Instructions of single parts for the steps of that day: the guided loft beside an extrusion 307.6 to 255.9 G (kept contacts); the course around the rim of a cylinder 65.1 to 48.8 G (sizes by travel); the hollow sphere with a collar 133.7 to 115.7 G (one basis per node). The sewing of the revolved teardrop went from 1150 to 460 to 600 ms (clearance by generations), that of the report 001314 from 2240 to 1810 ms (crossings side by side).
+
+Later that day: the rim events of the sewing side by side (sewing of 001314 1360 to 1019 ms); the intervals of a row proof in generations (the block part 1007 to 630 ms at the same 8.0 G); the stations of a projection side by side (crossing 1589 to 1491 ms, D boss 1177 to 1096 ms); a Taylor cell that checks the domain on its region (report 021225: 253 to 90 G, 36 to 14 CPU-s; its departure proof refused about 390,000 cells in a band of 3·10⁻⁴ below the end of the data, where the rounded box of the cell reached past it); the bounds of the previous trial moved without the lock (crossing 1.63–1.92 s to 1.31–1.42 s); the lift corrected from the residual of the affine height (hollow sphere with a collar 115.6 to 93.2 G, 159,576 to 72,734 height enclosures).
+
+The 25 parts at `dbcf2c6f9` (before the affine height), each the better of two runs, load 5 to 9:
+
+| Part | Fillet | Sewing |
+|---|---|---|
+| arc edge of a revolved lens | 266 ms | 59 ms |
+| linear course up to an oblique end face | 375 ms | 55 ms |
+| linear course along one edge of a block | 389 ms | 65 ms |
+| oblique rim of a cylinder | 412 ms | 1 ms |
+| spindle, sketch plane edge | 417 ms | 186 ms |
+| smooth course along one edge of a block | 468 ms | 67 ms |
+| report 150240 | 517 ms | 152 ms |
+| report 225111 | 580 ms | 130 ms |
+| crossed revolved arc segments | 637 ms | 137 ms |
+| smooth course through a place inside an edge | 658 ms | 55 ms |
+| spindle intersected | 690 ms | 216 ms |
+| linear course through a place inside an edge | 693 ms | 63 ms |
+| linear course along the top chain of a D | 840 ms | 119 ms |
+| move face, round of a course | 943 ms | 65 ms |
+| corner and foot edges of a D boss | 1145 ms | 89 ms |
+| boss with a rounded foot | 1176 ms | 73 ms |
+| linear course around the rim of a circle | 1359 ms | 120 ms |
+| report 231045 | 1590 ms | 5 ms |
+| report 231107 | 1760 ms | 5 ms |
+| crossing cylinders | 1822 ms | 109 ms |
+| revolved teardrop | 2070 ms | 206 ms |
+| report 021225 | 2217 ms | 137 ms |
+| report 021225, r = 49 | 2293 ms | 129 ms |
+| report 001314 | 2656 ms | 1151 ms |
+| top rim of an extruded spline arch (load 13 to 39, three runs) | 848 to 1063 ms | 330 ms |
+
+At load 2 to 5, minutes later, 10 of the other 24 took less than 500 ms (the report 150240 354 ms, 225111 393 ms, the spindle intersected 448 ms, the linear course through a place inside an edge 478 ms); the times vary by a fifth from run to run.
 
 On the tee the 612 row proofs took 50 CPU-s with the Taylor form and 12.4 CPU-s with the nodes. The untrimmed search for the departure of the band took 14.8 s and 15.8 s on the two sides and never succeeded on its 308 rows; the trimmed search alone takes 41 ms and 47 ms with the same verdicts.
