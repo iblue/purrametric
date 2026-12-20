@@ -667,6 +667,26 @@ pub(crate) type Around = ([f64; 3], UpperBound);
 /// # Cost
 /// O(n²) steps on numbers and on bounds, no allocation.
 pub(crate) fn blossoms_around(controls: &[Around], ends: [(f64, UpperBound); 2], out: &mut [Around]) {
+    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (ends[0], ends[1]), out, step_around, |n| n);
+}
+
+/// The value at the argument `at`, a middle with a radius, of the polynomial over [0, 1] with the coefficients
+/// `controls`, each a middle with a radius: de Casteljau with the steps of [`blossoms_around`], whose coefficients at
+/// the two arguments `at` are all this value. It takes n (n + 1) / 2 steps for degree n, the row of coefficients about
+/// n³ / 6.
+///
+/// # Preconditions
+/// As [`blossoms_around`].
+///
+/// # Cost
+/// O(n²) steps on numbers and on bounds, no allocation.
+pub(crate) fn value_around(controls: &[Around], at: (f64, UpperBound)) -> Around {
+    blossom_on(controls, std::iter::repeat_n(at, controls.len() - 1), step_around)
+}
+
+/// One step of [`blossoms_around`]: p (1 − x) + q x on the middles, and the bound of what the radii, the width of the
+/// argument and the roundings add.
+fn step_around((p, rp): Around, (q, rq): Around, (x, rx): (f64, UpperBound)) -> Around {
     // Magnitudes bounded from above: of a coordinate as it stands, of a difference as its range rounded outward.
     let size = |p: &[f64; 3]| {
         p.iter()
@@ -674,19 +694,16 @@ pub(crate) fn blossoms_around(controls: &[Around], ends: [(f64, UpperBound); 2],
     };
     let apart = |p: f64, q: f64| UpperBound::new(Range::point(q).minus(Range::point(p)).largest_magnitude());
     let rounding = UpperBound::new(STEP_ROUNDINGS * f64::EPSILON / 2.0);
-    let step = |(p, rp): Around, (q, rq): Around, (x, rx): (f64, UpperBound)| {
-        let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x);
-        let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(apart(p[d], q[d])));
-        let (keep, take) = (apart(x, 1.0), UpperBound::new(x.abs()));
-        let reach = UpperBound::new(1.0).larger(take + rx);
-        let radius = (keep + rx) * rp
-            + (take + rx) * rq
-            + rx * spread
-            + rounding * reach * (size(&p) + size(&q))
-            + UpperBound::new(STEP_UNDERFLOW);
-        (middle, radius)
-    };
-    blossom_row::<SEGMENT_CAPACITY, _, _>(controls, (ends[0], ends[1]), out, step, |n| n);
+    let middle = std::array::from_fn(|d| p[d] + (q[d] - p[d]) * x);
+    let spread = (0..3).fold(UpperBound::ZERO, |m, d| m.larger(apart(p[d], q[d])));
+    let (keep, take) = (apart(x, 1.0), UpperBound::new(x.abs()));
+    let reach = UpperBound::new(1.0).larger(take + rx);
+    let radius = (keep + rx) * rp
+        + (take + rx) * rq
+        + rx * spread
+        + rounding * reach * (size(&p) + size(&q))
+        + UpperBound::new(STEP_UNDERFLOW);
+    (middle, radius)
 }
 
 /// The roundings of one step a + (b − a) x of de Casteljau at a number x of any size, in units of
@@ -2788,6 +2805,62 @@ mod tests {
                             a[d]
                         );
                     }
+                }
+            }
+        }
+    }
+
+    /// The special case against the general one: the value by de Casteljau lies within the rounding of the
+    /// coefficients of the row at the two arguments `at`, which are all that value, and holds the values of choices
+    /// of the controls and of the argument within their radii, inside [0, 1] and beyond it.
+    #[test]
+    fn the_value_around_an_argument_is_the_row_of_coefficients_at_it_twice() {
+        let middles: [[f64; 3]; 6] = std::array::from_fn(|i| {
+            let x = i as f64;
+            [1.0 + 0.3 * x, -0.7 * x + 0.05 * x * x, 2.0 - 0.1 * x * x * x]
+        });
+        let radius = 1e-9;
+        let controls = middles.map(|m| (m, UpperBound::new(radius)));
+        for (x, rx) in [
+            (0.0, 0.0),
+            (0.3, 1e-12),
+            (0.5, 1e-10),
+            (1.0, 0.0),
+            (-0.4, 1e-11),
+            (1.7, 1e-11),
+        ] {
+            let at = (x, UpperBound::new(rx));
+            let (value, bound) = value_around(&controls, at);
+            let mut row = controls;
+            blossoms_around(&controls, [at, at], &mut row);
+            for (point, row_bound) in &row {
+                for d in 0..3 {
+                    assert!(
+                        (point[d] - value[d]).abs() <= 1e-14 * (1.0 + value[d].abs()),
+                        "{x}: {point:?}"
+                    );
+                }
+                assert!(
+                    bound.value() <= 2.0 * row_bound.value() + 1e-15,
+                    "{x}: {bound:?} against {row_bound:?}"
+                );
+            }
+            for corner in 0..4_usize {
+                let sign = |i: usize| if (i + corner) % 2 == 0 { 1.0 } else { -1.0 };
+                let chosen: Vec<Vec3> = (0..6)
+                    .map(|i| {
+                        Vec3::new(middles[i][0], middles[i][1], middles[i][2])
+                            + Vec3::new(1.0, -1.0, 1.0) * (sign(i) * radius * 0.9)
+                    })
+                    .collect();
+                let t = x + sign(corner + 1) * rx * 0.9;
+                let exact = Segment::polynomial(0.0, 1.0, &chosen).continued_over(t, t).points[0];
+                for (d, c) in exact.coordinates().into_iter().enumerate() {
+                    let slack = 1e-13 * (1.0 + c.abs());
+                    assert!(
+                        (c - value[d]).abs() <= bound.value() + slack,
+                        "{x}: {c} against {value:?} ± {bound:?}"
+                    );
                 }
             }
         }

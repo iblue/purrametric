@@ -459,6 +459,9 @@ impl CurvatureStrip {
         }
         controls.extend_from_slice(&b[2 * count..]);
         let net = NurbsSurface::new(along, v.clone(), controls, Vec::new()).map_err(Interpolation)?;
+        // The joined strip ends with its data, as each of its parts.
+        let data = net.knot_range();
+        let net = net.limited_to_data(data);
         let mut pieces = first.centres.coefficients().to_vec();
         pieces.extend_from_slice(last.centres.coefficients());
         let spring = |i: usize| {

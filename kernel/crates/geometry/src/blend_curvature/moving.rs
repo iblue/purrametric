@@ -11,7 +11,7 @@ pub use charts::PolynomialSections;
 pub use rim::rim_section_error;
 
 use super::*;
-use crate::bernstein::{Around, Patch, blossoms_around, controls_at, hermite_controls};
+use crate::bernstein::{Around, Patch, blossoms_around, controls_at, hermite_controls, value_around};
 use crate::closed_form::radial;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS};
 use crate::{BallSize, BlendDefinition, BlendSupport, NormalSide};
@@ -697,6 +697,17 @@ impl Controls {
         }
     }
 
+    /// The value at the local coordinate `x`, a point with the bound of its distance in every coordinate
+    /// ([`value_around`]); an infinite bound where the radius or `x` is not finite.
+    fn at(&self, x: Range) -> Around {
+        if !(self.radius.is_finite() && x.lo().is_finite() && x.hi().is_finite()) {
+            return (self.points[0], UpperBound::new(f64::INFINITY));
+        }
+        let middle = x.middle();
+        let around: [Around; PIECE_POINTS] = self.points.map(|p| (p, self.radius));
+        value_around(&around, (middle, x.reach_from(middle)))
+    }
+
     /// The controls of this polynomial less those of `other`, which is moved by `origin`, over the same part.
     fn difference(&self, other: &Self, origin: [Range; 3]) -> Self {
         let mut points = [[0.0; 3]; PIECE_POINTS];
@@ -772,9 +783,8 @@ fn line_at(patch: &Patch, u: f64) -> Controls {
     let x = Range::point(u).minus(start).over(Range::point(rect.max.x).minus(start));
     let columns = std::array::from_fn(|j| {
         let controls = Controls::about(std::array::from_fn(|i| Range::coordinates_of(patch.point(i, j))));
-        // Both arguments at u: every control of the part of one point is the value there.
-        let value = controls.restricted([x, x]);
-        value.points[0].map(|c| Range::around(c, value.radius.value()))
+        let (value, radius) = controls.at(x);
+        value.map(|c| Range::around(c, radius.value()))
     });
     Controls::about(columns)
 }
