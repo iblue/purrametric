@@ -1,7 +1,7 @@
 //! Departure from a regular support chart across the spring of a fitted strip.
 //! Check both continuations as well as the entire strip between the springs.
 
-use pm_geometry::{FIT_MAX_PATCHES, NurbsSurface, SupportSide, SurfaceEval, SurfaceGraph};
+use pm_geometry::{FIT_MAX_PATCHES, HigherDerivativeBounds, NurbsSurface, SupportSide, SurfaceEval, SurfaceGraph};
 use pm_numerics::{Box2, Range, UpperBound, Vec2, compare_exact, equal_exact, is_finite_range};
 use std::cmp::Ordering;
 
@@ -172,11 +172,13 @@ impl Exit {
     }
 
     /// Check one knot rectangle on this side of the spring, into the zone of its row. The cells of the row and the
-    /// rectangles still pending stay below [`FIT_MAX_PATCHES`].
+    /// rectangles still pending stay below [`FIT_MAX_PATCHES`]. `higher` bounds the higher partials of the strip over
+    /// the knot rectangle, which holds every cell of its subdivision.
     fn cover(
         &self,
         graph: &SurfaceGraph<'_>,
         strip: &NurbsSurface,
+        higher: &HigherDerivativeBounds,
         pending: &mut Vec<Box2>,
         zone: &mut SpringZone,
     ) -> Result<(), UnverifiedClearance> {
@@ -188,7 +190,7 @@ impl Exit {
             if zone.cells + pending.len() >= FIT_MAX_PATCHES {
                 return Err(part);
             }
-            let heights = graph.height(strip, r);
+            let heights = graph.height(strip, r, higher);
             if let Some(h) = heights {
                 let level = h.height.scaled(self.sign);
                 part.bounds = Some(level);
@@ -310,7 +312,14 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                 if !below(span.lo(), span.hi()) {
                     continue;
                 }
-                pending.push(Box2::new(Vec2::new(l, span.lo()), Vec2::new(h, span.hi())));
+                let rectangle = Box2::new(Vec2::new(l, span.lo()), Vec2::new(h, span.hi()));
+                let higher = strip
+                    .tight_higher_derivative_bounds(rectangle)
+                    .ok_or(UnverifiedClearance {
+                        region: rectangle,
+                        bounds: None,
+                    })?;
+                pending.push(rectangle);
                 let exit = Exit {
                     spring,
                     end,
@@ -318,7 +327,7 @@ pub(crate) fn check_rows<'s, T: std::borrow::Borrow<SurfaceGraph<'s>>>(
                     tolerance,
                     allowed,
                 };
-                exit.cover(graph, strip, &mut pending, &mut row)?;
+                exit.cover(graph, strip, &higher, &mut pending, &mut row)?;
             }
         }
         let region = Box2::new(Vec2::new(l, row.transverse.lo()), Vec2::new(h, row.transverse.hi()));

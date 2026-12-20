@@ -31,7 +31,7 @@
 use pm_numerics::{Box2, LowerBound, Range, UpperBound, Vec2, binomial, compare_exact};
 use std::cmp::Ordering;
 
-use crate::approximation::{FACTORIALS, form_bound};
+use crate::approximation::{FACTORIALS, HigherDerivativeBounds, form_bound};
 use crate::eval::SurfaceEval;
 
 /// The number of Bernstein points along s of a derivative of a ribbon ([`Ribbon::points`]): those of a cubic, the
@@ -104,7 +104,51 @@ impl Ribbon {
         );
         let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs());
         let region = Box2::new(centre - reach, centre + reach);
-        let higher = surface.tight_higher_derivative_bounds(region)?;
+        Ribbon::within(
+            surface,
+            centre,
+            along,
+            across,
+            &surface.tight_higher_derivative_bounds(region)?,
+        )
+    }
+
+    /// The expansion of `surface` over the ribbon about `centre` with the half length `along` and the half width
+    /// `across`, as [`Ribbon::of`], with its remainder from `higher`, bounds of the partial derivatives of the third and
+    /// the fourth order: for many ribbons in one region whose bounds the caller has once. The remainder at a point needs
+    /// the bounds on the segment from the centre to it, so the expansion holds at the points of the ribbon in a convex
+    /// set over which `higher` holds that contains the centre: at every point where that set holds the box of the
+    /// ribbon. Empty where the third bounds are not all finite.
+    ///
+    /// # Preconditions
+    /// Those of [`Ribbon::of`]; `higher` bounds the partials of `surface` over a box holding `centre` and every point of
+    /// the ribbon the expansion is used for.
+    ///
+    /// # Cost
+    /// That of [`Ribbon::of`] without the bounds.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Ribbon, Surface, SurfaceEval, Torus};
+    /// use pm_numerics::{Box2, Range, Vec2, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let torus = Surface::Torus(Torus::new(frame, 5.0, 1.0));
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    /// let higher = torus.tight_higher_derivative_bounds(region).expect("a torus has bounds of its derivatives");
+    /// let ribbon = Ribbon::within(&torus, Vec2::new(0.3, 0.4), Vec2::new(0.07, 0.07), Vec2::new(0.007, -0.007), &higher)
+    ///     .expect("finite bounds");
+    /// let line = ribbon.points(0, 0, Range::point(0.0));
+    /// let start = torus.eval(0.23, 0.33);
+    /// assert!(line[0][0].lo() <= start.x && start.x <= line[0][0].hi());
+    /// ```
+    pub fn within(
+        surface: &impl SurfaceEval,
+        centre: Vec2,
+        along: Vec2,
+        across: Vec2,
+        higher: &HigherDerivativeBounds,
+    ) -> Option<Ribbon> {
         let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
         let partials: &[UpperBound] = if finite(&higher.fourth) {
             &higher.fourth
@@ -573,6 +617,54 @@ mod tests {
                                     );
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_ribbon_within_the_bounds_of_a_larger_box_holds_the_surface_and_meets_the_ribbon_of_its_own_box() {
+        for (name, surface, centre, size) in surfaces() {
+            let along = Vec2::new(0.8 * size, 0.6 * size);
+            let across = Vec2::new(-0.06 * size, 0.08 * size);
+            // The special case, the bounds over the box of the ribbon, against the general one, those over a box half
+            // as large again about the same centre.
+            let own = Ribbon::of(&surface, centre, along, across).unwrap_or_else(|| panic!("{name}: a ribbon"));
+            let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs()) * 1.5;
+            let larger = surface
+                .tight_higher_derivative_bounds(Box2::new(centre - reach, centre + reach))
+                .unwrap_or_else(|| panic!("{name}: bounds"));
+            let within =
+                Ribbon::within(&surface, centre, along, across, &larger).unwrap_or_else(|| panic!("{name}: a ribbon"));
+            let order = own.order().min(within.order()).min(crate::MAX_DERIVATIVE_ORDER);
+            for i in 0..=2 {
+                for j in 0..=2 {
+                    if i + j > order {
+                        continue;
+                    }
+                    let points = within.points(i, j, Range::new(-1.0, 1.0));
+                    let reference = own.points(i, j, Range::new(-1.0, 1.0));
+                    for s in [-1.0, -0.4, 0.0, 0.5, 1.0] {
+                        let (held, other) = (value(&points, s), value(&reference, s));
+                        for t in [-1.0, 0.0, 1.0] {
+                            let d = exact(&surface, centre + along * s + across * t, along, across, i, j);
+                            for (c, x) in [d.x, d.y, d.z].into_iter().enumerate() {
+                                assert!(
+                                    held[c].lo() - slack(d) <= x && x <= held[c].hi() + slack(d),
+                                    "{name}: ∂s{i} ∂t{j} at ({s}, {t}), coordinate {c}: {x} not in {:?}",
+                                    held[c]
+                                );
+                            }
+                        }
+                        for c in 0..3 {
+                            assert!(
+                                held[c].meet_exact(other[c]).is_some(),
+                                "{name}: {:?} {:?}",
+                                held[c],
+                                other[c]
+                            );
                         }
                     }
                 }
