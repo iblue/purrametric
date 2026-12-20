@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 
 use super::SurfaceCurve;
 use crate::approximation::composed_rates;
-use crate::closed_form::{PlaneCurveMap, SurfaceMap};
+use crate::closed_form::{PlaneCurveMap, SurfaceMap, SurfaceSource};
 use crate::{NormalSide, PCurveEval, SurfaceEval};
 use pm_numerics::{
     Box2, ContactBudget, Jet, Jet3, LowerBound, QuinticNodes, Range, UpperBound, Vec2, Vec3, compare_exact,
@@ -294,11 +294,12 @@ impl SurfaceCurve {
     }
 
     /// The surface along the curve over `interval` with every derivative order: where the surface is one polynomial
-    /// piece or has a closed form over the curve there and the curve in the plane has one ([`crate::closed_form`]). A
-    /// line along a parameter direction has a box without width across it; the piece that holds it is the one that
-    /// holds the box grown across by the parameter resolution at its coordinate, to the side of rising parameter, as a
-    /// piece that starts on a knot holds it there.
-    fn closed_form(&self, interval: Range) -> Option<(SurfaceMap, PlaneCurveMap)> {
+    /// piece or has a closed form over the curve there and the curve in the plane has one ([`crate::closed_form`]); the
+    /// source of the map of the surface, which is made only once the other surface has one too. A line along a
+    /// parameter direction has a box without width across it; the piece that holds it is the one that holds the box
+    /// grown across by the parameter resolution at its coordinate, to the side of rising parameter, as a piece that
+    /// starts on a knot holds it there.
+    fn closed_form(&self, interval: Range) -> Option<(SurfaceSource, PlaneCurveMap)> {
         let held = self.pcurve.reached_box(interval.lo(), interval.hi());
         let across = |lo: f64, hi: f64| match compare_exact(lo, hi, "the ends of the box of a curve as computed") {
             Ordering::Equal => lo + parameter_resolution_at(lo),
@@ -312,7 +313,7 @@ impl SurfaceCurve {
             return None;
         }
         Some((
-            SurfaceMap::over(&self.surface, region)?,
+            SurfaceSource::of(&self.surface, region)?,
             PlaneCurveMap::over(&self.pcurve, interval)?,
         ))
     }
@@ -335,10 +336,12 @@ impl SurfaceCurve {
     /// derivatives times the square. None where a map, the nodes or a parameter basis is not resolved.
     ///
     /// # Cost
-    /// Two maps ([`SurfaceMap::over`]), twelve evaluations of both forms at a point and one on jets of order seven.
+    /// The sources of both maps ([`SurfaceSource::of`]); where both have one, the two maps ([`SurfaceSource::map`]),
+    /// twelve evaluations of both forms at a point and one on jets of order seven.
     fn contact_at_nodes(&self, other: &Self, side: NormalSide, interval: Range) -> Option<ContactBounds> {
         interval.resolved_middle()?;
         let (a, b) = (self.closed_form(interval)?, other.closed_form(interval)?);
+        let [a, b] = [a, b].map(|(surface, curve)| (surface.map(), curve));
         let mut values = [[Range::point(0.0); QuinticNodes::COUNT]; FORM_COMPONENTS];
         for (k, t) in QuinticNodes::over(interval).into_iter().enumerate() {
             let at = Jet::<Range, 1>::constant(Range::point(t));
@@ -483,6 +486,26 @@ mod tests {
         Surface::Nurbs(Arc::new(
             NurbsSurface::new(k.clone(), k, points, Vec::new()).expect("bilinear"),
         ))
+    }
+
+    #[test]
+    fn a_surface_without_a_closed_form_takes_both_sides_to_the_mean_value() {
+        // A polynomial patch has a closed form along its curve, a loft has none: whichever comes first, the bounds are
+        // those of the mean value theorem on both.
+        let s = along(
+            patch(vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 1.0)]),
+            Vec2::X,
+        );
+        let loft = SurfaceCurve::new(
+            Surface::Loft(Arc::new(crate::approximation_tests::loft())),
+            PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::X)),
+        );
+        let span = Range::new(0.35, 0.45);
+        assert!(s.closed_form(span).is_some() && loft.closed_form(span).is_none());
+        for (a, b) in [(&s, &loft), (&loft, &s)] {
+            let bounds = a.contact_bounds(b, Positive, span).expect("regular");
+            assert_eq!(Some(bounds), a.contact_by_mean_value(b, Positive, span));
+        }
     }
 
     #[test]

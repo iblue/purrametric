@@ -191,9 +191,52 @@ impl Meridian {
     }
 }
 
-impl SurfaceMap {
-    /// The map of `surface` over `region`: the polynomial where the region lies on one polynomial patch that the
+/// What the [`SurfaceMap`] of a surface over a region is made from: the one polynomial patch that holds the region, or
+/// the closed form of the type of the surface, which is the map itself. Taking the source costs an extraction at most,
+/// making the map of a patch much more ([`PatchMap::new`]): a caller that needs the maps of several surfaces takes all
+/// their sources before it makes a map.
+///
+/// Invariant: a patch is not rational and its degrees are below [`SEGMENT_CAPACITY`]; established by
+/// [`SurfaceSource::of`].
+pub(crate) enum SurfaceSource {
+    Patch(Box<Patch>),
+    Closed(SurfaceMap),
+}
+
+impl SurfaceSource {
+    /// The source of the map of `surface` over `region`: the polynomial patch where the region lies on one that the
     /// surface gives without displacement, else the closed form of its type; none for a type without one.
+    ///
+    /// # Preconditions
+    /// `region` is finite, has a width in both directions and lies in the domain.
+    ///
+    /// # Cost
+    /// One [`SurfaceEval::exact_piece`].
+    pub(crate) fn of(surface: &Surface, region: Box2) -> Option<Self> {
+        if let Some((patch, displacement)) = surface.exact_piece(region) {
+            let (m, n) = patch.degrees();
+            let exact = pm_numerics::equal_exact(&displacement.value(), &0.0, "a zero bound certifies the same map");
+            if exact && !patch.is_rational() && m < SEGMENT_CAPACITY && n < SEGMENT_CAPACITY {
+                return Some(Self::Patch(Box::new(patch)));
+            }
+        }
+        SurfaceMap::closed(surface, region).map(Self::Closed)
+    }
+
+    /// The map made from this source.
+    ///
+    /// # Cost
+    /// For a patch of degrees m and n that of [`PatchMap::new`], else none.
+    pub(crate) fn map(self) -> SurfaceMap {
+        match self {
+            Self::Patch(patch) => SurfaceMap::Polynomial(Box::new(PatchMap::new(&patch))),
+            Self::Closed(map) => map,
+        }
+    }
+}
+
+impl SurfaceMap {
+    /// The map of `surface` over `region`: that of its source ([`SurfaceSource::of`]); none for a type without one.
     ///
     /// # Preconditions
     /// `region` is finite, has a width in both directions and lies in the domain.
@@ -201,13 +244,14 @@ impl SurfaceMap {
     /// # Cost
     /// One [`SurfaceEval::exact_piece`]; for a patch of degrees m and n that of [`PatchMap::new`].
     pub(crate) fn over(surface: &Surface, region: Box2) -> Option<Self> {
-        if let Some((patch, displacement)) = surface.exact_piece(region) {
-            let (m, n) = patch.degrees();
-            let exact = pm_numerics::equal_exact(&displacement.value(), &0.0, "a zero bound certifies the same map");
-            if exact && !patch.is_rational() && m < SEGMENT_CAPACITY && n < SEGMENT_CAPACITY {
-                return Some(Self::Polynomial(Box::new(PatchMap::new(&patch))));
-            }
-        }
+        SurfaceSource::of(surface, region).map(SurfaceSource::map)
+    }
+
+    /// The closed form of the type of `surface` over `region`; none for a type without one, a spline among them.
+    ///
+    /// # Preconditions
+    /// As for [`SurfaceSource::of`].
+    fn closed(surface: &Surface, region: Box2) -> Option<Self> {
         let round = |frame: &crate::Frame, meridian| Self::Round {
             frame: *frame,
             meridian,
@@ -607,6 +651,41 @@ mod tests {
         }
         let across = Box2::new(Vec2::new(0.75, 0.5), Vec2::new(1.25, 0.875));
         assert!(SurfaceMap::over(&surface, across).is_none());
+    }
+
+    /// The source of a map is the patch of a spline inside a piece, the closed form of an analytic type, and none
+    /// across a knot or for a type without a closed form; its map is the map of the surface.
+    #[test]
+    fn a_surface_gives_the_source_of_its_map() {
+        let knots = Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).unwrap());
+        let points = (0..5)
+            .flat_map(|i| (0..5).map(move |j| Vec3::new(i as f64, j as f64, ((i * 3 + j * 7) % 5) as f64 / 4.0)))
+            .collect();
+        let spline = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(knots.clone(), knots, points, vec![]).unwrap(),
+        ));
+        let inside = Box2::new(Vec2::new(1.25, 0.5), Vec2::new(1.75, 0.875));
+        let across = Box2::new(Vec2::new(0.75, 0.5), Vec2::new(1.25, 0.875));
+        assert!(matches!(
+            SurfaceSource::of(&spline, inside),
+            Some(SurfaceSource::Patch(_))
+        ));
+        assert!(SurfaceSource::of(&spline, across).is_none());
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 2.0));
+        assert!(matches!(
+            SurfaceSource::of(&cylinder, inside),
+            Some(SurfaceSource::Closed(_))
+        ));
+        let loft = Surface::Loft(Arc::new(crate::approximation_tests::loft()));
+        let region = Box2::new(Vec2::new(0.35, 0.45), Vec2::new(0.45, 0.55));
+        assert!(SurfaceSource::of(&loft, region).is_none());
+        let uv = Vec2::new(1.5, 0.75);
+        let jets = [0, 1].map(|i| Jet::<Range, 1>::constant(Range::point(uv.component(i))));
+        for surface in [&spline, &cylinder] {
+            let made = SurfaceSource::of(surface, inside).unwrap().map().at(jets);
+            let direct = SurfaceMap::over(surface, inside).unwrap().at(jets);
+            assert_eq!(format!("{made:?}"), format!("{direct:?}"));
+        }
     }
 
     #[test]
