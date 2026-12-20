@@ -381,11 +381,15 @@ impl Ribbon {
         terms.map(|p| p.map(|x| x.plus(widening)))
     }
 
-    /// Subtract a constant displacement before projecting the polynomial.
-    /// The derivatives and the enclosure of the remainder are unchanged.
-    pub(crate) fn displaced(mut self, d: [Range; 3]) -> Self {
-        let p = self.derivatives[0][0];
-        self.derivatives[0][0] = std::array::from_fn(|i| p[i].minus(d[i]));
+    /// Subtract a displacement affine in the coordinates of the ribbon, `at_centre` + s · `along` + t · `across`, each
+    /// vector a box that holds it. Its derivatives of the second order and above are zero, so the derivatives of that
+    /// order and the enclosure of the remainder are unchanged; the value and the two first derivatives at the centre
+    /// lose the displacement and its two rates.
+    pub(crate) fn displaced(mut self, at_centre: [Range; 3], along: [Range; 3], across: [Range; 3]) -> Self {
+        for ((i, j), d) in [((0, 0), at_centre), ((1, 0), along), ((0, 1), across)] {
+            let p = self.derivatives[i][j];
+            self.derivatives[i][j] = std::array::from_fn(|k| p[k].minus(d[k]));
+        }
         self
     }
 
@@ -800,14 +804,26 @@ mod tests {
             let at = exact(&surface, centre, along, across, i, j);
             assert!(holds(ribbon.at_centre(i, j), at), "{name}: ∂s{i} ∂t{j} at the centre");
             let whole = ribbon.over(i, j, Range::new(-1.0, 1.0));
+            // A displacement affine in s and t: its value and rates at the centre leave the value and the first
+            // derivatives, nothing else.
             let displacement = Vec3::new(1.0, -0.5, -1.0);
-            let shifted = ribbon.displaced(Range::coordinates_of(displacement));
+            let rates = [Vec3::new(0.25, 0.5, -0.75), Vec3::new(-0.5, 0.125, 0.25)];
+            let shifted = ribbon.displaced(
+                Range::coordinates_of(displacement),
+                Range::coordinates_of(rates[0]),
+                Range::coordinates_of(rates[1]),
+            );
             let axis = [Range::new(0.5, 1.0), Range::point(-1.0), Range::point(2.0)];
             let projection = shifted.projected_over(i, j, Range::new(-1.0, 1.0), axis);
             for (s, t) in [(-1.0, -1.0), (1.0, 1.0), (0.3, -0.7), (0.0, 0.0), (-0.5, 1.0)] {
                 let d = exact(&surface, centre + along * s + across * t, along, across, i, j);
                 assert!(holds(whole, d), "{name}: ∂s{i} ∂t{j} at ({s}, {t})");
-                let p = if i + j == 0 { d - displacement } else { d };
+                let p = match (i, j) {
+                    (0, 0) => d - displacement - rates[0] * s - rates[1] * t,
+                    (1, 0) => d - rates[0],
+                    (0, 1) => d - rates[1],
+                    _ => d,
+                };
                 for x in [0.5, 0.75, 1.0] {
                     let direction = Vec3::new(x, -1.0, 2.0);
                     let value = direction.dot(p);

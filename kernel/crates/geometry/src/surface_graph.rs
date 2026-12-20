@@ -332,9 +332,10 @@ impl<'s> SurfaceGraph<'s> {
         pm_numerics::UpperBound::length_over(row) * distance
     }
 
-    /// The affine predictor w for the lift of P to S in direction e.
-    /// No accuracy of this approximation is assumed in the proof.
-    fn predictor(&self, band: &SurfaceDerivatives) -> Option<(Vec2, Vec2, Vec2, f64)> {
+    /// The affine predictor for the lift of P to S in direction e: the lift w and the height h of P, and the two
+    /// partials of P in the frame [A B e] of S at w, whose first two coordinates are the rates of the lift and whose
+    /// third is the rate of the height. No accuracy of this approximation is assumed in the proof.
+    fn predictor(&self, band: &SurfaceDerivatives) -> Option<(Vec2, Vec3, Vec3, f64)> {
         let p = band.at(0, 0);
         let frame = |at: &SurfaceDerivatives| Mat3::from_columns(at.at(1, 0), at.at(0, 1), self.e);
         let centre = self.bounds.center();
@@ -352,20 +353,26 @@ impl<'s> SurfaceGraph<'s> {
         )
         .ok()?;
         let inverse = frame(&self.wall.derivatives(u, v, 1)).inverse()?;
-        let lift = |d| {
-            let v: Vec3 = inverse * d;
-            Vec2::new(v.x, v.y)
-        };
-        Some((Vec2::new(u, v), lift(band.at(1, 0)), lift(band.at(0, 1)), height))
+        Some((
+            Vec2::new(u, v),
+            inverse * band.at(1, 0),
+            inverse * band.at(0, 1),
+            height,
+        ))
     }
 
     /// Bound the signed height of a second Surface over this graph and
     /// both its partial derivatives in the parameters of that Surface.
     ///
-    /// With D = P − S(w) − e h at a predicted height h, solve
+    /// With D = P − S(w) − e h at a predicted lift w and height h, solve
     /// D = A δu + B δv + e (g − h) for the correction δ and height g. A and B are the mean partials
     /// from w to w+δ. Along the path from zero to D the bound on
     /// the correction keeps the solution in the chart interior.
+    ///
+    /// The correction is taken from D less e times the predicted rates of the height across the cell, a residual of
+    /// the second order in the size of the cell: the first two rows of the inverse of every frame [A B e] map e to zero,
+    /// so the correction is the same, and the widths of their bounds no longer carry the change of the height across
+    /// the cell into the chart coordinates.
     ///
     /// # Parameters
     /// - `band` is the Surface to compare with the graph.
@@ -409,7 +416,7 @@ impl<'s> SurfaceGraph<'s> {
         let at = r.center();
         let (w, u, v, height) = self.predictor(&band.derivatives(at.x, at.y, 1))?;
         let (a, b) = (source.half.x, source.half.y);
-        let (s, t) = (u * a, v * b);
+        let (s, t) = (Vec2::new(u.x, u.y) * a, Vec2::new(v.x, v.y) * b);
         let whole = Range::new(-1.0, 1.0);
         let image = |i: usize| {
             Range::point(w.component(i))
@@ -439,11 +446,12 @@ impl<'s> SurfaceGraph<'s> {
         // cannot widen the correction to the chart coordinates.
         let shift = Range::point(height);
         let direction = Range::coordinates_of(self.e);
-        let apart = source
-            .ribbon
-            .minus(&target)
-            .displaced(direction.map(|x| x.times(shift)));
-        let d = apart.over(0, 0, whole);
+        let along_e = |length: f64| direction.map(|x| x.times(Range::point(length)));
+        let still = [Range::point(0.0); 3];
+        let apart = source.ribbon.minus(&target).displaced(along_e(height), still, still);
+        let d = apart
+            .displaced(still, along_e(u.z * a), along_e(v.z * b))
+            .over(0, 0, whole);
         let corrected = |i: usize| image(i).plus(Range::new(0.0, 1.0).times(self.frame.component(d, i)));
         let (x, y) = (corrected(0), corrected(1));
         if !inside(0, x) || !inside(1, y) {
@@ -493,7 +501,7 @@ impl<'s> SurfaceGraph<'s> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsCurve, Plane};
+    use crate::{Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, NurbsCurve, Plane, Sphere};
     use std::f64::consts::PI;
     use std::sync::Arc;
 
@@ -696,5 +704,49 @@ mod tests {
             }
         }
         assert!(past > 0, "some of the boxes reach past the end of the domain");
+    }
+
+    #[test]
+    fn a_band_that_rises_steeply_across_a_curved_wall_is_enclosed_up_to_the_side_of_the_chart() {
+        // The unit sphere near its pole, whose partial along u is short there and turns much over the chart, so that
+        // the bounds of the inverse frame over the chart are wide, and a plane that rises across it at 30°: the height
+        // changes fast across a cell. Cells whose lifts come close to the side of the chart are enclosed, and the
+        // enclosures hold the heights of the plane over the sphere along e.
+        let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap(), 1.0));
+        let chart = Box2::new(Vec2::new(-0.35, 0.7), Vec2::new(0.35, 1.38));
+        let e = sphere.normal(0.0, 1.0);
+        let graph = SurfaceGraph::new(&sphere, chart, e).unwrap();
+        let q = sphere.eval(0.0, 1.34);
+        let d = sphere.derivatives(0.0, 1.34, 1);
+        let along = d.at(1, 0).normalized().unwrap();
+        let normal = sphere.normal(0.0, 1.34);
+        let tilt = PI / 6.0;
+        let (sin, cos) = pm_numerics::sin_cos(tilt);
+        let tilted = normal * cos + along.cross(normal) * sin;
+        let plane = Surface::Plane(Plane::new(Frame::new(q, tilted, along).unwrap()));
+        // The height of a point over the unit sphere along e: P − h e lies on the sphere, the root nearer zero.
+        let height_of = |p: Vec3| {
+            let pe = p.dot(e);
+            pe - pm_numerics::sqrt(pe * pe - p.dot(p) + 1.0)
+        };
+        const CELLS: usize = 8;
+        const WIDTH: f64 = 0.01;
+        for k in 0..CELLS {
+            let b = -WIDTH * k as f64;
+            let cell = Box2::new(Vec2::new(-WIDTH, b - WIDTH), Vec2::new(WIDTH, b));
+            let h = height_over(&graph, &plane, cell).unwrap_or_else(|| panic!("cell {k} has an enclosure"));
+            for (x, y) in [
+                (cell.min.x, cell.min.y),
+                (cell.max.x, cell.max.y),
+                (0.0, b - WIDTH / 2.0),
+            ] {
+                let exact = height_of(plane.eval(x, y));
+                assert!(
+                    h.height.lo() <= exact && exact <= h.height.hi(),
+                    "cell {k}: {exact} outside {:?}",
+                    h.height
+                );
+            }
+        }
     }
 }
