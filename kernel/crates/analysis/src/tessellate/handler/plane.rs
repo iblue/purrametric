@@ -1,6 +1,6 @@
 //! The handler of a plane: it has no steps and no lattice, and every triangle of its points lies in it. Its triangles
-//! come from the refinement for the shape alone. Its (u, v) are lengths along two directions, so that a chord in
-//! (u, v) is the chord in space.
+//! are those of the triangulation of its rim. Its (u, v) are lengths along two directions, so that a chord in (u, v)
+//! is the chord in space.
 
 use super::Handler;
 use crate::mesh::MeshQuality;
@@ -50,20 +50,16 @@ mod tests {
     }
 
     #[test]
-    fn a_plane_refined_for_its_shape_alone_has_the_mesh_of_one_that_is_judged() {
+    fn a_plane_that_is_not_judged_has_the_mesh_of_one_that_is() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("the axes of the world make a frame");
         let surface = Surface::Plane(Plane::new(frame));
         let quality = MeshQuality::new(0.05, 0.2);
-        // Long against its width: its two triangles are not well shaped, and the refinement halves its sides and
-        // puts points inside.
+        // Long against its width: the two triangles of its rim, whatever their shape.
         let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(9.0, 1.0));
         let alone = patch(&surface, OnPlane, region, quality);
         let judged = patch(&surface, Judged, region, quality);
-        assert!(
-            alone.points.len() > 4,
-            "the rectangle is refined, got {} points",
-            alone.points.len()
-        );
+        assert_eq!(alone.points.len(), 4);
+        assert_eq!(alone.triangles.len(), 6);
         assert_eq!(alone.points, judged.points);
         assert_eq!(alone.triangles, judged.triangles);
     }

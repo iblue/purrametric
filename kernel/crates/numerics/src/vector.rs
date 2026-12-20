@@ -149,6 +149,21 @@ impl Vec2 {
         (b - a).cross(c - a)
     }
 
+    /// Distance to the segment from `a` to `b`: to its nearest point, an end where the foot on its line lies beyond
+    /// it; to `a` if the segment has no length.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn dist_to_segment(self, a: Vec2, b: Vec2) -> f64 {
+        let d = b - a;
+        let len2 = d.dot(d);
+        if len2 == 0.0 {
+            return (self - a).length();
+        }
+        let s = ((self - a).dot(d) / len2).clamp(0.0, 1.0);
+        (self - (a + d * s)).length()
+    }
+
     /// The centre of the circle through `a`, `b` and `c`; empty for three points on a line, which no circle passes
     /// through.
     ///

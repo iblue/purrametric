@@ -275,11 +275,9 @@ fn the_mesh_of_a_solid_is_closed_with_its_vertices_and_samples_as_points_and_its
         assert_eq!(mesh.mesh().pieces().len(), 1);
         assert!(mesh.mesh().volume() > 0.0);
     }
-    // A box of 3 × 1 × 2: its four edges of the length 3 are halved, so that no triangle of its sides of 3 × 1 has an
-    // angle below the bound of the shape; the four sides at those edges have four triangles, the two others two.
+    // A box is its corners and two triangles per side, whatever the lengths of its sides.
     let block = BodyMesh::new(world.body(block), quality(), usize::MAX).expect("meshed");
-    assert_eq!((block.mesh().points().len(), block.mesh().triangles().len()), (12, 20));
-    // A cube is its corners and two triangles per side, each half a square.
+    assert_eq!((block.mesh().points().len(), block.mesh().triangles().len()), (8, 12));
     let cube = BodyMesh::new(world.body(cube), quality(), usize::MAX).expect("meshed");
     assert_eq!((cube.mesh().points().len(), cube.mesh().triangles().len()), (8, 12));
     // The triangles of the mesh lie face by face: those of the cube two per face.

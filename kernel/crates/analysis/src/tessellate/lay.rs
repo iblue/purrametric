@@ -1,19 +1,17 @@
-//! How a face lies in the plane it is triangulated in: its steps, and its chart in two forms.
+//! How a face lies in the plane it is triangulated in: its steps and its chart.
 //!
 //! The step along a direction is the longest side the quality allows there: the chord whose sagitta is the chord of
 //! the quality and whose ends' normals differ by its angle, but no shorter than the chord of the quality. A direction
 //! along which the face is shorter than its step has none: a side along it may be as long as the face.
 //!
-//! The chart of true angles is the conformal chart of the surface, in which an angle is the angle on the surface:
-//! shapes are judged in it. The chart of the steps is that chart with the direction of the longer step compressed by
-//! the ratio of the steps, so that a circle in it is as long on the surface in each direction as the step there: the
-//! Delaunay criterion is taken in it, and the triangulation runs in it. A direction without a step is compressed so
-//! that the face is one step of the other direction long; where neither direction has a step (a plane), and where the
-//! steps are equal (a sphere), the two forms are one.
+//! The chart is the conformal chart of the surface, in which an angle is the angle on the surface, with the direction
+//! of the longer step compressed by the ratio of the steps, so that a circle in it is as long on the surface in each
+//! direction as the step there: the Delaunay criterion is taken in it, and the triangulation runs in it. A direction
+//! without a step is compressed so that the face is one step of the other direction long; where neither direction
+//! has a step (a plane), and where the steps are equal (a sphere), nothing is compressed.
 //!
 //! The conformal chart is that of the surface but within the height of a triangle from a pole ([`pole_zones`]) and
-//! across a face narrower than the chord ([`least_lengths`]): everywhere else a triangle has in it the angles it has
-//! on the surface. In the zone of a pole the shape of a triangle is not judged ([`Lay::is_at_a_pole`]).
+//! across a face narrower than the chord ([`least_lengths`]): everywhere else it keeps the lengths of the surface.
 //!
 //! Along a direction in which the face closes around a period the chart repeats with the period, which is in the
 //! plane the one the triangulation takes ([`Triangulation::rounded_period`]).
@@ -104,14 +102,12 @@ pub(crate) fn lattice_step_for(curvature: f64, quality: MeshQuality) -> Option<f
 }
 
 /// The neighbourhood of a pole of a surface within which the chart of a face takes the lines around the pole longer
-/// than they are: the places whose coordinate `across` the pole lies within `reach` of `at`, the value of the pole.
+/// than they are: a circle about the pole, which lies at one value of the coordinate `across`.
 ///
-/// Invariant: `across` is 0 or 1, `reach` is positive. Established by [`pole_zones`].
+/// Invariant: `across` is 0 or 1. Established by [`pole_zones`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PoleZone {
     across: usize,
-    at: f64,
-    reach: f64,
     /// The least length of a unit step along the pole that the chart takes: that on the rim of the zone.
     least: f64,
 }
@@ -149,8 +145,6 @@ fn pole_zones(surface: &Surface, region: Box2, radius: f64) -> Vec<PoleZone> {
         };
         zones.push(PoleZone {
             across,
-            at: pole.at,
-            reach,
             least: at.at(1, 1).length() * reach,
         });
     }
@@ -188,22 +182,19 @@ fn least_lengths(region: Box2, quality: MeshQuality, zones: &[PoleZone]) -> Vec2
 
 /// How a face lies in the plane it is triangulated in (see the module).
 ///
-/// Invariant: `chart` is the chart of the steps over `region`, `factors` what it multiplies the chart of true angles
-/// by along x and y; `periods` holds, per direction in which the face closes, the period in (u, v) and in the plane,
-/// the latter as the triangulation takes it; `steps` are at most the extents of the face; `zones` are those of the
-/// poles of the surface in `region` for which the chart was made. Established by [`Lay::new`].
+/// Invariant: `chart` is the chart over `region`; `periods` holds, per direction in which the face closes, the period
+/// in (u, v) and in the plane, the latter as the triangulation takes it; `steps` are at most the extents of the face.
+/// Established by [`Lay::new`].
 ///
 /// # Cost
 /// The chart: a few dozen nodes per axis.
 #[derive(Clone, Debug)]
 pub(crate) struct Lay {
     chart: Chart,
-    factors: Vec2,
     region: Box2,
     periods: [Option<(f64, f64)>; 2],
     steps: [Option<f64>; 2],
     scales: ParameterScales,
-    zones: Vec<PoleZone>,
 }
 
 impl Lay {
@@ -331,12 +322,10 @@ impl Lay {
         let periods = [0, 1].map(|d| closes[d].then(|| (in_uv[d], Triangulation::rounded_period(in_plane[d]))));
         Lay {
             chart,
-            factors,
             region,
             periods,
             steps,
             scales,
-            zones,
         }
     }
 
@@ -440,42 +429,6 @@ impl Lay {
         }
         self.chart.to_uv(inner) + by
     }
-
-    /// True if `uv`, in the first period of every direction in which the face closes, lies in the zone of a pole of
-    /// the surface ([`pole_zones`]), where the chart takes the lines around the pole longer than they are and an angle
-    /// in it is no angle on the surface.
-    pub(crate) fn is_at_a_pole(&self, uv: Vec2) -> bool {
-        self.zones.iter().any(|zone| {
-            compare_exact(
-                (uv.component(zone.across) - zone.at).abs(),
-                zone.reach,
-                "the distance of a place from a pole in its parameter against the reach of the zone of the pole, \
-                 the bound of the zone as computed",
-            ) == Ordering::Less
-        })
-    }
-
-    /// The point `q` of the plane in the chart of true angles: the chart of the steps without the compression of the
-    /// direction of the longer step.
-    pub(crate) fn true_angles(&self, q: Vec2) -> Vec2 {
-        Vec2::new(q.x / self.factors.x, q.y / self.factors.y)
-    }
-
-    /// The axis of the chart of true angles that the chart of the steps compresses (0 for x, 1 for y), and the least
-    /// factor by which a triangle may be compressed along it before its shape is judged: the ratio of the shorter
-    /// step to the longer, 0 where the direction has no step. None where the two charts are one.
-    pub(crate) fn compressed(&self) -> Option<(usize, f64)> {
-        let (axis, factor) = match compare_exact(
-            self.factors.x,
-            self.factors.y,
-            "the factors of the two axes of one chart, equal exactly where it compresses neither",
-        ) {
-            Ordering::Equal => return None,
-            Ordering::Less => (0, self.factors.x / self.factors.y),
-            Ordering::Greater => (1, self.factors.y / self.factors.x),
-        };
-        Some((axis, if self.steps[axis].is_some() { factor } else { 0.0 }))
-    }
 }
 
 #[cfg(test)]
@@ -552,13 +505,13 @@ mod tests {
                 assert!((lay.to_uv(far) - on).length() < 1e-9);
             }
         }
-        // The chart of the steps compresses the axis, along which the cylinder is straight, by any factor.
-        assert_eq!(lay.compressed(), Some((1, 0.0)));
-        // In the chart of true angles a length about the axis is the length along it: 0.5 rad are 1 at the radius 2.
-        let t = |uv: Vec2| lay.true_angles(lay.place(uv).0);
+        // A length about the axis is its length on the surface: 0.5 rad are 1 at the radius 2. The axis, along which
+        // the cylinder is straight, is compressed or kept.
+        let t = |uv: Vec2| lay.place(uv).0;
         let about = (t(Vec2::new(1.5, 1.0)) - t(Vec2::new(1.0, 1.0))).length();
         let along = (t(Vec2::new(1.0, 2.0)) - t(Vec2::new(1.0, 1.0))).length();
-        assert!((about / along - 1.0).abs() < 1e-6, "{about} against {along}");
+        assert!((about - 1.0).abs() < 1e-6, "{about}");
+        assert!(along <= 1.0 + 1e-9, "{along}");
     }
 
     #[test]
@@ -568,7 +521,6 @@ mod tests {
         let region = Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(4.0, 2.0));
         let flat = Lay::new(&plane, region, quality, [false, false]);
         assert_eq!(flat.steps(), [None, None]);
-        assert_eq!(flat.compressed(), None);
         assert_eq!(flat.uv_periods(), [None, None]);
         let uv = Vec2::new(2.5, 0.75);
         assert!((flat.to_uv(flat.to_plane(uv)) - uv).length() < 1e-12);
@@ -580,25 +532,24 @@ mod tests {
         for d in 0..2 {
             assert!((round.steps()[d].expect("a step") - step).abs() < 1e-6);
         }
-        assert_eq!(round.compressed(), None);
     }
 
-    /// The largest and the smallest ratio of a distance in the chart of true angles of `lay` to the distance in space,
-    /// over the sides of small triangles at `places` of `surface`.
-    fn distortion(surface: &Surface, lay: &Lay, places: &[Vec2]) -> (f64, f64) {
+    /// At each of `places` of `surface`, the ratio of the scale of the chart of `lay` along u to its scale along v:
+    /// a scale is a distance in the chart over the distance in space, for a small step along the direction.
+    fn scale_ratios(surface: &Surface, lay: &Lay, places: &[Vec2]) -> Vec<f64> {
         let small = 1e-4;
-        let (mut most, mut fewest) = (0.0_f64, f64::INFINITY);
-        for &uv in places {
-            for step in [Vec2::new(small, 0.0), Vec2::new(0.0, small), Vec2::new(small, small)] {
-                let in_space = surface
-                    .eval(uv.x + step.x, uv.y + step.y)
-                    .dist(surface.eval(uv.x, uv.y));
-                let in_chart = (lay.true_angles(lay.to_plane(uv + step)) - lay.true_angles(lay.to_plane(uv))).length();
-                most = most.max(in_chart / in_space);
-                fewest = fewest.min(in_chart / in_space);
-            }
-        }
-        (most, fewest)
+        places
+            .iter()
+            .map(|&uv| {
+                let [along_u, along_v] = [Vec2::new(small, 0.0), Vec2::new(0.0, small)].map(|step| {
+                    let in_space = surface
+                        .eval(uv.x + step.x, uv.y + step.y)
+                        .dist(surface.eval(uv.x, uv.y));
+                    (lay.to_plane(uv + step) - lay.to_plane(uv)).length() / in_space
+                });
+                along_u / along_v
+            })
+            .collect()
     }
 
     #[test]
@@ -606,26 +557,33 @@ mod tests {
         let quality = MeshQuality::new(0.0625, 0.2);
         // A plane twice as long as wide, a quarter of a narrow cylinder a tenth of its step high, and a patch of a
         // sphere away from its poles that spans less than a step: each a region far smaller along one direction than
-        // 2π steps. A distance in the chart is the distance in space times one factor, in every direction.
+        // 2π steps. At every place the chart has one scale for both directions where neither is compressed (the
+        // plane, the sphere), and the same ratio of its two scales at every place where one is (the cylinder,
+        // along its axis).
         let plane = Surface::Plane(Plane::new(frame()));
         let cylinder = Surface::Cylinder(Cylinder::new(frame(), 5.0));
         let sphere = Surface::Sphere(Sphere::new(frame(), 12.7));
         let cases = [
-            (&plane, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(92.0, 47.0))),
-            (&cylinder, Box2::new(Vec2::new(0.3, 0.0), Vec2::new(1.9, 0.1))),
-            (&sphere, Box2::new(Vec2::new(0.2, 1.0), Vec2::new(0.25, 1.2))),
+            (&plane, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(92.0, 47.0)), true),
+            (&cylinder, Box2::new(Vec2::new(0.3, 0.0), Vec2::new(1.9, 0.1)), false),
+            (&sphere, Box2::new(Vec2::new(0.2, 1.0), Vec2::new(0.25, 1.2)), true),
         ];
-        for (surface, region) in cases {
+        for (surface, region, one_scale) in cases {
             let lay = Lay::new(surface, region, quality, [false, false]);
             let w = region.max - region.min;
             let places: Vec<Vec2> = [(0.1, 0.1), (0.5, 0.5), (0.9, 0.2), (0.3, 0.9)]
                 .iter()
                 .map(|&(a, b)| region.min + Vec2::new(a * w.x, b * w.y))
                 .collect();
-            for &uv in &places {
-                let (most, fewest) = distortion(surface, &lay, &[uv]);
-                // The chart is linear between its nodes with the mean of their slopes: an eighth at most.
-                assert!(most / fewest < 1.13, "{surface} at {uv:?}: {most} against {fewest}");
+            let ratios = scale_ratios(surface, &lay, &places);
+            let (most, fewest) = (
+                ratios.iter().copied().fold(0.0, f64::max),
+                ratios.iter().copied().fold(f64::INFINITY, f64::min),
+            );
+            // The chart is linear between its nodes with the mean of their slopes: an eighth at most.
+            assert!(most / fewest < 1.13, "{surface}: {most} against {fewest}");
+            if one_scale {
+                assert!(most < 1.13 && fewest > 1.0 / 1.13, "{surface}: {most} and {fewest}");
             }
         }
     }
@@ -643,7 +601,7 @@ mod tests {
             let cap = Box2::new(Vec2::new(0.0, from), Vec2::new(width, pole));
             let zones = pole_zones(&sphere, cap, step);
             assert_eq!(zones.len(), 1);
-            assert!((zones[0].reach - step / radius).abs() < 1e-12 && zones[0].across == 1);
+            assert_eq!(zones[0].across, 1);
             let least = least_lengths(cap, quality, &zones);
             assert!((least.x - step).abs() < 1e-12, "{} against {step}", least.x);
             assert!((least.y - quality.chord() / (pole - from)).abs() < 1e-15);
@@ -669,15 +627,12 @@ mod tests {
             let least = least_lengths(band, quality, &zones);
             assert_eq!(least, Vec2::new(quality.chord() / 2.0, quality.chord() / 1.0));
         }
-        // In the chart of the cap a triangle two steps from the pole keeps its angles, and the pole lies at a finite
-        // place.
+        // In the chart of the cap a place two steps from the pole keeps its lengths, one factor for both directions,
+        // and the pole lies at a finite place.
         let cap = Box2::new(Vec2::new(0.0, 0.8), Vec2::new(TAU, pole));
         let lay = Lay::new(&sphere, cap, quality, [true, false]);
-        let (most, fewest) = distortion(&sphere, &lay, &[Vec2::new(0.7, pole - 2.0 * step / radius)]);
-        assert!(most / fewest < 1.13, "{most} against {fewest}");
+        let ratio = scale_ratios(&sphere, &lay, &[Vec2::new(0.7, pole - 2.0 * step / radius)])[0];
+        assert!(ratio < 1.13 && ratio > 1.0 / 1.13, "{ratio}");
         assert!(lay.to_plane(Vec2::new(0.7, pole)).y.is_finite());
-        // A place is at the pole within three quarters of a step of it, whatever its angle around it.
-        assert!(lay.is_at_a_pole(Vec2::new(3.0, pole)) && lay.is_at_a_pole(Vec2::new(0.2, pole - 0.7 * step / radius)));
-        assert!(!lay.is_at_a_pole(Vec2::new(0.2, pole - 0.8 * step / radius)));
     }
 }

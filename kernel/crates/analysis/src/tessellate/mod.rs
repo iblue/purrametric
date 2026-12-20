@@ -2,11 +2,11 @@
 //! their edge point by point.
 //!
 //! The rule: the quality gives every face its steps. A face is the constrained Delaunay triangulation, in its chart,
-//! of its rim and of the points of its lattice, refined until every triangle meets the quality and every free
-//! triangle is well shaped. A side of the rim is treated as any other side, with one difference: where the refinement
-//! would put a point on it, or cannot put a point because the side stands in the way, the side is halved; a side of
-//! the mesh at once, a side on a lane through its edge, for every face at that edge. A surface that closes around a
-//! period is triangulated as it closes: the triangulation has no side and the edges have no sample for a seam.
+//! of its rim and of the points of its lattice, refined until every triangle meets the quality. A side of the rim is
+//! treated as any other side, with one difference: where the refinement would put a point on it, the side is halved;
+//! a side of the mesh at once, a side on a lane through its edge, for every face at that edge. A surface that closes
+//! around a period is triangulated as it closes: the triangulation has no side and the edges have no sample for a
+//! seam.
 //!
 //! The stages, each a module:
 //!
@@ -17,9 +17,9 @@
 //!    along a pole where a loop passes one, and a ring of sides along the end of the surface where no loop closes the
 //!    face. A loop that winds around a period closes one period on; nothing is cut.
 //! 3. [`handler`]: what the types of surface differ in: what it means for a side and a triangle to meet the quality,
-//!    and the lattice. [`lay`] holds the chart of a face in its two forms and its steps.
+//!    and the lattice. [`lay`] holds the chart of a face and its steps.
 //! 4. The triangulation ([`pm_geometric_algorithms::Triangulation`]), which closes with the surface.
-//! 5. [`refine`]: the points for the quality and for the shape, and the halvings of the rim.
+//! 5. [`refine`]: the points for the quality and the halvings of the rim.
 //! 6. [`rounds`]: the halvings of the edges, taken by every face at them, round by round; the groups of faces that
 //!    halvings join, and the update of a tessellation by groups.
 //! 7. [`unroll`]: the mesh of a face from its triangulation, with one (u, v) per point: where the surface closes, the

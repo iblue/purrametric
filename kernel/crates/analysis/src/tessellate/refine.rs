@@ -1,79 +1,40 @@
-//! The refinement of the triangulation of a face: the points for the quality and for the shape, and the halvings of
-//! the rim.
+//! The refinement of the triangulation of a face: the points for the quality and the halvings of the rim.
 //!
-//! The refinement looks at every triangle the triangulation changed and decides by one table:
+//! The refinement looks at every triangle the triangulation changed. A triangle that misses the quality gets a point
+//! at the middle of its side that misses the quality most; if none of its sides does, of its longest side. A side
+//! inside the face gets the point; a side of the rim is halved. A triangle that meets the quality stays, whatever
+//! its shape: the triangulation is Delaunay in the chart of the steps, which gives the triangles the best shape their
+//! points allow, and no point is put for a shape.
 //!
-//! - A triangle that misses the quality gets a point at the middle of its side that misses the quality most; if none
-//!   of its sides does, of its longest side. A side inside the face gets the point; a side of the rim is halved.
-//! - A free triangle that is not well shaped and is wider than the chord gets a point off the middle of its shortest
-//!   side, on the perpendicular bisector: the centre of its circle, or nearer where the new triangle on the shortest
-//!   side then has exactly the bound; all in the chart of the steps, where the triangulation is Delaunay and the
-//!   point of a triangle lies near it. The point is put where it lies inside the face in the way of no side of the
-//!   rim; where it lies on or beyond a side of the rim, or in the way of one, that side is halved.
-//!
-//! A point is in the way of a side of the rim if it would make with that side a triangle that nothing can mend: it
-//! sees the side at more than a right angle and one of its ends at less than the bound above the side. A side of the
-//! mesh (along a pole, along the end of the surface) is halved at once; a side on a lane is halved through its edge,
-//! for every face at it: the refinement names it ([`Mesher::refine`]) and goes on with its other triangles, and its
-//! owner leads it through the new sample when the edge has it ([`Mesher::bend`]). A side no longer than twice the
-//! chord is not halved for the shape.
+//! A side of the mesh (along a pole, along the end of the surface) is halved at once; a side on a lane is halved
+//! through its edge, for every face at it: the refinement names it ([`Mesher::refine`]) and goes on with its other
+//! triangles, and its owner leads it through the new sample when the edge has it ([`Mesher::bend`]).
 //!
 //! The rim comes first: before any triangle is looked at, every side of the rim meets the quality, a side on a lane
 //! by the samples its face asks of its edge before it is triangulated, a side of the mesh by its halvings
-//! ([`Mesher::new`]). Then the triangles that miss the quality, the longest side in space first; then the triangles
-//! that are not well shaped, the shortest side first; equal ones by the number of the triangle. The mesh is a function
-//! of the face and its samples.
-//!
-//! A triangle is well shaped if none of its angles in the chart of true angles is below the bound, arctan(1/2); where
-//! the steps of the two directions differ, once the direction of the longer step is compressed by some factor between
-//! the ratio of the steps and 1 ([`Lay::compressed`]). A triangle is forced, and left as it is, where its smallest
-//! angle lies between two sides of the rim that are no more than twice as long as each other, where it is narrower
-//! than the chord, and on a side of the rim no longer than twice the chord that stands in the way.
+//! ([`Mesher::new`]). Then the triangles that miss the quality, the longest side in space first; equal ones by the
+//! number of the triangle. The mesh is a function of the face and its samples.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 
-use pm_geometric_algorithms::{Polygon, Sheet, Side, Triangulation, TriangulationError, Walk};
+use pm_geometric_algorithms::{Polygon, Sheet, Side, Triangulation, TriangulationError};
 use pm_geometry::{ParameterAxis, Surface, SurfaceEval, periods_between, representative_from};
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, equal_exact, larger_exact, largest_exact, orient, sqrt,
-    total_order_key,
+    Box2, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, equal_exact, largest_exact, orient, total_order_key,
 };
 
 use super::handler::{Handler, side_error};
 use super::lattice::{Row, Rows};
 use super::lay::Lay;
 use super::rim::{Chain, RimPoint, RimSide};
-use super::{Corner, MESH_MAX_POINTS, Meshed, Patch, beyond_chord, misses_quality, same_uv};
+use super::{Corner, MESH_MAX_POINTS, Meshed, Patch, misses_quality, same_uv};
 use crate::mesh::MeshQuality;
 
-/// The tangent of the bound of the shape: no free triangle keeps an angle below arctan(1/2) ≈ 26.57°, the bound of
-/// Chew's second algorithm, the strictest for which the refinement of a plane region is known to end. A smallest
-/// angle at the bound is a stretch (longest side over the height on it) of 4.
-const BOUND_TANGENT: f64 = 0.5;
-
-/// The largest square of the product of the two longer sides of a well shaped triangle over the square of twice its
-/// area: 1 / sin² of the bound, 5 for arctan(1/2). The sine of the smallest angle, which lies between the two longer
-/// sides, is twice the area over their product. Depends on [`BOUND_TANGENT`].
-const SHAPE_BOUND: f64 = 5.0;
-
-/// How far off the middle of a side the point lies from which the side is seen at the bound, in halves of the side:
-/// 1 / tan of half the bound, 2 + √5 for arctan(1/2). The triangle of the side and that point has exactly the bound
-/// as its smallest angle. Depends on [`BOUND_TANGENT`].
-const OFF_CENTRE_REACH: f64 = 4.236_067_977_499_79;
-
-/// How near to a point of the mesh a point of a lattice may come, in distances of the points of its row: the base of
-/// the triangle with two sides of that distance and the bound between them, 2·sin of half the bound. Nearer, the
-/// triangle of the two points and a neighbour in the row had an angle below the bound. Depends on [`BOUND_TANGENT`].
-const LATTICE_CLEARANCE: f64 = 0.459_505_841_994_539;
-
-/// How many times the chord a side of the rim is long at most that is not halved for the shape: its halves were
-/// shorter than the chord, below what the quality resolves.
-const SHAPE_FLOOR: f64 = 2.0;
-
-/// How many times as long as the other one of the two sides of the rim at a corner may be before it is halved: up to
-/// there the triangle in the corner is as well shaped as the corner allows.
-const CORNER_RATIO: f64 = 2.0;
+/// How near to a point of the mesh or to a side of the rim a point of a lattice may come, in distances of the points
+/// of its row: half. Nearer, the triangle between the point and what it comes near to were less than half as high as
+/// the triangles of the lattice are wide, and nothing mends it afterwards. Depends on nothing else.
+const LATTICE_CLEARANCE: f64 = 0.5;
 
 /// A triangle waiting to be looked at: the larger key first, then the smaller number.
 ///
@@ -85,15 +46,6 @@ struct Waiting {
     version: u32,
 }
 
-/// A triangle that is not well shaped waiting for its turn: the shortest side first, then the smaller number. As
-/// [`Waiting`], with the key reversed.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-struct Misshapen {
-    key: Reverse<i64>,
-    triangle: Reverse<u32>,
-    version: u32,
-}
-
 /// What became of a side that was to be halved.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Halved {
@@ -101,7 +53,7 @@ enum Halved {
     Done,
     /// The side lies on a lane, and its halving is asked of its owner.
     Asked,
-    /// The side stays as it is: too short to be halved for the shape, or without a middle between its ends.
+    /// The side stays as it is: it has no middle between its ends that its triangles could take.
     Left,
 }
 
@@ -129,9 +81,8 @@ struct View {
 ///
 /// Invariant: `uvs`, `points`, `normals`, `rim` and `poles` have one entry per vertex of `tri`, and an entry once
 /// there stays; a (u, v) lies in the first period of every direction in which the face closes; every triangle changed
-/// since it was looked at waits once: in `coarse`, or, on a surface every triangle of which meets the quality
-/// ([`Handler::MEETS_ALWAYS`]), in `thin` if it is to be refined for its shape. Established by [`Mesher::new`] and
-/// kept by its methods.
+/// since it was looked at waits once in `coarse`, but on a surface every triangle of which meets the quality
+/// ([`Handler::MEETS_ALWAYS`]), where none waits. Established by [`Mesher::new`] and kept by its methods.
 ///
 /// # Cost
 /// Per point of the mesh its (u, v), point and normal and about two triangles, each with the errors of its sides.
@@ -151,8 +102,6 @@ pub(crate) struct Mesher<M: Meshed, H: Handler> {
     poles: Vec<Option<(usize, ParameterAxis)>>,
     /// The triangles to look at, the longest side in space first.
     coarse: BinaryHeap<Waiting>,
-    /// The triangles that are not well shaped, the shortest side first.
-    thin: BinaryHeap<Misshapen>,
     /// The sides on lanes asked to be halved since the last call of [`Mesher::refine`]: from a vertex to a vertex on
     /// a sheet against it.
     asked: Vec<(u32, u32, Sheet)>,
@@ -254,7 +203,6 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
             rim,
             poles,
             coarse: BinaryHeap::new(),
-            thin: BinaryHeap::new(),
             asked: Vec::new(),
             held: Vec::new(),
             cavity: Vec::new(),
@@ -309,36 +257,22 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
         self.complete
     }
 
-    /// Refines until no triangle is left to look at: every triangle then meets the quality and every free triangle
-    /// is well shaped, but for those that wait for a side on a lane to be halved. Returns those sides, each once,
-    /// from a vertex to a vertex on a sheet against it, in the order asked; the refinement goes on when its owner
-    /// has led them through their new samples ([`Mesher::bend`]) and calls this again.
+    /// Refines until no triangle is left to look at: every triangle then meets the quality, but for those that wait
+    /// for a side on a lane to be halved. Returns those sides, each once, from a vertex to a vertex on a sheet against
+    /// it, in the order asked; the refinement goes on when its owner has led them through their new samples
+    /// ([`Mesher::bend`]) and calls this again.
     ///
     /// # Cost
     /// O(points · log points); per point, side and triangle a closed form or one evaluation of the surface.
     pub(crate) fn refine(&mut self) -> Vec<(u32, u32, Sheet)> {
-        loop {
-            if let Some(Waiting {
-                triangle: Reverse(t),
-                version,
-                ..
-            }) = self.coarse.pop()
-            {
-                if self.is_current(t, version) {
-                    self.look(t);
-                }
-                continue;
-            }
-            let Some(Misshapen {
-                triangle: Reverse(t),
-                version,
-                ..
-            }) = self.thin.pop()
-            else {
-                break;
-            };
+        while let Some(Waiting {
+            triangle: Reverse(t),
+            version,
+            ..
+        }) = self.coarse.pop()
+        {
             if self.is_current(t, version) {
-                self.shape(t);
+                self.look(t);
             }
         }
         let mut asked = std::mem::take(&mut self.asked);
@@ -443,7 +377,7 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
                 }
             }
             if let Some(i) = missing
-                && self.halve(t, i, false) == Halved::Done
+                && self.halve(t, i) == Halved::Done
             {
                 waiting.extend_from_slice(self.tri.changed());
             }
@@ -468,11 +402,9 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
     }
 
     /// Lets triangle `t` wait to be looked at, the longest side in space first. On a surface every triangle of which
-    /// meets the quality nothing is looked at: the triangle waits for its shape at once, if it is to be refined for
-    /// it.
+    /// meets the quality nothing is looked at, and nothing waits.
     fn wait(&mut self, t: u32) {
         if H::MEETS_ALWAYS {
-            self.wait_for_shape(t);
             return;
         }
         let c = self.tri.corners(t);
@@ -643,7 +575,7 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
     }
 
     /// Looks at triangle `t`: where it misses the quality, its side that misses it most is halved, or its longest
-    /// side if none of its sides does; where it meets it and is not well shaped, it waits for its turn among those.
+    /// side if none of its sides does.
     fn look(&mut self, t: u32) {
         let view = self.view(t);
         let halves = [0, 1, 2].map(|i| Mesher::<M, H>::has_middle(&view, i));
@@ -665,7 +597,7 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
                 self.complete = false;
                 return;
             }
-            if self.halve(t, worst, false) != Halved::Done {
+            if self.halve(t, worst) != Halved::Done {
                 self.hold(t);
             }
             return;
@@ -684,44 +616,18 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
                 .then(y.cmp(&x))
             });
             if let Some(i) = longest
-                && self.halve(t, i, false) != Halved::Done
+                && self.halve(t, i) != Halved::Done
             {
                 self.hold(t);
             }
-            return;
-        }
-        self.wait_for_shape(t);
-    }
-
-    /// Lets triangle `t`, which meets the quality, wait for its turn among the triangles that are not well shaped,
-    /// if it is to be refined for its shape ([`Mesher::misshapen`]).
-    fn wait_for_shape(&mut self, t: u32) {
-        if let Some(shortest) = self.misshapen(t) {
-            self.thin.push(Misshapen {
-                key: Reverse(total_order_key(shortest)),
-                triangle: Reverse(t),
-                version: self.tri.version(t),
-            });
         }
     }
 
     /// Halves side `i` of triangle `t`: an inner side and a side of the mesh at its middle in the chart, at once; a
-    /// side on a lane is asked of its owner. For the shape (`for_shape`) a side of the rim no longer in space than
-    /// [`SHAPE_FLOOR`] chords is left as it is.
-    fn halve(&mut self, t: u32, i: usize, for_shape: bool) -> Halved {
+    /// side on a lane is asked of its owner.
+    fn halve(&mut self, t: u32, i: usize) -> Halved {
         let kind = self.tri.side(t, i);
         let (x, y) = Triangulation::side_ends(self.tri.corners(t), i);
-        if for_shape && kind != Side::Interior {
-            let length = self.points[x as usize].dist(self.points[y as usize]);
-            let short = compare_exact(
-                length,
-                SHAPE_FLOOR * self.quality.chord(),
-                "the length of a side against the floor of the halving for the shape, which is the decision",
-            ) != Ordering::Greater;
-            if short {
-                return Halved::Left;
-            }
-        }
         match kind {
             Side::Fixed => {
                 let sheets = self.tri.sheets(t);
@@ -750,163 +656,6 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
         if self.tri.contains(t) {
             self.held.push((t, self.tri.version(t)));
         }
-    }
-
-    /// The square of the shortest side of triangle `t` in the chart of the steps if the triangle is to be refined for
-    /// its shape: not well shaped at any compression the steps allow, and wider in space than the chord, below which
-    /// the quality resolves nothing. A triangle with a corner in the zone of a pole is never refined for its shape:
-    /// the chart has no true angles there ([`Lay::is_at_a_pole`]).
-    fn misshapen(&self, t: u32) -> Option<f64> {
-        let vertices = self.tri.corners(t);
-        if vertices.iter().any(|&v| self.lay.is_at_a_pole(self.uvs[v as usize])) {
-            return None;
-        }
-        let placed = self.tri.placed(t);
-        if is_well_shaped(placed.map(|q| self.lay.true_angles(q)), self.lay.compressed()) {
-            return None;
-        }
-        let (_, width) = Vec3::longest_side_and_width(vertices.map(|v| self.points[v as usize]));
-        if !beyond_chord(width, self.quality) {
-            return None;
-        }
-        let (_, shortest) = shortest_side(placed);
-        Some(shortest)
-    }
-
-    /// Refines triangle `t` for its shape, by the table of the module.
-    fn shape(&mut self, t: u32) {
-        if self.is_full() {
-            return;
-        }
-        // In the chart of the steps, where the triangulation is Delaunay: the point of a triangle is then one of its
-        // own circle, near it, and the triangle on its shortest side well shaped at the compression of that chart.
-        let p = self.tri.placed(t);
-        let (i, shortest) = shortest_side(p);
-        // The smallest angle lies opposite the shortest side, between the other two. Where both are sides of the rim,
-        // the corner forces the triangle: the longer one is halved while it is more than twice as long as the other.
-        let (first, second) = ((i + 1) % 3, (i + 2) % 3);
-        if self.tri.side(t, first) != Side::Interior && self.tri.side(t, second) != Side::Interior {
-            let c = self.tri.corners(t);
-            let in_space = |side: usize| {
-                let (a, b) = Triangulation::side_ends(c, side);
-                self.points[a as usize].dist(self.points[b as usize])
-            };
-            let (long, short) = match compare_exact(
-                in_space(first),
-                in_space(second),
-                "the lengths of the two sides at a corner of the rim, of which the longer is halved; a tie halves \
-                 neither",
-            ) {
-                Ordering::Greater => (first, second),
-                Ordering::Less | Ordering::Equal => (second, first),
-            };
-            let uneven = compare_exact(
-                in_space(long),
-                CORNER_RATIO * in_space(short),
-                "the ratio of the sides at a corner of the rim against its bound, which is the decision",
-            ) == Ordering::Greater;
-            if uneven && self.halve(t, long, true) == Halved::Asked {
-                self.hold(t);
-            }
-            return;
-        }
-        // The point off the middle of the shortest side, on its perpendicular bisector towards the third corner: the
-        // centre of the circle of the triangle, or nearer where the side is seen at the bound from.
-        let (a, b) = (p[first], p[second]);
-        let Some(centre) = Vec2::circumcentre(p[i], a, b) else {
-            return;
-        };
-        let middle = (a + b) * 0.5;
-        let Some(across) = (b - a).perpendicular().normalized() else {
-            return;
-        };
-        let to_centre = (centre - middle).dot(across);
-        let reach = OFF_CENTRE_REACH * sqrt(shortest) * 0.5;
-        let off = match compare_exact(
-            to_centre,
-            reach,
-            "the distance of the centre of a circle against the reach of the point off it, the nearer of which is \
-             taken; a tie changes nothing",
-        ) {
-            Ordering::Greater => reach,
-            Ordering::Less | Ordering::Equal => to_centre,
-        };
-        match self.tri.walk(t, middle + across * off) {
-            // Beyond a side of the rim: that side is halved.
-            Walk::Blocked(k, j) => self.halve_for(t, k, j),
-            Walk::Reached(k, at) => match self.stopped_by(k, at) {
-                Some((n, j)) => self.halve_for(t, n, j),
-                None => {
-                    if let Some((v, placed)) = self.put(k, at) {
-                        self.take(v, placed);
-                    }
-                }
-            },
-        }
-    }
-
-    /// Halves side `j` of triangle `k`, a side of the rim, for the shape of triangle `t`, which looks again once the
-    /// side is halved: at once, or when a side on a lane has been led through its sample. A side that stays as it is
-    /// leaves the triangle as it is: it is forced.
-    fn halve_for(&mut self, t: u32, k: u32, j: usize) {
-        let version = self.tri.version(t);
-        match self.halve(k, j, true) {
-            Halved::Done => {
-                // Where the halving replaced the triangle, what took its place waits already.
-                if self.is_current(t, version) {
-                    self.wait(t);
-                }
-            }
-            Halved::Asked => self.hold(t),
-            Halved::Left => {}
-        }
-    }
-
-    /// The side of the rim that keeps the point `at` (among the corners of triangle `k`, which holds it) from being
-    /// put: the first one among the triangles its insertion would replace that it stands in the way of, or the one
-    /// it lies on; as its triangle and its index.
-    fn stopped_by(&mut self, k: u32, at: Vec2) -> Option<(u32, usize)> {
-        let mut cavity = std::mem::take(&mut self.cavity);
-        self.tri.cavity(k, at, &mut cavity);
-        let in_the_way = cavity.iter().find_map(|&(n, shift)| {
-            let corners = self.tri.placed_from(n, shift);
-            let vertices = self.tri.corners(n);
-            (0..3)
-                .find(|&j| {
-                    let (a, b) = ((j + 1) % 3, (j + 2) % 3);
-                    self.tri.side(n, j) != Side::Interior
-                        && !self.is_along_a_pole(vertices[a], vertices[b])
-                        && is_in_the_way(at, corners[a], corners[b])
-                })
-                .map(|j| (n, j))
-        });
-        self.cavity = cavity;
-        // A point that falls on a side of the rim halves that side, as one beyond it does.
-        in_the_way.or_else(|| {
-            let f = self.tri.placed(k);
-            (0..3)
-                .find(|&j| {
-                    self.tri.side(k, j) != Side::Interior
-                        && orient(f[(j + 1) % 3], f[(j + 2) % 3], at) == Ordering::Equal
-                })
-                .map(|j| (k, j))
-        })
-    }
-
-    /// True if the point `seen` (among the corners of the first triangle of `cavity`) stands in the way of a side of
-    /// the rim among the triangles of `cavity`. A side along a pole has no length on the surface and bounds no
-    /// triangle of it: no point stands in its way.
-    fn is_in_the_way_of_the_rim(&self, cavity: &[(u32, Sheet)], seen: Vec2) -> bool {
-        cavity.iter().any(|&(n, shift)| {
-            let corners = self.tri.placed_from(n, shift);
-            let vertices = self.tri.corners(n);
-            (0..3).any(|j| {
-                let (a, b) = ((j + 1) % 3, (j + 2) % 3);
-                self.tri.side(n, j) != Side::Interior
-                    && !self.is_along_a_pole(vertices[a], vertices[b])
-                    && is_in_the_way(seen, corners[a], corners[b])
-            })
-        })
     }
 
     /// How far the normal of the surface turns between the vertices `a` and `b` on one pole, as a multiple of the
@@ -945,10 +694,11 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
     }
 
     /// Puts the points of the lattice `rows` into the triangulation, row by row in the order of [`Rows::order`], each
-    /// point found from the one before. A point is left out where it lies outside the face, where it stands in the
-    /// way of a side of the rim, and where it comes nearer to a point of the mesh than [`LATTICE_CLEARANCE`] of the
-    /// distance of the points of its row; a point on a side of the mesh is put on that side. A row around a period
-    /// begins at the coordinate `start`.
+    /// point found from the one before. A point is left out where it lies outside the face, and where it comes nearer
+    /// than [`LATTICE_CLEARANCE`] of the distance of the points of its row to a point of the mesh or to a side of the
+    /// rim, among the triangles its insertion would replace; a point on a side of the mesh is put on that side. A
+    /// side along a pole has no length on the surface and keeps no point away. A row around a period begins at the
+    /// coordinate `start`.
     fn put_lattice(&mut self, rows: &Rows, start: f64) {
         let region = self.lay.region();
         let along = rows.along;
@@ -980,17 +730,24 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
                 from = holding;
                 let mut cavity = std::mem::take(&mut self.cavity);
                 self.tri.cavity(holding, at, &mut cavity);
-                let blocked = self.is_in_the_way_of_the_rim(&cavity, at);
                 let least = LATTICE_CLEARANCE * apart;
+                let near = |distance: f64| {
+                    compare_exact(
+                        distance,
+                        least,
+                        "a distance of a point of a lattice against its clearance, which is the decision",
+                    ) == Ordering::Less
+                };
                 let crowded = cavity.iter().any(|&(n, shift)| {
-                    self.tri.placed_from(n, shift).iter().any(|&corner| {
-                        compare_exact(
-                            (corner - at).length(),
-                            least,
-                            "a distance to a point of the mesh against the clearance of a lattice, which is the \
-                             decision",
-                        ) == Ordering::Less
-                    })
+                    let corners = self.tri.placed_from(n, shift);
+                    let vertices = self.tri.corners(n);
+                    corners.iter().any(|&corner| near((corner - at).length()))
+                        || (0..3).any(|j| {
+                            let (a, b) = ((j + 1) % 3, (j + 2) % 3);
+                            self.tri.side(n, j) != Side::Interior
+                                && !self.is_along_a_pole(vertices[a], vertices[b])
+                                && near(at.dist_to_segment(corners[a], corners[b]))
+                        })
                 });
                 self.cavity = cavity;
                 // On a side of the mesh the point belongs to the rim, however near its ends lie.
@@ -999,7 +756,7 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
                     self.tri.side(holding, j) == Side::Splittable
                         && orient(f[(j + 1) % 3], f[(j + 2) % 3], at) == Ordering::Equal
                 });
-                if (blocked || crowded) && !on_mesh_side {
+                if crowded && !on_mesh_side {
                     continue;
                 }
                 if let Some((v, placed)) = self.put(holding, at) {
@@ -1203,130 +960,6 @@ fn strip_of(
     Some((along, between))
 }
 
-/// The index of the shortest side of the triangle with the corners `p` (side i opposite corner i), the first of equal
-/// ones, and the square of its length.
-fn shortest_side(p: [Vec2; 3]) -> (usize, f64) {
-    let squares = [0, 1, 2].map(|i| {
-        let side = p[(i + 2) % 3] - p[(i + 1) % 3];
-        side.dot(side)
-    });
-    let i = (1..3).fold(0, |m, i| {
-        if compare_exact(
-            squares[i],
-            squares[m],
-            "measures of the sides of one triangle, of which the smallest is chosen; a tie keeps the first",
-        ) == Ordering::Less
-        {
-            i
-        } else {
-            m
-        }
-    });
-    (i, squares[i])
-}
-
-/// True if the point `p` stands in the way of the side from `a` to `b` of the rim, which has the face on its left: it
-/// sees the side at more than a right angle, and one of its ends at less than the bound above the side. With that side
-/// it made a triangle with an angle below the bound whose own point lies beyond the side, which nothing can mend. A
-/// point that sees the side at less than a right angle is put: the triangle it makes has its own point inside the
-/// face.
-fn is_in_the_way(p: Vec2, a: Vec2, b: Vec2) -> bool {
-    let obtuse = compare_exact(
-        (a - p).dot(b - p),
-        0.0,
-        "the rule of a point in the way of a side: at a right angle the point is put, and a rounding to either side \
-         leaves a valid refinement",
-    ) == Ordering::Less;
-    // The angle at an end between the side and the way to the point is below the bound if its tangent is: the cross
-    // product of the two against their dot product, which is positive where the side is seen at more than a right
-    // angle.
-    let low = |end: Vec2, other: Vec2| {
-        let (along, to) = (other - end, p - end);
-        compare_exact(
-            along.cross(to).abs(),
-            BOUND_TANGENT * along.dot(to),
-            "the tangent of an angle at an end of a side against that of the bound, which is the decision",
-        ) == Ordering::Less
-    };
-    obtuse && (low(a, b) || low(b, a))
-}
-
-/// True if the triangle with the corners `p` in the chart of true angles is well shaped: none of its angles is below
-/// the bound, where `compressed` names an axis and a least factor, once its coordinates along that axis are
-/// multiplied by some factor between that one and 1.
-///
-/// With the squares of the sides aᵢ = xᵢ² + t·yᵢ² at the factor √t along y and the area √t times the area at 1, the
-/// triangle is well shaped at t if for every two of its sides the product of their squares is at most
-/// [`SHAPE_BOUND`]·t times the square of twice the area: a condition of the second order in t per pair, whose
-/// solutions are an interval. It is well shaped if the three intervals and [least², 1] have a point in common.
-fn is_well_shaped(p: [Vec2; 3], compressed: Option<(usize, f64)>) -> bool {
-    let (axis, least) = compressed.unwrap_or((1, 1.0));
-    let sides = [0, 1, 2].map(|i| p[(i + 2) % 3] - p[(i + 1) % 3]);
-    let fixed = sides.map(|s| s.component(1 - axis) * s.component(1 - axis));
-    let scaled = sides.map(|s| s.component(axis) * s.component(axis));
-    let twice_area = Vec2::double_area(p[0], p[1], p[2]);
-    let bound = SHAPE_BOUND * twice_area * twice_area;
-    let (mut from, mut to) = (least * least, 1.0);
-    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-        // (fᵢ + t·sᵢ)·(fⱼ + t·sⱼ) ≤ bound·t.
-        let second = scaled[i] * scaled[j];
-        let first = fixed[i] * scaled[j] + fixed[j] * scaled[i] - bound;
-        let none = fixed[i] * fixed[j];
-        let Some((low, high)) = non_positive_between(second, first, none) else {
-            return false;
-        };
-        from = larger_exact(
-            from,
-            low,
-            "bounds of the factors at which a triangle is well shaped, the largest lower one of which holds",
-        );
-        to = pm_numerics::smaller_exact(
-            to,
-            high,
-            "bounds of the factors at which a triangle is well shaped, the smallest upper one of which holds",
-        );
-    }
-    compare_exact(
-        from,
-        to,
-        "the bounds of the factors at which a triangle is well shaped: at the bound it is",
-    ) != Ordering::Greater
-}
-
-/// The interval of t ≥ 0 over which a·t² + b·t + c is not positive, for a ≥ 0 and c ≥ 0; none if it is positive
-/// everywhere there.
-fn non_positive_between(a: f64, b: f64, c: f64) -> Option<(f64, f64)> {
-    let sign = |x: f64| {
-        compare_exact(
-            x,
-            0.0,
-            "a coefficient of the condition of the shape, whose sign is the decision; at the bound a triangle is well \
-             shaped",
-        )
-    };
-    // With a and c not negative the form is positive for every t ≥ 0 unless b is negative.
-    if sign(b) != Ordering::Less {
-        return (sign(c) == Ordering::Equal).then_some((0.0, 0.0));
-    }
-    if sign(a) == Ordering::Equal {
-        return Some((c / -b, f64::INFINITY));
-    }
-    // Without a constant part the form is t·(a·t + b): not positive from 0 to −b / a. Taken apart from the roots
-    // below, whose smaller one is a quotient of two numbers that both vanish here.
-    if sign(c) == Ordering::Equal {
-        return Some((0.0, -b / a));
-    }
-    let discriminant = b * b - 4.0 * a * c;
-    if sign(discriminant) == Ordering::Less {
-        return None;
-    }
-    let root = sqrt(discriminant);
-    // The larger root first, without cancellation; the smaller from the product of the roots, c / a.
-    let high = (-b + root) / (2.0 * a);
-    let low = c / (a * high);
-    Some((low, high))
-}
-
 /// The mesh of the rectangle `uv` of `surface` with the handler `handler` ([`super::mesh_patch`]): its four sides are
 /// sides of the mesh, so the refinement runs to its end at once.
 pub(crate) fn patch<H: Handler>(surface: &Surface, handler: H, uv: Box2, quality: MeshQuality) -> Patch {
@@ -1356,131 +989,6 @@ pub(crate) fn patch<H: Handler>(surface: &Surface, handler: H, uv: Box2, quality
         points: mesher.points,
         normals: mesher.normals,
         triangles,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn corners(points: [(f64, f64); 3]) -> [Vec2; 3] {
-        points.map(|(x, y)| Vec2::new(x, y))
-    }
-
-    /// The smallest angle of a triangle, by its tangents: the general measure the bound is tested against.
-    fn smallest_angle(p: [Vec2; 3]) -> f64 {
-        (0..3)
-            .map(|i| {
-                let (a, b) = (p[(i + 1) % 3] - p[i], p[(i + 2) % 3] - p[i]);
-                pm_numerics::atan2(a.cross(b).abs(), a.dot(b))
-            })
-            .fold(f64::INFINITY, f64::min)
-    }
-
-    #[test]
-    fn a_triangle_is_well_shaped_if_its_smallest_angle_is_at_least_the_bound() {
-        let bound = pm_numerics::atan(BOUND_TANGENT);
-        // Triangles on the base from (0, 0) to (1, 0) with the third corner over a grid: the condition by the
-        // products of the sides against the angles themselves.
-        let mut decided = [0, 0];
-        for i in -20..=40 {
-            for j in 1..=40 {
-                let p = corners([(0.0, 0.0), (1.0, 0.0), (f64::from(i) * 0.05, f64::from(j) * 0.05)]);
-                let angle = smallest_angle(p);
-                if (angle - bound).abs() < 1e-9 {
-                    continue;
-                }
-                assert_eq!(is_well_shaped(p, None), angle > bound, "{p:?}");
-                decided[usize::from(angle > bound)] += 1;
-            }
-        }
-        assert!(
-            decided[0] > 100 && decided[1] > 100,
-            "both kinds are among them: {decided:?}"
-        );
-        // The triangle with two angles of the bound at its longest side lies on the bound: a stretch of 4.
-        assert!(is_well_shaped(corners([(0.0, 0.0), (4.0, 0.0), (2.0, 1.0)]), None));
-        assert!(!is_well_shaped(corners([(0.0, 0.0), (4.0, 0.0), (2.0, 0.99)]), None));
-    }
-
-    #[test]
-    fn a_triangle_long_along_the_straighter_direction_is_well_shaped_at_its_best_compression() {
-        // A strip triangle of a cylinder: one step wide, a hundred long along the axis (y).
-        let strip = corners([(0.0, 0.0), (1.0, 0.0), (0.5, 100.0)]);
-        assert!(!is_well_shaped(strip, None));
-        assert!(is_well_shaped(strip, Some((1, 0.0))));
-        // The general case: some factor between the least and 1 makes it well shaped without compression.
-        let at = |p: [Vec2; 3], factor: f64| p.map(|q| Vec2::new(q.x, q.y * factor));
-        let some_factor = |p: [Vec2; 3], least: f64| {
-            (0..=1000)
-                .map(|k| least + (1.0 - least) * f64::from(k) / 1000.0)
-                .any(|factor| factor > 0.0 && is_well_shaped(at(p, factor), None))
-        };
-        assert!(some_factor(strip, 0.0));
-        // Not below the ratio of the steps: at a ratio of a half it stays a needle.
-        assert!(!is_well_shaped(strip, Some((1, 0.5))));
-        assert!(!some_factor(strip, 0.5));
-        // Two corners close together on one ruling and the third far away around: at no compression.
-        let across = corners([(0.0, 0.0), (0.0, 0.1), (10.0, 0.05)]);
-        assert!(!is_well_shaped(across, Some((1, 0.0))));
-        assert!(!some_factor(across, 0.0));
-        // Along x the same triangles the other way round.
-        let turned = |p: [Vec2; 3]| [p[0], p[2], p[1]].map(|q| Vec2::new(q.y, q.x));
-        assert!(is_well_shaped(turned(strip), Some((0, 0.0))));
-        assert!(!is_well_shaped(turned(across), Some((0, 0.0))));
-        // Over a sweep of triangles and ratios the intervals decide as the factors tried do.
-        for i in 1..12 {
-            for j in 1..12 {
-                let p = corners([(0.0, 0.0), (1.0, 0.3), (0.1 * f64::from(i), 0.7 * f64::from(j))]);
-                for least in [0.0, 0.1, 0.5, 1.0] {
-                    let tried = some_factor(p, least);
-                    let decided = is_well_shaped(p, Some((1, least)));
-                    // Near the bound a factor between two of those tried may serve.
-                    assert!(decided || !tried, "{p:?} at {least}: the factors tried find one");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_form_without_a_constant_part_is_not_positive_from_zero_to_its_other_root() {
-        // t·(2·t − 6): from 0 to 3, as the roots of the general case give it.
-        assert_eq!(non_positive_between(2.0, -6.0, 0.0), Some((0.0, 3.0)));
-        // With coefficients at the smallest numbers of the machine, where the square of b and the product of a with
-        // a root vanish, the interval is still one of numbers.
-        let (a, b) = (1e-323, -5e-324);
-        let (low, high) = non_positive_between(a, b, 0.0).expect("b is negative");
-        assert_eq!(low, 0.0);
-        assert!(high > 0.0 && high.is_finite(), "{high}");
-        // A triangle between three points of a rim that lie within such numbers of each other is judged without a
-        // number that is none: whatever the answer, it is narrower than any chord.
-        let tiny = corners([
-            (2.097_976_130_846_064_7, 3.083_406_238_155_562_2e-148),
-            (2.097_976_130_846_065_6, 3.501_779_775_978_289_2e-15),
-            (2.097_976_130_846_064_7, 1.233_362_495_262_224_9e-147),
-        ]);
-        let _ = is_well_shaped(tiny, Some((1, 0.55)));
-    }
-
-    #[test]
-    fn a_point_is_in_the_way_of_a_side_it_sees_at_more_than_a_right_angle_and_low_over_an_end() {
-        let (a, b) = (Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0));
-        // Low over the middle: both ends at less than the bound.
-        assert!(is_in_the_way(Vec2::new(2.0, 0.5), a, b));
-        // High over the middle, still inside the circle over the side: both ends at 40°, above the bound. The triangle
-        // with the side is well shaped but for its angle at the point, which the next point mends.
-        assert!(!is_in_the_way(Vec2::new(2.0, 1.7), a, b));
-        // Outside the circle over the side: seen at less than a right angle.
-        assert!(!is_in_the_way(Vec2::new(2.0, 2.1), a, b));
-        assert!(!is_in_the_way(Vec2::new(0.1, 1.0), a, b));
-        // Near one end and low over the other.
-        assert!(is_in_the_way(Vec2::new(0.6, 0.9), a, b));
-        // The circles over the four sides of a rectangle cover it, yet its centre is in the way of none of them.
-        let rectangle = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)].map(|(x, y)| Vec2::new(x, y));
-        let centre = Vec2::new(2.0, 1.5);
-        for k in 0..4 {
-            assert!(!is_in_the_way(centre, rectangle[k], rectangle[(k + 1) % 4]));
-        }
     }
 }
 
@@ -1519,27 +1027,12 @@ mod lattice_tests {
         }
     }
 
-    /// The smallest angle of the triangle `p` in space.
-    fn smallest_angle(p: [Vec3; 3]) -> f64 {
-        (0..3)
-            .map(|i| (p[(i + 1) % 3] - p[i]).angle(p[(i + 2) % 3] - p[i]))
-            .fold(f64::INFINITY, f64::min)
-    }
-
-    /// Checks the lattice of `surface` over `region` against the refinement alone: both meshes meet the quality and
-    /// the bound of the shape, the one with the lattice with no more triangles. A triangle well shaped at the least
-    /// factor by which the straighter direction of the surface may be compressed ([`Lay::compressed`], 1 where the
-    /// steps are equal) has in space no angle below 2·arctan(factor · tan(bound / 2)).
+    /// Checks the lattice of `surface` over `region` against the refinement alone: both meshes meet the quality, the
+    /// one with the lattice with no more triangles.
     fn check_lattice(surface: Surface, region: Box2, distance: impl Fn(Vec3) -> f64) {
         let quality = MeshQuality::new(0.01, 0.2);
         let (with, alone) = crate::tessellate::handler::of(&surface, Both(surface.clone(), region, quality));
-        let compression = Lay::new(&surface, region, quality, [false; 2])
-            .compressed()
-            .map_or(1.0, |(_, factor)| factor);
-        let half = pm_numerics::tan(pm_numerics::atan(BOUND_TANGENT) * 0.5);
-        let bound = 2.0 * pm_numerics::atan(compression * half);
         for (mesh, what) in [(&with, "with the lattice"), (&alone, "alone")] {
-            let mut below = 0;
             for triangle in mesh.triangles.chunks(3) {
                 let p = [0, 1, 2].map(|k| mesh.points[triangle[k] as usize]);
                 let centre = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
@@ -1554,12 +1047,7 @@ mod lattice_tests {
                         "{what}: a side beyond the chord"
                     );
                 }
-                // The bound holds in the chart, whose angles are those of the surface, not of the facets: a few
-                // hundredths of a radian apart at this quality. A triangle narrower than the chord is left as it is.
-                let (_, width) = Vec3::longest_side_and_width(p);
-                below += usize::from(width > quality.chord() && smallest_angle(p) < bound - 0.05);
             }
-            assert_eq!(below, 0, "{what}: triangles below the bound of the shape");
         }
         assert!(
             with.triangles.len() <= alone.triangles.len(),

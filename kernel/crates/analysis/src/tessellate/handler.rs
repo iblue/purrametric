@@ -35,7 +35,7 @@ use crate::mesh::MeshQuality;
 pub(crate) trait Handler: Clone + Send + Sync {
     /// True if every side and every triangle of a face on the surface meets the quality, whatever its size (a
     /// plane): [`Handler::side_error`] is 0 and [`Handler::triangle_meets`] true for all of them. The refinement
-    /// then judges nothing and refines for the shape alone; a special case of judging, with the same mesh.
+    /// then judges nothing and puts no point; a special case of judging, with the same mesh.
     const MEETS_ALWAYS: bool = false;
 
     /// How far the side between the corners `a` and `b` misses the quality, as a multiple of it: above 1 the side

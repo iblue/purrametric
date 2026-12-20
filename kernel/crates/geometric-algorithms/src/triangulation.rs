@@ -258,16 +258,6 @@ impl Polygon {
     }
 }
 
-/// Where [`Triangulation::walk`] ends.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Walk {
-    /// The triangle that holds the point, inside or on its rim, and the point as it lies among the corners of that
-    /// triangle as [`Triangulation::placed`] gives them: moved by the periods the way crossed.
-    Reached(u32, Vec2),
-    /// The triangle and the index of its side of a polygon that the way would cross.
-    Blocked(u32, usize),
-}
-
 /// Why a region cannot be triangulated. A failure of the input, not a bug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TriangulationError {
@@ -335,8 +325,6 @@ struct Kept {
 /// What a way through the triangulation may not cross ([`Triangulation::travel`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stops {
-    /// A side of a polygon, and a side beyond which the region ends.
-    Region,
     /// A side of a polygon.
     Polygons,
     /// Nothing but the rim of the triangulation.
@@ -348,8 +336,8 @@ enum Travel {
     /// The triangle holding the point, the point among its corners as placed, and the move of the sheets from the
     /// triangle the way began in.
     Reached(u32, Vec2, Sheet),
-    /// The triangle and the side the way may not cross.
-    Blocked(u32, usize),
+    /// The way came to a side it may not cross.
+    Blocked,
 }
 
 /// The triangulation.
@@ -1163,7 +1151,7 @@ impl Triangulation {
         self.constrain(triangle, i, Constraint::default());
         let (holding, among, shift) = match self.travel(triangle, point, Stops::Polygons) {
             Travel::Reached(k, q, shift) => (k, q, shift),
-            Travel::Blocked(..) => return Err(TriangulationError::Crossing),
+            Travel::Blocked => return Err(TriangulationError::Crossing),
         };
         let h = self.frame(holding);
         let on_corner = h.iter().any(|corner| {
@@ -1202,27 +1190,9 @@ impl Triangulation {
         Ok((v - self.beyond, against(sheet, a.1)))
     }
 
-    /// Where the straight way from the centre of `triangle` to `point` (given among the corners of `triangle` as
-    /// placed) leads inside the region: to the triangle that holds the point (inside or on its rim), or to the first
-    /// side of a polygon it would cross. For refinement, whose new point must not lie beyond a side of the region or
-    /// across one.
-    ///
-    /// # Preconditions
-    /// The triangle lies in the region; the point is finite.
-    ///
-    /// # Cost
-    /// O(triangles crossed), no allocation.
-    pub fn walk(&self, triangle: u32, point: Vec2) -> Walk {
-        assert!(self.contains(triangle), "triangle {triangle} lies in the region");
-        match self.travel(triangle, point, Stops::Region) {
-            Travel::Reached(k, q, _) => Walk::Reached(k, q),
-            Travel::Blocked(k, i) => Walk::Blocked(k, i),
-        }
-    }
-
     /// The triangle of the region that holds `point` (given among the corners of `triangle` as placed), inside or on
     /// its rim, and the point as it lies among the corners of that triangle; empty if the point lies outside the
-    /// region. Found by the straight way from the centre of `triangle` across whatever lies between, also a hole of
+    /// region. Found by the straight way from a corner of `triangle` across whatever lies between, also a hole of
     /// the region. For a point that is not placed from a triangle beside it, e.g. a point of a lattice.
     ///
     /// # Preconditions
@@ -1234,7 +1204,7 @@ impl Triangulation {
         assert!(self.contains(triangle), "triangle {triangle} lies in the region");
         match self.travel(triangle, point, Stops::Nothing) {
             Travel::Reached(k, q, _) => self.inside[k as usize].then_some((k, q)),
-            Travel::Blocked(..) => None,
+            Travel::Blocked => None,
         }
     }
 
@@ -2211,42 +2181,132 @@ impl Triangulation {
         Ok(end)
     }
 
-    /// Where the straight way from the centre of triangle `triangle` to `point` (among its corners as placed) leads:
-    /// to the triangle that holds the point, or to the first side it may not cross: the rim of the triangulation, and
-    /// what `stops` names.
+    /// Where the straight way from a corner of triangle `triangle` to `point` (among its corners as placed) leads: to
+    /// the triangle that holds the point, inside or on its rim, or to the first side it may not cross: the rim of
+    /// the triangulation, and what `stops` names.
+    ///
+    /// The way starts at the corner opposite the side of the triangle the point lies beyond, or, where it lies
+    /// beyond two, at the corner they share. It turns about that corner to the triangle whose corner there holds the
+    /// direction to the point ([`Triangulation::turned_about`]) and crosses side after side from there; where it
+    /// passes through a vertex it starts anew at that vertex. A corner is a point of its triangle in the numbers of
+    /// the machine, which no point inside a triangle a few roundings high need be: so every decision is one of the
+    /// exact predicates on points as they are, and the triangle the way ends in holds the point.
+    ///
+    /// # Cost
+    /// O(triangles crossed and triangles at the vertices the way starts at), no allocation.
     fn travel(&self, triangle: u32, point: Vec2, stops: Stops) -> Travel {
         let mut point = self.on_grid(point);
-        let [a, b, c] = self.frame(triangle);
-        // On the grid as well, so that the way is the same line among the corners of every triangle it crosses.
-        let mut start = self.on_grid((a + b + c) * (1.0 / 3.0));
         let mut t = triangle;
         let mut shift: Sheet = [0, 0];
+        let beyond =
+            |f: [Vec2; 3], point: Vec2, i: usize| orient(f[(i + 1) % 3], f[(i + 2) % 3], point) == Ordering::Less;
+        let f = self.frame(t);
+        let sides = [0, 1, 2].map(|i| beyond(f, point, i));
+        let mut anchor = match sides {
+            [false, false, false] => return Travel::Reached(t, point, shift),
+            // Beyond one side: the way from the corner opposite it leaves the triangle by that side. Beyond two:
+            // the corner they share lies opposite the third.
+            [true, false, false] | [false, true, true] => 0,
+            [false, true, false] | [true, false, true] => 1,
+            [false, false, true] | [true, true, false] => 2,
+            [true, true, true] => unreachable!("a point lies beyond two sides of a triangle at most"),
+        };
         loop {
-            let f = self.frame(t);
-            // The side the way leaves t by: the point lies beyond it, and its ends lie on either side of the way, the
-            // first end left of it or on it, so that a way through a corner leaves by one side only.
-            let exit = (0..3).find(|&i| {
-                let (x, y) = (f[(i + 1) % 3], f[(i + 2) % 3]);
-                orient(x, y, point) == Ordering::Less
-                    && orient(start, point, x) != Ordering::Greater
-                    && orient(start, point, y) == Ordering::Greater
-            });
-            let Some(i) = exit else {
-                return Travel::Reached(t, point, shift);
+            let Some((holding, at, step)) = self.turned_about(t, anchor, point, stops) else {
+                return Travel::Blocked;
             };
-            let polygon = self.constraints[t as usize][i].count > 0;
-            if self.links[t as usize][i] == NONE || (polygon && stops != Stops::Nothing) {
-                return Travel::Blocked(t, i);
-            }
-            let (n, _, step) = self.across_side(t, i);
-            if stops == Stops::Region && !self.inside[n as usize] {
-                return Travel::Blocked(t, i);
-            }
+            (t, anchor) = (holding, at);
             shift = moved(shift, step);
-            start = self.at_sheet(start, step);
             point = self.at_sheet(point, step);
-            t = n;
+            let f = self.frame(t);
+            if (0..3).all(|i| !beyond(f, point, i)) {
+                return Travel::Reached(t, point, shift);
+            }
+            let mut start = f[anchor];
+            // The point lies beyond the side opposite the anchor. Along one of the two sides at the anchor the way
+            // passes through the corner at its end; otherwise it leaves by the side opposite the anchor.
+            if orient(start, f[(anchor + 1) % 3], point) == Ordering::Equal {
+                anchor = (anchor + 1) % 3;
+                continue;
+            }
+            if orient(start, f[(anchor + 2) % 3], point) == Ordering::Equal {
+                anchor = (anchor + 2) % 3;
+                continue;
+            }
+            let mut side = anchor;
+            // Across side after side: the way enters a triangle by a side whose first end there lies left of it
+            // and whose second end right, and leaves it between the corner across and the end on the other side
+            // of the way; through that corner, it starts anew there.
+            anchor = loop {
+                let Some((n, j, step)) = self.cross(t, side, stops) else {
+                    return Travel::Blocked;
+                };
+                shift = moved(shift, step);
+                point = self.at_sheet(point, step);
+                start = self.at_sheet(start, step);
+                t = n;
+                let f = self.frame(t);
+                if (0..3).all(|i| !beyond(f, point, i)) {
+                    return Travel::Reached(t, point, shift);
+                }
+                match orient(start, point, f[j]) {
+                    Ordering::Greater => side = (j + 1) % 3,
+                    Ordering::Less => side = (j + 2) % 3,
+                    Ordering::Equal => break j,
+                }
+            };
         }
+    }
+
+    /// The triangle at the vertex at corner `anchor` of triangle `t` whose corner there holds the direction to
+    /// `point` (among the corners of `t` as placed), with the index of the vertex among its corners and the move of
+    /// the sheets into it: reached by turning about the vertex, triangle by triangle, the short way round, and the
+    /// other way where a side that `stops` holds back lies in the short way. A way through a vertex stays on one
+    /// side of the polygons there if either way round does. None where both ways round end at a side the way may
+    /// not cross.
+    ///
+    /// # Cost
+    /// O(triangles at the vertex).
+    fn turned_about(&self, t: u32, anchor: usize, point: Vec2, stops: Stops) -> Option<(u32, usize, Sheet)> {
+        // Clockwise the turn crosses the side from the vertex to the next corner, which lies opposite the last
+        // corner and ends at the vertex in the triangle across; counterclockwise the side from the last corner to
+        // the vertex, which lies opposite the next corner and begins at the vertex across.
+        let turn = |clockwise: bool| -> Option<(u32, usize, Sheet)> {
+            let (mut t, mut anchor, mut point) = (t, anchor, point);
+            let mut total: Sheet = [0, 0];
+            loop {
+                let f = self.frame(t);
+                let (s, q, r) = (f[anchor], f[(anchor + 1) % 3], f[(anchor + 2) % 3]);
+                if orient(s, q, point) != Ordering::Less && orient(s, r, point) != Ordering::Greater {
+                    return Some((t, anchor, total));
+                }
+                let (side, at_vertex) = if clockwise {
+                    ((anchor + 2) % 3, 2)
+                } else {
+                    ((anchor + 1) % 3, 1)
+                };
+                let (n, j, step) = self.cross(t, side, stops)?;
+                total = moved(total, step);
+                point = self.at_sheet(point, step);
+                t = n;
+                anchor = (j + at_vertex) % 3;
+            }
+        };
+        // The short way round: clockwise where the point lies right of the side from the vertex to the next corner.
+        let f = self.frame(t);
+        let clockwise = orient(f[anchor], f[(anchor + 1) % 3], point) == Ordering::Less;
+        turn(clockwise).or_else(|| turn(!clockwise))
+    }
+
+    /// The triangle across side `i` of triangle `t` on a way that `stops` holds back, with the index of the side
+    /// there and the move of the sheets into it; none where the way may not cross: at the rim of the triangulation,
+    /// and at a side of a polygon where `stops` says so.
+    fn cross(&self, t: u32, i: usize, stops: Stops) -> Option<(u32, usize, Sheet)> {
+        let polygon = self.constraints[t as usize][i].count > 0;
+        if self.links[t as usize][i] == NONE || (polygon && stops == Stops::Polygons) {
+            return None;
+        }
+        Some(self.across_side(t, i))
     }
 
     /// Sets `inside` of every triangle: outside at the points beyond the input, and from there across every side that
@@ -2904,9 +2964,9 @@ mod tests {
         );
         let mut t = Triangulation::new(&[floor]).expect("a floor");
         let first = t.triangles().next().expect("a triangle");
-        let Walk::Reached(k, at) = t.walk(first, Vec2::new(1.0, 1.0)) else {
-            panic!("the point lies in the region");
-        };
+        let (k, at) = t
+            .find(first, Vec2::new(1.0, 1.0))
+            .expect("the point lies in the region");
         t.insert_in(k, at).expect("strictly inside");
         let first = t.triangles().next().expect("a triangle");
         let mut cavity = Vec::new();
@@ -2916,9 +2976,7 @@ mod tests {
             Vec2::new(1.0, 0.5),
             Vec2::new(-2.0, 6.0),
         ] {
-            let Walk::Reached(holding, at) = t.walk(first, p) else {
-                panic!("the point lies in the region");
-            };
+            let (holding, at) = t.find(first, p).expect("the point lies in the region");
             t.cavity(holding, at, &mut cavity);
             let mut found: Vec<u32> = cavity.iter().map(|&(k, _)| k).collect();
             found.sort_unstable();
@@ -2941,7 +2999,7 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_reaches_the_triangle_of_a_point_or_stops_at_the_side_of_a_polygon() {
+    fn a_way_reaches_the_triangle_of_a_point_or_stops_at_the_side_of_a_polygon() {
         // An L of two squares, notched above (1, 1).
         let l = polygon(
             &[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)],
@@ -2981,27 +3039,168 @@ mod tests {
             Vec2::new(0.2, 1.8),
             Vec2::new(1.0, 0.5),
         ] {
-            match t.walk(start, target) {
-                Walk::Reached(k, at) => {
+            match t.travel(start, target, Stops::Polygons) {
+                Travel::Reached(k, at, shift) => {
                     assert!(holds(k, target), "{target:?}");
-                    assert_eq!(at, target, "a plane has one sheet");
+                    assert_eq!((at, shift), (target, [0, 0]), "a plane has one sheet");
                 }
-                Walk::Blocked(..) => panic!("the way to {target:?} stays inside"),
+                Travel::Blocked => panic!("the way to {target:?} stays inside"),
             }
         }
         // Beyond the region, and across the notch of the L (the way to (1.8, 1.8) passes y = 1 at x = 1.05): stopped
         // at a side of the polygon it would cross.
         for target in [Vec2::new(3.0, 0.5), Vec2::new(1.8, 1.8)] {
-            let Walk::Blocked(k, i) = t.walk(start, target) else {
-                panic!("the way to {target:?} leaves the region");
-            };
-            assert_eq!(t.side(k, i), Side::Fixed);
-            let (x, y) = Triangulation::side_ends(t.corners(k), i);
             assert!(
-                orient(t.point(x), t.point(y), target) == Ordering::Less,
-                "the point lies beyond the side"
+                matches!(t.travel(start, target, Stops::Polygons), Travel::Blocked),
+                "the way to {target:?} leaves the region"
             );
         }
+    }
+
+    #[test]
+    fn a_way_out_of_a_triangle_a_few_roundings_high_ends_in_the_triangle_that_holds_the_point() {
+        // Three points of a rim that lie on one line but for one rounding: the triangle between them holds no point
+        // of the machine besides its corners, and its centre as computed lies beside it.
+        let (a, b, c) = (
+            (17.275_097_619_516_682, 4.097_094_493_248_724),
+            (21.708_719_232_952_014, 4.097_094_493_248_724),
+            (20.392_483_795_002_864, 4.097_094_493_248_723),
+        );
+        let outer = polygon(&[(0.0, 0.0), (40.0, 0.0), (40.0, 9.0), (0.0, 9.0)], false);
+        let sliver = polygon(&[a, b, c], false);
+        let t = Triangulation::new(&[outer, sliver]).expect("a plate with a sliver");
+        check(&t);
+        let corners = [a, b, c].map(|(x, y)| Vec2::new(x, y));
+        let needle = (0..t.corners.len() as u32)
+            .find(|&k| t.alive[k as usize] && t.frame(k).iter().all(|corner| corners.contains(corner)))
+            .expect("the sliver is a triangle");
+        let holds = |k: u32, p: Vec2| {
+            let [a, b, c] = t.frame(k);
+            [(a, b), (b, c), (c, a)]
+                .iter()
+                .all(|&(x, y)| orient(x, y, p) != Ordering::Less)
+        };
+        // Points beside the sliver, a rounding below it, far above it, and beyond its ends.
+        for target in [
+            Vec2::new(19.487_783_871_446_634, 4.097_094_493_248_723),
+            Vec2::new(18.0, 4.097_094_493_248_722),
+            Vec2::new(20.0, 7.0),
+            Vec2::new(30.0, 4.097_094_493_248_724),
+            Vec2::new(3.0, 1.0),
+        ] {
+            assert!(!holds(needle, target), "{target:?} lies beside the sliver");
+            let Travel::Reached(k, at, shift) = t.travel(needle, target, Stops::Nothing) else {
+                panic!("the way to {target:?} stays between the points beyond the input");
+            };
+            assert!(holds(k, target), "the triangle reached holds {target:?}");
+            assert_eq!((at, shift), (target, [0, 0]));
+        }
+    }
+
+    #[test]
+    fn a_way_through_vertices_starts_anew_at_each() {
+        // A square with a grid of points inside: the way along its diagonal passes through every point on it.
+        let square = polygon(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], false);
+        let mut t = Triangulation::new(&[square]).expect("a square");
+        for x in 1..4 {
+            for y in 1..4 {
+                let p = Vec2::new(f64::from(x), f64::from(y));
+                let from = t.triangles().next().expect("a triangle");
+                let (k, at) = t.find(from, p).expect("inside the square");
+                if t.insert_in(k, at).is_none() {
+                    let f = t.placed(k);
+                    let side = (0..3)
+                        .find(|&j| orient(f[(j + 1) % 3], f[(j + 2) % 3], at) == Ordering::Equal)
+                        .expect("a point that is not inside lies on a side");
+                    t.put_on_side(k, side, at).expect("on a side inside");
+                }
+            }
+        }
+        check(&t);
+        let holds = |t: &Triangulation, k: u32, p: Vec2| {
+            let [a, b, c] = t.placed(k);
+            [(a, b), (b, c), (c, a)]
+                .iter()
+                .all(|&(x, y)| orient(x, y, p) != Ordering::Less)
+        };
+        // From the triangle at the corner (0, 0) to a point on the diagonal near the opposite corner, and to points
+        // on lines of the grid: through vertices and along sides.
+        let start = t
+            .triangles()
+            .find(|&k| t.placed(k).contains(&Vec2::new(0.0, 0.0)))
+            .expect("a triangle at the corner");
+        for target in [
+            Vec2::new(3.5, 3.5),
+            Vec2::new(4.0, 4.0),
+            Vec2::new(0.0, 3.5),
+            Vec2::new(3.5, 0.0),
+            Vec2::new(2.0, 3.0),
+            Vec2::new(3.0, 1.5),
+        ] {
+            let (k, at) = t.find(start, target).expect("inside the square");
+            assert!(holds(&t, k, target), "{target:?}");
+            assert_eq!(at, target);
+        }
+    }
+
+    #[test]
+    fn a_way_about_a_vertex_is_held_back_only_where_neither_way_round_is_free() {
+        // A square with its centre: four triangles about the centre. From the one at the bottom to a point in the
+        // one at the top the way starts at the centre, which the two sides the point lies beyond share, and turns
+        // about it.
+        let square = polygon(&[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], false);
+        let mut t = Triangulation::new(&[square]).expect("a square");
+        let first = t.triangles().next().expect("a triangle");
+        let (k, at) = t.find(first, Vec2::new(2.0, 2.0)).expect("inside the square");
+        match t.insert_in(k, at) {
+            Some(_) => {}
+            None => {
+                let f = t.placed(k);
+                let side = (0..3)
+                    .find(|&j| orient(f[(j + 1) % 3], f[(j + 2) % 3], at) == Ordering::Equal)
+                    .expect("the centre lies on the diagonal");
+                t.put_on_side(k, side, at).expect("on the diagonal");
+            }
+        }
+        check(&t);
+        assert_eq!(t.triangles().count(), 4);
+        let holds = |t: &Triangulation, k: u32, p: Vec2| {
+            let [a, b, c] = t.placed(k);
+            [(a, b), (b, c), (c, a)]
+                .iter()
+                .all(|&(x, y)| orient(x, y, p) != Ordering::Less)
+        };
+        let bottom = t
+            .triangles()
+            .find(|&k| holds(&t, k, Vec2::new(2.0, 0.5)))
+            .expect("the triangle at the bottom");
+        let target = Vec2::new(2.5, 3.5);
+        let reached = |t: &Triangulation| match t.travel(bottom, target, Stops::Polygons) {
+            Travel::Reached(k, _, _) => {
+                assert!(holds(t, k, target));
+                true
+            }
+            Travel::Blocked => false,
+        };
+        assert!(reached(&t));
+        // A wall from the centre to one corner at the top: the way round the other side is free.
+        let wall = Constraint {
+            count: 2,
+            splittable: false,
+        };
+        let spoke = |t: &Triangulation, to: (f64, f64)| {
+            side_between(t, (2.0, 2.0), to)
+                .or_else(|| side_between(t, to, (2.0, 2.0)))
+                .expect("a side from the centre to a corner")
+        };
+        let (k, i) = spoke(&t, (4.0, 4.0));
+        t.constrain(k, i, wall);
+        assert!(reached(&t), "round the other side");
+        // Walls to both corners at the top: no way round is free; without regard to the polygons the way goes on.
+        let (k, i) = spoke(&t, (0.0, 4.0));
+        t.constrain(k, i, wall);
+        assert!(!reached(&t));
+        assert!(matches!(t.travel(bottom, target, Stops::Nothing), Travel::Reached(..)));
     }
 
     #[test]
@@ -3021,7 +3220,7 @@ mod tests {
             .expect("a triangle holds the point");
         // Behind the hole: the walk within the region stops at the hole, the search goes on across it.
         let behind = Vec2::new(8.0, 1.5);
-        assert!(matches!(t.walk(start, behind), Walk::Blocked(..)));
+        assert!(matches!(t.travel(start, behind, Stops::Polygons), Travel::Blocked));
         let (k, at) = t.find(start, behind).expect("the point lies in the region");
         assert!(holds(k, behind));
         assert_eq!(at, behind);
@@ -3356,7 +3555,7 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_and_a_cavity_around_a_period_place_the_point_among_the_corners_they_reach() {
+    fn a_way_and_a_cavity_around_a_period_place_the_point_among_the_corners_they_reach() {
         let (lower, upper, _) = strip_input();
         let mut t = Triangulation::closing([Some(12.0), None], &[winding(&lower, 1), winding(&upper, -1)], None)
             .expect("a strip");
@@ -3369,9 +3568,9 @@ mod tests {
             let [a, _, _] = t.placed(from);
             let x = 0.6 * k as f64 + 0.3;
             let nearest = x + 12.0 * ((a.x - x) / 12.0).round();
-            let Walk::Reached(holding, at) = t.walk(from, Vec2::new(nearest, 2.5)) else {
-                panic!("the row lies in the strip");
-            };
+            let (holding, at) = t
+                .find(from, Vec2::new(nearest, 2.5))
+                .expect("the row lies in the strip");
             let [p, q, r] = t.placed(holding);
             assert!(
                 [(p, q), (q, r), (r, p)]

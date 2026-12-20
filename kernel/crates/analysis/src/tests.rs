@@ -943,11 +943,10 @@ fn a_square_with_a_hole() {
             .all(|p| p.dist(Vec3::new(2.0, 2.0, 0.0)) >= 1.0 - 1e-9)
     );
     assert_eq!(mesh.edges.len(), 5);
-    // A plane is refined for the shape of its triangles: it has points inside, and the area above is still that of
-    // the face.
+    // A plane is the triangulation of its rim: every point of its mesh is a point of one of its edges.
     let on_boundary: std::collections::BTreeSet<u32> =
         mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
-    assert!(on_boundary.len() < mesh.points.len(), "points inside the square");
+    assert_eq!(on_boundary.len(), mesh.points.len(), "no point inside the square");
 }
 
 #[test]
@@ -3907,49 +3906,6 @@ fn triangles_in_space(mesh: &FaceMesh) -> Vec<[[i64; 3]; 3]> {
         .collect();
     all.sort_unstable();
     all
-}
-
-#[test]
-fn a_plate_with_holes_has_no_triangle_below_the_bound_of_the_shape() {
-    let mut world = World::new();
-    // Two holes 0.26 apart, one of them 0.2 from two sides of the square.
-    let face = square_with_holes_at(&mut world, &[Vec2::new(1.2, 1.2), Vec2::new(2.8, 2.8)]);
-    let t = Tessellation::new(&world, quality());
-    let mesh = t.face(face).expect("a mesh");
-    check_orientation(mesh);
-    assert!(mesh.complete);
-    let bound = pm_numerics::atan(0.5);
-    let mut area = 0.0;
-    for corners in mesh.triangles.chunks(3) {
-        let p = [0, 1, 2].map(|k| mesh.points[corners[k] as usize]);
-        let twice = (p[1] - p[0]).cross(p[2] - p[0]).length();
-        area += twice / 2.0;
-        let longest = (0..3).map(|i| p[i].dist(p[(i + 1) % 3])).fold(0.0, f64::max);
-        // A triangle narrower than the chord is below what the quality resolves and is left as it is.
-        if twice / longest <= quality().chord() {
-            continue;
-        }
-        assert!(
-            smallest_angle(p) >= bound - 1e-9,
-            "a triangle with an angle of {} at {p:?}",
-            smallest_angle(p)
-        );
-    }
-    // The polygons of the holes lie inside their circles, by less than the chord times their length.
-    let expected = 16.0 - 2.0 * PI;
-    assert!(
-        area >= expected && area < expected + 0.2,
-        "{area} instead of {expected}"
-    );
-    // The plane has points inside, and its sides were halved where its triangles needed it: the two sides of the
-    // square next to the first hole have more samples than their ends.
-    let on_rim: std::collections::BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
-    assert!(mesh.points.len() > on_rim.len(), "points inside the plate");
-    let sides: Vec<usize> = mesh.edges[..4]
-        .iter()
-        .map(|e| t.samples(e.edge).expect("samples").len())
-        .collect();
-    assert!(sides[0] > 2 && sides[3] > 2, "{sides:?}");
 }
 
 /// The mantle of [`mantle`] on a cylinder whose parameter plane begins at the angle `turn`: the same face in space,
