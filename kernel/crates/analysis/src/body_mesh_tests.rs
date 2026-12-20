@@ -14,7 +14,7 @@ use pm_topology::{BodyId, BodyKind, Direction, Facing, World};
 
 use crate::prelude::*;
 use crate::tests::{add_box, frame, name, solid_ball, solid_box, solid_cylinder};
-use crate::{BODY_MESH_GROUP, BodyMesh, BodyMeshError, FaceMesh, MeshQuality, Tessellation};
+use crate::{BodyMesh, BodyMeshError, FaceMesh, MeshQuality, Tessellation};
 
 /// The quality of the tests: a chord of 0.01 mm and 0.2 rad between normals.
 fn quality() -> MeshQuality {
@@ -106,7 +106,7 @@ fn the_points_of_the_lanes_of_a_mesh_name_the_samples_of_their_edges() {
 }
 
 #[test]
-fn the_copies_of_a_band_are_the_points_on_its_seam_and_a_plane_has_none() {
+fn the_copies_of_a_band_lie_one_period_on_and_a_plane_has_none() {
     let mut world = World::new();
     let body = solid_cylinder(&mut world, 2.0, 3.0);
     let tessellation = Tessellation::new(&world, quality());
@@ -116,24 +116,20 @@ fn the_copies_of_a_band_are_the_points_on_its_seam_and_a_plane_has_none() {
         match face.surface() {
             Surface::Plane(_) => assert!(mesh.copies.is_empty()),
             _ => {
-                // The band closes on a line u = a: each point on it once more at u = a + 2π, at the same v.
+                // The band closes around u: the triangles that reach across the end of the period take copies of
+                // their corners one period on, at the same v.
                 assert!(!mesh.copies.is_empty());
                 for &(point, first) in &mesh.copies {
                     let (p, q) = (mesh.uvs[point as usize], mesh.uvs[first as usize]);
-                    assert!(((p.x - q.x).abs() - TAU).abs() < 1e-9 && p.y == q.y, "{p:?} and {q:?}");
+                    assert!((p.x - q.x - TAU).abs() < 1e-9 && p.y == q.y, "{p:?} and {q:?}");
                 }
-                let on_seam = mesh
-                    .uvs
-                    .iter()
-                    .filter(|uv| (uv.x - mesh.uvs[mesh.copies[0].1 as usize].x).abs() < 1e-9);
-                assert_eq!(on_seam.count(), mesh.copies.len());
             }
         }
     }
 }
 
 #[test]
-fn the_copies_of_a_whole_sphere_are_the_points_of_each_pole_and_of_its_seam() {
+fn the_copies_of_a_whole_sphere_are_the_points_of_each_pole_and_those_one_period_on() {
     let mut world = World::new();
     let body = solid_ball(&mut world, Vec3::new(0.5, 1.0, -1.0), 1.5);
     let tessellation = Tessellation::new(&world, quality());
@@ -150,10 +146,7 @@ fn the_copies_of_a_whole_sphere_are_the_points_of_each_pole_and_of_its_seam() {
         let on: Vec<u32> = (0..mesh.points.len() as u32)
             .filter(|&k| (mesh.uvs[k as usize].y - pole).abs() < 1e-12)
             .collect();
-        assert!(
-            on.len() > 2,
-            "the pole is a side of the rectangle, split by the refinement"
-        );
+        assert!(on.len() > 2, "the pole is a ring of sides of the mesh, at least four");
         assert!(
             on.iter().all(|&k| first_of(k) == on[0]),
             "every point on the pole is one"
@@ -162,28 +155,44 @@ fn the_copies_of_a_whole_sphere_are_the_points_of_each_pole_and_of_its_seam() {
 }
 
 #[test]
-fn the_copies_of_a_whole_torus_are_the_opposite_sides_of_its_rectangle_and_its_four_corners_one() {
+fn the_copies_of_a_whole_torus_lie_one_period_apart_along_either_direction_and_along_both() {
+    // A torus closes around both directions and has no line where either period begins: its triangles are those of
+    // the surface as it closes, and the mesh holds a point once more, one period apart, for every triangle that
+    // reaches across the end of a period. Some reach across the end of one, some of the other, and one at least of
+    // both.
     let mut world = World::new();
     let body = solid_torus(&mut world, 3.0, 1.0);
     let tessellation = Tessellation::new(&world, quality());
     check_samples_and_copies(&world, &tessellation);
     let face = world.body(body).faces().next().expect("the torus");
     let mesh = tessellation.face(face.id()).expect("meshed");
-    let first_of = |point: u32| {
-        mesh.copies
-            .iter()
-            .find(|&&(p, _)| p == point)
-            .map_or(point, |&(_, first)| first)
-    };
-    let corners: Vec<u32> = (0..mesh.points.len() as u32)
-        .filter(|&k| {
-            let uv = mesh.uvs[k as usize];
-            let at_end = |x: f64| x.abs() < 1e-12 || (x - TAU).abs() < 1e-12;
-            at_end(uv.x) && at_end(uv.y)
-        })
-        .collect();
-    assert_eq!(corners.len(), 4);
-    assert!(corners.iter().all(|&k| first_of(k) == corners[0]));
+    let mut kinds = BTreeSet::new();
+    for &(point, first) in &mesh.copies {
+        let on = mesh.uvs[point as usize] - mesh.uvs[first as usize];
+        let periods = [on.x / TAU, on.y / TAU];
+        for k in periods {
+            assert!(
+                (k - k.round()).abs() < 1e-12,
+                "a copy lies whole periods on, got {on:?}"
+            );
+        }
+        // The first copy is the one on the first sheet a triangle takes the point from, which need not be the first
+        // along both directions: a further copy lies one period on or back along each.
+        let periods = periods.map(|k| (k.round() as i32).abs());
+        assert!(periods.iter().all(|&k| k <= 1), "one period at most, got {periods:?}");
+        kinds.insert(periods);
+    }
+    assert_eq!(kinds, BTreeSet::from([[0, 1], [1, 0], [1, 1]]));
+    // Every triangle lies in one piece of the parameter plane: none of its sides spans half a period.
+    for t in mesh.triangles.chunks(3) {
+        for i in 0..3 {
+            let side = mesh.uvs[t[i] as usize] - mesh.uvs[t[(i + 1) % 3] as usize];
+            assert!(
+                side.x.abs() < TAU / 2.0 && side.y.abs() < TAU / 2.0,
+                "a side across the plane: {side:?}"
+            );
+        }
+    }
 }
 
 /// The mesh of the solid `body` at `quality`, checked against the solid: closed, every piece with the Euler
@@ -259,19 +268,25 @@ fn the_mesh_of_a_solid_is_closed_with_its_vertices_and_samples_as_points_and_its
     let cylinder = solid_cylinder(&mut world, 2.0, 3.0);
     let ball = solid_ball(&mut world, Vec3::new(0.5, 1.0, -1.0), 1.5);
     let torus = solid_torus(&mut world, 3.0, 1.0);
-    for body in [block, cylinder, ball, torus] {
+    let (cube, _) = solid_box(&mut world, Vec3::new(10.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 2.0));
+    for body in [block, cylinder, ball, torus, cube] {
         let mesh = checked_mesh(&world, body, quality());
         assert_eq!(mesh.quality(), quality());
         assert_eq!(mesh.mesh().pieces().len(), 1);
         assert!(mesh.mesh().volume() > 0.0);
     }
-    // A box is its corners and two triangles per side: nothing is refined on a plane.
+    // A box of 3 × 1 × 2: its four edges of the length 3 are halved, so that no triangle of its sides of 3 × 1 has an
+    // angle below the bound of the shape; the four sides at those edges have four triangles, the two others two.
     let block = BodyMesh::new(world.body(block), quality(), usize::MAX).expect("meshed");
-    assert_eq!((block.mesh().points().len(), block.mesh().triangles().len()), (8, 12));
+    assert_eq!((block.mesh().points().len(), block.mesh().triangles().len()), (12, 20));
+    // A cube is its corners and two triangles per side, each half a square.
+    let cube = BodyMesh::new(world.body(cube), quality(), usize::MAX).expect("meshed");
+    assert_eq!((cube.mesh().points().len(), cube.mesh().triangles().len()), (8, 12));
+    // The triangles of the mesh lie face by face: those of the cube two per face.
     assert_eq!(block.faces().len(), 6);
+    assert_eq!(cube.faces().len(), 6);
     assert!(
-        block
-            .faces()
+        cube.faces()
             .iter()
             .enumerate()
             .all(|(k, &(_, first))| first == 2 * k as u32)
@@ -339,12 +354,6 @@ fn a_mesh_of_more_triangles_than_its_budget_is_too_large() {
         BodyMesh::new(world.body(body), quality(), triangles - 1),
         Err(BodyMeshError::TooLarge)
     );
-    const {
-        assert!(
-            BODY_MESH_GROUP > 3,
-            "the faces of the cylinder are one group, the budget held after it"
-        );
-    }
 }
 
 #[test]

@@ -12,9 +12,9 @@
 //! sum of a function of u and one of v fitted to ln(|S_u| / |S_v|) by the means over the rows and columns of a grid.
 //!
 //! Near a pole the parallels shrink to a point and a conformal chart stretches without bound (a sphere's Mercator
-//! chart puts its poles at infinity). The chart takes every parameter line shorter across the region than a given
-//! length as that long: below the size of a triangle its shape no longer matters, and the pole stays a line of finite
-//! length in the chart.
+//! chart puts its poles at infinity). The chart takes the length of a unit step along each direction at least as a
+//! given one: below the size of a triangle its shape no longer matters, and the pole stays a line of finite length in
+//! the chart. Where no length falls below the given one, the chart is the conformal one.
 
 use std::cmp::Ordering;
 
@@ -22,10 +22,11 @@ use pm_numerics::{Box2, Vec2, compare_exact, exp, larger_exact, ln};
 
 use crate::domain::ParameterAxis;
 
-/// The pieces per direction of the grid over which [`Chart::conformal`] fits a chart, before the pieces whose slopes
-/// differ too much are halved ([`CHART_SLOPE_RATIO`]): the means over a row or a column are taken over its 33 nodes.
-/// On a smooth surface the ratio of the lengths changes slowly away from a pole; 32 pieces put a line every 5.6° of
-/// latitude on a sphere, enough for the means of a surface whose ratio does not separate. Depends on nothing else.
+/// The most pieces per direction of the grid over which [`Chart::conformal`] fits a chart, before the pieces whose
+/// slopes differ too much are halved ([`CHART_SLOPE_RATIO`]): the means over a row or a column are then taken over
+/// its 33 nodes. On a smooth surface the ratio of the lengths changes slowly away from a pole; 32 pieces put a line
+/// every 5.6° of latitude on a sphere, enough for the means of a surface whose ratio does not separate. Depends on
+/// nothing else.
 pub const CHART_PIECES: usize = 32;
 
 /// The largest factor by which the slope of an axis of a chart changes between two neighbouring nodes: a piece whose
@@ -172,31 +173,44 @@ impl Chart {
     }
 
     /// The conformal chart over `region` of a surface whose lengths of a unit step in u and in v at (u, v) are
-    /// (|S_u|, |S_v|), each taken at least as `shortest` divided by the width of the region in its direction (see the
-    /// module): from a grid of [`CHART_PIECES`] pieces per direction, with ln X′(u) − ln Y′(v) the sum of the mean over
+    /// (|S_u|, |S_v|), each taken at least as its component of `least` (see the module): from a grid of `pieces[0]`
+    /// pieces along u and `pieces[1]` along v, with ln X′(u) − ln Y′(v) the sum of the mean over
     /// v and the mean over u of ln(|S_u| / |S_v|) less their total mean, exactly that logarithm where it separates; and
     /// X′ at the geometric mean of |S_u|, so that a unit of the chart is about a unit of length on the surface. Each
     /// axis then gets nodes between two whose slopes differ by more than [`CHART_SLOPE_RATIO`], up to
     /// [`CHART_MAX_HALVINGS`] times, its mean taken over the nodes of the grid.
+    ///
+    /// The grid is as fine as the figures to be drawn in the chart: a piece much shorter than a figure shows nothing
+    /// that the figure could follow, and every point of the grid costs an evaluation of the surface. A triangulation
+    /// asks for a piece per triangle across the region; [`CHART_PIECES`] is the finest grid.
     ///
     /// `lengths(us, vs, out)` writes the lengths at every pair of the parameters `us` and `vs`, at (`us[i]`, `vs[j]`)
     /// into `out[i · vs.len() + j]`, which has room for all of them: the lengths of a whole grid, or of one line of it,
     /// in one call, so that a surface shares the work of the points of a line.
     ///
     /// # Preconditions
-    /// `region` is bounded with an extent in both directions; `shortest` is positive; the lengths are finite and not
-    /// negative.
+    /// `region` is bounded with an extent in both directions; both components of `least` are positive and finite; the
+    /// pieces lie between 1 and [`CHART_PIECES`] in each direction; the lengths are finite and not negative.
     ///
     /// # Cost
-    /// One call of `lengths` for the ([`CHART_PIECES`] + 1)² points of the grid and as many logarithms, and one for
-    /// the [`CHART_PIECES`] + 1 points of a line per node added (on a sphere about a dozen towards each pole); a few
-    /// allocations.
-    pub fn conformal(region: Box2, shortest: f64, lengths: impl Fn(&[f64], &[f64], &mut [(f64, f64)])) -> Chart {
-        let width = checked_width(region, shortest);
-        let n = CHART_PIECES;
-        let count = (n + 1) as f64;
-        let (grid_u, grid_v) = (grid(region.min.x, width.x), grid(region.min.y, width.y));
-        let (least_u, least_v) = (shortest / width.x, shortest / width.y);
+    /// One call of `lengths` for the (`pieces[0]` + 1) · (`pieces[1]` + 1) points of the grid and as many logarithms,
+    /// and one for the points of a line of the grid per node added (on a sphere about a dozen towards each pole); a
+    /// few allocations.
+    pub fn conformal(
+        region: Box2,
+        least: Vec2,
+        pieces: [usize; 2],
+        lengths: impl Fn(&[f64], &[f64], &mut [(f64, f64)]),
+    ) -> Chart {
+        let width = checked_width(region, least);
+        assert!(
+            pieces.iter().all(|n| (1..=CHART_PIECES).contains(n)),
+            "the grid of a chart has between 1 and {CHART_PIECES} pieces per direction, got {pieces:?}"
+        );
+        let [nu, nv] = pieces;
+        let (count_u, count_v) = ((nu + 1) as f64, (nv + 1) as f64);
+        let (grid_u, grid_v) = (grid(region.min.x, width.x, nu), grid(region.min.y, width.y, nv));
+        let (least_u, least_v) = (least.x, least.y);
         // The logarithms of |S_u| and of |S_u| / |S_v| of the lengths of a point.
         let logs = |(su, sv): (f64, f64)| {
             let lu = ln(larger_exact(
@@ -211,34 +225,34 @@ impl Chart {
             ));
             (lu, lu - lv)
         };
-        let mut at = vec![(0.0, 0.0); (n + 1) * (n + 1)];
+        let mut at = vec![(0.0, 0.0); (nu + 1) * (nv + 1)];
         lengths(&grid_u, &grid_v, &mut at);
         let mut sum_log_u = 0.0;
-        let mut ratio = vec![vec![0.0; n + 1]; n + 1];
+        let mut ratio = vec![vec![0.0; nv + 1]; nu + 1];
         for (i, row) in ratio.iter_mut().enumerate() {
             for (j, r) in row.iter_mut().enumerate() {
-                let (lu, of_point) = logs(at[i * (n + 1) + j]);
+                let (lu, of_point) = logs(at[i * (nv + 1) + j]);
                 sum_log_u += lu;
                 *r = of_point;
             }
         }
-        let rows: Vec<f64> = ratio.iter().map(|row| row.iter().sum::<f64>() / count).collect();
-        let columns: Vec<f64> = (0..=n)
-            .map(|j| ratio.iter().map(|row| row[j]).sum::<f64>() / count)
+        let rows: Vec<f64> = ratio.iter().map(|row| row.iter().sum::<f64>() / count_v).collect();
+        let columns: Vec<f64> = (0..=nv)
+            .map(|j| ratio.iter().map(|row| row[j]).sum::<f64>() / count_u)
             .collect();
-        let mean = rows.iter().sum::<f64>() / count;
-        let mean_log_u = sum_log_u / (count * count);
+        let mean = rows.iter().sum::<f64>() / count_u;
+        let mean_log_u = sum_log_u / (count_u * count_v);
         // The mean of the logarithms of the ratio over a line of the grid, its points' lengths in `line`.
-        let mean_over = |line: &[(f64, f64)]| line.iter().map(|&l| logs(l).1).sum::<f64>() / count;
+        let mean_over = |line: &[(f64, f64)]| line.iter().map(|&l| logs(l).1).sum::<f64>() / line.len() as f64;
         let row_at = |u: f64| {
             let mut line = [(0.0, 0.0); CHART_PIECES + 1];
-            lengths(&[u], &grid_v, &mut line);
-            mean_over(&line)
+            lengths(&[u], &grid_v, &mut line[..=nv]);
+            mean_over(&line[..=nv])
         };
         let column_at = |v: f64| {
             let mut line = [(0.0, 0.0); CHART_PIECES + 1];
-            lengths(&grid_u, &[v], &mut line);
-            mean_over(&line)
+            lengths(&grid_u, &[v], &mut line[..=nu]);
+            mean_over(&line[..=nu])
         };
         let (us, rows) = refined(grid_u.clone(), rows, row_at);
         let (vs, columns) = refined(grid_v.clone(), columns, column_at);
@@ -251,12 +265,13 @@ impl Chart {
         }
     }
 
-    /// [`Chart::conformal`] for a surface whose lengths of a unit step depend on the coordinate `axis` only:
-    /// `lengths(t)` gives |S_u| and |S_v| where that coordinate is t (on every surface of revolution with u the angle
-    /// they depend on v, on an extrusion on u, on a plane and a cylinder on neither). The chart is then exactly the one
-    /// of [`Chart::conformal`], whose means over the other direction are the values themselves: the axis of the other
-    /// coordinate is linear, with the slope of the geometric mean of |S_u| (`axis` v) or of the length of the other
-    /// direction (`axis` u), and only the axis of `axis` follows the lengths, refined as there.
+    /// [`Chart::conformal`] over the finest grid ([`CHART_PIECES`] pieces) for a surface whose lengths of a unit step
+    /// depend on the coordinate `axis` only: `lengths(t)` gives |S_u| and |S_v| where that coordinate is t (on every
+    /// surface of revolution with u the angle they depend on v, on an extrusion on u, on a plane and a cylinder on
+    /// neither). The chart is then exactly the one of [`Chart::conformal`], whose means over the other direction are
+    /// the values themselves: the axis of the other coordinate is linear, with the slope of the geometric mean of
+    /// |S_u| (`axis` v) or of the length of the other direction (`axis` u), and only the axis of `axis` follows the
+    /// lengths, refined as there. The grid is one line of values, so the finest one costs little.
     ///
     /// # Preconditions
     /// As for [`Chart::conformal`].
@@ -266,12 +281,12 @@ impl Chart {
     /// allocations. A special case of [`Chart::conformal`], the same chart within the rounding of its means.
     pub fn conformal_along(
         region: Box2,
-        shortest: f64,
+        least: Vec2,
         axis: ParameterAxis,
         lengths: impl Fn(f64) -> (f64, f64),
     ) -> Chart {
-        let width = checked_width(region, shortest);
-        let (least_u, least_v) = (shortest / width.x, shortest / width.y);
+        let width = checked_width(region, least);
+        let (least_u, least_v) = (least.x, least.y);
         // The logarithms of |S_u| and of |S_u| / |S_v| where the coordinate of `axis` is t.
         let logs = |t: f64| {
             let (su, sv) = lengths(t);
@@ -288,7 +303,7 @@ impl Chart {
             (lu, lu - lv)
         };
         let d = axis.index();
-        let nodes = grid(region.min.component(d), width.component(d));
+        let nodes = grid(region.min.component(d), width.component(d), CHART_PIECES);
         let count = nodes.len() as f64;
         let at: Vec<(f64, f64)> = nodes.iter().map(|&t| logs(t)).collect();
         let mean_log_u = at.iter().map(|&(lu, _)| lu).sum::<f64>() / count;
@@ -358,8 +373,8 @@ impl Chart {
 }
 
 /// The width of `region`, after checking the preconditions of a conformal chart over it: bounded with an extent in both
-/// directions, and `shortest` positive.
-fn checked_width(region: Box2, shortest: f64) -> Vec2 {
+/// directions, and both components of `least` positive and finite.
+fn checked_width(region: Box2, least: Vec2) -> Vec2 {
     let width = region.max - region.min;
     assert!(
         compare_exact(
@@ -377,15 +392,17 @@ fn checked_width(region: Box2, shortest: f64) -> Vec2 {
         "a chart covers a bounded region with an extent, got {region:?}"
     );
     assert!(
-        compare_exact(shortest, 0.0, "a length as given, checked as the precondition") == Ordering::Greater,
-        "the shortest parameter line is positive, got {shortest}"
+        compare_exact(least.x, 0.0, "a length as given, checked as the precondition") == Ordering::Greater
+            && compare_exact(least.y, 0.0, "a length as given, checked as the precondition") == Ordering::Greater
+            && least.x.is_finite()
+            && least.y.is_finite(),
+        "the least lengths of a unit step are positive and finite, got {least:?}"
     );
     width
 }
 
-/// The [`CHART_PIECES`] + 1 nodes of the grid of one axis of a chart from `lo` over the width `w`.
-fn grid(lo: f64, w: f64) -> Vec<f64> {
-    let n = CHART_PIECES;
+/// The `n` + 1 nodes of the grid of `n` pieces of one axis of a chart from `lo` over the width `w`.
+fn grid(lo: f64, w: f64, n: usize) -> Vec<f64> {
     (0..=n).map(|i| lo + w * (i as f64 / n as f64)).collect()
 }
 
@@ -432,8 +449,17 @@ mod tests {
         Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1))
     }
 
+    /// The least lengths of a unit step with which every parameter line across `r` is at least `shortest` long.
+    fn across(r: Box2, shortest: f64) -> Vec2 {
+        let width = r.max - r.min;
+        Vec2::new(shortest / width.x, shortest / width.y)
+    }
+
     /// The lengths of a unit step in u and in v at a point.
     type Lengths = (f64, f64);
+
+    /// The finest grid of a chart.
+    const FINEST: [usize; 2] = [CHART_PIECES; 2];
 
     /// The lengths of a grid for [`Chart::conformal`] from those of a point, `lengths(u, v)`.
     fn pointwise(lengths: impl Fn(f64, f64) -> Lengths) -> impl Fn(&[f64], &[f64], &mut [Lengths]) {
@@ -467,7 +493,8 @@ mod tests {
     fn the_chart_of_a_cylinder_is_affine_with_its_lengths() {
         // |S_u| = r, |S_v| = 1: the conformal chart is the unrolled mantle, the special case of the affine one.
         let r = 50.0;
-        let chart = Chart::conformal(region((0.0, 6.0), (-10.0, 10.0)), 1.0, pointwise(|_, _| (r, 1.0)));
+        let whole = region((0.0, 6.0), (-10.0, 10.0));
+        let chart = Chart::conformal(whole, across(whole, 1.0), FINEST, pointwise(|_, _| (r, 1.0)));
         let affine = Chart::affine(Vec2::new(r, 1.0));
         for uv in [Vec2::new(0.5, -3.0), Vec2::new(4.0, 9.0), Vec2::new(7.0, 12.0)] {
             let (a, b) = (
@@ -479,11 +506,35 @@ mod tests {
     }
 
     #[test]
+    fn lengths_above_the_least_ones_are_kept_and_those_below_taken_as_the_least() {
+        // A region twice as long as wide with lengths of 1: above the least ones the chart keeps its shape, a unit of
+        // the chart a unit of length in both directions.
+        let whole = region((0.0, 92.0), (0.0, 47.0));
+        let kept = Chart::conformal(whole, Vec2::new(0.5, 0.25), FINEST, pointwise(|_, _| (1.0, 1.0)));
+        let from = kept.to_plane(whole.min);
+        for uv in [Vec2::new(92.0, 47.0), Vec2::new(10.0, 40.0), Vec2::new(60.0, 3.0)] {
+            assert!((kept.to_plane(uv) - from - uv).length() < 1e-9, "{uv:?}");
+        }
+        // A length below the least one is taken as the least one: the chart of the lengths (0.1, 1) with the least
+        // length 0.5 along u is the affine one of (0.5, 1).
+        let floored = Chart::conformal(whole, Vec2::new(0.5, 0.25), FINEST, pointwise(|_, _| (0.1, 1.0)));
+        let affine = Chart::affine(Vec2::new(0.5, 1.0));
+        let from = floored.to_plane(whole.min);
+        for uv in [Vec2::new(92.0, 47.0), Vec2::new(10.0, 40.0), Vec2::new(60.0, 3.0)] {
+            assert!(
+                (floored.to_plane(uv) - from - affine.to_plane(uv)).length() < 1e-9,
+                "{uv:?}"
+            );
+        }
+    }
+
+    #[test]
     fn the_chart_of_a_surface_of_revolution_is_conformal() {
         // A torus: |S_u| = R + r·cos v, |S_v| = r. The ratio of the slopes is the ratio of the lengths at every node.
         let (major, minor) = (75.0, 45.0);
         let lengths = |_: f64, v: f64| (major + minor * pm_numerics::cos(v), minor);
-        let chart = Chart::conformal(region((0.0, 2.0), (-1.0, 4.0)), 1.0, pointwise(lengths));
+        let whole = region((0.0, 2.0), (-1.0, 4.0));
+        let chart = Chart::conformal(whole, across(whole, 1.0), FINEST, pointwise(lengths));
         let n = CHART_PIECES as f64;
         for j in [0.0, 7.0, 16.0, 31.0] {
             let v = -1.0 + 5.0 * j / n;
@@ -511,11 +562,8 @@ mod tests {
         let rho = 10.0;
         let lengths = |_: f64, v: f64| (rho * pm_numerics::cos(v), rho);
         let half = std::f64::consts::FRAC_PI_2;
-        let chart = Chart::conformal(
-            region((0.0, std::f64::consts::TAU), (-half, half)),
-            0.5,
-            pointwise(lengths),
-        );
+        let whole = region((0.0, std::f64::consts::TAU), (-half, half));
+        let chart = Chart::conformal(whole, across(whole, 0.5), FINEST, pointwise(lengths));
         let (bottom, top) = (chart.v.map(-half), chart.v.map(half));
         assert!(bottom.is_finite() && top.is_finite() && top > bottom);
         // Symmetric about the equator.
@@ -535,6 +583,45 @@ mod tests {
             let ratio = w[0].max(w[1]) / w[0].min(w[1]);
             assert!(ratio <= CHART_SLOPE_RATIO * 1.01, "{ratio}");
         }
+    }
+
+    #[test]
+    fn a_coarser_grid_gives_the_chart_of_the_finest_where_the_lengths_change_slowly() {
+        // Constant lengths: the chart is the affine one whatever the grid.
+        let whole = region((0.0, 6.0), (-10.0, 10.0));
+        let finest = Chart::conformal(whole, across(whole, 1.0), FINEST, pointwise(|_, _| (50.0, 1.0)));
+        let coarsest = Chart::conformal(whole, across(whole, 1.0), [1, 1], pointwise(|_, _| (50.0, 1.0)));
+        assert!(chart_distance(&finest, &coarsest, whole) < 1e-12);
+        // Lengths that change by a tenth over the region, in both directions and not as a product: a grid of two
+        // pieces by three gives the chart of the finest one within a hundredth of its size.
+        let lengths = |u: f64, v: f64| (2.0 + 0.1 * u + 0.05 * u * v, 1.0 + 0.1 * v * v);
+        let r = region((0.0, 1.0), (0.0, 1.0));
+        let finest = Chart::conformal(r, across(r, 0.1), FINEST, pointwise(lengths));
+        let coarse = Chart::conformal(r, across(r, 0.1), [2, 3], pointwise(lengths));
+        let apart = chart_distance(&finest, &coarse, r);
+        assert!(apart < 0.01, "{apart}");
+        assert_eq!(coarse.u.params.len(), 3);
+        assert_eq!(coarse.v.params.len(), 4);
+        // Where the slopes of two nodes of a coarse grid differ by more than the ratio, nodes come between them as
+        // on the finest one.
+        let steep = |_: f64, v: f64| (exp(3.0 * v), 1.0);
+        let chart = Chart::conformal(r, across(r, 0.1), [2, 2], pointwise(steep));
+        let (nodes, values) = (&chart.v.params, &chart.v.values);
+        assert!(nodes.len() > 3, "{nodes:?}");
+        let slopes: Vec<f64> = (0..nodes.len() - 1)
+            .map(|k| (values[k + 1] - values[k]) / (nodes[k + 1] - nodes[k]))
+            .collect();
+        for w in slopes.windows(2) {
+            let ratio = w[0].max(w[1]) / w[0].min(w[1]);
+            assert!(ratio <= CHART_SLOPE_RATIO * 1.01, "{ratio}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "between 1 and")]
+    fn a_grid_without_a_piece_is_a_bug() {
+        let r = region((0.0, 1.0), (0.0, 1.0));
+        let _ = Chart::conformal(r, across(r, 0.1), [0, 4], pointwise(|_, _| (1.0, 1.0)));
     }
 
     #[test]
@@ -581,10 +668,11 @@ mod tests {
             (ParameterAxis::V, &constant),
         ];
         for (axis, lengths) in cases {
-            let along = Chart::conformal_along(r, 0.3, axis, lengths);
+            let along = Chart::conformal_along(r, across(r, 0.3), axis, lengths);
             let general = Chart::conformal(
                 r,
-                0.3,
+                across(r, 0.3),
+                FINEST,
                 pointwise(|u, v| lengths(if axis == ParameterAxis::U { u } else { v })),
             );
             assert!(chart_distance(&general, &along, r) < 1e-12, "{axis:?}");
@@ -594,7 +682,7 @@ mod tests {
     #[test]
     fn a_stretched_chart_scales_each_axis_and_inverts() {
         let r = region((0.0, 2.0), (-1.0, 1.0));
-        let chart = Chart::conformal_along(r, 0.1, ParameterAxis::V, |v| (2.0 + v, 1.0));
+        let chart = Chart::conformal_along(r, across(r, 0.1), ParameterAxis::V, |v| (2.0 + v, 1.0));
         let stretched = chart.clone().stretched(Vec2::new(1.0, 0.25));
         for uv in [Vec2::new(0.5, -0.5), Vec2::new(1.5, 0.75), Vec2::new(3.0, 2.0)] {
             let (p, q) = (chart.to_plane(uv), stretched.to_plane(uv));

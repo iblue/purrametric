@@ -8,7 +8,7 @@ use pm_arena::Id;
 use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve};
 use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse,
     ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsSurface, PCurve, ParameterAxis, Plane,
     Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
@@ -149,11 +149,6 @@ fn quality() -> MeshQuality {
     MeshQuality::new(0.01, 0.2)
 }
 
-/// No samples decided ahead: every edge sampled where it is asked for.
-fn no_samples(world: &World) -> crate::tessellate::EdgeSamples {
-    crate::tessellate::EdgeSamples::new(world, &[], quality().angle())
-}
-
 #[test]
 fn a_checked_quality_is_the_one_of_new_and_none_unless_both_numbers_are_positive_and_finite() {
     assert_eq!(MeshQuality::checked(0.01, 0.2), Some(quality()));
@@ -245,7 +240,7 @@ fn an_inward_square_is_seen_from_below() {
 }
 
 #[test]
-fn a_cylinder_mantle_closes_at_the_seam() {
+fn a_cylinder_mantle_closes_around_its_period() {
     let mut world = World::new();
     let face = mantle(&mut world, 0.0);
     name_all(&mut world);
@@ -260,7 +255,7 @@ fn a_cylinder_mantle_closes_at_the_seam() {
     assert_eq!(mesh.edges.len(), 2);
     for e in &mesh.edges {
         let (first, last) = (e.indices[0], *e.indices.last().expect("points"));
-        assert_ne!(first, last, "the two copies of the point on the seam");
+        assert_ne!(first, last, "a ring ends at the copy of its first point one period on");
         assert!(mesh.points[first as usize].dist(mesh.points[last as usize]) < 1e-12);
         for (k, c) in e.curvatures.iter().enumerate() {
             let p = mesh.points[e.indices[k] as usize];
@@ -269,7 +264,7 @@ fn a_cylinder_mantle_closes_at_the_seam() {
     }
     assert!(mesh.vertices.is_empty());
     // A strip from rim to rim: the lines along the axis are straight, so the triangles reach across the whole mantle
-    // and every point lies on a rim; as many triangles as points on the two rims less their two copies on the seam.
+    // and every point lies on a rim; as many triangles as points on the two rims less their two copies one period on.
     let on_rims: std::collections::BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
     assert_eq!(on_rims.len(), mesh.points.len(), "no point inside the mantle");
     assert_eq!(mesh.triangles.len() / 3, mesh.points.len() - 2);
@@ -380,7 +375,9 @@ fn a_mesh_that_stops_at_the_most_points_says_so() {
 }
 
 #[test]
-fn a_ring_that_starts_off_the_seam_gets_a_point_on_it() {
+fn a_ring_passes_both_copies_of_one_point_where_the_mesh_of_its_face_is_unrolled() {
+    // The top ring starts a radian around from the bottom one. The mesh has no point for the line where the period
+    // begins: it holds one point of each ring once more, one period on, and the ring passes both.
     let mut world = World::new();
     let face = mantle(&mut world, 1.0);
     name_all(&mut world);
@@ -389,12 +386,12 @@ fn a_ring_that_starts_off_the_seam_gets_a_point_on_it() {
     let radial = |p: Vec3| (pm_numerics::sqrt(p.x * p.x + p.y * p.y) - 2.0).abs();
     assert!(worst_centre(&mesh, radial) <= quality().chord());
     let top = &mesh.edges[1];
-    let seam = top
+    let twice = top
         .indices
         .windows(2)
         .filter(|w| w[0] != w[1] && mesh.points[w[0] as usize].dist(mesh.points[w[1] as usize]) < 1e-12)
         .count();
-    assert_eq!(seam, 1, "the top ring passes both copies of its point on the seam once");
+    assert_eq!(twice, 1, "the top ring passes both copies of one point, once");
     let area: f64 = mesh
         .triangles
         .chunks(3)
@@ -946,10 +943,11 @@ fn a_square_with_a_hole() {
             .all(|p| p.dist(Vec3::new(2.0, 2.0, 0.0)) >= 1.0 - 1e-9)
     );
     assert_eq!(mesh.edges.len(), 5);
-    // A plane is not refined: every point lies on the boundary, and the area above is that of the face.
+    // A plane is refined for the shape of its triangles: it has points inside, and the area above is still that of
+    // the face.
     let on_boundary: std::collections::BTreeSet<u32> =
         mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
-    assert_eq!(on_boundary.len(), mesh.points.len(), "no point inside the square");
+    assert!(on_boundary.len() < mesh.points.len(), "points inside the square");
 }
 
 #[test]
@@ -2163,8 +2161,8 @@ fn the_samples_of_an_edge_are_the_points_of_its_faces_meshes_on_it() {
     for edge in &mesh.edges {
         let samples = world.edge(edge.edge).samples(quality());
         // A lane over the line where the mesh of the mantle closes passes both copies of the point there.
-        let seam = usize::from(edge.indices.len() == samples.len() + 1);
-        assert_eq!(edge.indices.len(), samples.len() + seam, "{:?}", edge.edge);
+        let copy = usize::from(edge.indices.len() == samples.len() + 1);
+        assert_eq!(edge.indices.len(), samples.len() + copy, "{:?}", edge.edge);
         assert!(samples.is_sorted());
         let e = world.edge(edge.edge);
         assert_eq!((samples[0], samples[samples.len() - 1]), (e.t0(), e.t1()));
@@ -2173,7 +2171,7 @@ fn the_samples_of_an_edge_are_the_points_of_its_faces_meshes_on_it() {
 
 /// Asserts that every face at every edge meets the others there: the boundary of its mesh along the edge passes the
 /// points of the curve at the samples the tessellation gives for the edge, all of them and no others, in one
-/// direction or the other (the two copies of a point on the seam of a periodic face count once; along a ring the
+/// direction or the other (the two copies of a point of a face that closes around a period count once; along a ring the
 /// boundary may begin at any of them).
 fn assert_meshes_meet(world: &World, t: &Tessellation) {
     let same = |p: Vec3, q: Vec3| p.dist(q) < 1e-9;
@@ -2213,33 +2211,52 @@ fn assert_meshes_meet(world: &World, t: &Tessellation) {
     }
 }
 
+/// True if `s` is one of the samples `by_curve` of an edge or a halving among them: the middle of two neighbouring
+/// samples, or of such a middle and a neighbour of it, and so on.
+fn is_sample_or_halving(by_curve: &[f64], s: f64) -> bool {
+    by_curve.windows(2).any(|w| {
+        let share = (s - w[0]) / (w[1] - w[0]);
+        (0.0..=1.0).contains(&share) && (share * 1024.0).fract() == 0.0
+    })
+}
+
 #[test]
-fn the_faces_of_an_edge_share_the_point_one_of_them_puts_on_its_seam() {
+fn the_edges_of_a_face_on_a_periodic_surface_have_no_sample_where_its_period_begins() {
     let mut world = World::new();
     let offset = 1.0;
     turned_solid_cylinder(&mut world, 2.0, 3.0, offset);
     name_all(&mut world);
     let t = Tessellation::new(&world, quality());
     assert_meshes_meet(&world, &t);
-    // The mantle closes at u = 0, which the top circle crosses at its parameter 2π − 1: a sample there, shared
-    // with the top face, although sampling the circle alone does not put one there.
+    // The parameter plane of the mantle begins at u = 0, which the top circle crosses at its parameter 2π − 1. The
+    // mantle closes around its period without a seam, so the circle has no sample there: its samples are those of
+    // its curve and the halvings its faces asked for.
     let top = world
         .edges()
         .iter()
         .map(|(e, _)| world.edge(e))
         .find(|e| e.curve().eval(0.0).z > 1.0)
         .expect("the top circle");
-    let seam = TAU - offset;
+    let start_of_period = TAU - offset;
     let samples = t.samples(top.id()).expect("samples");
-    assert!(samples.iter().any(|&s| (s - seam).abs() < 1e-9), "{samples:?}");
-    let alone = crate::tessellate::edge_samples(
+    assert!(
+        samples.iter().all(|&s| (s - start_of_period).abs() > 1e-3),
+        "{samples:?}"
+    );
+    let by_curve = crate::tessellate::edge_samples(
         top,
         quality().chord(),
         quality().angle(),
         crate::tessellate::SpanSamples::Every,
     );
-    assert!(alone.iter().all(|&s| (s - seam).abs() > 1e-3));
-    assert_eq!(samples.len(), alone.len() + 1);
+    assert!(
+        by_curve.iter().all(|s| samples.contains(s)),
+        "the samples of the curve stay"
+    );
+    assert!(
+        samples.iter().all(|&s| is_sample_or_halving(&by_curve, s)),
+        "{samples:?} beside {by_curve:?}"
+    );
 }
 
 /// The step at which the sampling of a circle of radius about 1 at [`quality`] places its points: the turn of the
@@ -2250,12 +2267,11 @@ const RING_STEP: f64 = TAU / 32.0;
 /// reach it (cos(RING_STEP / 2) < 0.998), yet farther from it than the minimum size.
 const HOLE_RADIUS: f64 = 0.998;
 
-/// A sheet of two faces: a ring in the plane z = 0 between the circles of radius 1 and [`HOLE_RADIUS`], both starting
-/// at the angle RING_STEP / 2, so that the polygons of the ring sampled alone are similar and do not cross; and a
-/// tube of the radius of the hole below it, from z = −1 to 0, whose mesh closes at the angle 0. The tube puts a
-/// sample on the hole at the angle 0, half way between two samples of the ring, where the outer chord of the ring
-/// passes inside the hole: with the samples they share the polygons of the ring cross, until the ring samples finer.
-/// Returns the ring and the circle of the hole.
+/// A sheet of two faces: a ring in the plane z = 0 between the circle of radius 1, which starts at the angle
+/// RING_STEP / 2, and the circle of radius [`HOLE_RADIUS`], which starts at the angle 0; and a tube of the radius of
+/// the hole below it, from z = −1 to 0. Sampled at [`quality`], the hole has a sample at the angle 0, half way
+/// between two samples of the outer circle, where the outer chord passes inside the hole: the polygons of the ring
+/// cross, until the ring samples finer. Returns the ring and the circle of the hole.
 fn ring_on_tube(world: &mut World) -> (FaceId, pm_topology::EdgeId) {
     let shell = sheet(world, 5);
     let start = RING_STEP / 2.0;
@@ -2271,51 +2287,59 @@ fn ring_on_tube(world: &mut World) -> (FaceId, pm_topology::EdgeId) {
         )
     };
     let outer = circle(world, 0.0, start, 1.0);
-    let hole = circle(world, 0.0, start, HOLE_RADIUS);
+    let hole = circle(world, 0.0, 0.0, HOLE_RADIUS);
     let low = circle(world, -1.0, 0.0, HOLE_RADIUS);
     let plane = Surface::Plane(Plane::new(frame(0.0)));
     let loops = vec![
         one(outer, Direction::Along, turned_disk(1.0, start)),
-        one(hole, Direction::Against, turned_disk(HOLE_RADIUS, start)),
+        one(hole, Direction::Against, turned_disk(HOLE_RADIUS, 0.0)),
     ];
     let ring = world.add_face(shell, plane, Facing::Outward, name(40), None, loops);
     let rim = |u: f64, v: f64| PCurve::Line2(Line2::new(Vec2::new(u, v), Vec2::new(1.0, 0.0)));
     let tube = Surface::Cylinder(Cylinder::new(frame(-1.0), HOLE_RADIUS));
     let loops = vec![
         one(low, Direction::Along, rim(0.0, 0.0)),
-        one(hole, Direction::Against, rim(start, 1.0)),
+        one(hole, Direction::Against, rim(0.0, 1.0)),
     ];
     world.add_face(shell, tube, Facing::Outward, name(41), None, loops);
     (ring, hole)
 }
 
 #[test]
-fn a_face_whose_loops_cross_with_the_samples_of_a_neighbour_samples_finer_and_the_neighbour_with_it() {
+fn a_face_whose_loops_cross_samples_its_edges_finer_and_the_face_beside_it_with_them() {
     let mut world = World::new();
     let (ring, hole) = ring_on_tube(&mut world);
     name_all(&mut world);
-    let alone =
-        crate::tessellate::PlaneRegion::own(world.face(ring), quality(), quality().chord(), &no_samples(&world));
-    assert_eq!(
-        alone.request().chord(),
-        quality().chord(),
-        "alone the ring needs no finer chord"
-    );
     let t = Tessellation::new(&world, quality());
     assert_meshes_meet(&world, &t);
-    let base = crate::tessellate::edge_samples(
+    let by_curve = crate::tessellate::edge_samples(
         world.edge(hole),
         quality().chord(),
         quality().angle(),
         crate::tessellate::SpanSamples::Every,
     );
     assert!(
-        t.samples(hole).expect("samples").len() > base.len() + 1,
+        t.samples(hole).expect("samples").len() > by_curve.len() + 1,
         "the hole is sampled finer"
     );
+    // The finer samples join the ring and the tube into one group, and either of them alone is tessellated with it.
+    let tube = world
+        .faces()
+        .iter()
+        .map(|(f, _)| f)
+        .find(|&f| f != ring)
+        .expect("the tube");
+    let mut both = [ring, tube];
+    both.sort_unstable();
+    assert_eq!(t.group(ring), Some(&both[..]));
+    assert_eq!(t.group(tube), Some(&both[..]));
     assert_eq!(
         &world.face(ring).mesh(quality()),
         t.face(ring).expect("a mesh").as_ref()
+    );
+    assert_eq!(
+        &world.face(tube).mesh(quality()),
+        t.face(tube).expect("a mesh").as_ref()
     );
     assert_eq!(world.edge(hole).samples(quality()), t.samples(hole).expect("samples"));
 }
@@ -2589,44 +2613,6 @@ fn the_samples_as_needed_are_those_at_every_span_where_every_span_asks_for_point
             crate::tessellate::edge_samples(edge, 10.0, FRAC_PI_4, crate::tessellate::SpanSamples::Every)
         );
     }
-}
-
-#[test]
-fn a_region_alone_is_the_region_from_its_own_samples_shared() {
-    let mut world = World::new();
-    turned_solid_cylinder(&mut world, 2.0, 3.0, 1.0);
-    name_all(&mut world);
-    for (f, _) in world.faces().iter() {
-        let face = world.face(f);
-        let alone = crate::tessellate::PlaneRegion::own(face, quality(), quality().chord(), &no_samples(&world));
-        let mut samples = pm_arena::PersistentMap::new();
-        for lane in face.lanes() {
-            let edge = lane.edge();
-            let mut ts = crate::tessellate::edge_samples(
-                edge,
-                alone.request().chord(),
-                quality().angle(),
-                crate::tessellate::SpanSamples::Every,
-            );
-            for t in alone.request().seam_samples(&world, edge.id()) {
-                let i = ts.partition_point(|&s| s < t);
-                if ts[i] != t {
-                    ts.insert(i, t);
-                }
-            }
-            let ts: Arc<[f64]> = ts.into();
-            samples.set(edge.id(), ts);
-        }
-        assert!(alone.uses(&samples), "{f:?}");
-        let shared = crate::tessellate::PlaneRegion::shared(face, quality(), &samples, alone.request())
-            .expect("the samples of the face alone do not cross");
-        assert_eq!(shared.mesh(quality()), alone.mesh(quality()), "{f:?}");
-    }
-    let face = world.faces().iter().next().expect("a face").0;
-    assert!(
-        !crate::tessellate::PlaneRegion::own(world.face(face), quality(), quality().chord(), &no_samples(&world))
-            .uses(&pm_arena::PersistentMap::new())
-    );
 }
 
 #[test]
@@ -3152,7 +3138,7 @@ fn loops_that_cross_are_a_bug_of_the_face() {
 }
 
 #[test]
-fn the_area_of_sheets_with_holes_and_seams() {
+fn the_area_of_sheets_with_holes_and_around_a_period() {
     let mut world = World::new();
     let face = square_with_a_hole(&mut world);
     let body = world.face(face).body().id();
@@ -3546,32 +3532,35 @@ fn an_apple_meshes_completely_inside_its_domain() {
 }
 
 #[test]
-fn the_two_copies_of_the_seam_get_the_same_points() {
-    // A band around a torus between two circles: the refinement splits the seam across the tube where triangles crowd
-    // it, on both copies. (The seam of a cylinder mantle runs along a line of the surface, where the mesh is one strip
-    // from rim to rim and has no point inside the seam.)
+fn the_copies_of_a_band_around_a_torus_lie_one_period_on_at_the_same_place_across() {
+    // A band around a torus between two circles about its axis closes around u. Its mesh has no line across the tube
+    // where the period begins: the triangles that reach across the end of the period take copies of their corners one
+    // period on, each at the v of its point.
     let mut world = World::new();
     let face = band_across_two_pi(&mut world, 3.0, 1.0, 5.5, 0.8);
     let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
     assert!(mesh.complete);
-    let lowest = mesh.uvs.iter().fold(f64::INFINITY, |m, uv| m.min(uv.x));
-    let heights = |u: f64| {
-        let mut vs: Vec<f64> = mesh
-            .uvs
-            .iter()
-            .filter(|uv| pm_numerics::same_parameter(uv.x, u))
-            .map(|uv| uv.y)
-            .collect();
-        vs.sort_by(f64::total_cmp);
-        vs
+    assert!(mesh.copies.len() > 2, "points inside the band have copies as well");
+    for &(point, first) in &mesh.copies {
+        let (copy, home) = (mesh.uvs[point as usize], mesh.uvs[first as usize]);
+        assert!(
+            (copy.x - home.x - TAU).abs() < 1e-12 && copy.y == home.y,
+            "{copy:?} of {home:?}"
+        );
+        assert!(mesh.points[point as usize].dist(mesh.points[first as usize]) < 1e-12);
+    }
+    // Without the copies the points lie within one period of u.
+    let copies: std::collections::BTreeSet<u32> = mesh.copies.iter().map(|&(point, _)| point).collect();
+    let homes = || {
+        (0..mesh.uvs.len() as u32)
+            .filter(|k| !copies.contains(k))
+            .map(|k| mesh.uvs[k as usize].x)
     };
-    let (start, end) = (heights(lowest), heights(lowest + TAU));
-    assert!(start.len() > 2, "the seam is split, got {start:?}");
-    assert_eq!(start.len(), end.len());
-    assert!(
-        start.iter().zip(&end).all(|(a, b)| (a - b).abs() < 1e-12),
-        "{start:?} against {end:?}"
+    let (low, high) = (
+        homes().fold(f64::INFINITY, f64::min),
+        homes().fold(f64::NEG_INFINITY, f64::max),
     );
+    assert!(high - low < TAU, "from {low} to {high}");
 }
 
 #[test]
@@ -3634,8 +3623,8 @@ pub(crate) fn fits_of<T>(f: impl FnOnce() -> T) -> (T, u64) {
 
 #[test]
 fn a_face_inside_its_loop_meshes_without_the_ends_of_its_surface() {
-    // The face [2, 8] × [−0.5, 0.5] on the round of a box edge over [0, 10] lies inside its loop and has no seam: its
-    // mesh needs no end of the surface.
+    // The face [2, 8] × [−0.5, 0.5] on the round of a box edge over [0, 10] lies inside its loop and closes around no
+    // period: its mesh needs no end of the surface.
     let round = box_round();
     let line = |axis: ParameterAxis| {
         let round = round.clone();
@@ -3682,13 +3671,13 @@ fn a_face_inside_its_loop_meshes_without_the_ends_of_its_surface() {
     assert_eq!(fits, 0, "no chunk beyond the edge");
 }
 
-/// Meshes the band of `band_along_an_arc` on the torus of bug report 2026-10-30-012138 (the inside of a hollow torus,
-/// R = 194.06, r = 57.48) by `angle` about its axis, with its seam at v = `from`, at `chord`, and checks that the mesh
-/// is complete, runs counterclockwise everywhere, and has about as many points as the chord asks for: at most twice the
+/// Meshes the band of `band_along_an_arc` on a torus with R = 194.06 and r = 57.48 (the inside of a hollow torus) by
+/// `angle` about its axis, whose rims begin at v = `from`, at `chord`, and checks that the mesh is complete, runs
+/// counterclockwise everywhere, and has about as many points as the chord asks for: at most twice the
 /// number of a mesh of equilateral triangles whose sides are the step the curvature of the tube allows (the larger of
 /// the two, 1 / r), h = min(√(8·chord·r), angle·r), over the area of the band by Pappus, 2π·r·R·angle, half a point per
 /// triangle.
-fn check_band_on_the_torus_of_the_report(angle: f64, from: f64, chord: f64) {
+fn check_band_on_a_hollow_torus(angle: f64, from: f64, chord: f64) {
     let (major, minor) = (194.06068638366833, 57.475402700565674);
     let mut world = World::new();
     let face = band_along_an_arc(&mut world, major, minor, angle, from);
@@ -3704,48 +3693,17 @@ fn check_band_on_the_torus_of_the_report(angle: f64, from: f64, chord: f64) {
 }
 
 #[test]
-fn a_band_on_a_torus_with_a_long_side_along_its_seam_meshes_completely() {
-    // The seam at v = 0.8706 on the outside of the tube: its side over 1.5 rad about the axis is 316 mm long and the
-    // middle of its chord lies 7 mm from the far side of the tube. Measured against that far side, the side seemed
-    // finer than the two beside it; the refinement split those and moved the third corner onto the seam without end,
-    // halving the sides of a thin triangle instead of putting the centre of its circle, beyond the seam, which splits
-    // the seam.
-    check_band_on_the_torus_of_the_report(1.5, 0.8706, 0.2);
+fn a_band_over_a_wide_arc_of_a_torus_meshes_completely() {
+    // A side over 1.5 rad about the axis on the outside of the tube is 316 mm long, and the middle of its chord lies
+    // 7 mm from the far side of the tube: measured against that far side it seems finer than the sides beside it.
+    // No side of the mesh spans that much: a side that spans more than a quarter of a period misses the quality.
+    check_band_on_a_hollow_torus(1.5, 0.8706, 0.2);
 }
 
 #[test]
-fn a_band_on_a_torus_with_its_seam_on_the_outside_meshes_with_the_points_its_chord_asks_for() {
-    // The seam at v = 0.4: thin triangles at it whose sides were halved instead of getting the centre of their
-    // circle, and right triangles on it whose centre lay on the hypotenuse beside the seam, out of the triangle that
-    // has the seam as a side, graded towards it: 64,774 points where about 8,500 do.
-    check_band_on_the_torus_of_the_report(2.4, 0.4, 0.05);
-}
-
-#[test]
-fn the_samples_decided_ahead_are_those_of_the_edge_at_their_chord() {
-    // The special case (decided once, read by every face) against the general one (sampled where asked for), at the
-    // chords decided ahead and at one that is not.
-    let mut world = World::new();
-    let face = notched_mantle(&mut world);
-    name_all(&mut world);
-    let edges: Vec<EdgeId> = world.face(face).lanes().map(|l| l.edge().id()).collect();
-    let (fine, coarse) = (quality().chord(), quality().chord() * 4.0);
-    let wanted: Vec<(EdgeId, f64)> = edges
-        .iter()
-        .flat_map(|&e| [(e, fine), (e, coarse), (e, fine)])
-        .collect();
-    let samples = crate::tessellate::EdgeSamples::new(&world, &wanted, quality().angle());
-    for &e in &edges {
-        for chord in [fine, coarse, fine / 2.0] {
-            let direct = crate::tessellate::edge_samples(
-                world.edge(e),
-                chord,
-                quality().angle(),
-                crate::tessellate::SpanSamples::Every,
-            );
-            assert_eq!(samples.of(world.edge(e), chord), direct, "{e:?} at {chord}");
-        }
-    }
+fn a_band_on_a_torus_meshes_with_the_points_its_chord_asks_for_wherever_its_rims_begin() {
+    // The rims begin on the outside of the tube, where the mesh is densest: no points crowd the line they begin on.
+    check_band_on_a_hollow_torus(2.4, 0.4, 0.05);
 }
 
 #[test]
@@ -3921,4 +3879,318 @@ fn an_edge_of_a_curve_on_a_surface_closed_over_two_turns_is_beyond_its_period() 
     let on = Curve::Surface(Arc::new(SurfaceCurve::new(plane, pcurve.clone())));
     assert_eq!(beyond_period(on.clone(), pcurve.clone(), (0.0, TAU)), Vec::new());
     assert_eq!(beyond_period(on, pcurve, (0.0, 2.0 * TAU)), vec![(2.0 * TAU, TAU)]);
+}
+
+/// The smallest angle of the triangle `p` in space.
+fn smallest_angle(p: [Vec3; 3]) -> f64 {
+    (0..3)
+        .map(|i| (p[(i + 1) % 3] - p[i]).angle(p[(i + 2) % 3] - p[i]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The triangles of a mesh in space, each begun at its smallest corner, in order, with their coordinates in
+/// nanometres: what two meshes of one face have in common whatever the numbers and the (u, v) of their points.
+fn triangles_in_space(mesh: &FaceMesh) -> Vec<[[i64; 3]; 3]> {
+    let mut all: Vec<[[i64; 3]; 3]> = mesh
+        .triangles
+        .chunks(3)
+        .map(|t| {
+            let p = [0, 1, 2].map(|k| {
+                let q = mesh.points[t[k] as usize];
+                [q.x, q.y, q.z].map(|x| (x * 1e9).round() as i64)
+            });
+            let first = (0..3).min_by_key(|&k| p[k]).expect("three corners");
+            [p[first], p[(first + 1) % 3], p[(first + 2) % 3]]
+        })
+        // The triangles along a pole have no area and depend on the (u, v) there alone.
+        .filter(|p| p[0] != p[1] && p[1] != p[2] && p[2] != p[0])
+        .collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn a_plate_with_holes_has_no_triangle_below_the_bound_of_the_shape() {
+    let mut world = World::new();
+    // Two holes 0.26 apart, one of them 0.2 from two sides of the square.
+    let face = square_with_holes_at(&mut world, &[Vec2::new(1.2, 1.2), Vec2::new(2.8, 2.8)]);
+    let t = Tessellation::new(&world, quality());
+    let mesh = t.face(face).expect("a mesh");
+    check_orientation(mesh);
+    assert!(mesh.complete);
+    let bound = pm_numerics::atan(0.5);
+    let mut area = 0.0;
+    for corners in mesh.triangles.chunks(3) {
+        let p = [0, 1, 2].map(|k| mesh.points[corners[k] as usize]);
+        let twice = (p[1] - p[0]).cross(p[2] - p[0]).length();
+        area += twice / 2.0;
+        let longest = (0..3).map(|i| p[i].dist(p[(i + 1) % 3])).fold(0.0, f64::max);
+        // A triangle narrower than the chord is below what the quality resolves and is left as it is.
+        if twice / longest <= quality().chord() {
+            continue;
+        }
+        assert!(
+            smallest_angle(p) >= bound - 1e-9,
+            "a triangle with an angle of {} at {p:?}",
+            smallest_angle(p)
+        );
+    }
+    // The polygons of the holes lie inside their circles, by less than the chord times their length.
+    let expected = 16.0 - 2.0 * PI;
+    assert!(
+        area >= expected && area < expected + 0.2,
+        "{area} instead of {expected}"
+    );
+    // The plane has points inside, and its sides were halved where its triangles needed it: the two sides of the
+    // square next to the first hole have more samples than their ends.
+    let on_rim: std::collections::BTreeSet<u32> = mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
+    assert!(mesh.points.len() > on_rim.len(), "points inside the plate");
+    let sides: Vec<usize> = mesh.edges[..4]
+        .iter()
+        .map(|e| t.samples(e.edge).expect("samples").len())
+        .collect();
+    assert!(sides[0] > 2 && sides[3] > 2, "{sides:?}");
+}
+
+/// The mantle of [`mantle`] on a cylinder whose parameter plane begins at the angle `turn`: the same face in space,
+/// its edges where they are.
+fn mantle_turned(world: &mut World, offset: f64, turn: f64) -> FaceId {
+    let shell = sheet(world, 2);
+    let ring = |world: &mut World, z: f64, angle: f64| {
+        world.add_edge(
+            Curve::Circle(Circle::new(turned_frame(z, angle), 2.0)),
+            0.0,
+            TAU,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let (low, high) = (ring(world, 0.0, 0.0), ring(world, 3.0, offset));
+    let rim = |u: f64, v: f64| PCurve::Line2(Line2::new(Vec2::new(u, v), Vec2::new(1.0, 0.0)));
+    let cylinder = Surface::Cylinder(Cylinder::new(turned_frame(0.0, turn), 2.0));
+    let face = world.add_face(
+        shell,
+        cylinder,
+        Facing::Outward,
+        name(11),
+        None,
+        vec![
+            one(low, Direction::Along, rim(-turn, 0.0)),
+            one(high, Direction::Against, rim(offset - turn, 3.0)),
+        ],
+    );
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_mantle_has_the_same_triangles_wherever_the_period_of_its_cylinder_begins() {
+    // The top circle starts off the bottom one, so that no four points of the rims lie on one circle of the chart.
+    let offset = 0.37;
+    let meshes: Vec<FaceMesh> = [0.0, 1.0, 2.5, 4.0, 6.0]
+        .iter()
+        .map(|&turn| {
+            let mut world = World::new();
+            let face = mantle_turned(&mut world, offset, turn);
+            let t = Tessellation::new(&world, quality());
+            // Its edges have the samples of their curves: none for a seam.
+            for lane in world.face(face).lanes() {
+                let edge = lane.edge();
+                let by_curve = crate::tessellate::edge_samples(
+                    edge,
+                    quality().chord(),
+                    quality().angle(),
+                    crate::tessellate::SpanSamples::Every,
+                );
+                assert_eq!(
+                    t.samples(edge.id()).expect("samples"),
+                    &by_curve[..],
+                    "turned by {turn}"
+                );
+            }
+            t.face(face).expect("a mesh").as_ref().clone()
+        })
+        .collect();
+    let first = triangles_in_space(&meshes[0]);
+    assert!(first.len() > 60);
+    for (k, mesh) in meshes.iter().enumerate().skip(1) {
+        check_orientation(mesh);
+        assert_eq!(triangles_in_space(mesh), first, "the mesh {k} is another one");
+    }
+    // The seam is in the (u, v) alone: the copies are points of the mesh at the same place, one period apart.
+    for mesh in &meshes {
+        assert!(
+            !mesh.copies.is_empty(),
+            "a strip around a period has copies where its period ends"
+        );
+        for &(copy, of) in &mesh.copies {
+            assert!(mesh.points[copy as usize].dist(mesh.points[of as usize]) < 1e-12);
+            let apart = mesh.uvs[copy as usize] - mesh.uvs[of as usize];
+            assert!((apart.x.abs() - TAU).abs() < 1e-9 && apart.y.abs() < 1e-12, "{apart:?}");
+        }
+    }
+}
+
+#[test]
+fn the_points_on_the_apex_of_a_cone_come_as_close_as_its_normal_turns() {
+    // The tip of a cone above a circle of radius 1: no loop closes the face at its apex, where the mesh has a ring of
+    // sides along the pole.
+    let mut world = World::new();
+    let shell = sheet(&mut world, 4);
+    let half_angle = 0.5;
+    let cone = Cone::new(frame(0.0), 1.0, half_angle);
+    let apex = cone.apex();
+    let ring = world.add_edge(
+        Curve::Circle(Circle::new(frame(0.0), 1.0)),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    // The tip lies below v = 0, to the left of the circle run backwards.
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Against,
+        pcurve: PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0))),
+    }];
+    let face = world.add_face(
+        shell,
+        Surface::Cone(cone),
+        Facing::Outward,
+        name(13),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    name_all(&mut world);
+    let t = Tessellation::new(&world, quality());
+    let mesh = t.face(face).expect("a mesh");
+    check_orientation(mesh);
+    assert!(mesh.complete);
+    // The points on the apex, each the apex seen from its angle about the axis, in the order of those angles.
+    let mut on_apex: Vec<(f64, Vec3)> = (0..mesh.points.len())
+        .filter(|&i| mesh.points[i].dist(apex) < 1e-9)
+        .map(|i| (mesh.uvs[i].x, mesh.normals[i]))
+        .collect();
+    on_apex.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Once around the apex the normal turns by 2π times the cosine of the half angle: the points lie at most the
+    // angle of the quality of it apart, each with the normal of the cone at its own angle.
+    let turn = TAU * pm_numerics::cos(half_angle);
+    assert!(
+        on_apex.len() as f64 >= turn / quality().angle(),
+        "{} points on the apex",
+        on_apex.len()
+    );
+    for pair in on_apex.windows(2) {
+        let between = pair[0].1.angle(pair[1].1);
+        assert!(
+            between <= quality().angle() * (1.0 + 1e-9),
+            "{between} between two points"
+        );
+    }
+    for &(u, normal) in &on_apex {
+        let expected = cone.normal(u, cone.apex_v() + 0.5);
+        assert!(
+            normal.angle(expected) < 1e-9 || normal.angle(-expected) < 1e-9,
+            "at {u}"
+        );
+    }
+    // On the pole of a sphere the normal is one, and the points on it stay as few as the rim of the mesh needs.
+    let mut world = World::new();
+    let cap = cap_turned(&mut world, 0.0);
+    let t = Tessellation::new(&world, quality());
+    let mesh = t.face(cap).expect("a mesh");
+    let on_pole = mesh.points.iter().filter(|q| q.dist(Vec3::Z) < 1e-9).count();
+    assert!(on_pole <= 8, "{on_pole} points on the pole of a sphere");
+}
+
+/// The cap of the unit sphere above the latitude π/4, on a sphere whose parameter plane begins at the angle `turn`.
+fn cap_turned(world: &mut World, turn: f64) -> FaceId {
+    let shell = sheet(world, 4);
+    let sphere = Surface::Sphere(Sphere::new(turned_frame(0.0, turn), 1.0));
+    let (r, z) = (pm_numerics::cos(FRAC_PI_4), pm_numerics::sin(FRAC_PI_4));
+    let ring = world.add_edge(
+        Curve::Circle(Circle::new(frame(z), r)),
+        0.0,
+        TAU,
+        None,
+        None,
+        None,
+        None,
+    );
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Along,
+        pcurve: PCurve::Line2(Line2::new(Vec2::new(-turn, FRAC_PI_4), Vec2::new(1.0, 0.0))),
+    }];
+    let face = world.add_face(shell, sphere, Facing::Outward, name(13), None, vec![LoopSpec { lanes }]);
+    name_all(world);
+    face
+}
+
+#[test]
+fn a_cap_of_a_sphere_has_the_same_points_wherever_the_period_of_its_sphere_begins() {
+    let points_in_space = |mesh: &FaceMesh| {
+        let mut all: Vec<[i64; 3]> = mesh
+            .points
+            .iter()
+            .map(|q| [q.x, q.y, q.z].map(|x| (x * 1e9).round() as i64))
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    let meshes: Vec<FaceMesh> = [0.0, 0.7, 3.0, 5.5]
+        .iter()
+        .map(|&turn| {
+            let mut world = World::new();
+            let face = cap_turned(&mut world, turn);
+            Tessellation::new(&world, quality())
+                .face(face)
+                .expect("a mesh")
+                .as_ref()
+                .clone()
+        })
+        .collect();
+    let first = points_in_space(&meshes[0]);
+    for (k, mesh) in meshes.iter().enumerate() {
+        check_orientation(mesh);
+        assert!(mesh.complete);
+        assert_eq!(points_in_space(mesh), first, "the mesh {k} has other points");
+        assert_eq!(triangles_in_space(mesh).len(), triangles_in_space(&meshes[0]).len());
+        // Rings of triangles between those with sides of one length and those with a right angle over their base,
+        // whose smallest angle is 41°: but for those at the rim and at the pole, no angle below 35°.
+        let stretched = mesh
+            .triangles
+            .chunks(3)
+            .map(|t| [0, 1, 2].map(|i| mesh.points[t[i] as usize]))
+            .filter(|p| p[0].dist(p[1]) > 1e-9 && p[1].dist(p[2]) > 1e-9 && p[2].dist(p[0]) > 1e-9)
+            .filter(|&p| smallest_angle(p) < 35.0_f64.to_radians())
+            .count();
+        assert!(
+            stretched * 4 < mesh.triangles.len() / 3,
+            "{stretched} of {} triangles are far from equilateral",
+            mesh.triangles.len() / 3
+        );
+    }
+}
+
+#[test]
+fn the_faces_of_a_box_are_groups_of_their_own() {
+    let mut world = World::new();
+    solid_box(&mut world, Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0));
+    name_all(&mut world);
+    let t = Tessellation::new(&world, quality());
+    assert_meshes_meet(&world, &t);
+    for (f, _) in world.faces().iter() {
+        assert_eq!(
+            t.group(f),
+            Some(&[f][..]),
+            "no face of a box asks for a sample of an edge"
+        );
+    }
+    assert_eq!(t.group(FaceId::from_index(999)), None);
 }

@@ -361,21 +361,39 @@ impl SurfaceRegions {
     /// See the module.
     pub fn laid(&self, placement: &SurfacePlacement, laid: &LaidFaces, quality: MeshQuality) -> Vec<LaidRegion> {
         let flattening = placement.flattening();
+        let place_of = |patch: usize| laid.faces.iter().position(|l| l.face == patch);
+        let as_it_was =
+            |face: FaceId, patch: usize| same_boundary(self.input().face(self.faces()[patch]), self.world().face(face));
+        // The Faces of the imprint that are no longer the Faces as they were, meshed at once: a Face is meshed with
+        // the Faces of its Body, so one by one each would mesh that Body again.
+        let mut changed: Vec<FaceId> = self
+            .regions()
+            .iter()
+            .flat_map(|region| &region.faces)
+            .filter(|&&(face, patch)| place_of(patch).is_some() && !as_it_was(face, patch))
+            .map(|&(face, _)| face)
+            .collect();
+        changed.sort_unstable();
+        changed.dedup();
+        let meshes = self.world().meshes(&changed, quality);
         self.regions()
             .iter()
             .map(|region| {
                 let mut laid_region = LaidRegion::default();
                 for &(face, patch) in &region.faces {
-                    let Some(place) = laid.faces.iter().position(|l| l.face == patch) else {
+                    let Some(place) = place_of(patch) else {
                         continue;
                     };
                     let base = &laid.faces[place];
-                    let pieces = if same_boundary(self.input().face(self.faces()[patch]), self.world().face(face)) {
+                    let pieces = if as_it_was(face, patch) {
                         // The Face of the region is the Face as it was: its mesh is that of the laid Face, whose
                         // triangles are the pieces.
                         whole(&base.triangles)
                     } else {
-                        let mut mesh = self.world().face(face).mesh(quality);
+                        let at = changed
+                            .binary_search(&face)
+                            .expect("every Face of a region that is no longer as it was is among those meshed");
+                        let mut mesh = meshes[at].clone();
                         if let Some(shift) = self.mesh_shift(face) {
                             for uv in &mut mesh.uvs {
                                 *uv = *uv + shift;

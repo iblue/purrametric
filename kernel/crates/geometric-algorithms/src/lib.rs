@@ -144,7 +144,7 @@ pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangle_mesh::TriangleMesh;
-pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
+pub use triangulation::{Polygon, Sheet, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve, CurveChain,

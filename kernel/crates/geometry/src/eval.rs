@@ -849,27 +849,30 @@ pub trait SurfaceEval {
         ParameterScales { lengths, curvatures }
     }
 
-    /// The conformal chart of the surface over `region` (see [`Chart::conformal`]), every parameter line taken at
-    /// least `shortest` long across the region: e.g. for a triangulation whose triangles shall be shaped as on the
-    /// surface. Where the lengths of a unit step depend on one coordinate only ([`SurfaceEval::lengths_depend_on`]),
-    /// the same chart from the lengths along that coordinate ([`Chart::conformal_along`]).
+    /// The conformal chart of the surface over `region` (see [`Chart::conformal`]), the lengths of a unit step along
+    /// u and v each taken at least as its component of `least`, fitted over a grid of `pieces[0]` pieces along u and
+    /// `pieces[1]` along v: e.g. for a triangulation whose triangles shall be shaped as on the surface, with a piece
+    /// per triangle across the region. Where the lengths of a unit step depend on one coordinate only
+    /// ([`SurfaceEval::lengths_depend_on`]), the chart of the finest grid from the lengths along that coordinate
+    /// ([`Chart::conformal_along`]), whatever `pieces`: its grid is one line of values.
     ///
     /// # Preconditions
     /// As for [`Chart::conformal`]; `region` lies in the domain.
     ///
     /// # Cost
-    /// ([`CHART_PIECES`](crate::CHART_PIECES) + 1)² evaluations of the first derivatives on grids
-    /// ([`SurfaceEval::derivatives_on_grid`]); [`CHART_PIECES`] + 1 where the lengths depend on one coordinate only.
-    fn conformal_chart(&self, region: Box2, shortest: f64) -> Chart {
+    /// (`pieces[0]` + 1) · (`pieces[1]` + 1) evaluations of the first derivatives on grids
+    /// ([`SurfaceEval::derivatives_on_grid`]); [`CHART_PIECES`](crate::CHART_PIECES) + 1 where the lengths depend on
+    /// one coordinate only.
+    fn conformal_chart(&self, region: Box2, least: Vec2, pieces: [usize; 2]) -> Chart {
         let lengths = |d: &SurfaceDerivatives| (d.at(1, 0).length(), d.at(0, 1).length());
         match self.lengths_depend_on() {
-            Some(ParameterAxis::U) => Chart::conformal_along(region, shortest, ParameterAxis::U, |u| {
+            Some(ParameterAxis::U) => Chart::conformal_along(region, least, ParameterAxis::U, |u| {
                 lengths(&self.derivatives(u, region.min.y, 1))
             }),
-            Some(ParameterAxis::V) => Chart::conformal_along(region, shortest, ParameterAxis::V, |v| {
+            Some(ParameterAxis::V) => Chart::conformal_along(region, least, ParameterAxis::V, |v| {
                 lengths(&self.derivatives(region.min.x, v, 1))
             }),
-            None => Chart::conformal(region, shortest, |us, vs, out| {
+            None => Chart::conformal(region, least, pieces, |us, vs, out| {
                 self.derivatives_on_grid(us, vs, 1, |i, j, d| out[i * vs.len() + j] = lengths(&d));
             }),
         }
@@ -2557,7 +2560,10 @@ mod tests {
         ];
         for (surface, region) in &cases {
             assert!(surface.lengths_depend_on().is_some(), "{surface}");
-            let general = Chart::conformal(*region, 0.05, |us, vs, out| {
+            // Every parameter line across the region at least 0.05 long.
+            let width = region.max - region.min;
+            let least = Vec2::new(0.05 / width.x, 0.05 / width.y);
+            let general = Chart::conformal(*region, least, [crate::CHART_PIECES; 2], |us, vs, out| {
                 for (i, &u) in us.iter().enumerate() {
                     for (j, &v) in vs.iter().enumerate() {
                         let d = surface.derivatives(u, v, 1);
@@ -2565,7 +2571,8 @@ mod tests {
                     }
                 }
             });
-            let special = surface.conformal_chart(*region, 0.05);
+            // The special case takes the finest grid whatever is asked.
+            let special = surface.conformal_chart(*region, least, [2, 2]);
             let size = (general.to_plane(region.max) - general.to_plane(region.min)).length();
             for i in 0..=8 {
                 for j in 0..=8 {
@@ -2812,7 +2819,7 @@ mod tests {
             radius,
         ));
         let region = Box2::new(Vec2::new(0.0, -3.0), Vec2::new(4.0, 5.0));
-        let chart = cylinder.conformal_chart(region, 0.1);
+        let chart = cylinder.conformal_chart(region, Vec2::new(0.025, 0.0125), [crate::CHART_PIECES; 2]);
         let affine = crate::Chart::affine(Vec2::new(radius, 1.0));
         let origin = region.min;
         for uv in [Vec2::new(1.0, 0.0), Vec2::new(3.5, 4.0), Vec2::new(-1.0, 6.0)] {

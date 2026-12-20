@@ -17,7 +17,6 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod body_mesh;
-mod boundary;
 mod check;
 mod continuity;
 mod curvature;
@@ -30,7 +29,7 @@ mod surface_curvature;
 mod tessellate;
 mod traced;
 
-pub use body_mesh::{BODY_MESH_GROUP, BodyMesh, BodyMeshError};
+pub use body_mesh::{BodyMesh, BodyMeshError};
 pub use check::DeepCheckError;
 pub use continuity::{
     CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
@@ -54,8 +53,6 @@ use pm_geometry::{CombTooth, Continuity, ParameterAxis};
 use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
-
-use crate::boundary::Boundaries;
 
 /// The extension of [`FaceRef`].
 pub trait AnalysisFaceRef {
@@ -84,16 +81,16 @@ pub trait AnalysisFaceRef {
     fn bounding_box(self, frame: &Transform) -> Box3;
 
     /// The mesh of the face at `quality`, as [`Tessellation`] meshes it among all faces of the world, e.g. to inspect
-    /// the mesh of one face without meshing the others. The samples of its edges are decided with the faces of its
-    /// body, as for the tessellation (no edge joins two bodies).
+    /// the mesh of one face without meshing those of other bodies. The face is tessellated with the faces of its body:
+    /// the samples of an edge are those its curve and all its faces ask for, and what a face asks of an edge is known
+    /// only once it is tessellated (no edge joins two bodies).
     ///
     /// # Preconditions
     /// As for [`Tessellation::new`]: the loops of the faces of its body are closed.
     ///
     /// # Cost
-    /// The tessellation of the face, O(points · log points), plus a triangulation of the boundary of every face of
-    /// its body and O(faces of the world) to find them: for several faces of a body [`AnalysisWorld::meshes`] makes
-    /// those triangulations once for all of them.
+    /// The tessellation of every face of its body, per face O(points · log points). For several faces
+    /// [`AnalysisWorld::meshes`] tessellates their bodies once for all of them.
     fn mesh(self, quality: MeshQuality) -> FaceMesh;
 
     /// The normal of the face, out of its material, at the middle in (u, v) of every side of every triangle of a mesh
@@ -214,18 +211,17 @@ pub trait AnalysisEdgeRef {
     fn polyline(self, chord: f64) -> Vec<Vec3>;
 
     /// The parameters, ascending from t0 to t1, at which the meshes of its faces at `quality` sample the edge, so
-    /// that the meshes meet at it, as [`Tessellation::samples`] gives them: decided with the faces of its body. A
-    /// face whose loops lie closer to each other than the chord asks for a finer chord, and a face on a periodic
-    /// surface for the point where the line on which its mesh closes crosses the edge. An edge without faces is
-    /// sampled at the chord of `quality`.
+    /// that the meshes meet at it, as [`Tessellation::samples`] gives them: those of its curve at the chord and the
+    /// angle of the quality, and the halvings its faces ask for, each the middle of two neighbouring samples. A face
+    /// whose loops lie closer to each other than the chord asks for a finer chord. An edge without faces is sampled
+    /// at the chord of `quality`.
     ///
     /// # Preconditions
     /// As for [`AnalysisFaceRef::mesh`], for the faces of the body of the edge.
     ///
     /// # Cost
     /// O(samples) evaluations, and per vertex and other edge there a projection per sample up to the first one off
-    /// it; with faces a triangulation of the boundary of every face of its body and O(faces of the world) to find
-    /// them.
+    /// it; with faces the tessellation of every face of its body.
     fn samples(self, quality: MeshQuality) -> Vec<f64>;
 
     /// The largest distance of the curve of a lane, on its surface, from the curve of the edge at the same parameter
@@ -609,17 +605,16 @@ pub trait AnalysisWorld {
     fn fold_check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
 
     /// The mesh of every face of `faces` at `quality`, in their order: each the mesh [`AnalysisFaceRef::mesh`] gives
-    /// for it, as [`Tessellation`] meshes it among all faces of the world. The samples of the edges are decided once
-    /// with all faces of the bodies of `faces` (no edge joins two bodies), for all of them, e.g. to inspect the meshes
-    /// of a body without meshing the faces of the other bodies.
+    /// for it, as [`Tessellation`] meshes it among all faces of the world. The faces of the bodies of `faces` are
+    /// tessellated together (no edge joins two bodies), once for all of them, e.g. to inspect the meshes of a body
+    /// without meshing the faces of the other bodies.
     ///
     /// # Preconditions
     /// The faces exist; as for [`Tessellation::new`], the loops of the faces of their bodies are closed.
     ///
     /// # Cost
-    /// The tessellation of every face of `faces`, spread over the threads, plus a triangulation of the boundary of
-    /// every face of their bodies, once for all of them (where [`AnalysisFaceRef::mesh`] makes it once per face asked),
-    /// and O(faces of the world) to find them.
+    /// The tessellation of every face of the bodies of `faces`, spread over the threads, once for all of them (where
+    /// [`AnalysisFaceRef::mesh`] tessellates the body of each face asked).
     fn meshes(&self, faces: &[FaceId], quality: MeshQuality) -> Vec<FaceMesh>;
 
     /// The volume, the centroid and the inertia tensor about the centroid (density 1) of the region the faces `faces`
@@ -931,15 +926,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
     }
 
     fn samples(self, quality: MeshQuality) -> Vec<f64> {
-        let Some(lane) = self.lanes().next() else {
+        if self.lanes().next().is_none() {
             return tessellate::edge_samples(self, quality.chord(), quality.angle(), tessellate::SpanSamples::Every);
-        };
-        let faces: Vec<FaceId> = lane.face().body().faces().map(|f| f.id()).collect();
-        let (boundaries, _) = Boundaries::new(self.world(), &faces, quality);
-        boundaries
-            .samples(self.id())
-            .expect("the faces of the body of an edge sample it")
-            .to_vec()
+        }
+        mesh::samples_of(self.world(), self.id(), quality)
     }
 
     fn deviation(self) -> f64 {

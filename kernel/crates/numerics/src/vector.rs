@@ -950,6 +950,43 @@ impl Vec3 {
         sum * HALF
     }
 
+    /// The longest side of the triangle `corners` and the width of the triangle across that side: its height over it,
+    /// twice its area over the side. E.g. to tell a triangle too narrow to matter at a tolerance, whichever way it
+    /// faces.
+    ///
+    /// # Returns
+    /// The length of the longest side and the height over it: a height of 0 for corners on a line, both 0 for three
+    /// corners at one point.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A right triangle with the legs 3 and 4: its longest side is 5 and the height over it 12 / 5.
+    /// let corners = [Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), Vec3::new(0.0, 4.0, 0.0)];
+    /// let (longest, width) = Vec3::longest_side_and_width(corners);
+    /// assert_eq!(longest, 5.0);
+    /// assert!((width - 2.4).abs() < 1e-15);
+    /// ```
+    pub fn longest_side_and_width(corners: [Vec3; 3]) -> (f64, f64) {
+        let longest = crate::compare::largest_exact(
+            (0..3).map(|i| corners[i].dist(corners[(i + 1) % 3])),
+            0.0,
+            "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+        );
+        match compare_exact(
+            longest,
+            0.0,
+            "a length, exactly 0 where the corners of a triangle are one point",
+        ) {
+            Ordering::Greater => (longest, 2.0 * Vec3::area_vector(corners).length() / longest),
+            Ordering::Less | Ordering::Equal => (0.0, 0.0),
+        }
+    }
+
     /// The angle of (x, y) from the x axis, counterclockwise about z, in (−π, π]; 0 for a vector along z. Applied
     /// to the local coordinates of a frame, the angle about its axis: the inverse of `Frame::radial`. The
     /// [`Vec2::azimuth`] of [`Vec3::xy`].
@@ -1199,6 +1236,24 @@ mod tests {
         // A triangle is half the cross product of two of its sides.
         let triangle = [Vec3::ZERO, Vec3::X, Vec3::Y];
         assert_eq!(Vec3::area_vector(triangle), Vec3::new(0.0, 0.0, 0.5));
+    }
+
+    #[test]
+    fn the_longest_side_and_the_width_of_a_triangle_are_its_base_and_its_height() {
+        // Wherever the triangle lies and whichever corner comes first.
+        let corners = [Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), Vec3::new(0.0, 4.0, 0.0)];
+        for first in 0..3 {
+            let turned = [0, 1, 2].map(|k| corners[(first + k) % 3] + Vec3::new(1.0, -2.0, 7.0));
+            let (longest, width) = Vec3::longest_side_and_width(turned);
+            assert!((longest - 5.0).abs() < 1e-14);
+            assert!((width - 2.4).abs() < 1e-14);
+        }
+        // Corners on a line have a longest side and no width; corners at one point have neither.
+        assert_eq!(
+            Vec3::longest_side_and_width([Vec3::ZERO, Vec3::X, Vec3::X * 3.0]),
+            (3.0, 0.0)
+        );
+        assert_eq!(Vec3::longest_side_and_width([Vec3::Y; 3]), (0.0, 0.0));
     }
 
     #[test]

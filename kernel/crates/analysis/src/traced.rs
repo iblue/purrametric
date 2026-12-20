@@ -11,9 +11,8 @@ use pm_numerics::{Box2, Vec3, compare_exact};
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{TraceCanvas, TraceObject, TraceValue};
 
-use crate::boundary::Boundaries;
 use crate::mesh::{FaceMesh, MeshQuality};
-use crate::tessellate::mesh_patch;
+use crate::tessellate::{mesh_patch, tessellate_among};
 
 /// A rectangle of a surface in its parameter plane, drawn as a triangle mesh with the normals of the surface.
 /// Unbounded surfaces (a plane, a cylinder along its axis) need the rectangle from the caller, e.g. the box of a face
@@ -199,10 +198,10 @@ impl TraceValue for TracedWorld {
         let quality = MeshQuality::new(canvas.chord(), canvas.angle());
         let (faces, edges, vertices) = self.drawn();
         let faces: Vec<FaceId> = faces.into_iter().collect();
-        let (_, regions) = Boundaries::new(&self.world, &faces, quality);
-        for (f, region) in regions {
+        let groups = tessellate_among(&self.world, &faces, quality);
+        for f in faces {
             let face = self.world.face(f);
-            let mesh = region.mesh(quality);
+            let mesh = groups.meshes.get(&f).expect("a face drawn is tessellated");
             let object = TraceObject::from(f);
             canvas.name_object(object, face.name().to_text());
             canvas.set_object(Some(object));

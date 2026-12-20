@@ -5,8 +5,9 @@
 //! its region D in the parameter plane of its surface, with the area vector S_u × S_v (negated where (u, v) is
 //! mirrored, i.e. on an `Inward` face). D is integrated in two parts, on the exact surface, not on flat triangles:
 //!
-//! 1. The triangles of the triangulation of the polygons of its loops ([`PlaneRegion`]: the tessellation without
-//!    its refinement), each adaptive with the rule for triangles in its parts in the span areas of the surface,
+//! 1. The triangles of the triangulation of the polygons of its loops ([`PlaneRegion`]: the rim of the tessellation
+//!    without its refinement; on a surface that closes around a period the triangulation closes with it, each
+//!    triangle on the sheets on which its corners are a triangle), each adaptive with the rule for triangles in its parts in the span areas of the surface,
 //!    within which the surface is smooth ([`Quadrature::integrate_triangle_in_cells`]). The triangulation is made in
 //!    a chart of the surface and taken straight in (u, v) by its corners, where a thin triangle can run the other way
 //!    round; each counts with the sign of its orientation, so that they sum to the polygons all the same.
@@ -18,7 +19,7 @@
 //!    and τ in strips between the spans of the curve and the places where an end of a column, on the chord or on the
 //!    curve, passes a joint: every piece of the rule lies where the surface and the curve are smooth.
 //!
-//! Sides that are not on lanes (seams, poles, the rectangle of a face without a bounding loop) are straight in the
+//! Sides that are not on lanes (poles, the ends of the surface of a face without a bounding loop) are straight in the
 //! parameter plane and need no correction. The faces are integrated in parallel and summed in the order of their IDs.
 //!
 //! The polygons of the loops differ from the region by the sagitta of every chord, which subdividing the triangles
@@ -681,7 +682,7 @@ fn face_area(face: FaceRef<'_>, region: &PlaneRegion<'_>, target: f64) -> Result
 /// # Cost
 /// That of [`Surface::joints_in`]; an allocation of the lines.
 fn joints_inside(surface: &Surface, region: Box2) -> Vec<Singularity> {
-    // A line along the rim of the region is crossed by nothing in it, e.g. that of a side along a seam.
+    // A line along the rim of the region is crossed by nothing in it, e.g. that of a side along a pole.
     let mut lines = surface.joints_in(region, EVERY_JOINT_ORDER);
     lines.retain(|line| line.is_inside(region));
     lines

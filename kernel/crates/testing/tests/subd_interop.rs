@@ -9,7 +9,7 @@
 //! the cell. The mesh is inscribed in the surface, so every estimate lies a little inside the true value.
 
 use pm_analysis::prelude::*;
-use pm_geometry::{CurveEval, PCurveEval};
+use pm_geometry::{CurveEval, PCurveEval, Surface};
 use pm_numerics::{Vec3, atan2, sin, sqrt, tan};
 use pm_oriented_geometry::prelude::*;
 use pm_subd::SubdFaces;
@@ -650,7 +650,9 @@ fn the_hollow_pebble_is_closed_and_its_walls_lie_on_the_pebble_and_a_wall_thickn
     let faces: Vec<_> = world.body(state.bodies()[0]).faces().map(|f| f.id()).collect();
     for mesh in world.meshes(&faces, quality) {
         assert!(mesh.complete, "the mesh of every Face meets its quality");
-        points.extend(mesh.points.iter().copied());
+        // The Face at the cut is a plane between the walls; every other Face is a wall.
+        let at_the_cut = matches!(world.face(mesh.face).surface(), Surface::Plane(_));
+        points.extend(mesh.points.iter().map(|&p| (p, at_the_cut)));
         triangles.extend(
             mesh.triangles
                 .chunks(3)
@@ -667,21 +669,27 @@ fn the_hollow_pebble_is_closed_and_its_walls_lie_on_the_pebble_and_a_wall_thickn
         MESH_VOLUME_TOLERANCE,
     );
     // The body is open at the cut and does not reach above it.
-    let top = points.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+    let top = points.iter().map(|(p, _)| p.z).fold(f64::NEG_INFINITY, f64::max);
     assert!(
         (top - CUT_HEIGHT).abs() < OFFSET_TOLERANCE,
         "the highest point of the walls: {top}"
     );
-    // Every point of a Face lies on the surface of the pebble (the outer walls) or a wall thickness inside it (the inner
-    // walls), by the mesh of the cage the generator and the kernel do not share.
+    // Every point of a wall lies on the surface of the pebble (the outer walls) or a wall thickness inside it (the
+    // inner walls), by the mesh of the cage the generator and the kernel do not share; a point of the Face at the cut
+    // lies between the two.
     let pebble = columns_of(&pebble_cage());
     let (mut outer, mut inner) = (0, 0);
-    for p in points {
+    for (p, at_the_cut) in points {
         let distance = pebble.distance_from(p);
         if distance < OFFSET_TOLERANCE {
             outer += 1;
         } else if (distance - WALL).abs() < OFFSET_TOLERANCE {
             inner += 1;
+        } else if at_the_cut {
+            assert!(
+                distance < WALL + OFFSET_TOLERANCE,
+                "the point {p:?} of the cut lies {distance} from the pebble, beyond the walls"
+            );
         } else {
             panic!("the point {p:?} of a wall lies {distance} from the pebble, not 0 and not {WALL}");
         }

@@ -243,8 +243,7 @@ impl SketchLoop {
             }
             points.extend(inner.iter().map(|&t| segment.curve.eval(t).xy()));
         }
-        let splittable = vec![false; points.len()];
-        Polygon { points, splittable }
+        Polygon::closed(points, false)
     }
 
     /// The signed area: positive if the loop runs counterclockwise seen from +z.

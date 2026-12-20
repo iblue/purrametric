@@ -4,17 +4,17 @@
 //! Which points of the meshes are one is decided by the topology, never by a distance. A point of a mesh on a lane is
 //! the sample of its edge the faces of the edge share ([`MeshEdge::samples`]): the first and the last sample are the
 //! vertices of the edge (on a ring both are its first sample), every other sample is a point of the edge of its own.
-//! A point and its further copies in the mesh of a face ([`FaceMesh::copies`]: the two copies of a point on the seam
-//! of a strip, the opposite sides of the rectangle around a torus, the points on one pole) are one point, which is the
+//! A point and its further copies in the mesh of a face ([`FaceMesh::copies`]: the copies of a point a period apart
+//! where the surface closes, the points on one pole) are one point, which is the
 //! point of the vertex or the sample among them if there is one. Every point lies on the object of lowest dimension it
 //! samples: the point of the vertex, else the point of the curve of the edge at the sample, else the point of the
 //! surface of the face at its first copy. A triangle with two corners at one point (the triangles along a pole)
 //! bounds nothing and is left out.
 //!
 //! Why the result is closed: in a solid every edge has two lanes, the meshes of both faces sample it at the same
-//! samples and never split a side on a lane, so every side on a lane runs between two consecutive samples and the
-//! other face has the same side running the other way; inside a face the mesh is one triangulation in which the plane
-//! holds some points more than once, and taking those as one point closes it across the seam and at the poles.
+//! samples, so every side on a lane runs between two consecutive samples and the other face has the same side running
+//! the other way; inside a face the mesh is one triangulation in which the plane holds some points more than once
+//! (the copies along a period, the points on a pole), and taking those as one point closes it there.
 
 use std::collections::BTreeMap;
 
@@ -23,15 +23,10 @@ use pm_geometric_algorithms::TriangleMesh;
 use pm_geometry::CurveEval;
 use pm_numerics::Vec3;
 use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, VertexId};
-use pm_trace::{Module, map_slots};
+use pm_trace::Module;
 
-use crate::boundary::Boundaries;
 use crate::mesh::{FaceMesh, MeshEdge, MeshQuality};
-
-/// The faces meshed together before their meshes are joined into the mesh of the body and dropped: enough to keep
-/// the threads of a large machine busy (a few per thread at 16 to 32 threads), few enough that a group of faces at
-/// the most points a mesh may have (about 10 MB each) stays below 1 GB. Depends on nothing else.
-pub const BODY_MESH_GROUP: usize = 64;
+use crate::tessellate::{self, Groups};
 
 /// Why the mesh of a body is not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,12 +76,12 @@ impl BodyMesh {
     /// tessellation makes them ([`crate::Tessellation`]: the samples of every edge decided once for all faces at it,
     /// every face meshed in the parameter plane of its surface) joined into one mesh by the topology (see the module).
     ///
-    /// Steps: the boundaries of the faces of the body at `quality`; the faces in the order of their names (which do
-    /// not depend on IDs) meshed in groups of [`BODY_MESH_GROUP`], each group in parallel; every mesh joined into the
-    /// mesh of the body and dropped: a sample met first in the body gets a new point (the point of the vertex, or the
-    /// point of the curve of the edge at the sample), a point of the face that samples nothing a new point at its first
-    /// copy, and every triangle takes the points of its corners and is left out if two of them are one point. After
-    /// every group the triangles so far are held against `budget`; at the end the mesh is checked to be closed.
+    /// Steps: the faces of the body tessellated together at `quality`, with the groups they belong to; their meshes
+    /// joined in the order of the names of the faces (which do not depend on IDs) into the mesh of the body: a sample
+    /// met first in the body gets a new point (the point of the vertex, or the point of the curve of the edge at the
+    /// sample), a point of the face that samples nothing a new point at its first copy, and every triangle takes the
+    /// points of its corners and is left out if two of them are one point. After every face the triangles so far are
+    /// held against `budget`; at the end the mesh is checked to be closed.
     ///
     /// # Postconditions
     /// No side is unpaired ([`TriangleMesh::unpaired_sides`]); no triangle has two corners at one point; every point
@@ -100,15 +95,13 @@ impl BodyMesh {
     ///
     /// # Errors
     /// [`BodyMeshError::Incomplete`] with the first face, in the order of the names, whose mesh is not complete;
-    /// [`BodyMeshError::TooLarge`] if the triangles of the faces meshed so far exceed `budget` after a group. A face
-    /// that cannot be meshed (its loops bound no region) and a side left unpaired raise [`BugKind::Inconsistent`] with
-    /// the face.
+    /// [`BodyMeshError::TooLarge`] if the triangles of the faces joined so far exceed `budget`. A face that cannot be
+    /// meshed (its loops bound no region) and a side left unpaired raise [`BugKind::Inconsistent`] with the face.
     ///
     /// # Cost
-    /// The tessellation of every face at `quality`, as for the view (per face O(points · log points), the faces of a
-    /// group in parallel), one group of meshes at a time; O(boundary points · log boundary points) for the samples and
-    /// one evaluation of a curve per sample of an edge; O(triangles · log triangles) for the check. The mesh about 36
-    /// bytes per triangle.
+    /// The tessellation of every face at `quality`, as for the view (per face O(points · log points), the faces in
+    /// parallel), all meshes at once; one evaluation of a curve per sample of an edge; O(triangles · log triangles)
+    /// for the check. The mesh about 36 bytes per triangle.
     pub fn new(body: BodyRef<'_>, quality: MeshQuality, budget: usize) -> Result<BodyMesh, BodyMeshError> {
         assert!(
             body.kind() == BodyKind::Solid,
@@ -119,33 +112,21 @@ impl BodyMesh {
         let mut faces: Vec<FaceRef<'_>> = body.faces().collect();
         faces.sort_by(|a, b| a.name().cmp(b.name()));
         let ids: Vec<FaceId> = faces.iter().map(|f| f.id()).collect();
-        let (boundaries, regions) = Boundaries::new(world, &ids, quality);
-        // The regions come in the order of the face IDs.
-        let in_order: Vec<_> = ids
-            .iter()
-            .map(|f| {
-                let at = regions
-                    .binary_search_by_key(f, |&(face, _)| face)
-                    .expect("a face of the body has a region");
-                &regions[at].1
-            })
-            .collect();
+        let groups = tessellate::tessellate_some(world, &ids, quality);
         let mut joining = Joining {
             body,
-            boundaries: &boundaries,
+            groups: &groups,
             points: Vec::new(),
             triangles: Vec::new(),
             faces: Vec::new(),
             sampled: BTreeMap::new(),
         };
-        for group in in_order.chunks(BODY_MESH_GROUP) {
-            let meshes = map_slots(Module::Analysis, group, |region| region.mesh(quality));
-            for mesh in meshes {
-                if !mesh.complete {
-                    return Err(BodyMeshError::Incomplete(mesh.face));
-                }
-                joining.join(&mesh);
+        for id in &ids {
+            let mesh = groups.meshes.get(id).expect("a face of the body is tessellated");
+            if !mesh.complete {
+                return Err(BodyMeshError::Incomplete(mesh.face));
             }
+            joining.join(mesh);
             if joining.triangles.len() > budget {
                 return Err(BodyMeshError::TooLarge);
             }
@@ -249,7 +230,7 @@ impl BodyMesh {
 /// triangles, and the point of every vertex and sample met so far.
 struct Joining<'w, 'b> {
     body: BodyRef<'w>,
-    boundaries: &'b Boundaries,
+    groups: &'b Groups,
     points: Vec<Vec3>,
     triangles: Vec<[u32; 3]>,
     faces: Vec<(FaceId, u32)>,
@@ -324,8 +305,9 @@ impl Joining<'_, '_> {
     fn sample(&self, lane: &MeshEdge, k: u32) -> Sampled {
         let edge = self.body.world().edge(lane.edge);
         let last = self
-            .boundaries
-            .samples(lane.edge)
+            .groups
+            .samples
+            .get(&lane.edge)
             .expect("the faces of the body sample its edges")
             .len() as u32
             - 1;
@@ -352,8 +334,9 @@ impl Joining<'_, '_> {
             Sampled::Vertex(v) => world.vertex(v).point(),
             Sampled::Sample(e, k) => {
                 let ts = self
-                    .boundaries
-                    .samples(e)
+                    .groups
+                    .samples
+                    .get(&e)
                     .expect("the faces of the body sample its edges");
                 world.edge(e).curve().eval(ts[k as usize])
             }

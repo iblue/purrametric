@@ -124,8 +124,8 @@ fn the_derivatives_on_a_grid_into_the_extension_are_those_of_its_points_to_the_b
 #[test]
 fn the_conformal_chart_of_a_nurbs_surface_is_the_one_from_its_points_to_the_bit() {
     // The chart from the lengths on grids against the chart from the lengths of single evaluations.
-    let point_by_point = |surface: &NurbsSurface, region: Box2, shortest: f64| {
-        Chart::conformal(region, shortest, |us, vs, out| {
+    let point_by_point = |surface: &NurbsSurface, region: Box2, least: Vec2, pieces: [usize; 2]| {
+        Chart::conformal(region, least, pieces, |us, vs, out| {
             for (i, &u) in us.iter().enumerate() {
                 for (j, &v) in vs.iter().enumerate() {
                     let d = surface.derivatives(u, v, 1);
@@ -144,11 +144,16 @@ fn the_conformal_chart_of_a_nurbs_surface_is_the_one_from_its_points_to_the_bit(
         (cap(), unit, 0.05),
     ];
     for (surface, region, shortest) in &cases {
-        assert_eq!(
-            surface.conformal_chart(*region, *shortest),
-            point_by_point(surface, *region, *shortest),
-            "over {region:?}"
-        );
+        // Every parameter line across the region at least `shortest` long.
+        let width = region.max - region.min;
+        let least = Vec2::new(shortest / width.x, shortest / width.y);
+        for pieces in [[crate::CHART_PIECES; 2], [3, 5]] {
+            assert_eq!(
+                surface.conformal_chart(*region, least, pieces),
+                point_by_point(surface, *region, least, pieces),
+                "over {region:?} with {pieces:?} pieces"
+            );
+        }
     }
 }
 
