@@ -36,3 +36,38 @@ fn a_halved_span_has_one_halving_fewer_and_one_with_none_left_is_not_halved() {
     assert!(levels.refined(&[false, true], &[false]).is_none());
     assert!(halved.refined(&[false, false, false], &[true, false]).is_none());
 }
+
+#[test]
+fn the_initial_spline_keeps_the_patch_ends_and_room_for_the_first_refinement() {
+    let sliver = parameter_resolution_at(0.0) / 2.0;
+    let finest = Levels::finest(&[0.0, 1.0]);
+    let grid = [
+        0.0,
+        sliver,
+        finest,
+        0.25,
+        0.5,
+        0.5 + sliver,
+        0.75,
+        1.0 - finest,
+        1.0 - sliver,
+        1.0,
+    ];
+    for periodic in [false, true] {
+        let lines = Levels::initial_lines(&grid, periodic).expect("four distinct spans");
+        assert_eq!(lines, [0.0, 0.25, 0.5, 0.75, 1.0]);
+        assert!(Levels::first(&lines).iter().all(|&left| left > 0));
+    }
+    assert!(Levels::initial_lines(&[0.0, sliver, 0.5, 0.75, 1.0], true).is_err());
+    assert!(Levels::initial_lines(&[0.0, sliver], false).is_err());
+}
+
+#[test]
+fn even_the_last_halving_on_a_short_translated_axis_gives_distinct_knots() {
+    let start = 1.0;
+    let lines = [start, start + 32.0 * parameter_resolution_at(start)];
+    let halvings = Levels::first(&lines)[0];
+    assert!(halvings > 0);
+    let step = (lines[1] - start) / f64::from(1u32 << halvings);
+    assert!(!same_parameter(lines[1], lines[1] - step));
+}

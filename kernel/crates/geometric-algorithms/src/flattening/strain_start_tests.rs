@@ -60,7 +60,7 @@ fn the_first_grid_of_a_start_of_few_cells_is_its_grid_and_the_spline_takes_its_p
     let region = region_of(&sphere, area);
     let start = start(&sphere, area);
     let problem = problem(&sphere, &region, &start, None, false);
-    let (state, levels) = started(&problem);
+    let (state, levels) = started(&problem).expect("a regular grid");
     assert_eq!(
         cells_of(&state.splines[0]),
         (start.us().len() - 1, start.vs().len() - 1)
@@ -83,7 +83,7 @@ fn the_first_grid_of_a_ring_leaves_out_the_lines_its_start_does_not_need() {
     // the window.
     let (surface, region, start, around) = torus_ring();
     let problem = problem(&surface, &region, &start, Some((TAU, around)), false);
-    let (state, _) = started(&problem);
+    let (state, _) = started(&problem).expect("a regular grid");
     let (before, after) = (
         (start.us().len() - 1, start.vs().len() - 1),
         cells_of(&state.splines[0]),
@@ -106,7 +106,7 @@ fn the_first_grid_of_a_flight_keeps_the_lines_its_turn_needs() {
     let region = region_of(&surface, area);
     let start = start(&surface, area);
     let problem = problem(&surface, &region, &start, None, false);
-    let (state, levels) = started(&problem);
+    let (state, levels) = started(&problem).expect("a regular grid");
     let cells = cells_of(&state.splines[0]);
     assert!(cells.0 <= DEVELOPMENT_START_CELLS, "{cells:?}");
     assert!(
@@ -181,7 +181,7 @@ fn the_pole_line_of_a_cap_that_winds_is_the_centre_of_its_turn() {
     assert_eq!(poles[0].at, FRAC_PI_2);
     assert_eq!(poles[0].point, turn.center().expect("a turn about a point"));
 
-    let (state, _) = started(&problem);
+    let (state, _) = started(&problem).expect("a regular grid");
     let spline = &state.splines[0];
     let (nu, nv) = spline.count();
     for i in 0..nu {
@@ -242,7 +242,7 @@ fn the_pole_line_of_a_patch_that_does_not_wind_is_the_mean_of_its_start_there() 
         start.point(Vec2::new(u, below))
     );
 
-    let (state, _) = started(&problem);
+    let (state, _) = started(&problem).expect("a regular grid");
     let spline = &state.splines[0];
     let (nu, nv) = spline.count();
     for i in 0..nu {

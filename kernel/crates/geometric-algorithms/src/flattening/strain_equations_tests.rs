@@ -28,7 +28,7 @@ const AGREEMENT: f64 = 1e-6;
 /// largest, and the column of H against that of the gradient, each entry at the scale √(JᵀJᵢᵢ JᵀJⱼⱼ) that bounds JᵀJ
 /// there, so that the points beyond the patch, which weigh many orders less, are checked as well.
 fn check(problem: &Problem<'_>, stride: usize) {
-    let (state, levels) = started(problem);
+    let (state, levels) = started(problem).expect("a regular grid");
     let mut points = Vec::new();
     for (p, bent) in problem.bent.iter().enumerate() {
         samples(p, bent, &state.splines[p], &levels[p], &mut points).expect("the points of the quadrature");
@@ -177,7 +177,7 @@ fn the_equations_of_a_cap_over_its_pole_are_exact_in_the_one_point_of_its_pole_r
         None,
     );
     let problem = problem(&sphere, &cap, &start, Some((TAU, around)), false);
-    let (state, _) = started(&problem);
+    let (state, _) = started(&problem).expect("a regular grid");
     let unknowns = Unknowns::of(&problem, &state, true);
     assert!(!unknowns.poles[0].is_empty(), "the cap has a pole row");
     check(&problem, 3);

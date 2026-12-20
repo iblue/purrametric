@@ -80,10 +80,11 @@
 //!    its rounding.
 //! 4. **Refinement.** Each bent patch starts as the bicubic spline through the points of its start
 //!    ([`SplineMap::through`]): placed, with every pole line of its grid one point, and where it winds turned back by
-//!    the twist of the start once around, which makes Ψ periodic. Its first grid is the grid of its start with every
+//!    the twist of the start once around, which makes Ψ periodic. The initial spline uses the lines of the start
+//!    that leave room for the first refinement ([`Levels::initial_lines`]). The solve then leaves every
 //!    other line of a direction left out, in u and in v in turns, while the direction has more than
 //!    [`DEVELOPMENT_START_CELLS`] cells and the spline without them holds the start: at the middle of every cell of the
-//!    start on the patch, the strain between its map and that of the spline on all the lines, the length of the
+//!    start on the patch, the strain between its map and that of the initial spline, the length of the
 //!    difference of their derivatives in an orthonormal frame of the tangent plane, is at most [`START_STRAIN`] (beyond
 //!    the patch the surface does not shape the flat). So the first grid is as
 //!    coarse as the start allows, and the solve finds the least on few unknowns before it refines it; and a start that
@@ -119,7 +120,7 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Cholesky, Comparison, LINEAR_RESOLUTION, Motion2, SymmetricEnvelope, TENTH, Twist2, Vec2,
     Vector, bernstein_product_over, bernstein_split_left, bernstein_split_right, classify, compare_exact,
-    gauss_legendre, larger_exact, same_parameter, sqrt,
+    gauss_legendre, larger_exact, larger_tolerance, parameter_resolution_at, same_parameter, sqrt,
 };
 
 use pm_trace::{Counter, Module, Trace, map_slots};
@@ -164,8 +165,8 @@ pub const SPAN_HALVINGS: u32 = 2;
 pub const STRAIN_MAX_STEPS: usize = 60;
 
 /// The strain a first grid of a bent patch may add to its start (step 4 of the module doc): the most by which the
-/// derivatives of the map of the spline through the start on the first grid differ from those of the spline on all the
-/// lines of the start, in an orthonormal frame of the tangent plane. A hundredth: far below the compression at which E
+/// derivatives of the map of the spline through the start on the first grid differ from those of the initial spline,
+/// taken in an orthonormal frame of the tangent plane. A hundredth: far below the compression at which E
 /// stops being convex (its second variation along a shear at the stretch λ in every direction is 2λ² − 1, negative
 /// below 1 / √2), which a grid that cuts short the turns of its start reaches, and small against the strain a solve
 /// takes away. The value matters little: the derivative of a cubic spline through a smooth map is of the third order,
@@ -357,7 +358,7 @@ pub(super) enum StrainError {
 }
 
 /// The halvings still allowed to every column (in u) and row (in v) of knot spans of a bent patch: down to the finest
-/// spans, the extent of the patch in that direction over [`STRAIN_FINEST_CELLS`].
+/// spans, as limited by [`Levels::finest`].
 ///
 /// Invariant: a column's halvings are those of the span of the first grid it lies in ([`Levels::first`]) less the
 /// halvings since; established by [`Levels::first`] and kept by [`Levels::refined`].
@@ -368,23 +369,64 @@ struct Levels {
 }
 
 impl Levels {
+    /// Width at which a span has no halving left along this axis.
+    fn finest(lines: &[f64]) -> f64 {
+        let first = lines[0];
+        let last = lines[lines.len() - 1];
+        // Spans can reach half this width on the last halving. Leave two parameter resolutions
+        // there so that even a rounded midpoint gives distinct knots anywhere along this axis.
+        let resolution = larger_tolerance(parameter_resolution_at(first), parameter_resolution_at(last));
+        larger_tolerance(
+            (last - first) / f64::from(STRAIN_FINEST_CELLS),
+            2.0 * (2.0 * resolution),
+        )
+    }
+
+    /// The halving budget stops at the first width at most as fine as the chosen grid.
+    fn can_halve(width: f64, finest: f64) -> bool {
+        compare_exact(
+            width,
+            finest,
+            "width in the parameter lattice against its inclusive stopping width",
+        ) == Ordering::Greater
+    }
+
+    /// The lines of the integrated development that can carry the initial spline. A short span
+    /// between a Surface break and a patch boundary can be narrower than a single knot interval.
+    /// Keep both endpoints and leave out interior lines that would exhaust the first refinement.
+    /// The integration itself still covers every Surface span.
+    fn initial_lines(lines: &[f64], periodic: bool) -> Result<Vec<f64>, StrainError> {
+        let first = lines[0];
+        let last = lines[lines.len() - 1];
+        let finest = Self::finest(lines);
+        let mut kept = Vec::with_capacity(lines.len());
+        kept.push(first);
+        let mut previous = first;
+        for &line in &lines[1..lines.len() - 1] {
+            if Self::can_halve(line - previous, finest) && Self::can_halve(last - line, finest) {
+                kept.push(line);
+                previous = line;
+            }
+        }
+        kept.push(last);
+        if !Self::can_halve(last - first, finest) || (periodic && kept.len() <= SPLINE_MAP_SUPPORT) {
+            return Err(StrainError::NotComputed);
+        }
+        Ok(kept)
+    }
+
     /// The halvings allowed to the spans between the lines `lines` of one direction of a first grid: per span the
-    /// fewest that bring it to no more than the extent of the lines over [`STRAIN_FINEST_CELLS`].
+    /// fewest that bring it to no more than [`Levels::finest`].
     ///
     /// # Preconditions
     /// At least two lines, ascending.
     fn first(lines: &[f64]) -> Vec<u32> {
-        let finest = (lines[lines.len() - 1] - lines[0]) / f64::from(STRAIN_FINEST_CELLS);
+        let finest = Self::finest(lines);
         lines
             .windows(2)
             .map(|pair| {
                 let (mut width, mut halvings) = (pair[1] - pair[0], 0);
-                while compare_exact(
-                    width,
-                    finest,
-                    "widths of spans halved exactly against their finest; at equality the span is that fine",
-                ) == Ordering::Greater
-                {
+                while Self::can_halve(width, finest) {
                     width /= 2.0;
                     halvings += 1;
                 }
@@ -705,7 +747,7 @@ struct TieLinearization {
 /// derivatives of the surfaces per point of the quadrature on the patches, and a test of the boundary per part of a
 /// span it crosses; per round of the ties a solve; per grid and cell on a patch a proof of det J.
 pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
-    let (state, mut levels) = started(problem);
+    let (state, mut levels) = started(problem)?;
     let (mut state, _) = solved(problem, state, &levels)?;
     unfolded(problem, &state)?;
     // The first refinement halves every span; each further one the columns and rows where a map still changed.
@@ -717,10 +759,10 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
     let (quadrature, maps) = loop {
         let mut finer = state.clone();
         for (p, spline) in finer.splines.iter_mut().enumerate() {
-            *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
             levels[p] = levels[p]
                 .refined(&marked[p].0, &marked[p].1)
                 .ok_or(StrainError::NotComputed)?;
+            *spline = spline.refined_lines(&marked[p].0, &marked[p].1);
         }
         let points: usize = finer.splines.iter().map(|s| s.points().len()).sum();
         if points > STRAIN_MAX_POINTS {
@@ -796,7 +838,7 @@ fn unfolded(problem: &Problem<'_>, state: &State) -> Result<Vec<GridMap>, Strain
 }
 
 /// The start of the solve of `problem` (step 4 of the module doc): per bent patch the spline through its start
-/// ([`start_spline`]) on its first grid, the lines of the grid of its start of which every other one of a direction
+/// ([`start_spline`]) on its first grid, the refinable lines of its start of which every other one of a direction
 /// is left out, in u and in v in turns, while the direction has more than [`DEVELOPMENT_START_CELLS`] cells and the
 /// spline without them holds the start ([`holds_start`]); the rigid components at their places and R at its start;
 /// and per bent patch the halvings its first grid allows ([`Levels::first`]).
@@ -804,11 +846,14 @@ fn unfolded(problem: &Problem<'_>, state: &State) -> Result<Vec<GridMap>, Strain
 /// # Preconditions
 /// Those of [`solve`].
 ///
+/// # Errors
+/// [`StrainError::NotComputed`] if a patch cannot support a refinable spline.
+///
 /// # Cost
 /// Per bent patch and grid tried, at most the halvings of the cells of its start in u and in v together, a spline
 /// through the start on it and its derivatives at the middle of every cell of the start; once an evaluation of the
 /// surface there.
-fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
+fn started(problem: &Problem<'_>) -> Result<(State, Vec<Levels>), StrainError> {
     assert!(!problem.bent.is_empty(), "a problem of least strain has a bent patch");
     let turn = match problem.holonomy {
         Holonomy::Identity => {
@@ -837,7 +882,11 @@ fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
             );
         }
         let poles = pole_lines(bent, turn);
-        let mut lines = [bent.start.us().to_vec(), bent.start.vs().to_vec()];
+        let periodic = bent.window.map(|w| w.axis);
+        let mut lines = [
+            Levels::initial_lines(bent.start.us(), periodic == Some(0))?,
+            Levels::initial_lines(bent.start.vs(), periodic == Some(1))?,
+        ];
         let mut spline = start_spline(bent, &poles, &lines);
         let held = held_of(bent, turn, &spline);
         loop {
@@ -872,7 +921,7 @@ fn started(problem: &Problem<'_>) -> (State, Vec<Levels>) {
             .collect(),
         turn,
     };
-    (state, levels)
+    Ok((state, levels))
 }
 
 /// A line of the grid of the start of a bent patch on a pole of its surface, as the solve takes it: one point.

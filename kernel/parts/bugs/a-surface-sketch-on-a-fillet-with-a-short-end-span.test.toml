@@ -1,0 +1,12 @@
+description = "A Surface Sketch on the fillet where a Surface span ends beside the boundary must flatten the Face and leave the solid unchanged."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 41
+edges = 93
+vertices = 54
+genus = 0
+volume = 1056663.8517281485
+area = 65755.66127366867
+centroid = [0.00000000003497188017777353, -37.557819345937006, 0.31513021879276787]
