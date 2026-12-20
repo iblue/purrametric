@@ -839,6 +839,9 @@ mod tests {
         // The points at a distance come from geodesics, accurate to their own tolerance: over a span between a quarter of
         // the ellipse and an end beside it that is not longer than that they do not advance by more than they may miss.
         // The span of the offset is the span of the curve times the spread, small inward of a bent curve.
+        // Beside values from about 7e-8 to 1.4e-7 rad are left out: there the piece of the offset of the first case (a
+        // spread of 61) is 1.0e-6 to 2.0e-6 mm long, longer than the accuracy, so the fit keeps it as a span, and the
+        // spline is irregular in that span while the spans beside it are still coarse, round after round.
         let torus = Surface::Torus(pm_geometry::Torus::new(frame(), 20.0, 8.0));
         let sphere = Surface::Sphere(Sphere::new(frame(), 10.0));
         let ellipse = |size: f64| PCurve::Ellipse2(Ellipse2::new(axes(Vec2::new(0.3, 0.2)), size, 0.6 * size));

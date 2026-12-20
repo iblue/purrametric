@@ -811,8 +811,9 @@ fn refine<P: FitPoint>(
 
 /// The failure of a refinement whose spline cannot be built: the halving brought two knots within the parameter
 /// resolution ([`NurbsError::KnotsTooClose`]), or the least squares gave a spline that is not regular
-/// ([`NurbsError::Singular`]; the fit of a smooth curve is regular, so it would not converge either). Both mean that
-/// the refinement cannot reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
+/// ([`NurbsError::Singular`] after [`FIT_IRREGULAR_HALVINGS`] rounds in a row: at a jump or a standstill of the exact
+/// curve, or in a span a little longer than the accuracy beside long spans that are still coarse, see [`Nurbs::fit`]).
+/// Both mean that the refinement does not reach [`FIT_ACCURACY`], [`SolveError::NotConverged`]. Every other [`NurbsError`] is a bug: a
 /// fit builds ordered knots with admissible multiplicities and the corresponding number of control points.
 ///
 /// # Preconditions
@@ -908,8 +909,11 @@ impl<P: FitPoint> Nurbs<P> {
     /// # Errors
     /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans would be needed, if halving would bring two
     /// knots within the parameter resolution, or if more than [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a spline
-    /// that is not regular: the refinement cannot reach the accuracy, e.g. at a jump of `exact`; the error of `exact`
-    /// where it fails; [`SolveError::Singular`] if the least squares have no unique solution.
+    /// that is not regular: at a jump or a standstill of `exact` the refinement cannot reach the accuracy, and a smooth
+    /// curve can fail so too where a break keeps a piece only a little longer than the accuracy beside long spans:
+    /// while those are still coarse, the least-squares spline can be irregular in the short span round after round,
+    /// as halving every span keeps the ratio of their lengths. The error of `exact` where it fails;
+    /// [`SolveError::Singular`] if the least squares have no unique solution.
     ///
     /// # Cost
     /// As for the fits of procedural geometry: a few rounds of the normal equations, `exact` at
@@ -1051,7 +1055,8 @@ pub const FIT_STALLED_HALVINGS: usize = 3;
 /// A spline too coarse for a steep stretch can stand still between its knots although the curve never does, and then
 /// only says that the spans are too long. The curve of a rim on a round whose ball pivots about it, with u moving
 /// thousands of times as fast as the parameter of the rim, can be irregular once at a coarse number of spans and meet
-/// the accuracy later. A jump or a real standstill of the exact curve is irregular round after round. Three, as for a
+/// the accuracy later. A jump or a real standstill of the exact curve is irregular round after round, and so can be a
+/// span a little longer than the accuracy beside long coarse ones ([`Nurbs::fit`]). Three, as for a
 /// stall of a refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
@@ -1848,6 +1853,80 @@ mod tests {
     /// A helix of radius 5 and pitch 3.
     fn helix(t: f64) -> Vec3 {
         Vec3::new(5.0 * cos(t), 5.0 * sin(t), 3.0 * t / TAU)
+    }
+
+    /// The same spline: equal knots and control points, and the same deviation.
+    fn assert_same_fit<P: FitPoint + PartialEq + std::fmt::Debug>(
+        special: Result<(Nurbs<P>, f64), SolveError>,
+        general: Result<(Nurbs<P>, f64), SolveError>,
+    ) {
+        let ((special, a), (general, b)) = (special.expect("a smooth curve"), general.expect("a smooth curve"));
+        assert!(a <= FIT_ACCURACY, "{a}");
+        assert_eq!(a, b);
+        assert_eq!(special.knots().knots(), general.knots().knots());
+        assert_eq!(special.knots().is_periodic(), general.knots().is_periodic());
+        assert_eq!(special.points(), general.points());
+    }
+
+    #[test]
+    fn a_fit_leaves_out_a_break_that_bounds_a_piece_within_its_accuracy() {
+        // The helix runs at a speed of about 5: a tenth of the accuracy along it is a short piece, three times the
+        // accuracy a long one. The fit from breaks with a short piece is the fit from the breaks without it.
+        let short = 0.02 * FIT_ACCURACY;
+        let quarter = TAU / 4.0;
+        let open = |extra: &[f64], without: &[f64]| {
+            let mut with: Vec<f64> = breaks(4, TAU).into_iter().filter(|t| !without.contains(t)).collect();
+            with.extend_from_slice(extra);
+            with.sort_by(f64::total_cmp);
+            with
+        };
+        for (special, general) in [
+            // The range ends beyond a break, starts before one, or a break lies beside another inside it.
+            (open(&[TAU + short], &[]), open(&[TAU + short], &[TAU])),
+            (open(&[-short], &[]), open(&[-short], &[0.0])),
+            (open(&[quarter + short], &[]), open(&[], &[])),
+        ] {
+            assert_same_fit(
+                Nurbs::fit(special.clone(), |t| Ok(helix(t)), distance),
+                Nurbs::fit(general.clone(), |t| Ok(helix(t)), distance),
+            );
+            let derivative = |t: f64| Vec3::new(-5.0 * sin(t), 5.0 * cos(t), 3.0 / TAU);
+            let (t0, t1) = (special[0], special[special.len() - 1]);
+            let ends = [[helix(t0), derivative(t0)], [helix(t1), derivative(t1)]];
+            assert_same_fit(
+                Nurbs::fit_with_ends(special, ends, |t| Ok(helix(t)), distance),
+                Nurbs::fit_with_ends(general, ends, |t| Ok(helix(t)), distance),
+            );
+        }
+        // Closed: a break just after the start of the period, or just before its end.
+        let plane = |t: f64| Vec2::new(t, 3.0 * t / TAU + 0.4 * sin(2.0 * t));
+        let winding = plane(TAU) - plane(0.0);
+        let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
+        for extra in [short, TAU - short] {
+            let mut special = breaks(4, TAU);
+            special.push(extra);
+            special.sort_by(f64::total_cmp);
+            assert_same_fit(
+                Nurbs::fit_closed(special, winding, |t| Ok(plane(t)), measure),
+                Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure),
+            );
+        }
+    }
+
+    #[test]
+    fn a_fit_keeps_a_break_that_bounds_a_piece_longer_than_its_accuracy_or_one_that_comes_back() {
+        // Three times the accuracy along the helix beyond its last break: the break stays a knot.
+        let long = 0.6 * FIT_ACCURACY;
+        let mut beyond = breaks(4, TAU);
+        beyond.push(TAU + long);
+        let (fit, error) = Nurbs::fit(beyond, |t| Ok(helix(t)), distance).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        assert!(fit.knots().knots().contains(&TAU), "{:?}", fit.knots().knots());
+        // A whole circle ends where it starts, but its middle lies across it: the break after it stays.
+        let circle = |t: f64| Ok(Vec3::new(cos(t), sin(t), 0.0));
+        let (fit, error) = Nurbs::fit(vec![0.0, TAU, TAU + 1.0], circle, distance).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        assert!(fit.knots().knots().contains(&TAU), "{:?}", fit.knots().knots());
     }
 
     #[test]

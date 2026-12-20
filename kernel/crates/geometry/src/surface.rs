@@ -44,6 +44,11 @@ use crate::straight_surface::StraightSurface;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
 
+/// How far in space the breaks beside a kink lie from the crossing ([`Surface::breaks_at_kinks`]): twice the accuracy
+/// of a fit. A fit leaves out a break that bounds a piece within its accuracy ([`crate::fit_breaks`]); at twice it
+/// each piece stays longer than that by a margin for the speed measured on each side.
+const KINK_BREAK_DISTANCE: f64 = 2.0 * FIT_ACCURACY;
+
 /// The places along a pole, besides its start, at which the normals there are compared to decide whether the surface
 /// is smooth at it ([`Surface::is_smooth_at_pole`]): the ends, the middle and the quarters of the range. The normals
 /// at an apex differ everywhere along it, so a few places suffice. Depends on nothing else.
@@ -639,8 +644,11 @@ impl Surface {
 
     /// The breaks of a fit of the places `exact` gives on the surface ([`Surface::fit_pcurve`]), `breaks` with those at its
     /// kinks: where the places cross a line across which the first derivatives of the surface jump, a curve that is
-    /// smooth in space turns or changes its speed in the parameter plane. At the crossing and [`FIT_ACCURACY`] before and
-    /// behind it, so that the fit turns between the three. Only an offset surface and a straight surface have such
+    /// smooth in space turns or changes its speed in the parameter plane. At the crossing and at a chord of
+    /// `KINK_BREAK_DISTANCE` in space before and behind it, each by the speed on its side, so that the fit turns between
+    /// the three and keeps them. A side gets no break where the curve stands still on it, or where the break would lie
+    /// outside the range of `breaks`; no break at all where the places around the crossing stand still. Only an offset
+    /// surface and a straight surface have such
     /// lines inside a face ([`OffsetSurface`]: a joint of its base one order lower; [`StraightSurface`]: beyond its box
     /// a joint of its base one order lower).
     ///
@@ -659,7 +667,7 @@ impl Surface {
     ///
     /// # Cost
     /// Nothing on any other surface; on an offset or a straight surface [`FIT_SAMPLES_PER_SPAN`] places per span, the
-    /// singular lines over them, and a bisection per crossing.
+    /// singular lines over them, and a bisection and three places per crossing.
     pub fn breaks_at_kinks(
         &self,
         breaks: Vec<f64>,
@@ -713,8 +721,22 @@ impl Surface {
                         let q = exact(from)?;
                         self.eval(q.x, q.y)
                     }) / (t - from);
-                    if let Some(step) = parameter_step(FIT_ACCURACY, speed) {
-                        crossings.extend([behind - step, behind, behind + step]);
+                    if let Some(guess) = parameter_step(FIT_ACCURACY, speed) {
+                        let at = |s: f64| exact(s).map(|q| self.eval(q.x, q.y));
+                        let centre = at(behind)?;
+                        crossings.push(behind);
+                        for sign in [-1.0, 1.0] {
+                            let probe = behind + sign * guess;
+                            let within = compare_parameters(breaks[0], probe) == Comparison::Less
+                                && compare_parameters(probe, breaks[breaks.len() - 1]) == Comparison::Less;
+                            if !within {
+                                continue;
+                            }
+                            let chord = centre.dist(at(probe)?);
+                            if let Some(step) = parameter_step(KINK_BREAK_DISTANCE, chord / guess) {
+                                crossings.push(behind + sign * step);
+                            }
+                        }
                     }
                 }
                 last = Some((t, here));
