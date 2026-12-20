@@ -1,0 +1,16 @@
+description = "Offsetting a Face by 2 mm after cutting the bin stops at a collapse. Keep the input solid."
+
+[fails]
+feature = "MoveFace 11"
+error = "Operation.Offset.Collapses"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 187
+edges = 426
+vertices = 240
+genus = 1
+volume = 52405.52168688981
+area = 33816.96407476291
+centroid = [-0.3021753833368877, -0.1828661035141656, 7.092822892077026]

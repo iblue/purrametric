@@ -1,0 +1,89 @@
+{
+  "test": "bugs/through-cut-at-a-tangency-on-a-sphere",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Extrude 1",
+    "error": "Parameter.NothingRemoved"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 1,
+      "edges": 0,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 523598.775706121,
+      "area": 31415.9265402108,
+      "centroid": [
+        -9.318031293989749e-16,
+        2.23632751055754e-15,
+        -7.4544250351918e-16
+      ],
+      "min": [
+        -50.00000000343208,
+        -50.00000000343208,
+        -50.00000000343208
+      ],
+      "max": [
+        50.00000000343208,
+        50.00000000343208,
+        50.00000000343208
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 2,
+        "MatrixRounds": 10
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "BandParts": 11,
+        "CandidatePairs": 1,
+        "Classifications": 1,
+        "CurveEvaluations": 324742,
+        "CurveSurfaceIntersections": 23,
+        "FaceIntersections": 1,
+        "Fits": 17,
+        "IsolationParts": 314229,
+        "LeafCopies": 2,
+        "MarchingSteps": 342,
+        "MatrixRounds": 494,
+        "NewtonSolves": 1215,
+        "NewtonSteps": 1353,
+        "NotConverged": 32,
+        "Projections": 1454,
+        "RootSteps": 1877,
+        "SubdivisionPairs": 1199,
+        "SurfaceEvaluations": 23315,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

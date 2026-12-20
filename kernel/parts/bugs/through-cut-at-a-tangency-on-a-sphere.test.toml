@@ -1,0 +1,16 @@
+description = "A through cut on both sides of the sketch meets the sphere at a tangency. Check the current refusal and the intact sphere of radius 50 mm."
+
+[fails]
+feature = "Extrude 1"
+error = "Parameter.NothingRemoved"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 0
+vertices = 0
+genus = 0
+volume = 523598.775706121
+area = 31415.9265402108
+centroid = [-0.0000000000000009318031293989749, 0.00000000000000223632751055754, -0.00000000000000074544250351918]

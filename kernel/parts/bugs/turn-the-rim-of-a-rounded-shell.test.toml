@@ -1,0 +1,12 @@
+description = "Move the rim of the 10 mm shell by 1 mm and turn it through 56 degrees about its local x axis. The result remains one closed solid."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 18
+vertices = 12
+genus = 0
+volume = 203044.04000919452
+area = 46014.1389038128
+centroid = [33.791489178829885, -50.625954199274744, 55.67334783997407]

@@ -1,0 +1,12 @@
+description = "The 10 mm blind cut removes material from the rounded Sweep and leaves one solid of genus one."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 29
+edges = 77
+vertices = 49
+genus = 1
+volume = 796002.8626216162
+area = 99871.55812062559
+centroid = [-36.82943232542133, 3.627628200714158, -1.2475915078747724]

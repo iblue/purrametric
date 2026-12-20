@@ -1,0 +1,12 @@
+description = "Hollow the grip inward by 2 mm through three Faces. The subsequent cuts, lip and drafts leave a single solid of genus five."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 120
+edges = 284
+vertices = 168
+genus = 5
+volume = 57677.95728670647
+area = 59123.34049318754
+centroid = [-0.3933022060771876, -22.330648835710605, 18.696740817842375]

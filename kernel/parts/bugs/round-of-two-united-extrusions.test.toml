@@ -1,0 +1,12 @@
+description = "A 2 mm round follows the four 8 mm rounds on the union of two extrusions. It trims the solid without opening a hole."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 57
+vertices = 36
+genus = 0
+volume = 140427.4780767965
+area = 32285.700320664502
+centroid = [1.804362958128773, -3.5991505867467826, 0.2300634195849134]

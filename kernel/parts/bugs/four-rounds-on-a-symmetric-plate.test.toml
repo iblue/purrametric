@@ -1,0 +1,12 @@
+description = "Four 3 mm rounds on a plate of thickness 7 mm preserve the centre and the through hole. The reference solid has 23 Faces and 62 Edges."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 62
+vertices = 40
+genus = 1
+volume = 25899.293251550534
+area = 11369.093006119549
+centroid = [0.000000000000005437436327302904, 0.000000000000004582937658581821, 3.5]

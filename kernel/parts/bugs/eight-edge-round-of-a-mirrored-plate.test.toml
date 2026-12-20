@@ -1,0 +1,16 @@
+description = "The 3 mm round of eight Edges on the cut plate stops at an unresolved section and leaves the plate intact."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.UnresolvedSection"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 31
+vertices = 16
+genus = 0
+volume = 124508.9279408425
+area = 17039.049842088112
+centroid = [1.8527721726380795, -0.0000000000000022342156731079607, -0.0000000000000010632172594501468]

@@ -1,0 +1,130 @@
+{
+  "test": "bugs/extend-a-trimmed-loft-to-a-self-intersection",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 7,
+    "name": "ExtendSurface 1",
+    "error": "Operation.Extend.CrossesItself"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 9,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 25921.01590601222,
+      "centroid": [
+        0.0,
+        4.0246867277838945,
+        53.139808296185926
+      ],
+      "min": [
+        -49.59990148811081,
+        -41.55052803254302,
+        -0.18041453447327357
+      ],
+      "max": [
+        49.59990148811081,
+        49.59990148811081,
+        106.46003112684512
+      ],
+      "faceNames": [
+        "Fillet 3 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 811,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BandParts": 1,
+        "BlendSections": 129,
+        "Classifications": 14,
+        "CurveEvaluations": 13831,
+        "CurveSurfaceIntersections": 11,
+        "Fits": 3,
+        "IsolationParts": 90,
+        "LeafCopies": 21,
+        "MarchingSteps": 96,
+        "MatrixRounds": 70,
+        "NewtonSolves": 1183,
+        "NewtonSteps": 1164,
+        "Projections": 870,
+        "RootSteps": 656,
+        "SurfaceEvaluations": 7209,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 959,
+        "LeafCopies": 10,
+        "NewtonSolves": 52,
+        "NewtonSteps": 65,
+        "Projections": 108,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 624
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 437,
+        "LeafCopies": 17,
+        "NewtonSolves": 43,
+        "NewtonSteps": 61,
+        "Projections": 79,
+        "RootSteps": 9,
+        "SurfaceEvaluations": 280
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 16571582,
+        "Fits": 1,
+        "LeafCopies": 5,
+        "MatrixRounds": 3468,
+        "NewtonSolves": 10,
+        "NewtonSteps": 21,
+        "Projections": 32,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 8284115
+      }
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+description = "Uniting the rounded solid with its mirror doubles the volume and puts the centroid on the plane y = -40 mm."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 34
+edges = 80
+vertices = 48
+genus = 1
+volume = 1106636.6216419968
+area = 92520.77370737142
+centroid = [-0.39685921297631066, -40.0, 20.68150288662173]

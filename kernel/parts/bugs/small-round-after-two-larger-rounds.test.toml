@@ -1,0 +1,12 @@
+description = "A 1 mm round follows rounds of 12 and 4 mm on the chamfered solid. It removes material and leaves one solid."
+
+[[bodies]]
+name = "Extrude 4 · Body()"
+shells = 1
+faces = 46
+edges = 112
+vertices = 70
+genus = 0
+volume = 7170608.675781227
+area = 356665.6169917489
+centroid = [-6.24788699780872, -0.2341540041892099, 0.7886111028044064]

@@ -1,0 +1,5 @@
+description = "A twelve-piece G0 boundary on the cut Loft gives a patch off its Edges. The two sheets survive the refusal."
+
+[fails]
+feature = "MeowNurbs 2"
+error = "Operation.Meow.OffEdges"

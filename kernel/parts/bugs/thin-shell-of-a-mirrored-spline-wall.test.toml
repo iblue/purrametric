@@ -1,0 +1,20 @@
+description = "Removing the two mirrored spline Faces for a 0.1 mm inward Hollow stops at a split Vertex and leaves the input intact."
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.VertexSplits"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 40
+edges = 96
+vertices = 58
+genus = 0
+volume = 7488.856554038984
+area = 8043.5379915153335
+centroid = [0.0000000000002788872028974584, -23.838327472043353, 21.60122911810487]
+
+# One second allows for machine load on the mirrored spline wall.
+[budget.time_ms]
+"Hollow 1" = 1000

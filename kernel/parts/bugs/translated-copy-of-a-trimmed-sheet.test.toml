@@ -1,0 +1,19 @@
+description = "Copy the trimmed sheet 10 mm along z. Both sheets have one Face with the same area and boundary counts."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 16
+vertices = 16
+genus = 0
+area = 6081.322399090423
+
+[[bodies]]
+name = "Transform 1 · Copy(Revolve 1 · Body())"
+shells = 1
+faces = 1
+edges = 16
+vertices = 16
+genus = 0
+area = 6081.322399090423

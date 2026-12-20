@@ -1,0 +1,14 @@
+description = "Extending the boundary of the rounded Loft by 64 mm would cross the sheet itself. Keep the four original Faces."
+
+[fails]
+feature = "ExtendSurface 1"
+error = "Operation.Extend.CrossesItself"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 9
+genus = 0
+area = 25921.01590601222
