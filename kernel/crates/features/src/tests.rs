@@ -731,6 +731,27 @@ pub(crate) fn circle(x: f64, y: f64, r: f64) -> Vec<SketchEdit> {
     ]
 }
 
+/// The edits of an ellipse about (x, y) with the semi-axis `a` along x and `b` along y: its centre and the ends of its
+/// two semi-axes (edits 0–2) and the ellipse (3).
+pub(crate) fn ellipse(x: f64, y: f64, a: f64, b: f64) -> Vec<SketchEdit> {
+    let point = |px: f64, py: f64| SketchEdit::AddPoint {
+        position: Vec3::new(px, py, 0.0),
+    };
+    vec![
+        point(x, y),
+        point(x + a, y),
+        point(x, y + b),
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Ellipse(pm_sketch::EllipseEntity {
+                center: created(0),
+                major: created(1),
+                minor: created(2),
+            }),
+            construction: false,
+        },
+    ]
+}
+
 /// The reference to a face of the state at `at` whose name has the role `role`.
 pub(crate) fn face_reference(part: &Part, at: usize, role: Token) -> Reference {
     let state = part.state_after(at).expect("computed");

@@ -532,6 +532,27 @@ impl Curve {
         }
     }
 
+    /// True if the curve continues past the parameter length `length` by repeating its shape, moved by a constant
+    /// vector: its repeat is `length` within the parameter resolution ([`CurveEval::repeat`]), as that of a closed
+    /// curve over one period. So a curve that repeats over the range of an edge runs on across either end of the range
+    /// without a seam. False for a curve that does not repeat, e.g. a NURBS curve that closes only over its knots.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert!(circle.repeats_over(std::f64::consts::TAU) && !circle.repeats_over(5.0) && !line.repeats_over(5.0));
+    /// ```
+    pub fn repeats_over(&self, length: f64) -> bool {
+        self.repeat().is_some_and(|r| same_parameter(r, length))
+    }
+
     /// The range of the curve that a search for its nearest point covers where the search has no start value, as a
     /// surface made from the curve searches it ([`SurfaceEval::defined_region`] of an extrusion or a sweep): one period
     /// [start, start + P] of a periodic curve (e.g. from the place of the profile on the spine of a sweep, which a
@@ -1585,6 +1606,31 @@ mod tests {
         Curve::Nurbs(Arc::new(
             NurbsCurve::new(Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic"),
         ))
+    }
+
+    #[test]
+    fn a_curve_repeats_over_its_period_and_a_curve_closed_only_over_its_knots_does_not() {
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            2.0,
+        ));
+        assert!(circle.repeats_over(TAU));
+        assert!(!circle.repeats_over(PI) && !circle.repeats_over(TAU + 1e-6));
+        // A clamped cubic from a point back to it: closed over its knots, beyond them along its end tangents.
+        let closed = bezier([Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::ZERO]);
+        assert!(closed.eval(0.0).coincides(closed.eval(1.0), 0.0));
+        assert!(!closed.repeats_over(1.0));
+        // The line once around a cylinder in its parameter plane carried into space: a circle, which repeats.
+        let cylinder = Surface::Cylinder(crate::Cylinder::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            3.0,
+        ));
+        let around = PCurve::Line2(crate::Line2::new(
+            pm_numerics::Vec2::new(0.0, 1.0),
+            pm_numerics::Vec2::new(1.0, 0.0),
+        ));
+        let wound = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, around)));
+        assert!(wound.repeats_over(TAU) && !wound.repeats_over(PI));
     }
 
     #[test]

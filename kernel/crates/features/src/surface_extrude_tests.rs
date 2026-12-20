@@ -1,16 +1,18 @@
 //! Tests of the Extrude of a Surface Sketch: the pieces of its Faces under its regions thickened along their normals,
-//! raised, sunk, as a body of their own, and the options that need a plane, which it refuses.
+//! raised, sunk, as a body of their own, and the options that need a plane and the region inside a closed curve through
+//! a pole, which it refuses.
 
 use pm_analysis::prelude::*;
 use pm_naming::{NameBody, Reference, Token};
 use pm_numerics::LINEAR_RESOLUTION;
+use pm_operations::ThickenError;
 use pm_sketch::SketchError;
 
-use crate::surface_sketch_tests::{RADIUS, sketch_on_cylinder};
+use crate::surface_sketch_tests::{DOME_RADIUS, RADIUS, dome, pole_of_dome, sketch_on_cylinder, surface_sketch};
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::{
     Draft, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeaturesReference,
-    OperationKind, ParameterError, Part,
+    OperationError, OperationKind, ParameterError, Part,
 };
 
 /// The depth of the extrusions, below the radius of the cylinder of [`sketch_on_cylinder`].
@@ -304,5 +306,64 @@ fn the_depth_lies_on_the_region_along_the_normal_the_way_it_goes() {
         assert!((outwards - if flip { -1.0 } else { 1.0 }).abs() < 1e-9, "{frame:?}");
         assert_eq!(rate, 1.0);
         part.remove(at);
+    }
+}
+
+#[test]
+fn a_closed_curve_through_the_pole_of_a_dome_runs_from_a_vertex_there_around_to_it_and_has_no_side() {
+    // An ellipse of 1.5 by 0.5 whose flat side touches the pole of the dome, the origin of the Surface Sketch. Its one
+    // piece starts and ends at the pole, where the parameters of the sphere jump: its curve in the parameter plane does
+    // not repeat over its range, so its Edge is no ring but runs from a Vertex at the pole around to it.
+    let (mut part, at, dome) = dome();
+    let (pole, _) = pole_of_dome(&part, at, &dome);
+    let (sketch, _) = surface_sketch(&mut part, vec![dome], pole, &crate::tests::ellipse(0.0, 0.5, 1.5, 0.5))
+        .expect("the ellipse lies on the dome");
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let regions = entry.regions_on_faces().expect("on Faces");
+    assert_eq!(regions.regions().len(), 2);
+    let world = regions.world();
+    let inside = regions
+        .regions()
+        .iter()
+        .min_by_key(|r| r.bounds.len())
+        .expect("two regions");
+    let [(face, _)] = inside.faces[..] else {
+        panic!("one Face: {:?}", inside.faces)
+    };
+    let lanes: Vec<_> = world.face(face).lanes().map(|lane| lane.edge()).collect();
+    let [edge] = lanes[..] else {
+        panic!("one Lane: {}", lanes.len())
+    };
+    let vertex = edge.start().expect("a Vertex");
+    assert_eq!(edge.end().map(|v| v.id()), Some(vertex.id()));
+    let top = pm_numerics::Vec3::new(0.0, DOME_RADIUS, 0.0);
+    assert!(vertex.point().coincides(top, LINEAR_RESOLUTION), "{:?}", vertex.point());
+    assert!(!edge.repeats_over_range());
+    // The Face inside closes at the pole by its move along it: with the Faces outside it is the hemisphere.
+    let area: f64 = regions
+        .regions()
+        .iter()
+        .flat_map(|r| &r.faces)
+        .map(|&(f, _)| world.face(f).area().expect("converges"))
+        .sum();
+    let hemisphere = 2.0 * std::f64::consts::PI * DOME_RADIUS * DOME_RADIUS;
+    assert!(close(area, hemisphere), "{area} against {hemisphere}");
+
+    // The side of the Edge would be closed at both ends by the one line between the images of its Vertex: Thicken
+    // refuses it, as a body of its own and added to the dome.
+    let body = crate::tests::body_reference(&part, at);
+    for operation in [ToolOperation::NewBody, ToolOperation::Add(vec![body])] {
+        let mut part = part.clone();
+        let region = disc(&part, sketch);
+        let error = extrude_with(&mut part, region, blind(DEPTH), false, operation, |f| f).expect_err("no side");
+        assert!(
+            matches!(
+                &error,
+                FeatureError::Operation(failure)
+                    if matches!(failure.error, OperationError::Thicken(ThickenError::SideFails(_)))
+            ),
+            "{error:?}"
+        );
     }
 }

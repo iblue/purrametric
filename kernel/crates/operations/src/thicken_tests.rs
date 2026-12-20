@@ -1,6 +1,6 @@
 //! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge
 //! where they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones,
-//! and the failure of a skin.
+//! a drop whose rim has no side while it starts and ends at its corner, and the failure of a skin.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -208,6 +208,67 @@ fn a_disc_whose_rim_starts_and_ends_at_one_vertex_thickens_as_the_disc_with_a_ri
     );
     assert_eq!(world.body(solid).faces().count(), 3, "the caps and one band");
     assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+}
+
+#[test]
+fn a_drop_whose_rim_starts_and_ends_at_its_corner_has_no_side_until_the_rim_is_split() {
+    // A clamped cubic of two spans from the origin back to it, with a corner there, counterclockwise seen from +z: the
+    // rim of the drop is one edge that starts and ends at one vertex, which no other edge of the boundary passes. But
+    // the edge does not run on across it, so the vertex marks a place of it, and its side would be closed at both ends
+    // by the one line between the images of the vertex.
+    let points = [(0.0, 0.0), (10.0, -8.0), (14.0, 0.0), (10.0, 8.0), (0.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
+    let knots = pm_geometry::KnotVector::new(3, knots, false).expect("a cubic");
+    let cubic = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points.to_vec(), Vec::new()).expect("a cubic");
+    let drop = loop_of_one_segment(Curve::Nurbs(std::sync::Arc::new(cubic)));
+    let mut world = World::new();
+    let sheet = sheet(&mut world, &[drop]);
+    let face = world.body(sheet).faces().next().expect("a face").id();
+    let rim = world.face(face).lanes().next().expect("a lane").edge();
+    let (edge, start) = (rim.id(), rim.start().map(|v| v.id()));
+    assert!(start.is_some() && start == rim.end().map(|v| v.id()) && !rim.repeats_over_range());
+    let area = world.body(sheet).face_areas(1e-9).expect("converges")[0].1;
+    name_all(&mut world);
+    assert_eq!(
+        world.thicken(sheet, 2.0, 1.0, cell).err(),
+        Some(ThickenError::SideFails(edge))
+    );
+    assert_eq!(
+        world.body(sheet).kind(),
+        BodyKind::Sheet,
+        "the failure leaves the sheet as it was"
+    );
+
+    // Split at the inner knot of the cubic, the rim is two edges with two vertices: each side is closed by the lines
+    // between the images of its vertices, and the drop thickens to its area times the thickness.
+    let rim = world.edge(edge);
+    let at = (rim.t0() + rim.t1()) / 2.0;
+    let vertex = world.add_vertex(pm_geometry::CurveEval::eval(rim.curve(), at), None, None);
+    world.split_edges(&[crate::EdgeSplit { edge, t: at, vertex }]);
+    let solid = thickened(&mut world, sheet, 2.0, 1.0);
+    assert!(
+        near(volume(&world, solid), 3.0 * area),
+        "{} against {}",
+        volume(&world, solid),
+        3.0 * area
+    );
+    assert_eq!(counts(&world, solid), (4, 6, 4), "the caps and two sides");
+}
+
+/// The loop of one segment over the whole of `curve` from t = 0 to 1, a curve that ends where it starts, with its
+/// corner there.
+fn loop_of_one_segment(curve: Curve) -> crate::ProfileLoop {
+    let corner = pm_geometry::CurveEval::eval(&curve, 0.0);
+    crate::ProfileLoop {
+        segments: vec![crate::ProfileSegment {
+            curve,
+            t0: 0.0,
+            t1: 1.0,
+            direction: Direction::Along,
+            name: crate::tests::entity(10),
+        }],
+        corners: vec![corner],
+    }
 }
 
 #[test]

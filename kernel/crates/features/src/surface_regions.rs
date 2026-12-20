@@ -20,8 +20,10 @@
 //!    other turns become one vertex. Two pieces of an edge that meet across a join end at the same point of its Edge;
 //!    two that meet at the cut of turns about a point do not, since the image jumps there. A group keeps the Vertex of
 //!    the Faces among its members, or is a new one where an Edge ends there; every Edge is split where a piece crosses
-//!    it. The one piece of a closed curve without nodes that crosses no Edge has no start: it is a ring Edge, and its
-//!    ends are no Vertex.
+//!    it. The one piece of a closed curve without nodes that crosses no Edge has no start where its Curve and its curve
+//!    in the parameter plane repeat over its range: it is a ring Edge, and its ends are no Vertex. Where they do not
+//!    (the piece starts on a pole, across which the parameters jump), its two ends are one group, and its Edge runs
+//!    from that Vertex around to it.
 //! 3. **Edges.** Every piece that lies on no lane is a new Edge on its Face, its Curve the analytic one of its curve in
 //!    the parameter plane wherever one exists ([`PCurve::lane_on`]); pieces of several edges lying on each other on the
 //!    Faces (a curve and the copy of another on another turn) are one Edge. A piece that lies on the image of a lane
@@ -449,7 +451,9 @@ impl Imprint {
     /// Imprints `pieces`, pieces of the edges of `arrangement` on the Faces of `placement` laid flat on `state`, into
     /// `world`: their ends become Vertices and split the Edges they lie on, those lying on no lane become new Edges of
     /// their Faces, and those lying on a lane cover it. The one piece of a closed curve without nodes that crosses no
-    /// Edge is a ring Edge, without a Vertex.
+    /// Edge is a ring Edge, without a Vertex, where its Curve and its curve in the parameter plane repeat over its
+    /// range as a ring Edge must ([`pm_topology::EdgeRef::repeats_over_range`]); otherwise it runs from the Vertex of
+    /// its two ends around to it.
     ///
     /// # Preconditions
     /// `placement` was laid on `state`; `world` is the World of `state` or an unchanged copy of it; every piece lies on
@@ -515,13 +519,13 @@ impl Imprint {
         }
         let groups = PointGroups::new(&members, &links(arrangement, pieces))
             .map_err(|error| crowded(error, &members, arrangement, pieces))?;
-        // A piece that is the whole of a closed curve without nodes, crossing no Edge, is a ring: it has no start, so
-        // its ends are no point of the Faces, and its Edge no Vertex.
+        // A piece that is the whole of a closed curve without nodes, crossing no Edge, needs no Vertex: no other piece
+        // ends on it and it splits no Edge. It is a ring where its curves repeat over its range (below).
         let mut per_edge: BTreeMap<usize, usize> = BTreeMap::new();
         for (e, _) in pieces {
             *per_edge.entry(*e).or_default() += 1;
         }
-        let ring: Vec<bool> = pieces
+        let whole: Vec<bool> = pieces
             .iter()
             .map(|(e, piece)| {
                 let edge = &arrangement.edges[*e];
@@ -587,7 +591,11 @@ impl Imprint {
                 edge_of_piece.push(None);
                 continue;
             }
-            if ring[i] {
+            // A ring has no start: its curves run on across the start of its range without a seam, so that it can be
+            // cut anywhere. A whole closed curve whose curves do not (fitted from a pole to it, through which they
+            // jump) ends at the one Vertex of its two ends.
+            let ring = whole[i] && curve.repeats_over(t1 - t0) && pcurve.repeats_over(t1 - t0);
+            if ring {
                 let edge = world.add_edge(curve, t0, t1, None, None, None, None);
                 edge_of_piece.push(Some(new_edges.len()));
                 new_edges.push(NewEdge {

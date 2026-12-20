@@ -386,3 +386,40 @@ fn the_preimage_of_a_closed_curve_around_the_centre_of_turns_about_a_point_is_op
     assert!(gap > 1.0, "two places of the sphere, {gap} apart");
     check(&flat, &around, &pieces, LINEAR_RESOLUTION);
 }
+
+#[test]
+fn the_preimage_of_a_closed_curve_through_a_pole_is_cut_there_and_open_from_it() {
+    // An ellipse of the flat of the cap with the end of its minor axis on the image of the pole, smooth through it: the
+    // pole cuts it, and taken from the pole over one period it is one piece whose parameters jump at both ends along
+    // the pole line, so its preimage is open, though both its ends are the pole on the sphere.
+    let (flat, _) = cap_over_its_pole();
+    let surface = &flat.patches()[0].surface;
+    let pole = flat.point(0, Vec2::new(0.0, FRAC_PI_2));
+    let ellipse = PCurve::Ellipse2(Ellipse2::new(frame_at(pole + Vec2::new(0.0, 0.5)), 1.5, 0.5));
+    // The end of the minor axis below the centre.
+    let through = -FRAC_PI_2;
+    assert!(ellipse.eval(through).coincides(pole, LINEAR_RESOLUTION));
+    let at = |piece: &FlatPiece, s: f64| {
+        let uv = piece.pcurve.eval(piece.scale * s + piece.shift);
+        surface.eval(uv.x, uv.y)
+    };
+    let pole_in_space = surface.eval(0.0, FRAC_PI_2);
+    let around = flat.pieces(&ellipse, (0.0, TAU)).expect("pieces");
+    assert_eq!(around.len(), 2, "cut at the pole: {around:?}");
+    assert!(at(&around[0], around[0].range.1).coincides(pole_in_space, LINEAR_RESOLUTION));
+    check(&flat, &ellipse, &around, LINEAR_RESOLUTION);
+    let from_pole = flat.pieces(&ellipse, (through, through + TAU)).expect("pieces");
+    let [piece] = &from_pole[..] else {
+        panic!("one piece: {from_pole:?}")
+    };
+    assert_eq!((piece.ends, piece.lies_on, piece.exact), ([None, None], None, false));
+    assert_eq!(piece.pcurve.repeat(), None, "open");
+    for s in [piece.range.0, piece.range.1] {
+        assert!(
+            at(piece, s).coincides(pole_in_space, LINEAR_RESOLUTION),
+            "{:?}",
+            at(piece, s)
+        );
+    }
+    check(&flat, &ellipse, &from_pole, LINEAR_RESOLUTION);
+}

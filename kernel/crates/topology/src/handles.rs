@@ -1158,7 +1158,7 @@ impl<'w> EdgeRef<'w> {
     }
 
     /// True if the curve and the curve of every lane in the parameter plane repeat after the length of the range,
-    /// t1 − t0 ([`CurveEval::repeat`], [`PCurve::repeats_over`]): then they run on beyond either end without a seam,
+    /// t1 − t0 ([`Curve::repeats_over`], [`PCurve::repeats_over`]): then they run on beyond either end without a seam,
     /// as a ring edge must, so that it can be cut at any parameter and closed over [t, t + (t1 − t0)]
     /// ([`World::split_edge`]). False for a curve that is closed only over its range, e.g. a curve on a surface whose
     /// curve in the parameter plane is a clamped NURBS, which beyond its range runs on along the tangent of its end:
@@ -1168,8 +1168,7 @@ impl<'w> EdgeRef<'w> {
     /// O(lanes): a property of the stored curves, no evaluation.
     pub fn repeats_over_range(self) -> bool {
         let length = self.t1() - self.t0();
-        self.curve().repeat().is_some_and(|p| same_parameter(p, length))
-            && self.lanes().all(|l| l.pcurve().repeats_over(length))
+        self.curve().repeats_over(length) && self.lanes().all(|l| l.pcurve().repeats_over(length))
     }
 
     /// True if the curve and the curve of every lane in the parameter plane are analytic ([`Curve::is_analytic`],
