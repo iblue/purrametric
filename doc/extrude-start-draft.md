@@ -35,6 +35,8 @@ Because s is measured along n, the start plane changes sides with `flip`: the wh
 
 The offset has no errors of its own; the existing ones apply relative to the start plane. An offset that is not finite is a violated precondition.
 
+For Up To Face on a sphere, each ray along the extrusion direction crosses a hemisphere at most once. The cutting sheet uses the hemisphere of the selected crossings. Turn the polar axis perpendicular to the extrusion direction so every ray preserves its height along that axis. Bound longitude by the silhouette. Bound each latitude margin by the parallel halfway in height from the corresponding profile extremum to the pole. This leaves both poles outside the sheet and keeps the opposite hemisphere out of the tool. A profile reaching a pole within linear resolution or requiring crossings on both hemispheres has no such regular sheet and gives `EndFaceUnsupported`.
+
 ### 2. Draft: the boundary moves in its plane, corners stay corners
 
 A side with draft (α, direction) is the body the profile sweeps while it moves from the start plane along the side and its boundary at every height h (the distance from the start plane) moves by h · tan α perpendicular to itself in the plane: away from the region (outward) or into it (inward). Each edge of the profile moves this way by itself; neighboring edges are extended or shortened to where they meet again: a corner stays a corner (no rounding), a tangent transition stays tangent. The cross section at height 0 is the profile itself, the start plane is the neutral plane. The wall of a thin extrude is a profile like a region, and a draft acts on it as here: outward it thickens with the height, inward it thins ([thin-features.md](thin-features.md), section 5).

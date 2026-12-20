@@ -557,13 +557,8 @@ fn dome(part: &mut Part) -> Reference {
     face_of(part, ball, Token::Side)
 }
 
-#[test]
-fn a_boss_down_to_a_dome_ends_on_the_sphere_also_over_its_pole() {
-    // The ball of `dome`. A square of side 2 on a plane 10 above Top, centred over the pole, extruded down up to the
-    // ball: over every point (x, y) it is 10 − √(25 − x² − y²) high.
-    let mut part = new_part();
-    let sphere = dome(&mut part);
-
+/// A sketch plane ten units above the origin, above the ball of [`dome`].
+fn above_dome(part: &mut Part) -> Reference {
     let plane = part.new_feature_name(Token::Plane);
     let definition = PlaneDefinition::Offset {
         base: PlaneChoice::Base(BasePlane::Top),
@@ -572,7 +567,35 @@ fn a_boss_down_to_a_dome_ends_on_the_sphere_also_over_its_pole() {
     };
     let at = part.insert(Feature::Plane(PlaneFeature::new(plane.clone(), definition, false)));
     part.regenerate(at).expect("the plane regenerates");
-    let above = Reference::new(part.state_after(at).expect("computed"), plane).expect("the plane");
+    Reference::new(part.state_after(at).expect("computed"), plane).expect("the plane")
+}
+
+#[test]
+fn a_wide_disc_ends_on_the_near_hemisphere_without_wrapping_around_the_silhouette() {
+    let mut part = new_part();
+    let sphere = dome(&mut part);
+    let above = above_dome(&mut part);
+    // The projected disc fills 99% of the radius of the ball. Its end approaches the silhouette
+    // around the whole rim, including near both poles of the cutting sheet.
+    let radius = 4.95;
+    let disc = sketch_on(&mut part, PlaneChoice::On(above), &circle(0.0, 0.0, radius));
+    let down = one_side(EndCondition::up_to(EndObject::Face(PlaneChoice::On(sphere))));
+    let at = extrude_into(&mut part, disc, &[0], down, true, ToolOperation::NewBody).expect("ends on the ball");
+    // Integrate 10 − √(25 − r²) against 2πr dr over the disc.
+    let z = sqrt(25.0 - radius * radius);
+    let expected = 10.0 * PI * radius * radius - 2.0 * PI * (125.0 - z * z * z) / 3.0;
+    let got = volume_of(&part, at);
+    assert!(near(got, expected), "{got} instead of {expected}");
+}
+
+#[test]
+fn a_boss_down_to_a_dome_ends_on_the_sphere_also_over_its_pole() {
+    // The ball of `dome`. A square of side 2 on a plane 10 above Top, centred over the pole, extruded down up to the
+    // ball: over every point (x, y) it is 10 − √(25 − x² − y²) high.
+    let mut part = new_part();
+    let sphere = dome(&mut part);
+
+    let above = above_dome(&mut part);
     let square = sketch_on(&mut part, PlaneChoice::On(above), &rectangle(-1.0, -1.0, 2.0, 2.0));
     let down = one_side(EndCondition::up_to(EndObject::Face(PlaneChoice::On(sphere))));
     let at = extrude_into(&mut part, square, &[0], down, true, ToolOperation::NewBody).expect("extrudes");

@@ -7,6 +7,7 @@
 //! taper ([`Draft`]).
 
 use std::cmp::Ordering;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
@@ -17,8 +18,8 @@ use pm_geometry::{
 };
 use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact,
-    compare_parameters, larger_tolerance, smaller_exact, tan,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, asin, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, larger_exact, larger_tolerance, smaller_exact, tan,
 };
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, BooleanError, ThickenCell, ThickenError, enclosed_area};
@@ -1901,7 +1902,8 @@ const END_REGION_MARGIN: f64 = 0.25;
 /// 3. **Reach:** the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of the surface over the
 ///    region along the direction of the side, from the nearest point of the profile along it.
 ///
-/// The surface is that of the face, a sphere with its poles turned across the side ([`without_poles_along`]).
+/// On a sphere the poles turn across the side ([`without_poles_along`]). The region stays on the hemisphere
+/// of the crossings. Its latitude margins extend at most halfway from the profile to the poles in axial height.
 ///
 /// # Preconditions
 /// The profile of `ahead` is regions alone: that of a solid.
@@ -2006,7 +2008,48 @@ fn surface_end(
     };
     let du = within_period(hit.max.x - hit.min.x, du, pu)?;
     let dv = within_period(hit.max.y - hit.min.y, dv, pv)?;
-    let grown = Box2::new(hit.min - Vec2::new(du, dv), hit.max + Vec2::new(du, dv));
+    let mut grown = Box2::new(hit.min - Vec2::new(du, dv), hit.max + Vec2::new(du, dv));
+    if let Surface::Sphere(sphere) = &surface {
+        // A ray has one crossing per hemisphere. Extending around the silhouette would let the
+        // rim on the opposite hemisphere re-enter the tool.
+        let meridian = (hit.center().x / PI).round() * PI;
+        // A sheet confined to one hemisphere cannot cover crossings on both sides of the silhouette.
+        for u in [hit.min.x, hit.max.x] {
+            match compare_parameters((u - meridian).abs(), FRAC_PI_2) {
+                Comparison::Less => {}
+                Comparison::Within | Comparison::Greater => return Err(unsupported()),
+            }
+        }
+        grown.min.x = larger_exact(
+            grown.min.x,
+            meridian - FRAC_PI_2,
+            "intersect the requested longitude interval with the hemisphere of the crossings",
+        );
+        grown.max.x = smaller_exact(
+            grown.max.x,
+            meridian + FRAC_PI_2,
+            "intersect the requested longitude interval with the hemisphere of the crossings",
+        );
+        // The polar axis is perpendicular to the extrusion. A ray keeps its height along that axis,
+        // so the whole profile bounds the latitudes it can reach even between the sampled crossings.
+        // Leave half the remaining clearance in height between each rim and its pole.
+        let bounds = ahead.profile_box(state, &sphere.frame().to_world().inverse());
+        let radius = sphere.radius();
+        let limit = |height: f64| match compare_with_tolerance(height, radius, LINEAR_RESOLUTION) {
+            Comparison::Less => Ok(asin((height + radius) / (2.0 * radius))),
+            Comparison::Within | Comparison::Greater => Err(unsupported()),
+        };
+        grown.min.y = larger_exact(
+            grown.min.y,
+            -limit(-bounds.min.z)?,
+            "restrict the proposed margin to the regular latitudes above the lower pole",
+        );
+        grown.max.y = smaller_exact(
+            grown.max.y,
+            limit(bounds.max.z)?,
+            "restrict the proposed margin to the regular latitudes below the upper pole",
+        );
+    }
     let domain = surface.domain(grown);
     if domain.limits.iter().flatten().any(|&limit| limit == DomainLimit::Pole) {
         return Err(unsupported());
