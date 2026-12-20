@@ -197,7 +197,7 @@ For a Face with b samples on its rim and n points in all:
 ## Where the code lives
 
 - `kernel/crates/geometric-algorithms/src/triangulation.rs`: the triangulation.
-- `kernel/crates/analysis/src/tessellate/`: `edges` (the samples of an Edge by its Curve), `rim`, `lay` (steps and chart), `lattice`, `handler` with one module per type and `handler/measured` for the measured foot, `refine`, `rounds` (rounds, groups, update), `unroll` (the mesh of a Face), `region` (the Face before any refinement, for the mass properties). The handler is chosen once per Face; the refinement is generic over it, so that its inner loop makes no dynamic call.
+- `kernel/crates/analysis/src/tessellate/`: `edges` (the samples of an Edge by its Curve), `rim`, `lay` (steps and chart), `lattice`, `handler` with one module per type and `handler/measured` for the measured foot, `refine`, `rounds` (rounds, groups, update), `unroll` (the mesh of a Face), `region` (the Face before any refinement: for the mass properties with samples of its own, and for the boundary mesh of a Face, the region it covers in its parameters, with the samples of the Edges shared among the Faces asked). The handler is chosen once per Face; the refinement is generic over it, so that its inner loop makes no dynamic call.
 - The closed forms are the distances the analytic Surfaces of `kernel/crates/geometry` have anyway (`AnalyticSurface::signed_distance`).
 
 ## Tests and measures
@@ -220,7 +220,7 @@ For a Face with b samples on its rim and n points in all:
 
 1. **No rule for the shape.** No point is put for the shape of a triangle ([Decisions](#decisions)): a plane has the needles its rim makes, as in the tessellator before. A reader that needs triangles of a bounded shape (a simulation, some exports) has to refine the mesh for itself; a refinement on top of the mesh of a Face, which leaves the samples of the Edges as they are, is not designed.
 2. **The lattices of the measured types.** None has one. A lattice by the curvature at each place, instead of the largest of the Face, is not designed.
-3. **The cost of an update** by groups is not measured on the parts of the performance tests. If a group grows too large there, the alternative is a finer bookkeeping of what a request depends on; it is not designed.
+3. **The cost of an update** by groups is not measured on the parts of the performance tests. Since the rule of the shape is gone a Face asks an Edge for a halving only for the quality, so far fewer Edges carry requests and the groups are smaller than they were when this point was written. If a group grows too large there, the alternative is a finer bookkeeping of what a request depends on; it is not designed.
 4. **The second evaluation of a measured foot** could be saved by the second derivatives at the first: the shape of the Surface there gives the height and the normal at the foot to the same order. Whether an evaluation of the second derivatives costs less than two of the first differs by type and is not measured.
 5. **Rows without a search around two periods.** A whole torus is triangulated by search.
 6. **Evaluations spent twice.** The points of the rim are evaluated when a Face asks for the halvings of its Lanes and again when it is triangulated.
