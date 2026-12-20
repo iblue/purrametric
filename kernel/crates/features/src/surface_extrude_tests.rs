@@ -41,8 +41,20 @@ fn extrude_with(
     operation: ToolOperation,
     edit: impl FnOnce(ExtrudeFeature) -> ExtrudeFeature,
 ) -> Result<usize, FeatureError> {
+    extrude_all(part, vec![region], extent, flip, operation, edit)
+}
+
+/// [`extrude_with`] of all of `regions` as one Extrude.
+fn extrude_all(
+    part: &mut Part,
+    regions: Vec<Reference>,
+    extent: ExtrudeExtent,
+    flip: bool,
+    operation: ToolOperation,
+    edit: impl FnOnce(ExtrudeFeature) -> ExtrudeFeature,
+) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Extrude);
-    let feature = ExtrudeFeature::new(name, vec![region], extent, flip, ProfileResult::Solid(operation));
+    let feature = ExtrudeFeature::new(name, regions, extent, flip, ProfileResult::Solid(operation));
     let at = part.insert(Feature::Extrude(edit(feature)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
@@ -392,18 +404,32 @@ fn circles(centres: &[(f64, f64)], r: f64) -> Vec<pm_sketch::SketchEdit> {
 /// The reference to the region of the Surface Sketch at `sketch` that the entity `entity` alone bounds, on its left:
 /// the inside of a closed curve that no other curve meets.
 fn inside_of(part: &Part, sketch: usize, entity: &pm_naming::Name) -> Reference {
-    let state = part.state_after(sketch).expect("computed");
-    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
     let inside = [pm_naming::Bound {
         entity: entity.clone(),
         side: pm_naming::RegionSide::Left,
     }];
+    let [region] = &regions_where(part, sketch, |bounds| bounds == inside)[..] else {
+        panic!("the inside of the curve is one region")
+    };
+    region.clone()
+}
+
+/// The references to the regions of the Surface Sketch at `sketch` whose bounds `pick` accepts, in the order of the
+/// sketch.
+fn regions_where(part: &Part, sketch: usize, pick: impl Fn(&[pm_naming::Bound]) -> bool) -> Vec<Reference> {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
     let regions = entry.regions_on_faces().expect("on Faces").regions();
-    let region = regions
+    regions
         .iter()
-        .find(|r| r.bounds == inside)
-        .expect("the inside of the curve");
-    Reference::new(state, region.name.clone()).expect("the region exists")
+        .filter(|r| pick(&r.bounds))
+        .map(|r| Reference::new(state, r.name.clone()).expect("the region exists"))
+        .collect()
+}
+
+/// The side of `entity` on which a region with `bounds` lies, if the entity bounds it.
+fn side_of(bounds: &[pm_naming::Bound], entity: &pm_naming::Name) -> Option<pm_naming::RegionSide> {
+    bounds.iter().find(|b| b.entity == *entity).map(|b| b.side)
 }
 
 /// The centres of the two circles on the dome of [`circles_on_a_dome_are_raised_one_after_the_other_as_each_alone`],
@@ -768,4 +794,243 @@ fn a_disc_across_a_join_of_two_faces_on_one_surface_is_raised_where_one_grew_acr
     // A shell of depth d on the outer side of a cylinder of radius R over an area A: A (d + d² / 2R).
     let shell = std::f64::consts::PI * (DEPTH + DEPTH * DEPTH / (2.0 * RADIUS));
     assert!(close(volume, shell), "{volume} against {shell}");
+}
+
+/// The degree of the patch that the top of the block of [`rebuilt_top`] is rebuilt as: cubic, as a Freeform builds
+/// its nets.
+const REBUILT_DEGREE: usize = 3;
+
+/// The size of the cube of [`subd_cube`], whose top holds the circles of radius 1 and the line of the tests well
+/// inside it.
+const CUBE_SIZE: f64 = 20.0;
+
+/// The number of Faces of the cage of [`subd_cube`] along each edge: more than one, so that its top is curved.
+const CUBE_CAGE_FACES: u32 = 3;
+
+/// The reference to the End Face of the Extrude at `at`.
+fn end_of(part: &Part, at: usize) -> Reference {
+    let state = part.state_after(at).expect("computed");
+    let extrude = part.features()[at].name();
+    let end = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(_, f)| f.name().clone())
+        .find(|n| matches!(n.stem().body(), NameBody::Created { creator, role: Token::End, .. } if creator == extrude))
+        .expect("the Extrude has an End Face");
+    Reference::new(state, end).expect("the End Face exists")
+}
+
+/// The block with its top rebuilt in its plane as one patch of degree [`REBUILT_DEGREE`] (a Freeform): the part, the
+/// index of the Freeform and the reference to the top, a NURBS Surface, whose offsets are offset Surfaces.
+fn rebuilt_top() -> (Part, usize, Reference) {
+    use crate::tests::face_reference;
+    let mut part = crate::tests::block().part;
+    let top = face_reference(&part, 1, Token::End);
+    let name = part.new_feature_name(Token::Freeform);
+    let net = pm_geometric_algorithms::NetSpace {
+        degree: [REBUILT_DEGREE; 2],
+        spans: [1; 2],
+    };
+    let rebuild = crate::FreeformFeature::new(name, vec![top], net, None, Vec::new(), Vec::new());
+    let at = part.insert(Feature::Freeform(rebuild));
+    part.regenerate(at).expect("the top rebuilt");
+    let top = face_reference(&part, at, Token::End);
+    (part, at, top)
+}
+
+/// A SubD cube of the size [`CUBE_SIZE`]: the part, the index of the SubD and the reference to its Face whose normal
+/// at the middle of its box points up most, a NURBS Surface.
+fn subd_cube() -> (Part, usize, Reference) {
+    use pm_oriented_geometry::prelude::*;
+    let mut part = crate::subd_tests::new_part();
+    let cage = crate::subd_tests::box_cage(pm_numerics::Vec3::ZERO, CUBE_SIZE, CUBE_CAGE_FACES);
+    let at = crate::subd_tests::subd(&mut part, cage).expect("a SubD cube");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let up = |face: pm_topology::FaceId| {
+        let face = world.face(face);
+        face.normal(face.uv_box().center()).z
+    };
+    let (_, top) = world
+        .faces()
+        .iter()
+        .map(|(id, f)| (up(id), f.name().clone()))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("Faces");
+    let top = Reference::new(state, top).expect("the top exists");
+    (part, at, top)
+}
+
+/// Raises the regions `regions` by an Extrude of [`DEPTH`] into the Body named `body`, or sinks them where `sunk`: its
+/// index, or the error.
+fn raise_into(part: &mut Part, body: &Name, regions: Vec<Reference>, sunk: bool) -> Result<usize, FeatureError> {
+    let body = Reference::new(part.current(), body.clone()).expect("the Body exists");
+    let operation = if sunk {
+        ToolOperation::Remove(vec![body])
+    } else {
+        ToolOperation::Add(vec![body])
+    };
+    extrude_all(part, regions, blind(DEPTH), sunk, operation, |f| f)
+}
+
+/// Asserts that raising (or, where `sunk`, sinking) `second` after `first` changes the volume of the Body after the
+/// Surface Sketch at `sketch` by what raising `second` alone changes it by: their End (or Start) Faces lie on one
+/// offset Surface and touch along what bounds both regions.
+fn second_as_alone(part: &Part, sketch: usize, first: &[Reference], second: &[Reference], sunk: bool, case: &str) {
+    let before = volumes(part, sketch)[0];
+    let body = crate::tests::body_reference(part, sketch).name().clone();
+    let mut alone = part.clone();
+    let at = raise_into(&mut alone, &body, second.to_vec(), sunk).unwrap_or_else(|e| panic!("{case} alone: {e:?}"));
+    let alone = volumes(&alone, at)[0] - before;
+    let mut after = part.clone();
+    let at = raise_into(&mut after, &body, first.to_vec(), sunk).unwrap_or_else(|e| panic!("{case} first: {e:?}"));
+    let raised = volumes(&after, at)[0];
+    let at = raise_into(&mut after, &body, second.to_vec(), sunk).unwrap_or_else(|e| panic!("{case} second: {e:?}"));
+    let change = volumes(&after, at)[0] - raised;
+    assert!(close(change, alone), "{case}: {change} against {alone}");
+}
+
+#[test]
+fn regions_of_one_sketch_on_a_spline_raised_one_after_the_other_change_the_volume_as_each_alone() {
+    use crate::surface_sketch_tests::{line_edits, middle_of};
+    use pm_naming::RegionSide;
+    // A disc and the rest of the Face around it, and the halves of the Face on either side of a line: the End Faces
+    // of both, raised, lie on one offset Surface of the spline, and so do the Start Faces, sunk.
+    let edge = 1.5 * CUBE_SIZE;
+    let line = line_edits(pm_numerics::Vec2::new(0.0, -edge), pm_numerics::Vec2::new(0.0, edge));
+    let (top, top_at, top_face) = rebuilt_top();
+    let (cube, cube_at, cube_face) = subd_cube();
+    for (kind, part, at, face, layout) in [
+        ("NURBS", &top, top_at, &top_face, "touch"),
+        ("SubD", &cube, cube_at, &cube_face, "touch"),
+        ("SubD", &cube, cube_at, &cube_face, "split"),
+    ] {
+        let mut part = part.clone();
+        let origin = middle_of(&part, at, face, 0);
+        let edits = if layout == "touch" {
+            circles(&[(0.0, 0.0)], 1.0)
+        } else {
+            line.clone()
+        };
+        let (sketch, names) = surface_sketch(&mut part, vec![face.clone()], origin, &edits).expect("flat");
+        let (first, second) = if layout == "touch" {
+            let circle = &names[1][0];
+            let rest = regions_where(&part, sketch, |b| side_of(b, circle) == Some(RegionSide::Right));
+            (vec![inside_of(&part, sketch, circle)], rest)
+        } else {
+            let line = &names[2][0];
+            let on = |side: RegionSide| regions_where(&part, sketch, |b| side_of(b, line) == Some(side));
+            (on(RegionSide::Left), on(RegionSide::Right))
+        };
+        assert!(
+            !first.is_empty() && !second.is_empty(),
+            "{kind} {layout}: regions on both sides"
+        );
+        for sunk in [false, true] {
+            second_as_alone(
+                &part,
+                sketch,
+                &first,
+                &second,
+                sunk,
+                &format!("{kind} {layout} sunk {sunk}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn bodies_raised_from_overlapping_regions_on_a_spline_unite_or_subtract_as_all_raised_at_once() {
+    use crate::surface_sketch_tests::middle_of;
+    use pm_naming::RegionSide;
+    // A new Body raised (or sunk) from some regions, and the Body with other regions raised into it (or sunk): their
+    // End (or Start) Faces lie on one offset Surface, wholly where the regions are the same and partly where they
+    // share a lens. The Boolean of both is the Body with every region of either raised (or sunk) alone.
+    let (cube, cube_at, cube_face) = subd_cube();
+    let mut partly = cube.clone();
+    let origin = middle_of(&partly, cube_at, &cube_face, 0);
+    let crossing = circles(&[(-0.5, 0.0), (0.5, 0.0)], 1.0);
+    let (lens_sketch, names) = surface_sketch(&mut partly, vec![cube_face], origin, &crossing).expect("flat");
+    let (c1, c2) = (&names[1][0], &names[3][0]);
+    let pick = |s1: RegionSide, s2: RegionSide| {
+        regions_where(&partly, lens_sketch, |b| {
+            side_of(b, c1) == Some(s1) && side_of(b, c2) == Some(s2)
+        })
+    };
+    let (left, lens, right) = (
+        pick(RegionSide::Left, RegionSide::Right),
+        pick(RegionSide::Left, RegionSide::Left),
+        pick(RegionSide::Right, RegionSide::Left),
+    );
+    // A disc of radius 1 on the End Face of a disc of radius 4 raised from the rebuilt top, an offset Surface of the
+    // top: the End Faces of the disc raised from it lie on one offset Surface of the top.
+    let (mut wholly, top_at, top_face) = rebuilt_top();
+    let origin = middle_of(&wholly, top_at, &top_face, 0);
+    let (sketch, names) =
+        surface_sketch(&mut wholly, vec![top_face], origin, &circles(&[(0.0, 0.0)], 4.0)).expect("flat");
+    let disc = inside_of(&wholly, sketch, &names[1][0]);
+    let block = crate::tests::body_reference(&wholly, sketch).name().clone();
+    let raised = raise_into(&mut wholly, &block, vec![disc], false).expect("the disc raised");
+    let end = end_of(&wholly, raised);
+    let origin = middle_of(&wholly, raised, &end, 0);
+    let (disc_sketch, names) =
+        surface_sketch(&mut wholly, vec![end], origin, &circles(&[(0.0, 0.0)], 1.0)).expect("flat");
+    let disc = vec![inside_of(&wholly, disc_sketch, &names[1][0])];
+    let lens_and = |side: &[Reference]| lens.iter().chain(side).cloned().collect::<Vec<_>>();
+    for (case, part, sketch, tool, into, sunk) in [
+        (
+            "partly raised",
+            &partly,
+            lens_sketch,
+            lens_and(&left),
+            lens_and(&right),
+            false,
+        ),
+        (
+            "partly sunk",
+            &partly,
+            lens_sketch,
+            lens_and(&left),
+            lens_and(&right),
+            true,
+        ),
+        ("wholly raised", &wholly, disc_sketch, disc.clone(), disc.clone(), false),
+    ] {
+        let mut every = tool.clone();
+        for region in &into {
+            if every.iter().all(|r| r.name() != region.name()) {
+                every.push(region.clone());
+            }
+        }
+        let base = crate::tests::body_reference(part, sketch).name().clone();
+        let mut alone = part.clone();
+        let at = raise_into(&mut alone, &base, every, sunk).unwrap_or_else(|e| panic!("{case} alone: {e:?}"));
+        let expected = volumes(&alone, at);
+        let mut after = part.clone();
+        let at = extrude_all(&mut after, tool, blind(DEPTH), sunk, ToolOperation::NewBody, |f| f)
+            .unwrap_or_else(|e| panic!("{case} tool: {e:?}"));
+        let state = after.state_after(at).expect("computed");
+        let body = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b).name().clone())
+            .find(|n| *n != base)
+            .expect("the tool is a Body of its own");
+        raise_into(&mut after, &base, into, sunk).unwrap_or_else(|e| panic!("{case} into: {e:?}"));
+        let found = crate::tests::boolean_of(&mut after, |r| {
+            if sunk {
+                crate::BooleanSpec::Subtract {
+                    targets: vec![r(&base)],
+                    tools: vec![r(&body)],
+                    keep_tools: false,
+                }
+            } else {
+                crate::BooleanSpec::Unite(vec![r(&base), r(&body)])
+            }
+        })
+        .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert_eq!(found.len(), 1, "{case}: {found:?}");
+        assert!(close(found[0], expected[0]), "{case}: {found:?} against {expected:?}");
+    }
 }

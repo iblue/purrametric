@@ -413,6 +413,95 @@ fn faces_lying_partly_on_each_other() {
     );
 }
 
+/// Names the cells of a thickening after the sheet: its front, its back, and its sides after their edges.
+fn thickened_cell(cell: crate::ThickenCell<'_>) -> Name {
+    let feature = name(Token::Thicken, 1);
+    match cell {
+        crate::ThickenCell::Front(source) => Name::created(feature, Token::Front, vec![source.clone()]),
+        crate::ThickenCell::Behind(source) => Name::created(feature, Token::Back, vec![source.clone()]),
+        crate::ThickenCell::Side { name, .. } => {
+            Name::created(feature, Token::Side, name.into_iter().cloned().collect())
+        }
+    }
+}
+
+/// A sheet on `surface` bounded by the polygons `loops` in its parameters, thickened in front by `depth`.
+fn slab(world: &mut World, n: u32, surface: &Surface, loops: &[Vec<pm_numerics::Vec2>], depth: f64) -> BodyId {
+    let sheet = world
+        .surface_sheet(
+            surface.clone(),
+            loops,
+            Facing::Outward,
+            name(Token::Face, n),
+            name(Token::Body, n),
+        )
+        .expect("corners apart");
+    name_all(world);
+    let done = world
+        .thicken(sheet, depth, 0.0, thickened_cell)
+        .expect("the sheet thickens");
+    world.merge_faces_along(&done.edges);
+    name_all(world);
+    done.body
+}
+
+#[test]
+fn slabs_whose_ends_lie_on_one_offset_surface_and_touch_along_a_rim_unite() {
+    // A saddle given as a NURBS surface, an octagon on it and the square sheet around it with the octagon as a hole,
+    // each thickened by 0.5: the ends of both lie on the offset surface of the saddle by 0.5 and only touch, along the
+    // rim of the hole. United, they are the slab of the whole square.
+    let breaks = vec![-1.0, 0.0, 1.0];
+    let (saddle, _) = pm_geometry::NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+        Ok(Vec3::new(10.0 * x, 10.0 * y, 2.0 * x * y))
+    })
+    .expect("fits");
+    let saddle = Surface::Nurbs(Arc::new(saddle));
+    let square = [(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)]
+        .map(|(u, v)| pm_numerics::Vec2::new(u, v))
+        .to_vec();
+    let corners = 8;
+    let octagon: Vec<_> = (0..corners)
+        .map(|k| {
+            let (s, c) = sin_cos(TAU * (k as f64 + 0.5) / corners as f64);
+            pm_numerics::Vec2::new(0.25 * c, 0.25 * s)
+        })
+        .collect();
+    let hole: Vec<_> = octagon.iter().rev().copied().collect();
+    let depth = 0.5;
+    let volume = |world: &World, body: BodyId| {
+        world
+            .body(body)
+            .mass_properties(VOLUME_TARGET * 1000.0)
+            .expect("converges")
+            .volume
+    };
+    let mut whole = World::new();
+    let all = slab(&mut whole, 1, &saddle, std::slice::from_ref(&square), depth);
+    let all = volume(&whole, all);
+    let mut world = World::new();
+    let rest = slab(&mut world, 1, &saddle, &[square, hole], depth);
+    let middle = slab(&mut world, 2, &saddle, &[octagon], depth);
+    let ends = |body: BodyId| {
+        world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Offset(_)))
+            .map(|f| f.surface().clone())
+            .collect::<Vec<_>>()
+    };
+    let (outer, inner) = (ends(rest), ends(middle));
+    assert!(
+        outer.len() == 1 && inner.len() == 1 && outer[0] == inner[0],
+        "{outer:?} and {inner:?}"
+    );
+    let parts = volume(&world, rest) + volume(&world, middle);
+    assert!(
+        (parts - all).abs() <= 1e-6 * all,
+        "the parts {parts} against the whole {all}"
+    );
+    run(&mut world, rest, &[middle], BoolOp::Unite, &[all]);
+}
+
 #[test]
 fn a_pin_on_the_round_end_of_a_slot_shares_half_its_circle_with_the_arc() {
     // A plate 2 thick whose outline ends in a half circle of radius 1 about (4, 0), and a pin of radius 1 about the

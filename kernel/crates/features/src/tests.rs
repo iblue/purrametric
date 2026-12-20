@@ -2216,7 +2216,7 @@ pub(crate) fn boxes(rects: &[(f64, f64, f64, f64)]) -> (Part, Vec<Name>) {
 
 /// Inserts a boolean with `spec` built from references to the bodies named in the current state, regenerates it and
 /// returns the volumes of the bodies of the result, sorted, or the error.
-fn boolean_of(
+pub(crate) fn boolean_of(
     part: &mut Part,
     spec: impl FnOnce(&dyn Fn(&Name) -> Reference) -> BooleanSpec,
 ) -> Result<Vec<f64>, FeatureError> {

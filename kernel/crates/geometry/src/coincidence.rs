@@ -13,7 +13,7 @@
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
-use pm_numerics::{Box2, Comparison, Vec2, Vec3, classify, compare_exact, is_sliver, same_parameter};
+use pm_numerics::{Box2, Comparison, Range, Vec2, Vec3, classify, compare_exact, is_sliver, same_parameter};
 
 use crate::cone::Cone;
 use crate::curve::Curve;
@@ -156,6 +156,95 @@ impl Surface {
             (Surface::Nurbs(a), Surface::Nurbs(b)) => nurbs_surfaces(a, b, tol),
             _ if self.is_analytic() && other.is_analytic() => Coincidence::Apart,
             _ => Coincidence::Undecided,
+        }
+    }
+}
+
+impl Surface {
+    /// Whether this surface over the range `own` of its parameters and `other` over the range `theirs` are one map
+    /// within `tol`, as their definitions show it: one map that each surface is, within `tol`, at every parameter of
+    /// its range. A continuation of a definition beyond a range of its parameters is that definition inside the range,
+    /// so two continuations of one definition from different ranges are one map over ranges that lie each inside the
+    /// range its surface continues from. Per pair, true where the condition holds:
+    /// - equal values: always.
+    /// - a straight surface ([`crate::StraightSurface`]) over a range inside its box: as its base.
+    /// - two NURBS surfaces: one map within `tol` over all their parameters, as [`Surface::coincidence`] decides it.
+    /// - two lofts: one blend, and per section one piece of a curve or one point, where every section run straight on
+    ///   ([`crate::LoftSurface::straight_beyond`]) holds the range in u of its side between the ends of its rays.
+    /// - two offset surfaces: distances within `tol`, and bases that are one map over the ranges exactly (within 0):
+    ///   one map has one normal, so the points of the offsets lie as far apart as the distances.
+    /// - every other pair: never.
+    ///
+    /// Over the ranges two such surfaces are pieces of one map: they meet where the ranges overlap, and only there
+    /// where the map does not meet itself.
+    ///
+    /// # Parameters
+    /// - `other`: the surface to compare with; the question is symmetric when the ranges are swapped with it.
+    /// - `ranges`: the range of this surface, then that of `other`, over which each is asked.
+    /// - `tol`: the distance within which points at one parameter count as one, in model units.
+    ///
+    /// # Returns
+    /// True if the definitions show the surfaces to be one map over the ranges; false where they differ or where the
+    /// definitions do not tell.
+    ///
+    /// # Preconditions
+    /// `tol` is not negative and finite; the ranges are not empty.
+    ///
+    /// # Cost
+    /// O(1) for equal values and for pairs without a rule; per section a comparison of the pieces for two lofts,
+    /// without allocation; for two NURBS surfaces that of [`Surface::coincidence`], which builds the pieces of both.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{
+    ///     Circle, Curve, Frame, LoftBlend, LoftSection, LoftSurface, OffsetSurface, SectionMap, Surface,
+    /// };
+    /// use pm_numerics::{Box2, Range, Vec2, Vec3};
+    ///
+    /// // A quarter of a cylinder of radius 2 as a loft, run straight on beyond u in [0, 1] and beyond [−0.1, 1].
+    /// let quarter = |z: f64| {
+    ///     let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let map = SectionMap::Affine { t_start: 0.0, t_end: std::f64::consts::FRAC_PI_2 };
+    ///     LoftSection::new(Curve::Circle(Circle::new(frame, 2.0)), map)
+    /// };
+    /// let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+    /// let from = |lo: f64| Surface::Loft(Arc::new(loft.straight_beyond(Range::new(lo, 0.8))));
+    /// let (a, b) = (from(0.2), from(-0.1));
+    /// assert_ne!(a, b);
+    /// let range = |lo: f64, hi: f64| Box2::new(Vec2::new(lo, 0.0), Vec2::new(hi, 1.0));
+    /// // Over ranges each between its own ends, both are the loft; their offsets by one distance are one map.
+    /// assert!(a.equals_within_over(&b, [range(0.2, 0.9), range(-0.1, 0.5)], 1e-6));
+    /// let offset = |s: &Surface| Surface::Offset(Arc::new(OffsetSurface::on(s.clone(), 0.5).expect("an offset")));
+    /// assert!(offset(&a).equals_within_over(&offset(&b), [range(0.2, 0.9), range(-0.1, 0.5)], 1e-6));
+    /// // Beyond u = 0 the first runs on along its rays, the second on its arcs: over a range there they part.
+    /// assert!(!a.equals_within_over(&b, [range(-0.1, 0.5), range(-0.1, 0.5)], 1e-6));
+    /// ```
+    pub fn equals_within_over(&self, other: &Surface, ranges: [Box2; 2], tol: f64) -> bool {
+        assert!(
+            compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") != Ordering::Less
+                && tol.is_finite(),
+            "a comparison of definitions has a finite tolerance that is not negative, got {tol}"
+        );
+        let [own, theirs] = ranges;
+        assert!(
+            !own.is_empty() && !theirs.is_empty(),
+            "a comparison of definitions over ranges asks ranges that are not empty, got {own:?} and {theirs:?}"
+        );
+        if self == other {
+            return true;
+        }
+        let along_u = |b: Box2| Range::new(b.min.x, b.max.x);
+        match (self, other) {
+            (Surface::Straight(s), _) if s.holds(own) => s.base().equals_within_over(other, ranges, tol),
+            (_, Surface::Straight(s)) if s.holds(theirs) => self.equals_within_over(s.base(), ranges, tol),
+            (Surface::Nurbs(a), Surface::Nurbs(b)) => nurbs_surfaces(a, b, tol) == Coincidence::Same,
+            (Surface::Loft(a), Surface::Loft(b)) => a.is_one_map_over(b, [along_u(own), along_u(theirs)]),
+            (Surface::Offset(a), Surface::Offset(b)) => {
+                same_length(a.distance(), b.distance(), tol) && a.base().equals_within_over(b.base(), ranges, 0.0)
+            }
+            _ => false,
         }
     }
 }
@@ -500,7 +589,10 @@ mod tests {
     use crate::eval::CurveEval;
     use crate::frame::Frame;
     use crate::knots::KnotVector;
+    use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
     use crate::nurbs_surface::NurbsSurface;
+    use crate::offset_surface::OffsetSurface;
+    use crate::straight_surface::StraightSurface;
     use crate::sweep_surface::Twist;
 
     const TOL: f64 = LINEAR_RESOLUTION;
@@ -861,6 +953,194 @@ mod tests {
         let ellipse = |major: f64| Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z, Vec3::X), major, 1.0));
         assert_eq!(curves(&ellipse(2.0), &ellipse(3.0)), Coincidence::Undecided);
         assert_eq!(curves(&ellipse(2.0), &c), Coincidence::Undecided);
+    }
+
+    /// A box of parameters [u0, u1] × [v0, v1].
+    fn uv(u: (f64, f64), v: (f64, f64)) -> Box2 {
+        Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1))
+    }
+
+    /// Whether `a` over `own` and `b` over `theirs` are one map, asked both ways round, which must agree.
+    fn one_map(a: &Surface, b: &Surface, own: Box2, theirs: Box2) -> bool {
+        let (ab, ba) = (
+            a.equals_within_over(b, [own, theirs], TOL),
+            b.equals_within_over(a, [theirs, own], TOL),
+        );
+        assert_eq!(
+            ab, ba,
+            "the question is symmetric: {a:?} over {own:?} and {b:?} over {theirs:?}"
+        );
+        ab
+    }
+
+    /// The offset of `base` by `distance`.
+    fn offset(base: &Surface, distance: f64) -> Surface {
+        Surface::Offset(Arc::new(
+            OffsetSurface::on(base.clone(), distance).expect("the base carries an offset"),
+        ))
+    }
+
+    /// A bicubic patch over [0, 4]² on the parameters [0, 1]², bumped by `height` at the inner control points.
+    fn bumped_patch(height: f64) -> Surface {
+        let knots =
+            || Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let inner = |i: usize| (1..3).contains(&i);
+        let points = (0..4)
+            .flat_map(|i| (0..4).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                let z = if inner(i) && inner(j) { height } else { 0.0 };
+                Vec3::new(4.0 * i as f64 / 3.0, 4.0 * j as f64 / 3.0, z)
+            })
+            .collect();
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(knots(), knots(), points, Vec::new()).expect("a patch"),
+        ))
+    }
+
+    /// A loft through quarters of circles of radius 2 about z at the heights 0 and 1, run straight on in u beyond
+    /// [`lo`, 1] (its range in u is [0, 1]).
+    fn quarter_loft(lo: f64) -> Surface {
+        let quarter = |z: f64| {
+            let map = SectionMap::Affine {
+                t_start: 0.0,
+                t_end: std::f64::consts::FRAC_PI_2,
+            };
+            LoftSection::new(
+                Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X), 2.0)),
+                map,
+            )
+        };
+        let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
+        Surface::Loft(Arc::new(loft.straight_beyond(Range::new(lo, 1.0))))
+    }
+
+    #[test]
+    fn equal_surfaces_of_any_kind_are_one_map_over_any_ranges_and_other_kinds_without_a_rule_are_not() {
+        // A circle of radius 2 about z, starting along `x`, extruded along z.
+        let extrusion = |x: Vec3| {
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(
+                Curve::Circle(Circle::new(frame(Vec3::ZERO, Vec3::Z, x), 2.0)),
+                Vec3::Z,
+            )))
+        };
+        let (a, b) = (extrusion(Vec3::X), extrusion(Vec3::X));
+        assert!(one_map(&a, &b, uv((0.0, 1.0), (0.0, 1.0)), uv((5.0, 6.0), (-3.0, 7.0))));
+        // The same points on other parameters: no rule compares extrusions as maps.
+        let unit = uv((0.0, 1.0), (0.0, 1.0));
+        assert!(!one_map(&a, &extrusion(Vec3::Y), unit, unit));
+        // A plane and a patch that lies in it are one set of points, not one map by their definitions.
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z, Vec3::X)));
+        assert!(!one_map(&plane, &bumped_patch(0.0), unit, unit));
+    }
+
+    #[test]
+    fn two_nurbs_surfaces_are_one_map_over_any_ranges_where_they_are_the_same_map_within_the_tolerance() {
+        let unit = uv((0.0, 1.0), (0.0, 1.0));
+        let half = uv((0.0, 0.5), (0.0, 1.0));
+        assert!(one_map(&bumped_patch(0.5), &bumped_patch(0.5 + 0.5 * TOL), unit, half));
+        assert!(!one_map(&bumped_patch(0.5), &bumped_patch(0.5 + 2.0 * TOL), unit, half));
+    }
+
+    #[test]
+    fn two_continuations_of_one_loft_are_one_map_over_ranges_inside_those_they_continue_from() {
+        let (a, b) = (quarter_loft(0.0), quarter_loft(-0.1));
+        assert_ne!(
+            a, b,
+            "the second continues the loft from u = −0.1, the first from u = 0"
+        );
+        // Each over a range between the ends from which it runs straight on: the loft, also where the range of one
+        // reaches beyond the ends of the other.
+        assert!(one_map(&a, &b, uv((0.0, 0.6), (0.0, 1.0)), uv((-0.1, 1.0), (0.0, 1.0))));
+        // The first over a range that reaches beyond u = 0: along its rays there, where the second follows its arcs.
+        assert!(!one_map(
+            &a,
+            &b,
+            uv((-0.1, 0.6), (0.0, 1.0)),
+            uv((-0.1, 1.0), (0.0, 1.0))
+        ));
+        // Lofts through other sections are other maps.
+        let other = |lo: f64| match quarter_loft(lo) {
+            Surface::Loft(loft) => {
+                let sections: Vec<_> = loft.sections().iter().rev().cloned().collect();
+                Surface::Loft(Arc::new(LoftSurface::new(sections, LoftBlend::new(&[0.0, 1.0]))))
+            }
+            _ => unreachable!("a loft"),
+        };
+        assert!(!one_map(
+            &a,
+            &other(0.0),
+            uv((0.0, 0.6), (0.0, 1.0)),
+            uv((0.0, 0.6), (0.0, 1.0))
+        ));
+    }
+
+    #[test]
+    fn a_straight_surface_over_a_range_inside_its_box_is_its_base_and_beyond_it_is_not() {
+        let patch = bumped_patch(0.5);
+        let over = uv((0.25, 0.75), (0.25, 0.75));
+        let straight = Surface::Straight(Arc::new(
+            StraightSurface::beside(patch.clone(), over).expect("a patch runs on"),
+        ));
+        assert!(one_map(
+            &straight,
+            &patch,
+            uv((0.4, 0.6), (0.4, 0.6)),
+            uv((0.0, 1.0), (0.0, 1.0))
+        ));
+        assert!(!one_map(
+            &straight,
+            &patch,
+            uv((0.5, 1.5), (0.4, 0.6)),
+            uv((0.0, 1.0), (0.0, 1.0))
+        ));
+    }
+
+    #[test]
+    fn two_offsets_are_one_map_by_distances_within_the_tolerance_of_bases_that_are_one_map_exactly() {
+        let unit = uv((0.0, 1.0), (0.0, 1.0));
+        let patch = bumped_patch(0.5);
+        assert!(one_map(
+            &offset(&patch, 1.2),
+            &offset(&patch, 1.2 + 0.5 * TOL),
+            unit,
+            unit
+        ));
+        assert!(!one_map(
+            &offset(&patch, 1.2),
+            &offset(&patch, 1.2 + 2.0 * TOL),
+            unit,
+            unit
+        ));
+        assert!(!one_map(&offset(&patch, 1.2), &offset(&patch, -1.2), unit, unit));
+        // Bases one map only within the tolerance: their normals may part by more than it does.
+        let near = bumped_patch(0.5 + 0.5 * TOL);
+        assert!(!one_map(&offset(&patch, 1.2), &offset(&near, 1.2), unit, unit));
+        // Offsets of two continuations of one loft, each over a range it does not continue the loft beyond.
+        let (a, b) = (offset(&quarter_loft(0.0), 1.2), offset(&quarter_loft(-0.1), 1.2));
+        assert!(one_map(&a, &b, uv((0.0, 0.6), (0.0, 1.0)), uv((-0.1, 1.0), (0.0, 1.0))));
+        assert!(!one_map(
+            &a,
+            &b,
+            uv((-0.1, 0.6), (0.0, 1.0)),
+            uv((-0.1, 1.0), (0.0, 1.0))
+        ));
+        // An offset is no map of its base.
+        assert!(!one_map(&offset(&patch, 1.2), &patch, unit, unit));
+    }
+
+    #[test]
+    #[should_panic(expected = "not empty")]
+    fn an_empty_range_for_one_map_is_a_bug() {
+        let unit = uv((0.0, 1.0), (0.0, 1.0));
+        let nothing = unit.intersection(&uv((2.0, 3.0), (0.0, 1.0)));
+        let _ = bumped_patch(0.0).equals_within_over(&bumped_patch(0.0), [unit, nothing], TOL);
+    }
+
+    #[test]
+    #[should_panic(expected = "not negative")]
+    fn a_negative_tolerance_for_one_map_is_a_bug() {
+        let unit = uv((0.0, 1.0), (0.0, 1.0));
+        let _ = bumped_patch(0.0).equals_within_over(&bumped_patch(1.0), [unit, unit], -TOL);
     }
 
     #[test]

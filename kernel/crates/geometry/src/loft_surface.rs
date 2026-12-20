@@ -1233,6 +1233,31 @@ impl LoftSection {
             SectionShape::Point(_) => (f64::NEG_INFINITY, f64::INFINITY),
         }
     }
+
+    /// Whether this section over `own` and `other` over `theirs` are one map ([`LoftSurface::is_one_map_over`]):
+    /// equal sections, or the same piece of a curve, which each evaluates over its range: a piece everywhere, a piece
+    /// run straight on where the range lies between the ends of its rays.
+    fn is_one_map_over(&self, other: &LoftSection, [own, theirs]: [Range; 2]) -> bool {
+        if self == other {
+            return true;
+        }
+        match (self.piece_over(own), other.piece_over(theirs)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The piece the section evaluates over all of `range`: its piece, also where it runs straight on beyond ends
+    /// between which `range` lies; empty for a point and for a range that reaches a ray.
+    fn piece_over(&self, range: Range) -> Option<&CurvePiece> {
+        match &self.shape {
+            SectionShape::Piece(p) => Some(p),
+            SectionShape::Straight(p) => {
+                (p.ray_at(range.lo()).is_none() && p.ray_at(range.hi()).is_none()).then_some(&p.piece)
+            }
+            SectionShape::Point(_) => None,
+        }
+    }
 }
 
 /// A piece of a curve over a range of u with, beyond each end of it, the ray along its tangent there.
@@ -2441,6 +2466,27 @@ impl LoftSurface {
             blend: self.blend.clone(),
             memo: PieceMemo::default(),
         }
+    }
+
+    /// Whether this loft over the range `own` of u and `other` over the range `theirs` are one map: one blend, and per
+    /// section one piece of a curve or one point, which each section evaluates over the range of its side. A section
+    /// run straight on beyond the ends of a range ([`LoftSurface::straight_beyond`]) evaluates its piece between them,
+    /// so two continuations of one loft from different ends are one map over ranges that lie each between its own
+    /// ends, also where one reaches beyond the ends of the other; beyond its ends each runs on along its own rays.
+    ///
+    /// # Preconditions
+    /// `own` and `theirs` are not empty.
+    ///
+    /// # Cost
+    /// A comparison of the blends and per section of the pieces; no allocation.
+    pub(crate) fn is_one_map_over(&self, other: &LoftSurface, ranges: [Range; 2]) -> bool {
+        self.blend == other.blend
+            && self.sections.len() == other.sections.len()
+            && self
+                .sections
+                .iter()
+                .zip(&other.sections)
+                .all(|(a, b)| a.is_one_map_over(b, ranges))
     }
 
     /// The sections, in the order of the nodes.
