@@ -25,20 +25,24 @@ struct Cell {
 impl Cell {
     /// The enclosure over `region` with the bounds of the higher partials over it.
     fn new(surface: &impl SurfaceEval, region: Box2) -> Option<Self> {
-        Self::within(surface, region, |covered| {
-            surface.tight_higher_derivative_bounds(covered)
-        })
+        Self::within(surface, region, |region| surface.tight_higher_derivative_bounds(region))
     }
 
-    /// The enclosure over `region` with the bounds of the higher partials `higher` gives for the box the expansion
-    /// covers, a box about the centre that holds `region` to rounding: bounds over that box, or over any box that holds
-    /// `region`, the points the enclosure is used for ([`Ribbon::within`]).
+    /// The enclosure over `region`, a region in the domain of `surface`, with the bounds of the higher partials
+    /// `higher` gives for it: bounds over `region`, or over any box that holds it. The expansion about the centre
+    /// covers a box that holds `region` to rounding, and may reach past it, and past the domain, by that rounding; the
+    /// enclosure holds for the points of `region`, whose remainders the bounds over `region` give along the segments
+    /// from the centre ([`Ribbon::within`]), and is used only for them. None for a region that is not finite, is a
+    /// sliver in either direction, or does not lie in the domain.
     fn within(
         surface: &impl SurfaceEval,
         region: Box2,
         higher: impl FnOnce(Box2) -> Option<HigherDerivativeBounds>,
     ) -> Option<Self> {
         if !region.is_finite() || is_sliver(region.min.x, region.max.x) || is_sliver(region.min.y, region.max.y) {
+            return None;
+        }
+        if !surface.domain(region).is_whole(region) {
             return None;
         }
         let at = region.center();
@@ -48,11 +52,7 @@ impl Cell {
                 .value()
         };
         let half = Vec2::new(size(0), size(1));
-        let covered = Box2::new(at - half, at + half);
-        if !surface.domain(covered).is_whole(covered) {
-            return None;
-        }
-        let ribbon = Ribbon::within(surface, at, Vec2::X * half.x, Vec2::Y * half.y, &higher(covered)?)?;
+        let ribbon = Ribbon::within(surface, at, Vec2::X * half.x, Vec2::Y * half.y, &higher(region)?)?;
         Some(Self { ribbon, half })
     }
 
@@ -653,5 +653,48 @@ mod tests {
             assert!(height.lo() <= expected && expected <= height.hi());
             assert!(rate.lo() <= slope && slope <= rate.hi());
         }
+    }
+
+    #[test]
+    fn a_cell_that_ends_at_the_end_of_the_domain_has_an_enclosure() {
+        // A bicubic whose data end at v = ±4/3, curved in both directions. The half widths about the centre of a cell
+        // are rounded up, so the box the expansion covers reaches past the end of the data for some cells that end
+        // there; the region lies in the domain, and its enclosure holds the surface at its points.
+        let end = 4.0 / 3.0;
+        let u = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).unwrap());
+        let v = Arc::new(KnotVector::new(3, [[-end; 4], [end; 4]].concat(), false).unwrap());
+        let points = (0..2)
+            .flat_map(|i| (0..4).map(move |j| Vec3::new(f64::from(i), f64::from(j), f64::from(i * j % 3) / 4.0)))
+            .collect();
+        let data = Box2::new(Vec2::new(0.0, -end), Vec2::new(1.0, end));
+        let band = Surface::Nurbs(Arc::new(
+            crate::NurbsSurface::new(u, v, points, vec![])
+                .unwrap()
+                .limited_to_data(data),
+        ));
+        const HALVINGS: i32 = 40;
+        let mut past = 0;
+        let mut width = 2.0 * end;
+        for k in 1..HALVINGS {
+            width *= 0.5;
+            let region = Box2::new(Vec2::new(0.25, end - width), Vec2::new(0.75, end));
+            // The box the expansion covers, as the cell takes it.
+            let at = region.center();
+            let half = Vec2::new(
+                Range::new(region.min.x, region.max.x).reach_from(at.x).value(),
+                Range::new(region.min.y, region.max.y).reach_from(at.y).value(),
+            );
+            let covered = Box2::new(at - half, at + half);
+            past += usize::from(!band.domain(covered).is_whole(covered));
+            let cell = Cell::new(&band, region).expect("a region in the domain has an enclosure");
+            let value = cell.at(0, 0);
+            for point in [region.min, region.max, at, Vec2::new(region.min.x, region.max.y)] {
+                let p = band.eval(point.x, point.y);
+                for (range, x) in value.iter().zip([p.x, p.y, p.z]) {
+                    assert!(range.lo() <= x && x <= range.hi(), "{k}: {x} outside {range:?}");
+                }
+            }
+        }
+        assert!(past > 0, "some of the boxes reach past the end of the domain");
     }
 }
