@@ -614,6 +614,14 @@ function drawTurnLabels(
   }
 }
 
+/**
+ * Fills the regions of a sketch, each as one path of its triangles, their points placed on the screen by `project`; a
+ * triangle with a corner off the screen is left out. Filling closes every triangle: closing each explicitly would cost
+ * the canvas time that grows with the square of the triangles in the path.
+ *
+ * # Cost
+ * O(t) for the t triangles of the regions.
+ */
 function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchView>, project: Project): void {
   context.fillStyle = SKETCH_COLORS.region;
   for (const region of sketch.regions) {
@@ -632,7 +640,6 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
       context.moveTo(a.x, a.y);
       context.lineTo(b.x, b.y);
       context.lineTo(c.x, c.y);
-      context.closePath();
     }
     context.fill();
   }

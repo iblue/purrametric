@@ -618,6 +618,64 @@ describe('a Surface Sketch', () => {
     expect(fills(true)).toEqual([]);
   });
 
+  it('fills a region as one path of its triangles, which the fill closes, leaving out one off the screen', () => {
+    // Two triangles of a square and one beyond it, whose corner the projection does not place.
+    const sketch = {
+      ...TEST_SKETCH,
+      regions: [
+        {
+          name: 70,
+          positions: new Float32Array([0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 99, 99, 0]),
+          triangles: new Uint32Array([0, 1, 2, 0, 2, 3, 2, 4, 3]),
+          inSketchProfile: false,
+          laid: null,
+        },
+      ],
+    };
+    const paths: string[][] = [];
+    let path: string[] = [];
+    const recorder = {
+      fillStyle: '' as unknown,
+      measureText: () => ({ width: 0 }),
+      beginPath() {
+        path = [];
+      },
+      moveTo: (x: number, y: number) => path.push(`M ${x} ${y}`),
+      lineTo: (x: number, y: number) => path.push(`L ${x} ${y}`),
+      closePath: () => path.push('Z'),
+      fill() {
+        if (recorder.fillStyle === REGION_FILL_CSS) {
+          paths.push(path);
+        }
+      },
+    };
+    paintSketch(
+      {
+        ...OVERLAY,
+        context: silentContext(recorder),
+        project: (point) => (point[0] > 50 ? null : { x: point[0], y: point[1] }),
+      },
+      {
+        sketch,
+        frame: sketch.frame,
+        selection: new Set(),
+        hover: null,
+        preview: NO_PREVIEW,
+        labels: sketchLabels('en'),
+        originShown: false,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+        laid: null,
+        wrapped: null,
+        shadows: 1,
+      },
+    );
+    expect(paths).toEqual([['M 0 0', 'L 10 0', 'L 10 10', 'M 0 0', 'L 10 10', 'L 0 10']]);
+  });
+
   it('draws a sketch in a plane on its main turn alone', () => {
     const points = indexOf([]).points;
     expect(points.every(({ turn }) => turn === 0)).toBe(true);
