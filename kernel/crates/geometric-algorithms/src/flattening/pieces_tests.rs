@@ -270,6 +270,45 @@ fn a_curve_across_a_computed_join_ends_on_the_edge_on_both_sides() {
 }
 
 #[test]
+fn a_closed_curve_taken_from_an_edge_over_its_period_ends_on_the_edge_at_both_ends() {
+    // A circle of the flat of the strip that crosses the join of the plane and the fillet at x = 1, the start of its
+    // parameter on the join. Over one period its first and its last piece meet at the start, on the join: both end at
+    // the one crossing there, as the two pieces that meet there do where the circle is taken from its opposite point.
+    let flat = strip();
+    let r = 0.3;
+    let start = Vec2::new(1.0, 0.1);
+    let toward = Vec2::new(1.0, 1.0).normalized().expect("a direction");
+    let center = start - toward * r;
+    let circle_from = |x: Vec2| PCurve::Circle2(Circle2::new(Frame2::new(center, x, Vec2::new(-x.y, x.x)), r));
+    let on_join = circle_from(toward);
+    let pieces = flat.pieces(&on_join, (0.0, TAU)).expect("pieces");
+    assert_eq!(pieces.iter().map(|p| p.patch).collect::<Vec<_>>(), [0, 1], "{pieces:?}");
+    let (first, last) = (
+        pieces[0].ends[0].expect("the start on the join"),
+        pieces[1].ends[1].expect("the end on the join"),
+    );
+    assert_eq!((first.lane, last.lane), ((0, 0, 1), (1, 0, 3)));
+    check(&flat, &on_join, &pieces, 1e-9);
+    ends_on_edges(&flat, &pieces);
+    // The general case: the same circle from its opposite point, where the start of the first is an inner crossing.
+    let opposite = circle_from(-toward);
+    let inner = flat.pieces(&opposite, (0.0, TAU)).expect("pieces");
+    let meeting = inner
+        .windows(2)
+        .find(|w| (w[0].range.1 - PI).abs() < 1e-9)
+        .expect("two pieces meet at the start of the first circle");
+    let (on_plane, on_fillet) = (
+        meeting[1].ends[0].expect("on the join"),
+        meeting[0].ends[1].expect("on the join"),
+    );
+    assert_eq!((on_plane.lane, on_fillet.lane), (first.lane, last.lane));
+    assert!(
+        (on_plane.t - first.t).abs() < 1e-12 && (on_fillet.t - last.t).abs() < 1e-12,
+        "{first:?} {last:?} against {on_plane:?} {on_fillet:?}"
+    );
+}
+
+#[test]
 fn a_curve_across_a_fitted_boundary_on_a_cone_ends_on_the_edge() {
     let flat = oblique_cone();
     // From the origin out across the oblique side from (1, 0) to (0.5, 1.5).

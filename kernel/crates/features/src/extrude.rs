@@ -34,9 +34,9 @@ use crate::parameter::{FeatureParameter, NumberSlot, OfTwo, ParameterGeometry, P
 use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
-use crate::sketch_feature::laid_on_input;
+use crate::sketch_feature::faces_in_input;
 use crate::state::State;
-use crate::surface_regions::SurfaceRegions;
+use crate::surface_regions::PiecesUnderRegions;
 use crate::tool::{
     CoursePlane, CurveSource, OnFaces, ProfileNames, ProfileResult, SideFaces, SpaceContour, SurfaceProfile,
     THROUGH_ALL_MARGIN, Tool, ToolMotion, ToolOperation, bodies_box, course_plane, marker, named_copy, outside_solids,
@@ -943,25 +943,26 @@ impl ExtrudeFeature {
     /// Regenerates the Extrude of the regions `profile` of a Surface Sketch into the bodies `targets` by `operation`:
     ///
     /// 1. **The depth:** one side that ends at a length d > 0, from the sketch ([`ExtrudeFeature::depth_on_faces`]).
-    /// 2. **The regions** on the Faces as they are in the input ([`laid_on_input`], [`SurfaceRegions::new`]), found
-    ///    by their names.
-    /// 3. **The tool:** the pieces of the Faces under the regions as sheets ([`SurfaceRegions::sheets`]), each
+    /// 2. **The regions** by their names, and their pieces of the Faces as they are in the input ([`faces_in_input`],
+    ///    [`PiecesUnderRegions::new`]): the images the sketch drew with its own flat, imprinted into those Faces.
+    /// 3. **The tool:** the pieces of the Faces under the regions as sheets ([`PiecesUnderRegions::sheets`]), each
     ///    thickened by d the way its Faces face, or into the material with `flip` ([`OperationsWorld::thicken`]), the
     ///    construction of Thicken: `Start(region)` on the Faces, `End(region)` at d along their normals, and a side
-    ///    along every Edge that bounds a region, named after each entity lying on it as the side of a planar profile
+    ///    along every Edge that bounds a piece, named after each entity lying on it as the side of a planar profile
     ///    is ([`crate::Creator::created_for_each`]): `Side(entity)`, `Merged(Side(a), Side(b))` where a and b share
-    ///    it.
+    ///    it; along an Edge no entity lies on (one made since the sketch), after the name of that Edge, as a side that
+    ///    no boundary Edge carries (a step, a cone) is named after the Edge Thicken gives for it.
     /// 4. **The result** as for every extrude ([`ToolOperation::apply`]): Add raises the regions, Remove sinks them.
     ///
     /// # Errors
-    /// Those of [`ExtrudeFeature::depth_on_faces`] and [`laid_on_input`]; those of [`SurfaceRegions::new`];
-    /// [`ReferenceError::Lost`] for a region that is not on the Faces as they are in the input; the failures of
+    /// Those of [`ExtrudeFeature::depth_on_faces`] and [`faces_in_input`]; those of [`PiecesUnderRegions::new`];
+    /// [`ReferenceError::Lost`] for a region without a piece on the Faces as they are in the input; the failures of
     /// Thicken ([`OperationKind::Thicken`], e.g. a depth that reaches a radius of curvature on the concave side) with
     /// the objects they name; those of [`ToolOperation::apply`].
     ///
     /// # Cost
-    /// The regions on the Faces, a copy of the World and per sheet its thickening, a copy of each solid into the World
-    /// of the feature, and the booleans.
+    /// The pieces under the regions, a copy of the World and per sheet its thickening, a copy of each solid into the
+    /// World of the feature, and the booleans.
     fn regenerate_on_faces(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -972,14 +973,20 @@ impl ExtrudeFeature {
         let input = ctx.input();
         let entry = input.sketch_at(profile.sketch);
         let depth = self.depth_on_faces(&entry.name)?;
-        let (placement, sketch) = laid_on_input(ctx, entry, profile.first)?;
-        let regions = SurfaceRegions::new(input, &placement, &sketch)?;
+        let faces = faces_in_input(ctx, entry, profile.first)?;
+        let (placement, own) = (
+            entry.faces().expect("a Surface Sketch lies on its Faces"),
+            entry
+                .regions_on_faces()
+                .expect("a Surface Sketch that regenerated has its regions on its Faces"),
+        );
+        let regions = PiecesUnderRegions::new(input.world(), &faces, placement, &entry.sketch, own)?;
         let mut chosen: Vec<usize> = Vec::with_capacity(profile.regions.len());
         for (name, &reference) in profile.regions.iter().zip(&profile.region_references) {
             let r = regions
                 .regions()
                 .iter()
-                .position(|region| region.name == *name)
+                .position(|(region, pieces)| region == name && !pieces.is_empty())
                 .ok_or(FeatureError::Reference(reference, ReferenceError::Lost))?;
             if !chosen.contains(&r) {
                 chosen.push(r);
@@ -987,9 +994,7 @@ impl ExtrudeFeature {
         }
         let creator = ctx.creator().clone();
         // The sheet stays on the Faces as the start of the tool; its skin at d, in front or behind, is the end.
-        let (mut world, sheets) = regions.sheets(&chosen, |region| {
-            creator.created(Token::Start, vec![region.name.clone()])
-        });
+        let (mut world, sheets) = regions.sheets(&chosen, |region| creator.created(Token::Start, vec![region.clone()]));
         let (front, behind) = if self.flip { (0.0, depth) } else { (depth, 0.0) };
         let end_of = |start: &Name| match start.body() {
             NameBody::Created { sources, .. } => creator.created(Token::End, sources.clone()),
@@ -997,10 +1002,10 @@ impl ExtrudeFeature {
         };
         let name = |cell: ThickenCell<'_>| match cell {
             ThickenCell::Front(start) | ThickenCell::Behind(start) => end_of(start),
-            ThickenCell::Side { edge: Some(edge), .. } => {
-                creator.created_for_each(Token::Side, Name::one_of_each(&[regions.entities_on(edge)]))
-            }
-            ThickenCell::Side { edge: None, name } => creator.created(Token::Side, name.into_iter().cloned().collect()),
+            ThickenCell::Side { edge, name } => match edge.map_or(&[][..], |edge| regions.entities_on(edge)) {
+                [] => creator.created(Token::Side, name.into_iter().cloned().collect()),
+                entities => creator.created_for_each(Token::Side, Name::one_of_each(&[entities])),
+            },
         };
         let solids = ctx.operation(OperationKind::Thicken, |target| {
             let mut solids = Vec::with_capacity(sheets.len());

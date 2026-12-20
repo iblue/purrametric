@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use pm_errors::{BugId, BugKind};
 use pm_expression::VariableTable;
 use pm_naming::{EntityKind, LinkKind, Name, NameBody, NameCounters, Reference, Relation, Token};
-use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 use pm_sketch::{
     CircleEntity, Constraint, DerivationKind, Derived, EntityGeometry, GeometricConstraint, LineEntity, Sketch,
     SketchEdit, SketchRef, SketchSpace, SplitPlace, ValueConstraint,
@@ -734,13 +734,20 @@ pub(crate) fn circle(x: f64, y: f64, r: f64) -> Vec<SketchEdit> {
 /// The edits of an ellipse about (x, y) with the semi-axis `a` along x and `b` along y: its centre and the ends of its
 /// two semi-axes (edits 0–2) and the ellipse (3).
 pub(crate) fn ellipse(x: f64, y: f64, a: f64, b: f64) -> Vec<SketchEdit> {
-    let point = |px: f64, py: f64| SketchEdit::AddPoint {
-        position: Vec3::new(px, py, 0.0),
+    ellipse_about(Vec2::new(x, y), Vec2::new(a, 0.0), Vec2::new(0.0, b))
+}
+
+/// The edits of the ellipse about `center` with the semi-axes `major` and `minor`, perpendicular, `major` the longer:
+/// its centre and the ends of its two semi-axes (edits 0–2) and the ellipse (3), whose parameter starts at the end of
+/// `major`.
+pub(crate) fn ellipse_about(center: Vec2, major: Vec2, minor: Vec2) -> Vec<SketchEdit> {
+    let point = |p: Vec2| SketchEdit::AddPoint {
+        position: p.with_z(0.0),
     };
     vec![
-        point(x, y),
-        point(x + a, y),
-        point(x, y + b),
+        point(center),
+        point(center + major),
+        point(center + minor),
         SketchEdit::AddEntity {
             geometry: EntityGeometry::Ellipse(pm_sketch::EllipseEntity {
                 center: created(0),

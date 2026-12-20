@@ -7,12 +7,13 @@
 //!    also with copies on other turns and with the boundary; pieces lying on each other one edge; no edge removed as a
 //!    bridge, since a ring around a band runs from a point to its copy, a bridge in the flat) are cut into their pieces
 //!    on the Faces ([`SurfacePlacement::pieces`]). A closed curve without nodes has no start: where it is cut, its
-//!    pieces lie between its cuts, one of them across the start of its parameter. The entities of the boundary are
-//!    curves of the sketch like any other: they lie on the lanes that join nothing. A fixed curve converted from a
-//!    Curve on the Faces (an Edge, the image of a curve of another Surface Sketch, and the boundary, which the Edges
-//!    of the Faces are) is that Curve, on the lane of the Edge it lies on, ending on the lanes its ends cross: it
-//!    covers the Edge it was converted from, and a new Edge of it is the Curve of the curve in the parameter plane it
-//!    was converted from, as the image it was converted from is.
+//!    pieces lie between its cuts, one of them across the start of its parameter, and the two that meet at the cut it
+//!    is taken from end on what it crosses there. The entities of the boundary are curves of the sketch like any other:
+//!    they lie on the lanes that join nothing. A fixed curve converted from a Curve on the Faces (an Edge, the image of
+//!    a curve of another Surface Sketch, and the boundary, which the Edges of the Faces are) is that Curve, on the lane
+//!    of the Edge it lies on, ending on the lanes its ends cross: it covers the Edge it was converted from, and a new
+//!    Edge of it is the Curve of the curve in the parameter plane it was converted from, as the image it was converted
+//!    from is.
 //! 2. **Vertices.** Every end of a piece is a point on the Faces: where it crosses an Edge, the point of the Edge at
 //!    the parameter the pieces decided once ([`pm_geometric_algorithms::FlatCrossing`]); elsewhere its image. The ends
 //!    are grouped by their position on the Faces ([`PointGroups`]), linked where the arrangement made them one point
@@ -45,30 +46,77 @@
 //!    curve with an end inside the Faces, or a curve on a join that does not separate what lies beside it.
 //! 6. **Names** as in the plane ([`Sketch::region_names`]), those with equal bounds ranked by their boxes in space.
 //!
-//! **Split Line** ([`SurfaceRegions::split`]) keeps of the new Edges of step 3 those with two different regions on their
-//! sides: it finds the regions on a copy of the World, then imprints only the pieces of those Edges into the World it is
-//! given, so that only their ends split the Edges of the Faces and no slit is left where a curve bounds nothing.
+//! **Faces as they are.** A feature after the sketch (Split Line, the Extrude of a Surface Sketch) takes the pieces of
+//! the Faces as they are when it regenerates under the regions of the sketch ([`PiecesUnderRegions`]): the images stay
+//! those the sketch drew with its own flat, as long as a Face keeps its Surface, and an Edge made since the sketch
+//! bounds a piece without bounding the region of its name, so that the name stays valid. A region lies within the
+//! Faces of the sketch: the part of a Face as it is that lies beyond every Face of the sketch on its Surface lies under
+//! no region, as a Face new since the sketch does, so the boundary of the Faces of the sketch on that Surface bounds
+//! pieces there as an Edge made since does.
+//!
+//! 1. **Pieces** of the curves of the sketch on its own Faces, as in step 1, and of the boundary of its Faces on their
+//!    Surfaces: per side of a join between two Faces on different Surfaces, its lane, cut where the pieces of the
+//!    curves on that side end on the join, places one point within the linear resolution being one. A join has no
+//!    image, since it bounds nothing in the sketch; where a Face as it is extends beyond it, it bounds the part beyond,
+//!    which lies under no region. The ends of pieces at one place on a side of a join are one point. The two sides are
+//!    cut each at its own places: the pieces on either side cross the join at parameters of its Edge that agree only
+//!    within the accuracy of their fits.
+//! 2. **Cut by the Faces as they are.** The Curve of each piece is cut by every Face as it is on the Surface of its
+//!    patch, in space ([`FaceAlgorithmsFaceRef::crossings`]): a stretch inside the Face, decided by its middle, is a
+//!    piece on it that ends on the lanes it crosses; a stretch along a lane lies on that lane. Each keeps the curve in
+//!    the parameter plane of the piece it was cut from. A Face on another Surface (rebuilt, replaced or moved since)
+//!    gets no piece. On a Face unchanged since the sketch ([`World::changed_faces`]) the pieces are those of step 1,
+//!    the same the cut finds there, without cutting them again, and the boundary gets none: it is an Edge there. Of
+//!    the boundary only the stretches inside a Face are kept, where the Face extends beyond the join; along a lane it
+//!    is an Edge of the Face. Over a range where the Curve and its curve in the parameter plane repeat, a place on the
+//!    boundary of a Face at one end of the range is the place at the other. The start of the range of a closed curve
+//!    without nodes is moreover no place of it: where its one piece spans the range, the piece after the last place
+//!    where it meets the boundary runs on across the ends of the range to the first, so that it is cut only where it
+//!    meets the boundary. One that crosses no Edge and whose piece lies whole along a lane covers it as a whole and
+//!    ends on no lane, as the one piece of a closed curve that crosses no Edge has no Vertex (step 2).
+//! 3. **Imprint** of these pieces into a copy of the Faces as they are, as in steps 2 and 3; a new Edge of the boundary
+//!    is named after the Edge of its join.
+//! 4. **Under which region.** Every Face after the imprint lies under the region of the sketch whose Faces on its
+//!    Surface hold its inner points ([`FaceAlgorithmsFaceRef::inner_points`]): on a Face whose pieces were cut, every
+//!    one of them that lies inside one of those Faces or outside all of them decides, and so does one on the boundary
+//!    between two Faces of one region (a join of two Faces of the sketch on one Surface, across which a Face grew),
+//!    which lies in that region; all decide alike, since the pieces of the curves and of the boundary separate the
+//!    regions and the part beyond. On a Face unchanged since the sketch its pieces are those that bound the Faces of
+//!    the regions, and the first that decides is enough. A Face whose points lie outside all of them (beyond the Faces
+//!    of the sketch) lies under no region.
+//!
+//! **Split Line** ([`PiecesUnderRegions::split`]) keeps of the new Edges of step 3 those between two Faces under two
+//! different regions, or under a region and under none: it finds them on a copy of the World, then imprints only the
+//! pieces of those Edges into the World it is given, so that only their ends split the Edges of the Faces and no slit
+//! is left where a curve bounds nothing. An Edge made since the sketch splits nothing, nor does an image between two
+//! Faces under no region; the boundary of the Faces of the sketch splits a Face that extends beyond it.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment, LaneSpan};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{FlatPiece, LoopPiece};
-use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval};
+use pm_geometric_algorithms::{FlatCrossing, FlatJoin, FlatPatch, FlatPiece, LoopPiece};
+use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::{Bound, Name, RegionSide};
 use pm_numerics::{
-    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, equal_exact, same_parameter,
+    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, classify, compare_exact, compare_parameters, equal_exact,
+    same_parameter,
 };
 use pm_operations::prelude::*;
 use pm_operations::{EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroups};
 use pm_oriented_geometry::{OrientedFaceRef, faces_space_box};
 use pm_sketch::{Arrangement, ArrangementEdge, Sketch, SketchError};
-use pm_topology::{BodyId, Direction, EdgeId, FaceId, FaceRef, Facing, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, VertexId, World};
+use pm_trace::Module;
 
-use crate::error::FeatureError;
+use crate::error::{FeatureError, ParameterError};
 use crate::reference::Located;
 use crate::state::State;
-use crate::surface_placement::SurfacePlacement;
+use crate::surface_placement::{SurfacePlacement, patches_of};
 
 /// The owner of the Vertices of the Faces among the points grouped into the vertices of the imprint: two of them in one
 /// group are a detail of the Faces below the minimum size.
@@ -109,7 +157,24 @@ pub struct SurfaceRegions {
     faces: Vec<FaceId>,
     /// Nonzero translations from the parameter layout of a Face of the imprint back to that of its patch.
     mesh_shifts: BTreeMap<FaceId, Vec2>,
-    /// Per Edge of the imprint that bounds a region, the entities lying on it, sorted, each once.
+}
+
+/// The pieces of the Faces of a Surface Sketch as they are for a feature after it, under the regions of the sketch
+/// (module doc, Faces as they are).
+///
+/// Invariant: `regions` holds per region of the sketch, in the order of its [`SurfaceRegions`], its name and the Faces
+/// of `world` that lie under it, ascending, none under two regions and possibly none at all; `entities` holds per Edge
+/// of `world` that an image of the sketch lies on (a new Edge, or an Edge of the Faces it covers) the entities lying on
+/// it, sorted, each once; a new Edge along a join of the Faces of the sketch, which no entity lies on, has no entry.
+/// Established by [`PiecesUnderRegions::new`].
+///
+/// # Cost
+/// A copy of the World, O(1) and sharing everything the imprint leaves; the Faces, Edges and Vertices the imprint adds;
+/// per region its name and its Faces; per Edge with an image its entities.
+#[derive(Clone, Debug)]
+pub struct PiecesUnderRegions {
+    world: World,
+    regions: Vec<(Name, Vec<FaceId>)>,
     entities: BTreeMap<EdgeId, Vec<Name>>,
 }
 
@@ -129,6 +194,45 @@ struct NewEdge {
     patch: usize,
     pcurve: PCurve,
     carriers: Vec<Carrier>,
+}
+
+/// A place on a side of a join of the Faces of a Surface Sketch: the lane of the join on the patch of that side,
+/// (patch, loop, lane), and the parameter of the Edge of the join there.
+type JoinPlace = ((usize, usize, usize), f64);
+
+/// A piece to imprint (steps 2 and 3 of the module doc): a piece of a curve of the flat on one patch, what it is a
+/// piece of, and per end the place on a join of the Faces of the sketch where it ends, if it ends at one.
+#[derive(Clone, Debug)]
+struct Piece {
+    of: PieceOf,
+    flat: FlatPiece,
+    /// Per end, the place on the side of a join on its patch where the end lies, where a piece of the sketch on that
+    /// patch ends there (module doc, Faces as they are, step 1): ends at one such place are one point. None elsewhere,
+    /// and on the sketch's own Faces.
+    at_join: [Option<JoinPlace>; 2],
+}
+
+/// What a piece to imprint is a piece of.
+#[derive(Clone, Debug)]
+enum PieceOf {
+    /// The edge of the arrangement with this index.
+    Edge(usize),
+    /// The boundary of the Faces of the sketch on the Surface of its patch, along a join with a Face on another
+    /// Surface (module doc, Faces as they are, step 1): no entity lies on it. With the name of the Edge of the join in
+    /// the World of the sketch, after which it is named: a finished state names every Edge, since an Edge is unnamed
+    /// only inside the feature that creates it ([`pm_topology::Edge::name`]).
+    Boundary(Name),
+}
+
+impl Piece {
+    /// The piece `flat` of the edge `e` of the arrangement, ending at no place of a join.
+    fn of_edge(e: usize, flat: FlatPiece) -> Piece {
+        Piece {
+            of: PieceOf::Edge(e),
+            flat,
+            at_join: [None, None],
+        }
+    }
 }
 
 impl SurfaceRegions {
@@ -152,10 +256,11 @@ impl SurfaceRegions {
     /// Edge; per Face `imprint_face`; a parameter layout per imprinted periodic Face and a lookup per Lane in the
     /// map of new Edges for the regions and their bounds.
     pub fn new(state: &State, placement: &SurfacePlacement, sketch: &Sketch) -> Result<SurfaceRegions, FeatureError> {
-        let (arrangement, pieces) = pieces_on_faces(placement, sketch)?;
+        let (arrangement, pieces) = pieces_on_faces(placement, sketch, None)?;
+        let patches = Patches::of_placement(state, placement);
         let mut world = state.world().clone();
-        let imprint = Imprint::new(&mut world, state, placement, &arrangement, &pieces)?;
-        let sheet = Sheet::new(&world, placement, &imprint);
+        let imprint = Imprint::new(&mut world, state.world(), &patches, &arrangement, &pieces)?;
+        let sheet = Sheet::new(&world, &patches.joins, &imprint);
         let Sheet {
             all,
             index,
@@ -169,7 +274,6 @@ impl SurfaceRegions {
         let on_new: BTreeMap<EdgeId, &NewEdge> = new_edges.iter().map(|n| (n.edge, n)).collect();
         let mut mesh_shifts = BTreeMap::new();
         let mut found: Vec<(Vec<Bound>, Box3)> = Vec::with_capacity(components.len());
-        let mut entities: BTreeMap<EdgeId, Vec<Name>> = BTreeMap::new();
         for (r, members) in components.iter().enumerate() {
             let mut bounds = Vec::new();
             for &i in members {
@@ -194,10 +298,6 @@ impl SurfaceRegions {
                         .filter(|carriers| !carriers.is_empty())
                         .ok_or_else(|| placement.flattening_fails(patch))?;
                     let with = lane.direction() == Direction::Along;
-                    let on = entities.entry(edge).or_default();
-                    on.extend(carriers.iter().map(|c| arrangement.curves[c.curve].name.clone()));
-                    on.sort();
-                    on.dedup();
                     bounds.extend(carriers.iter().map(|c| Bound {
                         entity: arrangement.curves[c.curve].name.clone(),
                         side: if c.along == with {
@@ -230,68 +330,9 @@ impl SurfaceRegions {
             world,
             regions,
             input: state.world().clone(),
-            faces: imprint.faces,
+            faces: patches.faces,
             mesh_shifts,
-            entities,
         })
-    }
-
-    /// The curves of the solved Surface Sketch `sketch` that split the Faces of `placement`, laid flat on `state`,
-    /// imprinted into `world`: of the new Edges of the regions (module doc), those with two different regions on
-    /// their sides, and only their ends split the Edges of the Faces. A curve with an end inside the Faces, and one
-    /// on a join that does not separate what lies beside it, splits nothing.
-    ///
-    /// # Returns
-    /// The new Edges of `world`, each with the entities lying on it, sorted and each once; none where no curve splits a
-    /// Face.
-    ///
-    /// # Preconditions
-    /// As [`SurfaceRegions::new`]; `world` is the World of `state`, or a copy of it.
-    ///
-    /// # Errors
-    /// Those of [`SurfaceRegions::new`].
-    ///
-    /// # Cost
-    /// That of [`SurfaceRegions::new`] without the bounds and the names, and a second imprint of the pieces kept.
-    pub fn split(
-        world: &mut World,
-        state: &State,
-        placement: &SurfacePlacement,
-        sketch: &Sketch,
-    ) -> Result<Vec<(EdgeId, Vec<Name>)>, FeatureError> {
-        let (arrangement, pieces) = pieces_on_faces(placement, sketch)?;
-        let mut trial = state.world().clone();
-        let imprint = Imprint::new(&mut trial, state, placement, &arrangement, &pieces)?;
-        let sheet = Sheet::new(&trial, placement, &imprint);
-        let splits: Vec<bool> = imprint
-            .new_edges
-            .iter()
-            .map(|n| sheet.separates(&trial, n.edge))
-            .collect();
-        let kept: Vec<(usize, FlatPiece)> = pieces
-            .into_iter()
-            .zip(&imprint.edge_of_piece)
-            .filter(|(_, edge)| edge.is_some_and(|e| splits[e]))
-            .map(|(piece, _)| piece)
-            .collect();
-        if kept.is_empty() {
-            return Ok(Vec::new());
-        }
-        let split = Imprint::new(world, state, placement, &arrangement, &kept)?;
-        Ok(split
-            .new_edges
-            .iter()
-            .map(|n| {
-                let mut entities: Vec<Name> = n
-                    .carriers
-                    .iter()
-                    .map(|c| arrangement.curves[c.curve].name.clone())
-                    .collect();
-                entities.sort();
-                entities.dedup();
-                (n.edge, entities)
-            })
-            .collect())
     }
 
     /// The copy of the World the curves are imprinted into, which holds the Faces of the regions.
@@ -318,34 +359,222 @@ impl SurfaceRegions {
     pub(crate) fn mesh_shift(&self, face: FaceId) -> Option<Vec2> {
         self.mesh_shifts.get(&face).copied()
     }
+}
 
-    /// The entities lying on the Edge `edge` of the imprint that bounds a region, sorted, each once; none for any other
-    /// Edge.
+impl PiecesUnderRegions {
+    /// The pieces of the Faces `faces` of `input`, the Faces of a Surface Sketch as they are for a feature after it,
+    /// under the regions `regions` of the solved sketch `sketch` on its Faces `placement` (module doc, Faces as they
+    /// are). Where nothing changed the Faces since the sketch, the pieces under each region are its own Faces.
+    ///
+    /// # Parameters
+    /// - `input`: the World of the feature before it.
+    /// - `faces`: the Faces of the sketch in `input`, each once, also those of its references split since.
+    /// - `placement`, `sketch`, `regions`: the sketch as it was regenerated: its Faces laid flat, the solved sketch in
+    ///   that flat and its regions on those Faces.
+    ///
+    /// # Errors
+    /// Those of [`SurfaceRegions::new`] where the pieces of the sketch cannot be formed or imprinted;
+    /// [`ParameterError::FlatteningFails`] naming a Face of `faces` by whose boundary a piece cannot be cut.
+    ///
+    /// # Preconditions
+    /// `regions` are those of `sketch` on `placement` ([`SurfaceRegions::new`]); every Face of `faces` lives in
+    /// `input`, each once.
+    ///
+    /// # Cost
+    /// The pieces of the sketch on its Faces; the Faces changed since the sketch ([`World::changed_faces`]); per piece
+    /// on a Face changed since, and per stretch of a side of a join between two Surfaces on such a Face, its analytic
+    /// Curve and per Face of `faces` on its Surface the crossings with its boundary; the imprint of the pieces (as for
+    /// [`SurfaceRegions::new`]); per Face of the imprint the classification of its inner points against the Faces of
+    /// the regions on its Surface.
+    pub fn new(
+        input: &World,
+        faces: &[FaceId],
+        placement: &SurfacePlacement,
+        sketch: &Sketch,
+        regions: &SurfaceRegions,
+    ) -> Result<PiecesUnderRegions, FeatureError> {
+        let unchanged = unchanged_patches(input, faces, regions);
+        PiecesUnderRegions::found(input, faces, placement, sketch, regions, &unchanged)
+    }
+
+    /// [`PiecesUnderRegions::new`], with the pieces on the patches of `placement` whose Faces are known unchanged since
+    /// the sketch taken as the sketch cut them: per patch the index among `faces` of its Face where it is unchanged
+    /// ([`unchanged_patches`]), and none where it changed or is not known unchanged, so that its pieces are cut by the
+    /// Faces as they are. On an unchanged Face that gives the same pieces as the cut, which is the general case: none
+    /// known unchanged.
+    ///
+    /// # Preconditions
+    /// As [`PiecesUnderRegions::new`]; `unchanged` has an entry per patch of `placement`, and each index it holds names
+    /// the Face of that patch, unchanged in `input` since the sketch.
+    ///
+    /// # Errors
+    /// Those of [`PiecesUnderRegions::new`].
+    ///
+    /// # Cost
+    /// That of [`PiecesUnderRegions::new`], without the crossings of the pieces on the patches known unchanged.
+    pub(crate) fn found(
+        input: &World,
+        faces: &[FaceId],
+        placement: &SurfacePlacement,
+        sketch: &Sketch,
+        regions: &SurfaceRegions,
+        unchanged: &[Option<usize>],
+    ) -> Result<PiecesUnderRegions, FeatureError> {
+        let mut world = input.clone();
+        let under = Under::new(&mut world, input, faces, placement, sketch, regions, unchanged)?;
+        let mut pieces: Vec<Vec<FaceId>> = vec![Vec::new(); regions.regions().len()];
+        for (&face, &r) in &under.region_of {
+            pieces[r].push(face);
+        }
+        let mut entities: BTreeMap<EdgeId, Vec<Name>> = BTreeMap::new();
+        let names = |carriers: &[Carrier]| -> Vec<Name> {
+            carriers
+                .iter()
+                .map(|c| under.arrangement.curves[c.curve].name.clone())
+                .collect()
+        };
+        for n in under.imprint.new_edges.iter().filter(|n| !n.carriers.is_empty()) {
+            entities.entry(n.edge).or_default().extend(names(&n.carriers));
+        }
+        for (&(edge, _), carriers) in &under.imprint.covered {
+            entities.entry(edge).or_default().extend(names(carriers));
+        }
+        for on in entities.values_mut() {
+            on.sort();
+            on.dedup();
+        }
+        Ok(PiecesUnderRegions {
+            world,
+            regions: regions
+                .regions()
+                .iter()
+                .zip(pieces)
+                .map(|(region, pieces)| (region.name.clone(), pieces))
+                .collect(),
+            entities,
+        })
+    }
+
+    /// The curves of the solved Surface Sketch `sketch` that split the Faces `faces` of `input` as they are, imprinted
+    /// into `world`: of the new Edges of the pieces under the regions `regions` (module doc, Faces as they are), those
+    /// between two Faces under two different regions or under a region and under none (the boundary of the Faces of
+    /// the sketch where a Face extends beyond them), and only their ends split the Edges of the Faces. A curve with an
+    /// end inside the Faces and a curve on a join that does not separate what lies beside it split nothing.
+    ///
+    /// # Returns
+    /// The new Edges of `world`, each with the names it is named after, sorted and each once: the entities lying on it,
+    /// or for the boundary of the Faces of the sketch along a join, which no entity lies on, the name of the Edge of
+    /// that join; none where no curve splits a Face.
+    ///
+    /// # Preconditions
+    /// As [`PiecesUnderRegions::new`]; `world` is `input`, or a copy of it.
+    ///
+    /// # Errors
+    /// Those of [`PiecesUnderRegions::new`].
+    ///
+    /// # Cost
+    /// That of [`PiecesUnderRegions::new`], and a second imprint of the pieces kept.
+    pub fn split(
+        world: &mut World,
+        input: &World,
+        faces: &[FaceId],
+        placement: &SurfacePlacement,
+        sketch: &Sketch,
+        regions: &SurfaceRegions,
+    ) -> Result<Vec<(EdgeId, Vec<Name>)>, FeatureError> {
+        let mut trial = input.clone();
+        let unchanged = unchanged_patches(input, faces, regions);
+        let under = Under::new(&mut trial, input, faces, placement, sketch, regions, &unchanged)?;
+        let splits: Vec<bool> = under
+            .imprint
+            .new_edges
+            .iter()
+            .map(|n| {
+                let sides: Vec<Option<usize>> = trial
+                    .edge(n.edge)
+                    .lanes()
+                    .map(|lane| under.region_of.get(&lane.face().id()).copied())
+                    .collect();
+                matches!(sides[..], [a, b] if a != b)
+            })
+            .collect();
+        let Under {
+            arrangement,
+            pieces,
+            imprint,
+            patches,
+            ..
+        } = under;
+        let kept: Vec<Piece> = pieces
+            .into_iter()
+            .zip(&imprint.edge_of_piece)
+            .filter(|(_, edge)| edge.is_some_and(|e| splits[e]))
+            .map(|(piece, _)| piece)
+            .collect();
+        if kept.is_empty() {
+            return Ok(Vec::new());
+        }
+        let split = Imprint::new(world, input, &patches, &arrangement, &kept)?;
+        Ok(split
+            .new_edges
+            .iter()
+            .map(|n| {
+                let mut names: Vec<Name> = n
+                    .carriers
+                    .iter()
+                    .map(|c| arrangement.curves[c.curve].name.clone())
+                    .collect();
+                if names.is_empty() {
+                    // The boundary of the Faces of the sketch, which the imprint named after the Edge of its join.
+                    let name = world
+                        .edge(n.edge)
+                        .name()
+                        .expect("a new Edge of the boundary is named after its join");
+                    names.push(name.clone());
+                }
+                names.sort();
+                names.dedup();
+                (n.edge, names)
+            })
+            .collect())
+    }
+
+    /// The copy of the World the pieces are imprinted into, which holds the Faces under the regions.
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    /// Per region of the sketch, in the order of its [`SurfaceRegions::regions`], its name and the Faces of
+    /// [`PiecesUnderRegions::world`] under it, ascending; none for a region with no piece on the Faces as they are.
+    pub fn regions(&self) -> &[(Name, Vec<FaceId>)] {
+        &self.regions
+    }
+
+    /// The entities lying on the Edge `edge` of [`PiecesUnderRegions::world`], sorted, each once; none for an Edge no
+    /// image lies on, e.g. one made since the sketch.
     pub fn entities_on(&self, edge: EdgeId) -> &[Name] {
         self.entities.get(&edge).map_or(&[], |names| &names[..])
     }
 
-    /// A copy of the imprint in which the regions `chosen` (indices into [`SurfaceRegions::regions`]) are sheets of
-    /// their own: every other Face of the Bodies of their Faces is deleted, and what remains of a Body is a sheet per
-    /// connected piece ([`OperationsWorld::delete_faces`]), each a region or regions beside each other. Every Face of a
-    /// region is named `face_name(region)`, after which a feature that builds on the regions names what it builds
-    /// from them; the Edges keep their IDs ([`SurfaceRegions::entities_on`]). The regions as pieces of the Faces, e.g.
-    /// for the Extrude of a Surface Sketch.
+    /// A copy of the imprint in which the pieces under the regions `chosen` (indices into
+    /// [`PiecesUnderRegions::regions`]) are sheets of their own: every other Face of their Bodies is deleted, and what
+    /// remains of a Body is a sheet per connected piece ([`OperationsWorld::delete_faces`]), each the pieces of a
+    /// region or of regions beside each other. Every Face under a region is named `face_name(name)` after the name of
+    /// its region, after which a feature that builds on the regions names what it builds from them; the Edges keep
+    /// their IDs ([`PiecesUnderRegions::entities_on`]). For the Extrude of a Surface Sketch.
     ///
     /// # Returns
-    /// The copy and the sheets in it.
+    /// The copy and the sheets in it; no sheet where no region of `chosen` has a piece.
     ///
     /// # Preconditions
     /// Every index of `chosen` names a region.
     ///
     /// # Cost
-    /// A copy of the World (O(1)), the deletion of the other Faces of the Bodies, and a name per Face of the regions.
-    pub fn sheets(&self, chosen: &[usize], face_name: impl Fn(&SurfaceRegion) -> Name) -> (World, Vec<BodyId>) {
+    /// A copy of the World (O(1)), the deletion of the other Faces of the Bodies, and a name per Face under the
+    /// regions.
+    pub fn sheets(&self, chosen: &[usize], face_name: impl Fn(&Name) -> Name) -> (World, Vec<BodyId>) {
         let mut world = self.world.clone();
-        let kept: BTreeSet<FaceId> = chosen
-            .iter()
-            .flat_map(|&r| self.regions[r].faces.iter().map(|&(face, _)| face))
-            .collect();
+        let kept: BTreeSet<FaceId> = chosen.iter().flat_map(|&r| self.regions[r].1.iter().copied()).collect();
         let bodies: BTreeSet<BodyId> = kept.iter().map(|&face| world.face(face).body().id()).collect();
         let others: Vec<FaceId> = bodies
             .iter()
@@ -353,9 +582,9 @@ impl SurfaceRegions {
             .filter(|face| !kept.contains(face))
             .collect();
         for &r in chosen {
-            let region = &self.regions[r];
-            for &(face, _) in &region.faces {
-                world.face_mut(face).set_name(face_name(region));
+            let (name, faces) = &self.regions[r];
+            for &face in faces {
+                world.face_mut(face).set_name(face_name(name));
             }
         }
         let sheets = match others.is_empty() {
@@ -364,6 +593,174 @@ impl SurfaceRegions {
         };
         (world, sheets)
     }
+}
+
+/// The pieces of a Surface Sketch on the Faces as they are, imprinted, with the region each Face of the imprint lies
+/// under (steps 1 to 4 of the module doc, Faces as they are).
+///
+/// Invariant: `pieces` are pieces of the edges of `arrangement` and of the boundary of the Faces of the sketch on the
+/// Faces of `patches`, imprinted as `imprint`; `region_of` holds every Face of the imprint that lies under a region,
+/// with the index of that region. Established by [`Under::new`].
+struct Under {
+    arrangement: Arrangement,
+    pieces: Vec<Piece>,
+    imprint: Imprint,
+    patches: Patches<'static>,
+    region_of: BTreeMap<FaceId, usize>,
+}
+
+impl Under {
+    /// The pieces of the sketch `sketch` on `placement`, and of the boundary of its Faces along their joins, cut by the
+    /// Faces `faces` of `input` but on the patches `unchanged` ([`PiecesUnderRegions::found`]), imprinted into
+    /// `world`, and the regions of `regions` the Faces of the imprint lie under ([`PiecesUnderRegions::new`]).
+    ///
+    /// # Preconditions
+    /// As [`PiecesUnderRegions::found`]; `world` is `input`, or a copy of it.
+    ///
+    /// # Errors
+    /// Those of [`PiecesUnderRegions::new`].
+    fn new(
+        world: &mut World,
+        input: &World,
+        faces: &[FaceId],
+        placement: &SurfacePlacement,
+        sketch: &Sketch,
+        regions: &SurfaceRegions,
+        unchanged: &[Option<usize>],
+    ) -> Result<Under, FeatureError> {
+        let patches = Patches::as_they_are(input, faces);
+        let as_they_are = AsTheyAre {
+            input,
+            patches: &patches,
+            unchanged,
+            regions,
+        };
+        let (arrangement, pieces) = pieces_on_faces(placement, sketch, Some(&as_they_are))?;
+        let imprint = Imprint::new(world, input, &patches, &arrangement, &pieces)?;
+        let mut region_of = BTreeMap::new();
+        for (f, on_patch) in imprint.patch_faces.iter().enumerate() {
+            let cut = !unchanged.contains(&Some(f));
+            for &face in on_patch {
+                if let Some(r) = region_under(world.face(face), &patches.patches[f].surface, cut, placement, regions) {
+                    region_of.insert(face, r);
+                }
+            }
+        }
+        Ok(Under {
+            arrangement,
+            pieces,
+            imprint,
+            patches,
+            region_of,
+        })
+    }
+}
+
+/// Per patch of the placement of `regions`, the index among `faces` (the Faces of the sketch in `input`) of its Face
+/// where that Face is unchanged in `input` since the regions were found ([`World::changed_faces`] against
+/// [`SurfaceRegions::input`]: its Surface, boundary and the names of its boundary as they were); none where it changed,
+/// is gone, or `input` is of another family of IDs, which knows no object of the sketch's World.
+///
+/// # Cost
+/// That of [`World::changed_faces`], and O(patches · Faces) to find the Faces.
+fn unchanged_patches(input: &World, faces: &[FaceId], regions: &SurfaceRegions) -> Vec<Option<usize>> {
+    let changed = input
+        .faces()
+        .same_family(regions.input().faces())
+        .then(|| input.changed_faces(regions.input()));
+    regions
+        .faces()
+        .iter()
+        .map(|face| match &changed {
+            Some(changed) if !changed.contains(face) => faces.iter().position(|f| f == face),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The region of `regions`, the regions of a Surface Sketch on its Faces `placement`, that the Face `face` on the
+/// Surface `surface` lies under (step 4 of the module doc, Faces as they are): that of the Face of the regions on that
+/// Surface inside which the inner points of `face` ([`FaceAlgorithmsFaceRef::inner_points`]) lie; none where they lie
+/// outside all of them, where no Face of the regions lies on `surface`, or where no inner point decides. An inner
+/// point on the boundary between two Faces of one region, as on a join of two Faces of the sketch on one Surface,
+/// lies in that region and decides it; one on the boundary of a single Face, or between Faces of different regions,
+/// decides nothing. Where `cut`, the pieces on the Face of `face` were cut by the Faces as they are, and every inner
+/// point that decides is tried; elsewhere they are the sketch's own, imprinted as the sketch imprinted them, so that
+/// `face` is a Face of a region, and the first is enough.
+///
+/// # Preconditions
+/// The pieces imprinted into the World of `face`, of the curves and of the boundary of the Faces of the sketch,
+/// separate the regions from each other and from the part beyond them: every inner point that decides decides the
+/// same. A violation found raises a bug ([`BugKind::Inconsistent`]) naming `face`.
+///
+/// # Cost
+/// A comparison of Surfaces per Face of the regions; per inner point tried, a classification per Face of the regions
+/// on `surface`.
+fn region_under(
+    face: FaceRef<'_>,
+    surface: &Surface,
+    cut: bool,
+    placement: &SurfacePlacement,
+    regions: &SurfaceRegions,
+) -> Option<usize> {
+    let patches = placement.flattening().patches();
+    let candidates: Vec<(FaceRef<'_>, usize)> = regions
+        .regions()
+        .iter()
+        .enumerate()
+        .flat_map(|(r, region)| region.faces.iter().map(move |&(f, patch)| (f, patch, r)))
+        .filter(|&(_, patch, _)| patches[patch].surface == *surface)
+        .map(|(f, _, r)| (regions.world().face(f), r))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    // The region of the first inner point that decides, as Some(region or none).
+    let mut found: Option<Option<usize>> = None;
+    for uv in face.inner_points() {
+        let mut inside = None;
+        // The regions of the Faces whose boundary holds the point.
+        let mut beside: Vec<usize> = Vec::new();
+        for &(candidate, r) in &candidates {
+            match candidate.classify(uv) {
+                Containment::Inside => {
+                    inside = Some(r);
+                    break;
+                }
+                Containment::Boundary(..) => beside.push(r),
+                Containment::Outside => {}
+            }
+        }
+        let under = match (inside, &beside[..]) {
+            (Some(r), _) => Some(r),
+            (None, []) => None,
+            // Between two Faces of one region: in that region.
+            (None, [first, rest @ ..]) if !rest.is_empty() && rest.iter().all(|r| r == first) => Some(*first),
+            (None, _) => continue,
+        };
+        match found {
+            None => found = Some(under),
+            Some(first) if first == under => {}
+            Some(first) => {
+                let name = |r: Option<usize>| r.map_or("none".to_string(), |r| regions.regions()[r].name.to_text());
+                Bug::raise(
+                    BugKind::Inconsistent,
+                    Module::Features,
+                    vec![face.name().clone()],
+                    format!(
+                        "the inner points of a Face of the pieces under the regions of a Surface Sketch lie under the \
+                         region {} and under {}",
+                        name(first),
+                        name(under)
+                    ),
+                )
+            }
+        }
+        if !cut {
+            break;
+        }
+    }
+    found.flatten()
 }
 
 /// The nonzero translation by whole periods from the mesh of `face` to its patch, if any.
@@ -397,48 +794,619 @@ fn shift_to_patch(face: FaceRef<'_>, winds: Option<usize>, on_new: &BTreeMap<Edg
 /// `placement` (step 1 of the module doc, [`SurfacePlacement::pieces`]: a fixed curve converted from a Curve on the
 /// Faces is that Curve), each with the index of its edge in the arrangement, in the order of the edges and along each.
 /// A closed curve without nodes that is cut is taken over one period from the end of its first piece, so that its
-/// pieces lie between its cuts.
+/// pieces lie between its cuts. With `as_they_are`, the Faces of a feature after the sketch in the World before it, the
+/// pieces are cut by those Faces ([`cut_by_faces`], step 2 of the module doc, Faces as they are), but those on a Face
+/// unchanged since the sketch, which stay as the sketch cut them, on the same loops and lanes; a piece whose curves
+/// repeat over its range is cut with its ends as one place, and the one piece of a closed curve without nodes that
+/// crosses no Edge and lies whole along a lane ends on no lane. Each end of such a piece at an end of the piece it was
+/// cut from keeps the place on a join it lay at; after them come the pieces of the boundary of the Faces of the sketch
+/// along joins between two Surfaces ([`boundary_pieces`]).
 ///
 /// # Errors
-/// [`FeatureError::Sketch`] with the error of the arrangement; that of [`SurfacePlacement::pieces`].
+/// [`FeatureError::Sketch`] with the error of the arrangement; that of [`SurfacePlacement::pieces`]; that of
+/// [`cut_by_faces`].
 ///
 /// # Cost
-/// The arrangement; per curve of it a lookup of its entity; per edge its pieces.
+/// The arrangement; per curve of it a lookup of its entity; per edge its pieces, and with `as_they_are` the cuts of
+/// each and the pieces of the boundary.
 fn pieces_on_faces(
     placement: &SurfacePlacement,
     sketch: &Sketch,
-) -> Result<(Arrangement, Vec<(usize, FlatPiece)>), FeatureError> {
+    as_they_are: Option<&AsTheyAre<'_>>,
+) -> Result<(Arrangement, Vec<Piece>), FeatureError> {
     let arrangement = sketch.arrangement().map_err(FeatureError::Sketch)?;
     let kept: Vec<_> = arrangement
         .curves
         .iter()
         .map(|named| sketch.curve_on_faces(&named.name))
         .collect();
-    let mut pieces: Vec<(usize, FlatPiece)> = Vec::new();
+    let flat_patches = placement.flattening().patches();
+    // The place on the side of a join where an end of a piece crosses it: the lane of the piece's patch.
+    let on_join = |crossing: Option<FlatCrossing>| {
+        crossing.and_then(|c| {
+            let (p, l, k) = c.lane;
+            flat_patches[p].loops[l][k].join.map(|_| (c.lane, c.t))
+        })
+    };
+    let mut crossed: Vec<JoinPlace> = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
     for (e, edge) in arrangement.edges.iter().enumerate() {
         let curve = &arrangement.curves[edge.curve].curve.curve;
         let on_faces = kept[edge.curve];
+        let period = edge.t1 - edge.t0;
         let mut found = placement.pieces(curve, on_faces, edge.t0, edge.t1)?;
         let closed = edge.from.is_none() && edge.to.is_none();
         if closed && found.len() > 1 {
             // The range is one period of the curve; taken again from the end of its first piece, the curve is cut
-            // there and nowhere else it was not cut before.
+            // there and nowhere else it was not cut before, and its first and last piece both end on what it crosses
+            // there, as two pieces meeting at a crossing do (`Flattening::pieces`).
             let start = found[0].flat.range.1;
-            found = placement.pieces(curve, on_faces, start, start + (edge.t1 - edge.t0))?;
+            found = placement.pieces(curve, on_faces, start, start + period)?;
         }
-        pieces.extend(found.into_iter().map(|p| (e, p.flat)));
+        let flat: Vec<FlatPiece> = found.into_iter().map(|p| p.flat).collect();
+        let Some(&AsTheyAre {
+            input,
+            patches,
+            unchanged,
+            ..
+        }) = as_they_are
+        else {
+            pieces.extend(flat.into_iter().map(|flat| Piece::of_edge(e, flat)));
+            continue;
+        };
+        let mut cut: Vec<Piece> = Vec::new();
+        for piece in &flat {
+            let at = piece.ends.map(on_join);
+            crossed.extend(at.iter().flatten());
+            let found = match unchanged[piece.patch] {
+                // The Face is the one the sketch cut the piece on: its loops and lanes are those of the patch.
+                Some(f) => vec![FlatPiece {
+                    patch: f,
+                    ends: piece.ends.map(|end| {
+                        end.map(|crossing| FlatCrossing {
+                            lane: (f, crossing.lane.1, crossing.lane.2),
+                            ..crossing
+                        })
+                    }),
+                    lies_on: piece.lies_on.map(|(_, l, k)| (f, l, k)),
+                    ..piece.clone()
+                }],
+                None => cut_by_faces(input, patches, placement, piece, closed)?,
+            };
+            cut.extend(found.into_iter().map(|flat| {
+                let kept_at = |k: usize, s: f64, of: f64| {
+                    at[k].filter(|_| {
+                        equal_exact(
+                            &s,
+                            &of,
+                            "an end of a cut piece, given as the end of the piece it was cut from where it is that end",
+                        )
+                    })
+                };
+                let at_join = [
+                    kept_at(0, flat.range.0, piece.range.0),
+                    kept_at(1, flat.range.1, piece.range.1),
+                ];
+                Piece {
+                    of: PieceOf::Edge(e),
+                    flat,
+                    at_join,
+                }
+            }));
+        }
+        if let ([whole], true) = (&flat[..], closed) {
+            let spans = |p: &Piece| {
+                equal_exact(
+                    &p.flat.range,
+                    &whole.range,
+                    "the ends of a range, given as the cut piece's where it reaches them",
+                )
+            };
+            // The whole closed curve on one Face: a piece along a lane covers it as a whole and ends on none of it
+            // where the curve crosses no Edge, as the one piece of the flat does.
+            if cut.iter().all(spans) && whole.ends.iter().all(Option::is_none) {
+                for piece in cut.iter_mut().filter(|p| p.flat.lies_on.is_some()) {
+                    piece.flat.ends = [None, None];
+                }
+            }
+        }
+        pieces.extend(cut);
+    }
+    if let Some(as_they_are) = as_they_are {
+        pieces.extend(boundary_pieces(placement, as_they_are, crossed)?);
     }
     Ok((arrangement, pieces))
 }
 
-/// Pieces of curves on the Faces of a placement imprinted into a World (steps 2 and 3 of the module doc).
+/// The pieces of the boundary of the Faces of a Surface Sketch on their Surfaces along the joins between two Faces on
+/// different Surfaces, on the Faces as they are `as_they_are` (step 1 of the module doc, Faces as they are): per side
+/// of such a join on a patch of `placement` whose Face is not known unchanged since the sketch, its lane cut at the
+/// places among `crossed` on that lane, where pieces of the sketch on that patch end on the join, places that are one
+/// point within the linear resolution being one; each stretch cut by the Faces as they are ([`cut_by_faces`]), of
+/// which those inside a Face are kept: there the Face extends beyond the join. Where the cut finds a stretch along a
+/// lane, the join is an Edge of the Face there, as it is everywhere on a Face unchanged since the sketch. Each end at
+/// an end of its stretch keeps its place, the two ends of the lane of a closed Edge one place.
 ///
-/// Invariant: `faces` are the Faces of the placement in the World before the imprint, in the order of its patches;
-/// `patch_faces` holds per patch the Faces of the imprint on it; `edge_of_piece` holds per piece the index among
-/// `new_edges` of the Edge it lies on, none for a piece lying on a lane; `join_pieces` holds per join of the
-/// flattening the pieces of its Edge after the split. Established by [`Imprint::new`].
-struct Imprint {
+/// The sides of a join are cut each at the places of the pieces on its own patch: the pieces on the two sides of a
+/// join cross it at parameters of its Edge that agree within the accuracy of the curves in the parameter planes, which
+/// are fits on a Surface laid flat by a fit, and not exactly.
+///
+/// # Errors
+/// That of [`cut_by_faces`].
+///
+/// # Cost
+/// O(c log c) to sort the c places; per side of a join between two Surfaces on a Face not known unchanged, the analytic
+/// Curve of its lane, a point of it per place, and per stretch that of [`cut_by_faces`].
+fn boundary_pieces(
+    placement: &SurfacePlacement,
+    as_they_are: &AsTheyAre<'_>,
+    mut crossed: Vec<JoinPlace>,
+) -> Result<Vec<Piece>, FeatureError> {
+    let AsTheyAre {
+        input,
+        patches,
+        unchanged,
+        regions,
+    } = *as_they_are;
+    let flattening = placement.flattening();
+    let flat_patches = flattening.patches();
+    crossed.sort_by(|&a, &b| compare_places(a, b));
+    let mut found = Vec::new();
+    for join in flattening.joins() {
+        let [(p, _, _), (q, _, _)] = join.sides;
+        if flat_patches[p].surface == flat_patches[q].surface {
+            continue;
+        }
+        for side in join.sides {
+            let (p, l, k) = side;
+            if unchanged[p].is_some() {
+                continue;
+            }
+            let lane = &flat_patches[p].loops[l][k];
+            let (t0, t1) = lane.range;
+            let name = regions
+                .input()
+                .face(regions.faces()[p])
+                .loop_at(l)
+                .lanes()
+                .nth(k)
+                .expect("a lane of the flattening is a lane of its Face")
+                .edge()
+                .name()
+                .expect("a finished state names every Edge: it is unnamed only inside the feature that creates it")
+                .clone();
+            let whole = FlatPiece {
+                range: (t0, t1),
+                patch: p,
+                turn: 0,
+                pcurve: lane.pcurve.clone(),
+                scale: 1.0,
+                shift: 0.0,
+                exact: true,
+                ends: [None, None],
+                lies_on: Some(side),
+            };
+            let image = PieceCurve::new(&whole, &flat_patches[p].surface);
+            let closes = image.repeats(&whole);
+            let place = |t: f64| {
+                let end = equal_exact(&t, &t1, "the end of the range of a lane, given as that end");
+                (side, if closes && end { t0 } else { t })
+            };
+            let point = |t: f64| image.curve.eval(image.at(t));
+            let apart = |a: f64, b: f64| {
+                let distance = (point(a) - point(b)).length();
+                classify(distance, LINEAR_RESOLUTION) == Comparison::Greater
+            };
+            let mut cuts = vec![t0];
+            for &(_, t) in crossed.iter().filter(|(on, _)| *on == side) {
+                let last = *cuts.last().expect("the start of the lane");
+                let after = compare_exact(t, last, "a place on the Edge of a join against the last cut before it");
+                if after == Ordering::Greater && apart(last, t) && apart(t, t1) {
+                    cuts.push(t);
+                }
+            }
+            cuts.push(t1);
+            for stretch in cuts.windows(2) {
+                let (a, b) = (stretch[0], stretch[1]);
+                let stretch = FlatPiece {
+                    range: (a, b),
+                    ..whole.clone()
+                };
+                for flat in cut_by_faces(input, patches, placement, &stretch, false)? {
+                    if flat.lies_on.is_some() {
+                        continue;
+                    }
+                    let at_join = [
+                        equal_exact(
+                            &flat.range.0,
+                            &a,
+                            "the start of a cut piece, given as that of its stretch",
+                        )
+                        .then(|| place(a)),
+                        equal_exact(
+                            &flat.range.1,
+                            &b,
+                            "the end of a cut piece, given as that of its stretch",
+                        )
+                        .then(|| place(b)),
+                    ];
+                    found.push(Piece {
+                        of: PieceOf::Boundary(name.clone()),
+                        flat,
+                        at_join,
+                    });
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The Faces of a Surface Sketch as they are for a feature after it (module doc, Faces as they are): the World before
+/// the feature, the Faces with their patches, per patch of the placement of the sketch the index among them of its
+/// Face where that Face is unchanged since the sketch ([`unchanged_patches`]), and the regions of the sketch, with the
+/// World of its own Faces.
+struct AsTheyAre<'a> {
+    input: &'a World,
+    patches: &'a Patches<'a>,
+    unchanged: &'a [Option<usize>],
+    regions: &'a SurfaceRegions,
+}
+
+/// Faces that pieces of curves are imprinted into, with their patches and the joins between them: the Faces of the
+/// placement of a Surface Sketch, or the Faces as they are for a feature after it.
+///
+/// Invariant: one patch per Face, in the same order, its loops and lanes in the order of those of its Face; the joins
+/// join lanes of these patches. Established by [`Patches::of_placement`] and [`Patches::as_they_are`].
+struct Patches<'a> {
     faces: Vec<FaceId>,
+    patches: Cow<'a, [FlatPatch]>,
+    joins: Cow<'a, [FlatJoin]>,
+}
+
+impl<'a> Patches<'a> {
+    /// The Faces of `placement` in `state`, in the order of its patches, with the patches and joins of its
+    /// flattening.
+    ///
+    /// # Preconditions
+    /// `placement` was laid on `state`.
+    fn of_placement(state: &State, placement: &'a SurfacePlacement) -> Patches<'a> {
+        Patches {
+            faces: face_ids(state, placement),
+            patches: Cow::Borrowed(placement.flattening().patches()),
+            joins: Cow::Borrowed(placement.flattening().joins()),
+        }
+    }
+
+    /// The Faces `faces` of `world` with their patches and joins ([`patches_of`]).
+    ///
+    /// # Preconditions
+    /// As for [`patches_of`].
+    fn as_they_are(world: &World, faces: &[FaceId]) -> Patches<'static> {
+        let (patches, joins) = patches_of(world, faces);
+        Patches {
+            faces: faces.to_vec(),
+            patches: Cow::Owned(patches),
+            joins: Cow::Owned(joins),
+        }
+    }
+}
+
+/// The Curve of a piece of a curve of the flat on the Surface of its patch, the analytic one wherever it is one, with
+/// its curve in the parameter plane over the parameter of the Curve ([`PCurve::lane_on`]), and the map of the parameter
+/// s of the curve of the flat onto that of the Curve: t = rate · s + offset.
+///
+/// Invariant: `rate` is not zero. Established by [`PieceCurve::new`].
+struct PieceCurve {
+    curve: Curve,
+    pcurve: PCurve,
+    rate: f64,
+    offset: f64,
+}
+
+impl PieceCurve {
+    /// The Curve of `piece` on `surface`, the Surface of its patch.
+    ///
+    /// # Cost
+    /// That of [`PCurve::lane_on`].
+    fn new(piece: &FlatPiece, surface: &Surface) -> PieceCurve {
+        let (curve, pcurve, scale, shift) = piece.pcurve.lane_on(surface);
+        PieceCurve {
+            curve,
+            pcurve,
+            rate: scale * piece.scale,
+            offset: scale * piece.shift + shift,
+        }
+    }
+
+    /// The parameter of the Curve at the parameter `s` of the curve of the flat.
+    fn at(&self, s: f64) -> f64 {
+        self.rate * s + self.offset
+    }
+
+    /// The range of the Curve over the range of `piece`, ascending, and whether the Curve runs along the curve of the
+    /// flat there.
+    fn range(&self, piece: &FlatPiece) -> ((f64, f64), bool) {
+        let (a, b) = (self.at(piece.range.0), self.at(piece.range.1));
+        match compare_exact(a, b, "the ends of an affine map with a factor not zero of a range") {
+            Ordering::Less => ((a, b), true),
+            Ordering::Greater | Ordering::Equal => ((b, a), false),
+        }
+    }
+
+    /// Whether the Curve and its curve in the parameter plane repeat over the range of `piece`, so that they run on
+    /// across either end of it without a seam.
+    fn repeats(&self, piece: &FlatPiece) -> bool {
+        let ((t0, t1), _) = self.range(piece);
+        self.curve.repeats_over(t1 - t0) && self.pcurve.repeats_over(t1 - t0)
+    }
+}
+
+/// A place where a Curve is cut by a Face: its parameter; the end of the range cut it is, 0 for the start and 1 for the
+/// end, if any; and the lane of the Face it lies on with the parameter of the lane's Edge there, if any.
+#[derive(Clone, Copy, Debug)]
+struct CutPlace {
+    t: f64,
+    end: Option<usize>,
+    on: Option<(LanePos, f64)>,
+}
+
+/// What the two ends of the range of a piece cut by a Face are ([`cut_places`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeEnds {
+    /// Two places of the curve.
+    Apart,
+    /// One place of the curve, a node of it: its Curve and its curve in the parameter plane repeat over the range.
+    OnePlace,
+    /// One point and no place of the curve, the start of a closed curve without nodes whose curves repeat over the
+    /// range: the curve runs on across it.
+    NoPlace,
+}
+
+/// The pieces of `piece`, a piece of a curve of a Surface Sketch on the Faces of `placement`, on the Faces `patches`
+/// of `input` as they are (step 2 of the module doc, Faces as they are): its Curve on the Surface of its patch cut by
+/// every Face of `patches` on that Surface ([`cut_places`]), each piece keeping the curve in the parameter plane of
+/// `piece`, ending on the lanes it crosses and lying on the lane it runs along; in the order along the curve of the
+/// flat. A piece along an Edge that two of the Faces share is found on both. Where the curves of `piece` repeat over
+/// its range, the ends of its range are one place ([`cut_places`]); where also `closed` (the curve has no nodes) they
+/// are no place of it, and a piece across them runs on beyond the end of the range.
+///
+/// # Errors
+/// [`ParameterError::FlatteningFails`] naming a Face by whose boundary the Curve cannot be cut.
+///
+/// # Cost
+/// The analytic Curve of the piece; per Face a comparison of the Surfaces, and per Face on the Surface of the piece
+/// that of [`cut_places`].
+fn cut_by_faces(
+    input: &World,
+    patches: &Patches<'_>,
+    placement: &SurfacePlacement,
+    piece: &FlatPiece,
+    closed: bool,
+) -> Result<Vec<FlatPiece>, FeatureError> {
+    let surface = &placement.flattening().patches()[piece.patch].surface;
+    let image = PieceCurve::new(piece, surface);
+    let (range, forward) = image.range(piece);
+    let ends = match (image.repeats(piece), closed) {
+        (false, _) => RangeEnds::Apart,
+        (true, false) => RangeEnds::OnePlace,
+        (true, true) => RangeEnds::NoPlace,
+    };
+    // The parameter of the curve of the flat at a place; the ends of the range are those of the piece, exactly.
+    let s_at = |place: &CutPlace| match place.end {
+        Some(k) if (k == 0) == forward => piece.range.0,
+        Some(_) => piece.range.1,
+        None => (place.t - image.offset) / image.rate,
+    };
+    let mut found = Vec::new();
+    for (f, patch) in patches.patches.iter().enumerate() {
+        if patch.surface != *surface {
+            continue;
+        }
+        let face = input.face(patches.faces[f]);
+        let on_patch = |lane: LanePos| (f, lane.r#loop, lane.index);
+        let crossing = |place: &CutPlace| {
+            place.on.map(|(lane, t)| FlatCrossing {
+                lane: on_patch(lane),
+                t,
+            })
+        };
+        for (from, to, along) in cut_places(face, &image, range, ends)? {
+            let (a, b) = if forward { (from, to) } else { (to, from) };
+            found.push(FlatPiece {
+                range: (s_at(&a), s_at(&b)),
+                patch: f,
+                ends: [crossing(&a), crossing(&b)],
+                lies_on: along.map(on_patch),
+                ..piece.clone()
+            });
+        }
+    }
+    found.sort_by(|a, b| {
+        compare_exact(
+            a.range.0,
+            b.range.0,
+            "starts of pieces of one curve, sorted exactly: a tolerance would not be transitive",
+        )
+    });
+    Ok(found)
+}
+
+/// The stretches of the Curve of `image` over `range` that lie on `face`, whose Surface it lies on, ascending: those
+/// inside it between the places where it meets the boundary ([`FaceAlgorithmsFaceRef::crossings`], with the linear
+/// resolution as the tolerance of the Curve), decided by their middles, each ending where it meets the lane there; and
+/// those along a lane, with that lane. A stretch that ends at a place where the Curve meets the boundary is none where
+/// it is no longer than that tolerance: there the Curve only passes the boundary. So the first place on the boundary is
+/// the start of the range where no stretch lies before it, and the last one its end where none lies after it.
+///
+/// Where the Curve and its curve in the parameter plane repeat over the range, its ends are one point, and a place on
+/// the boundary at one end is the place at the other ([`RangeEnds::OnePlace`]). Where they are moreover no place of the
+/// curve ([`RangeEnds::NoPlace`], a closed curve without nodes), it is not cut there: the stretch after the last place
+/// on the boundary runs on across the end of the range to the first one, which it reaches a period later. Without a
+/// place on the boundary the stretch is the whole range, as otherwise.
+///
+/// # Errors
+/// [`ParameterError::FlatteningFails`] naming `face` where the crossings or the length of a stretch fail.
+///
+/// # Cost
+/// That of [`FaceAlgorithmsFaceRef::crossings`]; a length of the Curve (in closed form on a line or a circle) per
+/// stretch that ends at a place on the boundary and per hit on the first and the last place, from the end of the range;
+/// a classification per stretch between the places.
+fn cut_places(
+    face: FaceRef<'_>,
+    image: &PieceCurve,
+    (t0, t1): (f64, f64),
+    ends: RangeEnds,
+) -> Result<Vec<(CutPlace, CutPlace, Option<LanePos>)>, FeatureError> {
+    let tol = LINEAR_RESOLUTION;
+    let (curve, pcurve) = (&image.curve, &image.pcurve);
+    let fails = || {
+        FeatureError::Parameter(ParameterError::FlatteningFails {
+            face: face.name().clone(),
+        })
+    };
+    let crossings = face.crossings(curve, pcurve, t0, t1, tol).map_err(|_| fails())?;
+    // Whether the Curve over [a, b] is longer than the tolerance.
+    let longer = |a: f64, b: f64| -> Result<bool, FeatureError> {
+        if compare_parameters(a, b) != Comparison::Less {
+            return Ok(false);
+        }
+        let length = curve.length(a, b).map_err(|_| fails())?;
+        Ok(match classify(length, tol) {
+            Comparison::Greater => true,
+            Comparison::Within | Comparison::Less => false,
+        })
+    };
+    // The place on the lane of `span` at `t` of the place `k` on the boundary: an end of the range where it lies
+    // within the tolerance of it on the first or the last place.
+    let place = |k: usize, span: &LaneSpan, t: f64, lane_t: f64| -> Result<CutPlace, FeatureError> {
+        let end = if k == 0 && !longer(t0, t)? {
+            Some(0)
+        } else if k + 1 == crossings.len() && !longer(t, t1)? {
+            Some(1)
+        } else {
+            None
+        };
+        Ok(CutPlace {
+            t,
+            end,
+            on: Some((span.lane, lane_t)),
+        })
+    };
+    // Per place on the boundary where the Curve meets it first, the hit that starts first, and where it leaves it
+    // last, the hit that ends last, also where the place reaches on along the boundary; and the stretches along the
+    // lanes of its hits.
+    let mut stretches = Vec::new();
+    let mut places: Vec<(CutPlace, CutPlace)> = Vec::with_capacity(crossings.len());
+    for (k, crossing) in crossings.iter().enumerate() {
+        let first = crossing
+            .lanes
+            .first()
+            .expect("a place where a Curve meets the boundary meets a lane");
+        let last = crossing.lanes.iter().fold(first, |last, span| {
+            match compare_exact(
+                span.t1,
+                last.t1,
+                "ends of hits on one curve, the later of which leaves the boundary",
+            ) {
+                Ordering::Greater => span,
+                Ordering::Less | Ordering::Equal => last,
+            }
+        });
+        for span in &crossing.lanes {
+            if longer(span.t0, span.t1)? {
+                let (a, b) = (
+                    place(k, span, span.t0, span.lane_t0)?,
+                    place(k, span, span.t1, span.lane_t1)?,
+                );
+                stretches.push((a, b, Some(span.lane)));
+            }
+        }
+        places.push((
+            place(k, first, first.t0, first.lane_t0)?,
+            place(k, last, last.t1, last.lane_t1)?,
+        ));
+    }
+    // The gaps between the places, each from where the Curve leaves the boundary to where it meets it next.
+    let start = CutPlace {
+        t: t0,
+        end: Some(0),
+        on: None,
+    };
+    let end = CutPlace {
+        t: t1,
+        end: Some(1),
+        on: None,
+    };
+    let mut gaps: Vec<(CutPlace, CutPlace)> = places.windows(2).map(|w| (w[0].1, w[1].0)).collect();
+    let period = t1 - t0;
+    match (places.first(), places.last()) {
+        (Some(&(enter, _)), Some(&(_, leave))) if ends == RangeEnds::NoPlace => {
+            // The first place again, a period later: at the end of the range where it lies at its start.
+            let again = CutPlace {
+                t: enter.t + period,
+                end: (enter.end == Some(0)).then_some(1),
+                ..enter
+            };
+            gaps.push((leave, again));
+        }
+        (Some(&(enter, _)), Some(&(_, leave))) => {
+            // With the ends one place, the place at one end is that at the other.
+            let one = ends == RangeEnds::OnePlace;
+            let first = match leave.end {
+                Some(1) if one => CutPlace {
+                    t: leave.t - period,
+                    end: Some(0),
+                    ..leave
+                },
+                _ => start,
+            };
+            let last = match enter.end {
+                Some(0) if one => CutPlace {
+                    t: enter.t + period,
+                    end: Some(1),
+                    ..enter
+                },
+                _ => end,
+            };
+            gaps.insert(0, (first, enter));
+            gaps.push((leave, last));
+        }
+        _ => gaps.push((start, end)),
+    }
+    for (from, to) in gaps {
+        // The whole range, where the Curve meets the boundary nowhere, is a stretch of any length.
+        let stretch = match (from.on, to.on) {
+            (None, None) => compare_parameters(from.t, to.t) == Comparison::Less,
+            _ => longer(from.t, to.t)?,
+        };
+        if stretch && inside(face, pcurve, &from, &to) {
+            stretches.push((from, to, None));
+        }
+    }
+    stretches.sort_by(|a, b| {
+        compare_exact(
+            a.0.t,
+            b.0.t,
+            "starts of stretches of one curve, sorted exactly: a tolerance would not be transitive",
+        )
+    });
+    Ok(stretches)
+}
+
+/// Whether the stretch of the curve `pcurve` in the parameter plane of `face` from `from` to `to`, which meets its
+/// boundary nowhere between them, lies inside it: decided by its middle ([`FaceAlgorithmsFaceRef::classify`]).
+fn inside(face: FaceRef<'_>, pcurve: &PCurve, from: &CutPlace, to: &CutPlace) -> bool {
+    matches!(face.classify(pcurve.eval((from.t + to.t) / 2.0)), Containment::Inside)
+}
+
+/// Pieces of curves on Faces imprinted into a World (steps 2 and 3 of the module doc).
+///
+/// Invariant: `patch_faces` holds per patch of the Faces imprinted into the Faces of the imprint on it;
+/// `edge_of_piece` holds per piece the index among `new_edges` of the Edge it lies on, none for a piece lying on a
+/// lane; `join_pieces` holds per join of the patches the pieces of its Edge after the split. Established by
+/// [`Imprint::new`].
+struct Imprint {
     new_edges: Vec<NewEdge>,
     edge_of_piece: Vec<Option<usize>>,
     /// The entities covering an Edge of the Faces, by the piece of the Edge and the patch of the lane they cover.
@@ -448,17 +1416,18 @@ struct Imprint {
 }
 
 impl Imprint {
-    /// Imprints `pieces`, pieces of the edges of `arrangement` on the Faces of `placement` laid flat on `state`, into
-    /// `world`: their ends become Vertices and split the Edges they lie on, those lying on no lane become new Edges of
-    /// their Faces, and those lying on a lane cover it. The one piece of a closed curve without nodes that crosses no
-    /// Edge is a ring Edge, without a Vertex, where its Curve and its curve in the parameter plane repeat over its
-    /// range as a ring Edge must ([`pm_topology::EdgeRef::repeats_over_range`]); otherwise it runs from the Vertex of
-    /// its two ends around to it.
+    /// Imprints `pieces`, pieces of the edges of `arrangement` and of the boundary of the Faces of the sketch on the
+    /// Faces `patches` of `input`, into `world`: their ends become Vertices and split the Edges they lie on, those
+    /// lying on no lane become new Edges of their Faces, and those lying on a lane cover it. The one piece of a closed
+    /// curve without nodes that crosses no Edge is a ring Edge, without a Vertex, where its Curve and its curve in the
+    /// parameter plane repeat over its range as a ring Edge must ([`pm_topology::EdgeRef::repeats_over_range`]);
+    /// otherwise it runs from the Vertex of its two ends around to it. A new Edge of the boundary, which no entity
+    /// lies on, is named after the Edge of its join.
     ///
     /// # Preconditions
-    /// `placement` was laid on `state`; `world` is the World of `state` or an unchanged copy of it; every piece lies on
-    /// the Faces of `placement` and belongs to the edge of `arrangement` it names, the pieces of each edge in their
-    /// order along it.
+    /// The Faces of `patches` live in `input`; `world` is `input` or an unchanged copy of it; every piece lies on the
+    /// Faces of `patches` and belongs to the edge of `arrangement` it names, the pieces of each edge in their order
+    /// along it and before those of the boundary.
     ///
     /// # Errors
     /// [`FeatureError::Sketch`] with [`SketchError::Crowded`] naming the entities whose ends on the Faces lie so close
@@ -469,14 +1438,14 @@ impl Imprint {
     /// projection per piece of that lane's Edge; per Face with new Edges `imprint_face`.
     fn new(
         world: &mut World,
-        state: &State,
-        placement: &SurfacePlacement,
+        input: &World,
+        patches: &Patches<'_>,
         arrangement: &Arrangement,
-        pieces: &[(usize, FlatPiece)],
+        pieces: &[Piece],
     ) -> Result<Imprint, FeatureError> {
-        let faces = face_ids(state, placement);
+        let faces = &patches.faces;
         let lane_edge = |(f, l, i): (usize, usize, usize)| {
-            let face = state.world().face(faces[f]);
+            let face = input.face(faces[f]);
             face.loop_at(l)
                 .lanes()
                 .nth(i)
@@ -487,7 +1456,7 @@ impl Imprint {
         // Step 2: the ends of the pieces, two per piece, as points on the Faces, and their vertices.
         let mut members = Vec::with_capacity(2 * pieces.len());
         let mut crossings: Vec<Option<(EdgeId, f64)>> = Vec::with_capacity(2 * pieces.len());
-        for (_, piece) in pieces {
+        for Piece { flat: piece, .. } in pieces {
             for end in 0..2 {
                 let (member, crossing) = match piece.ends[end] {
                     Some(crossing) => {
@@ -505,7 +1474,7 @@ impl Imprint {
                         let s = if end == 0 { piece.range.0 } else { piece.range.1 };
                         let uv = piece.pcurve.eval(piece.scale * s + piece.shift);
                         let member = GroupMember {
-                            position: placement.flattening().patches()[piece.patch].surface.eval(uv.x, uv.y),
+                            position: patches.patches[piece.patch].surface.eval(uv.x, uv.y),
                             tol: LINEAR_RESOLUTION,
                             vertex: None,
                             owner: None,
@@ -522,14 +1491,20 @@ impl Imprint {
         // A piece that is the whole of a closed curve without nodes, crossing no Edge, needs no Vertex: no other piece
         // ends on it and it splits no Edge. It is a ring where its curves repeat over its range (below).
         let mut per_edge: BTreeMap<usize, usize> = BTreeMap::new();
-        for (e, _) in pieces {
-            *per_edge.entry(*e).or_default() += 1;
+        for piece in pieces {
+            if let PieceOf::Edge(e) = piece.of {
+                *per_edge.entry(e).or_default() += 1;
+            }
         }
         let whole: Vec<bool> = pieces
             .iter()
-            .map(|(e, piece)| {
-                let edge = &arrangement.edges[*e];
-                edge.from.is_none() && edge.to.is_none() && per_edge[e] == 1 && piece.ends.iter().all(Option::is_none)
+            .map(|piece| match piece.of {
+                PieceOf::Edge(e) => {
+                    let edge = &arrangement.edges[e];
+                    let ends = piece.flat.ends.iter().all(Option::is_none);
+                    edge.from.is_none() && edge.to.is_none() && per_edge[&e] == 1 && ends
+                }
+                PieceOf::Boundary(_) => false,
             })
             .collect();
         // The Vertex of every group an Edge ends at, made where it is first needed.
@@ -556,26 +1531,24 @@ impl Imprint {
         let mut new_edges: Vec<NewEdge> = Vec::new();
         let mut edge_of_piece: Vec<Option<usize>> = Vec::with_capacity(pieces.len());
         let mut covered: BTreeMap<(EdgeId, usize), Vec<Carrier>> = BTreeMap::new();
-        for (i, (e, piece)) in pieces.iter().enumerate() {
-            let surface = &placement.flattening().patches()[piece.patch].surface;
-            let (curve, pcurve, scale, shift) = piece.pcurve.lane_on(surface);
-            let at = |s: f64| scale * (piece.scale * s + piece.shift) + shift;
-            let (a, b) = (at(piece.range.0), at(piece.range.1));
-            // Whether the Curve runs along the edge of the arrangement: the parameter of the Curve is an affine map of
-            // that of the curve of the flat, with a factor that is not zero.
-            let forward = match compare_exact(a, b, "the ends of an affine map with a factor not zero of a range") {
-                Ordering::Less => true,
-                Ordering::Greater | Ordering::Equal => false,
+        for (i, Piece { of, flat: piece, .. }) in pieces.iter().enumerate() {
+            let image = PieceCurve::new(piece, &patches.patches[piece.patch].surface);
+            // Whether the Curve runs along the edge of the arrangement.
+            let ((t0, t1), forward) = image.range(piece);
+            let repeats = image.repeats(piece);
+            let PieceCurve { curve, pcurve, .. } = image;
+            let carried = |along: bool| match of {
+                PieceOf::Edge(e) => carriers(&arrangement.edges[*e], along),
+                PieceOf::Boundary(_) => Vec::new(),
             };
-            let (t0, t1) = if forward { (a, b) } else { (b, a) };
-            let carried = |along: bool| carriers(&arrangement.edges[*e], along);
+            let name = match of {
+                PieceOf::Edge(_) => None,
+                PieceOf::Boundary(name) => Some(name.clone()),
+            };
             if let Some(lane) = piece.lies_on {
                 let (f, l, k) = lane;
-                let sides = match placement.flattening().patches()[f].loops[l][k].join {
-                    Some(j) => placement.flattening().joins()[j]
-                        .sides
-                        .map(|(patch, _, _)| patch)
-                        .to_vec(),
+                let sides = match patches.patches[f].loops[l][k].join {
+                    Some(j) => patches.joins[j].sides.map(|(patch, _, _)| patch).to_vec(),
                     None => vec![f],
                 };
                 for p in edge_pieces(lane_edge(lane)) {
@@ -594,9 +1567,9 @@ impl Imprint {
             // A ring has no start: its curves run on across the start of its range without a seam, so that it can be
             // cut anywhere. A whole closed curve whose curves do not (fitted from a pole to it, through which they
             // jump) ends at the one Vertex of its two ends.
-            let ring = whole[i] && curve.repeats_over(t1 - t0) && pcurve.repeats_over(t1 - t0);
+            let ring = whole[i] && repeats;
             if ring {
-                let edge = world.add_edge(curve, t0, t1, None, None, None, None);
+                let edge = world.add_edge(curve, t0, t1, None, None, None, name);
                 edge_of_piece.push(Some(new_edges.len()));
                 new_edges.push(NewEdge {
                     edge,
@@ -625,7 +1598,7 @@ impl Imprint {
                 continue;
             }
             let (from, to) = if forward { (start, end) } else { (end, start) };
-            let edge = world.add_edge(curve, t0, t1, Some(from), Some(to), None, None);
+            let edge = world.add_edge(curve, t0, t1, Some(from), Some(to), None, name);
             edge_of_piece.push(Some(new_edges.len()));
             new_edges.push(NewEdge {
                 edge,
@@ -648,14 +1621,12 @@ impl Imprint {
             let edges = aligned(world, face, on_face);
             patch_faces.push(world.imprint_face(face, &edges));
         }
-        let join_pieces = placement
-            .flattening()
-            .joins()
+        let join_pieces = patches
+            .joins
             .iter()
             .map(|join| edge_pieces(lane_edge(join.sides[0])))
             .collect();
         Ok(Imprint {
-            faces,
             new_edges,
             edge_of_piece,
             covered,
@@ -668,9 +1639,9 @@ impl Imprint {
 /// The regions of an imprint as sets of its Faces (step 4 of the module doc): the Faces joined across every piece of
 /// a join that no curve covers.
 ///
-/// Invariant: `all` holds every Face of the imprint on a Face of the placement with its patch, `index` the place of each
-/// among them; `components` partitions the indices of `all`, and `region_of` gives for each its component. Established
-/// by [`Sheet::new`].
+/// Invariant: `all` holds every Face of the imprint on a Face of the placement with its patch, `index` the place of
+/// each among them; `components` partitions the indices of `all`, and `region_of` gives for each its component.
+/// Established by [`Sheet::new`].
 struct Sheet {
     all: Vec<(FaceId, usize)>,
     index: BTreeMap<FaceId, usize>,
@@ -679,11 +1650,11 @@ struct Sheet {
 }
 
 impl Sheet {
-    /// The regions of `imprint`, made in `world` on the Faces of `placement`.
+    /// The regions of `imprint`, made in `world` on Faces joined by `joins`.
     ///
     /// # Cost
     /// O(Faces of the imprint), and per piece of a join its lanes.
-    fn new(world: &World, placement: &SurfacePlacement, imprint: &Imprint) -> Sheet {
+    fn new(world: &World, joins: &[FlatJoin], imprint: &Imprint) -> Sheet {
         let all: Vec<(FaceId, usize)> = imprint
             .patch_faces
             .iter()
@@ -692,7 +1663,7 @@ impl Sheet {
             .collect();
         let index: BTreeMap<FaceId, usize> = all.iter().enumerate().map(|(i, &(face, _))| (face, i)).collect();
         let mut sets = DisjointSets::new(all.len());
-        for (join, pieces) in placement.flattening().joins().iter().zip(&imprint.join_pieces) {
+        for (join, pieces) in joins.iter().zip(&imprint.join_pieces) {
             for &p in pieces {
                 if imprint.covered.contains_key(&(p, join.sides[0].0)) {
                     continue;
@@ -721,21 +1692,6 @@ impl Sheet {
             components,
         }
     }
-
-    /// Whether the Edge `edge` of `world` lies between two different regions: it has two lanes on Faces of the sheet,
-    /// and their regions differ.
-    ///
-    /// # Cost
-    /// O(lanes of the Edge · log Faces).
-    fn separates(&self, world: &World, edge: EdgeId) -> bool {
-        let sides: Vec<usize> = world
-            .edge(edge)
-            .lanes()
-            .filter_map(|lane| self.index.get(&lane.face().id()))
-            .map(|&i| self.region_of[i])
-            .collect();
-        matches!(sides[..], [a, b] if a != b)
-    }
 }
 
 /// The Faces of `placement` in `state`, in the order of its patches.
@@ -756,12 +1712,13 @@ fn face_ids(state: &State, placement: &SurfacePlacement) -> Vec<FaceId> {
         .collect()
 }
 
-/// The links between the ends of `pieces` (member 2i the start of piece i, 2i + 1 its end) that the arrangement made
-/// one point: the ends of the edges of `arrangement` at one node, and the two ends of a closed curve without nodes.
+/// The links between the ends of `pieces` (member 2i the start of piece i, 2i + 1 its end) known to be one point: the
+/// ends of the edges of `arrangement` at one node, the two ends of a closed curve without nodes, and the ends at one
+/// place on the side of a join.
 ///
 /// # Cost
-/// O(pieces + nodes).
-fn links(arrangement: &Arrangement, pieces: &[(usize, FlatPiece)]) -> Vec<(usize, usize)> {
+/// O(pieces + nodes), and O(e log e) to sort the e ends at a place of a join.
+fn links(arrangement: &Arrangement, pieces: &[Piece]) -> Vec<(usize, usize)> {
     let mut links = Vec::new();
     let mut at_node: Vec<Option<usize>> = vec![None; arrangement.nodes.len()];
     let mut node = |node: Option<usize>, member: usize, links: &mut Vec<(usize, usize)>| {
@@ -773,28 +1730,57 @@ fn links(arrangement: &Arrangement, pieces: &[(usize, FlatPiece)]) -> Vec<(usize
         }
     };
     let mut first_of_edge: Option<(usize, usize)> = None;
-    for (i, (e, piece)) in pieces.iter().enumerate() {
-        let edge = &arrangement.edges[*e];
-        if same_parameter(piece.range.0, edge.t0) {
+    for (i, piece) in pieces.iter().enumerate() {
+        let PieceOf::Edge(e) = piece.of else {
+            continue;
+        };
+        let edge = &arrangement.edges[e];
+        if same_parameter(piece.flat.range.0, edge.t0) {
             node(edge.from, 2 * i, &mut links);
         }
-        if same_parameter(piece.range.1, edge.t1) {
+        if same_parameter(piece.flat.range.1, edge.t1) {
             node(edge.to, 2 * i + 1, &mut links);
         }
-        if first_of_edge.is_none_or(|(first, _)| first != *e) {
-            first_of_edge = Some((*e, i));
+        if first_of_edge.is_none_or(|(first, _)| first != e) {
+            first_of_edge = Some((e, i));
         }
-        let last = pieces.get(i + 1).is_none_or(|(next, _)| next != e);
+        let last = pieces
+            .get(i + 1)
+            .is_none_or(|next| !matches!(next.of, PieceOf::Edge(n) if n == e));
         let closes = edge.from.is_none() && edge.to.is_none();
         if last && closes {
             // A closed curve without nodes begins where it ends.
             let (_, first) = first_of_edge.expect("the first piece of the edge was seen");
-            if same_parameter(pieces[first].1.range.0, edge.t0) && same_parameter(piece.range.1, edge.t1) {
+            if same_parameter(pieces[first].flat.range.0, edge.t0) && same_parameter(piece.flat.range.1, edge.t1) {
                 links.push((2 * first, 2 * i + 1));
             }
         }
     }
+    let mut at_joins: Vec<(JoinPlace, usize)> = pieces
+        .iter()
+        .enumerate()
+        .flat_map(|(i, piece)| (0..2).filter_map(move |k| piece.at_join[k].map(|place| (place, 2 * i + k))))
+        .collect();
+    at_joins.sort_by(|a, b| compare_places(a.0, b.0));
+    for pair in at_joins.windows(2) {
+        let ((p, a), (q, b)) = (pair[0], pair[1]);
+        if compare_places(p, q) == Ordering::Equal {
+            links.push((a, b));
+        }
+    }
     links
+}
+
+/// The order of places on the sides of the joins of a placement: by lane, then by parameter, exactly, as a tolerance
+/// would not be transitive and the pieces on a side decided the parameter of each place once.
+fn compare_places(a: JoinPlace, b: JoinPlace) -> Ordering {
+    a.0.cmp(&b.0).then_with(|| {
+        compare_exact(
+            a.1,
+            b.1,
+            "places on the side of a join, sorted exactly: one place is one number, decided once by the pieces",
+        )
+    })
 }
 
 /// The entities on the edge `edge` of the arrangement, each with whether it runs the way a Curve runs that runs along
@@ -903,12 +1889,7 @@ fn aligned(world: &World, face: FaceId, edges: Vec<(EdgeId, PCurve)>) -> Vec<Imp
 /// The error of points of the imprint that cannot be grouped: [`SketchError::Crowded`] naming the entities of the
 /// pieces with an end among them (within the tolerance of the group, or at one of the two Vertices of the Faces it
 /// would join), sorted.
-fn crowded(
-    error: GroupError,
-    members: &[GroupMember],
-    arrangement: &Arrangement,
-    pieces: &[(usize, FlatPiece)],
-) -> FeatureError {
+fn crowded(error: GroupError, members: &[GroupMember], arrangement: &Arrangement, pieces: &[Piece]) -> FeatureError {
     let among = |m: &GroupMember| match error {
         GroupError::ToleranceExceeded(at, tol) => m.position.coincides(at, tol),
         GroupError::BelowMinimumSize(a, b) => m.vertex == Some(a) || m.vertex == Some(b),
@@ -917,10 +1898,9 @@ fn crowded(
         .iter()
         .enumerate()
         .filter(|(_, m)| among(m))
-        .map(|(i, _)| {
-            arrangement.curves[arrangement.edges[pieces[i / 2].0].curve]
-                .name
-                .clone()
+        .filter_map(|(i, _)| match pieces[i / 2].of {
+            PieceOf::Edge(e) => Some(arrangement.curves[arrangement.edges[e].curve].name.clone()),
+            PieceOf::Boundary(_) => None,
         })
         .collect();
     names.sort();

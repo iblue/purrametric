@@ -1,7 +1,7 @@
 //! Tests of the Surface Sketch in the features: its placement on Faces laid flat, the checks of the set of Faces, its
 //! boundary, the images of its points and curves, and the features that refuse it.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
@@ -186,6 +186,584 @@ pub(crate) fn teardrop() -> (Part, usize, Vec<Reference>) {
     let half = r * std::f64::consts::FRAC_1_SQRT_2;
     let corners = [(0.0, 0.0), (r, 0.0), (-half, half), (0.0, -r), (r, -r)];
     wall(&corners, &[&[0, 1, 2, 3], &[3, 4], &[4, 1]])
+}
+
+/// The radius of the hole of [`hole_beside`].
+pub(crate) const HOLE: f64 = 0.5;
+/// The length of the extrusion of the hole of [`hole_beside`], symmetric about the axis of the cylinder: twice its
+/// diameter, through it on both sides.
+const HOLE_LENGTH: f64 = 4.0 * RADIUS;
+
+/// The place in space of the origin of the Surface Sketch at `sketch`.
+pub(crate) fn origin_of(part: &Part, sketch: usize) -> Vec3 {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    entry.faces().expect("on Faces").frame().origin()
+}
+
+/// Cuts a hole of radius [`HOLE`] through the cylinder of [`cylinder`] at half its height, across the axis a quarter
+/// turn about it from the direction of `toward`, so that it cuts two windows from the mantle away from what a sketch
+/// draws about a place in that direction: the index of its extrusion, at the marker.
+pub(crate) fn hole_beside(part: &mut Part, toward: Vec3) -> usize {
+    // Front cuts along y, through the mantle a quarter turn from the x axis; Right along x.
+    let plane = match toward.x.abs() > toward.y.abs() {
+        true => BasePlane::Front,
+        false => BasePlane::Right,
+    };
+    let through = Vec3::new(0.0, 0.0, HEIGHT / 2.0);
+    hole_through(part, plane, through, HOLE, ExtrudeExtent::Symmetric(HOLE_LENGTH), false)
+}
+
+/// Cuts a hole of radius `radius` from the Body of the part at the marker along the normal of `plane`, about the line
+/// through `through` along that normal, by an extrusion of the circle in `plane` with `extent`, reversed where `flip`:
+/// the index of its extrusion, at the marker.
+pub(crate) fn hole_through(
+    part: &mut Part,
+    plane: BasePlane,
+    through: Vec3,
+    radius: f64,
+    extent: ExtrudeExtent,
+    flip: bool,
+) -> usize {
+    let local = plane.frame(false).local(through);
+    let profile = sketch_on(part, PlaneChoice::Base(plane), &circle(local.x, local.y, radius));
+    let body = crate::tests::body_reference(part, profile);
+    let region = crate::tests::region_reference(part, profile, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let operation = ProfileResult::Solid(ToolOperation::Remove(vec![body]));
+    let feature = ExtrudeFeature::new(name, vec![region], extent, flip, operation);
+    let at = part.insert(Feature::Extrude(feature));
+    part.regenerate(at).expect("the hole is cut");
+    at
+}
+
+/// The number of holes the tests of Faces changed since a sketch cut across a circle of it, one at every eighth of its
+/// range: so that the start of the range lies inside the Face, on the window of a hole and beyond it.
+pub(crate) const AROUND: usize = 8;
+
+/// How far a hole of [`CircleOnFace::hole`] reaches from its plane through the origin: twice the radius of the dome,
+/// beyond every Face of the cases of [`circles_on_faces`].
+const HOLE_REACH: f64 = 2.0 * DOME_RADIUS;
+
+/// A Face of a part, a circle about the middle of it in a Surface Sketch on it, and the holes the tests of Faces
+/// changed since the sketch cut across that circle.
+pub(crate) struct CircleOnFace {
+    /// The kind of Surface of the Face, for the messages of the tests.
+    pub(crate) surface: &'static str,
+    /// The part with the Face, without the sketch.
+    pub(crate) part: Part,
+    /// The index of the feature after which the Face is there.
+    pub(crate) at: usize,
+    /// The reference to the Face.
+    pub(crate) face: Reference,
+    /// The radius of the circle, about the origin of the sketch in the middle of the parameters of the Face.
+    pub(crate) radius: f64,
+    /// The radius of the holes.
+    pub(crate) hole: f64,
+    /// True if the Face lies flat in closed form, so that a hole cut before the sketch leaves its flat as it is.
+    pub(crate) exact: bool,
+}
+
+/// The circles of the tests of Faces changed since a sketch: on the top of a block, a plane (radius 2, holes 0.4); on
+/// the mantle of a cylinder (radius 1, holes 0.3); on a dome, a sphere laid flat strained (radius 3, holes 0.5).
+pub(crate) fn circles_on_faces() -> Vec<CircleOnFace> {
+    let block = crate::tests::block().part;
+    let top = face_reference(&block, 1, Token::End);
+    let (cylinder, at) = cylinder();
+    let mantle = face_reference(&cylinder, at, Token::Side);
+    let (dome, revolve, sphere) = dome();
+    vec![
+        CircleOnFace {
+            surface: "plane",
+            part: block,
+            at: 1,
+            face: top,
+            radius: 2.0,
+            hole: 0.4,
+            exact: true,
+        },
+        CircleOnFace {
+            surface: "cylinder",
+            part: cylinder,
+            at,
+            face: mantle,
+            radius: 1.0,
+            hole: 0.3,
+            exact: true,
+        },
+        CircleOnFace {
+            surface: "sphere",
+            part: dome,
+            at: revolve,
+            face: sphere,
+            radius: 3.0,
+            hole: 0.5,
+            exact: false,
+        },
+    ]
+}
+
+impl CircleOnFace {
+    /// Inserts the Surface Sketch of the circle at the marker of `part`, the part of the case or one made from it, and
+    /// regenerates it: its index and the names of its edits.
+    pub(crate) fn sketch(&self, part: &mut Part) -> (usize, Vec<Vec<Name>>) {
+        self.sketch_of(part, &circle(0.0, 0.0, self.radius))
+    }
+
+    /// Inserts a Surface Sketch on the Face of the case with the origin of its circle and the edits `edits` at the
+    /// marker of `part`, and regenerates it: its index and the names of its edits.
+    pub(crate) fn sketch_of(&self, part: &mut Part, edits: &[SketchEdit]) -> (usize, Vec<Vec<Name>>) {
+        let origin = middle_of(&self.part, self.at, &self.face, 0);
+        surface_sketch(part, vec![self.face.clone()], origin, edits).expect("flat")
+    }
+
+    /// The places of [`AROUND`] holes across the circle of the Surface Sketch at `sketch` of `part`: its image in space
+    /// at every eighth of its range, from its start.
+    pub(crate) fn around(&self, part: &Part, sketch: usize) -> Vec<Vec3> {
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+        let regions = entry.regions_on_faces().expect("on Faces");
+        let disc = regions
+            .regions()
+            .iter()
+            .min_by_key(|r| r.bounds.len())
+            .expect("regions");
+        let world = regions.world();
+        let lane = world
+            .face(disc.faces[0].0)
+            .lanes()
+            .next()
+            .expect("the circle bounds the disc");
+        let edge = lane.edge();
+        let (t0, t1) = (edge.t0(), edge.t1());
+        (0..AROUND)
+            .map(|k| edge.curve().eval(t0 + (t1 - t0) * k as f64 / AROUND as f64))
+            .collect()
+    }
+
+    /// Cuts a hole of the case through `through` at the marker of `part`, along the normal of the base plane most
+    /// parallel to the normal of the Face at the origin of the sketch, from that plane through the origin of space
+    /// towards `through`: the index of its extrusion.
+    pub(crate) fn hole(&self, part: &mut Part, through: Vec3) -> usize {
+        let state = self.part.state_after(self.at).expect("computed");
+        let Some(Located::Face(face)) = state.locate(self.face.name()) else {
+            panic!("the Face")
+        };
+        let uv = middle_of(&self.part, self.at, &self.face, 0).parameters.uv;
+        let normal = state.world().face(face).surface().normal(uv.x, uv.y);
+        let plane = [BasePlane::Top, BasePlane::Front, BasePlane::Right]
+            .into_iter()
+            .max_by(|a, b| {
+                let (a, b) = (
+                    a.frame(false).z().dot(normal).abs(),
+                    b.frame(false).z().dot(normal).abs(),
+                );
+                a.total_cmp(&b)
+            })
+            .expect("three planes");
+        let flip = plane.frame(false).z().dot(through) < 0.0;
+        let extent = ExtrudeExtent::OneSide(EndCondition::Blind(HOLE_REACH));
+        hole_through(part, plane, through, self.hole, extent, flip)
+    }
+}
+
+/// A block with a Surface Sketch on its top holding a circle of radius 1, and the top rebuilt on a Surface of its own
+/// after the sketch, a net of [`REBUILT_DEGREE`]: the part, the index of the sketch and that of the rebuild.
+pub(crate) fn sketch_on_a_rebuilt_top() -> (Part, usize, usize) {
+    let mut part = crate::tests::block().part;
+    let top = face_reference(&part, 1, Token::End);
+    let origin = middle_of(&part, 1, &top, 0);
+    let (sketch, _) = surface_sketch(&mut part, vec![top.clone()], origin, &circle(0.0, 0.0, 1.0)).expect("flat");
+    let name = part.new_feature_name(Token::Freeform);
+    let net = pm_geometric_algorithms::NetSpace {
+        degree: [REBUILT_DEGREE; 2],
+        spans: [1; 2],
+    };
+    let rebuild = crate::FreeformFeature::new(name, vec![top], net, None, Vec::new(), Vec::new());
+    let at = part.insert(Feature::Freeform(rebuild));
+    part.regenerate(at).expect("the top rebuilt");
+    (part, sketch, at)
+}
+
+/// The degree of the net of [`sketch_on_a_rebuilt_top`]: any degree rebuilds a plane; that of the tests of the
+/// rebuild.
+const REBUILT_DEGREE: usize = 5;
+
+/// A Surface Sketch with Faces of a part changed since so that a Face of the part reaches beyond the Faces of the
+/// sketch on its Surface: the part after the change, the index of the sketch and that of the change.
+pub(crate) struct BeyondTheSketch {
+    /// What changed, for the messages of the tests.
+    pub(crate) change: &'static str,
+    /// The part after the change.
+    pub(crate) part: Part,
+    /// The index of the sketch.
+    pub(crate) sketch: usize,
+    /// The index of the change.
+    pub(crate) at: usize,
+    /// The number of Faces a Split Line of the sketch adds: each Face grown is split into one under each region it
+    /// holds a piece of and the part beyond.
+    pub(crate) split: usize,
+    /// The number of Edges a Split Line of the sketch makes along joins of its Faces: on each Face grown across a join,
+    /// the stretches of the join between its ends and the curves of the sketch that cross it, each between a Face under
+    /// a region and the part beyond.
+    pub(crate) along_joins: usize,
+}
+
+/// Half the width of the rectangles across the joins of [`beyond_the_sketch`].
+const ACROSS: f64 = 1.5;
+/// The radius of the round of the block of [`beyond_the_sketch`].
+pub(crate) const ROUND: f64 = 1.0;
+/// The radius of the circle on the top of the block of [`beyond_the_sketch`] and of [`circle_with_a_node`].
+pub(crate) const ON_TOP: f64 = 2.0;
+/// The radius of the holes through the top of the block of [`beyond_the_sketch`] and of [`circle_with_a_node`].
+pub(crate) const TOP_HOLE: f64 = 0.4;
+/// How far the holes through the top of the block reach from Top: through the block, 5 high, and beyond.
+const TOP_HOLE_REACH: f64 = 20.0;
+
+/// The Surface Sketches whose Faces reach beyond their own since:
+/// - a block with one rounded Edge, a rectangle across lid, round and side from the middle of the lid to that of the
+///   side, and then the round deleted with its hole patched, so that lid and side grow across their joins with it;
+/// - the wall of a slot with a rectangle across the join of a round end and a plane, and then a block added flush with
+///   the planes that buries the round end, so that the planes grow across their joins with it;
+/// - the top of a block with the window of a hole across a circle about its middle, and then the hole closed by
+///   deleting its wall with the windows patched, so that the top grows across the window;
+/// - a zone of a sphere joined smoothly to a zone of a torus, a rectangle across the join, and then the torus deleted
+///   with its hole patched, so that the sphere grows across its join with it;
+/// - a cylinder joined smoothly to a plane, a rectangle across the join, and then the plane deleted with its hole
+///   patched, so that the cylinder grows on around its axis across its join with it.
+pub(crate) fn beyond_the_sketch() -> Vec<BeyondTheSketch> {
+    use crate::surface_regions_tests::polygon;
+    let mut cases = Vec::new();
+    let (mut part, at, faces) = rounded_block(ROUND);
+    let sketch = across_the_faces(&mut part, at, &faces);
+    let at = delete_patched(&mut part, vec![faces[1].clone()]);
+    cases.push(BeyondTheSketch {
+        change: "the round deleted",
+        part,
+        sketch,
+        at,
+        split: 4,
+        along_joins: 6,
+    });
+    let (mut part, at, wall) = slot();
+    let origin = middle_of(&part, at, &wall[0], 0);
+    let corners = [(-1.0, -1.0), (5.0, -1.0), (5.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y));
+    let (sketch, _) = surface_sketch(&mut part, wall, origin, &polygon(0, &corners)).expect("flat");
+    let (r, l) = (SLOT_RADIUS, SLOT_LENGTH);
+    let profile = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &crate::tests::rectangle(l - 1.0, -r, r + 2.0, 2.0 * r),
+    );
+    let body = crate::tests::body_reference(&part, profile);
+    let region = crate::tests::region_reference(&part, profile, 0);
+    let name = part.new_feature_name(Token::Extrude);
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(HEIGHT));
+    let add = ProfileResult::Solid(ToolOperation::Add(vec![body]));
+    let at = part.insert(Feature::Extrude(ExtrudeFeature::new(
+        name,
+        vec![region],
+        extent,
+        false,
+        add,
+    )));
+    part.regenerate(at).expect("the block buries the round end");
+    cases.push(BeyondTheSketch {
+        change: "the round end buried",
+        part,
+        sketch,
+        at,
+        split: 3,
+        along_joins: 4,
+    });
+    let mut part = crate::tests::block().part;
+    let top = face_reference(&part, 1, Token::End);
+    let origin = middle_of(&part, 1, &top, 0);
+    let through = top_middle(&part) + Vec3::new(ON_TOP, 0.0, 0.0);
+    let hole = top_hole(&mut part, through);
+    let (sketch, _) = surface_sketch(&mut part, vec![top], origin, &circle(0.0, 0.0, ON_TOP)).expect("flat");
+    let wall = {
+        let state = part.state_after(hole).expect("computed");
+        let world = state.world();
+        let wall = world
+            .faces()
+            .iter()
+            .find(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+            .map(|(_, f)| f.name().clone())
+            .expect("the wall of the hole");
+        Reference::new(state, wall).expect("the wall exists")
+    };
+    let at = delete_patched(&mut part, vec![wall]);
+    cases.push(BeyondTheSketch {
+        change: "the window closed",
+        part,
+        sketch,
+        at,
+        split: 2,
+        along_joins: 0,
+    });
+    let (mut part, at, faces) = sphere_and_torus();
+    let sketch = across_the_faces(&mut part, at, &faces);
+    let at = delete_patched(&mut part, vec![faces[1].clone()]);
+    cases.push(BeyondTheSketch {
+        change: "the torus deleted",
+        part,
+        sketch,
+        at,
+        split: 2,
+        along_joins: 3,
+    });
+    let (mut part, at, faces) = quarter_round();
+    let sketch = across_the_faces(&mut part, at, &faces);
+    let at = delete_patched(&mut part, vec![faces[1].clone()]);
+    cases.push(BeyondTheSketch {
+        change: "the plane beside the cylinder deleted",
+        part,
+        sketch,
+        at,
+        split: 2,
+        along_joins: 3,
+    });
+    cases
+}
+
+/// The middle of the join of the sphere and the torus of [`sphere_and_torus`] in the flat of a Surface Sketch on both
+/// Faces `faces` after `at` with its origin `origin`.
+pub(crate) fn middle_of_the_join(part: &Part, at: usize, faces: &[Reference], origin: &SurfacePlace) -> Vec2 {
+    let input = part.state_after(at).expect("computed");
+    let resolved = resolve_faces(faces, input).expect("resolved");
+    let placement = SurfacePlacement::new(input, &resolved, origin).expect("the Faces lie flat");
+    // The join on the profile, turned half the revolve about the y axis of Top.
+    let (sin, cos) = pm_numerics::sin_cos(SPHERE_TO_TORUS);
+    let (turn_sin, turn_cos) = pm_numerics::sin_cos(REVOLVED / 2.0);
+    let middle = Vec3::new(SPHERE * sin * turn_cos, SPHERE * cos, -SPHERE * sin * turn_sin);
+    let place = SurfacePlacement::place_near(input, &resolved, 0, middle);
+    placement.flattening().point(0, place.parameters.uv)
+}
+
+/// How far the plane y = R of the wall of [`quarter_round`] reaches beyond the axis of its cylinder.
+const BEYOND_THE_AXIS: f64 = 2.0;
+
+/// A wall around a quarter of a circle of radius [`RADIUS`] about the origin of Top, from +x to +y, joined smoothly to
+/// the line from +y on in −x to [`BEYOND_THE_AXIS`] beyond the axis and to the line down from +x; from the end of the
+/// first line a line turns up and back at half a right angle, one unit in x, so that the cylinder grown on around its
+/// axis meets it beyond its end; lines close the wall as far below the axis. Extruded [`HEIGHT`] high: the part, the
+/// index of the extrusion, and the Faces on the cylinder and on the plane y = R it is joined to.
+fn quarter_round() -> (Part, usize, [Reference; 2]) {
+    let (r, l) = (RADIUS, BEYOND_THE_AXIS);
+    let half = r * std::f64::consts::FRAC_1_SQRT_2;
+    let corners = [
+        (0.0, 0.0),
+        (r, 0.0),
+        (half, half),
+        (0.0, r),
+        (-l, r),
+        (-l - 1.0, r + 1.0),
+        (-l - 1.0, -l),
+        (r, -l),
+    ];
+    let curves: [&[usize]; 6] = [&[0, 1, 2, 3], &[3, 4], &[4, 5], &[5, 6], &[6, 7], &[7, 1]];
+    let (part, at, wall) = wall(&corners, &curves);
+    let state = part.state_after(at).expect("computed");
+    let surface = |reference: &Reference| {
+        let Some(Located::Face(face)) = state.locate(reference.name()) else {
+            panic!("a Face of the wall")
+        };
+        state.world().face(face).surface().clone()
+    };
+    let cylinder = wall
+        .iter()
+        .find(|w| matches!(surface(w), pm_geometry::Surface::Cylinder(_)))
+        .expect("the cylinder")
+        .clone();
+    let beside = wall
+        .iter()
+        .find(|w| match surface(w) {
+            pm_geometry::Surface::Plane(p) => p.frame().z().y.abs() > 0.99 && p.frame().origin().y > 0.0,
+            _ => false,
+        })
+        .expect("the plane y = R")
+        .clone();
+    (part, at, [cylinder, beside])
+}
+
+/// Inserts a Surface Sketch on `faces` of `part` after `at`, with its origin at the middle of the first, holding a
+/// rectangle [`ACROSS`] wide on either side of the line from the origin to the middle of the last: its index.
+fn across_the_faces(part: &mut Part, at: usize, faces: &[Reference]) -> usize {
+    use crate::surface_regions_tests::polygon;
+    let origin = middle_of(part, at, &faces[0], 0);
+    let input = part.state_after(at).expect("computed").clone();
+    let placement = SurfacePlacement::new(&input, &resolve_faces(faces, &input).expect("resolved"), &origin)
+        .expect("the Faces lie flat");
+    let last = faces.len() - 1;
+    let middle = middle_of(part, at, &faces[last], u32::try_from(last).expect("few Faces"));
+    let target = placement.flattening().point(last, middle.parameters.uv);
+    let along = target.normalized().expect("the middles lie apart");
+    let across = Vec2::new(-along.y, along.x) * ACROSS;
+    let corners = [across, -across, target - across, target + across];
+    surface_sketch(part, faces.to_vec(), origin, &polygon(0, &corners))
+        .expect("flat")
+        .0
+}
+
+/// The mantle of the cylinder of [`cylinder`] split by a Split Line along the ring through its middle into two bands on
+/// its Surface, a Surface Sketch on both with a circle of radius 1 centred on the old split, and then one band deleted
+/// with its hole patched, so that the other grows across their join on their one Surface: the part, the index of the
+/// sketch and that of the Delete Face.
+pub(crate) fn circle_on_an_old_split() -> (Part, usize, usize) {
+    let (mut part, at) = cylinder();
+    let mantle = face_reference(&part, at, Token::Side);
+    let origin = middle_of(&part, at, &mantle, 0);
+    let ring = crate::split_line_tests::ring_edits_at(&part, at, &mantle, &origin, 0.0);
+    let (ring, _) = surface_sketch(&mut part, vec![mantle], origin, &ring).expect("flat");
+    let middle = origin_of(&part, ring);
+    let split = crate::split_line_tests::split_line(&mut part, ring).expect("the ring splits the mantle");
+    let state = part.state_after(split).expect("computed");
+    let bands: Vec<Reference> = state
+        .world()
+        .faces()
+        .iter()
+        .filter(|(_, f)| matches!(f.surface(), pm_geometry::Surface::Cylinder(_)))
+        .map(|(_, f)| Reference::new(state, f.name().clone()).expect("a band"))
+        .collect();
+    assert_eq!(bands.len(), 2, "two bands");
+    let resolved = resolve_faces(&bands, state).expect("resolved");
+    let origin = SurfacePlacement::place_near(state, &resolved, 0, middle);
+    let (sketch, _) = surface_sketch(&mut part, bands.clone(), origin, &circle(0.0, 0.0, 1.0)).expect("flat");
+    let at = delete_patched(&mut part, vec![bands[1].clone()]);
+    (part, sketch, at)
+}
+
+/// The radius of the sphere of [`sphere_and_torus`].
+const SPHERE: f64 = 10.0;
+/// The radius of the tube of the torus of [`sphere_and_torus`].
+const TUBE: f64 = 2.0;
+/// The angle from the pole at which the sphere of [`sphere_and_torus`] meets its torus.
+const SPHERE_TO_TORUS: f64 = PI / 3.0;
+/// The angle the profile of [`sphere_and_torus`] is revolved by.
+const REVOLVED: f64 = 1.0;
+
+/// A zone of a sphere of radius [`SPHERE`] from its pole to [`SPHERE_TO_TORUS`] joined smoothly along that parallel
+/// to a zone of a torus of tube [`TUBE`] down to its widest parallel, closed by a cylinder down to Top and Top: the
+/// profile on Top revolved by [`REVOLVED`] about the y axis. The part, the index of the revolve and the Faces on the
+/// sphere and on the torus.
+pub(crate) fn sphere_and_torus() -> (Part, usize, [Reference; 2]) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let on_circle = |centre: Vec2, radius: f64, angle: f64| {
+        let (sin, cos) = pm_numerics::sin_cos(angle);
+        centre + Vec2::new(sin, cos) * radius
+    };
+    let join = on_circle(Vec2::ZERO, SPHERE, SPHERE_TO_TORUS);
+    let tube = join * (1.0 - TUBE / SPHERE);
+    let widest = on_circle(tube, TUBE, FRAC_PI_2);
+    // The centre of the sphere on the axis, its pole, the middle of its arc, the join, the middle of the arc of the
+    // tube, its widest point, the foot of the cylinder on Top and the centre of the tube.
+    let points = [
+        Vec2::ZERO,
+        on_circle(Vec2::ZERO, SPHERE, 0.0),
+        on_circle(Vec2::ZERO, SPHERE, SPHERE_TO_TORUS / 2.0),
+        join,
+        on_circle(tube, TUBE, (SPHERE_TO_TORUS + FRAC_PI_2) / 2.0),
+        widest,
+        Vec2::new(widest.x, 0.0),
+        tube,
+    ];
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|p| SketchEdit::AddPoint {
+            position: p.with_z(0.0),
+        })
+        .collect();
+    let arc = |center: usize, start: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(pm_sketch::ArcEntity {
+            center: created(center),
+            start: created(start),
+            mid: created(start + 1),
+            end: created(start + 2),
+        }),
+        construction: false,
+    };
+    let line = |start: usize, end: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    // Line 2 lies on the axis, as revolve_about_line_2 takes it.
+    edits.extend([arc(0, 1), arc(7, 3), line(5, 6), line(0, 1), line(6, 0)]);
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let at = revolve_about_line_2(&mut part, profile, REVOLVED);
+    let state = part.state_after(at).expect("computed");
+    let on = |kind: fn(&pm_geometry::Surface) -> bool| {
+        let (_, face) = state
+            .world()
+            .faces()
+            .iter()
+            .find(|(_, f)| kind(f.surface()))
+            .expect("the Face");
+        Reference::new(state, face.name().clone()).expect("the Face exists")
+    };
+    let sphere = on(|s| matches!(s, pm_geometry::Surface::Sphere(_)));
+    let torus = on(|s| matches!(s, pm_geometry::Surface::Torus(_)));
+    (part, at, [sphere, torus])
+}
+
+/// The middle of the top of the block of [`crate::tests::block`], in space.
+pub(crate) fn top_middle(part: &Part) -> Vec3 {
+    let state = part.state_after(1).expect("computed");
+    let top = face_reference(part, 1, Token::End);
+    let Some(Located::Face(face)) = state.locate(top.name()) else {
+        panic!("the top")
+    };
+    let f = state.world().face(face);
+    let uv = f.uv_box().center();
+    f.surface().eval(uv.x, uv.y)
+}
+
+/// Inserts a Delete Face of `faces` that patches their holes and regenerates it: its index.
+pub(crate) fn delete_patched(part: &mut Part, faces: Vec<Reference>) -> usize {
+    let name = part.new_feature_name(Token::DeleteFace);
+    let delete = crate::DeleteFaceFeature::new(name, faces, crate::DeleteFaceOption::Patch);
+    let at = part.insert(Feature::DeleteFace(delete));
+    part.regenerate(at).expect("the neighbours meet across the holes");
+    at
+}
+
+/// Inserts on the top of the block of [`crate::tests::block`] in `part` (holes cut through it or not) a Surface Sketch
+/// holding a circle of radius [`ON_TOP`] about the middle of the top and a line from the point of the circle at
+/// `angle` from the x axis of the sketch into the circle, half a right angle to its radius on the side `side` (+1 or
+/// −1) of the way the circle runs: so that the circle is one edge of the arrangement over its period, from that point,
+/// a node, around to it. The index of the sketch and the names of its edits.
+pub(crate) fn sketch_with_a_node(part: &mut Part, angle: f64, side: f64) -> (usize, Vec<Vec<Name>>) {
+    let top = face_reference(part, 1, Token::End);
+    let origin = middle_of(part, 1, &top, 0);
+    let radial = Vec2::new(pm_numerics::cos(angle), pm_numerics::sin(angle));
+    let tangent = Vec2::new(-radial.y, radial.x);
+    let node = radial * ON_TOP;
+    let inward = (tangent * side - radial).normalized().expect("a direction");
+    let mut edits = circle(0.0, 0.0, ON_TOP);
+    edits.extend(line_edits_after(edits.len(), node, node + inward));
+    surface_sketch(part, vec![top], origin, &edits).expect("flat")
+}
+
+/// The node of the sketch of [`sketch_with_a_node`] at `angle` in `part`, a sketch at `sketch` on the top without
+/// holes, in space, and the direction its circle runs there.
+pub(crate) fn node_of(part: &Part, sketch: usize, angle: f64) -> (Vec3, Vec3) {
+    let state = part.state_after(sketch).expect("computed");
+    let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
+    let in_space = |p: Vec2| entry.place().point_in_space(p.with_z(0.0)).expect("on the top");
+    let radial = Vec2::new(pm_numerics::cos(angle), pm_numerics::sin(angle));
+    let node = radial * ON_TOP;
+    let at = in_space(node);
+    (at, in_space(node + Vec2::new(-radial.y, radial.x)) - at)
+}
+
+/// Cuts a hole of radius [`TOP_HOLE`] through the block of [`crate::tests::block`] in `part` about the normal of Top
+/// through `through`: the index of its extrusion, at the marker.
+pub(crate) fn top_hole(part: &mut Part, through: Vec3) -> usize {
+    let extent = ExtrudeExtent::OneSide(EndCondition::Blind(TOP_HOLE_REACH));
+    hole_through(part, BasePlane::Top, through, TOP_HOLE, extent, false)
 }
 
 /// The distance of `p` from the axis of the cylinder of [`cylinder`].
@@ -1924,19 +2502,7 @@ pub(crate) fn pole_of_dome(part: &Part, at: usize, dome: &Reference) -> (Surface
 /// Revolves the region of the sketch at `profile`, bounded by an arc about the origin of Top and by its second line
 /// on the y axis, once about that line: the part, the index of the revolve and the Face on the sphere.
 fn revolved_ball(mut part: Part, profile: usize) -> (Part, usize, Reference) {
-    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 2);
-    let state = part.state_after(profile).expect("computed");
-    let axis = Reference::new(state, axis).expect("the side on the axis exists");
-    let name = part.new_feature_name(Token::Revolve);
-    let at = part.insert(Feature::Revolve(RevolveFeature::new(
-        name,
-        vec![crate::tests::region_reference(&part, profile, 0)],
-        axis,
-        RevolveExtent::OneSide(TAU),
-        false,
-        ProfileResult::Solid(ToolOperation::NewBody),
-    )));
-    part.regenerate(at).expect("the ball regenerates");
+    let at = revolve_about_line_2(&mut part, profile, TAU);
     let state = part.state_after(at).expect("computed");
     let ball = state
         .world()
@@ -1947,6 +2513,25 @@ fn revolved_ball(mut part: Part, profile: usize) -> (Part, usize, Reference) {
         .expect("a Face on a sphere");
     let ball = Reference::new(state, ball).expect("the Face exists");
     (part, at, ball)
+}
+
+/// Inserts a Revolve of the region of the profile at `profile` in `part` by `angle` about its Line 2, a new solid, and
+/// regenerates it: its index.
+fn revolve_about_line_2(part: &mut Part, profile: usize, angle: f64) -> usize {
+    let axis = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 2);
+    let state = part.state_after(profile).expect("computed");
+    let axis = Reference::new(state, axis).expect("the side on the axis exists");
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![crate::tests::region_reference(part, profile, 0)],
+        axis,
+        RevolveExtent::OneSide(angle),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the revolve regenerates");
+    at
 }
 
 /// A ball of radius [`DOME_RADIUS`] cut flat at the angle `cap` from its pole, beyond its equator: the piece of a

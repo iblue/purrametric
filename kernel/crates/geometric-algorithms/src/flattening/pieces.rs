@@ -7,7 +7,8 @@
 //!    the reach a copy lies over another turn. Turns about a point also cut it at the cut, the ray from the centre
 //!    opposite the middle of the main turn, beyond which the flat does not reach.
 //!    Cuts nearer to each other along the curve than [`CUT_TOLERANCE`] are one: the images of the two sides of a join
-//!    agree only within it.
+//!    agree only within it. Over a whole period of a closed curve the curve runs on across the ends of its range,
+//!    which are one point: a cut at either end is one at both.
 //! 2. **Places.** Each part between two cuts lies on one patch on one turn, or on none: the place of its middle
 //!    ([`Flattening::place_of`]). A part that lies on the image of a lane lies on that lane's edge, so on its patch (on
 //!    a join, on the side of the patch with the smaller index).
@@ -21,8 +22,9 @@
 //!    along whose line the parameters jump, and where it winds around the centre of turns about a point: it then ends
 //!    on another turn than it starts on, at another place of the Faces.
 //! 4. **Ends.** A part that ends where it crosses an edge names the lane of its patch and the parameter of the lane
-//!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it. A part
-//!    that lies on the image of a lane names it: it lies on that lane's edge.
+//!    there: the crossing is decided once, as a point on the edge, and both parts that meet there end at it, the first
+//!    and the last part of a whole period of a closed curve at the ends of its range included. A part that lies on the
+//!    image of a lane names it: it lies on that lane's edge.
 
 use std::cmp::Ordering;
 use std::f64::consts::PI;
@@ -390,7 +392,7 @@ impl Flattening {
                 // starts on the cut of turns about a point and winds around its centre: it ends on another turn. Open
                 // also where the piece starts on a pole: the parameters jump along the pole line there.
                 let (first, last) = (track[0], track[track.len() - 1]);
-                let repeats = curve.period().is_some_and(|period| same_parameter(period, b.s - a.s))
+                let repeats = whole_period(curve, (a.s, b.s))
                     && !on_pole(0)
                     && surface
                         .eval(first.x, first.y)
@@ -503,7 +505,9 @@ fn same_place(curve: &PCurve, a: f64, b: f64) -> bool {
 
 /// The cuts sorted along the curve, those within [`CUT_TOLERANCE`] of each other along it merged into one with
 /// all their lanes, and the ends of the range kept at their parameters. Every cut is found over `range`; one that the
-/// change of parameter rounds beyond it is held at its end, where it merges with the end.
+/// change of parameter rounds beyond it is held at its end, where it merges with the end. Over a whole period of a
+/// closed curve ([`whole_period`]) the curve runs on across the ends of the range, which are one point: the cuts at
+/// both ends are one, each with the lanes of both.
 fn merged(curve: &PCurve, mut cuts: Vec<Cut>, (t0, t1): (f64, f64)) -> Vec<Cut> {
     for cut in &mut cuts {
         cut.s = clamp_exact(
@@ -527,7 +531,19 @@ fn merged(curve: &PCurve, mut cuts: Vec<Cut>, (t0, t1): (f64, f64)) -> Vec<Cut> 
             _ => out.push(cut),
         }
     }
+    if whole_period(curve, (t0, t1))
+        && let [first, .., last] = &mut out[..]
+    {
+        first.lanes.extend_from_slice(&last.lanes);
+        last.lanes.clone_from(&first.lanes);
+    }
     out
+}
+
+/// True if `range` is a whole period of `curve`: the curve is closed, and its two ends are one point across which it
+/// runs on.
+fn whole_period(curve: &PCurve, (t0, t1): (f64, f64)) -> bool {
+    curve.period().is_some_and(|period| same_parameter(period, t1 - t0))
 }
 
 /// The parameters at which `curve` over `range` runs through `point` within `tol`: the feet of the point on the curve,

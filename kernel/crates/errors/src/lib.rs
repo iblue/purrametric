@@ -61,8 +61,9 @@ pub enum BugKind {
     /// Two answers of the kernel contradict each other, e.g. the crossings of a test whether a point lies in a face
     /// sum to neither 0 nor −1 (the face overlaps itself or a loop is not closed), or no reference point of the test
     /// is free of degenerate crossings; or a face or a solid that contradicts its validity, e.g. loops that bound no
-    /// region in the parameter plane of their face, or a solid whose volume is not positive. Raised by the face
-    /// algorithms, the analysis and the operations, with the faces or bodies concerned.
+    /// region in the parameter plane of their face, or a solid whose volume is not positive; or points inside one face
+    /// that must lie under one region of a sketch and do not. Raised by the face algorithms, the analysis, the
+    /// operations and the features, with the faces or bodies concerned.
     ///
     /// A kind of its own, because such a contradiction is neither a broken invariant of the topology nor a failed
     /// check.
