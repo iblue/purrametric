@@ -1707,14 +1707,16 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 /// vertex `v`: `f` is an edge with two lanes in different faces that is not smooth and opens to the same side at `v`;
 /// its direction at `b` continues that of `e` at `a` (the direction where the faces of each cross, away from the end,
 /// [`FaceAlgorithmsEdgeRef::direction_at_end`]; the angle between them times the lever L = r / cos(φ/2) at most the
-/// tolerance of `v`, at least the angular resolution, with φ the opening there: by that lever the cross sections of
-/// both blends move apart); each of its faces is a face of `e` or joins one across smooth edges at `v`, and every
+/// largest local tolerance ([`MAX_LOCAL_TOL`]), at least the angular resolution, with φ the opening there: by that
+/// lever the cross sections of both blends move apart, and the cross curve both share at the joint carries that much,
+/// as it carries the opening of a side edge away from `v` ([`meet_at_the_cross_section`]) and the crease under a ball
+/// ([`smooth_for_ball`]); each of its faces is a face of `e` or joins one across smooth edges at `v`, and every
 /// other edge at `v` is smooth, a change of support and not an end; or both faces of `f` lie on the supports of `e`,
 /// whatever else ends at `v`. The two ends of one closed edge whose both ends lie at `v` are two ends like any others:
 /// where its curve goes on through `v` into itself, the edge continues itself there.
 /// A stored smooth flag proves the join; without it the geometric opening at `v` decides it, by the same lever as
-/// the tangents: an opening times L at most the tolerance of `v`, at least the angular resolution, moves the contact
-/// points of the two balls by no more than that tolerance and is none. A conservative flag left by an earlier
+/// the tangents: an opening times L at most the largest local tolerance, at least the angular resolution, moves the
+/// contact points of the two balls by no more than the shared cross curve carries and is none. A conservative flag left by an earlier
 /// operation must not change which chain is propagated or linked from explicit selections.
 ///
 /// # Preconditions
@@ -1750,7 +1752,7 @@ fn continues_within(world: &World, a: End, b: End, v: VertexId, radius: f64, kin
     };
     let lever = radius / cos(phi / 2.0);
     let allowed = larger_exact(
-        world.vertex(v).tolerance() / lever,
+        MAX_LOCAL_TOL / lever,
         ANGULAR_RESOLUTION,
         "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
     );
@@ -2040,11 +2042,11 @@ const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
 /// until none is added. An edge continues a chain also over a kink of the tangents at the vertex up to `kink`, in
 /// radians, and across an edge between the side faces that opens by as much ([`continues_within`]): the rounds of edges
-/// that meet at such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the
-/// second edge is rounded although it was not named. An edge whose own check fails ends the chain there; per end of an edge where that happens,
-/// the failure of the check is returned (see [`Chain::refused`]). The failure is kept, not raised: the end of the
-/// chain there is decided in phase B like every other end, and only where no face caps it and no end face closes it
-/// does the blend fail, with this failure.
+/// that meet at a kink beyond what a shared cross curve carries ([`continues`]) stay two rounds that meet in a mitre
+/// ([`links`]), but the second edge is rounded although it was not named. An edge whose own check fails ends the chain
+/// there; per end of an edge where that happens, the failure of the check is returned (see [`Chain::refused`]). The
+/// failure is kept, not raised: the end of the chain there is decided in phase B like every other end, and only where
+/// no face caps it and no end face closes it does the blend fail, with this failure.
 ///
 /// A run-out is no joint: the pieces on its two sides share no cross section, and from a vertex where the blend runs
 /// out no edge is taken up. Where the blend runs out inside an edge the propagation takes up, the chain runs along it
@@ -2757,12 +2759,38 @@ mod tests {
     }
 
     #[test]
-    fn a_side_edge_that_opens_beyond_the_tolerance_of_the_joint_over_the_lever_is_a_joint_only_within_the_kink() {
+    fn a_kink_beyond_the_tolerance_of_the_vertex_that_moves_the_balls_within_the_largest_local_tolerance_is_a_joint() {
         // The corner stands 0.001 beside the side: the halves kink by 4e-4 rad, and so opens the side edge. Over the
-        // lever of r = 1 that is 4e-4, beyond the tolerance of the vertex: no joint of explicit selections. The
-        // propagation admits a kink of the tangents up to its angle, and with it the same opening of the side edge.
+        // lever of r = 1, √2, that moves the cross sections of both rounds apart by 5.7e-4, far beyond the tolerance
+        // of the vertex and within the largest local tolerance, which the cross curve both share carries: one chain,
+        // as across the opening of a side edge away from the vertex.
         let mut world = World::new();
-        let (_, halves, vertex) = loft_with_the_corner_at(&mut world, 10.001, 10.001);
+        let (body, halves, vertex) = loft_with_the_corner_at(&mut world, 10.001, 10.001);
+        assert!(!world.edge(side_edge(&world, halves, vertex)).is_smooth());
+        assert!(
+            world.vertex(vertex).tolerance() < 1e-4,
+            "a vertex far tighter than the kink over the lever"
+        );
+        assert!(continues(
+            &world,
+            end_at(&world, halves[0], vertex),
+            end_at(&world, halves[1], vertex),
+            vertex,
+            1.0
+        ));
+        let chains = chains_of(&mut world, body, &halves, 1.0);
+        assert_eq!(chains.len(), 1, "one round over the joint");
+        assert_eq!(chains[0].joints.len(), 1);
+    }
+
+    #[test]
+    fn a_kink_that_moves_the_balls_beyond_the_largest_local_tolerance_is_a_joint_only_within_the_kink() {
+        // The corner stands 0.004 beside the side: the halves kink by 1.6e-3 rad, and so opens the side edge. Over the
+        // lever of r = 1 that moves the cross sections apart by 2.3e-3, beyond the largest local tolerance: no joint
+        // of explicit selections. The propagation admits a kink of the tangents up to its angle, and with it the same
+        // opening of the side edge.
+        let mut world = World::new();
+        let (_, halves, vertex) = loft_with_the_corner_at(&mut world, 10.004, 10.004);
         assert!(!world.edge(side_edge(&world, halves, vertex)).is_smooth());
         assert!(!continues(
             &world,

@@ -1,0 +1,12 @@
+description = "A chamfer around a slot outline of lines and tangent arcs, cut from a surface sketch, where its walls meet a sphere: the edges, tangent in the sketch, kink by up to 1e-5 rad at their vertices, and the chamfers meet there at joints, not in mitres"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 12
+edges = 22
+vertices = 12
+genus = 0
+volume = 1288226.247499499
+area = 64178.94871564138
+centroid = [0.0013154468070207684, 13.843726634170054, -0.030949149063911194]

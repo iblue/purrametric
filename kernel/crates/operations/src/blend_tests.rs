@@ -6188,7 +6188,9 @@ fn a_chain_goes_on_over_a_kink_as_far_as_its_propagation_takes_it_for_tangential
     // y · tan(φ/2) at the depth y, and the second longer by y · tan φ at the far wall, which stands at φ to it.
     // Read as rounded, the chain ends at the kink: the round runs on straight and the side beyond the kink caps it,
     // at the depth y after y / tan φ, r / tan φ = 9.54 at most, before the far wall.
-    // At half of the narrow kink the chain goes on either way.
+    // At half of the narrow kink the chain goes on either way, and its rounds share the cross section at the kink:
+    // over the lever r / cos(45°) its angle moves their cross sections apart by 6·10⁻⁴, within the largest local
+    // tolerance. The volume differs from that of a mitre in the third order of the kink.
     let r = 0.5;
     let (wedge, moment) = ((1.0 - PI / 4.0) * r * r, (5.0 / 6.0 - PI / 4.0) * r * r * r);
     let over_the_kink = |phi: f64| 20.0 * wedge + (tan(phi) - 2.0 * tan(phi / 2.0)) * moment;

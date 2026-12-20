@@ -1,0 +1,154 @@
+{
+  "test": "bugs/chamfer-around-a-tangent-slot-floor-on-a-sphere",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 22,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 1288226.247499499,
+      "area": 64178.94871564138,
+      "centroid": [
+        0.0013154468070207684,
+        13.843726634170054,
+        -0.030949149063911194
+      ],
+      "min": [
+        -74.15489649452422,
+        -74.15489649452422,
+        -74.15489649452422
+      ],
+      "max": [
+        74.15489649452422,
+        74.15489649452422,
+        74.15489649452422
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Arc 1), Revolve 2 · Side(Sketch 2 / Circle 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Arc 2), Revolve 2 · Side(Sketch 2 / Circle 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Revolve 2 · Side(Sketch 2 / Circle 1)))",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Revolve 2 · Side(Sketch 2 / Circle 1)))",
+        "Extrude 1 · End(SurfaceSketch 1 · Region() ‹SurfaceSketch 1: Twin, Bounded(SurfaceSketch 1 / Line 1 Right, SurfaceSketch 1 / Line 2 Right, SurfaceSketch 1 / Arc 1 Right, SurfaceSketch 1 / Arc 2 Right)›)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Arc 1)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Arc 2)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 1)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 2)",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Revolve 2 · Side(Sketch 2 / Circle 1)))",
+        "Revolve 1 · Side(Sketch 1 / Circle 1)",
+        "Revolve 2 · Side(Sketch 2 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 55,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 45,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Revolve 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 3,
+        "CurveEvaluations": 11977,
+        "FaceIntersections": 1,
+        "Fits": 2,
+        "IsolationParts": 984,
+        "LeafCopies": 3,
+        "MatrixRounds": 5316,
+        "Projections": 15,
+        "SurfaceEvaluations": 46492,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 4581,
+        "Fits": 2,
+        "LeafCopies": 13,
+        "MatrixRounds": 3842,
+        "SurfaceEvaluations": 35332
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 690,
+        "Fits": 5,
+        "FlatteningSteps": 10,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 7,
+        "MatrixRounds": 5069,
+        "NewtonSolves": 51,
+        "NewtonSteps": 12,
+        "Projections": 69,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 50849
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 54,
+        "Classifications": 34,
+        "CurveEvaluations": 26464,
+        "CurveSurfaceIntersections": 29,
+        "FaceIntersections": 10,
+        "Fits": 8,
+        "IsolationParts": 60,
+        "LeafCopies": 20,
+        "MatrixRounds": 491,
+        "NewtonSolves": 326,
+        "NewtonSteps": 131,
+        "Projections": 1608,
+        "QuadratureIntervals": 105,
+        "RootSteps": 196,
+        "SubdivisionPairs": 28,
+        "SurfaceEvaluations": 37787,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 2604,
+        "Classifications": 24,
+        "CurveEvaluations": 110798,
+        "CurveSurfaceIntersections": 58,
+        "Fits": 12,
+        "LeafCopies": 27,
+        "MatrixRounds": 10375,
+        "NewtonSolves": 5990,
+        "NewtonSteps": 1531,
+        "Projections": 1379,
+        "RootSteps": 301,
+        "SurfaceEvaluations": 170660
+      }
+    }
+  ]
+}

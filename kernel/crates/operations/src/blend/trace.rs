@@ -5073,9 +5073,12 @@ fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Ove
 }
 
 /// The range of the contact curve `other` (piece, side) to intersect with the contact curve `own` for B6
-/// ([`Builder::crossed`]): the range of its piece without [`MIN_FEATURE_FACTOR`] tolerances `tol` of its length at
-/// each end where the piece of `other` continues the chain into an end of the piece of `own` (`ends`) and both contact
-/// curves end there at the same point within `tol`, the joint. Empty where nothing remains.
+/// ([`Builder::crossed`]): the range of its piece without [`MIN_FEATURE_FACTOR`] tolerances of the joint of its length
+/// at each end where the piece of `other` continues the chain into an end of the piece of `own` (`ends`) and both
+/// contact curves end there at the same point, the joint. The two ends lie apart by the gap of the two cross sections
+/// at the joint, which the cross curve both share carries up to the largest local tolerance ([`MAX_LOCAL_TOL`], the
+/// bound by which the chain links them); the tolerance of the joint is that gap plus `tol`, the tolerance of the
+/// contact curves, as the corner that holds both ends carries it. Empty where nothing remains.
 ///
 /// The joint is a corner of both pieces, which share the cross curve there, and their contact curves continue each
 /// other tangentially: their intersection holds a touch at the ends of both ranges that the meetings of B6 leave out
@@ -5100,10 +5103,12 @@ fn beyond_joints(
     let joined = |k: usize| match ends[j][k] {
         PieceEnd::Joint(p, l) if p == i => {
             let (u, v) = (at(other.range, k), at(own.range, l));
-            other
-                .contact_point(sj, u)
-                .coincides(own.contact_point(si, v), tol)
-                .then_some(u)
+            let gap = other.contact_point(sj, u).dist(own.contact_point(si, v));
+            match classify(gap, MAX_LOCAL_TOL + tol) {
+                Comparison::Less | Comparison::Within => Some((u, tol + gap)),
+                // Farther apart than a joint carries: the contact curve of another side, which ends elsewhere.
+                Comparison::Greater => None,
+            }
         }
         // Two parts that meet in a mitre share no cross section: their contact curves cross where the mitre begins.
         PieceEnd::Joint(..)
@@ -5115,13 +5120,13 @@ fn beyond_joints(
         | PieceEnd::Corner(_)
         | PieceEnd::Around => None,
     };
-    let reach = |u: f64| other.contact(sj).curve.parameter_reach(u, MIN_FEATURE_FACTOR * tol);
+    let reach = |u: f64, joint: f64| other.contact(sj).curve.parameter_reach(u, MIN_FEATURE_FACTOR * joint);
     let (mut s0, mut s1) = other.range;
-    if let Some(u) = joined(0) {
-        s0 = u + reach(u);
+    if let Some((u, joint)) = joined(0) {
+        s0 = u + reach(u, joint);
     }
-    if let Some(u) = joined(1) {
-        s1 = u - reach(u);
+    if let Some((u, joint)) = joined(1) {
+        s1 = u - reach(u, joint);
     }
     // The ends as cut, of the same parameter: a range that the reaches use up holds nothing beyond the joints.
     (compare_exact(s0, s1, "the ends of a range cut at its joints") == Ordering::Less).then_some((s0, s1))
