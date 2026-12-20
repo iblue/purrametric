@@ -178,6 +178,66 @@ fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
     assert!(near_apex > 0, "the mesh has points near the apex");
 }
 
+#[test]
+fn the_mesh_of_a_fill_stays_inside_its_straight_rim_edge_as_the_view_zooms_in() {
+    check_straight_rim(
+        "bugs/annular-fill-with-a-straight-rim-edge.part.json",
+        "MeowNurbs 3 · Body()",
+    );
+}
+
+#[test]
+fn the_mesh_of_a_fill_stays_inside_its_straight_rim_edge_after_the_inner_rim_is_split() {
+    check_straight_rim(
+        "bugs/annular-fill-after-splitting-the-inner-rim.part.json",
+        "MeowNurbs 4 · Body()",
+    );
+}
+
+/// The ring is on one side of the plane through the straight Edge perpendicular to the inward direction at
+/// its middle. The mesh must stay on that side within the tolerance of the Edge, even where the straight Edge
+/// bends in the chart. The extrema of a plane distance over a triangle are at its corners.
+fn check_straight_rim(path: &str, name: &str) {
+    use pm_analysis::AnalysisFaceRef;
+    use pm_geometry::Curve;
+    use pm_oriented_geometry::OrientedLaneRef;
+
+    let part = built(path);
+    let world = part.current().world();
+    let fill = world
+        .bodies()
+        .iter()
+        .map(|(id, _)| world.body(id))
+        .find(|body| body.name().to_text() == name)
+        .expect("the ring is a Body of its own");
+    let face = fill.faces().next().expect("the ring has one Face");
+    let rim = face
+        .lanes()
+        .find(|lane| matches!(lane.edge().curve(), Curve::Line(_)))
+        .expect("one straight Edge on the outer Loop");
+    let (a, b) = rim.range();
+    let inward = rim.inward((a + b) * 0.5).normalized().expect("a regular Lane");
+    let origin = rim.start_point();
+    let tolerance = rim.edge().tolerance();
+    // The view halves its chord at each zoom step, from the opening chord down to a micrometre.
+    const FINEST_CHORD: f64 = 1.0 / 1024.0;
+    let mut chord = OPEN_CHORD;
+    while chord >= FINEST_CHORD {
+        let mesh = face.mesh(MeshQuality::new(chord, OPEN_ANGLE));
+        assert!(mesh.complete, "the ring meets the quality at chord {chord}");
+        let beyond = mesh
+            .points
+            .iter()
+            .map(|&p| (origin - p).dot(inward))
+            .fold(0.0, f64::max);
+        assert!(
+            beyond <= tolerance,
+            "at chord {chord} the mesh reaches {beyond} past the Edge"
+        );
+        chord *= 0.5;
+    }
+}
+
 /// Fifteen closed curves on a quarter of a lofted belly of 40 Faces, their 16 regions laid at the quality a part is
 /// opened with: laying all of them costs fewer evaluations than the mesh of one Face of them with the samples of the
 /// Body, and their triangles and evaluations stay within the values measured.

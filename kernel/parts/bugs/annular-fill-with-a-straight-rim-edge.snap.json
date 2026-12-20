@@ -1,0 +1,490 @@
+{
+  "test": "bugs/annular-fill-with-a-straight-rim-edge",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 56,
+      "edges": 125,
+      "vertices": 70,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 39237.330644703005,
+      "centroid": [
+        -20.277283939138805,
+        -25.08519391168465,
+        38.526349514795115
+      ],
+      "min": [
+        -95.59975325726568,
+        -48.722383161971855,
+        -50.50785185486128
+      ],
+      "max": [
+        55.045185378988066,
+        -1.448004661397448,
+        127.56055088445152
+      ],
+      "faceNames": [
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))›",
+        "Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›",
+        "Hollow 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))",
+        "Merged(Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))), Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4)), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))), Thicken 1 · Side(Edge(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))))",
+        "Merged(Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))), Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›)›), Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))))), Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›)›), MeowNurbs 2 · Face(MeowNurbs 1 · Copy(Sketch 3 / Line 1), Edge(Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))), Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›)›), Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))›)), Edge(Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))))), Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›)›), Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))›)), Edge(Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))) ‹Fillet 4: Piece, Around(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))›), Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›)))",
+        "Thicken 1 · Back(Extrude 2 · Side(Sketch 2 / Circle 1))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4)))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Back(Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))",
+        "Thicken 1 · Side(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))))), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))))), Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))), Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))), Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3))))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))))), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))))), Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))), Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))))",
+        "Thicken 1 · Side(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))), Merged(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))))), Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4))))))",
+        "Thicken 1 · Side(Edge(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2)), Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))))",
+        "Thicken 1 · Side(Edge(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))))",
+        "Thicken 1 · Side(Edge(Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))), Hollow 1 · Side(Edge(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 4)))))))"
+      ]
+    },
+    {
+      "name": "MeowNurbs 3 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 858.7814279765234,
+      "centroid": [
+        -26.105934870497958,
+        -23.62979584132892,
+        -22.192801351806718
+      ],
+      "min": [
+        -43.07440431352842,
+        -37.51575817336631,
+        -36.42534939676968
+      ],
+      "max": [
+        -9.137465427467497,
+        -9.743833509291534,
+        -7.9602533068437555
+      ],
+      "faceNames": [
+        "MeowNurbs 3 · Face(MeowNurbs 1 · Copy(Sketch 3 / Line 1), Edge(Thicken 1 · Back(Extrude 2 · Side(Sketch 2 / Circle 1)), Thicken 1 · Back(Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))›)), Edge(Thicken 1 · Back(Extrude 2 · Side(Sketch 2 / Circle 1)), Thicken 1 · Back(Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Side(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))))))›)), Edge(Thicken 1 · Back(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))), Thicken 1 · Back(Fillet 4 · Blend(Edge(Extrude 2 · Side(Sketch 2 / Circle 1), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))) ‹Fillet 4: Twin, Around(Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)))›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 386,
+        "Projections": 2,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 572,
+        "LeafCopies": 30,
+        "NewtonSolves": 36,
+        "NewtonSteps": 12,
+        "Projections": 20,
+        "QuadratureIntervals": 6,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 1365,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "MoveFace 2",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 572,
+        "LeafCopies": 28,
+        "NewtonSolves": 36,
+        "NewtonSteps": 12,
+        "Projections": 24,
+        "QuadratureIntervals": 6,
+        "RootSteps": 7,
+        "SurfaceEvaluations": 1359,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "MoveFace 3",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 572,
+        "LeafCopies": 28,
+        "NewtonSolves": 36,
+        "NewtonSteps": 12,
+        "Projections": 21,
+        "QuadratureIntervals": 6,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 1351,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "MoveFace 4",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 572,
+        "FaceIntersections": 1,
+        "LeafCopies": 28,
+        "NewtonSolves": 36,
+        "NewtonSteps": 12,
+        "Projections": 23,
+        "QuadratureIntervals": 6,
+        "RootSteps": 5,
+        "SurfaceEvaluations": 1359,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 86,
+        "CurveEvaluations": 21113,
+        "CurveSurfaceIntersections": 204,
+        "Fits": 24,
+        "IsolationParts": 13727,
+        "LeafCopies": 33,
+        "MatrixRounds": 2372,
+        "NewtonSolves": 8,
+        "NewtonSteps": 8,
+        "Projections": 545,
+        "RootSteps": 2914,
+        "SurfaceEvaluations": 24373,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "CandidatePairs": 1283,
+        "Classifications": 271,
+        "CurveEvaluations": 14109,
+        "CurveSurfaceIntersections": 474,
+        "FaceIntersections": 158,
+        "Fits": 9,
+        "IsolationParts": 6645,
+        "LeafCopies": 53,
+        "MatrixRounds": 188,
+        "Projections": 1817,
+        "RootSteps": 3909,
+        "SubdivisionPairs": 48,
+        "SurfaceEvaluations": 16914,
+        "SurfaceIntersections": 158
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 145,
+        "Classifications": 705,
+        "CurveEvaluations": 46865,
+        "CurveSurfaceIntersections": 823,
+        "IsolationParts": 15328,
+        "LeafCopies": 230,
+        "MarchingSteps": 1112,
+        "NewtonSolves": 6262,
+        "NewtonSteps": 5424,
+        "Projections": 9173,
+        "RootSteps": 8261,
+        "SurfaceEvaluations": 29503,
+        "SurfaceIntersections": 101
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 40,
+        "Classifications": 22,
+        "CurveEvaluations": 494,
+        "CurveSurfaceIntersections": 19,
+        "FaceIntersections": 18,
+        "IsolationParts": 26,
+        "LeafCopies": 4,
+        "Projections": 178,
+        "RootSteps": 42,
+        "SubdivisionPairs": 34,
+        "SurfaceEvaluations": 542,
+        "SurfaceIntersections": 18
+      }
+    },
+    {
+      "feature": "MoveFace 6",
+      "counters": {
+        "Classifications": 13,
+        "CurveEvaluations": 9356,
+        "FaceIntersections": 34,
+        "IsolationParts": 332,
+        "LeafCopies": 314,
+        "NewtonSolves": 27,
+        "NewtonSteps": 27,
+        "Projections": 195,
+        "QuadratureIntervals": 200,
+        "RootSteps": 3,
+        "SubdivisionPairs": 23,
+        "SurfaceEvaluations": 17697,
+        "SurfaceIntersections": 36
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "BlendSections": 1416,
+        "Classifications": 19,
+        "CurveEvaluations": 46507,
+        "CurveSurfaceIntersections": 36,
+        "Fits": 11,
+        "IsolationParts": 667,
+        "LeafCopies": 27,
+        "MarchingSteps": 224,
+        "MatrixRounds": 1207,
+        "NewtonSolves": 3626,
+        "NewtonSteps": 3086,
+        "NotConverged": 19,
+        "Projections": 22777,
+        "QuadratureIntervals": 12,
+        "RootSteps": 886,
+        "SurfaceEvaluations": 48465,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Hollow 2",
+      "counters": {
+        "BandParts": 457,
+        "BlendSections": 444,
+        "CandidatePairs": 2936,
+        "Classifications": 927,
+        "CurveEvaluations": 108603,
+        "CurveSurfaceIntersections": 1481,
+        "FaceIntersections": 695,
+        "Fits": 42,
+        "IsolationParts": 46199,
+        "LeafCopies": 114,
+        "MarchingSteps": 1009,
+        "MatrixRounds": 2265,
+        "NewtonSolves": 5891,
+        "NewtonSteps": 4269,
+        "Projections": 18247,
+        "QuadratureIntervals": 503,
+        "RootSteps": 48925,
+        "SubdivisionPairs": 7722,
+        "SurfaceEvaluations": 343505,
+        "SurfaceIntersections": 737
+      }
+    },
+    {
+      "feature": "DeleteBody 1",
+      "counters": {
+        "LeafCopies": 182
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 2541,
+        "LeafCopies": 70,
+        "NewtonSolves": 7,
+        "Projections": 41,
+        "SurfaceEvaluations": 2362
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 2080,
+        "LeafCopies": 130,
+        "NewtonSolves": 31,
+        "NewtonSteps": 48,
+        "Projections": 95,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 1886
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "BlendSections": 444,
+        "CurveEvaluations": 25797,
+        "CurveSurfaceIntersections": 6,
+        "Fits": 26,
+        "LeafCopies": 19,
+        "MatrixRounds": 806,
+        "NewtonSolves": 1123,
+        "NewtonSteps": 801,
+        "Projections": 1148,
+        "QuadratureIntervals": 553,
+        "RootSteps": 41,
+        "SurfaceEvaluations": 281605
+      }
+    },
+    {
+      "feature": "MoveFace 7",
+      "counters": {
+        "BlendSections": 3,
+        "Classifications": 12,
+        "CurveEvaluations": 22924,
+        "FaceIntersections": 26,
+        "IsolationParts": 994,
+        "LeafCopies": 312,
+        "NewtonSolves": 246,
+        "NewtonSteps": 213,
+        "Projections": 846,
+        "QuadratureIntervals": 870,
+        "RootSteps": 50,
+        "SubdivisionPairs": 6,
+        "SurfaceEvaluations": 45588,
+        "SurfaceIntersections": 28
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "CurveEvaluations": 1387,
+        "LeafCopies": 16,
+        "NewtonSolves": 90,
+        "NewtonSteps": 121,
+        "Projections": 127,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 1350
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 13633,
+        "Fits": 2,
+        "MatrixRounds": 194,
+        "NewtonSolves": 2345,
+        "NewtonSteps": 2472,
+        "Projections": 91,
+        "QuadratureIntervals": 1100,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 37459
+      }
+    },
+    {
+      "feature": "MeowNurbs 2",
+      "counters": {
+        "CurveEvaluations": 172,
+        "Projections": 4,
+        "SurfaceEvaluations": 54
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 250,
+        "Classifications": 37,
+        "CurveEvaluations": 22592,
+        "CurveSurfaceIntersections": 71,
+        "FaceIntersections": 4,
+        "IsolationParts": 365,
+        "LeafCopies": 81,
+        "MarchingSteps": 128,
+        "NewtonSolves": 1436,
+        "NewtonSteps": 1613,
+        "Projections": 3486,
+        "RootSteps": 331,
+        "SubdivisionPairs": 172,
+        "SurfaceEvaluations": 41711,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "CurveEvaluations": 930,
+        "LeafCopies": 17,
+        "NewtonSolves": 15,
+        "NewtonSteps": 16,
+        "Projections": 51,
+        "SurfaceEvaluations": 1251
+      }
+    },
+    {
+      "feature": "MeowNurbs 3",
+      "counters": {
+        "CurveEvaluations": 28407,
+        "Fits": 4,
+        "MatrixRounds": 1380,
+        "NewtonSolves": 4371,
+        "NewtonSteps": 6195,
+        "Projections": 139,
+        "QuadratureIntervals": 672,
+        "SurfaceEvaluations": 64453
+      }
+    }
+  ]
+}

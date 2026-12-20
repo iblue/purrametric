@@ -4,6 +4,7 @@
 
 use super::Handler;
 use crate::mesh::MeshQuality;
+use crate::tessellate::lay::Lay;
 use crate::tessellate::{Corner, Meshed};
 
 /// The handler of a plane.
@@ -21,8 +22,15 @@ impl Handler for OnPlane {
         true
     }
 
-    fn chord_follows_lane<M: Meshed>(&self, _on: &M, _quality: MeshQuality, _a: &Corner, _b: &Corner) -> bool {
-        // A chord in the (u, v) of a plane is the chord in space.
+    fn chord_follows_lane<M: Meshed>(
+        &self,
+        _on: &M,
+        _lay: &Lay,
+        _quality: MeshQuality,
+        _a: &Corner,
+        _b: &Corner,
+    ) -> bool {
+        // The chart of a plane is affine, so every segment maps to the segment in space.
         true
     }
 }

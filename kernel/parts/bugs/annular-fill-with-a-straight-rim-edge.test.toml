@@ -1,0 +1,19 @@
+description = "A meowNURBS ring between two curved Edges and an outer rim with a straight Edge. The mesh stays inside that rim as the view zooms in."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 56
+edges = 125
+vertices = 70
+genus = 0
+area = 39237.330644703005
+
+[[bodies]]
+name = "MeowNurbs 3 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 858.7814279765234

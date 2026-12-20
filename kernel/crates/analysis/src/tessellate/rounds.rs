@@ -5,9 +5,8 @@
 //! the halvings its faces ask for. A halving adds the sample at the middle of the parameters of two neighbouring
 //! samples. The faces are refined in rounds:
 //!
-//! 1. Every face asks for the halvings by which the sides on its lanes meet its quality, measured as any side of its
-//!    mesh is, and stand for its lanes in (u, v), where the face is triangulated; it decides the halves of a side it
-//!    asks to halve in the same step. The edges take them.
+//! 1. Every Face asks for the halvings that make each side on a Lane meet the mesh quality and follow the Lane
+//!    in the chart used for triangulation. It checks both halves in the same step. The Edges take the samples.
 //! 2. Every face is triangulated with its lattice and refined as far as it can be without a new sample. It names
 //!    every side on a lane that the refinement asks to halve, and goes on with its other triangles.
 //! 3. Every edge takes the halvings asked for it, by whichever of its faces. Every face at an edge that changed takes
@@ -141,10 +140,10 @@ impl<H: Handler> FaceWork<'_, H> {
         Vec2::new(uv.x + by(uv.x, near.x, pu), uv.y + by(uv.y, near.y, pv))
     }
 
-    /// The halvings by which the piece of a lane between the samples `from` and `to` (each a parameter and the corner
-    /// of the face there) meets the quality as a side of the mesh and stands for the lane in (u, v)
-    /// ([`Handler::chord_follows_lane`]): where it does not, the sample at the middle of its parameters, and so on
-    /// for both halves, until the middle is no other parameter than an end.
+    /// The halvings of the Lane between `from` and `to` (each a parameter and its corner on the Face). Each
+    /// piece must meet the mesh quality and follow the Lane in the chart ([`Handler::chord_follows_lane`]).
+    /// A piece that misses either takes a sample at the middle of its parameters. Both halves are checked
+    /// until they meet the quality or their parameters can no longer be split.
     fn halve_piece(
         &self,
         pcurve: &PCurve,
@@ -157,7 +156,7 @@ impl<H: Handler> FaceWork<'_, H> {
         let mut pieces = vec![(from, to)];
         while let Some(((ta, a), (tb, b))) = pieces.pop() {
             if !misses_quality(side_error(&self.handler, &face, self.quality, &a, &b))
-                && self.handler.chord_follows_lane(&face, self.quality, &a, &b)
+                && self.handler.chord_follows_lane(&face, &self.lay, self.quality, &a, &b)
             {
                 continue;
             }

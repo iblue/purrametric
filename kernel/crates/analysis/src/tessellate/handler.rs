@@ -51,15 +51,17 @@ pub(crate) trait Handler: Clone + Send + Sync {
     /// A closed form, or one evaluation of the surface.
     fn triangle_meets<M: Meshed>(&self, on: &M, quality: MeshQuality, corners: &[Corner; 3]) -> bool;
 
-    /// True if the chord in (u, v) between two neighbouring samples `a` and `b` of a lane stands for the lane between
-    /// them: the surface over the middle of that chord lies within the chord of the side in space. A face is
-    /// triangulated in (u, v), where the chord is its rim; what lies between the chord and the lane there lies on the
-    /// wrong side of the rim, and a point of the mesh put there is no point of the face.
+    /// Whether the straight segment from `a` to `b` in the chart follows the Lane. This segment bounds the
+    /// triangulation. The Surface at its midpoint must lie within the chord of the segment in space.
+    ///
+    /// The chart axes increase, so each parameter of the midpoint lies between those of the ends. Holding it
+    /// there keeps the inverse on the Surface even at a bound where the chart round trip loses precision.
     ///
     /// # Cost
-    /// One evaluation of the point.
-    fn chord_follows_lane<M: Meshed>(&self, on: &M, quality: MeshQuality, a: &Corner, b: &Corner) -> bool {
-        let middle = (a.uv + b.uv) * 0.5;
+    /// Two chart lookups and one inverse, O(log nodes), and one evaluation of the point.
+    fn chord_follows_lane<M: Meshed>(&self, on: &M, lay: &Lay, quality: MeshQuality, a: &Corner, b: &Corner) -> bool {
+        let in_chart = (lay.to_plane(a.uv) + lay.to_plane(b.uv)) * 0.5;
+        let middle = Box2::from_points([a.uv, b.uv]).held(lay.to_uv(in_chart));
         let over = on.surface().eval(middle.x, middle.y);
         !beyond_chord(over.dist_to_segment(a.point, b.point), quality)
     }
@@ -427,20 +429,66 @@ mod tests {
 
     #[test]
     fn a_chord_between_two_samples_of_a_lane_follows_the_lane_where_the_surface_over_it_stays_by_the_side() {
-        // Two points of a sphere of radius 3 on one circle of latitude near its pole, a quarter turn apart: their
-        // chord in (u, v) is the arc of that circle, which bulges 0.1 beside the chord in space, far beyond the chord
-        // of the quality. A lane that runs straight between them is not where the chord in (u, v) is.
+        // A quarter turn along a parallel near the pole of a sphere. The chart segment maps to the arc
+        // of that parallel, which bulges beyond the chord of the quality.
         let sphere = Sphere::new(frame(), 3.0);
         let surface = Surface::Sphere(sphere);
         let handler = sphere::OnSphere::new(&sphere);
+        let lay = Lay::new(
+            &surface,
+            Box2::new(Vec2::new(0.0, 0.0), Vec2::new(TAU, 1.5)),
+            quality(),
+            [true, false],
+        );
         let near_pole = |u: f64| Corner::at(&surface, Vec2::new(u, 1.45));
-        assert!(!handler.chord_follows_lane(&surface, quality(), &near_pole(0.2), &near_pole(0.2 + TAU / 4.0)));
+        let follows =
+            |turn| handler.chord_follows_lane(&surface, &lay, quality(), &near_pole(0.2), &near_pole(0.2 + turn));
+        assert!(!follows(TAU / 4.0));
         // A hundredth of a turn apart the arc lies within the chord of the side.
-        assert!(handler.chord_follows_lane(&surface, quality(), &near_pole(0.2), &near_pole(0.2 + TAU / 100.0)));
-        // On a plane a chord in (u, v) is the chord in space, however long.
+        assert!(follows(TAU / 100.0));
+        // The chart of a plane maps a segment to the segment in space, however long.
         let plane = Surface::Plane(pm_geometry::Plane::new(frame()));
+        let lay = Lay::new(
+            &plane,
+            Box2::new(Vec2::ZERO, Vec2::new(1000.0, 2000.0)),
+            quality(),
+            [false; 2],
+        );
         let far = |x: f64| Corner::at(&plane, Vec2::new(x, 2.0 * x));
-        assert!(plane::OnPlane.chord_follows_lane(&plane, quality(), &far(0.0), &far(1000.0)));
+        assert!(plane::OnPlane.chord_follows_lane(&plane, &lay, quality(), &far(0.0), &far(1000.0)));
+    }
+
+    #[test]
+    fn a_lane_straight_in_parameters_and_in_space_can_bend_in_the_chart() {
+        use std::sync::Arc;
+
+        use pm_geometry::{KnotVector, NurbsSurface};
+
+        // S(u,v) = (u, (1 + u)(v − u), 0). The diagonal v = u is a line along x. The chart stretches its
+        // parameter directions at different rates, so the middle of its chord lies off that line.
+        let u = Arc::new(KnotVector::clamped_uniform(2, 1).expect("one quadratic span"));
+        let v = Arc::new(KnotVector::clamped_uniform(1, 1).expect("one linear span"));
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::Y,
+            Vec3::new(0.5, -0.5, 0.0),
+            Vec3::new(0.5, 1.0, 0.0),
+            Vec3::new(1.0, -2.0, 0.0),
+            Vec3::X,
+        ];
+        let patch = NurbsSurface::new(u, v, points, Vec::new()).expect("the Jacobian is 1 + u");
+        let surface = Surface::Nurbs(Arc::new(patch));
+        let handler = nurbs::OnNurbs::new(&surface);
+        let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let lay = Lay::new(&surface, region, quality(), [false; 2]);
+        let a = Corner::at(&surface, region.min);
+        let b = Corner::at(&surface, region.max);
+        assert_eq!(surface.eval(0.5, 0.5), Vec3::X * 0.5);
+        assert!(!misses_quality(side_error(&handler, &surface, quality(), &a, &b)));
+        assert!(!handler.chord_follows_lane(&surface, &lay, quality(), &a, &b));
+        // A line of constant u runs straight in all three spaces.
+        let c = Corner::at(&surface, Vec2::new(0.0, 1.0));
+        assert!(handler.chord_follows_lane(&surface, &lay, quality(), &a, &c));
     }
 
     #[test]

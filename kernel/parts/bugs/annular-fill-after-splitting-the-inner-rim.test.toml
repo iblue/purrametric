@@ -1,0 +1,19 @@
+description = "A meowNURBS ring rebuilt after a Surface Sketch and Split Line change the inner rim. The mesh stays behind the straight outer Edge."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 56
+edges = 125
+vertices = 70
+genus = 0
+area = 39224.58117556112
+
+[[bodies]]
+name = "MeowNurbs 4 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 876.0475702916048
