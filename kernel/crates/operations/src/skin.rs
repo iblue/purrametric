@@ -49,6 +49,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
@@ -95,6 +96,8 @@ pub enum SkinError {
     /// none anywhere (a cylinder of radius 20 by 25 towards its axis) and the faces around the face do not close the
     /// gap it leaves ([`gap`]). For an image onto another surface: that surface is not proven regular over what the
     /// face needs of it (a drafted cone beyond its apex, a drafted sweep beyond a centre of curvature of its spine).
+    /// Also where the image of the face folds over itself inside its loops ([`Skin::folded`]): a round whose path of
+    /// centres bends more tightly than its new radius, which its offset holds between the supports.
     SurfaceEnds(FaceId),
     /// The edge would keep no length or turn around: its new vertices pass each other, and no face of it vanishes
     /// with it, or the faces around the one that does do not close the gap (the middle one of three walls, 20 wide,
@@ -587,11 +590,53 @@ impl Skin {
     /// # Cost
     /// Per such face [`AnalysisFaceRef::loop_crossings`].
     pub(crate) fn crossed(&self, world: &World) -> Option<FaceId> {
+        self.changed_images()
+            .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
+            .map(|&(old, _)| old)
+    }
+
+    /// A face given whose image in the skin folds over itself inside its loops ([`AnalysisWorld::fold_check_faces`]):
+    /// there its distance reaches a centre of curvature, and the image is no surface. None where the image of every
+    /// face is one. The producer of an offset proves it regular over the region it is asked for, as far as its type
+    /// allows ([`GeometricAlgorithmsSurface::offset`]): the offset of a round is compared with the radius of its balls
+    /// and with the offsets of its supports, and its band may still fold between them, where the path of the centres
+    /// bends more tightly than the new radius. Whether it does so inside the face, the producer does not know: a hole
+    /// or a mitre may have taken that place out of it. Asked of the faces whose image may fold
+    /// ([`Skin::foldable_images`]); the first of them in the order of [`Skin::faces`].
+    ///
+    /// # Preconditions
+    /// `world` holds the skin as it was built, and the loops of those faces bound a region ([`Skin::crossed`]).
+    ///
+    /// # Cost
+    /// [`AnalysisWorld::fold_check_faces`] for those faces, in one call.
+    pub(crate) fn folded(&self, world: &World) -> Option<FaceId> {
+        let asked: Vec<(FaceId, FaceId)> = self.foldable_images(world).copied().collect();
+        first_folded(world, &asked)
+    }
+
+    /// The faces given whose image differs from the face as a point set ([`Skin::changed`]), each with its image, in
+    /// the order of [`Skin::faces`].
+    ///
+    /// # Cost
+    /// O(log changed) per face given.
+    fn changed_images(&self) -> impl Iterator<Item = &(FaceId, FaceId)> {
         self.faces
             .iter()
             .filter(|(old, _)| self.changed.binary_search(old).is_ok())
-            .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
-            .map(|&(old, _)| old)
+    }
+
+    /// Those of [`Skin::changed_images`] whose image may fold: it lies on a surface that can fold by its type
+    /// ([`Surface::can_fold`]) and is not proven regular over the range of the face
+    /// ([`Surface::is_proven_regular_over`], e.g. an offset surface whose base stays clear of its centres of curvature
+    /// there). The others are regular.
+    ///
+    /// # Cost
+    /// O(log changed) per face given; per changed face on a surface that can fold the range of the face and the proof.
+    fn foldable_images<'a>(&'a self, world: &'a World) -> impl Iterator<Item = &'a (FaceId, FaceId)> {
+        self.changed_images().filter(|&&(_, new)| {
+            let face = world.face(new);
+            face.surface().can_fold() && !face.surface().is_proven_regular_over(face.uv_box())
+        })
     }
 
     /// What the face `face` of the new body comes from: the face it is the image of, or the step edge it is the step
@@ -5460,10 +5505,72 @@ pub(crate) fn offset_faces(
         }
         plans.push(plan);
     }
-    Ok(plans
+    let skins: Vec<Skin> = plans
         .iter()
         .map(|plan| built(world, plan, BodyKind::Sheet, &name))
-        .collect())
+        .collect();
+    faces_hold(world, skins.iter())?;
+    Ok(skins)
+}
+
+/// The first of the faces given in `images`, each with its image, whose image folds over itself
+/// ([`AnalysisWorld::fold_check_faces`]); none where none does.
+///
+/// # Preconditions
+/// The loops of the images bound a region.
+///
+/// # Cost
+/// [`AnalysisWorld::fold_check_faces`] for the images, in one call.
+fn first_folded(world: &World, images: &[(FaceId, FaceId)]) -> Option<FaceId> {
+    let asked: Vec<FaceId> = images.iter().map(|&(_, new)| new).collect();
+    let folds: BTreeSet<FaceId> = world
+        .fold_check_faces(&asked)
+        .into_iter()
+        .filter_map(|error| match error {
+            DeepCheckError::FaceFolds { face, .. } => Some(face),
+            _ => None,
+        })
+        .collect();
+    images.iter().find(|(_, new)| folds.contains(new)).map(|&(old, _)| old)
+}
+
+/// Checks that no face of the skins `skins`, as they were built, folds over itself ([`Skin::folded`]): sheets, and the
+/// patch of a body at distance 0 ([`patched`]) before its other checks. The fold check takes points in a face, which
+/// only loops that bound a region have, so the loops of the faces it asks are asked first
+/// ([`AnalysisFaceRef::loop_crossings`]): those whose image may fold ([`Skin::foldable_images`]). The loops of the
+/// other faces are those of the plan, which the full check of the feature asks; the skin of a solid asks them all
+/// ([`Skin::crossed`]).
+///
+/// # Errors
+/// [`SkinError::LoopsPass`] with the first face given whose image may fold and has loops that cross, else
+/// [`SkinError::SurfaceEnds`] with the first face given whose image folds, both in the order of the skins and their
+/// faces; every skin is removed then.
+///
+/// # Cost
+/// Per changed face whose image may fold [`AnalysisFaceRef::loop_crossings`], and the fold check of those faces of
+/// all skins in one call.
+pub(crate) fn faces_hold<'a>(
+    world: &mut World,
+    skins: impl Iterator<Item = &'a Skin> + Clone,
+) -> Result<(), SkinError> {
+    let asked: Vec<(FaceId, FaceId)> = skins
+        .clone()
+        .flat_map(|skin| skin.foldable_images(world).copied())
+        .collect();
+    let crossed = asked
+        .iter()
+        .find(|(_, new)| !world.face(*new).loop_crossings().is_empty());
+    let failure = match crossed {
+        Some(&(old, _)) => Some(SkinError::LoopsPass(old)),
+        None => first_folded(world, &asked).map(SkinError::SurfaceEnds),
+    };
+    let Some(failure) = failure else {
+        return Ok(());
+    };
+    for skin in skins {
+        world.remove_body(skin.body);
+    }
+    Err(failure)
 }
 
 /// The connected pieces of `faces`: two faces are connected that share an edge, directly or over others of `faces`.
@@ -5503,15 +5610,18 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
 /// # Errors
 /// Those of [`planned`]; [`SkinError::LoopsPass`] with a face that changed whose loops cross or lie on each other in
 /// the new solid ([`Skin::crossed`]), before any other question of the new solid, each of which takes points in its
-/// faces; [`SkinError::Crosses`] where two faces of the new solid that share no edge and no vertex cut each other;
+/// faces; [`SkinError::SurfaceEnds`] with the first face whose image folds over itself inside its loops
+/// ([`Skin::folded`]: a round whose band folds between its supports); [`SkinError::Crosses`] where two faces of the new
+/// solid that share no edge and no vertex cut each other;
 /// the failure that showed the first gap of the plan where the image of a cavity is turned inside out, or the faces
 /// of one shell fall apart into several shells: the skin builds one solid with the shells of the solid given. The
 /// world is unchanged then.
 ///
 /// # Cost
 /// That of the plan for all faces of the solid, the loops of the faces that changed ([`Skin::crossed`]; for the offset
-/// of a whole solid, where every face changes, the loop part of the full check over the new solid once more), the
-/// check of the changed faces of the new solid against every face of it
+/// of a whole solid, where every face changes, the loop part of the full check over the new solid once more), the fold
+/// check of those whose image may fold ([`Skin::folded`]), the check of the changed faces of the new solid against
+/// every face of it
 /// ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces_of`]), and, only where a face vanishes, per shell of
 /// the solid and of its image the orientation of the shell ([`FaceAlgorithmsShellRef::points_outward`]): a shell
 /// turns only through a face that keeps no region.
@@ -5546,6 +5656,10 @@ pub(crate) fn solid_skin(
     if let Some(face) = skin.crossed(world) {
         world.remove_body(skin.body);
         return Err(SkinError::LoopsPass(face));
+    }
+    if let Some(face) = skin.folded(world) {
+        world.remove_body(skin.body);
+        return Err(SkinError::SurfaceEnds(face));
     }
     let crossing = world.body(skin.body).crossing_faces_of(&asked);
     // In the tests of this crate every answer is compared with the one over all pairs.

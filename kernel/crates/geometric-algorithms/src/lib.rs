@@ -1850,6 +1850,11 @@ pub trait GeometricAlgorithmsSurface {
     /// or lies further off, the offset fails. Where the distance reaches a centre of curvature of the surface on the
     /// side it moves to, the offset is no surface: its points run together there and it is turned inside out beyond.
     ///
+    /// A round is compared with the distance by the radius of its balls and by the offsets of its supports. Its band
+    /// may still fold between them, where the path of the centres of the balls bends more tightly than their new
+    /// radius: a round is a blend surface, which can fold ([`Surface::can_fold`]). Whether it folds where the offset is
+    /// used, the caller asks, who knows which part of the region that is: a fold in a part nobody uses does not matter.
+    ///
     /// # Parameters
     /// - `distance`: the signed distance along the normal of the surface, in mm.
     /// - `region`: the region of the parameter plane of the surface the offset is needed over.
@@ -1861,7 +1866,8 @@ pub trait GeometricAlgorithmsSurface {
     /// `distance` is finite; `region` is bounded and has a width in both directions where the offset is a fit.
     ///
     /// # Errors
-    /// [`SurfaceOffsetError::Focal`] where the distance reaches a centre of curvature within the linear resolution;
+    /// [`SurfaceOffsetError::Focal`] where the distance reaches a centre of curvature within the linear resolution, for
+    /// a round the centres of its balls;
     /// [`SurfaceOffsetError::SurfaceEnds`] where the surface or its offset is not defined over the whole region;
     /// [`SurfaceOffsetError::NotConverged`] where the fit does not reach its accuracy or the round between the
     /// offsets of the supports does not lie on the moved points of its base. For a round also the error of the

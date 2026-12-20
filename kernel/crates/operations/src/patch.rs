@@ -52,8 +52,9 @@ pub enum PatchError {
     /// another one. The faces of the body given.
     Crosses(FaceId, FaceId),
     /// A face or an edge cannot grow as far as the patch needs, or the patch fails there, with the failure of the skin:
-    /// [`SkinError::SurfaceEnds`] for a surface that ends before, [`SkinError::EdgeLost`] for an edge whose curve has
-    /// no definition beyond its data, [`SkinError::Collapses`] for an edge the patch leaves without a length.
+    /// [`SkinError::SurfaceEnds`] for a surface that ends before or a face that would fold over itself where it grew,
+    /// [`SkinError::EdgeLost`] for an edge whose curve has no definition beyond its data, [`SkinError::Collapses`] for
+    /// an edge the patch leaves without a length, [`SkinError::LoopsPass`] for a face whose loops would cross.
     Skin(SkinError),
 }
 
@@ -112,7 +113,15 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
         .collect::<Result<_, _>>()?;
     let mut built: Vec<Patched> = Vec::with_capacity(patches.len());
     for patch in &patches {
-        built.push(build(world, patch));
+        match build(world, patch) {
+            Ok(made) => built.push(made),
+            Err(error) => {
+                for made in &built {
+                    world.remove_body(made.body);
+                }
+                return Err(error);
+            }
+        }
     }
     for k in 0..built.len() {
         if let Err(error) = checked(world, &built[k]) {
@@ -146,7 +155,7 @@ pub(crate) fn patched_beside(world: &mut World, faces: &[FaceId]) -> Result<Patc
         "the faces patched beside their body are faces of one body"
     );
     let patch = planned(world, body, faces.iter().copied().collect())?;
-    let made = build(world, &patch);
+    let made = build(world, &patch)?;
     if let Err(error) = checked(world, &made) {
         world.remove_body(made.body);
         return Err(error);
@@ -262,9 +271,19 @@ fn regions(world: &World, deleted: &BTreeSet<FaceId>) -> Vec<Vec<FaceId>> {
 /// from ([`Patched`]). The faces, the body and every edge and vertex that is the image of one keep their names; the
 /// edges and vertices where faces meet anew have none.
 ///
+/// A face of the skin that grew over a gap lies on its own surface, as far as its domain goes, and there beyond where
+/// its creator made it regular: a round grown past a contact curve onto the rest of its balls, whose band the round
+/// checked only between its contact curves. Such a face is asked whether it folds over itself, as the faces of every
+/// skin are ([`skin::faces_hold`]).
+///
+/// # Errors
+/// [`PatchError::Skin`] with [`SkinError::LoopsPass`] or [`SkinError::SurfaceEnds`] where a face of the skin that may
+/// fold has loops that cross or folds; the new body is removed then.
+///
 /// # Cost
-/// O(objects of the body); per foot its face rebuilt.
-fn build(world: &mut World, patch: &BodyPatch) -> Patched {
+/// O(objects of the body); per foot its face rebuilt; for the faces of the skin that grew and may fold their loops and
+/// the fold check.
+fn build(world: &mut World, patch: &BodyPatch) -> Result<Patched, PatchError> {
     let kind = world.body(patch.body).kind();
     let mut vertex_sources: BTreeMap<VertexId, VertexId> = BTreeMap::new();
     let mut anew: BTreeMap<EdgeId, VertexId> = BTreeMap::new();
@@ -279,6 +298,7 @@ fn build(world: &mut World, patch: &BodyPatch) -> Patched {
                     panic!("a skin at distance 0 has no steps: every face moves by the same distance")
                 }
             });
+            skin::faces_hold(world, std::iter::once(&made)).map_err(PatchError::Skin)?;
             let names: Vec<(EdgeId, Option<Name>)> = made
                 .edges
                 .iter()
@@ -371,12 +391,12 @@ fn build(world: &mut World, patch: &BodyPatch) -> Patched {
     edge_sources.retain(|&new, _| world.edges().try_get(new).is_some());
     anew.retain(|&new, _| world.edges().try_get(new).is_some());
     vertex_sources.retain(|&new, _| world.vertices().try_get(new).is_some());
-    Patched {
+    Ok(Patched {
         body: made,
         faces: sources,
         edges: edge_sources,
         vertices: vertex_sources,
         anew,
         nodes,
-    }
+    })
 }

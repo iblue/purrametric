@@ -81,6 +81,7 @@ The raw offset is built if it can keep the topology of B. The plan checks this b
 | Check | Error (`SkinError`) | Example |
 |---|---|---|
 | the surface has an offset over the face | `SurfaceEnds(Face)` | cone beyond its apex; a round of radius r ≤ t inward vanishes ([Faces that vanish](#faces-that-vanish)) and fails only where its neighbors do not close the gap |
+| the image of a face does not fold over itself inside its loops | `SurfaceEnds(Face)` | a round of 16 in the crotch of a spout and a belly keeps a radius of curvature of 0.198 along the crotch: its wall folds from a thickness of 0.198 on (0.19 builds, 0.2 and 2 are refused) |
 | every edge keeps length and direction | `Collapses(Edge)` | wall between parallel faces that run past each other; a face that keeps no region in the process vanishes |
 | the offsets of a sharp edge meet near it | `EdgeLost(Edge)` | knife edge whose offsets run far apart from it |
 | the corners of a vertex end in one point through which its edges run | `VertexSplits(Vertex)` | vertex with four faces at which a new edge would have to arise |

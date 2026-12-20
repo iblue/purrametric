@@ -1,0 +1,25 @@
+description = "The joint of report 183833 with the constant radius 16, hollowed by 2: along the crotch the round keeps a radius of curvature of only 0.198 towards the wall, and its wall, a round of 18 about the same centres, folds over itself. The Hollow is refused, as a fillet larger than 16.2 is at this joint."
+
+# Checked by hand: the least radius of curvature of the round towards the wall, by its second derivatives at a grid of
+# 4000 × 80 places over its face refined around the least, is 0.1978 at the crotch (u 61.136, v −0.294); moved by 2
+# the factor of its offset there is 1 − 2 / 0.1978 = −9.1: no surface. The bracket agrees: hollowed by 0.18 and 0.19
+# the part builds with 16 faces, by 0.2 and by 2 it is refused; at this joint a fillet of 16.20 builds and one of 16.25
+# is refused as TooBig. Without the fold check the Hollow built a body whose wall folds (FaceFolds in the full check).
+# The body is the solid before the Hollow: the faces of report 183833 with one round (9 faces), the two contact rings
+# closed without vertices (15 edges, the 8 vertices of the belly). Its volume is the largest of the rounds of this
+# joint, as the round of 16 is the widest at the crotch.
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.SurfaceEnds"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 15
+vertices = 8
+genus = 0
+volume = 635165.016558929
+area = 42422.30828213636
+centroid = [3.1617058371023816, -0.00021307200374900693, 52.494999257269185]

@@ -1,13 +1,19 @@
 //! Tests of the skin of faces: what becomes of faces that meet sharply to either side, of faces tangent along their
 //! edge, of a corner of three faces and of a rim between a curved face and a flat one, and the failures.
 
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, Cylinder, Frame, PCurveEval, Plane, Surface, SurfaceEval};
+use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+use pm_geometry::test_support::blend_fixtures::{circular, seeds};
+use pm_geometry::{
+    BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse, Frame, Law, NormalSide,
+    PCurveEval, Plane, Surface, SurfaceEval,
+};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, acos, sin_cos, sqrt};
+use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, acos, sin_cos, sin_cos_degrees, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
 
@@ -407,6 +413,172 @@ fn a_surface_has_no_skin_beyond_its_centre_of_curvature() {
     let failed = world.offset_faces(&[face], -25.0, |_| name(Token::Body, 9));
     assert_eq!(failed, Err(SkinError::SurfaceEnds(face)));
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+/// The post of the radius 3 at the floor z = 0 that widens upwards by 45° about the z axis.
+fn widening_post() -> Surface {
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    Surface::Cone(Cone::new(about, 3.0, FRAC_PI_4))
+}
+
+/// The round of the radius 1 between `post` and `floor` along their edge `foot` over [t0, t1], its balls below the
+/// post. With the distance along its normal that grows its balls by 1.
+fn round_at_the_foot(post: Surface, floor: Surface, foot: Curve, (t0, t1): (f64, f64)) -> (Surface, f64) {
+    let start = BlendStart::Edge(seeds(&post, &floor, &foot, t0));
+    let round = BlendSurface::new(
+        BlendSupport::Surface(post, NormalSide::Positive),
+        BlendSupport::Surface(floor, NormalSide::Positive),
+        circular(Law::Constant(1.0)),
+        foot,
+        t0,
+        t1,
+        start,
+    )
+    .expect("a cross section everywhere");
+    let middle = (t0 + t1) / 2.0;
+    let centre = round.section_at(middle).expect("a cross section").ball;
+    let round = Surface::Blend(Arc::new(round));
+    let away = round.eval(middle, 0.0) - centre;
+    let grows = if round.normal(middle, 0.0).dot(away) > 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    (round, grows)
+}
+
+/// The round at the foot of the widening post on the floor z = 0, over a turn of 0.5 to 2.0 rad of the foot. With the
+/// distance along its normal that grows its balls by 1.
+///
+/// The wedge between the floor and the post opens by 45°, so the centres lie at the height 1 on the circle of the
+/// radius 3 + 1 / tan 22.5° = 4 + √2 about the axis. Seen from a centre the floor lies at −90°, the post at 135° and
+/// the axis at 180°, between the two: a ball grown to more than 4 + √2 about the same centre reaches over the axis, and
+/// the band folds around that direction, while its contact with the post, (4 + √2 + 1) / √2 away from it, stays short
+/// of the axis. The place v = 0 lies at −157.5°, towards the foot.
+pub(crate) fn round_under_a_widening_post() -> (Surface, f64) {
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let floor = Surface::Plane(Plane::new(about));
+    let foot = Curve::Circle(Circle::new(about, 3.0));
+    round_at_the_foot(widening_post(), floor, foot, (0.5, 2.0))
+}
+
+/// The round at the foot of the widening post on a floor through the origin that rises by γ = 20° towards +y, over the
+/// foot within 1.2 rad of its upper end. With the distance along its normal that grows its balls by 1.
+///
+/// The floor cuts the post in an ellipse of the semi-axes 3 cos γ / cos 2γ = 3.680 along the slope and
+/// 3 cos γ / √cos 2γ = 3.221 across it, about the point 3 sin γ / cos 2γ = 1.339 up the slope; its parameter is 0 at
+/// the upper end. The centres of the balls run on the ellipse that the floor and the post moved by 1 cut, bent with a
+/// radius of 5.148 at that end and of 7.409 at the places of the foot 1 rad from it. There the wedge between the floor
+/// and the post opens by 25° (35.7° at 1 rad): the band, 155° wide, holds the principal normal of the path of the
+/// centres, 12.5° from its middle towards the post, and the offset folds where a grown ball is larger than the radius
+/// of curvature of the path in the direction of that normal. The path has no symmetry about the axis of the post, and
+/// a grown ball stays clear of that axis: at the upper end its centre lies 8.613 from it.
+pub(crate) fn round_on_a_tilted_floor() -> (Surface, f64) {
+    let (sin_tilt, cos_tilt) = sin_cos_degrees(20.0);
+    let (up, slope) = (Vec3::new(0.0, -sin_tilt, cos_tilt), Vec3::new(0.0, cos_tilt, sin_tilt));
+    let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, up, Vec3::X).expect("not parallel")));
+    let cos_twice = cos_tilt * cos_tilt - sin_tilt * sin_tilt;
+    let centre = slope * (3.0 * sin_tilt / cos_twice);
+    let foot = Curve::Ellipse(Ellipse::new(
+        Frame::new(centre, up, slope).expect("perpendicular"),
+        3.0 * cos_tilt / cos_twice,
+        3.0 * cos_tilt / sqrt(cos_twice),
+    ));
+    round_at_the_foot(widening_post(), floor, foot, (-1.2, 1.2))
+}
+
+/// A sheet on `surface` over [u0, u1] × [v0, v1] of its parameters.
+pub(crate) fn strip(world: &mut World, surface: &Surface, (u0, u1): (f64, f64), (v0, v1): (f64, f64)) -> BodyId {
+    world
+        .surface_sheet(
+            surface.clone(),
+            &[[(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+                .map(|(u, v)| Vec2::new(u, v))
+                .to_vec()],
+            Facing::Outward,
+            name(Token::Face, 1),
+            name(Token::Body, 1),
+        )
+        .expect("corners apart")
+}
+
+#[test]
+fn a_round_has_no_skin_where_its_band_folds_inside_the_face() {
+    // The round on the tilted floor over 1 rad of the foot to either side of its upper end and 1 rad to either side of
+    // the middle of the band. Grown by 3 the balls have the radius 4, below the radius of curvature of the path of the
+    // centres everywhere: the face has a skin, which does not fold. Grown by 5 they have 6: the band folds where the
+    // path bends with less than 6, within about 0.45 rad of the upper end, and at that end from 18.4° on the side of
+    // the floor to 43.4° on the side of the post of the middle of the band, inside the face; its edges, where the path
+    // bends with 7.409, stay clear of it. The offset of a round is exact and compared only with the radius of its
+    // balls and the offsets of its supports: the fold is found in the face of the skin.
+    let (round, grows) = round_on_a_tilted_floor();
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (-1.0, 1.0), (-1.0, 1.0));
+    let skin = skin_of(&mut world, body, 3.0 * grows);
+    let grown = faces_of(&world, skin);
+    assert_eq!(world.fold_check_faces(&grown), vec![]);
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (-1.0, 1.0), (-1.0, 1.0));
+    let face = faces_of(&world, body)[0];
+    let before = sizes(&world);
+    let failed = world.offset_faces(&[face], 5.0 * grows, |_| name(Token::Body, 9));
+    assert_eq!(failed, Err(SkinError::SurfaceEnds(face)));
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn a_round_whose_grown_edges_meet_on_the_axis_has_no_skin() {
+    // The radius 1 throughout, the centres on the circle of 4 + √2 about the axis. Grown by 4 the whole band has a
+    // skin, at the distance 5 from that circle. Grown by 5 every cross section of the band is an arc of 6 that passes
+    // the axis at the height 1 + √(36 − (4 + √2)²) = 3.59: the edges at u = 0.6 and u = 1.9 meet there, and the loops
+    // of the skin cross before its fold is asked.
+    let (round, grows) = round_under_a_widening_post();
+    let from_centres = |p: Vec3| {
+        let rho = Vec3::new(p.x, p.y, 0.0).length();
+        Vec3::new(rho - (4.0 + sqrt(2.0)), 0.0, p.z - 1.0).length()
+    };
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (0.6, 1.9), (-1.1, 1.1));
+    let skin = skin_of(&mut world, body, 4.0 * grows);
+    assert!(
+        world
+            .body(skin)
+            .vertices()
+            .all(|v| (from_centres(v.point()) - 5.0).abs() < LINEAR_RESOLUTION)
+    );
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (0.6, 1.9), (-1.1, 1.1));
+    let face = faces_of(&world, body)[0];
+    let before = sizes(&world);
+    let failed = world.offset_faces(&[face], 5.0 * grows, |_| name(Token::Body, 9));
+    assert_eq!(failed, Err(SkinError::LoopsPass(face)));
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn a_round_that_folds_only_outside_its_face_has_a_skin() {
+    // The same balls of the radius 6: the band folds where a place lies within acos((4 + √2) / 6) = 25.5° of the
+    // direction of the axis, 22.5° from v = 0 on the side of the post. The side of the floor, |v| from 0.2 to 1.1,
+    // stays clear of it, and a face there has its skin, at the distance 6 from the circle of the centres, though the
+    // band it is a part of folds.
+    let (round, grows) = round_under_a_widening_post();
+    let side = if round.eval(1.0, 1.1).z < round.eval(1.0, -1.1).z {
+        (0.2, 1.1)
+    } else {
+        (-1.1, -0.2)
+    };
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (0.6, 1.9), side);
+    let skin = skin_of(&mut world, body, 5.0 * grows);
+    let Surface::Blend(grown) = world.body(skin).faces().next().expect("a face").surface().clone() else {
+        panic!("the offset of a round is a round");
+    };
+    assert!(grown.band_folds(0.6, 1.9).is_some(), "the band folds beside the face");
+    for v in world.body(skin).vertices() {
+        let rho = Vec3::new(v.point().x, v.point().y, 0.0).length();
+        let d = Vec3::new(rho - (4.0 + sqrt(2.0)), 0.0, v.point().z - 1.0).length();
+        assert!((d - 6.0).abs() < LINEAR_RESOLUTION, "{d}");
+    }
 }
 
 #[test]

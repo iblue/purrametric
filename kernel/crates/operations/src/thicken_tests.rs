@@ -14,6 +14,7 @@ use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, Facing, World
 
 use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
+use crate::skin_tests::{round_on_a_tilted_floor, strip};
 use crate::tests::{circle, faces_only, sheet, slot};
 use crate::{SkinError, ThickenCell, ThickenError};
 
@@ -322,6 +323,41 @@ fn sides_about_an_axis_close_across_the_seam_of_their_surface() {
         .filter(|f| matches!(f.surface(), Surface::Cone(_)))
         .count();
     assert_eq!(cones, 2);
+}
+
+#[test]
+fn a_round_whose_skin_folds_is_not_thickened() {
+    // The round on a tilted floor of the tests of the skin: grown by 3 its balls stay below the radius of curvature of
+    // the path of their centres and the face thickens; grown by 5 the skin folds inside the face, and the world stays
+    // as it was.
+    let (round, grows) = round_on_a_tilted_floor();
+    let toward = |by: f64| {
+        if grows > 0.0 { (by, 0.0) } else { (0.0, by) }
+    };
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (-1.0, 1.0), (-1.0, 1.0));
+    let (front, behind) = toward(3.0);
+    let solid = thickened(&mut world, body, front, behind);
+    assert_eq!(world.body(solid).faces().count(), 6);
+    let mut world = World::new();
+    let body = strip(&mut world, &round, (-1.0, 1.0), (-1.0, 1.0));
+    let face = world.body(body).faces().next().expect("a face").id();
+    let before = [
+        world.bodies().iter().count(),
+        world.faces().iter().count(),
+        world.edges().iter().count(),
+        world.vertices().iter().count(),
+    ];
+    let (front, behind) = toward(5.0);
+    let failed = world.thicken(body, front, behind, cell);
+    assert_eq!(failed, Err(ThickenError::Skin(SkinError::SurfaceEnds(face))));
+    let after = [
+        world.bodies().iter().count(),
+        world.faces().iter().count(),
+        world.edges().iter().count(),
+        world.vertices().iter().count(),
+    ];
+    assert_eq!(after, before, "a failure leaves the world as it was");
 }
 
 #[test]

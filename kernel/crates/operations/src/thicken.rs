@@ -445,6 +445,7 @@ pub(crate) fn thicken(
             })
         })
         .collect();
+    skin::faces_hold(world, skins.iter().flatten()).map_err(ThickenError::Skin)?;
     let layer_body = |k: usize| skins[k].as_ref().map_or(sheet, |skin| skin.body);
     let behind_shells: Vec<_> = world.body(layer_body(1)).shells().map(|shell| shell.id()).collect();
     for shell in behind_shells {
