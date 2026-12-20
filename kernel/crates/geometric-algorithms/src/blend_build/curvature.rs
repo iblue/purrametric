@@ -269,9 +269,11 @@ impl CheckedRows {
 
 /// Adjacent trials of one smooth interval. Retain two shared nets
 /// and O(rows) bounds, independent of the number of refinements.
+/// The previous table is complete and no longer written: it is shared, so that the rows of the current trial move
+/// their bounds from it without holding the lock.
 #[derive(Default)]
 struct Trials {
-    previous: Option<CheckedRows>,
+    previous: Option<std::sync::Arc<CheckedRows>>,
     current: Option<CheckedRows>,
 }
 
@@ -288,7 +290,7 @@ impl Trials {
         verify: impl FnOnce() -> Result<CurvatureBounds, SectionRejection>,
     ) -> Result<CurvatureBounds, SectionRejection> {
         let lock = || trials.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let moved = {
+        let previous = {
             let mut all = lock();
             let one = all.entry(at).or_default();
             if one
@@ -296,10 +298,11 @@ impl Trials {
                 .as_ref()
                 .is_none_or(|c| !std::sync::Arc::ptr_eq(&c.strip.net, &strip.net))
             {
-                one.previous = one.current.replace(CheckedRows::new(strip));
+                one.previous = one.current.replace(CheckedRows::new(strip)).map(std::sync::Arc::new);
             }
-            one.previous.as_ref().and_then(|p| p.transfer(strip, span))
+            one.previous.clone()
         };
+        let moved = previous.and_then(|p| p.transfer(strip, span));
         let bounds = match moved {
             Some(moved) => moved,
             None => verify()?,
