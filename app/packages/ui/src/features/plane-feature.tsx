@@ -23,6 +23,7 @@ import {
   type FeaturePageProps,
   ghostPreview,
   openPage,
+  optionalNameField,
   type PickedItem,
   type PickedObject,
   type SelectionField,
@@ -131,9 +132,10 @@ function partOfMiddle<K extends MiddleKind, V>(
 
 /**
  * The selection field of a line or a curve, none until picked, on the parameters where `part` holds it: one item, which a
- * new pick replaces. The kernel decides whether it has an axis or a tangent.
+ * new pick replaces and a repeated pick clears. The kernel decides whether it has an axis or a tangent.
  */
 function lineField(
+  kinds: SelectionField<'plane'>['kinds'],
   id: string,
   label: SelectionField<'plane'>['label'],
   hint: SelectionField<'plane'>['hint'],
@@ -142,22 +144,7 @@ function lineField(
     readonly set: (spec: PlaneSpec, value: number | null) => PlaneSpec;
   },
 ): SelectionField<'plane'> {
-  return {
-    id,
-    label,
-    hint,
-    kinds: ['sketchCurve', 'edge', 'curve'],
-    items(spec): readonly PickedItem[] {
-      const line = part.get(spec);
-      return line === null ? [] : [{ kind: 'name', name: line }];
-    },
-    pick: (spec, hit) => (hit.kind === 'sketchCurve' || hit.kind === 'edge' ? part.set(spec, hit.name) : null),
-    remove: (spec) => part.set(spec, null),
-    renamed(spec, rename) {
-      const line = part.get(spec);
-      return line === null ? spec : part.set(spec, rename(line));
-    },
-  };
+  return optionalNameField({ id, label, hint, kinds }, part.get, part.set);
 }
 
 /** A selection field of a point of a definition, where `part` holds it. */
@@ -237,6 +224,7 @@ function threePointsField(index: 0 | 1 | 2): SelectionField<'plane'> {
 const THREE_POINTS = [threePointsField(0), threePointsField(1), threePointsField(2)];
 
 const NORMAL_LINE = lineField(
+  ['sketchCurve', 'edge'],
   'normalLine',
   'plane.line',
   'plane.lineHint',
@@ -260,6 +248,7 @@ const NORMAL_LINE_POINT = pointField(
 );
 
 const NORMAL_CURVE = lineField(
+  ['sketchCurve', 'edge', 'curve'],
   'normalCurve',
   'plane.curve',
   'plane.curveHint',
@@ -313,6 +302,7 @@ const OTHER_BISECTOR = partOfMiddle(
 );
 
 const MIDDLE_LINE = lineField(
+  ['sketchCurve', 'edge'],
   'middleLine',
   'plane.line',
   'plane.lineHint',
@@ -388,7 +378,7 @@ const ANGLE_FROM = partOf<'atAngle', From>(
 
 /**
  * The field of what an angle is measured from: a plane, a point or a line, or empty for a plane that depends on its line
- * alone. One item, which a new pick replaces.
+ * alone. One item, which a new pick replaces and a repeated pick clears.
  */
 const ANGLE_FROM_FIELD: SelectionField<'plane'> = {
   id: 'angleFrom',

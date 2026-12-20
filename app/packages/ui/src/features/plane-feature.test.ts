@@ -166,6 +166,16 @@ describe('the fields of a plane', () => {
     expect(field?.items(specOf(withPlaneKind(OFFSET, 'throughPoint')))).toEqual([{ kind: 'origin' }]);
   });
 
+  it('takes a construction curve for a normal plane and excludes it from line fields', () => {
+    const helix = { kind: 'curve', name: LINE } as const;
+    const normal = withPlaneKind(OFFSET, 'normalToCurve');
+    const chosen = picked(normal, 'normalCurve', helix);
+    expect(chosen?.definition).toEqual({ type: 'normalToCurve', curve: LINE, point: DEFAULT_POINT_CHOICE });
+    expect(chosen && picked(chosen.definition, 'normalCurve', helix)?.definition).toEqual(normal);
+    expect(picked(withPlaneKind(OFFSET, 'normalToLine'), 'normalLine', helix)).toBeNull();
+    expect(picked({ type: 'middle', of: withMiddleKind('line') }, 'middleLine', helix)).toBeNull();
+  });
+
   it('take an edge or a curve of a sketch as a line, and only those', () => {
     const definition = withPlaneKind(OFFSET, 'normalToLine');
     expect(picked(definition, 'normalLine', { kind: 'edge', name: LINE })?.definition).toMatchObject({ line: LINE });
