@@ -3440,6 +3440,9 @@ fn kernel_vary(vary: &Vary, names: &NameTable) -> Result<KernelVary, Refusal> {
 fn parameter_view(location: &ParameterLocation) -> ParameterView {
     let parameter = wire_parameter(location.parameter);
     let geometry = match location.geometry {
+        ParameterGeometry::Direction { frame } => ParameterGeometryView::Direction {
+            frame: frame_view(&frame),
+        },
         ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {
             frame: frame_view(&frame),
             rate,

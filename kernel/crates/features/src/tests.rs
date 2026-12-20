@@ -964,8 +964,14 @@ fn an_extrusion_ends_up_to_a_vertex() {
     let (low, high) = heights_of_last(block.part.state_after(extruded).expect("computed"));
     assert!(near(low, 0.0) && near(high, 5.0));
     assert!(
-        locations_at(&block.part, extruded).is_empty(),
-        "an end up to a vertex has no length"
+        matches!(
+            locations_at(&block.part, extruded).as_slice(),
+            [crate::ParameterLocation {
+                geometry: crate::ParameterGeometry::Direction { .. },
+                ..
+            }]
+        ),
+        "an end up to a vertex shows its direction alone"
     );
 
     block.part.set_rollback(extruded);

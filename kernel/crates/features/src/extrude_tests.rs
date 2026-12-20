@@ -132,7 +132,16 @@ fn an_end_through_all_lies_at_the_diagonal_of_the_box_of_the_part_and_the_region
     let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
     assert!(near(low, 0.0), "{low}");
     assert!(near(high, through_length([45.0, 10.0, 5.0])), "{high}");
-    assert!(locations_at(&part, at).is_empty(), "an end through all has no length");
+    assert!(
+        matches!(
+            locations_at(&part, at).as_slice(),
+            [crate::ParameterLocation {
+                geometry: crate::ParameterGeometry::Direction { .. },
+                ..
+            }]
+        ),
+        "an end through all shows its direction alone"
+    );
 
     // Downwards from Top the block lies in the plane of the sketch, on no side the end goes to.
     part.set_rollback(at);

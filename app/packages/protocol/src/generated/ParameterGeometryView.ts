@@ -2,10 +2,13 @@
 import type { FrameView } from "./FrameView";
 
 /**
- * The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI
- * draws it and turns the pointer into a value in the plane of that frame, as in the plane of a sketch.
+ * A direction to show, or a line or circle along which the UI can measure a parameter in its frame.
  */
-export type ParameterGeometryView = { "type": "linear", 
+export type ParameterGeometryView = { "type": "direction", 
+/**
+ * The axis of the arrow.
+ */
+frame: FrameView, } | { "type": "linear", 
 /**
  * The line: the origin where the value 0 lies, x the direction in which the value grows.
  */

@@ -182,7 +182,16 @@ fn an_end_up_to_a_plane_parallel_to_the_sketch_is_the_length_to_it() {
     assert!(near(low, 0.0) && near(high, 5.0), "{low} {high}");
     assert_eq!(faces_of(&part, at), blind_faces);
     assert!(close(volume_of(&part, at), blind_volume));
-    assert!(locations_at(&part, at).is_empty(), "an end up to a face has no length");
+    assert!(
+        matches!(
+            locations_at(&part, at).as_slice(),
+            [crate::ParameterLocation {
+                geometry: crate::ParameterGeometry::Direction { .. },
+                ..
+            }]
+        ),
+        "an end up to a face shows its direction alone"
+    );
 
     // Up to a construction plane 7 above Top.
     part.set_rollback(sketch + 1);

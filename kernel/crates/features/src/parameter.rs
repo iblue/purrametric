@@ -206,12 +206,16 @@ impl NumberSlot<'_> {
     }
 }
 
-/// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that whoever
-/// draws it works in the plane of that frame (as in the plane of a sketch).
+/// The frame of a length, angle or direction shown while editing a feature. A direction has no value to drag.
 ///
 /// Invariants: `rate` and `radius` are above 0. Established by the features that make them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ParameterGeometry {
+    /// A direction from the origin of the frame along x, with no associated length.
+    Direction {
+        /// The axis of the arrow.
+        frame: Frame,
+    },
     /// A length along the x axis of `frame`: the value v lies at (rate · v, 0, 0) in the frame, the value 0 at its
     /// origin; the axes y and z complete it in no particular way.
     Linear {
@@ -238,9 +242,17 @@ impl ParameterGeometry {
     /// # Preconditions
     /// `direction` is a unit vector; `rate` > 0.
     pub fn linear(origin: Vec3, direction: Vec3, rate: f64) -> ParameterGeometry {
+        Self::along(origin, direction, Some(rate))
+    }
+
+    /// The line along a unit direction, with its rate for a length or without one for a direction alone.
+    pub(crate) fn along(origin: Vec3, direction: Vec3, rate: Option<f64>) -> ParameterGeometry {
         let frame = Frame::new(origin, direction.any_perpendicular(), direction)
             .expect("a perpendicular is not parallel to the direction");
-        ParameterGeometry::Linear { frame, rate }
+        match rate {
+            Some(rate) => ParameterGeometry::Linear { frame, rate },
+            None => ParameterGeometry::Direction { frame },
+        }
     }
 
     /// The circle about the axis through `center` along `axis` through `center + from`, the value 0 there, at `rate`;
@@ -257,12 +269,13 @@ impl ParameterGeometry {
         })
     }
 
-    /// The point at which the value `value` lies.
+    /// The point at which `value` lies, or the origin of a direction for any value.
     ///
     /// # Cost
     /// O(1).
     pub fn point(&self, value: f64) -> Vec3 {
         match *self {
+            ParameterGeometry::Direction { frame } => frame.origin(),
             ParameterGeometry::Linear { frame, rate } => frame.global(Vec3::new(rate * value, 0.0, 0.0)),
             ParameterGeometry::Angular { frame, radius, rate } => {
                 let angle = rate * value;
@@ -272,10 +285,10 @@ impl ParameterGeometry {
     }
 }
 
-/// A number of a feature's parameters with the line or the circle along which it is measured.
+/// A feature parameter with its measurement geometry or its direction alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParameterLocation {
-    /// Which number.
+    /// Which parameter.
     pub parameter: FeatureParameter,
     /// Where it lies.
     pub geometry: ParameterGeometry,
@@ -296,6 +309,18 @@ mod tests {
         let linear = ParameterGeometry::linear(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5);
         assert!((linear.point(10.0) - Vec3::new(1.0, 2.0, 8.0)).length() < EPS);
         assert!((linear.point(0.0) - Vec3::new(1.0, 2.0, 3.0)).length() < EPS);
+    }
+
+    #[test]
+    fn a_direction_alone_keeps_its_origin_and_sense() {
+        let start = Vec3::new(1.0, 2.0, 3.0);
+        let direction = ParameterGeometry::along(start, -Vec3::Z, None);
+        let ParameterGeometry::Direction { frame } = direction else {
+            panic!("no draggable length")
+        };
+        assert_eq!(frame.x(), -Vec3::Z);
+        assert_eq!(direction.point(0.0), start);
+        assert_eq!(direction.point(1.0), start);
     }
 
     #[test]

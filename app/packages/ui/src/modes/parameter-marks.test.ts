@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { FULL_TURN, RADIANS_PER_DEGREE } from '../features/expression';
 import { translate } from '../i18n/i18n';
 import {
+  directionMark,
   draggedValue,
   KNOB_HIT_PX,
   markAt,
@@ -196,6 +197,22 @@ describe('the marks of the open page', () => {
         changedObjects: [],
       },
     },
+  });
+
+  it('shows a direction without exposing a knob, including when viewed end on', () => {
+    const frame = alongX(0).geometry.frame;
+    const direction: Revived<ParameterView> = { parameter: { type: 'extent' }, geometry: { type: 'direction', frame } };
+    expect(pageMarks({ mode: editing([direction]) })).toEqual([]);
+    const overlay = { project: TOP_VIEW.project, pixel: 1 };
+    const arrow = directionMark(overlay, frame);
+    if (arrow?.type !== 'arrow') throw new Error('an arrow along x');
+    expect(arrow.tip.x).toBeGreaterThan(arrow.origin.x);
+    expect(arrow.tip.y).toBeCloseTo(arrow.origin.y);
+    for (const sign of [-1, 1]) {
+      const end = frameAt([0, 0, 0], [0, 0, sign], [1, 0, 0], [0, sign, 0]);
+      expect(directionMark(overlay, end)?.type).toBe(sign === 1 ? 'towards' : 'away');
+    }
+    expect(directionMark({ project: () => null, pixel: 1 }, frame)).toBeNull();
   });
 
   it('are the numbers the kernel located that the draft has, at the values of the draft', () => {

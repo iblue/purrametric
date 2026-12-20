@@ -2977,12 +2977,16 @@ pub enum FeatureParameter {
     },
 }
 
-/// The line or the circle along which a parameter's value is measured, each in a frame of its own, so that the UI
-/// draws it and turns the pointer into a value in the plane of that frame, as in the plane of a sketch.
+/// A direction to show, or a line or circle along which the UI can measure a parameter in its frame.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum ParameterGeometryView {
+    /// An arrow along the x axis from the origin of the frame, without a length to drag.
+    Direction {
+        /// The axis of the arrow.
+        frame: FrameView,
+    },
     /// A length along the x axis of `frame`: the value v lies at (rate · v, 0, 0) in the frame, the value 0 at its
     /// origin; the axes y and z complete it in no particular way.
     Linear {
@@ -3071,14 +3075,13 @@ pub struct LoftConnectorsView {
     pub connectors: Vec<LoftConnectorView>,
 }
 
-/// A length or an angle of a feature's parameters with where it lies, so that the UI can draw a mark for it and let
-/// the user drag it: the UI evaluates the line or the circle at the value it shows, and turns a position of the
-/// pointer into a value along it.
+/// A mark of a feature parameter. Lengths and angles carry the geometry of the drag. A direction alone
+/// marks the side of an extent whose end is determined by the model.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ParameterView {
-    /// Which number.
+    /// Which parameter.
     pub parameter: FeatureParameter,
     /// Where it lies.
     pub geometry: ParameterGeometryView,

@@ -33,9 +33,9 @@ Because s is measured along n, the start plane changes sides with `flip`: the wh
 | Through All | the bodies must end in front of the start plane; the length is the diagonal of the box of the bodies and of the moved profile |
 | Surface | the sheets from the moved contours, as without an offset |
 
-The offset has no errors of its own; the existing ones apply relative to the start plane. An offset that is not finite is a violated precondition.
+Each side of an Extrude preview shows its direction from the moved profile. A blind side has a length to drag. Up To Vertex, Up To Face, Up To Body, Up To Next and Through All instead carry a direction alone, even when the end cannot be reached. The arrow has a fixed screen length and takes no pointer input. Viewed along its axis, a dot in a circle points towards the viewer and a cross in a circle points away.
 
-For Up To Face on a sphere, each ray along the extrusion direction crosses a hemisphere at most once. The cutting sheet uses the hemisphere of the selected crossings. Turn the polar axis perpendicular to the extrusion direction so every ray preserves its height along that axis. Bound longitude by the silhouette. Bound each latitude margin by the parallel halfway in height from the corresponding profile extremum to the pole. This leaves both poles outside the sheet and keeps the opposite hemisphere out of the tool. A profile reaching a pole within linear resolution or requiring crossings on both hemispheres has no such regular sheet and gives `EndFaceUnsupported`.
+The offset has no errors of its own; the existing ones apply relative to the start plane. An offset that is not finite is a violated precondition.
 
 ### 2. Draft: the boundary moves in its plane, corners stay corners
 

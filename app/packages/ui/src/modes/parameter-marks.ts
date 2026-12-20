@@ -18,7 +18,7 @@ import {
   type Vec3,
   type Viewer,
 } from '@purrametric/viewer/api';
-import { displayValue, type ExpressionUnit, type ValueRange } from '../features/expression';
+import { FULL_TURN, displayValue, type ExpressionUnit, type ValueRange } from '../features/expression';
 import { changeDraft } from '../features/pages';
 import { withFeature } from '../features/registry';
 import { snapped, stepped, WheelSteps } from '../features/stepping';
@@ -31,7 +31,7 @@ import { sampleArc } from './sketch/planar';
 /** A number of the open page with where it lies and the value the page shows. */
 export interface ParameterMark {
   readonly parameter: Revived<FeatureParameter>;
-  readonly geometry: Revived<ParameterGeometryView>;
+  readonly geometry: Exclude<Revived<ParameterGeometryView>, { type: 'direction' }>;
   readonly unit: ExpressionUnit;
   /** Which values the number takes: a drag or the wheel keeps it within them. */
   readonly range: ValueRange;
@@ -105,6 +105,9 @@ export function pageMarks(state: Pick<AppState, 'mode'>): readonly ParameterMark
       return [];
     }
     return answer.parameters.flatMap(({ parameter, geometry }) => {
+      if (geometry.type === 'direction') {
+        return [];
+      }
       const value = measures.value(spec, parameter);
       if (value === null) {
         return [];
@@ -126,7 +129,7 @@ export function withMarkValue(spec: Spec, parameter: Revived<FeatureParameter>, 
 }
 
 /** Where the value `value` lies, in the coordinates of the mark's frame. */
-export function markPoint(geometry: Revived<ParameterGeometryView>, value: number): Vec3 {
+export function markPoint(geometry: ParameterMark['geometry'], value: number): Vec3 {
   const along = geometry.rate * value;
   return geometry.type === 'linear'
     ? [along, 0, 0]
@@ -228,17 +231,86 @@ export function markText(locale: Locale, mark: ParameterMark): string {
 }
 
 /**
- * The tip of the arrowhead of a mark: `ARROW_REACH_PX` beyond the knob in the direction from the knob to `ahead`, the
+ * The tip of the arrowhead of a mark: `reach` CSS pixels beyond the knob in the direction from the knob to `ahead`, the
  * point one pixel's length further along the line or the circle; none where that pixel shows shorter than
  * `MIN_FORESHORTENING` of a pixel, the direction seen nearly end on.
  */
-function arrowTip(knob: ScreenPoint, ahead: ScreenPoint | null): ScreenPoint | null {
+function arrowTip(knob: ScreenPoint, ahead: ScreenPoint | null, reach = ARROW_REACH_PX): ScreenPoint | null {
   const direction = ahead === null ? null : screenDelta(ahead, knob);
   const length = direction === null ? 0 : screenLength(direction);
   if (direction === null || length < MIN_FORESHORTENING) {
     return null;
   }
-  return { x: knob.x + (direction.x / length) * ARROW_REACH_PX, y: knob.y + (direction.y / length) * ARROW_REACH_PX };
+  return { x: knob.x + (direction.x / length) * reach, y: knob.y + (direction.y / length) * reach };
+}
+
+/** An arrow without a measured length has room for a shaft twice as long as its head. */
+const DIRECTION_REACH_PX = 3 * ARROW_REACH_PX;
+
+/** A projected direction has an arrow in the view or an end seen towards or away from the viewer. */
+type DirectionMark = { readonly origin: ScreenPoint } & (
+  { readonly type: 'arrow'; readonly tip: ScreenPoint } | { readonly type: 'towards' | 'away' }
+);
+
+/**
+ * The arrow of a direction seen in the view. When seen along the axis, the winding of the other
+ * two axes distinguishes the head from the tail. Screen y grows downwards.
+ *
+ * # Preconditions
+ * `pixel` is the world length of a CSS pixel. A frame outside the view gives no mark.
+ */
+export function directionMark(
+  view: Pick<OverlayContext, 'project' | 'pixel'>,
+  frame: Revived<FrameView>,
+): DirectionMark | null {
+  const { pixel } = view;
+  const origin = view.project(ORIGIN, frame);
+  const ahead = view.project([pixel, 0, 0], frame);
+  if (origin === null || ahead === null) return null;
+  const tip = arrowTip(origin, ahead, DIRECTION_REACH_PX);
+  if (tip !== null) return { type: 'arrow', origin, tip };
+  const y = view.project([0, pixel, 0], frame);
+  const z = view.project([0, 0, pixel], frame);
+  if (y === null || z === null) return null;
+  const u = screenDelta(y, origin);
+  const v = screenDelta(z, origin);
+  const turn = u.x * v.y - u.y * v.x;
+  return turn === 0 ? null : { type: turn < 0 ? 'towards' : 'away', origin };
+}
+
+/** The direction of a side without a length. Seen end on, a dot is the head and a cross the tail. */
+function paintDirection(overlay: OverlayContext, frame: Revived<FrameView>): void {
+  const mark = directionMark(overlay, frame);
+  if (mark === null) return;
+  const { context } = overlay;
+  const { origin } = mark;
+  context.save();
+  context.lineWidth = MARK_LINE_WIDTH;
+  context.strokeStyle = MARK_COLOR;
+  context.fillStyle = MARK_COLOR;
+  if (mark.type === 'arrow') {
+    strokeScreenPath(context, [origin, mark.tip]);
+    fillArrowHead(context, origin, mark.tip);
+  } else {
+    const { x, y } = origin;
+    context.beginPath();
+    context.arc(x, y, ARROW_REACH_PX / 2, 0, FULL_TURN);
+    context.stroke();
+    if (mark.type === 'towards') {
+      context.beginPath();
+      context.arc(x, y, KNOB_RADIUS_PX / 2, 0, FULL_TURN);
+      context.fill();
+    } else {
+      const d = KNOB_RADIUS_PX;
+      for (const dy of [-d, d]) {
+        strokeScreenPath(context, [
+          { x: x - d, y: y - dy },
+          { x: x + d, y: y + dy },
+        ]);
+      }
+    }
+  }
+  context.restore();
 }
 
 /**
@@ -423,6 +495,15 @@ export function marksController({ app, ui, viewer }: HandlesDependencies): Handl
       return true;
     },
     paint(overlay) {
+      const { mode } = app.store.getState();
+      if (mode.kind === 'editFeature') {
+        const answer = shownAnswer(mode.draft.preview);
+        if (answer?.status === 'shown') {
+          for (const { geometry } of answer.parameters) {
+            if (geometry.type === 'direction') paintDirection(overlay, geometry.frame);
+          }
+        }
+      }
       const { locale } = ui.getState();
       for (const mark of marks()) {
         const emphasized = hovered !== null && sameParameter(mark.parameter, hovered);

@@ -3,13 +3,12 @@ import type { FeatureParameter } from "./FeatureParameter";
 import type { ParameterGeometryView } from "./ParameterGeometryView";
 
 /**
- * A length or an angle of a feature's parameters with where it lies, so that the UI can draw a mark for it and let
- * the user drag it: the UI evaluates the line or the circle at the value it shows, and turns a position of the
- * pointer into a value along it.
+ * A mark of a feature parameter. Lengths and angles carry the geometry of the drag. A direction alone
+ * marks the side of an extent whose end is determined by the model.
  */
 export type ParameterView = { 
 /**
- * Which number.
+ * Which parameter.
  */
 parameter: FeatureParameter, 
 /**

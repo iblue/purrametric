@@ -5473,7 +5473,19 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
             },
             quality: None,
         }));
-        assert!(parameters.is_empty(), "an end through all has no length to drag");
+        let [
+            ParameterView {
+                parameter: FeatureParameter::Extent,
+                geometry: ParameterGeometryView::Direction { frame },
+            },
+        ] = parameters.as_slice()
+        else {
+            panic!("an end through all shows the direction without a draggable length: {parameters:?}");
+        };
+        let FeatureSpec::Extrude { flip, .. } = preview.features[at].spec else {
+            panic!("an Extrude")
+        };
+        assert_eq!(frame.x, [0.0, 0.0, if flip { -1.0 } else { 1.0 }]);
         match &preview.features[at].status {
             FeatureStatus::Failed { error } => error.clone(),
             other => panic!("the extrusion fails: {other:?}"),
@@ -5550,7 +5562,19 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
             },
             quality: None,
         }));
-        assert!(parameters.is_empty(), "an end up to an object has no length to drag");
+        let [
+            ParameterView {
+                parameter: FeatureParameter::Extent,
+                geometry: ParameterGeometryView::Direction { frame },
+            },
+        ] = parameters.as_slice()
+        else {
+            panic!("an end up to an object shows the direction without a draggable length: {parameters:?}");
+        };
+        let FeatureSpec::Extrude { flip, .. } = preview.features[at].spec else {
+            panic!("an Extrude")
+        };
+        assert_eq!(frame.x, [0.0, 0.0, if flip { -1.0 } else { 1.0 }]);
         match &preview.features[at].status {
             FeatureStatus::Failed { error } => error.clone(),
             other => panic!("the extrusion fails: {other:?}"),

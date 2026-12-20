@@ -1078,7 +1078,7 @@ impl ExtrudeFeature {
     /// of [`ExtrudeFeature::regenerate`], so that the point at a length lies on the plane where that side ends:
     /// `OneSide` a blind end as [`FeatureParameter::Extent`] along n; `TwoSides` a blind first end along n and a blind
     /// second end against it; `Symmetric` the total length along n at half the rate, the end of the side along n. An
-    /// end up to a vertex, a face or a body, up to the next body or through all has no length and no location. The
+    /// end up to a Vertex, a Face or a Body, up to the next Body or through all has only a direction. The
     /// depth of the Extrude of a Surface Sketch lies along the normal of its Faces, the way the extrusion goes, at the
     /// middle of the first lane of the first Face of its first region: on the region, where the end lies above it.
     ///
@@ -1134,22 +1134,16 @@ impl ExtrudeFeature {
     fn locations(&self, origin: Vec3, normal: Vec3) -> Vec<ParameterLocation> {
         let along = |parameter, direction, rate| ParameterLocation {
             parameter,
-            geometry: ParameterGeometry::linear(origin, direction, rate),
+            geometry: ParameterGeometry::along(origin, direction, rate),
         };
+        let rate = |end: &EndCondition| end.is_blind().then_some(1.0);
         match &self.extent {
-            ExtrudeExtent::OneSide(end) => end
-                .is_blind()
-                .then(|| along(FeatureParameter::Extent, normal, 1.0))
-                .into_iter()
-                .collect(),
-            ExtrudeExtent::TwoSides { first, second } => [
-                first.is_blind().then(|| along(FeatureParameter::First, normal, 1.0)),
-                second.is_blind().then(|| along(FeatureParameter::Second, -normal, 1.0)),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
-            ExtrudeExtent::Symmetric(_) => vec![along(FeatureParameter::Extent, normal, 0.5)],
+            ExtrudeExtent::OneSide(end) => vec![along(FeatureParameter::Extent, normal, rate(end))],
+            ExtrudeExtent::TwoSides { first, second } => vec![
+                along(FeatureParameter::First, normal, rate(first)),
+                along(FeatureParameter::Second, -normal, rate(second)),
+            ],
+            ExtrudeExtent::Symmetric(_) => vec![along(FeatureParameter::Extent, normal, Some(0.5))],
         }
     }
 
