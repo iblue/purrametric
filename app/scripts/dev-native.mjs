@@ -3,10 +3,15 @@
 // `?kernel=worker` a page takes the kernel as WebAssembly instead). The kernel runs in the dev profile, so a debugger
 // can attach to it. Ctrl+C ends both; if one of them ends, the other is ended too.
 //
-//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--debug | --built]
+//   node scripts/dev-native.mjs [--kernel-port <port>] [--web-port <port>] [--host <address>] [--debug | --built]
 //
 // Without options both use their default ports (the kernel's 7001, which the web app's proxy expects by default, and
 // Vite's own). The end-to-end tests pass other ports, so that they run next to a developer's servers.
+//
+// Without `--host` the web app listens only on localhost. With `--host <address>` it listens on that address
+// (`0.0.0.0` for every interface), so that other machines can open it; that exposes everything the development server
+// offers, the debug bridge to the kernel included. The kernel stays on localhost either way: the pages reach it only
+// through the web app's proxy.
 //
 // With `--debug` the kernel is built without optimization (profile `debugging`) and the development server runs it
 // under gdb, so that the Debug tab of the UI can stop and step it; gdb loads the Rust pretty printers of the toolchain.
@@ -26,6 +31,7 @@ const { values } = parseArgs({
   options: {
     'kernel-port': { type: 'string' },
     'web-port': { type: 'string' },
+    host: { type: 'string' },
     debug: { type: 'boolean' },
     built: { type: 'boolean' },
   },
@@ -68,12 +74,17 @@ if (values.built) {
   });
 }
 const portArgs = values['web-port'] === undefined ? [] : ['--port', values['web-port'], '--strictPort'];
+const hostArgs = values.host === undefined ? [] : ['--host', values.host];
 const script = values.built ? 'preview' : 'dev';
-const web = spawn('npm', ['run', script, '--workspace', '@purrametric/web', '--', ...builtArgs, ...portArgs], {
-  stdio: 'inherit',
-  cwd: app,
-  env,
-});
+const web = spawn(
+  'npm',
+  ['run', script, '--workspace', '@purrametric/web', '--', ...builtArgs, ...portArgs, ...hostArgs],
+  {
+    stdio: 'inherit',
+    cwd: app,
+    env,
+  },
+);
 // Under --debug the development server runs the kernel under gdb itself.
 const children = values.debug
   ? [web]
