@@ -84,7 +84,9 @@ fn fit_with_check(
     for (i, support) in supports.into_iter().enumerate() {
         assert_eq!(support, build.definition.support_at(i).surface());
     }
-    let (nets, _) = build.curvature_fit(shape, limits, ends, check).unwrap();
+    let (nets, _) = build
+        .curvature_fit(shape, limits, ends, &Arc::default(), check)
+        .unwrap();
     for net in &nets {
         net.verify().expect("both contacts on the final net");
     }

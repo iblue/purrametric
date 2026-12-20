@@ -2,14 +2,16 @@
 //! refinement and coarsening of the other profiles. The same span checks
 //! apply before and after a proposed merge.
 
+use std::sync::Arc;
+
 use super::Build;
 use super::curvature::CurvatureBounds;
 use super::longitudinal::{Residual, Stations, within};
 use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurfaceCurve, UnverifiedContact};
 use pm_geometry::{BlendDefinition, BlendSurfaceError, ContactCurve, ParameterAxis, SectionStop, SupportSide};
 use pm_geometry::{
-    CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, KeptProjections, Line2, NormalSide, NurbsSurface,
-    PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
+    CurvatureBoundary, CurvatureStation, CurvatureStrip, CurveEval, KeptContacts, KeptProjections, Line2, NormalSide,
+    NurbsSurface, PCurve, PCurveEval, Patch, SectionRejection, SectionSolution, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, ContactBudget, LINEAR_RESOLUTION, Range, SolveError, UpperBound, Vec2, equal_exact, larger_exact,
@@ -289,6 +291,11 @@ impl Spring {
     ) -> Result<(), BlendSurfaceError> {
         let rows = strip.retained_rows(interval);
         let stopped = |u, error| BlendSurfaceError::NoSection(SectionStop::unresolved(u, error));
+        // Where the support is that of the solver and the contact the spring itself, a part is the proof of the fit
+        // ([`Spring::verify_kept`]).
+        let own = !definition.reframes(side.index())
+            && contact.on_blend == *self.band.pcurve()
+            && contact.on_support == *self.support.pcurve();
         let support = definition.given_support(side.index()).surface();
         let given = SurfaceCurve::new(support.clone(), contact.on_support.clone());
         self.band = SurfaceCurve::new(self.band.surface().clone(), contact.on_blend.clone());
@@ -340,8 +347,12 @@ impl Spring {
             Module::GeometricAlgorithms,
             &parts,
             |&(span, part)| {
-                self.verify_on(&given, side, span, part)
-                    .map_err(|error| stopped(part.lo(), error))
+                let proven = if own {
+                    self.verify_kept(strip, side, span, part)
+                } else {
+                    self.verify_on(&given, side, span, part)
+                };
+                proven.map_err(|error| stopped(part.lo(), error))
             },
             Result::is_err,
         );
@@ -407,6 +418,27 @@ impl Spring {
         let steps = [span.reach_from(span.lo()), UpperBound::new(1.0)];
         ContactBudget::over(self.band.tangent_lengths(span, steps)?, LINEAR_RESOLUTION)
     }
+    /// [`Self::verify_on`] against the support of the solver along the spring itself, kept with `strip`
+    /// ([`KeptContacts::proven`]): a row whose data a kept proof read, to the bit, holds without proving it again.
+    ///
+    /// # Preconditions
+    /// This spring is that of `strip` on `side` as [`Spring::new`] makes it: its band the line of the net at the
+    /// spring, its support the support of the solver along the spring of the strip.
+    fn verify_kept(
+        &self,
+        strip: &CurvatureStrip,
+        side: SupportSide,
+        span: Range,
+        part: Range,
+    ) -> Result<(), SectionRejection> {
+        let support = self.support.surface();
+        strip
+            .contacts
+            .proven(strip, support, side.index(), self.side, span, part, || {
+                self.verify_on(&self.support, side, span, part)
+            })
+    }
+
     /// Verify the portion of a spring retained within a station span.
     fn verify_on(
         &self,
@@ -439,14 +471,15 @@ pub(super) struct Net {
 impl Net {
     /// Project the two limits of each joint on the same transverse basis
     /// and compare the actually shared Curve with both prescriptions.
-    /// The projections of earlier trials of the same fit come from `kept`.
+    /// The projections of earlier trials of the same fit come from `kept`;
+    /// the strips share the contact proofs `contacts`.
     fn joined(
         solutions: &[SectionSolution],
         supports: [&Surface; 2],
         shape: f64,
         limits: Ends<'_>,
         joints: &[f64],
-        kept: &KeptProjections,
+        (kept, contacts): (&KeptProjections, &Arc<KeptContacts>),
     ) -> Result<Vec<Self>, SectionRejection> {
         let index = |u| {
             solutions
@@ -475,7 +508,8 @@ impl Net {
             kept,
         )?;
         let mut pieces = Vec::with_capacity(strips.len());
-        for (i, (strip, pair)) in strips.into_iter().zip(ends.windows(2)).enumerate() {
+        for (i, (mut strip, pair)) in strips.into_iter().zip(ends.windows(2)).enumerate() {
+            strip.contacts = Arc::clone(contacts);
             let (a, b) = (pair[0], pair[1]);
             for k in [a, b] {
                 let u = solutions[k].u;
@@ -561,12 +595,12 @@ impl Net {
     }
 
     /// Require both contact images on the solver supports to agree to
-    /// second order with their parameter lines on the net.
+    /// second order with their parameter lines on the net. The proofs are
+    /// kept with the strip ([`Spring::verify_kept`]).
     fn check_contacts(&self, interval: (f64, f64)) -> Result<(), SectionRejection> {
         let span = Range::new(interval.0, interval.1);
         for side in [SupportSide::Left, SupportSide::Right] {
-            let spring = &self.springs[side.index()];
-            spring.verify_on(&spring.support, side, span, span)?;
+            self.springs[side.index()].verify_kept(&self.strip, side, span, span)?;
         }
         Ok(())
     }
@@ -586,12 +620,15 @@ impl Build<'_> {
     ///
     /// # Cost
     /// The checks of the rows of a trial, the contacts and `check`, side
-    /// by side on the threads of the pool ([`pm_trace::map_slots`]).
+    /// by side on the threads of the pool ([`pm_trace::map_slots`]). The
+    /// strips of the trials share `contacts`, which keeps their contact
+    /// proofs ([`Net::check_contacts`]).
     pub(super) fn curvature_fit<R>(
         &self,
         shape: f64,
         limits: Ends<'_>,
         ends: &[f64],
+        contacts: &Arc<KeptContacts>,
         check: impl Fn(&Net, (f64, f64)) -> Result<R, SectionRejection> + Sync,
     ) -> Result<(Vec<Net>, Vec<R>), SectionRejection>
     where
@@ -617,7 +654,7 @@ impl Build<'_> {
             joints,
             |ts, table| {
                 let solutions: Vec<_> = ts.iter().map(|&u| table.exact(u)).collect::<Result<_, _>>()?;
-                Net::joined(&solutions, supports, shape, limits, joints, &kept)
+                Net::joined(&solutions, supports, shape, limits, joints, (&kept, contacts))
             },
             // The stations of a trial are independent measurements: side by side on the threads of the pool, up to the
             // first that fails in their order.

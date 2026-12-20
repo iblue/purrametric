@@ -1042,6 +1042,26 @@ impl NurbsSurface {
         wrapped(i, nu) * nv + wrapped(j, nv)
     }
 
+    /// The control points and weights that make the pieces over the knot interval `su` in u, across the whole of v:
+    /// those of index su − p to su in u (p the degree in u), each with every index in v, in that order; the weight 1
+    /// where the surface is not rational.
+    ///
+    /// # Preconditions
+    /// `su` is the index of a knot interval in u ([`KnotVector::span`]).
+    ///
+    /// # Cost
+    /// O(1) per control point, no allocation.
+    pub(crate) fn row_controls(&self, su: usize) -> impl Iterator<Item = (Vec3, f64)> + '_ {
+        let p = self.u_knots.degree() as isize;
+        let count = self.v_knots.count() as isize;
+        (su as isize - p..=su as isize).flat_map(move |i| {
+            (0..count).map(move |j| {
+                let at = self.index(i, j);
+                (self.points[at], self.weights.get(at).copied().unwrap_or(1.0))
+            })
+        })
+    }
+
     /// The two directions with the transitions of the extension, without allocation.
     pub(crate) fn axes(&self) -> [Axis<'_>; 2] {
         [

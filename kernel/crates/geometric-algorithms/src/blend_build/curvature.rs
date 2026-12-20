@@ -3,7 +3,8 @@
 
 use super::{BLEND_MARCH_HALVINGS, Build, curvature_fit::Ends, longitudinal::within};
 use pm_geometry::{
-    BlendBuild, BlendGuide, BlendStart, CurvatureStrip, NurbsSurface, Patch, SectionRejection, SectionSolution,
+    BlendBuild, BlendGuide, BlendStart, CurvatureStrip, KeptContacts, NurbsSurface, Patch, SectionRejection,
+    SectionSolution,
 };
 use pm_numerics::{PARAMETER_RESOLUTION, Range, SolveError, UpperBound, equal_exact};
 
@@ -52,7 +53,11 @@ impl FittedCurvatureStrip {
     /// ```
     pub fn into_data(self) -> CurvatureStrip {
         let CurvatureStrip {
-            net, centres, springs, ..
+            net,
+            centres,
+            springs,
+            contacts,
+            ..
         } = self.strip;
         let mut region = net.knot_range();
         let range = self.bounds.transverse_range();
@@ -61,6 +66,7 @@ impl FittedCurvatureStrip {
         let limited = std::sync::Arc::unwrap_or_clone(net).limited_to_data(region);
         CurvatureStrip {
             motion: Some(self.bounds),
+            contacts,
             net: limited.into(),
             centres,
             springs,
@@ -186,7 +192,7 @@ impl GeometricAlgorithmsBlendBuild for BlendBuild {
             "interior joints divide the selection into ordered intervals"
         );
         let limits = Ends::initial(definition.is_closed());
-        let (nets, checks) = build.fit_and_check(shape, limits, &ends)?;
+        let (nets, checks) = build.fit_and_check(shape, limits, &ends, &std::sync::Arc::default())?;
         let surfaces: Vec<_> = nets.iter().map(|n| n.spline()).collect();
         NurbsSurface::inverse_bounds(&surfaces).map_err(|(first, second)| SectionRejection::Inverse {
             patches: [first, second],
@@ -306,16 +312,18 @@ impl Trials {
 }
 
 impl Build<'_> {
-    /// Fit a core or continuation with the same row and spring checks.
+    /// Fit a core or continuation with the same row and spring checks; the contact proofs of its trials go into
+    /// `contacts`, which its strips share ([`CurvatureStrip::contacts`]).
     fn fit_and_check(
         &self,
         shape: f64,
         limits: Ends<'_>,
         ends: &[f64],
+        contacts: &std::sync::Arc<KeptContacts>,
     ) -> Result<(Vec<super::curvature_fit::Net>, Vec<CurvatureBounds>), SectionRejection> {
         let trials = std::sync::Mutex::new(std::collections::BTreeMap::new());
         let proofs = self.definition.row_proofs();
-        let (nets, checks) = self.curvature_fit(shape, limits, ends, |net, interval| {
+        let (nets, checks) = self.curvature_fit(shape, limits, ends, contacts, |net, interval| {
             let at = pm_numerics::total_order_key(net.strip.centres.range().0);
             Trials::check(&trials, at, &net.strip, Range::new(interval.0, interval.1), || {
                 let mut row = Vec::new();
@@ -383,7 +391,9 @@ impl Build<'_> {
         limits.joins[1 - end] = Some(&boundary);
         let failed = |why| BlendSurfaceError::NoSection(SectionStop::unresolved(boundary.u, why));
         let shape = reference.shape();
-        let (mut spans, checks) = self.fit_and_check(shape, limits, &ends).map_err(failed)?;
+        let (mut spans, checks) = self
+            .fit_and_check(shape, limits, &ends, &strip.contacts)
+            .map_err(failed)?;
         let mut span = spans.pop().expect("a single interval gives one span");
         span.strip.motion = checks.into_iter().reduce(CurvatureBounds::combined);
         let strip = strip.continued_by(&span.strip, end).map_err(failed)?;

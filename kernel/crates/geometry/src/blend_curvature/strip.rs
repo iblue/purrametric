@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::{CurvatureFit, CurvatureStation, KeptProjections};
+use super::{CurvatureFit, CurvatureStation, KeptContacts, KeptProjections};
 use crate::SurfaceEval;
 use crate::{Join, KnotVector, NurbsCurve2, NurbsSurface, Pieces, SectionFit, SectionRejection, SectionSolution};
 use crate::{clamp_ends, refined_points};
@@ -221,6 +221,9 @@ pub struct CurvatureStrip {
     /// Verified motion on the entire polynomial net, if established.
     /// Any change to its controls or centres invalidates these bounds.
     pub motion: Option<CurvatureBounds>,
+    /// The proofs of the contact of rows with the supports, shared by the strips of one blend: by the data each reads,
+    /// so that no change of the strip invalidates them. Empty for a strip of [`Self::interpolate`].
+    pub contacts: Arc<KeptContacts>,
 }
 
 /// Restrict the continuations and insert knots into the retained region.
@@ -377,6 +380,7 @@ impl CurvatureStrip {
             })?;
             strips.push(Self {
                 motion: None,
+                contacts: Arc::default(),
                 centres: Arc::new(Pieces::from_bezier(ts.to_vec(), &path)),
                 springs: [spring(0)?, spring(1)?],
                 net: Arc::new(net),
@@ -387,7 +391,8 @@ impl CurvatureStrip {
     }
 
     /// Extend one open end with a strip fitted against its boundary.
-    /// The common transverse domain is the one of the extension.
+    /// The common transverse domain is the one of the extension. The
+    /// joined strip shares the kept contact proofs of this strip.
     /// Only the blossom spanning the join needs a new control row.
     /// This is a candidate for verification, without domain limits.
     /// If both inputs carry motion bounds, enclose the changes to
@@ -479,6 +484,7 @@ impl CurvatureStrip {
         });
         Ok(Self {
             motion,
+            contacts: Arc::clone(&self.contacts),
             net: Arc::new(net),
             centres: Arc::new(Pieces::from_power(breaks, pieces)),
             springs: [spring(0)?, spring(1)?],

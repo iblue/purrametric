@@ -43,8 +43,10 @@ use crate::surface::Surface;
 
 pub(crate) mod moving;
 
+mod contacts;
 mod projection;
 mod strip;
+pub use contacts::KeptContacts;
 pub use moving::RowProofs;
 pub use projection::{CurvatureFit, KeptProjections, SectionResidual};
 pub use strip::{CurvatureBoundary, CurvatureBounds, CurvatureStrip};
