@@ -1703,31 +1703,20 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
     edge.faces().map(|f| f.id()).collect()
 }
 
-/// Whether the blend along the edge `e` of the end `a` goes on into the edge `f` of the end `b`, both ends at the
-/// vertex `v`: `f` is an edge with two lanes in different faces that is not smooth and opens to the same side at `v`;
-/// its direction at `b` continues that of `e` at `a` (the direction where the faces of each cross, away from the end,
-/// [`FaceAlgorithmsEdgeRef::direction_at_end`]; the angle between them times the lever L = r / cos(φ/2) at most the
-/// largest local tolerance ([`MAX_LOCAL_TOL`]), at least the angular resolution, with φ the opening there: by that
-/// lever the cross sections of both blends move apart, and the cross curve both share at the joint carries that much,
-/// as it carries the opening of a side edge away from `v` ([`meet_at_the_cross_section`]) and the crease under a ball
-/// ([`smooth_for_ball`]); each of its faces is a face of `e` or joins one across smooth edges at `v`, and every
-/// other edge at `v` is smooth, a change of support and not an end; or both faces of `f` lie on the supports of `e`,
-/// whatever else ends at `v`. The two ends of one closed edge whose both ends lie at `v` are two ends like any others:
-/// where its curve goes on through `v` into itself, the edge continues itself there.
-/// A stored smooth flag proves the join; without it the geometric opening at `v` decides it, by the same lever as
-/// the tangents: an opening times L at most the largest local tolerance, at least the angular resolution, moves the
-/// contact points of the two balls by no more than the shared cross curve carries and is none. A conservative flag left by an earlier
-/// operation must not change which chain is propagated or linked from explicit selections.
+/// Whether the two guides continue one another at the Vertex within the tolerance of a shared section.
+/// Both must open to the same side. The angle of their outgoing Curve tangents against continuation moves
+/// the centres over the lever r / cos(φ/2), with φ the angle of the supports. The supports themselves
+/// must join where the contacts pass between them ([`meet_at_the_cross_section`]).
 ///
 /// # Preconditions
-/// `a` and `b` are two different ends of edges, both at `v`.
+/// The ends are distinct and meet at `v`.
 fn continues(world: &World, a: End, b: End, v: VertexId, radius: f64) -> bool {
     continues_within(world, a, b, v, radius, None)
 }
 
-/// [`continues`], and where the tangents at the ends `a` and `b` really kink at `v` by no more than `kink`, that kink
-/// taken as tangent, also at every other edge at `v` that would have to be smooth. A tangent join with a side edge that
-/// is not smooth stays no join: the kink is what this admits, not a worse smoothness of the supports.
+/// For propagation, test the opening across the chain at the Vertex and admit the propagation angle
+/// for both the guide and the incident supports. For a joint of selected Edges the opening is measured
+/// under the band by [`meet_at_the_cross_section`]. An opening at the Vertex need not persist that far.
 ///
 /// # Preconditions
 /// Those of [`continues`].
@@ -1738,57 +1727,29 @@ fn continues_within(world: &World, a: End, b: End, v: VertexId, radius: f64, kin
     if fa.lanes().count() != 2 || fa.is_smooth() || fa.is_slit() {
         return false;
     }
-    let (oe, of) = (
-        ea.convexity(ea.leaving_end(e_end).0),
-        fa.convexity(fa.leaving_end(f_end).0),
-    );
-    let phi = match (oe, of) {
+    let (te, de) = ea.leaving_end(e_end);
+    let (tf, df) = fa.leaving_end(f_end);
+    let phi = match (ea.convexity(te), fa.convexity(tf)) {
         (Convexity::Convex(a), Convexity::Convex(_)) | (Convexity::Concave(a), Convexity::Concave(_)) => a,
         _ => return false,
     };
-    // Without a direction at `v` (a curve whose tangent vanishes there) nothing tells that `f` goes on along `e`.
-    let ((_, Some(de)), (_, Some(df))) = (ea.direction_at_end(e_end), fa.direction_at_end(f_end)) else {
+    let (Some(de), Some(df)) = (de.normalized(), df.normalized()) else {
         return false;
     };
     let lever = radius / cos(phi / 2.0);
-    let allowed = larger_exact(
-        MAX_LOCAL_TOL / lever,
-        ANGULAR_RESOLUTION,
-        "an angle of the tolerance and the angular resolution that bounds it from below; a tie changes nothing",
-    );
-    let angle = de.angle(-df);
-    let within = match classify(angle, allowed) {
-        // Within the angle the tolerance allows, the tangents continue each other. An angle is not negative.
-        Comparison::Less | Comparison::Within => None,
-        // At exactly the angle the kink is admitted.
-        Comparison::Greater => match kink {
-            Some(k) if compare_with_tolerance(angle, k, ANGULAR_RESOLUTION) != Comparison::Greater => kink,
-            _ => return false,
-        },
+    let allowed = larger_tolerance(MAX_LOCAL_TOL / lever, ANGULAR_RESOLUTION);
+    let admitted = |angle| {
+        classify(angle, allowed) != Comparison::Greater
+            || kink.is_some_and(|k| compare_with_tolerance(angle, k, ANGULAR_RESOLUTION) != Comparison::Greater)
     };
+    if !admitted(de.angle(-df)) {
+        return false;
+    }
+    if kink.is_none() {
+        return true;
+    }
     let (fe, ff) = (faces(ea), faces(fa));
-    // Boolean assembly may conservatively leave the smooth flag unset. At a chain joint the geometric opening
-    // at this vertex decides whether the supports join tangentially, as it does for the other incident edges.
-    let smooth_at_joint = |edge: EdgeRef<'_>| {
-        edge.is_smooth() || {
-            let (t, _) = edge.leaving(v);
-            edge.lanes().count() == 2
-                && !edge.is_slit()
-                && match edge.convexity(t) {
-                    Convexity::Smooth => true,
-                    // An opening is an angle between the supports of the two balls, by which their contact points
-                    // move apart over the same lever as by the angle between the tangents of the chain: within the
-                    // angle the tolerance allows it is none, and at exactly the angle the kink is admitted, both as
-                    // for those tangents above. An angle is not negative.
-                    Convexity::Convex(a) | Convexity::Concave(a) => match classify(a, allowed) {
-                        Comparison::Less | Comparison::Within => true,
-                        Comparison::Greater => within.is_some_and(|within| {
-                            compare_with_tolerance(a, within, ANGULAR_RESOLUTION) != Comparison::Greater
-                        }),
-                    },
-                }
-        }
-    };
+    let smooth_at_joint = |edge: EdgeRef<'_>| smooth_across(edge, edge.leaving(v).0, admitted);
     // Across smooth edges at `v` from the faces of `e`: through more than one where an earlier round ends there, whose
     // pieces lie around the vertex between the support they left and the support they run on.
     let smooth_neighbours = |face: FaceId| {
@@ -1848,7 +1809,7 @@ fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) ->
 ///
 /// Per side of `e`: a face of `f` that is one support with that of `e` ([`one_support`]) carries both balls, whatever
 /// else ends at `v` between them. Otherwise the edges at `v` between the support of `e` and the face of `f` lie under
-/// the band, each smooth at `v` ([`continues`]). One that carries the smooth flag joins its faces along its whole
+/// the band, where the contacts pass. One that carries the smooth flag joins its faces along its whole
 /// length, and the support changes across it. One without the flag may open away from `v`; it is asked where the
 /// contact curve of the side crosses it, as far from `v` as the contact point lies from `e` there ([`clearances`])
 /// over the sine of the angle between both edges, at most at its far end. The two balls touch its two faces there,
@@ -1934,14 +1895,8 @@ fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, radi
                     larger_exact(tx - step, far, "a place on an edge, kept within its range")
                 }
             };
-            let apart = match x.convexity(at) {
-                Convexity::Smooth => continue,
-                Convexity::Convex(angle) | Convexity::Concave(angle) => angle * radius,
-            };
-            match classify(apart, MAX_LOCAL_TOL) {
-                // An opening is not negative.
-                Comparison::Less | Comparison::Within => {}
-                Comparison::Greater => return false,
+            if !smooth_for_ball(x, at, radius) {
+                return false;
             }
         }
     }
@@ -2017,6 +1972,18 @@ pub(super) fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f6
     !across.is_empty() && !across.contains(&Across::Sharp) && across.contains(&Across::Creased)
 }
 
+/// Whether the blend may pass between the two supports of an Edge at `t` for the
+/// given angular bound. Only a pair of Lanes on distinct sides defines a crossing.
+fn smooth_across(edge: EdgeRef<'_>, t: f64, admitted: impl FnOnce(f64) -> bool) -> bool {
+    edge.is_smooth()
+        || (edge.lanes().count() == 2
+            && !edge.is_slit()
+            && match edge.convexity(t) {
+                Convexity::Smooth => true,
+                Convexity::Convex(angle) | Convexity::Concave(angle) => admitted(angle),
+            })
+}
+
 /// Whether `edge` is smooth at t for a ball of radius `radius`: by its stored flag, or where its faces open there by an
 /// angle that moves the contact points of the ball on them apart by no more than the largest local tolerance, opening
 /// times radius ([`MAX_LOCAL_TOL`]). Such an edge is no crease across a chain ([`ends_in_a_crease`]), and a contact
@@ -2025,12 +1992,9 @@ pub(super) fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId, radius: f6
 /// # Cost
 /// The flag, and without it the convexity of the edge at t.
 pub(super) fn smooth_for_ball(edge: EdgeRef<'_>, t: f64, radius: f64) -> bool {
-    edge.is_smooth()
-        || match edge.convexity(t) {
-            Convexity::Smooth => true,
-            // An opening is not negative.
-            Convexity::Convex(a) | Convexity::Concave(a) => classify(a * radius, MAX_LOCAL_TOL) != Comparison::Greater,
-        }
+    smooth_across(edge, t, |angle| {
+        classify(angle * radius, MAX_LOCAL_TOL) != Comparison::Greater
+    })
 }
 
 /// The largest angle at which an edge goes on and a crease lies across a chain for [`ends_in_a_crease`], in radians: 30

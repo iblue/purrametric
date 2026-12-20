@@ -4,5 +4,6 @@ procedural.first | start Edge([Vec2 { x: 59.13830485400912, y: 0.0 }, Vec2 { x: 
 procedural.march | 3 cross sections through the spans of the edge, stopped None
 procedural.fit | 40 spans, deviation 6.199e-7, of the contact points 5.880e-7
 blend.B1 | blend along line2 on torus R=62.132319973374784 r=31.919074352474478: normal_reversed false, radius 3, width 3.3886
-blend.B4 | edge over [0.000, 1.015], piece over [-0.084, 1.079]
+blend.B4 | edge over [0.000, 1.015], piece over [-0.079, 1.075]
+blend.B2 | piece 0 side 0 on FaceId(9): [Entering, Leaving]; piece 0 side 1 on FaceId(8): [Entering, Leaving]
 blend.failed | Unsupported(Crease(VertexId(11)))

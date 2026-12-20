@@ -59,16 +59,20 @@ const PAWS_EVALUATIONS: usize = 272_818;
 /// The triangles of the regions of the sketch of paws with more of them, measured.
 const PAWS_TRIANGLES: usize = 4_095;
 
+/// Bug reports from a test Part go to a temporary directory.
+fn test_sink() -> Arc<BugFiles> {
+    Arc::new(BugFiles::new(
+        std::env::temp_dir().join("pm-parts-test"),
+        "test".to_string(),
+    ))
+}
+
 /// The part of the repository whose file is `path` in the directory of the parts, built.
 fn built(path: &str) -> Part {
     let content = std::fs::read_to_string(repository_parts().join(path)).expect("the part file reads");
     let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
-    let sink = Arc::new(BugFiles::new(
-        std::env::temp_dir().join("pm-parts-test"),
-        "test".to_string(),
-    ));
     let mut part = Part::restore(
-        sink,
+        test_sink(),
         opened.features,
         opened.rollback,
         opened.counters,
@@ -178,20 +182,182 @@ fn the_fill_of_a_nose_leaves_the_apex_of_its_v_rim_outward() {
     assert!(near_apex > 0, "the mesh has points near the apex");
 }
 
+const STRAIGHT_RIM: &str = "bugs/annular-fill-with-a-straight-rim-edge.part.json";
+const SPLIT_RIM: &str = "bugs/annular-fill-after-splitting-the-inner-rim.part.json";
+
+/// Knit the two original sheets. The endpoints of the straight Edge identify it
+/// independently of the names and directions assigned on import.
+fn check_rim_blend(path: &str, kind: pm_naming::Token) {
+    use pm_exchange::{ExchangeBody, StepHeader, write_step};
+    use pm_features::prelude::*;
+    use pm_features::{Feature, ImportFeature, KnitFeature, KnitResult};
+    use pm_geometry::Curve;
+    use pm_naming::{Reference, Token};
+
+    let mut part = built(path);
+    let state = part.current();
+    let world = state.world();
+    let fill = state
+        .bodies()
+        .iter()
+        .map(|&id| world.body(id))
+        .find(|body| body.faces().count() == 1)
+        .expect("the fill is a single Face");
+    let straight = fill
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Line(_)))
+        .expect("straight rim");
+    let ends: Vec<_> = straight.vertices().map(|v| v.point()).collect();
+    let tolerance = straight.tolerance();
+    let sheets = state
+        .bodies()
+        .iter()
+        .map(|&id| Reference::new(state, world.body(id).name().clone()).expect("sheet reference"))
+        .collect();
+    let name = part.new_feature_name(Token::Knit);
+    let at = part.insert(Feature::Knit(KnitFeature::new(name, sheets, KnitResult::Solid)));
+    part.regenerate(at).expect("the sheets close a solid");
+
+    // A round trip through the kernel can change the smooth flags and the stored tolerances.
+    // The geometry and the two terminal Vertices of the chain must agree on both representations.
+    const HEADER: StepHeader<'static> = StepHeader {
+        file_name: "rim.step",
+        time_stamp: "2026-01-01T00:00:00",
+        product: "rim",
+    };
+    let state = part.current();
+    let body = ExchangeBody {
+        body: state.bodies()[0],
+        name: HEADER.product,
+    };
+    let text = write_step(state.world(), &[body], &HEADER)
+        .expect("export the solid")
+        .text;
+    let mut imported = Part::new(test_sink());
+    let name = imported.new_feature_name(Token::Import);
+    let file = ImportFeature::new(name, HEADER.file_name.to_owned(), Arc::from(text));
+    let at = imported.insert(Feature::Import(file));
+    imported.regenerate(at).expect("import the same solid");
+    for solid in [part, imported] {
+        blend_straight_rim(solid, kind, &ends, tolerance);
+    }
+}
+
+/// Select only the straight Edge. The resulting strip must reach the two terminal Vertices
+/// of the original five-Edge chain, with the requested section at both ends.
+fn blend_straight_rim(mut part: Part, kind: pm_naming::Token, ends: &[pm_numerics::Vec3], tolerance: f64) {
+    use pm_face_algorithms::prelude::*;
+    use pm_features::prelude::*;
+    use pm_features::{ChamferFeature, ChamferMeasure, ChamferSet, Feature, FilletFeature, FilletSet};
+    use pm_geometry::Curve;
+    use pm_naming::{Reference, Token};
+    use pm_topology::{BlendKind, BodyKind};
+
+    let state = part.current();
+    let world = state.world();
+    let solid = world.body(state.bodies()[0]);
+    let edge = solid
+        .edges()
+        .find(|e| {
+            matches!(e.curve(), Curve::Line(_))
+                && ends
+                    .iter()
+                    .all(|&p| e.vertices().any(|v| p.coincides(v.point(), tolerance + e.tolerance())))
+        })
+        .expect("the straight Edge after knitting");
+    let chain = edge.tangent_chain();
+    assert_eq!(chain.len(), 5);
+    let tips: Vec<_> = chain
+        .iter()
+        .flat_map(|&id| world.edge(id).vertices())
+        .filter(|v| v.edges().filter(|e| chain.contains(&e.id())).count() == 1)
+        .map(|v| (v.point(), v.tolerance()))
+        .collect();
+    assert_eq!(tips.len(), 2);
+    let targets = vec![Reference::new(state, edge.name().expect("named Edge").clone()).expect("Edge reference")];
+    let name = part.new_feature_name(kind);
+    let size = 1.0;
+    let feature = match kind {
+        Token::Fillet => {
+            let set = FilletSet {
+                targets,
+                size,
+                controls: Vec::new(),
+            };
+            Feature::Fillet(FilletFeature::new(name, vec![set], true))
+        }
+        Token::Chamfer => {
+            let set = ChamferSet {
+                targets,
+                measure: ChamferMeasure::Equal { width: size },
+            };
+            Feature::Chamfer(ChamferFeature::new(name, vec![set], true))
+        }
+        _ => unreachable!("a fillet or a chamfer"),
+    };
+    let at = part.insert(feature);
+    part.regenerate(at)
+        .expect("one selected Edge blends the whole tangent chain");
+    let state = part.current();
+    let world = state.world();
+    let [id] = state.bodies() else {
+        panic!("one Body after blending")
+    };
+    let body = world.body(*id);
+    assert_eq!(body.kind(), BodyKind::Solid);
+    let errors = world.deep_check(Some(*id));
+    assert!(errors.is_empty(), "{errors:?}");
+    for (p, tol) in tips {
+        let cap = body
+            .faces()
+            .find(|f| {
+                matches!(f.blend(), Some(BlendKind::End))
+                    && f.edges()
+                        .flat_map(|e| e.vertices())
+                        .any(|v| p.coincides(v.point(), tol + v.tolerance()))
+            })
+            .unwrap_or_else(|| panic!("the blend reaches the end of the tangent chain at {p:?}"));
+        let section = cap
+            .edges()
+            .flat_map(|edge| edge.faces())
+            .find_map(|f| match f.blend() {
+                Some(BlendKind::Section(section, _)) => Some(section),
+                _ => None,
+            })
+            .expect("the end Face bounds a blend");
+        assert_eq!(section.is_chord(), kind == Token::Chamfer);
+        assert_eq!(section.constant_offsets(), Some([size, size]));
+    }
+}
+
+#[test]
+fn the_straight_rim_fillets_across_the_fill() {
+    check_rim_blend(STRAIGHT_RIM, pm_naming::Token::Fillet);
+}
+
+#[test]
+fn the_straight_rim_chamfers_across_the_fill() {
+    check_rim_blend(STRAIGHT_RIM, pm_naming::Token::Chamfer);
+}
+
+#[test]
+fn the_straight_rim_fillets_across_the_fill_after_the_inner_rim_is_split() {
+    check_rim_blend(SPLIT_RIM, pm_naming::Token::Fillet);
+}
+
+#[test]
+fn the_straight_rim_chamfers_across_the_fill_after_the_inner_rim_is_split() {
+    check_rim_blend(SPLIT_RIM, pm_naming::Token::Chamfer);
+}
+
 #[test]
 fn the_mesh_of_a_fill_stays_inside_its_straight_rim_edge_as_the_view_zooms_in() {
-    check_straight_rim(
-        "bugs/annular-fill-with-a-straight-rim-edge.part.json",
-        "MeowNurbs 3 · Body()",
-    );
+    check_straight_rim(STRAIGHT_RIM, "MeowNurbs 3 · Body()");
 }
 
 #[test]
 fn the_mesh_of_a_fill_stays_inside_its_straight_rim_edge_after_the_inner_rim_is_split() {
-    check_straight_rim(
-        "bugs/annular-fill-after-splitting-the-inner-rim.part.json",
-        "MeowNurbs 4 · Body()",
-    );
+    check_straight_rim(SPLIT_RIM, "MeowNurbs 4 · Body()");
 }
 
 /// The ring is on one side of the plane through the straight Edge perpendicular to the inward direction at
