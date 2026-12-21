@@ -47,7 +47,7 @@ use std::sync::Arc;
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Cone, CrossSection, Cylinder, DomainLimit,
     Law, NormalSide, NurbsSurface, OffsetSurface, Plane, Principal, Sphere, Surface, SurfaceEval, SurfaceSide, Torus,
-    covers_period,
+    covers_period, fit_breaks,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec2, Vec3, classify, compare_exact,
@@ -690,9 +690,66 @@ fn fit_displaced(
             Comparison::Within | Comparison::Greater => return Err(SurfaceOffsetError::NotConverged),
         }
     }
-    // The fit starts at the spans of the surface over its range, so that it has a knot wherever the surface has one.
     let (us, vs) = surface.spans(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
-    NurbsSurface::fit(us, vs, [closed_u, closed_v], exact).map_err(|_| failure.get())
+    let along_v = |v, u| exact(u, v);
+    let (u_breaks, u_omitted) = displaced_breaks(&us, v0, v1, exact);
+    let (v_breaks, v_omitted) = displaced_breaks(&vs, u0, u1, along_v);
+    let (fit, mut deviation) =
+        NurbsSurface::fit(u_breaks, v_breaks, [closed_u, closed_v], exact).map_err(|_| failure.get())?;
+    // Check the omitted rows and columns against the same displacement, including their mutual crossings.
+    let mut verify = |u, v| {
+        let (a, b) = (fit.eval(u, v), exact(u, v).map_err(|_| failure.get())?);
+        if !a.coincides(b, pm_numerics::FIT_ACCURACY) {
+            return Err(SurfaceOffsetError::NotConverged);
+        }
+        deviation = larger_exact(
+            deviation,
+            a.dist(b),
+            "the largest of the sampled deviations, including omitted breaks",
+        );
+        Ok(())
+    };
+    for u in u_omitted {
+        for &v in &vs {
+            verify(u, v)?;
+        }
+    }
+    for v in v_omitted {
+        for &u in &us {
+            verify(u, v)?;
+        }
+    }
+    Ok((fit, deviation))
+}
+
+/// Breaks along one direction of a displaced Surface and the omitted breaks. At the ends of the requested
+/// range a span narrower than the linear resolution in space joins its neighbour. An interior join of the
+/// original Surface stays a break. A failed sample retains its row for the fit to report the error.
+///
+/// # Cost
+/// Linear in the span count. At most three chords per terminal interval, two lists of break parameters.
+fn displaced_breaks(
+    spans: &[f64],
+    lo: f64,
+    hi: f64,
+    exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
+) -> (Vec<f64>, Vec<f64>) {
+    let ids = fit_breaks(spans, |i, j| {
+        if i != 0 && j != spans.len() - 1 {
+            return true;
+        }
+        [lo, (lo + hi) / 2.0, hi]
+            .into_iter()
+            .any(|t| match (exact(spans[i], t), exact(spans[j], t)) {
+                (Ok(a), Ok(b)) => !a.coincides(b, LINEAR_RESOLUTION),
+                _ => true,
+            })
+    });
+    let omitted = ids
+        .windows(2)
+        .flat_map(|w| spans[w[0] + 1..w[1]].iter().copied())
+        .collect();
+    (ids.into_iter().map(|i| spans[i]).collect(), omitted)
 }
 
 #[cfg(test)]
@@ -827,6 +884,37 @@ mod tests {
         // Over less than a period the fit is open, as before.
         let (open, _) = fitted_offset(&cylinder, 2.0, region()).expect("fits");
         assert_eq!(open.periods(), (None, None));
+    }
+
+    #[test]
+    fn terminal_spans_are_compared_in_space_across_the_displaced_surface() {
+        let d = LINEAR_RESOLUTION / 2.0;
+        let spans = [-d, 0., 0.5, 0.5 + d, 1., 1. + d];
+        let flat = |u, v| Ok(Vec3::new(u, v, 0.));
+        let (kept, omitted) = displaced_breaks(&spans, 0., 1., flat);
+        assert_eq!(kept, [-d, 0.5, 0.5 + d, 1. + d]);
+        assert_eq!(omitted, [0., 1.]);
+        // Four times the scale in the middle makes both end spans resolvable.
+        let stretched = |u: f64, v: f64| flat(u * (1. + 12. * v * (1. - v)), v);
+        assert_eq!(displaced_breaks(&spans, 0., 1., stretched).0, spans);
+        let singular = |_, _| Err(SolveError::Singular);
+        assert_eq!(displaced_breaks(&spans, 0., 1., singular).0, spans);
+    }
+
+    #[test]
+    fn displacing_a_trim_just_across_a_knot_preserves_both_ends_and_the_original_knot_row() {
+        let breaks = vec![-1., 0., 1., 2.];
+        let (plane, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, 0.))).unwrap();
+        let d = LINEAR_RESOLUTION / 2.;
+        let region = Box2::new(Vec2::new(-d, -d), Vec2::new(1. + d, 1. + d));
+        let (fit, err) = fitted_offset(&Surface::Nurbs(Arc::new(plane)), 1., region).unwrap();
+        assert_eq!(fit.spans(region), (vec![-d, 1. + d], vec![-d, 1. + d]));
+        for x in [-d, 0., 1., 1. + d] {
+            for y in [-d, 0., 1., 1. + d] {
+                assert!(fit.eval(x, y).dist(Vec3::new(x, y, 1.)) <= FIT_ACCURACY);
+            }
+        }
+        assert!(err <= FIT_ACCURACY);
     }
 
     #[test]
