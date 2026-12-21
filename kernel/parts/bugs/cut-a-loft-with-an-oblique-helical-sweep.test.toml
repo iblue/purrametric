@@ -1,0 +1,12 @@
+description = "Sweep an oblique circle along a helix and subtract it from a Loft continued by a bend. The first turn crosses the Edge between two Loft Faces."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 23
+edges = 53
+vertices = 29
+genus = 3
+volume = 341589.9818575698
+area = 66270.09140737723
+centroid = [0.05244761468006624, -62.46793492803901, -0.5794233072139665]

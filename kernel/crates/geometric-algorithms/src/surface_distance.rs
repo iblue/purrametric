@@ -321,50 +321,58 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
     project_general(surface, p, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
 }
 
-/// The projection onto a sweep surface over `uv`, a special case of the general way tested against it: a start from the
-/// cross sections, polished by Newton ([`Surface::foot`]). A point of the surface lies in the plane across the spine at
-/// its v, so v is a foot of the point on the spine ((p − P(v)) · T(v) = 0); at every foot over the range in v
-/// ([`spine_feet`], all of them: a spine that comes back near itself has several) the point is moved back by the motion
-/// to where the profile lies at `at` and projected onto the profile over the range in u. The nearest of these
-/// candidates starts Newton on the surface, bounded by `uv`; the nearer of start and foot wins. Where Newton ends on the
-/// bounds of `uv` or does not converge, the general projection over the part of `uv` that can hold a point nearer than
-/// the start ([`SweepSurface::near_range`], along the screw of a helix; all of `uv` otherwise), and the nearer of its
-/// answer and the start; the start where that part is not finite. Without a start (a range the cross sections cannot
-/// be searched over), the general projection over `uv`, where it is finite.
+/// Projection onto a Sweep from the nearest section candidate at the feet of `p` on the spine. For a profile
+/// in the normal plane through the spine, every point of the Surface is in such a section at its station.
+/// Newton refines the nearest candidate over `uv`.
 ///
-/// The start is exact for a point of the surface with the profile across the spine; for an oblique profile on a
-/// straight spine, or a point beside the surface, it lies near the foot, which Newton finds. Where spine and profile
-/// are lines and circles the search needs no finite range: the whole surface of an unbounded spine is searched; so is
-/// the whole surface along a helix on a cylinder, whose feet lie on the turns about the point.
+/// For an oblique or displaced profile, compare the result with a general projection unless the distance
+/// already meets the projection target. Also search generally if Newton stops at a bound or fails to converge.
+/// The search uses the part of `uv` that can hold a nearer point, bounded along the screw of a helix and
+/// reduced to a period for an unbounded periodic profile. Keep the candidate if that search is unbounded.
+/// Without a section candidate the general projection uses `uv` itself.
 ///
-/// # Preconditions
+////// # Preconditions
 /// `uv` is not empty; finite where the general projection is the answer (see [`project`]).
 ///
 /// # Cost
 /// The feet on the spine ([`spine_feet`]), per foot a projection onto the profile and an evaluation; Newton on the
-/// surface from the best. The general projection, where it is the answer, costs the span areas of the part of `uv` it
+/// surface from the best and a profile extent along the tangent. The general projection costs the span areas it
 /// searches: along the screw of a helix the turns that can hold a nearer point; otherwise all of `uv`, which along a
 /// twisted helix grow with the turns it holds.
 pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> (Vec2, f64) {
-    let start = sweep_start(surface, s, p, uv);
-    if let Some((start, d0)) = start {
+    if let Some((u0, u1)) = searched_range(s.profile(), uv.min.x, uv.max.x, s.profile().period_start())
+        && let Some((mut start, mut d0)) = sweep_start(surface, s, p, uv, (u0, u1))
+    {
         if let Ok(foot) = surface.foot(p, start, uv, PROJECTION_TARGET) {
             let d = p.dist(surface.eval(foot.x, foot.y));
-            // Newton from the start ends at a minimum no farther, up to its target; on a tie the foot.
-            return if compare_exact(
+            if compare_exact(
                 d,
                 d0,
-                "the distances of the foot and its start, the nearer of which wins",
-            ) == Ordering::Greater
+                "the distances of the foot and its start, the nearer wins and on a tie the foot",
+            ) != Ordering::Greater
             {
-                (start, d0)
-            } else {
-                (foot, d)
+                (start, d0) = (foot, d);
+            }
+            match classify(d0, PROJECTION_TARGET) {
+                Comparison::Less | Comparison::Within => return (start, d0),
+                Comparison::Greater => {}
+            }
+            // Only a profile in the normal plane through the spine makes its station a foot on the spine.
+            // Otherwise a converged foot can be on the far side of the swept profile.
+            let spine = s.spine().derivatives(s.at(), 1);
+            let tangent = spine.at(1).normalized().expect("the spine of a Sweep has a tangent");
+            let height = spine.at(0).dot(tangent);
+            let (low, high) = s.profile().extent_along(u0, u1, tangent);
+            let in_plane = |h: f64| match classify(h - height, PROJECTION_TARGET) {
+                Comparison::Within => true,
+                Comparison::Less | Comparison::Greater => false,
             };
+            if in_plane(low) && in_plane(high) {
+                return (start, d0);
+            }
         }
-        // Newton ends on the bounds or not at all: the general projection over the part of `uv` that can hold a point
-        // nearer than the start, where it is finite.
-        let region = match s.near_range(p, d0, (uv.min.x, uv.max.x)) {
+        let uv = Box2::new(Vec2::new(u0, uv.min.y), Vec2::new(u1, uv.max.y));
+        let region = match s.near_range(p, d0, (u0, u1)) {
             Some((v0, v1)) => uv.intersection(&Box2::new(Vec2::new(uv.min.x, v0), Vec2::new(uv.max.x, v1))),
             None => uv,
         };
@@ -388,11 +396,9 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
 
 /// The start of [`project_sweep`]: the nearest of the candidates from the cross sections at the feet of `p` on the
 /// spine, on every run around a closed spine, ((u, v), distance); on equal distances the first foot. Empty where the
-/// range of the spine or of the profile cannot be searched (unbounded, the curve neither a line nor periodic nor a
-/// helix on a cylinder).
-fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option<(Vec2, f64)> {
+/// spine cannot be searched. The profile range is the one returned by [`searched_range`].
+fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2, (u0, u1): (f64, f64)) -> Option<(Vec2, f64)> {
     let (range, feet) = spine_feet(s, p, uv.min.y, uv.max.y)?;
-    let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, s.profile().period_start())?;
     let profile = PreparedCurve::new(s.profile(), u0, u1);
     let mut best: Option<(Vec2, f64)> = None;
     for v in feet
@@ -1676,6 +1682,36 @@ mod tests {
                 (Surface::Sweep(std::sync::Arc::new(sweep)), b(u0, u1, 0.0, 2.0))
             })
             .collect()
+    }
+
+    #[test]
+    fn points_on_both_sides_of_an_oblique_tube_project_back_on_each_turn() {
+        use pm_geometry::{Circle, SurfaceCurve, Twist};
+        use std::sync::Arc;
+        // A three-turn helix of pitch 24. The whole section lies behind the normal plane at the start.
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).unwrap();
+        let spine = Curve::Surface(Arc::new(SurfaceCurve::helix(&axis, 33.0, 72.0, 3.0, false, 0.0)));
+        let frame = Frame::new(Vec3::new(40.0, -11.0, -4.0), Vec3::new(0.8, 0.6, 0.0), Vec3::Z).unwrap();
+        let circle = Curve::Circle(Circle::new(frame, 5.0));
+        let surface = Surface::Sweep(Arc::new(SweepSurface::new(
+            circle,
+            spine,
+            Vec3::Z,
+            0.0,
+            Twist::Rate(0.0),
+        )));
+        let region = b(0.0, TAU, 0.0, 1.0);
+        // Opposite sides of the profile at stations inside each of the three turns.
+        for u in [1.5, 1.7, 2.0, 5.0] {
+            for v in [0.06, 0.4, 0.7] {
+                let p = surface.eval(u, v);
+                let (uv, d) = project(&surface, p, region);
+                let (_, general) = project_general(&surface, p, region);
+                assert!(d <= PROJECTION_TARGET, "{u} {v} gave {uv:?}, distance {d}");
+                assert!(p.coincides(surface.eval(uv.x, uv.y), PROJECTION_TARGET));
+                assert!((d - general).abs() <= PROJECTION_TARGET);
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,183 @@
+{
+  "test": "bugs/cut-a-loft-with-an-oblique-helical-sweep",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 23,
+      "edges": 53,
+      "vertices": 29,
+      "genus": 3,
+      "volume": 341589.9818575698,
+      "area": 66270.09140737723,
+      "centroid": [
+        0.05244761468006624,
+        -62.46793492803901,
+        -0.5794233072139665
+      ],
+      "min": [
+        -113.56121491413548,
+        -233.35852918058677,
+        -48.436292344841114
+      ],
+      "max": [
+        113.56121491414142,
+        66.66668358411935,
+        45.519331576724895
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1, Sketch 3 / Arc 1)",
+        "Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1, Sketch 3 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2, Sketch 3 / Line 2)",
+        "Loft 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Right, Sketch 3 / Arc 1 Right, Sketch 3 / Arc 2 Left)›)",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left)›)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 6 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 6 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 6 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 6 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 6 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 6 / Line 2)",
+        "Sweep 2 · Side(Helix 1, Sketch 8 / Circle 1) ‹Sweep 2: Twin, Around(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1, Sketch 3 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))›",
+        "Sweep 2 · Side(Helix 1, Sketch 8 / Circle 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Line 1), Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1, Sketch 3 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))›",
+        "Sweep 2 · Side(Helix 1, Sketch 8 / Circle 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Line 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left)›)), Rank 1›",
+        "Sweep 2 · Side(Helix 1, Sketch 8 / Circle 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Line 2), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Arc 1 Right, Sketch 1 / Arc 2 Left)›)), Rank 2›",
+        "Sweep 2 · Side(Helix 1, Sketch 8 / Circle 1) ‹Sweep 2: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 6 / Line 1), Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1, Sketch 3 / Line 1), Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1, Sketch 3 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 76,
+        "Projections": 12
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 80,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 3,
+        "MatrixRounds": 32,
+        "Projections": 16
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 88,
+        "LeafCopies": 1,
+        "Projections": 20
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 70,
+        "Projections": 12
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 14,
+        "LeafCopies": 1,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 1280,
+        "MatrixRounds": 40,
+        "Projections": 56,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 331
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 72,
+        "CandidatePairs": 216,
+        "Classifications": 21,
+        "CurveEvaluations": 223788,
+        "CurveSurfaceIntersections": 79,
+        "FaceIntersections": 30,
+        "Fits": 11,
+        "IsolationParts": 36631,
+        "LeafCopies": 9,
+        "MarchingSteps": 187,
+        "MatrixRounds": 44,
+        "NewtonSolves": 2417,
+        "NewtonSteps": 2539,
+        "NotConverged": 2,
+        "Projections": 4120,
+        "RootSteps": 891,
+        "SubdivisionPairs": 1641,
+        "SurfaceEvaluations": 65737,
+        "SurfaceIntersections": 30
+      }
+    },
+    {
+      "feature": "Helix 1",
+      "counters": {
+        "CurveEvaluations": 2,
+        "SurfaceEvaluations": 2
+      }
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "CurveEvaluations": 5,
+        "LeafCopies": 1,
+        "SurfaceEvaluations": 1
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CandidatePairs": 73,
+        "Classifications": 67,
+        "CurveEvaluations": 206021,
+        "CurveSurfaceIntersections": 53,
+        "FaceIntersections": 21,
+        "IsolationParts": 1136,
+        "LeafCopies": 53,
+        "MarchingSteps": 968,
+        "NewtonSolves": 3430,
+        "NewtonSteps": 6331,
+        "NotConverged": 6,
+        "Projections": 7106,
+        "RootSteps": 455,
+        "SubdivisionPairs": 8043,
+        "SurfaceEvaluations": 208617,
+        "SurfaceIntersections": 21
+      }
+    }
+  ]
+}

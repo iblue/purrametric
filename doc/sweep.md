@@ -172,6 +172,19 @@ Two segments of a twisted Sweep can meet on a straight rim. A search on their ex
 
 For a transverse branch the check costs a projection onto its Curve. Only a nearby candidate beyond a parameter box needs the check of the two places and up to two restricted Surface projections. No additional data is stored per Face.
 
+### Finding a Point on a swept Surface
+
+Projecting a Point onto the spine locates its section exactly when the profile lies in the normal plane through the spine. An oblique or displaced profile can put the true station elsewhere. A local minimum on the opposite side of the swept tube can then hide an intersection with an Edge. To check the plane, project the full profile range onto the spine tangent at the initial station and compare both extreme heights with the spine height.
+
+| Result of the search from the spine | Next step |
+| --- | --- |
+| The distance meets the projection target | Keep the result. |
+| Newton converged and the profile lies in the normal plane | Keep the nearer of the start and the refined result. |
+| Newton failed or the profile reaches beyond the plane | Compare the candidate with the general projection over the finite region that can still contain a nearer Point. |
+| That region remains unbounded | Keep the best section candidate. |
+
+On a helical screw the candidate distance and the axial extent of the profile bound the turns to search. The additional search costs the span areas in this region. A periodic profile without finite limits needs only one period.
+
 ## Naming
 
 The cells stay what they are (`SweepCell`): the copy of an edge at a mitre is `EdgeCopy(edge, joint)` and gets its name at the end of the feature from the two side faces around it, like every copy at an inner joint. CADFS calls it `MID_CAP_EDGE` with the edge of the profile and the vertex of the path at the corner; the translator translates that into the edge between the side faces of the edge along the two curves of the path that end at this vertex.

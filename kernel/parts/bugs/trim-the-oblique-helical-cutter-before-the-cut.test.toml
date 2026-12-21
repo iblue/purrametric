@@ -1,0 +1,12 @@
+description = "Use an Extrude to separate an oblique helical Sweep into tools. Subtract the pieces in two Boolean operations with a further trim between them."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 50
+vertices = 27
+genus = 3
+volume = 341611.48750187445
+area = 66278.34507280744
+centroid = [0.05078452422199473, -62.46394448027798, -0.5820248345010555]
