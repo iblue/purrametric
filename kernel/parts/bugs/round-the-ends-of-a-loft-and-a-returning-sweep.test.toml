@@ -1,0 +1,12 @@
+description = "Round both ends of a Loft continued by a returning Sweep. At 35 mm the outer contact passes the entire flat side before it meets the bend."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 20
+edges = 54
+vertices = 36
+genus = 0
+volume = 325114.44444334815
+area = 61071.64342854961
+centroid = [0.00000000751553930735349, -58.804398176774185, -0.044958469084106056]

@@ -995,6 +995,18 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
 }
 
 #[test]
+fn the_end_rounds_still_close_when_the_ball_reaches_the_bend_of_a_sweep() {
+    // At whole millimetres in the transfer interval and half a millimetre past either end,
+    // a larger section cuts more material from the four convex corners.
+    const RADII: [f64; 6] = [33.5, 34.0, 35.0, 36.0, 37.0, 37.5];
+    let test = part_test("bugs/round-the-ends-of-a-loft-and-a-returning-sweep");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 2", &RADII)
+        .expect("the four corners share the same radius");
+    assert_builds_following(&points, 1, Volume::Falls);
+}
+
+#[test]
 fn the_contact_of_a_round_follows_the_split_lower_rim_at_the_height_of_the_extrusion() {
     // At the height the outer wall disappears. Sample one millimetre either side and again
     // a hundredth of a millimetre away to distinguish a short wall from a contact on the rim.

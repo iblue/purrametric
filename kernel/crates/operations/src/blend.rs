@@ -247,8 +247,7 @@ pub struct BlendOptions {
     /// where a notch is allowed: empty on the way in, filled by phase B where it finds such an edge and runs again.
     pub no_roll_edges: Vec<EdgeId>,
     /// Whether the blend notches over the edge of a support narrower than the reach of the ball along the whole piece,
-    /// which the table of overflows keeps as a cliff edge where the blend can be built with it: false on the way in,
-    /// set by the blend where a run that kept such an edge failed, for the one run more ([`blend`]).
+    /// after a kept cliff failed or a transfer over a smooth Edge did not sew. False for the first run.
     pub notch_beyond: bool,
     /// What happens to older rounds in the way of the ball ([`reblend`]).
     pub older_rounds: OlderRounds,
@@ -427,14 +426,16 @@ struct Met {
     /// ([`trace::Continuations::met_opposite_round`]): only then is [`OverflowPolicy::keep_before_rounds`] read.
     opposite_round: Cell<bool>,
     /// A ball along the edge of a support it never stood on, kept where the blend can be built with it
-    /// ([`trace::Continuations::kept_beyond`]): only then does [`BlendOptions::notch_beyond`] change the run.
+    /// ([`trace::Continuations::kept_beyond`]).
     kept_beyond: Cell<bool>,
+    /// A ball transferred over a smooth Edge from the start, where a notch may also close the sheet.
+    rolled_beyond: Cell<bool>,
 }
 
 /// Runs `run`, a run of a blend with `options` whose passes of phase B note in `met` what they met, and where it fails
-/// after keeping the edge of a support the ball never stood on ([`Met::kept_beyond`]), runs it once more on the world
-/// as it was, with the notch there ([`BlendOptions::notch_beyond`]): the table of overflows keeps such an edge only
-/// where the blend can be built with it. Preserve both failures if neither arrangement succeeds.
+/// after keeping a cliff ([`Met::kept_beyond`]) or cannot sew after rolling across a smooth rim from the start
+/// ([`Met::rolled_beyond`]), runs once more on the input World with a notch there ([`BlendOptions::notch_beyond`]).
+/// Preserve both failures if neither arrangement succeeds.
 /// On failure restore the caller's World, including smooth flags and any partial writes in sewing.
 ///
 /// # Errors
@@ -451,7 +452,10 @@ fn notching_beyond_where_kept_fails<T>(
     let before = world.clone();
     let first = run(world, options.clone());
     let result = match first {
-        Err(original) if !options.notch_beyond && met.kept_beyond.get() => {
+        Err(original)
+            if !options.notch_beyond
+                && (met.kept_beyond.get() || met.rolled_beyond.get() && original.error.is_unsewn()) =>
+        {
             *world = before.clone();
             options.notch_beyond = true;
             Trace::count(Counter::BlendReruns, 1);
@@ -1675,6 +1679,9 @@ fn phase_b(
         if along.kept_beyond() {
             met.kept_beyond.set(true);
         }
+        if along.rolled_beyond() {
+            met.rolled_beyond.set(true);
+        }
         if let Ok(Tracing::Traced(traced)) = &tracing {
             trace::step_sheet(traced);
         }
@@ -2158,6 +2165,30 @@ mod tests {
             single_convexity(&world, Tracing::Overlap(id)),
             Err(BlendError::Unsupported(BlendUnsupported::Strip(f))) if f == face
         ));
+    }
+
+    #[test]
+    fn only_a_sewing_failure_retries_a_transfer_over_a_smooth_rim() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let edge = world.body(body).edges().next().expect("a cube has Edges").id();
+        let face = world.body(body).faces().next().expect("a cube has Faces").id();
+        let before = world.clone();
+        let limit = BlendError::NoSection(edge, SectionStop::limit(world.edge(edge).t0()));
+        for (error, closes) in [(limit, false), (BlendError::Unclosed(face, None), true)] {
+            let met = Met::default();
+            let result = notching_beyond_where_kept_fails(&mut world, BlendOptions::default(), &met, |w, options| {
+                assert!(w.same_version(&before));
+                if options.notch_beyond {
+                    return Ok(());
+                }
+                met.rolled_beyond.set(true);
+                w.edge_mut(edge).set_smooth(true);
+                Err(BlendFailure::unexplained(error.clone()))
+            });
+            assert_eq!(result.is_ok(), closes);
+            assert!(world.same_version(&before));
+        }
     }
 
     #[test]

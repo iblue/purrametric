@@ -68,6 +68,20 @@ An earlier round can be split into several Faces with overlapping Surface extens
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
 
+## A contact beyond a whole support
+
+When the ball clears a narrow support along the entire Edge, it can stand on the Face beyond a smooth rim. The tangent contact there is the first choice. If that arrangement leaves a gap in the shell, a notch can instead trim the original blend against the adjoining wall.
+
+| Contact and policy | Construction |
+| --- | --- |
+| The ball stands on the original support over part of its run | Change support at the crossing. |
+| The ball clears the whole support and the transferred band sews | Keep the tangent contact on the next Face. |
+| The transfer leaves the sheet unclosed or nonmanifold, with a notch allowed | Restart from the input World and trim the band on its original supports. |
+| The rim is explicitly kept, the Edge is a named cliff, or notches are disabled | Preserve the requested policy. |
+| A section fails before sewing | The transfer alone gives no grounds for a second attempt. |
+
+The trace records a transfer only after both contacts stand on their Faces. This reuses the single retry for whole supports, which costs at most one more construction and a copy of the input World. The regression sweeps the four end rounds of a Loft and its returning Sweep over the transition from a straight wall to a cone.
+
 ## Contracts through sewing
 
 **Sections.** At every parameter t, compare C(t) with S(P(t)), where P is the returned PCurve. On a generator the displacement is affine and its norm is largest at an endpoint. A projection to a point cannot define a Line2. On a parallel of a Surface of revolution the displacement is a + b cos t + d sin t. Its squared length is the sum of two sinusoids, one at t and one at 2t, including the constant term. Adding their range bounds covers the whole arc. If the proposed section cannot meet the tolerance, the existing intersection algorithms decide. The same distance at equal parameters measures the second Lane of a cross Curve on either a blend or a spherical corner.

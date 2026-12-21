@@ -594,7 +594,8 @@ pub(super) fn contact_points_at(
 /// trace that never met one runs the same with that option set or not, which tells the caller whether trying it is
 /// worth a run. And whether the trace sent a ball along the edge of a support it never stood on, which the table of
 /// overflows keeps there only where the blend can be built with it ([`OverflowPlace::Beyond`]): a blend that fails
-/// after that runs again with the notch there ([`super::BlendOptions::notch_beyond`]).
+/// after that runs again with the notch there ([`super::BlendOptions::notch_beyond`]). A transfer onto the Face
+/// across a smooth rim is recorded separately since it permits a notch only if the sheet cannot be sewn.
 ///
 /// Invariant: each entry is the continuation of its edge in the World the trace reads, which does not change while
 /// the trace runs. Established by [`Continuations::of`].
@@ -605,6 +606,7 @@ pub(super) struct Continuations {
     of_edge: RefCell<BTreeMap<EdgeId, Option<Arc<dyn Continuation>>>>,
     met_opposite_round: Cell<bool>,
     kept_beyond: Cell<bool>,
+    rolled_beyond: Cell<bool>,
 }
 
 impl Continuations {
@@ -614,14 +616,19 @@ impl Continuations {
             of_edge: RefCell::new(BTreeMap::new()),
             met_opposite_round: Cell::new(false),
             kept_beyond: Cell::new(false),
+            rolled_beyond: Cell::new(false),
         }
     }
 
     /// Whether the trace sent a ball along the edge of a support it never stood on, where the table of overflows keeps
-    /// such an edge only where the blend can be built with it ([`OverflowPlace::Beyond`]): only then does the blend
-    /// with [`super::BlendOptions::notch_beyond`] run differently.
+    /// that Edge only where the blend can be built with it ([`OverflowPlace::Beyond`]).
     pub(super) fn kept_beyond(&self) -> bool {
         self.kept_beyond.get()
+    }
+
+    /// Whether a ball stood beyond a whole support on the Face across a smooth Edge where a notch is allowed.
+    pub(super) fn rolled_beyond(&self) -> bool {
+        self.rolled_beyond.get()
     }
 
     /// Whether the trace met a smooth edge to an older round of the opposite convexity where edges are kept, the only
@@ -6921,7 +6928,16 @@ fn cliff_from_start(
         let ends = chain.end_vertices(world);
         let at_chain_end = edge.vertices().any(|v| ends.contains(&v.id()));
         let rounded = chains.iter().any(|c| c.edges.contains(&crossed));
-        let entry = overflowed(options, chain, edge, OverflowPlace::of(at_chain_end, true));
+        let place = OverflowPlace::of(at_chain_end, true);
+        let entry = overflowed(options, chain, edge, place);
+        let transfer = beyond.is_some()
+            && place == OverflowPlace::Beyond
+            && options.overflow.notch
+            && !options.overflow.keep
+            && !options.cliff_edges.contains(&crossed);
+        if transfer && options.notch_beyond {
+            continue;
+        }
         // A ball on two edges touches neither support: only where the table insists on the second edge, of the opposite
         // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
         // holds the notch).
@@ -7098,6 +7114,9 @@ fn cliff_from_start(
         if stands {
             if kept_where_built {
                 along.kept_beyond.set(true);
+            }
+            if transfer {
+                along.rolled_beyond.set(true);
             }
             return Ok(Some(part));
         }
