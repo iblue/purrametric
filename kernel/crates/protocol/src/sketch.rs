@@ -104,9 +104,10 @@ pub enum SketchOp {
         /// The entity it extends to.
         target: SketchRef,
     },
-    /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
-    /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start, its middle and its
-    /// end, then the two tangencies, the two constraints of the corner on the lines and the radius.
+    /// Round the corner of two Lines or Arcs with a tangent Arc. The corner stays on both supporting curves.
+    /// Creates the Arc, its centre, start, middle and end, then two tangencies, two constraints of the
+    /// corner on the curves and the radius. Each shortened Arc with a referenced midpoint adds its new
+    /// midpoint and a constraint of the old one on its circle.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -1130,6 +1131,10 @@ pub struct SketchPointView {
     pub position: [f64; 3],
     /// Whether the constraints determine it completely.
     pub defined: bool,
+    /// Separate coincident endpoint of an unbranched corner. A Sketch Fillet merges it with this Point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fillet_partner: Option<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.

@@ -370,7 +370,7 @@ function filletBatch(point: NameId, context: ToolContext): SketchBatch {
   return batch;
 }
 
-/** The corner under the pointer: the point it hits or snapped to, if that is a corner of two lines. */
+/** The corner under the pointer: the point it hits or snapped to, if that is a corner of two Lines or Arcs. */
 function cornerAt(input: ToolInput, lookup: SketchLookup): NameId | null {
   const point =
     input.hit?.kind === 'point' ? input.hit.name : input.snap?.target.kind === 'point' ? input.snap.target.point : null;
@@ -383,7 +383,7 @@ export interface FilletState {
 }
 
 /**
- * Rounds the corner where two lines end, clicked, by an arc of the radius of the page; the kernel previews the arc at
+ * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
  * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {

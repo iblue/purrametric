@@ -415,7 +415,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Einem Spline an der geklickten Stelle einen Punkt hinzufügen: einen Durchgangspunkt oder einen Kontrollpunkt ' +
     'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
-  'tip.tool.fillet': 'Die Ecke zweier Linien durch einen Bogen abrunden, der beide berührt.',
+  'tip.tool.fillet': 'Eine Ecke zwischen Linien oder Bögen mit einem tangentialen Bogen abrunden.',
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
@@ -1417,7 +1417,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.split':
     'Eine Linie oder einen Bogen an der Teilungsstelle klicken, oder einen Punkt, um zu teilen, worauf er liegt.',
   'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle klicken, an der ein Punkt hinzukommt.',
-  'hint.tool.fillet': 'Eine Ecke klicken, an der zwei Linien enden. Die Ecke bleibt als Punkt auf beiden Linien.',
+  'hint.tool.fillet':
+    'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':

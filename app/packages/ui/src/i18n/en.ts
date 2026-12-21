@@ -397,7 +397,7 @@ export const en = {
   'tip.tool.insertSplinePoint':
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
-  'tip.tool.fillet': 'Round the corner of two lines by an arc tangent to both.',
+  'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
@@ -1370,7 +1370,8 @@ export const en = {
   'hint.tool.trim': 'Click the piece of an entity to remove.',
   'hint.tool.split': 'Click a line, an arc or an open spline where to split it, or a point to split what it lies on.',
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
-  'hint.tool.fillet': 'Click a corner where two lines end. The corner stays as a point on both lines.',
+  'hint.tool.fillet':
+    'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
     'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',

@@ -19,6 +19,10 @@ position: [number, number, number],
  */
 defined: boolean, 
 /**
+ * Separate coincident endpoint of an unbranched corner. A Sketch Fillet merges it with this Point.
+ */
+filletPartner?: NameId, 
+/**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */
 derivation: NameId | null, 

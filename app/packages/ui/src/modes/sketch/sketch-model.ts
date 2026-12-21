@@ -343,15 +343,27 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * Whether a point is a corner the sketch fillet rounds: exactly two lines of the user end at it, and no other entity is
- * built on it. The kernel decides the rest (the angle, the radius against the lengths).
+ * A corner needs exactly two editable Lines or Arcs ending there. The kernel identifies separate
+ * endpoints belonging to the same corner and checks the angle and available lengths on preview.
  *
  * # Cost
  * O(entities with their points).
  */
 export function isCorner(point: NameId, lookup: SketchLookup): boolean {
+  if (lookup.point(point)?.filletPartner !== undefined) {
+    return true;
+  }
   const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
-  return on.length === 2 && on.every(({ geometry, derivation }) => geometry.type === 'line' && derivation === null);
+  return (
+    on.length === 2 &&
+    on.every(
+      ({ geometry, derivation, copy }) =>
+        derivation === null &&
+        copy === null &&
+        (geometry.type === 'line' || geometry.type === 'arc') &&
+        (geometry.start === point || geometry.end === point),
+    )
+  );
 }
 
 /** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */

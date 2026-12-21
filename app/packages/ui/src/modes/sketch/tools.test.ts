@@ -891,6 +891,36 @@ describe('FILLET_TOOL', () => {
     expect(batch(effects)).toEqual([fillet]);
   });
 
+  it('offers the two ends of an arc at a corner and excludes its centre and middle', () => {
+    const arc = {
+      name: 1002,
+      geometry: { type: 'arc', center: 5, start: 2, mid: 9, end: 7 } as const,
+      construction: false,
+      defined: false,
+      polylines: [],
+      derivation: null,
+      copy: null,
+    };
+    const lookup = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, arc] });
+    const tool = instantiate(FILLET_TOOL);
+    const draft = (id: number) =>
+      tool.draft(snapped(10, 0, { kind: 'point', point: id, turn: 0 }), { ...withCorner(), lookup });
+    expect(draft(2)).toEqual([fillet]);
+    expect(draft(5)).toBeNull();
+    expect(draft(9)).toBeNull();
+  });
+
+  it('offers a separate endpoint only when the kernel reports a partner', () => {
+    const lookup = lookupSketch({
+      ...TEST_SKETCH,
+      points: TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, filletPartner: 7 } : p)),
+    });
+    const tool = instantiate(FILLET_TOOL);
+    expect(tool.draft(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), { ...withCorner(), lookup })).toEqual([
+      fillet,
+    ]);
+  });
+
   it('takes no end of a single line and no point of a circle for a corner', () => {
     const { effects, instance } = run(
       FILLET_TOOL,

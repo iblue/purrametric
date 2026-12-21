@@ -150,23 +150,25 @@ The sweep surface divides each span of its spine so that over a span of the surf
 | no bound, or halving does not tighten it (a spine without bounds of its derivatives) | one span (as before, where no bound gave one span) |
 | halves would be slivers | one span |
 
-### 6. The sketch fillet rounds a corner where two lines end
+### 6. Rounding the corner of two Lines or Arcs
 
-The same edit in the planar and in the spatial sketch (the planar sketch has no sketch fillet yet either). **A fillet of radius r at a corner point C where exactly two lines end puts an arc of radius r tangent to both, on the inner side of their angle, and the lines end where the arc touches them.** Everything else follows from existing constraints: the arc's ends are new points T₁ and T₂, which become the ends of the lines in place of C; the arc gets `Tangent` with each line and a `Radius` of r. The corner point C always stays, as the virtual sharp: a point held on both straight lines by two `PointOnCurve`, so that what held the corner still holds it and a dimension can be added to it later. Constraints on the lines themselves stay on them (horizontal, parallel, equal length, which then measures the shortened line). The arc is construction geometry if both lines are, otherwise not.
+A Sketch Fillet trims two coplanar segments to a tangent Arc of the requested radius. In a spatial Sketch the incoming and outgoing tangents define the plane. Both segments must lie in it.
 
-| Corner | Result |
-|---|---|
-| two lines end at C, at an angle | arc tangent to both, the lines shortened to T₁ and T₂, C on both straight lines |
-| more or fewer than two entities end at C, or one is no line | `WrongEntityKind` with the name of the entity, or of C if fewer than two |
-| the lines are parallel at C (angle times the length of the shorter line within the linear resolution) | `Degenerate` with the name of C: no arc touches both |
-| a tangent point lies at or beyond the far end of its line (r · cot(θ/2) ≥ the length of the line, θ the angle between the lines) | `Degenerate` with the name of the line: the radius is too large |
-| a radius within the linear resolution | `Degenerate` with the name of C |
-| a line belongs to a derivation (a corner of a derivation stays where it puts it, the lines pass through it) | `Derived` |
-| a radius not positive, or not finite | `OutOfRange(Positive)` |
+The corner must have two ends. Where distinct free endpoints occupy one node of the Sketch arrangement, the kernel identifies the partner of each in the sketch view. This optional field is absent at ordinary corners. Only two independently editable ends with no additional entity at that node qualify. Applying the round merges the two Points at the selected one and transfers the constraints. Preview uses the same edit on a working copy.
 
-**Degrees of freedom:** the fillet with its radius removes none (two lines from a corner: 6 in the plane, 9 in space, before and after). In space one of its rows is redundant: the line through C and T₂ lies in the plane of the arc already when C and T₂ do, so "the second line in the plane of the arc" adds no condition. The analysis counts the rank, so the degrees of freedom are right, and a redundant row whose residual vanishes is no contradiction.
+Traverse the first segment toward the corner and the second away from it, in entity ID order. Orient the plane along the cross product of their tangents. The inside of the turn is now on the left. Offset this open chain to the left by the radius and take the mitre joint as the centre. The chain offset selects the nearest intersection of the two offsets to the original corner and rejects distinct equal-distance solutions. Project the centre onto each bounded segment. Both projections must be interior points at the requested radius. The radial bisector gives the midpoint of the minor Arc.
 
-**Not included:** a fillet between a line and an arc or between two arcs, a fillet of two entities picked instead of their corner, and the sketch chamfer. They come with the same rule of "tangent to both, the entities end where it touches them" once a case needs them.
+| Geometry | Result |
+| --- | --- |
+| Two Lines, one Line and one Arc, or two Arcs with admissible contacts | Shorten both segments and add two tangencies, two relations of the sharp corner to the supporting curves, and a radius constraint. |
+| A shortened Arc whose midpoint has no other use | Move the midpoint to the middle of the retained angle. |
+| A shortened Arc with a referenced midpoint | Keep the old Point and its constraints on the supporting circle. Create a new midpoint for the retained Arc. |
+| A branch, a single end, an unsupported entity or a Point inside a segment | Return `WrongEntityKind`. |
+| A derived segment | Return `Derived`. |
+| A nonpositive or nonfinite radius | Return `OutOfRange(Positive)`. |
+| A radius below resolution, a tangent or reversing join, a non-planar pair, or no unique admissible contact pair | Return `Degenerate`. |
+
+For n Point references, identifying partners uses O(n log n) time and O(n) space. A shared corner needs only a scan of the entities. The construction of the tangent Arc is constant time for Lines and circles. The solver then applies all constraints of the batch. A free corner of two Lines retains its six degrees of freedom in the plane and nine in space.
 
 ### 7. A spatial sketch takes the model as it is
 

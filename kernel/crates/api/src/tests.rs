@@ -5417,6 +5417,61 @@ fn a_constraint_along_z_is_refused_in_a_planar_sketch() {
 }
 
 #[test]
+fn round_all_four_line_arc_corners_with_constrained_midpoints_in_either_order() {
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    const RADIUS: f64 = 2.0;
+    let content = include_str!("../../../parts/bugs/round-four-corners-of-a-profile-between-two-arcs.part.json");
+    for reverse in [false, true] {
+        let mut ui = Ui::new();
+        let (part_view, _) = part(ui.send(RequestBody::OpenPart {
+            content: content.to_string(),
+            quality: None,
+        }));
+        let feature = part_view.features[0].name;
+        let (opened, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+        let mut corners: Vec<_> = opened
+            .entities
+            .iter()
+            .filter_map(|entity| match entity.geometry {
+                EntitySpec::Line { start, end } => Some([start, end]),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(corners.len(), 4);
+        assert_eq!(opened.points.iter().filter(|p| p.fillet_partner.is_some()).count(), 2);
+        assert_eq!(opened.regions.len(), 1);
+        if reverse {
+            corners.reverse();
+        }
+        for (i, &name) in corners.iter().enumerate() {
+            let ops = || {
+                vec![SketchOp::Fillet {
+                    corner: SketchRef::Name { name },
+                    radius: RADIUS,
+                }]
+            };
+            let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops() }));
+            let (result, _) = sketch(ui.send(RequestBody::EditSketch { ops: ops() }));
+            assert_eq!(result.entities.len(), opened.entities.len() + i + 1);
+            assert_eq!(preview.entities.len(), result.entities.len());
+            assert_eq!(result.regions.len(), 1);
+            for before in &opened.points {
+                let Some(after) = result.points.iter().find(|p| p.name == before.name) else {
+                    assert!(before.fillet_partner.is_some_and(|id| corners[..=i].contains(&id)));
+                    continue;
+                };
+                assert!(Vec3::from(before.position).coincides(Vec3::from(after.position), LINEAR_RESOLUTION));
+            }
+        }
+        part(ui.send(RequestBody::FinishSketch { quality: None }));
+        let (reopened, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+        assert_eq!(reopened.entities.len(), opened.entities.len() + corners.len());
+        assert_eq!(reopened.regions.len(), 1);
+    }
+}
+
+#[test]
 fn a_corner_of_a_profile_is_rounded_and_stays_one_region() {
     let mut ui = Ui::new();
     block(&mut ui, 10.0);

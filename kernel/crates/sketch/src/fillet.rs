@@ -1,117 +1,189 @@
-//! The sketch fillet: the corner where two lines end rounded by an arc of a radius, the same edit in the planar and in
-//! the spatial sketch.
+//! Round the corner between two planar Line or Arc segments of a planar or spatial Sketch.
 //!
-//! **Rule:** an arc of radius r tangent to both lines, on the inner side of their angle; the lines end where it
-//! touches them (the new points T₁ and T₂ replace the corner C as their ends). The arc gets `Tangent` with each line
-//! and a `Radius` of r; C stays as the virtual sharp, held on both straight lines by two `PointOnCurve`, so that what
-//! held the corner still holds it. Everything is placed at the stored positions and solved with the batch.
+//! The offset into the turn gives the centre of the round. Both contacts must lie strictly inside
+//! their segments. The sharp corner stays on both supporting curves. A shortened Arc keeps its
+//! centre. An unreferenced middle Point moves to the new halfway angle. A referenced one stays
+//! on the supporting circle with its constraints, and the shortened Arc gets a new middle Point.
 //!
-//! **Construction** at the stored positions, with d₁ and d₂ the unit directions from C to the far ends of the lines and
-//! θ the angle between them: T = C + d · r · (1 + cos θ) / sin θ (the distance r · cot(θ/2) from the corner), the
-//! centre C + b · r / sin(θ/2) on the bisector b = (d₁ + d₂) / |d₁ + d₂|, the middle of the arc the centre − b · r.
-//!
-//! | Corner | Result |
-//! |---|---|
-//! | two lines end at C, at an angle | the arc, the lines shortened to T₁ and T₂, C on both straight lines |
-//! | another entity refers to C, or one of the two is no line | [`SketchError::WrongEntityKind`] with its name |
-//! | fewer than two entities end at C | [`SketchError::WrongEntityKind`] with the name of C |
-//! | the lines parallel at C (the angle times the shorter line within the linear resolution) | [`SketchError::Degenerate`] with the name of C |
-//! | a tangent point at or beyond the far end of its line | [`SketchError::Degenerate`] with the name of the line |
-//! | a radius within the linear resolution | [`SketchError::Degenerate`] with the name of C |
-//! | a line of a derivation | [`SketchError::Derived`] |
-//! | a radius not positive or not finite | [`SketchError::OutOfRange`] |
-//!
-//! The arc is construction geometry if both lines are. Not included: fillets with arcs, of two picked entities, and
-//! the sketch chamfer.
+//! Only two editable segments can end at the corner. A derived segment, a branch, a tangent or
+//! reversing join, a non-planar pair or a vanishing segment cannot be rounded.
 
+use std::collections::BTreeMap;
+
+use pm_geometric_algorithms::{ChainOffsetError, GeometricAlgorithmsChain, GeometricAlgorithmsCurve, Join};
+use pm_geometry::{ChainPiece, CurveChain, CurveEval, Frame, JointKind, Plane};
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, classify, smaller_exact, sqrt};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, compare_with_tolerance};
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::curve::beyond_resolution;
-use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
+use crate::entity::{ArcEntity, EntityGeometry};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
-/// The number of objects a fillet creates: the arc, its four points (centre, start, middle, end) and its five
-/// constraints (two tangencies, the corner on both lines, the radius).
+/// The number of objects every fillet creates: the arc, its four points (centre, start, middle, end) and its five
+/// constraints (two tangencies, the corner on both curves, the radius).
 pub const FILLET_CREATES: usize = 10;
 
 impl Sketch {
-    /// Rounds the corner `corner` by an arc of `radius` (see the module) in this working copy and returns the names it
-    /// created: the arc, its centre, its start (on the first line, the one with the smaller ID), its middle, its end,
-    /// then the two `Tangent`, the two `PointOnCurve` of the corner and the `Radius`.
-    ///
-    /// # Errors
-    /// Those of the table of the module.
+    /// Pairs of distinct editable end Points that form one unbranched corner of Lines or Arcs.
+    /// Each Point maps to its partner. A Point already shared by two curves needs no partner.
+    /// The positions are grouped by the same rule as the nodes of the Sketch arrangement.
     ///
     /// # Cost
-    /// O(entities) to find the lines at the corner, O(1) to place the arc.
+    /// O(n log n) time and O(n) space for n Point references in the Sketch.
+    pub fn fillet_partners(&self) -> BTreeMap<SketchPointId, SketchPointId> {
+        let mut uses = BTreeMap::new();
+        for (id, entity) in self.entities() {
+            let geometry = &entity.geometry;
+            let editable = entity.derivation.is_none() && entity.copy.is_none();
+            for point in geometry.points() {
+                let single = editable && Self::fillet_end(geometry, point) && !self.is_held(point);
+                uses.entry(point)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(single.then_some(id));
+            }
+        }
+        let points: Vec<_> = uses.keys().copied().collect();
+        let positions: Vec<_> = points.iter().map(|&id| self.point(id).position).collect();
+        let joined = crate::graph::joined_points(&positions);
+        let mut groups = vec![Vec::new(); joined.nodes.len()];
+        for (id, k) in points.into_iter().zip(joined.node_of) {
+            groups[k].push(id);
+        }
+        let mut pairs = BTreeMap::new();
+        for group in groups {
+            if let [a, b] = group[..]
+                && let (Some(first), Some(second)) = (uses[&a], uses[&b])
+                && first != second
+            {
+                pairs.insert(a, b);
+                pairs.insert(b, a);
+            }
+        }
+        pairs
+    }
+
+    /// Only endpoints of Lines and Arcs are eligible. An Arc centre or midpoint does not define a corner.
+    fn fillet_end(geometry: &EntityGeometry<SketchPointId>, point: SketchPointId) -> bool {
+        matches!(geometry, EntityGeometry::Line(_) | EntityGeometry::Arc(_))
+            && geometry.ends().is_some_and(|(a, b)| a == point || b == point)
+    }
+
+    /// Rounds the corner `corner` by an arc of `radius` (see the module) in this working copy and returns the names it
+    /// created: the arc, its centre, its start (on the first curve, the one with the smaller ID), its middle, its end,
+    /// then the two `Tangent`, the two `PointOnCurve` of the corner and the `Radius`.
+    /// For each Arc with a referenced middle Point, its new midpoint and the constraint of the old
+    /// Point on the supporting circle follow in curve order.
+    ///
+    /// # Errors
+    /// A nonpositive or nonfinite radius is out of range. A branch or unsupported segment has the
+    /// wrong entity kind. A derived segment is read-only. A missing or inadmissible contact is degenerate.
+    ///
+    /// # Cost
+    /// Linear in the Point references for a shared corner, O(n log n) to resolve separate ends,
+    /// constant time to place the Arc.
     pub(crate) fn fillet_corner(&mut self, corner: SketchPointId, radius: f64) -> Result<Vec<Name>, SketchError> {
         if !ValueRange::Positive.contains(radius) {
             return Err(SketchError::OutOfRange(ValueRange::Positive));
         }
-        let lines = self.corner_lines(corner)?;
-        for &line in &lines {
-            self.refuse_derived(line)?;
+        if self.entities_on_point(corner).len() == 1
+            && let Some(&other) = self.fillet_partners().get(&corner)
+        {
+            self.merge(corner, other)?;
         }
-        let c = self.point(corner).position;
-        let far = lines.map(|line| {
-            let l = self.entity(line).geometry.line();
-            let other = if l.start == corner { l.end } else { l.start };
-            self.point(other).position
-        });
-        let lengths = far.map(|p| (p - c).length());
-        let directions = [0, 1].map(|k| (far[k] - c) * (1.0 / lengths[k]));
-        let shorter = smaller_exact(
-            lengths[0],
-            lengths[1],
-            "the shorter of two lines as a lever: at a tie either",
-        );
-        if directions[0].is_parallel_within(directions[1], shorter, LINEAR_RESOLUTION) {
-            return Err(SketchError::Degenerate(self.point(corner).name.clone()));
+        let curves = self.corner_curves(corner)?;
+        for &curve in &curves {
+            self.refuse_derived(curve)?;
         }
+        let invalid = || SketchError::Degenerate(self.point(corner).name.clone());
         if !beyond_resolution(radius) {
-            return Err(SketchError::Degenerate(self.point(corner).name.clone()));
+            return Err(invalid());
         }
-        let cos = directions[0].dot(directions[1]);
-        let sin = directions[0].cross(directions[1]).length();
-        let reach = radius * (1.0 + cos) / sin;
-        for k in 0..2 {
-            match classify(lengths[k] - reach, LINEAR_RESOLUTION) {
-                Comparison::Greater => {}
-                Comparison::Less | Comparison::Within => {
-                    return Err(SketchError::Degenerate(self.entity(lines[k]).name.clone()));
-                }
+        let segment = |i: usize| {
+            let path = self.entity_curve(curves[i])?.expect("a Line or Arc has a curve");
+            let reversed = (path.start == Some(corner)) == (i == 0);
+            Ok::<_, SketchError>(ChainPiece::new(path.curve, path.t0, path.t1, reversed))
+        };
+        let (first, second) = (segment(0)?, segment(1)?);
+        if first.joint_with(&second, LINEAR_RESOLUTION) != JointKind::Corner {
+            return Err(invalid());
+        }
+        let arriving = first.tangent_at(first.end_parameter());
+        let leaving = second.tangent_at(second.start_parameter());
+        let plane =
+            Plane::new(Frame::new(self.point(corner).position, arriving.cross(leaving), arriving).ok_or_else(invalid)?);
+        let chain = CurveChain::new(vec![first, second], false);
+        if chain
+            .pieces()
+            .iter()
+            .any(|p| p.curve.in_plane(&plane, p.t0, p.t1).is_none())
+        {
+            return Err(invalid());
+        }
+        let short = |i: usize| SketchError::Degenerate(self.entity(curves[i]).name.clone());
+        let offset = chain
+            .offset_in(&plane, radius, Join::Mitre)
+            .map_err(|error| match error {
+                ChainOffsetError::Vanishes { piece } | ChainOffsetError::NotRegular { piece } => short(piece),
+                _ => invalid(),
+            })?;
+        let center = offset[0].end;
+        let mut touches = [Vec3::ZERO; 2];
+        let mut middles = [None; 2];
+        for (i, piece) in chain.pieces().iter().enumerate() {
+            let (at, gap) = piece.curve.project(center, piece.t0, piece.t1);
+            let contact = piece.curve.eval(at);
+            if compare_with_tolerance(gap, radius, LINEAR_RESOLUTION) != Comparison::Within
+                || contact.coincides(piece.start(), LINEAR_RESOLUTION)
+                || contact.coincides(piece.end(), LINEAR_RESOLUTION)
+            {
+                return Err(short(i));
+            }
+            touches[i] = contact;
+            if let EntityGeometry::Arc(arc) = &self.entity(curves[i]).geometry {
+                let far = if i == 0 {
+                    piece.start_parameter()
+                } else {
+                    piece.end_parameter()
+                };
+                middles[i] = Some((arc.mid, piece.curve.eval((far + at) / 2.0)));
             }
         }
-        let sum = directions[0] + directions[1];
-        let bisector = sum * (1.0 / sum.length());
-        let half_sin = sqrt((1.0 - cos) / 2.0);
-        let center = c + bisector * (radius / half_sin);
-        let touches = directions.map(|d| c + d * reach);
-        let mid = center - bisector * radius;
-        let construction = lines.iter().all(|&l| self.entity(l).construction);
-
+        let bisector = ((touches[0] - center) + (touches[1] - center))
+            .normalized()
+            .ok_or_else(invalid)?;
+        let mid = center + bisector * radius;
+        let construction = curves.iter().all(|&l| self.entity(l).construction);
         let (center_id, center_name) = self.insert_point(center);
         let (t1, t1_name) = self.insert_point(touches[0]);
         let (mid_id, mid_name) = self.insert_point(mid);
         let (t2, t2_name) = self.insert_point(touches[1]);
-        for (line, touch) in lines.into_iter().zip([t1, t2]) {
-            let l = self.entity(line).geometry.line();
-            let shortened = if l.start == corner {
-                LineEntity {
-                    start: touch,
-                    end: l.end,
-                }
-            } else {
-                LineEntity {
-                    start: l.start,
-                    end: touch,
-                }
-            };
-            self.set_geometry(line, EntityGeometry::Line(shortened));
+        for (id, touch) in curves.into_iter().zip([t1, t2]) {
+            let shortened = self
+                .entity(id)
+                .geometry
+                .map(|&point| if point == corner { touch } else { point });
+            self.set_geometry(id, shortened);
+        }
+        let mut extra = Vec::new();
+        for (curve, middle) in curves.into_iter().zip(middles) {
+            let Some((point, position)) = middle else { continue };
+            if !self.is_held(point)
+                && self.entities_on_point(point).len() == 1
+                && self.constraints_on_point(point).is_empty()
+            {
+                self.set_position(point, position);
+                continue;
+            }
+            let (new, name) = self.insert_point(position);
+            extra.push(name);
+            let shortened = self.entity(curve).geometry.map(|&p| if p == point { new } else { p });
+            self.set_geometry(curve, shortened);
+            let on_support = Constraint::Geometric(GeometricConstraint::PointOnCurve { point, curve });
+            self.check_constraint(&on_support)?;
+            extra.push(self.insert_constraint(on_support).1);
         }
         let geometry = EntityGeometry::Arc(ArcEntity {
             center: center_id,
@@ -124,20 +196,20 @@ impl Sketch {
         let mut created = vec![arc_name, center_name, t1_name, mid_name, t2_name];
         let constraints = [
             Constraint::Geometric(GeometricConstraint::Tangent {
-                curve_a: lines[0],
+                curve_a: curves[0],
                 curve_b: arc,
             }),
             Constraint::Geometric(GeometricConstraint::Tangent {
-                curve_a: lines[1],
+                curve_a: curves[1],
                 curve_b: arc,
             }),
             Constraint::Geometric(GeometricConstraint::PointOnCurve {
                 point: corner,
-                curve: lines[0],
+                curve: curves[0],
             }),
             Constraint::Geometric(GeometricConstraint::PointOnCurve {
                 point: corner,
-                curve: lines[1],
+                curve: curves[1],
             }),
             Constraint::Value(ValueConstraint::Radius {
                 circle: arc,
@@ -153,20 +225,14 @@ impl Sketch {
             FILLET_CREATES,
             "a fillet creates its arc, four points and five constraints"
         );
+        created.extend(extra);
         Ok(created)
     }
 
-    /// The two lines that end at `corner`, ascending by ID.
-    ///
-    /// # Errors
-    /// [`SketchError::WrongEntityKind`] with the name of an entity that refers to the corner but is no line ending
-    /// there or is a third one, or with the name of the corner if fewer than two do.
-    fn corner_lines(&self, corner: SketchPointId) -> Result<[EntityId; 2], SketchError> {
+    /// Two Lines or Arcs ending at the corner in ID order. Any further use excludes a corner.
+    fn corner_curves(&self, corner: SketchPointId) -> Result<[EntityId; 2], SketchError> {
         let entities = self.entities_on_point(corner);
-        let ends_there = |e: EntityId| match &self.entity(e).geometry {
-            EntityGeometry::Line(l) => l.start == corner || l.end == corner,
-            _ => false,
-        };
+        let ends_there = |id| Self::fillet_end(&self.entity(id).geometry, corner);
         if let Some(&other) = entities.iter().find(|&&e| !ends_there(e)) {
             return Err(SketchError::WrongEntityKind(self.entity(other).name.clone()));
         }
@@ -180,8 +246,8 @@ impl Sketch {
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::CurveEval;
-    use pm_numerics::Vec3;
+    use crate::entity::LineEntity;
+    use pm_numerics::sqrt;
 
     use super::*;
     use crate::edit::{SketchEdit, SketchRef};
@@ -211,6 +277,106 @@ mod tests {
             corner: created(1, 0),
             radius,
         }
+    }
+
+    /// A Line or an Arc arriving along X and a quarter circle leaving along Y, at the origin.
+    fn curved_corner(first_arc: bool, split: bool) -> Vec<SketchEdit> {
+        let mut edits = Vec::new();
+        let mut point = |position| {
+            let at = edits.len();
+            edits.push(SketchEdit::AddPoint { position });
+            created(at, 0)
+        };
+        let far = point(if first_arc {
+            Vec3::new(-6.0, 6.0, 0.0)
+        } else {
+            Vec3::new(-6.0, 0.0, 0.0)
+        });
+        let joint = point(Vec3::ZERO);
+        let other = if split { point(Vec3::ZERO) } else { joint.clone() };
+        let first = if first_arc {
+            let center = Vec3::Y * 6.0;
+            EntityGeometry::Arc(ArcEntity {
+                center: point(center),
+                start: far,
+                mid: point(center - (Vec3::X + Vec3::Y) * (6.0 / sqrt(2.0))),
+                end: joint,
+            })
+        } else {
+            EntityGeometry::Line(LineEntity { start: far, end: joint })
+        };
+        let center = Vec3::X * (-5.0);
+        let second = EntityGeometry::Arc(ArcEntity {
+            center: point(center),
+            start: other,
+            mid: point(center + (Vec3::X + Vec3::Y) * (5.0 / sqrt(2.0))),
+            end: point(center + Vec3::Y * 5.0),
+        });
+        for geometry in [first, second] {
+            edits.push(SketchEdit::AddEntity {
+                geometry,
+                construction: false,
+            });
+        }
+        edits
+    }
+
+    #[test]
+    fn a_round_between_a_line_and_an_arc_touches_their_interiors_and_keeps_the_sharp_corner() {
+        let mut edits = curved_corner(false, false);
+        let first = edits.len() - 2;
+        edits.push(fillet(1.0));
+        let (s, c) = empty().edit(&edits).expect("a Line and a quarter circle");
+        let delta = Vec3::new(sqrt(15.0), 1.0, 0.0);
+        let center = Vec3::X * (-5.0);
+        let made = c.last().expect("the fillet");
+        assert!(position(&s, &made[1]).coincides(center + delta, SOLVED));
+        assert!(position(&s, &made[2]).coincides(center + delta - Vec3::Y, SOLVED));
+        assert!(position(&s, &made[4]).coincides(center + delta * (5.0 / 4.0), SOLVED));
+        assert!(position(&s, &c[1][0]).coincides(Vec3::ZERO, SOLVED));
+        assert!(ends(&s, &c[first][0]).1.coincides(position(&s, &made[2]), SOLVED));
+        let original = s.entity(entity_id(&s, &c[first + 1][0])).geometry.arc();
+        assert_eq!(s.point(original.end).position, Vec3::new(-5.0, 5.0, 0.0));
+        let mut too_big = curved_corner(false, false);
+        too_big.push(fillet(5.0));
+        assert!(matches!(empty().edit(&too_big), Err(SketchError::Degenerate(_))));
+    }
+
+    #[test]
+    fn two_arcs_can_be_rounded_at_a_shared_or_a_pair_of_coincident_ends() {
+        for split in [false, true] {
+            let mut edits = curved_corner(true, split);
+            let (before, _) = empty().edit(&edits).expect("two quarter circles");
+            assert_eq!(before.fillet_partners().len(), if split { 2 } else { 0 });
+            edits.push(fillet(1.0));
+            let (s, c) = empty().edit(&edits).expect("an Arc tangent to the two circles");
+            assert!(s.fillet_partners().is_empty());
+            let made = c.last().expect("the fillet");
+            let center = position(&s, &made[1]);
+            assert!((center.dist(Vec3::Y * 6.0) - 5.0).abs() < SOLVED);
+            assert!((center.dist(-Vec3::X * 5.0) - 4.0).abs() < SOLVED);
+            assert_eq!(s.entities().count(), 3);
+        }
+    }
+
+    #[test]
+    fn separate_ends_do_not_merge_across_a_gap_or_through_a_branch() {
+        let mut gap = curved_corner(false, true);
+        gap[1] = SketchEdit::AddPoint {
+            position: Vec3::X * LINEAR_RESOLUTION * 2.0,
+        };
+        assert!(empty().edit(&gap).expect("a gap").0.fillet_partners().is_empty());
+        let mut branch = curved_corner(false, true);
+        let extra = branch.len();
+        branch.push(SketchEdit::AddPoint { position: -Vec3::Y });
+        branch.push(SketchEdit::AddEntity {
+            geometry: EntityGeometry::Line(LineEntity {
+                start: created(1, 0),
+                end: created(extra, 0),
+            }),
+            construction: false,
+        });
+        assert!(empty().edit(&branch).expect("a branch").0.fillet_partners().is_empty());
     }
 
     /// The ends of a line.

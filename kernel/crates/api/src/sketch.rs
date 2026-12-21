@@ -38,10 +38,9 @@ use pm_protocol::sketch::{
 use pm_sketch::{
     ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CurveOnFaces, Derivation,
     DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve,
-    EntityGeometry, EntityId, FILLET_CREATES, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
-    ValueConstraint as V, snap_points,
+    EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G, InterpolatingSplineEntity,
+    LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef,
+    SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -1018,8 +1017,8 @@ pub fn snap_point_views(
 }
 
 /// How many objects an operation creates, if that is known before the sketch applies it: one for the additions but that
-/// of a spline, as many as its kind says for a shape and a fillet, none for the operations that only change or remove;
-/// `Split`, `Trim`, `Extend` and `Derive` create as many objects as the geometry gives, `ShowHandle` two or none, a
+/// of a spline, as many as its kind says for a shape, none for the operations that only change or remove;
+/// `Fillet`, `Split`, `Trim`, `Extend` and `Derive` depend on the geometry, `ShowHandle` creates two or none, a
 /// spline added the legs it lacks after itself, and the edits of a spline's form the points and legs its new form takes.
 fn creates(op: &SketchOp) -> Option<u32> {
     match op {
@@ -1028,7 +1027,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
             ..
         } => None,
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
-        SketchOp::Fillet { .. } => Some(FILLET_CREATES as u32),
+        SketchOp::Fillet { .. } => None,
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
             Some(shape.created() as u32)
@@ -1693,9 +1692,11 @@ pub fn sketch_view(
     writer: &mut EnvelopeWriter,
 ) -> SketchView {
     let analysis = sketch.analysis();
+    let partners = sketch.fillet_partners();
     let points = sketch
         .points()
-        .map(|(_, p)| SketchPointView {
+        .map(|(id, p)| SketchPointView {
+            fillet_partner: partners.get(&id).map(|&other| names.id(&sketch.point(other).name)),
             name: names.id(&p.name),
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),

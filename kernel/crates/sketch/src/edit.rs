@@ -229,10 +229,12 @@ pub enum SketchEdit {
         /// The two ends, each a curve and one of its end points.
         ends: [BridgeEnd<SketchRef, SketchRef>; 2],
     },
-    /// Round the corner where two lines end by an arc of `radius` tangent to both; the lines end where it touches
-    /// them, and the corner stays on both straight lines. Creates the arc, its centre, its start (on the line with the
+    /// Round the corner of two Lines or Arcs with a tangent Arc of `radius`. Distinct coincident ends of an
+    /// unbranched corner merge at the selected Point. The corner stays on the supporting curves.
+    /// Creates the Arc, its centre, its start (on the curve with the
     /// smaller ID), its middle and its end, then the two `Tangent`, the two `PointOnCurve` of the corner and the
-    /// `Radius`. The same in the planar and the spatial sketch.
+    /// `Radius`. A shortened Arc with a referenced midpoint adds a new midpoint and a relation of the
+    /// original Point to its circle.
     Fillet {
         /// The corner point.
         corner: SketchRef,
@@ -1231,7 +1233,7 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Derived`] for two held points; [`SketchError::Degenerate`] for an entity whose points would
     /// coincide, and with `remove` for a point and its own copy on another turn, which never lie at one place.
-    fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
+    pub(crate) fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
             return Ok(());
         }
