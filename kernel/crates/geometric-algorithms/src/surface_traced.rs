@@ -7271,23 +7271,42 @@ impl<'s> Search<'s> {
         first
     }
 
-    /// True if `p` lies within the tolerance of a pole that ends the range of one of the surfaces.
-    ///
-    /// # Cost
-    /// An evaluation of a surface per side of a range that is a pole.
-    fn at_pole(&self, p: &GuidePoint) -> bool {
+    /// The poles that bound the two search ranges. A parameter along a collapsed side comes from `p`.
+    /// Each pole costs one Surface evaluation.
+    fn range_poles(&self, p: GuidePoint) -> impl Iterator<Item = (&'s Surface, Vec3)> + '_ {
         [(Side::A, self.a), (Side::B, self.b)]
             .into_iter()
             .enumerate()
-            .any(|(i, (side, surface))| {
+            .flat_map(move |(i, (side, surface))| {
                 let (range, at) = (self.uv(side), p.uv(side));
                 let bounds = [range.min.x, range.max.x, range.min.y, range.max.y];
-                bounds.into_iter().enumerate().any(|(index, bound)| {
-                    let pole = at.with_component(index / 2, bound);
-                    self.limits[i][index] == Some(DomainLimit::Pole)
-                        && surface.eval(pole.x, pole.y).coincides(p.position, self.tol)
-                })
+                bounds
+                    .into_iter()
+                    .enumerate()
+                    .filter(move |&(index, _)| self.limits[i][index] == Some(DomainLimit::Pole))
+                    .map(move |(index, bound)| {
+                        let pole = at.with_component(index / 2, bound);
+                        (surface, surface.eval(pole.x, pole.y))
+                    })
             })
+    }
+
+    /// True if `p` lies within the tolerance of a pole that ends the range of one of the surfaces.
+    fn at_pole(&self, p: &GuidePoint) -> bool {
+        self.range_poles(*p)
+            .any(|(_, pole)| pole.coincides(p.position, self.tol))
+    }
+
+    /// A spherical pole inside the crossing zone that lies on both patches with parallel normals.
+    /// The longitude at the pole is free. The last regular candidate still supplies the second order.
+    fn crossing_pole(&self, p: GuidePoint, radius: f64) -> Option<GuidePoint> {
+        self.range_poles(p).find_map(|(surface, pole)| {
+            if !matches!(surface, Surface::Sphere(_)) || !pole.coincides(p.position, radius) {
+                return None;
+            }
+            let at = self.through(pole);
+            (self.meets(&at) && self.tangent(&at).is_none()).then_some(at)
+        })
     }
 
     /// For a branch leaving the range at `q` on `rim`, the foot of the nearest hint on `curve` in the
@@ -7703,18 +7722,20 @@ impl<'s> Search<'s> {
                         j += 1;
                     }
                 }
-                if let Some(hint) = self.touching_hint(hints, p.position, |x| within_bound(x.dist(p.position), radius))
-                {
-                    c.point = hint;
-                } else if let Some(known) = self.on_known_branch(hints, &c.point, radius) {
+                let confirmed = self
+                    .touching_hint(hints, p.position, |x| within_bound(x.dist(p.position), radius))
+                    .or_else(|| self.on_known_branch(hints, &c.point, radius));
+                let p = if let Some(known) = confirmed {
                     c.point = known;
-                }
-                let p = c.point;
+                    known
+                } else {
+                    self.crossing_pole(c.point, radius).unwrap_or(c.point)
+                };
                 self.step_classify(&p, "Junction", "Q indefinite: two branches cross, four half directions");
                 // A crossing that cannot be resolved leaves the branches as they were traced, and the regions its
                 // half branches found go with it: the crossing is one undecided region.
                 let (kept, found) = (branches.clone(), self.uncertain.borrow().len());
-                let resolved = match self.crossing(&c, radius, &crossings, branches, points.len()) {
+                let resolved = match self.crossing(&c, p, radius, &crossings, branches, points.len()) {
                     Ok(resolved) => resolved,
                     Err(IntersectionError::NotConverged(_)) => {
                         *branches = kept;
@@ -8014,13 +8035,14 @@ impl<'s> Search<'s> {
     fn crossing(
         &self,
         c: &Candidate,
+        p: GuidePoint,
         radius: f64,
         crossings: &[(Vec3, f64, usize)],
         branches: &mut Vec<Raw>,
         junction: usize,
     ) -> Result<Resolved, IntersectionError> {
-        let p = c.point;
-        let halves = self.crossing_directions(&p);
+        // The directions and reach use the regular chart, even when the common end is a pole.
+        let halves = self.crossing_directions(&c.point);
         if halves.is_empty() {
             return Err(IntersectionError::NotConverged(p.position));
         }
@@ -8028,7 +8050,7 @@ impl<'s> Search<'s> {
             point: p,
             halves,
             radius,
-            reach: self.reaches(&p).0,
+            reach: self.reaches(&c.point).0,
         };
         let (halves, reach, fixed) = (&at.halves, at.reach, at.fixed());
         // The directions in which the ends at the crossing leave it.
@@ -10108,6 +10130,24 @@ mod tests {
                 x.branches.iter().any(|b| project(&b.curve, tip, b.t0, b.t1).1 < tol),
                 "{tip:?}"
             );
+        }
+    }
+
+    #[test]
+    fn both_lobes_reach_the_pole_when_it_is_the_point_of_tangency() {
+        let (sphere, x) = polar_lobes(0.0);
+        let pole = -Vec3::Z * SOLVED_RADIUS;
+        assert_eq!(x.points.len(), 1);
+        assert_eq!(x.points[0].kind, PointKind::Junction);
+        assert!(x.points[0].position.coincides(pole, TOL));
+        assert_eq!(x.branches.len(), 2);
+        for b in &x.branches {
+            assert_eq!(b.ends, BranchEnds::Open(0, 0));
+            for t in [b.t0, b.t1] {
+                assert!(b.curve.eval(t).coincides(pole, TOL));
+                let uv = b.pcurve_a.eval(t);
+                assert!(sphere.eval(uv.x, uv.y).coincides(pole, TOL));
+            }
         }
     }
 
