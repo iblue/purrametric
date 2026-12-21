@@ -1,0 +1,12 @@
+description = "Close a 1 mm Fillet on the drafted rib between two earlier rounds. Each terminal section passes through its Vertex."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 144
+edges = 355
+vertices = 214
+genus = 5
+volume = 59015.275252936306
+area = 58926.65062694297
+centroid = [0.22416963103522747, -22.30196696553078, 19.042763448792115]

@@ -30,6 +30,20 @@ Check that every open end has the supports and an available wall or mitre before
 
 This costs a pass over the ends and at most four lookups in the map of candidate caps per crossing. The map and the list of walls are linear in the number of open ends. Deferring the decision on crossings can cost an extra wall intersection where the cap ultimately fails validation.
 
+## Where a Fillet closes against an earlier round
+
+The last section of the moving ball need not pass through the Vertex at the guide parameter of that Vertex. In particular, the ball can move obliquely to the guide near a tangent end. The [section search](../kernel/crates/operations/src/blend/trace.rs) uses the signed distance from the Vertex to the section plane, positive toward the interior of the Edge.
+
+| End condition | Search |
+| --- | --- |
+| The section closes in a point and the miss is within the minimum feature size | The Vertex holds the point. |
+| A closing Edge is required and the plane misses inward by more than the Edge tolerance | Solve for the plane through the Vertex even if the remaining trim is shorter than the minimum Edge length. |
+| The miss requires continuing a run-out past the Edge | Keep the endpoint only within the minimum feature size. Refuse a larger miss. |
+
+The distance trimmed off the guide creates no new Edge. The closing Edge itself must satisfy the minimum size test. At its fixed end use the largest distance to the contact Curve and the two lifted PCurves, bounded below by the contact and Vertex tolerances. The extra cost is two Surface evaluations at a closing Edge. The plane search uses the same bounded bracket and bisection as for a longer trim.
+
+When two events on a spring belong to one corner, removing the intervening Curve requires a separate check. An interval whose arc length plus the smaller endpoint distance fits in the corner is contained in its tolerance ball. An unresolved length or a longer interval keeps the Curve. This costs a length measurement only for a return to the same corner. The [drafted rib](../kernel/parts/bugs/close-a-rib-fillet-at-the-end-of-two-earlier-rounds.test.toml) has two short closing Edges between earlier rounds.
+
 ## Contracts through sewing
 
 **Sections.** At every parameter t, compare C(t) with S(P(t)), where P is the returned PCurve. On a generator the displacement is affine and its norm is largest at an endpoint. A projection to a point cannot define a Line2. On a parallel of a Surface of revolution the displacement is a + b cos t + d sin t. Its squared length is the sum of two sinusoids, one at t and one at 2t, including the constant term. Adding their range bounds covers the whole arc. If the proposed section cannot meet the tolerance, the existing intersection algorithms decide. The same distance at equal parameters measures the second Lane of a cross Curve on either a blend or a spherical corner.

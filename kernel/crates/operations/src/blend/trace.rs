@@ -2080,8 +2080,9 @@ fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 
 /// How far the section through the terminal Vertex may move from the Edge end.
 /// The contact walk supplies the retained range and the plane tolerance of a free end.
 enum SectionSearch {
-    /// A closing contact can trim the original interval only.
-    RunOut,
+    /// A closing contact can trim the original interval only. A closing Edge needs its
+    /// near spring at the Vertex even when the remaining trim is below the minimum Edge length.
+    RunOut { section: bool },
     /// Two free contacts can reach the Vertex on the trace or close by an oblique cut at a data limit.
     Free { range: (f64, f64), tolerance: f64 },
 }
@@ -2121,7 +2122,8 @@ fn closing_place(
     }
     let half = (e.t1() - e.t0()) / 2.0;
     let (forward, reach) = match search {
-        SectionSearch::RunOut => {
+        SectionSearch::RunOut { section: true } if classify(at_end, tol) == Comparison::Greater => (true, half),
+        SectionSearch::RunOut { .. } => {
             let largest = e.largest_tolerance();
             match compare_with_tolerance(at_end.abs(), MIN_FEATURE_FACTOR * largest, largest) {
                 Comparison::Less | Comparison::Within => return Ok(end),
@@ -4912,7 +4914,9 @@ fn trace_guided(
                     &blends[i].blended,
                     k,
                     world.vertex(v).point(),
-                    SectionSearch::RunOut,
+                    SectionSearch::RunOut {
+                        section: matches!(blends[i].run_outs[k], Some(RunOut::Section(_))),
+                    },
                 )?);
             }
         }
@@ -9327,7 +9331,21 @@ impl<'w> Builder<'w> {
                         (_, PieceEnd::Corner(c)) => spheres[c].touch(piece.supports[side]),
                         (CornerOn::Edge(..) | CornerOn::Nothing, _) => p,
                     };
-                    *corner = self.corners.add(at, tol + at.dist(p), on);
+                    // A closing Edge can be close to the minimum length. Bound its fixed end by the
+                    // actual contact and both lifted PCurves instead of adding the entire contact
+                    // tolerance to the distance from the Vertex.
+                    let bound = match (ends[i][k], &piece.contacts[side]) {
+                        (PieceEnd::RunOut(_, Some(far)), Some(contact)) if side != far => {
+                            let a = contact.on_support.eval(u);
+                            let b = contact.on_blend.eval(u);
+                            let support = self.world.face(piece.supports[side]).surface();
+                            [p, support.eval(a.x, a.y), piece.blended.surface.eval(b.x, b.y)]
+                                .into_iter()
+                                .fold(tol, |bound, x| larger_tolerance(bound, at.dist(x)))
+                        }
+                        _ => tol + at.dist(p),
+                    };
+                    *corner = self.corners.add(at, bound, on);
                 }
                 let kind = match ends[i][k] {
                     PieceEnd::Joint(..) | PieceEnd::Corner(_) => SheetCurveKind::Cross,
@@ -13857,10 +13875,33 @@ impl<'w> Builder<'w> {
                 [corners[0][side], corners[1][side]],
                 meets,
             )?;
-            // A segment from a corner back to itself over no length is the place of that corner, not a curve: a
-            // crossing in a point of the support, where a corner of the same contact curve already stands. An edge has
-            // a length; the corner alone joins its neighbours.
-            out.retain(|s| s.start != s.end || !same_parameter(s.t0, s.t1));
+            // The same corner can occur twice when a spring crosses a rim at its end. Preserve a
+            // closed Curve unless the entire interval lies in the corner. The distance from one
+            // endpoint plus the arc length bounds the distance of every point of the interval.
+            out.retain(|s| {
+                if s.start != s.end {
+                    return true;
+                }
+                if same_parameter(s.t0, s.t1) {
+                    return false;
+                }
+                let corner = &self.corners.corners[s.start];
+                let curve = &piece.contact(side).curve;
+                if curve.is_longer_than(s.t0, s.t1, corner.tol) {
+                    return true;
+                }
+                let gap = smaller_exact(
+                    corner.position.dist(curve.eval(s.t0)),
+                    corner.position.dist(curve.eval(s.t1)),
+                    "either endpoint gives an upper bound on the distance along the Curve",
+                );
+                !curve
+                    .length(s.t0, s.t1)
+                    .is_ok_and(|length| match classify(gap + length, corner.tol) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    })
+            });
         }
         // The two contacts of a capped band can occupy disjoint intervals, both beyond the original Edge.
         // Each cap limits the test on each side at that contact's own end. An uncapped extension belongs to
