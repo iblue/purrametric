@@ -271,7 +271,8 @@ pub trait OperationsWorld {
     ///
     /// The Edges of the fill keep the Curves of the pieces, so Knit joins the fill with the sheets beside it.
     /// Between open chains a terminal Edge can be shortened to the unique loose end on its interior when its
-    /// other end is attached. The source Edge stays whole. A single open chain closes by a straight segment.
+    /// other end is attached. The source Edge stays whole. A single open chain closes along a short portion
+    /// of an adjacent free Edge when unique and otherwise by a straight segment.
     ///
     /// # Parameters
     /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.

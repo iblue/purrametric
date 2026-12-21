@@ -27,12 +27,13 @@ Use the selected ranges and join their endpoints within the sum of endpoint tole
 | After including short boundary gaps | Action |
 |---|---|
 | All chains closed | Keep the selected ranges. |
-| One open chain and no others | Join the loose ends by a straight segment with G0 continuity. |
+| One open chain and no others, a loose Vertex and a unique short segment along an incident free Edge to the other terminal | Keep that segment with the lesser continuity of the two ends. |
+| One open chain and no others, no unique short segment | Join the loose ends by a straight segment with G0 continuity. |
 | Several open chains and a loose end projects inside the terminal Edge of another chain | Keep the interval from the attached end to the projection when both terminals have a unique match. |
 | Both ends of the candidate Edge loose, or projection outside tolerance or at an endpoint | Keep the selected range. |
 | A terminal participates in competing joins | Leave the chains open and report the gap. |
 
-Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A closed contour needs no projections.
+Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A gap shorter than a thousandth of the selected length can follow part of a free Edge, subject to the same limit on arc length as for a path of whole Edges. Project the opposite terminal once per unused incident free Edge and require the foot to meet its corner alone. In the tolerance zone of the length limit, use the straight segment. A closed contour needs no projections.
 
 ### 1. One energy over one space
 

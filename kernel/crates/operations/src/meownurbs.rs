@@ -10,7 +10,7 @@
 //! | 1 Pieces | every edge with its curve, range, ends and its lane where it bounds one face; every curve with its ends |
 //! | 2 Slivers | gaps between the chosen edges along the boundary of their body, too short to pick, are taken in |
 //! | 3 Chains | the pieces joined at their ends, with an overhanging Edge trimmed at a unique terminal of another chain |
-//! | 4 Closing | one open chain is closed by a line between its ends; one or two closed chains are filled |
+//! | 4 Closing | one open chain closes by a short portion of a free Edge or a line between its ends |
 //! | 5 Direction | every chain runs against the lane of its first edge that bounds one face (the fill continues it) |
 //! | 6 Plane | a planar chain whose faces beside the plane keeps the continuity of, without guides, is a planar face |
 //! | 7 The fill | the surface by meowNURBS or the thin plate, then per piece its curve on the surface, and the sheet |
@@ -38,7 +38,8 @@ use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec3, compare_exact, exceeds_local_tolerance, is_sliver, larger_tolerance,
+    Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec3, compare_exact, compare_with_tolerance,
+    exceeds_local_tolerance, is_sliver, larger_tolerance,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
@@ -146,6 +147,28 @@ struct End {
 }
 
 impl End {
+    /// Project this loose end to the strict interior of a Curve range. Its foot at the Edge tolerance
+    /// must meet this corner alone. One projection and at most one comparison per corner.
+    fn interior_foot(
+        &self,
+        curve: &Curve,
+        (lo, hi): (f64, f64),
+        tol: f64,
+        corners: &Corners,
+        corner: usize,
+    ) -> Option<(f64, End)> {
+        let (t, _) = curve.project(self.point, lo, hi);
+        if is_sliver(lo, t) || is_sliver(t, hi) {
+            return None;
+        }
+        let foot = End {
+            point: curve.eval(t),
+            vertex: None,
+            tol,
+        };
+        (corners.unique(foot.piece_end()) == Some(corner)).then_some((t, foot))
+    }
+
     /// The end as the chains of a boundary take it.
     fn piece_end(&self) -> PieceEnd {
         PieceEnd {
@@ -207,8 +230,8 @@ pub(crate) fn fill(
         Faired::ThinPlate => (&[], 0.0),
     };
     let mut parts: Vec<Part> = pieces.iter().map(|piece| part_of(world, piece)).collect();
-    with_slivers(world, &mut parts);
-    let chains = chains_of(&mut parts)?;
+    let reach = with_slivers(world, &mut parts);
+    let chains = chains_of(world, &mut parts, reach)?;
     let chains = match chains.len() {
         1 | 2 => chains,
         _ => return Err(MeowError::TooManyChains),
@@ -366,7 +389,8 @@ fn edge_part(world: &World, edge: EdgeId, (t0, t1): (f64, f64), source: Name, co
 /// from each loose end (an end of a part at a vertex that no end of another part meets, [`Corners::of`]) the shortest
 /// way over boundary edges not among them to a vertex at another loose end, within [`SLIVER_REL`] of the parts'
 /// length. An edge taken in asks for the lesser continuity of the two parts whose ends its way joins.
-fn with_slivers(world: &World, parts: &mut Vec<Part>) {
+/// Returns the length limit for a remaining gap ending inside an Edge, or None without a loose Vertex.
+fn with_slivers(world: &World, parts: &mut Vec<Part>) -> Option<f64> {
     let corners = corners_of(parts);
     // per loose end: its vertex, its corner, its part
     let loose: Vec<(VertexId, usize, usize)> = (0..parts.len())
@@ -378,7 +402,7 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
         })
         .collect();
     if loose.is_empty() {
-        return;
+        return None;
     }
     let length = |p: &Part| p.curve.length(p.t0, p.t1).unwrap_or(0.0);
     let reach = SLIVER_REL * parts.iter().map(length).sum::<f64>();
@@ -445,6 +469,7 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
             }
         }
     }
+    Some(reach)
 }
 
 /// Trim a terminal Edge to a loose end of a different chain. Its attached end fixes which portion to keep.
@@ -470,19 +495,12 @@ fn trim_overhangs(parts: &mut [Part], chains: &[Chained], corners: &Corners) -> 
             if other == chain {
                 continue;
             }
-            let point = parts[j].ends[usize::from(side)].point;
-            let (t, _) = part.curve.project(point, part.t0, part.t1);
-            if is_sliver(part.t0, t) || is_sliver(t, part.t1) {
+            let target = parts[j].ends[usize::from(side)];
+            let Some((t, foot)) =
+                target.interior_foot(&part.curve, (part.t0, part.t1), part.tol, corners, corners.at(j, side))
+            else {
                 continue;
-            }
-            let foot = End {
-                point: part.curve.eval(t),
-                vertex: None,
-                tol: part.tol,
             };
-            if corners.unique(foot.piece_end()) != Some(corners.at(j, side)) {
-                continue;
-            }
             if used[a] || used[b] {
                 return false;
             }
@@ -513,17 +531,67 @@ fn joined(parts: &[Part], corners: &Corners) -> Result<Vec<Chained>, MeowError> 
     })
 }
 
-/// The parts joined into chains at their ends ([`Corners::chains`]); an open chain is closed by a line between its ends
-/// (a part of its own, in position only).
+/// A short portion of a free Edge that joins the two loose ends. One terminal is a Vertex of that
+/// Edge, the other projects into its interior. Return the portion only when there is a unique choice,
+/// with its direction from the end of the chain to the start.
+fn closing_sliver(
+    world: &World,
+    parts: &[Part],
+    open: &Chained,
+    corners: &Corners,
+    reach: f64,
+) -> Option<(Part, bool)> {
+    let [first, last] = open.terminals();
+    let mut found = None;
+    for ((i, side), (j, other), from_last) in [(last, first, true), (first, last, false)] {
+        let Some(v) = parts[i].ends[usize::from(side)].vertex else {
+            continue;
+        };
+        let target = parts[j].ends[usize::from(other)];
+        for edge in world.vertex(v).edges() {
+            if edge.lanes().count() != 1 || parts.iter().any(|p| p.edge == Some(edge.id())) {
+                continue;
+            }
+            let Some((t, _)) = target.interior_foot(
+                edge.curve(),
+                (edge.t0(), edge.t1()),
+                edge.tolerance(),
+                corners,
+                corners.at(j, other),
+            ) else {
+                continue;
+            };
+            let along = edge.start().is_some_and(|start| start.id() == v);
+            let range = if along { (edge.t0(), t) } else { (t, edge.t1()) };
+            let Ok(length) = edge.curve().length(range.0, range.1) else {
+                continue;
+            };
+            if compare_with_tolerance(length, reach, LINEAR_RESOLUTION) != Comparison::Less {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            let name = edge.name().cloned().unwrap_or_else(|| parts[i].source.clone());
+            let continuity = parts[i].continuity.min(parts[j].continuity);
+            found = Some((edge_part(world, edge.id(), range, name, continuity), along == from_last));
+        }
+    }
+    found
+}
+
+/// Join the parts at their ends. Complete one remaining open chain along a short portion of a free Edge
+/// or by a straight segment in position only.
 ///
 /// # Errors
 /// [`MeowError::NotAChain`] where more than two ends meet; [`MeowError::NotClosed`] where a chain stays open (two
 /// chains of which one is open).
-fn chains_of(parts: &mut Vec<Part>) -> Result<Vec<Chain>, MeowError> {
-    let corners = corners_of(parts);
+fn chains_of(world: &World, parts: &mut Vec<Part>, reach: Option<f64>) -> Result<Vec<Chain>, MeowError> {
+    let mut corners = corners_of(parts);
     let mut chained = joined(parts, &corners)?;
     if chained.iter().filter(|c| !c.closed).nth(1).is_some() && trim_overhangs(parts, &chained, &corners) {
-        chained = joined(parts, &corners_of(parts))?;
+        corners = corners_of(parts);
+        chained = joined(parts, &corners)?;
     }
     let chain = |c: &Chained| -> Chain { c.steps.iter().map(|&(part, back)| (part, !back)).collect() };
     match chained.iter().position(|c| !c.closed) {
@@ -538,6 +606,14 @@ fn chains_of(parts: &mut Vec<Part>) -> Result<Vec<Chain>, MeowError> {
             }
             let source = parts[a].source.clone();
             let mut closed = chain(open);
+            if let Some(reach) = reach
+                && compare_with_tolerance(len, reach, LINEAR_RESOLUTION) != Comparison::Greater
+                && let Some((part, forward)) = closing_sliver(world, parts, open, &corners, reach)
+            {
+                closed.push((parts.len(), forward));
+                parts.push(part);
+                return Ok(vec![closed]);
+            }
             parts.push(Part {
                 curve: Curve::Line(Line::new(p.point, (q.point - p.point) * (1.0 / len))),
                 t0: 0.0,

@@ -219,9 +219,8 @@ fn a_boundary_off_every_plane_is_filled_through_its_curves() {
     );
 }
 
-#[test]
-fn an_open_chain_is_closed_by_a_line_between_its_ends() {
-    let mut world = World::new();
+/// The half disc above the x axis, closed along its diameter.
+fn half_disc(world: &mut World) -> BodyId {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let half = MeowPiece {
         source: MeowSource::Curve(BoundaryCurve {
@@ -233,8 +232,49 @@ fn an_open_chain_is_closed_by_a_line_between_its_ends() {
         }),
         continuity: Continuity::G0,
     };
-    let sheet = world.meow_fill(&[half], &[], 0.0, named).expect("a half disc");
+    world.meow_fill(&[half], &[], 0.0, named).expect("a half disc")
+}
+
+#[test]
+fn an_open_chain_is_closed_by_a_line_between_its_ends() {
+    let mut world = World::new();
+    let sheet = half_disc(&mut world);
     assert_eq!(world.body(sheet).edges().count(), 2);
+}
+
+#[test]
+fn only_a_short_gap_closes_on_the_arc_past_the_end_of_the_diameter() {
+    let mut world = World::new();
+    let disc = half_disc(&mut world);
+    let diameter = edge_near(&world, disc, Vec3::ZERO);
+    let radius = 5.0;
+    for sign in [-1.0, 1.0] {
+        let start = Vec3::X * (-sign * radius);
+        let top = Vec3::Y * radius;
+        // The contour is about 24 mm long. Its short arc is 0.005 mm and the long one 0.1 mm.
+        for (arc, follow) in [(0.005, true), (0.1, false)] {
+            let angle = arc / radius;
+            let end = Vec3::new(sign * cos(angle), sin(angle), 0.0) * radius;
+            let mut pieces = [
+                whole(&world, diameter, Continuity::G0),
+                line(start, top, 1),
+                line(top, end, 2),
+            ];
+            for _ in 0..pieces.len() {
+                let fill = world.meow_fill(&pieces, &[], 0.0, named).expect("a closed contour");
+                let rim = world.body(fill);
+                assert_eq!(rim.edges().count(), 4);
+                let mut arcs = rim.edges().filter(|e| matches!(e.curve(), Curve::Circle(_)));
+                if follow {
+                    let edge = arcs.next().expect("the part of the arc up to the loose end");
+                    let length = edge.curve().length(edge.t0(), edge.t1()).expect("an arc");
+                    assert!((length - arc).abs() < LINEAR_RESOLUTION);
+                }
+                assert!(arcs.next().is_none());
+                pieces.rotate_left(1);
+            }
+        }
+    }
 }
 
 #[test]

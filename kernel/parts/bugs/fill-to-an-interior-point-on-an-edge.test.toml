@@ -1,0 +1,28 @@
+description = "Fill across separate sheets. A split line ends on the interior of a longer Edge, leaving one short gap to close."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 22
+vertices = 14
+genus = 0
+area = 37418.75187533383
+
+[[bodies]]
+name = "MeowNurbs 5 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 649.1952498412309
+
+[[bodies]]
+name = "MeowNurbs 6 · Body()"
+shells = 1
+faces = 1
+edges = 12
+vertices = 12
+genus = 0
+area = 92.57784725959378
