@@ -30,6 +30,20 @@ Check that every open end has the supports and an available wall or mitre before
 
 This costs a pass over the ends and at most four lookups in the map of candidate caps per crossing. The map and the list of walls are linear in the number of open ends. Deferring the decision on crossings can cost an extra wall intersection where the cap ultimately fails validation.
 
+## Where the inner wall of an opening can continue
+
+A rounded rim removes a strip from a support. The turn of each Edge between the strip and a wall determines which kind of band can expose a continuation of that wall. A convex rim can expose it to a concave band and a concave rim to a convex band. A smooth Edge supplies no such evidence. Collect both possibilities per original Face before intersecting the band. On an offset wall, the base can reach a centre of curvature beyond its trim. Its offset can then fold back into the search. Use the following bounds for an Offset Surface. Other Surfaces keep their ordinary search.
+
+| Exposure across the strip | Search for the wall |
+| --- | --- |
+| The band can expose the wall, including a wall with both turns | Include the continuation within reach of the band. |
+| Only the opposite kind of band could expose it | Keep the trimmed parameter box with the allowance for both local tolerances. The old wall recedes. |
+| No turn settles the question | Keep the ordinary adjacent wall search, including its retry when the cut leaves the search range. |
+
+The distinction matters on the [hollow Loft](../kernel/parts/bugs/round-the-circular-mouth-of-a-hollow-loft-past-its-wall.test.toml). The outer round crosses the four inner Faces. Extending an offset Face by the diameter of a band can repeat part of its generating arc beyond the adjacent Faces. Two branches then pass through the same spatial neighbourhood on different parts of the Surface. Only the branch on the old wall can bound the retained solid.
+
+The test uses the two existing flags per wall and the same ordered lookup as the adjacency check. A receding offset wall needs one search within its own range. Other walls retain the cost of the general search.
+
 ## Extending an intersection on a plane
 
 The [continuation of an Edge](../kernel/crates/face-algorithms/src/lower.rs) seeds its position and derivatives from three Curves. A Lane on a plane may have been fitted independently. Its PCurve can be cubic while the intersection in space is quintic. A common endpoint and tangent alone cannot join these as consecutive spans of a single spline.

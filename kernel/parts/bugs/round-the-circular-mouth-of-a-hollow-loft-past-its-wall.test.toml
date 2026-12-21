@@ -1,0 +1,12 @@
+description = "Round the circular opening of a hollow Loft at twice its wall thickness. The Fillet crosses four offset Faces, each with a separate trim on the inner wall."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 16
+edges = 40
+vertices = 25
+genus = 1
+volume = 167414.44802583609
+area = 45105.23927567335
+centroid = [67.25190799583694, -11.139270814030887, 18.605337545411885]

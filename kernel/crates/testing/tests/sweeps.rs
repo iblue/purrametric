@@ -1042,6 +1042,29 @@ fn the_contact_of_a_round_follows_the_split_lower_rim_at_the_height_of_the_extru
 }
 
 #[test]
+fn a_round_crosses_the_inner_wall_of_a_loft_on_the_trimmed_offset_faces() {
+    // At the small end the wall is 8 mm thick. As the radius grows, the round
+    // reaches the four inner Faces at different stations along the circular guide.
+    const WALL: f64 = 8.0;
+    const LARGE: f64 = 2.0 * WALL;
+    const STEP: f64 = WALL / 8.0;
+    const RADII: [f64; 7] = [
+        WALL - STEP,
+        WALL,
+        WALL + STEP,
+        1.5 * WALL,
+        LARGE - STEP,
+        LARGE,
+        LARGE + STEP,
+    ];
+    let test = part_test("bugs/round-the-circular-mouth-of-a-hollow-loft-past-its-wall");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 1", &RADII)
+        .expect("the part has one round at the mouth of the Loft");
+    assert_builds_following(&points, 1, Volume::Falls);
+}
+
+#[test]
 fn the_contact_beside_a_tangent_end_keeps_the_same_faces_as_its_radius_changes() {
     // At a millimetre the contact comes back within tolerance of its guide. Sample both sides of that radius.
     const RADIUS: f64 = 1.0;

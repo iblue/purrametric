@@ -859,7 +859,14 @@ pub(super) fn boundary<'a>(
                 || face
                     .lanes()
                     .any(|l| l.edge().lanes().any(|o| piece.supports.contains(&o.face().id())));
-            let grows = beside && may_grow.contains_key(&f);
+            // The offset is regular on its Face. Beyond a focal point it may cover the
+            // wall again on another branch. Stop at the original bounds when only the
+            // opposite sector can expose the continuation across the strip.
+            let exposure = may_grow.get(&f);
+            let shrinks = matches!(face.surface(), Surface::Offset(_))
+                && exposure
+                    .is_some_and(|sectors| sectors[usize::from(!piece.convex)] && !sectors[usize::from(piece.convex)]);
+            let grows = beside && !shrinks && exposure.is_some();
             let near = if grows {
                 space
             } else {
@@ -1065,6 +1072,7 @@ pub(super) fn boundary<'a>(
                     }
                 }
                 if within_reach
+                    || shrinks
                     || !beside
                     || !leaves_its_range(piece, face, &x).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
                 {
