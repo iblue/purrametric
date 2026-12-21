@@ -56,7 +56,7 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     AtDistance, BranchEnds, BranchGuess, Contact, Hints, LiftedCurve, MeetingPoint, Orientation, PROJECTION_TARGET,
-    SearchRegion,
+    SearchRegion, SurfaceOffset,
 };
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
@@ -705,6 +705,21 @@ struct FacePlan {
 }
 
 impl FacePlan {
+    /// The plan of an offset over `region` in the parameters of the offset.
+    fn over(moving: &Moving, found: SurfaceOffset, region: Box2) -> FacePlan {
+        FacePlan {
+            region,
+            surface: found.surface,
+            carry: moving.carry,
+            shift: found.shift,
+            signed: moving.signed,
+            facing: moving.facing,
+            identity: moving.identity,
+            on_own: moving.on_own,
+            deviation: found.deviation,
+        }
+    }
+
     /// What the image of `old` records of its blend. A parallel Surface of a round has the same centres. It remains
     /// a round where the images of both contacts still join the same Faces. A step at a contact breaks that relation.
     /// On a stationary Surface the section left when a support vanishes keeps its shape as an ordinary Face.
@@ -1299,6 +1314,82 @@ impl Moving {
             identity: image.is_identity(),
             image: image.clone(),
         }
+    }
+
+    /// The offset of a cone trimmed at its narrow end by a planar disc. The sharp ring is the
+    /// intersection of the images. Its old feet may lie beyond the new apex. Only the wide end
+    /// has to survive for the cone to carry the new ring or close over the disc.
+    ///
+    /// Returns no plan for other boundaries or changes of support. A cap at or beyond the
+    /// apex vanishes and its ring closes on the cone through the ordinary gap construction.
+    ///
+    /// # Cost
+    /// For an offset cone, the disc test of its Loops, one closed-form offset and the
+    /// parameter reach of the planned region. Other images take constant time.
+    fn capped_cone(
+        &self,
+        face: FaceRef<'_>,
+        needed: &Needed,
+        index: &BTreeMap<FaceId, usize>,
+        moving: &[Moving],
+        gaps: &Gaps,
+    ) -> Result<Option<FacePlan>, Stop> {
+        if !self.on_own || !matches!(self.surface, Surface::Cone(_)) {
+            return Ok(None);
+        }
+        let discs = face.disc_loops();
+        let Some(lane) = face
+            .loops()
+            .enumerate()
+            .find(|(i, rim)| rim.winding().0 != 0 && discs.contains(i))
+            .and_then(|(_, rim)| rim.lanes().next())
+        else {
+            return Ok(None);
+        };
+        let Some(cap) = lane.partner().map(|other| other.face()) else {
+            return Ok(None);
+        };
+        if !lane.edge().is_ring() || cap.lanes().count() != 1 || !matches!(cap.surface(), Surface::Plane(_)) {
+            return Ok(None);
+        }
+        let Ok(found) = self.surface.offset(self.signed, Box2::from_point(self.own.max)) else {
+            return Ok(None);
+        };
+        let Surface::Cone(cone) = &found.surface else {
+            return Ok(None);
+        };
+        if !gaps.closes(lane.edge().id()) {
+            let Some(&k) = index.get(&cap.id()) else {
+                return Ok(None);
+            };
+            let plane = &moving[k];
+            if !plane.on_own {
+                return Ok(None);
+            }
+            // A plane cutting a closed ring crosses every generator on the same side of the apex.
+            // Its parallel translate does so exactly while the axis meets it ahead of the apex.
+            let normal = plane.surface.normal(0.0, 0.0);
+            let d = normal.dot(plane.surface.eval(0.0, 0.0) - cone.apex()) + plane.signed;
+            let reach = (self.own.max.y - self.own.min.y).abs();
+            let gap = match normal.side_within(cone.frame().z(), reach, lane.edge().tolerance()) {
+                Comparison::Greater => d,
+                Comparison::Less => -d,
+                Comparison::Within => return Ok(None),
+            };
+            match classify(gap, lane.edge().tolerance()) {
+                Comparison::Greater => {}
+                Comparison::Within | Comparison::Less => {
+                    return Err(Stop::Gone(
+                        vec![cap.id()],
+                        Vec::new(),
+                        SkinError::Collapses(lane.edge().id()),
+                    ));
+                }
+            }
+        }
+        let room = needed.widened(&self.surface, needed.room).translated(found.shift);
+        let region = found.surface.domain(room).range;
+        Ok(Some(FacePlan::over(self, found, region)))
     }
 
     /// The image of the face as the points at its distance from its base surface, for one whose foot lies near `near`,
@@ -2823,17 +2914,8 @@ fn face_plan(id: FaceId, moving: &Moving, needed: &Needed) -> Result<FacePlan, S
         .surface
         .offset_with_room(moving.signed, &held, &around)
         .map_err(|_| SkinError::SurfaceEnds(id))?;
-    Ok(FacePlan {
-        region: region.translated(found.shift),
-        surface: found.surface,
-        carry: moving.carry,
-        shift: found.shift,
-        signed: moving.signed,
-        facing: moving.facing,
-        identity: moving.identity,
-        on_own: moving.on_own,
-        deviation: found.deviation,
-    })
+    let region = region.translated(found.shift);
+    Ok(FacePlan::over(moving, found, region))
 }
 
 /// The longer of two distances, as a lever: how far the image of either face moves a point.
@@ -4772,11 +4854,14 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         let face_plans = Trace::span(Span::SkinFaces, Module::Operations, || {
             let mut face_plans = Vec::with_capacity(faces.len());
             for (k, &id) in faces.iter().enumerate() {
-                face_plans.push((id, face_plan(id, &moving[k], &needed[k])?));
+                let plan = match moving[k].capped_cone(world.face(id), &needed[k], &index, &moving, gaps)? {
+                    Some(plan) => plan,
+                    None => face_plan(id, &moving[k], &needed[k]).map_err(Stop::Fails)?,
+                };
+                face_plans.push((id, plan));
             }
             Ok(face_plans)
-        })
-        .map_err(Stop::Fails)?;
+        })?;
         // Faces made one over the band their open rings bound together are one face of the image as well: on one image
         // surface, facing one side. Where their images differ, the gap is not closed.
         for &(id, ref plan) in &face_plans {

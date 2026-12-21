@@ -1,0 +1,104 @@
+{
+  "test": "bugs/thicken-a-cone-past-its-end-disc",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 4,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 216556.9240492945,
+      "area": 57770.910001579876,
+      "centroid": [
+        -1.194218421042284e-12,
+        1.3853602344847557e-15,
+        0.527100151515473
+      ],
+      "min": [
+        -74.0862439081214,
+        -74.08624390812021,
+        -34.84831985624406
+      ],
+      "max": [
+        74.08624390811902,
+        74.08624390812021,
+        70.71649948161566
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))",
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 1 / Line 2))",
+        "Thicken 1 · Front(Hollow 1 · Offset(Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1)))))",
+        "Thicken 1 · Side(Edge(Revolve 1 · Side(Sketch 1 / Circle 1), Hollow 1 · Offset(Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Circle 1))))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 62,
+        "Projections": 7
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 126,
+        "Projections": 7,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 4,
+        "CurveEvaluations": 136,
+        "LeafCopies": 11,
+        "Projections": 7,
+        "SurfaceEvaluations": 171
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 181,
+        "FaceIntersections": 3,
+        "IsolationParts": 26,
+        "LeafCopies": 6,
+        "NewtonSolves": 12,
+        "NewtonSteps": 10,
+        "Projections": 19,
+        "SurfaceEvaluations": 381,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 36,
+        "LeafCopies": 10,
+        "SurfaceEvaluations": 33
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 436,
+        "Fits": 2,
+        "LeafCopies": 6,
+        "MatrixRounds": 8,
+        "NewtonSolves": 5,
+        "NewtonSteps": 12,
+        "NotConverged": 3,
+        "Projections": 26,
+        "SurfaceEvaluations": 691
+      }
+    }
+  ]
+}

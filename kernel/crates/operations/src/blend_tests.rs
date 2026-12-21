@@ -3752,7 +3752,7 @@ fn the_spandrel_of_a_right_corner_is_that_of_the_quarter_cylinder() {
 /// The frustum from radius 10 at y = 0 to 6 at y = 10 about the y axis (its profile in the plane z = 0), revolved by
 /// `angle` from that plane, a full turn or less; with the edges of its two rims, rings on a full turn and arcs from the
 /// end face at the profile to the one at `angle` otherwise.
-fn frustum(world: &mut World, angle: f64) -> (BodyId, [EdgeId; 2]) {
+pub(crate) fn frustum(world: &mut World, angle: f64) -> (BodyId, [EdgeId; 2]) {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let corners = [p(0.0, 0.0), p(10.0, 0.0), p(6.0, 10.0), p(0.0, 10.0)];
     let loops = [ProfileLoop {

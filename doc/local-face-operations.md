@@ -227,6 +227,20 @@ The check lives in the skin of a solid (`skin::solid_skin`), so that every user 
 
 Only the Vertices the parameter plane needs are read through; a solid that keeps an Edge split on purpose keeps it split in its image.
 
+#### A disc at the narrow end of a cone
+
+For parallel offsets of a cone and its planar end disc, the sharp ring is reconstructed by intersecting the two new Surfaces. The image of the old ring along the cone normals can cross the new apex while the intersection still has positive radius. Compute the offset at the wide end and restrict the search to the domain of the new cone. The rule applies where the disc has just one ring Edge and that ring winds around the cone with the apex on the side away from the Face. A free rim still needs its own image.
+
+A plane giving a closed section intersects all generators on the same side of the apex. Parallel translation preserves this property. Orient the offset plane normal toward the opening of the cone, and measure the signed distance from the new apex to the plane along that normal.
+
+| Signed distance against the ring tolerance | Result |
+|---|---|
+| Positive beyond tolerance | The cone and plane keep a ring. The intersection supplies it even if the old feet are beyond the pole. |
+| Within tolerance | The plane passes through the apex to the accuracy of the Edge. The disc has no resolved area. |
+| Negative beyond tolerance | The plane misses the physical side of the cone. The disc has vanished. |
+
+In the last two cases the disc enters the ordinary gap construction and the cone covers the ring up to the apex. No Vertex is needed at the pole. Identifying the boundary costs the disc test on the Loops of a cone. The analytic offset and the signed distance take constant space and time, and closing a ring incurs the usual replanning cost for a vanished Face.
+
 ### Rounds and chamfers
 
 **Rule: a round or a chamfer is no Face with a shape of its own. It is the blend of the sharp Edge between its two supports with its cross section, and the Body records it as that (`BlendKind`, set by the operation that builds it). A local operation acts on the solid without the blends that touch what it changes: they are taken out, the sharp Edges under them come back, the operation maps the Faces of that solid, and each blend is built again on its Edge in the result, with its cross section and its name.**

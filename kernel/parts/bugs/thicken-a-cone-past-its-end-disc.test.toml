@@ -1,0 +1,12 @@
+description = "Thicken a conical sheet inwards past the narrow end disc. Its inner cone closes at the apex while the outer disc stays."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 3
+vertices = 0
+genus = 0
+volume = 216556.9240492945
+area = 57770.910001579876
+centroid = [-0.000000000001194218421042284, 0.0000000000000013853602344847557, 0.527100151515473]

@@ -948,6 +948,35 @@ fn volume(world: &World, body: BodyId) -> f64 {
 }
 
 #[test]
+fn the_narrow_cap_of_a_frustum_closes_at_the_moving_apex() {
+    // At height y the radius is 10 − 0.4y. Moving the cone inwards along the normal by d
+    // reduces the radius at a fixed height by d times the length of (1, 0.4).
+    let slope = 0.4;
+    let scale = sqrt(1.0 + slope * slope);
+    for reduction in [5.0, 6.0, 7.0] {
+        let mut world = World::new();
+        let (body, _) = crate::blend_tests::frustum(&mut world, 2.0 * PI);
+        let side = world
+            .body(body)
+            .faces()
+            .find(|f| matches!(f.surface(), Surface::Cone(_)))
+            .expect("the frustum has a conical side")
+            .id();
+        let solids = regular_offset(&mut world, body, |f| if f == side { -reduction / scale } else { 0.0 });
+        let [solid] = solids.as_slice() else {
+            panic!("a frustum remains one solid when its narrow end closes");
+        };
+        let base = 10.0 - reduction;
+        let end = (6.0 - reduction).max(0.0);
+        let height = (base - end) / slope;
+        let expected = PI * height * (base * base + base * end + end * end) / 3.0;
+        assert!(near(volume(&world, *solid), expected), "radius reduced by {reduction}");
+        let topology = if end > 0.0 { (3, 2, 0) } else { (2, 1, 0) };
+        assert_eq!(counts(&world, *solid), topology);
+    }
+}
+
+#[test]
 fn a_box_moved_inwards_but_at_its_top_is_the_box_inside_its_walls() {
     // The box 20 × 10 × 30, every face by 2 inwards but the top, which stays: the box from (2, 2, 2) to (18, 8, 30).
     // All faces by 2 outwards: the box from (−2, −2, −2) to (22, 12, 32).
