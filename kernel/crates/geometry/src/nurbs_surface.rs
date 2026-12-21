@@ -1780,7 +1780,8 @@ impl NurbsSurface {
     /// points and weights over the pair: its piece is the same polynomial, so `previous`, regular by its invariant, has
     /// the proof.
     ///
-    /// The pieces are independent proofs: side by side on the threads of the pool ([`pm_trace::map_slots_until`]), up
+    /// The differences of control points can prove an interval pair directly ([`Self::net_proves_regular`]).
+    /// The remaining proofs run side by side on the threads of the pool ([`pm_trace::map_slots_until`]), up
     /// to the first that fails in their order, whose failure is that of the pieces one after the other.
     fn check_regular(&self, previous: Option<&NurbsSurface>) -> Result<(), NurbsError> {
         let known = previous.filter(|known| {
@@ -1790,8 +1791,6 @@ impl NurbsSurface {
                 && self.second_order_poles == known.second_order_poles
                 && self.weights.is_empty() == known.weights.is_empty()
         });
-        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
-        let rational = self.is_rational();
         let pieces: Vec<(usize, usize, Box2)> = self
             .u_knots
             .intervals()
@@ -1801,18 +1800,71 @@ impl NurbsSurface {
                     .map(move |(sv, v0, v1)| (su, sv, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))))
             })
             .filter(|&(su, sv, _)| !known.is_some_and(|known| self.same_over(known, su, sv)))
+            .filter(|&(su, sv, _)| !self.net_proves_regular(su, sv))
             .collect();
         let proven = pm_trace::map_slots_until(
             pm_trace::Module::Geometry,
             &pieces,
-            |&(su, sv, region)| {
-                let mut patch = Patch::new(p, q, region, rational);
-                self.extract_into(su, sv, &mut patch);
-                self.prove_regular(&patch, 0)
-            },
+            |&(su, sv, region)| self.prove_interval_pair(su, sv, region),
             Result::is_err,
         );
         proven.into_iter().collect()
+    }
+
+    /// Prove regularity by the normal coefficients of the full patch over two knot intervals.
+    ///
+    /// # Preconditions
+    /// `region` spans the nonempty knot intervals `su` and `sv`.
+    ///
+    /// # Errors
+    /// [`NurbsError::Singular`] where subdivision cannot certify a regular normal.
+    fn prove_interval_pair(&self, su: usize, sv: usize, region: Box2) -> Result<(), NurbsError> {
+        let mut patch = Patch::new(self.u_knots.degree(), self.v_knots.degree(), region, self.is_rational());
+        self.extract_into(su, sv, &mut patch);
+        self.prove_regular(&patch, 0)
+    }
+
+    /// Whether one component of the normal keeps a strict sign over the knot intervals
+    /// `su` × `sv` by the control net alone. On a polynomial Surface each partial derivative is
+    /// a nonnegative combination of forward differences in its direction with at least one
+    /// positive coefficient. A cross product of their two interval hulls that excludes zero proves
+    /// regularity. A rational Surface, a collapsed boundary or an inconclusive hull needs the
+    /// proof over the extracted patch.
+    ///
+    /// # Preconditions
+    /// Both indices denote nonempty knot intervals.
+    ///
+    /// # Cost
+    /// O(pq) differences for degrees p and q. No allocation.
+    fn net_proves_regular(&self, su: usize, sv: usize) -> bool {
+        if self.is_rational() {
+            return false;
+        }
+        let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
+        let hull = |di: usize, dj: usize| {
+            let steps = Box3::from_points((0..=p - di).flat_map(|i| {
+                (0..=q - dj).map(move |j| {
+                    let row = su as isize - p as isize + i as isize;
+                    let col = sv as isize - q as isize + j as isize;
+                    self.point(row + di as isize, col + dj as isize) - self.point(row, col)
+                })
+            }));
+            // Each coordinate is rounded once by subtraction. Enclose the extreme differences
+            // by the adjacent floats before multiplying the intervals.
+            std::array::from_fn(|k| Range::new(steps.min.component(k).next_down(), steps.max.component(k).next_up()))
+        };
+        pm_numerics::cross_of_ranges(hull(1, 0), hull(0, 1)).iter().any(|axis| {
+            compare_exact(
+                axis.lo(),
+                0.0,
+                "an outward lower bound strictly above zero proves a positive component",
+            ) == Ordering::Greater
+                || compare_exact(
+                    axis.hi(),
+                    0.0,
+                    "an outward upper bound strictly below zero proves a negative component",
+                ) == Ordering::Less
+        })
     }
 
     /// Whether the control points and weights that make the piece over the knot intervals `su` × `sv` (those of index
@@ -2934,5 +2986,34 @@ impl fmt::Display for NurbsSurface {
             self.v_knots.count(),
             if self.weights.is_empty() { "" } else { ", rational" }
         )
+    }
+}
+
+#[cfg(test)]
+mod regularity_tests {
+    //! The control net bound against the proof over extracted patches.
+
+    use crate::nurbs_surface_tests::{cap, quarter_cylinder, tube, wave};
+    use pm_numerics::{Box2, Vec2};
+
+    #[test]
+    fn the_net_certifies_the_wave_and_leaves_poles_and_rational_patches_to_the_full_proof() {
+        for (surface, expected) in [
+            (wave(), Some(true)),
+            (tube(), None),
+            (quarter_cylinder(), Some(false)),
+            (cap(), Some(false)),
+        ] {
+            for (su, u0, u1) in surface.u_knots.intervals() {
+                for (sv, v0, v1) in surface.v_knots.intervals() {
+                    let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+                    let bounded = surface.net_proves_regular(su, sv);
+                    if let Some(expected) = expected {
+                        assert_eq!(bounded, expected, "{surface} over {region:?}");
+                    }
+                    surface.prove_interval_pair(su, sv, region).expect("a regular patch");
+                }
+            }
+        }
     }
 }
