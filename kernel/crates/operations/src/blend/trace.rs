@@ -4949,6 +4949,7 @@ fn trace_guided(
     })? {
         return Ok(Attempt::NoRoll(edge, failure));
     }
+    join_walks(world, chains, &mut traced, &mut ends, &mut builder.crossings);
     if let Some(failure) = unfitted_fold(world, &traced, &unjoined) {
         return Err(failure);
     }
@@ -8013,6 +8014,25 @@ struct ContactEvents {
 }
 
 impl ContactEvents {
+    /// Discards hits beyond a shortened contact while preserving ownership of the remaining hits.
+    /// Linear in the number of hits, in place.
+    fn retain_over(&mut self, (lo, hi): (f64, f64)) {
+        let mut kept = 0;
+        for i in 0..self.all.len() {
+            let hit = &self.all[i];
+            if compare_parameters(hit.t1, lo) == Comparison::Less
+                || compare_parameters(hit.t0, hi) == Comparison::Greater
+            {
+                continue;
+            }
+            self.all.swap(i, kept);
+            self.owned.swap(i, kept);
+            kept += 1;
+        }
+        self.all.truncate(kept);
+        self.owned.truncate(kept);
+    }
+
     /// The unique Point crossing on an Edge of the support through `v`, in the given direction.
     /// A hit at a Vertex has several Lanes and requires the general support walk.
     fn crease_exit(&self, face: FaceRef<'_>, v: VertexId, direction: Transition) -> Option<f64> {
@@ -14682,6 +14702,164 @@ fn reaches_end(pieces: &[TracedPiece], ends: &[[PieceEnd; 2]], p: usize, k: usiz
     }
 }
 
+/// The matching section on `a` for the section at `t` on `b`, within the closed range of `a`.
+/// The two contacts must agree at the same parameter, in the order of the supports.
+fn shared_section(a: &TracedPiece, b: &TracedPiece, t: f64, reversed: bool) -> Option<f64> {
+    let other = |side| if reversed { 1 - side } else { side };
+    let (lo, hi) = a.range;
+    let (s, _) = a.contact(0).curve.project(b.contact_point(other(0), t), lo, hi);
+    (0..2)
+        .all(|side| {
+            let j = other(side);
+            a.contact_point(side, s).coincides(
+                b.contact_point(j, t),
+                a.contact_tolerance(side) + b.contact_tolerance(j),
+            )
+        })
+        .then_some(s)
+}
+
+/// The common cross section where two walks over the same pair of supports can stop. Each must reach or pass
+/// the other's change of support. Split the intervening band at the middle station on the lower-ID Edge.
+/// Both retained intervals must have enough length for two contact Edges.
+fn common_station(world: &World, (a, k): (&TracedPiece, usize), (b, h): (&TracedPiece, usize)) -> Option<[f64; 2]> {
+    let reversed = k == h;
+    let sides = if reversed {
+        [b.supports[1], b.supports[0]]
+    } else {
+        b.supports
+    };
+    if a.supports != sides
+        || [a, b].iter().any(|piece| {
+            piece.rolls_on != [None; 2] || (0..2).any(|s| piece.contacts[s].is_none() || piece.apex_on(s).is_some())
+        })
+    {
+        return None;
+    }
+    let inner = |p: &TracedPiece, end| if end == 0 { p.range.1 } else { p.range.0 };
+    let (start, end) = (inner(a, k), inner(b, h));
+    let through = shared_section(a, b, end, reversed)?;
+    let back = shared_section(b, a, start, reversed)?;
+    let u = (through + start) / 2.0;
+    let v = shared_section(b, a, u, reversed)?;
+    let between = if h == 0 {
+        compare_parameters(v, back) == Comparison::Greater
+    } else {
+        compare_parameters(v, back) == Comparison::Less
+    };
+    if !between || a.is_within_minimum_size(start, u) || b.is_within_minimum_size(v, end) {
+        return None;
+    }
+    (0..2)
+        .all(|s| on_support(world, (a.supports[s], a.contact(s).on_support.eval(u))))
+        .then_some([u, v])
+}
+
+/// Joins the two continuations from a Vertex when they walk onto a common pair of Faces and pass each
+/// other. The unchanged interior joints bound the shared band. A unique match is required before discarding
+/// any later changes of support.
+///
+/// # Cost
+/// Linear storage in the number of pieces. Per paired end, a comparison per pair of extension parts and
+/// at most three contact projections per pair on the same supports.
+fn join_walks(
+    world: &World,
+    chains: &[Chain],
+    pieces: &mut Vec<TracedPiece>,
+    ends: &mut Vec<[PieceEnd; 2]>,
+    crossings: &mut BTreeMap<(usize, usize), ContactEvents>,
+) {
+    let mut groups: BTreeMap<VertexId, Vec<(usize, usize)>> = BTreeMap::new();
+    for (i, pair) in ends.iter().enumerate() {
+        for (k, &end) in pair.iter().enumerate() {
+            if let PieceEnd::Open(v) = end {
+                groups.entry(v).or_default().push((i, k));
+            }
+        }
+    }
+    let mut gone = vec![false; pieces.len()];
+    for group in groups.values() {
+        let [first, second] = group.as_slice() else { continue };
+        let [(i, k), (j, h)] = if pieces[first.0].edge < pieces[second.0].edge {
+            [*first, *second]
+        } else {
+            [*second, *first]
+        };
+        let (a, b) = (&pieces[i], &pieces[j]);
+        if a.edge == b.edge || a.convex != b.convex {
+            continue;
+        }
+        let first = &chains[a.chain].recorded[&a.edge];
+        if !first.is_constant() || first != &chains[b.chain].recorded[&b.edge] {
+            continue;
+        }
+        // The last change may lie before the guide Vertex in parameter space. Follow the
+        // changes back to the original supports even if the outer piece already spans the Vertex.
+        let walk = |index: usize, side: usize| {
+            let original = edge_faces(world, &pieces[index]);
+            let parts = parts_to_open_end(pieces, ends, index, side, |piece, _| piece.supports == original);
+            (original, parts)
+        };
+        let (from_left, left) = walk(i, k);
+        let (from_right, right) = walk(j, h);
+        // The inner joint must be a change of support on this Edge. A joint to another selected
+        // Edge can bound an unrelated strip on the same pair of Faces.
+        let changed = |p: usize, x: usize| {
+            let PieceEnd::Joint(t, _) = ends[p][1 - x] else {
+                return false;
+            };
+            pieces[t].edge == pieces[p].edge && pieces[t].supports != pieces[p].supports
+        };
+        let mut candidate = None;
+        'pairs: for (l, &(p, x)) in left.iter().enumerate() {
+            for (r, &(q, y)) in right.iter().enumerate() {
+                if pieces[p].supports == from_left
+                    || pieces[q].supports == from_right
+                    || !changed(p, x)
+                    || !changed(q, y)
+                {
+                    continue;
+                }
+                let Some(at) = common_station(world, (&pieces[p], x), (&pieces[q], y)) else {
+                    continue;
+                };
+                if candidate.is_some() {
+                    candidate = None;
+                    break 'pairs;
+                }
+                candidate = Some((l, r, at));
+            }
+        }
+        let Some((l, r, at)) = candidate else { continue };
+        let [(p, x), (q, y)] = [left[l], right[r]];
+
+        for &(idx, _) in left[l + 1..].iter().chain(&right[r + 1..]) {
+            gone[idx] = true;
+        }
+        for ((idx, side), (peer, opposite), u) in [((p, x), (q, y), at[0]), ((q, y), (p, x), at[1])] {
+            let range = &mut pieces[idx].range;
+            if side == 0 {
+                range.0 = u;
+            } else {
+                range.1 = u;
+            }
+            ends[idx][side] = PieceEnd::Joint(peer, opposite);
+            for s in 0..2 {
+                if let Some(events) = crossings.get_mut(&(idx, s)) {
+                    events.retain_over(*range);
+                }
+            }
+        }
+    }
+    if gone.contains(&true) {
+        let order = PieceOrder::retaining(&gone);
+        order.compact(pieces);
+        order.compact(ends);
+        order.renumber(ends);
+        order.contacts(crossings);
+    }
+}
+
 /// The parts of the extension of piece `i` beyond the end of its chain at its open end `k` (0 at the start of its
 /// range, 1 at its end), with the end of each towards the open end: from the part that holds the end of the chain
 /// (reaches it inwards, within the parameter resolution or past it) out to piece `i` itself, which comes last. The
@@ -14701,25 +14879,44 @@ fn extension_parts(
     i: usize,
     k: usize,
 ) -> Vec<(usize, usize)> {
+    let edge = world.edge(pieces[i].edge);
+    let end = if k == 0 { edge.t0() } else { edge.t1() };
+    parts_to_open_end(pieces, ends, i, k, |piece, kp| {
+        let inner = if kp == 0 { piece.range.1 } else { piece.range.0 };
+        match compare_parameters(inner, end) {
+            Comparison::Within => true,
+            Comparison::Less => kp == 1,
+            Comparison::Greater => kp == 0,
+        }
+    })
+}
+
+/// The consecutive parts of one Edge from the first inward part that satisfies `stop` to the open
+/// end `k` of piece `i`. Each entry names the end facing outwards. Includes the part where the
+/// walk stops, or the whole run if it reaches another Edge first.
+///
+/// # Preconditions
+/// The end of piece `i` at `k` is open.
+///
+/// # Cost
+/// Linear in the number of visited parts.
+fn parts_to_open_end(
+    pieces: &[TracedPiece],
+    ends: &[[PieceEnd; 2]],
+    i: usize,
+    k: usize,
+    stop: impl Fn(&TracedPiece, usize) -> bool,
+) -> Vec<(usize, usize)> {
     assert!(
         matches!(ends[i][k], PieceEnd::Open(_)),
         "an extension beyond the end of a chain ends at an open end, got {:?}",
         ends[i][k]
     );
-    let edge = world.edge(pieces[i].edge);
-    let end = if k == 0 { edge.t0() } else { edge.t1() };
     let mut parts = vec![(i, k)];
     let (mut p, mut kp) = (i, k);
     // A part is visited once: the joints of the parts of an edge form a chain, at most as long as the pieces.
     while parts.len() <= pieces.len() {
-        let range = pieces[p].range;
-        let inner = if kp == 0 { range.1 } else { range.0 };
-        let holds = match compare_parameters(inner, end) {
-            Comparison::Within => true,
-            Comparison::Less => kp == 1,
-            Comparison::Greater => kp == 0,
-        };
-        if holds {
+        if stop(&pieces[p], kp) {
             break;
         }
         let PieceEnd::Joint(q, kq) = ends[p][1 - kp] else {

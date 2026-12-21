@@ -1,0 +1,12 @@
+description = "Round the rim after hollowing the block. Both contacts at the end Vertex continue onto the same pair of Faces."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 77
+edges = 181
+vertices = 106
+genus = 0
+volume = 117628.406989487
+area = 41952.861337168186
+centroid = [-39.02316112894441, -30.796337134867834, 20.34219261021699]

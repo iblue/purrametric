@@ -1318,6 +1318,51 @@ fn compare_notched_bodies(pair: &mut [SweepPoint; 2]) {
 }
 
 #[test]
+fn the_two_rounds_meet_on_the_intermediate_wall_at_the_tip_of_the_loft() {
+    // At 2 mm the chains still have separate ends. Bracket the 3 mm round where they share a section.
+    const RADII: [f64; 8] = [2.0, 2.5, 2.99, 3.0, 3.01, 3.5, 4.0, 5.0];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("bugs/report-195152-round-r3-whose-contact-curves-lie-on-each-other-from-end-to-end");
+    let rounds = runner
+        .sweep_fillet(&test, "Fillet 7", &RADII)
+        .expect("the last round of the Loft");
+    assert_builds_following(&rounds, 1, Volume::Falls);
+    assert_faces(&rounds[2..5], |_| 34);
+}
+
+#[test]
+fn a_round_and_a_chamfer_follow_the_same_intermediate_wall_across_the_vertex() {
+    // From separate ends through the common section to twice the requested size.
+    const SIZES: [f64; 6] = [0.5, 0.75, 0.99, 1.0, 1.01, 2.0];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let round = part_test("bugs/round-the-meeting-rims-of-a-hollow-block");
+    let chamfer = part_test("bugs/chamfer-the-meeting-rims-of-a-hollow-block");
+    let rounds = runner
+        .sweep_fillet(&round, "Fillet 3", &SIZES)
+        .expect("round on the rim");
+    let chamfers = runner
+        .sweep_file(&chamfer, &SIZES, |file, size| {
+            let last = file["features"]
+                .as_array_mut()
+                .expect("features in order")
+                .last_mut()
+                .expect("the chamfer");
+            last["sets"][0]["measure"]["width"] = size.into();
+        })
+        .expect("equal setbacks on the same rim");
+    for points in [&rounds, &chamfers] {
+        assert_builds_following(points, 1, Volume::Falls);
+    }
+    for (a, b) in rounds.iter().zip(&chamfers) {
+        assert!(
+            a.bodies[0].volume > b.bodies[0].volume,
+            "the chord cuts deeper at {}",
+            a.value
+        );
+    }
+}
+
+#[test]
 fn rounding_both_sides_of_a_helical_notch_leaves_one_band_in_either_order() {
     // At 10 mm the cut trims a hole in the band. At 12 mm the round removes the last of the cut.
     const RADII: [f64; 6] = [9.0, 9.99, 10.0, 10.01, 11.0, 12.0];

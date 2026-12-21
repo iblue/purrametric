@@ -1,0 +1,12 @@
+description = "Chamfer the rounded rim after hollowing the block. The two extensions across the end Vertex share the same intermediate wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 77
+edges = 181
+vertices = 106
+genus = 0
+volume = 117496.81344160147
+area = 41881.214513980165
+centroid = [-39.022684463809775, -30.817319892428237, 20.34767990733052]

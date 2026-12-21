@@ -82,6 +82,19 @@ When the ball clears a narrow support along the entire Edge, it can stand on the
 
 The trace records a transfer only after both contacts stand on their Faces. This reuses the single retry for whole supports, which costs at most one more construction and a copy of the input World. The regression sweeps the four end rounds of a Loft and its returning Sweep over the transition from a straight wall to a cone.
 
+## Contact paths that meet on an intermediate wall
+
+An Edge can end at the tip of a third Face. Both incoming strips can then move onto the third Face before they reach the Vertex. Once both contacts run over the same pair of supports, the strips can overlap. Continuing each strip independently past the other strip's change of support duplicates the shared band. Both an equal-setback chamfer and a constant-radius Fillet can reach this configuration.
+
+| Evidence at the original Vertex | Result |
+|---|---|
+| Exactly two open ends of different Edges with equal constant sections and equal convexity | Compare the successive pairs of supports along both extensions. |
+| Each strip changes support on its own Edge, reaches the same two Faces in matching orientation and reaches or passes the other change | Project both inner sections onto the opposite strip. At each station both contacts must agree within their combined tolerances. |
+| Exactly one such interval, a common interior section on both supports and sufficient length for both remaining pieces | Share that section, stop both paths there and discard the later extensions and their contact events. |
+| Any other configuration | Keep the ordinary individual paths and their intersections. |
+
+Walk inwards to the original pair of supports. A change can lie before the original Vertex in the Edge parameter, so a walk that stops as soon as it reaches the parameter of the Vertex can miss a whole common interval. The station is halfway between the changes in the parameter of the lower-ID Edge's strip. Projecting its two contacts onto the other strip preserves the cross section when the two parameters differ. Both original Edges keep a named piece. The order of selection has no role in the choice. The search compares the two lists of extension pieces at each paired end, with at most three projections per matching pair. Storage is linear in the number of pieces.
+
 ## A convex rim interrupted by a cut
 
 Two disjoint Edges of the same two Faces can end at opposite tips of a single cut. Each tip then has its own end section, and the original solid between the end sections limits the reach of each round. At larger radii those end sections can cross the cut or the two bands can meet past it. The material of the continuous round inside the original Body gives the common boundary even when part of the cut survives as a hole in the band.
