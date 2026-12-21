@@ -40,6 +40,18 @@ The ends decide the extent of a section and nothing else:
 
 A section is not a point because its end lies at the rim: its ends are places where the curve meets the boundary of the Face. In the arrangement of a Boolean the ends of a section are events, and the events of the Edge against the Edges of the Face at the same place join them.
 
+### Following the foot of a Curve
+
+To fit a PCurve, the kernel finds parameters of each sample starting from the preceding foot or an interpolation between feet. Near a change of speed in a Loft section the squared distance can have another stationary point, including one on the continuation. A small gradient alone cannot distinguish it from the point on the section.
+
+| Result of the local projection or its fallback on the held region | Choice |
+|---|---|
+| The residual is within the projection target, or the solve came at least as close as the starting point within that accuracy | Keep the foot. |
+| The result is farther away than the starting point and the tangent prediction is unresolved or its local solve fails | Keep the foot. |
+| Both results are available | Use the second foot in the nearest turn only if it reduces the spatial residual by more than the projection target. A tie keeps the first result. |
+
+The prediction projects the displacement onto the tangent plane and converts its unit direction into rates of the Surface parameters, then scales by the tangential length. Checking the result costs one Surface evaluation and checking the starting point costs another only when the first residual exceeds the projection target. A second local solve needs one set of first derivatives for the prediction. Storage per model object is unchanged.
+
 ## What exists, as cases of the rule
 
 - **The whole range lying on a surface** is a part that covers the range. Closed forms (a line or a conic in a plane, a line along a cylinder, a circle about an axis, a section the curve already carries), the band (a part lying over the whole range) and the probes (every start value within τ of the whole surface, then the fit) all give the section over the range.

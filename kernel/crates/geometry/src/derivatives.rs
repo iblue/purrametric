@@ -546,6 +546,23 @@ impl SurfaceDerivatives {
         }
     }
 
+    /// The parameter step to the projection of `point` on the tangent plane at
+    /// these derivatives. Returns `None` if there is no tangential displacement,
+    /// no normal or no resolved parameter direction ([`Self::resolved_parameters_of`]).
+    ///
+    /// # Preconditions
+    /// The order is at least one.
+    ///
+    /// # Errors
+    /// None. An unavailable prediction is represented by `None`.
+    ///
+    /// # Cost
+    /// Constant time and storage.
+    pub fn tangent_step_to(&self, point: Vec3) -> Option<Vec2> {
+        let along = (point - self.at(0, 0)).perpendicular_to(self.normal()?);
+        Some(self.resolved_parameters_of(along.normalized()?)? * along.length())
+    }
+
     /// The second derivative (u″, v″) of a curve on the surface with the rate `rate` = (u′, v′) and the second derivative
     /// `second` in space: C″ = S_u u″ + S_v v″ + S_uu u′² + 2 S_uv u′v′ + S_vv v′², solved for the tangential part
     /// ([`SurfaceDerivatives::parameters_of`]).
@@ -1718,6 +1735,22 @@ mod tests {
         let tangent = fold.at(1, 0).cross(normal).normalized().expect("not parallel");
         assert!(fold.parameters_of(tangent).is_some());
         assert_eq!(fold.resolved_parameters_of(tangent), None);
+        assert_eq!(fold.tangent_step_to(fold.at(0, 0) + tangent), None);
+    }
+
+    #[test]
+    fn a_tangent_step_preserves_length_and_ignores_the_normal_displacement() {
+        let mut d = SurfaceDerivatives::new(1);
+        d.set(0, 0, Vec3::X);
+        d.set(1, 0, Vec3::X * 2.0);
+        d.set(0, 1, Vec3::X + Vec3::Y);
+        let move_by = Vec2::new(2.0, -1.0);
+        let target = d.at(0, 0) + d.image(move_by) + Vec3::Z;
+        let step = d.tangent_step_to(target).expect("a regular basis");
+        assert!((step - move_by).length() < super::RATE_RESOLUTION);
+        assert!(d.tangent_step_to(d.at(0, 0) + Vec3::Z).is_none());
+        d.set(0, 1, Vec3::X);
+        assert!(d.tangent_step_to(target).is_none());
     }
 
     #[test]

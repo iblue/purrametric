@@ -1905,6 +1905,44 @@ impl<'s> Inverse<'s> {
         surface_distance::project_repeatedly(self.surface, p, region, &self.defined).0
     }
 
+    /// The foot near the preceding or interpolated parameters. Newton on squared
+    /// distance can stop at a stationary point farther from the Curve than its
+    /// starting point. Only in that case try the prediction on the tangent
+    /// plane. In a tie keep the original turn.
+    ///
+    /// # Cost
+    /// At most two local solves and one projection over the held region.
+    fn foot_from(&self, p: Vec3, near: Vec2) -> Vec2 {
+        let surface = self.surface;
+        let domain = surface.domain(Box2::unbounded()).bounds();
+        let local = |start| {
+            surface
+                .foot_within(p, start, domain, PROJECTION_TARGET)
+                .ok()
+                .map(Minimum::point)
+        };
+        let foot = local(near).unwrap_or_else(|| surface.unrolled(self.foot_in_held(p), near));
+        let gap = surface.eval(foot.x, foot.y).dist(p);
+        match classify(gap, PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => return foot,
+            Comparison::Greater => {}
+        }
+        let start = domain.held(near);
+        let initial = surface.eval(start.x, start.y).dist(p);
+        match compare_with_tolerance(gap, initial, PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => return foot,
+            Comparison::Greater => {}
+        }
+        let predicted = surface.derivatives(start.x, start.y, 1).tangent_step_to(p);
+        let Some(other) = predicted.and_then(|step| local(domain.held(start + step))) else {
+            return foot;
+        };
+        match compare_with_tolerance(surface.eval(other.x, other.y).dist(p), gap, PROJECTION_TARGET) {
+            Comparison::Less => surface.unrolled(other, near),
+            Comparison::Within | Comparison::Greater => foot,
+        }
+    }
+
     /// (u, v) of the nearest point of the surface to `p` over the region wider than the one it is defined on, in
     /// which the other direction of a surface that continues there is held ([`Surface::domain`]), as
     /// [`surface_distance::project`] gives it.
@@ -1977,14 +2015,7 @@ impl<'s> Inverse<'s> {
                 | Surface::Offset(_)
                 | Surface::Straight(_),
                 Some(near),
-            ) => {
-                match surface.foot_within(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
-                    Ok(found) => found.point(),
-                    // Newton does not converge from `near`: the nearest point of the domain, unrolled nearest to
-                    // `near`.
-                    Err(_) => surface.unrolled(self.foot_in_held(p), near),
-                }
-            }
+            ) => self.foot_from(p, near),
             (
                 Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_),
                 _,
@@ -3504,6 +3535,28 @@ mod tests {
         let frame = Frame::from_axes(Vec3::ZERO, major, Vec3::X, major.cross(Vec3::X));
         let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0 * std::f64::consts::SQRT_2, 2.0));
         (Surface::Nurbs(Arc::new(nurbs)), cylinder, ellipse)
+    }
+
+    #[test]
+    fn a_foot_on_a_loft_section_follows_the_line_through_a_change_of_speed() {
+        // The section has x(u) = u + 7u². Its stationary continuation at u = −1/14
+        // attracts the distance solve from u = 0 for x = 1/8.
+        const LENGTH: f64 = 8.0;
+        const END_SPEED: f64 = 15.0;
+        let section = |z| {
+            let line = Curve::Line(Line::new(Vec3::Z * z, Vec3::X));
+            cubic_piece(line, 0.0, LENGTH, (1.0 / LENGTH, END_SPEED / LENGTH))
+        };
+        let loft = LoftSurface::new(vec![section(0.0), section(1.0)], LoftBlend::new(&[0.0, 1.0]));
+        let surface = Surface::Loft(Arc::new(loft));
+        let inverse = Inverse::new(&surface);
+        let point = Vec3::X * LENGTH.recip();
+        let uv = inverse.foot_from(point, Vec2::ZERO);
+        assert!(surface.eval(uv.x, uv.y).coincides(point, PROJECTION_TARGET), "{uv:?}");
+        let continued = Vec2::new(1.0, 2.0);
+        let outside = surface.eval(continued.x, continued.y);
+        let uv = inverse.foot_from(outside, continued);
+        assert!((uv - continued).length() <= PROJECTION_TARGET);
     }
 
     #[test]
