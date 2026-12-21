@@ -135,7 +135,7 @@ const PROFILE = profileFields<SweepSpec>(
     solid: { label: 'toolBody.regions', hint: 'toolBody.regionsHint' },
     surface: { label: 'toolBody.contours', hint: 'sweep.contoursHint' },
   },
-  PROFILE_CURVES,
+  { curves: PROFILE_CURVES },
 );
 
 const SCOPE: SelectionField<'sweep'> = scopeField<SweepSpec>();
@@ -182,7 +182,7 @@ export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
   );
   return {
     type: 'sweep',
-    profile: selectedProfile(state, kind, path, PROFILE_CURVES),
+    profile: selectedProfile(state, kind, path, { curves: PROFILE_CURVES }),
     path,
     twist: DEFAULT_SWEEP_TWIST,
     result: newResult(state, kind),

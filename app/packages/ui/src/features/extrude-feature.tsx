@@ -415,7 +415,7 @@ const PROFILE = profileFields<ExtrudeSpec>(
     solid: { label: 'toolBody.regions', hint: 'toolBody.regionsHint' },
     surface: { label: 'toolBody.contours', hint: 'extrude.contoursHint' },
   },
-  PROFILE_CURVES,
+  { curves: PROFILE_CURVES },
 );
 
 /**
@@ -642,7 +642,7 @@ function complete(spec: ExtrudeSpec): boolean {
 export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
   const spec: ExtrudeSpec = {
     type: 'extrude',
-    profile: selectedProfile(state, kind, [], PROFILE_CURVES),
+    profile: selectedProfile(state, kind, [], { curves: PROFILE_CURVES }),
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
     result: newResult(state, kind),

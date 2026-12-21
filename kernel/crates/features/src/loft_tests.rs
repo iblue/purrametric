@@ -144,6 +144,50 @@ fn two_squares() -> (Part, usize, usize) {
     (part, bottom, top)
 }
 
+/// A solid cylinder on Top with ring Edges. Returns the Part, profile and extrusion indices.
+fn cylinder_for_sections() -> (Part, usize, usize) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (base, _) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 5.0));
+    let name = part.new_feature_name(Token::Extrude);
+    let solid = part.insert(extrude(name, vec![region_reference(&part, base, 0)], 5.0));
+    part.regenerate(solid).expect("the cylinder regenerates");
+    (part, base, solid)
+}
+
+#[test]
+fn a_loft_can_split_a_planar_face_for_its_cap_without_splitting_the_original_body() {
+    let (mut part, _, solid) = cylinder_for_sections();
+    let end = faces_with_role(&part, solid, Token::End).remove(0);
+    let (top, _) = square_at(&mut part, -2.0, 4.0, 10.0);
+    let sections = vec![reference(&part, top, &end), region_reference(&part, top, 0)];
+    let at = loft(&mut part, sections, None, ToolOperation::NewBody).expect("the circular cap meets a square");
+    let state = part.state_after(at).unwrap();
+    assert_eq!(state.bodies().len(), 2);
+    let original = state.world().body(state.bodies()[0]);
+    assert_eq!(original.edges().count(), 2);
+    assert!(original.edges().all(|e| e.is_ring()));
+    assert_eq!(
+        faces_with_role(&part, at, Token::Start),
+        vec![Name::created(
+            part.features()[at].name().clone(),
+            Token::Start,
+            vec![end]
+        )]
+    );
+    assert_close(volumes(&part, at)[0], PI * 5.0 * 5.0 * 5.0);
+}
+
+#[test]
+fn a_curved_face_cannot_be_a_loft_section() {
+    let (mut part, base, solid) = cylinder_for_sections();
+    let side = faces_with_role(&part, solid, Token::Side).remove(0);
+    let sections = vec![reference(&part, solid, &side), region_reference(&part, base, 0)];
+    let result = loft(&mut part, sections, None, ToolOperation::NewBody);
+    assert!(matches!(
+        result, Err(FeatureError::Parameter(ParameterError::NotPlanarFace { face })) if face == side
+    ));
+}
+
 #[test]
 fn two_squares_loft_into_a_frustum_named_after_the_sections() {
     let (mut part, bottom, top) = two_squares();

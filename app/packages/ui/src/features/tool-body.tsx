@@ -28,6 +28,7 @@ import {
   Section,
   SelectionBox,
 } from './fields';
+import { canStandOn } from './plane-choice';
 import { withinRange } from './expression';
 import { nameListField, pickedBody, type SpecField } from './feature-module';
 import { DEFAULT_THICKNESS } from './thicken-feature';
@@ -197,7 +198,12 @@ export function newResult(state: AppState, kind: ResultKind): Result {
  * # Preconditions
  * None.
  */
-export function withResultKind<S extends ProfileSpec>(spec: S, kind: ResultKind, state: AppState): S {
+export function withResultKind<S extends ProfileSpec>(
+  spec: S,
+  kind: ResultKind,
+  state: AppState,
+  options: ProfileOptions = {},
+): S {
   if (spec.result.type === kind) {
     return spec;
   }
@@ -212,7 +218,11 @@ export function withResultKind<S extends ProfileSpec>(spec: S, kind: ResultKind,
         result: { type: 'thin', operation, wall: DEFAULT_WALL },
       };
     case 'solid':
-      return { ...spec, profile: spec.profile.filter(profileTakes(state, kind)), result: { type: 'solid', operation } };
+      return {
+        ...spec,
+        profile: spec.profile.filter(profileTakes(state, kind, options)),
+        result: { type: 'solid', operation },
+      };
   }
 }
 
@@ -260,16 +270,12 @@ const SURFACE_CURVES: readonly CurvePickKind[] = ['sketchCurve'];
 
 /**
  * Whether the profile of a feature that builds `kind` takes an object: a region always; besides, for solids of regions
- * nothing, for a wall the curves of sketches, for sheets the curves of the kinds `curves`.
+ * nothing, for a wall the curves of sketches, for sheets the curves of the kinds in `options.curves`.
  *
  * # Cost
  * O(objects of the view) to set up, then O(regions of the view's sketches) per object.
  */
-function profileTakes(
-  state: AppState,
-  kind: ResultKind,
-  curves: readonly CurvePickKind[] = SURFACE_CURVES,
-): (name: NameId) => boolean {
+function profileTakes(state: AppState, kind: ResultKind, options: ProfileOptions = {}): (name: NameId) => boolean {
   const view = inputView(state);
   const objects = viewObjects(view);
   const taken = ((): readonly CurvePickKind[] => {
@@ -279,7 +285,7 @@ function profileTakes(
       case 'thin':
         return SURFACE_CURVES;
       case 'surface':
-        return curves;
+        return options.curves ?? SURFACE_CURVES;
     }
   })();
   return (name) => {
@@ -287,6 +293,9 @@ function profileTakes(
       return true;
     }
     const object = objects.get(name);
+    if (object?.kind === 'face') {
+      return kind !== 'thin' && options.planarFaces === true && canStandOn(state, { kind: 'face', name });
+    }
     return object !== undefined && taken.some((curve) => curve === object.kind);
   };
 }
@@ -297,9 +306,17 @@ function profileTakes(
  */
 export type CurvePickKind = 'sketchCurve' | 'edge' | 'curve';
 
+/** The kinds accepted alongside Sketch regions when collecting a profile. */
+export interface ProfileOptions {
+  /** Curves a sheet can follow. Defaults to Sketch curves. */
+  readonly curves?: readonly CurvePickKind[];
+  /** A whole planar Face supplies one section with all its holes, for a solid or a sheet. */
+  readonly planarFaces?: boolean;
+}
+
 /**
  * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: what a profile
- * of the kind takes (see `profileTakes`; for sheets the curves of the kinds `curves`, by default the curves of
+ * of the kind takes (see `profileTakes`; for sheets the curves of the kinds in `options.curves`, by default the curves of
  * sketches) that no other field of the feature takes (`taken`, e.g. the axis of a revolution or the path of a sweep).
  *
  * # Preconditions
@@ -309,9 +326,9 @@ export function selectedProfile(
   state: AppState,
   kind: ResultKind,
   taken: readonly NameId[] = [],
-  curves: readonly CurvePickKind[] = SURFACE_CURVES,
+  options: ProfileOptions = {},
 ): readonly NameId[] {
-  const takes = profileTakes(state, kind, curves);
+  const takes = profileTakes(state, kind, options);
   return state.selection.filter((name) => takes(name) && !taken.includes(name));
 }
 
@@ -366,7 +383,7 @@ export interface ProfileFields<S> {
 /**
  * The fields of the profile of a feature that builds solids, walls or sheets, labelled by `texts`: by default one
  * profile; a feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch or chain of
- * edges). For sheets the field takes regions and the curves of the kinds `curves`, by default the curves of sketches;
+ * edges). For sheets the field takes regions and the curves of the kinds in `options.curves`, by default the curves of sketches;
  * for a wall, which lies in the plane of a sketch, regions and the curves of sketches, labelled as for sheets.
  *
  * # Preconditions
@@ -374,18 +391,36 @@ export interface ProfileFields<S> {
  */
 export function profileFields<S extends ProfileSpec>(
   texts: ProfileTexts = PROFILE_TEXTS,
-  curves: readonly CurvePickKind[] = SURFACE_CURVES,
+  options: ProfileOptions = {},
 ): ProfileFields<S> {
   const profile = (spec: S): readonly NameId[] => spec.profile;
   const withProfile = (spec: S, names: readonly NameId[]): S => ({ ...spec, profile: names });
+  const section = (kind: 'solid' | 'surface'): SpecField<S> => {
+    const curves = kind === 'surface' ? (options.curves ?? SURFACE_CURVES) : [];
+    const field = nameListField<S>(
+      {
+        id: PROFILE_FIELD,
+        ...texts[kind],
+        kinds: options.planarFaces === true ? ['region', 'face', ...curves] : ['region', ...curves],
+      },
+      profile,
+      withProfile,
+    );
+    if (options.planarFaces !== true) return field;
+    return {
+      ...field,
+      pick: (spec, hit, state) =>
+        hit.kind === 'face' && !canStandOn(state, hit) ? null : field.pick(spec, hit, state),
+    };
+  };
   return {
-    solid: nameListField({ id: PROFILE_FIELD, ...texts.solid, kinds: ['region'] }, profile, withProfile),
+    solid: section('solid'),
     thin: nameListField(
       { id: PROFILE_FIELD, ...texts.surface, kinds: ['region', ...SURFACE_CURVES] },
       profile,
       withProfile,
     ),
-    surface: nameListField({ id: PROFILE_FIELD, ...texts.surface, kinds: ['region', ...curves] }, profile, withProfile),
+    surface: section('surface'),
   };
 }
 

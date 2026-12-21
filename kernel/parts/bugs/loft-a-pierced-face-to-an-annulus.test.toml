@@ -1,0 +1,12 @@
+description = "Loft all Loops of a trimmed planar Face to the annulus of a Sketch. The outer wall and the hole share their boundary with the existing solid after the union."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 36
+edges = 68
+vertices = 32
+genus = 3
+volume = 3556.337180106196
+area = 7152.868039048336
+centroid = [-32.529723421157065, 26.768708842476055, 0.0000000030400044881563672]

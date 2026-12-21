@@ -510,6 +510,19 @@ impl<'w> FaceRef<'w> {
         LaneRef::new(self.world, self.loop_at(lane.r#loop).data().lanes()[lane.index])
     }
 
+    /// Whether the boundary consists of topologically disjoint simple Loops. Each Edge occurs at most
+    /// once and each Vertex starts at most one Lane. Ring Edges have no Vertices.
+    ///
+    /// # Cost
+    /// O(n log n) time and O(n) space for n Lanes.
+    pub fn has_simple_boundary(self) -> bool {
+        let mut starts = BTreeSet::new();
+        self.lanes().all(|lane| {
+            lane.partner().is_none_or(|other| other.face().id() != self.id())
+                && lane.start_vertex().is_none_or(|v| starts.insert(v.id()))
+        })
+    }
+
     /// The largest tolerance of the edges of the face, at least the linear resolution: how far the boundary of the
     /// face may lie from its exact place, e.g. the tolerance of a question about the whole face.
     ///

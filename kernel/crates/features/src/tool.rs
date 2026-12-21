@@ -873,6 +873,8 @@ impl ProfileNames {
 /// Invariant: every edge and every curve once. Established by [`resolve_profiles`].
 #[derive(Clone, Debug)]
 pub(crate) struct ChosenProfile {
+    /// Each selected Face and the index of the reference that selected it, in selection order.
+    pub(crate) faces: Vec<(FaceId, usize)>,
     /// Per sketch hit what the profile holds of it, in the order the sketches are first hit.
     pub(crate) sketches: Vec<ProfileNames>,
     /// The edges hit, in the order first hit, each with the index of the first reference that hits it.
@@ -893,7 +895,7 @@ pub(crate) enum OnFaces {
 }
 
 /// The profile of a feature: the references at `indices`, each resolved with [`Need::Many`] to objects of the kinds
-/// `kinds` (regions, entities of a sketch, edges, construction curves; [`ProfileResult::profile_kinds`] for a profile
+/// `kinds` (regions, Sketch entities, Faces, Edges, construction curves; [`ProfileResult::profile_kinds`] for a profile
 /// that is swept), the objects of sketches grouped by sketch in the order the sketches are first hit, which is the
 /// order of the choice, the edges and the curves apart. One group for a profile that is swept; one section per group,
 /// or per chain of edges, for a loft.
@@ -916,12 +918,19 @@ pub(crate) fn resolve_profiles(
     on_faces: OnFaces,
 ) -> Result<ChosenProfile, FeatureError> {
     let mut groups: Vec<ProfileNames> = Vec::new();
+    let mut faces = Vec::new();
     let mut edges: Vec<(EdgeId, usize)> = Vec::new();
     let mut curves: Vec<u32> = Vec::new();
     for index in indices {
         for hit in ctx.resolve_among(index, kinds, Need::Many)?.hits {
             let sketch = match hit {
                 Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => sketch,
+                Located::Face(face) => {
+                    if !faces.iter().any(|&(f, _)| f == face) {
+                        faces.push((face, index));
+                    }
+                    continue;
+                }
                 Located::Edge(edge) => {
                     if !edges.iter().any(|&(e, _)| e == edge) {
                         edges.push((edge, index));
@@ -934,7 +943,7 @@ pub(crate) fn resolve_profiles(
                     }
                     continue;
                 }
-                _ => panic!("a reference of a profile resolves to regions, entities of a sketch, edges or curves"),
+                _ => panic!("a profile resolves to regions, entities of a sketch, Faces, Edges or curves"),
             };
             let taken = match on_faces {
                 OnFaces::Refused => false,
@@ -973,6 +982,7 @@ pub(crate) fn resolve_profiles(
         }
     }
     Ok(ChosenProfile {
+        faces,
         sketches: groups,
         edges,
         curves,

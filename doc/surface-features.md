@@ -307,7 +307,20 @@ The most frequent case, the half profile of a region closed by a line on the axi
 
 ### Loft
 
-A section is a sketch, as before. As a surface each section is a contour. How far the move of a guide reaches, for the contour of a surface as for the outer loop of a solid, is in [loft-guides.md](loft-guides.md).
+The Loft visits sections in the order of their first selection. All sections must be open or all closed.
+
+| Selection | Section | Result kinds |
+| --- | --- | --- |
+| Connected regions of one planar Sketch | One profile, including holes | Solid or surface |
+| One planar Face | Complete Face, including holes | Solid or surface |
+| Curves of one Sketch | One chain | Surface |
+| Model Edges | One section per chain joined at Vertices | Surface |
+
+Selecting a planar Face keeps its inner Loops in the same section as its outer Loop. To follow only part of the boundary, select a chain of Edges for a surface. A curved Face has no section plane. A repeated Edge or Vertex in a Face boundary gives a branch, so it cannot bound a Loft cap.
+
+Matching may split Edges. Each selected Face supplies a temporary sheet with its own topology, preserving the original orientation, parameter ranges, PCurves, names and tolerances. The copy drops smoothness and blend data from joins to neighbouring Faces. For n boundary cells the copy costs O(n log n) time and O(n) space. A start Vertex and explicit connector positions refer to the outside Loop in its traversal order, regardless of the order in which the Face stores its Loops. Caps inherit their source Face name, and the sides refer to the original Edges.
+
+How far the move of a guide reaches, for the contour of a surface as for the outer loop of a solid, is in [loft-guides.md](loft-guides.md).
 
 #### Matching a circle to corners
 

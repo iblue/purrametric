@@ -45,8 +45,8 @@ describe('what a feature builds from its profile', () => {
     expect(selectedProfile(state, 'thin')).toEqual([PLANAR_REGION, PLANAR_CURVE]);
     expect(selectedProfile(state, 'surface')).toEqual([PLANAR_REGION, PLANAR_CURVE]);
     // A wall lies in the plane of its sketch: it takes the curves of sketches whatever sheets take.
-    expect(selectedProfile(state, 'thin', [], ['edge'])).toEqual([PLANAR_REGION, PLANAR_CURVE]);
-    expect(selectedProfile(state, 'surface', [], ['edge'])).toEqual([PLANAR_REGION]);
+    expect(selectedProfile(state, 'thin', [], { curves: ['edge'] })).toEqual([PLANAR_REGION, PLANAR_CURVE]);
+    expect(selectedProfile(state, 'surface', [], { curves: ['edge'] })).toEqual([PLANAR_REGION]);
     expect(selectedProfile(state, 'thin', [PLANAR_CURVE])).toEqual([PLANAR_REGION]);
   });
 

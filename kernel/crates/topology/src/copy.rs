@@ -1,4 +1,4 @@
-//! Copying a body within the world or from another one, and compacting the world.
+//! Copying a Body or a Face, transferring a Body between Worlds, and compacting the World.
 
 use std::collections::BTreeMap;
 
@@ -100,11 +100,43 @@ impl World {
     fn copied(&self, body: BodyId) -> CopiedBody {
         let original = self.bodies.get(body).clone();
         let faces: Vec<FaceId> = self.body(body).faces().map(|f| f.id()).collect();
+        self.copied_faces(faces, original.kind, original.name, original.shells.iter().collect())
+    }
+
+    /// Copies one Face with all its Loops into a separate sheet named `name`. The order of the Loops and
+    /// Lanes, the names of all cells, their geometry and tolerances are preserved. The sheet carries no
+    /// blend or smoothness information about the neighbours of the Face.
+    ///
+    /// # Preconditions
+    /// `face` belongs to this World and its boundary consists of disjoint simple Loops.
+    ///
+    /// # Cost
+    /// O(n log n) time and O(n) storage for n boundary cells. One copy per cell.
+    pub fn copy_face_sheet(&mut self, face: FaceId, name: Name) -> BodyId {
+        assert!(
+            self.face(face).has_simple_boundary(),
+            "a sheet copy needs a simple Face boundary"
+        );
+        let shell = self.faces.get(face).shell;
+        let mut copied = self.copied_faces(vec![face], BodyKind::Sheet, name, vec![shell]);
+        for (_, edge) in &mut copied.edges {
+            edge.smooth = false;
+        }
+        let (_, data, loops) = &mut copied.faces[0];
+        data.blend = None;
+        for (_, _, _, side) in loops.iter_mut().flatten() {
+            *side = None;
+        }
+        self.add_copied(copied).body
+    }
+
+    /// Gathers the cells of `faces` with the Shells and Body data for the copy, before writing to any arena.
+    fn copied_faces(&self, faces: Vec<FaceId>, kind: BodyKind, name: Name, shells: Vec<ShellId>) -> CopiedBody {
         let (edges, vertices) = self.edges_and_vertices(&faces);
         CopiedBody {
-            kind: original.kind,
-            name: original.name.clone(),
-            shells: original.shells.iter().collect(),
+            kind,
+            name,
+            shells,
             vertices: vertices
                 .into_iter()
                 .map(|v| (v, self.vertices.get(v).clone()))

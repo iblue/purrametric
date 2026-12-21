@@ -1269,6 +1269,39 @@ fn a_copy_shares_geometry_and_keeps_order_and_connections() {
 }
 
 #[test]
+fn copying_a_face_to_a_sheet_keeps_its_loops_and_detaches_every_edge() {
+    let mut world = World::new();
+    let solid = cube(&mut world, 1);
+    let tube = cylinder(&mut world);
+    name_all(&mut world);
+    for body in [solid, tube] {
+        let id = world.body(body).faces().next().unwrap().id();
+        let sheet = world.copy_face_sheet(id, name(3));
+        assert_eq!(world.body(sheet).kind(), BodyKind::Sheet);
+        assert_eq!(world.body(sheet).faces().count(), 1);
+        let source = world.face(id);
+        let copy = world.body(sheet).faces().next().unwrap();
+        assert_eq!(copy.name(), source.name());
+        assert_eq!(copy.surface(), source.surface());
+        assert_eq!(copy.facing(), source.facing());
+        assert_eq!(copy.loops().count(), source.loops().count());
+        assert_eq!(copy.lanes().count(), source.lanes().count());
+        for (old, new) in source.lanes().zip(copy.lanes()) {
+            assert_ne!(old.edge().id(), new.edge().id());
+            assert_eq!(old.direction(), new.direction());
+            assert_eq!(old.edge().curve(), new.edge().curve());
+            assert_eq!(old.edge().tolerance(), new.edge().tolerance());
+            assert_eq!(old.edge().name(), new.edge().name());
+            assert_eq!(old.edge().is_ring(), new.edge().is_ring());
+            assert!(old.partner().is_some() && new.partner().is_none());
+            assert!(!new.edge().is_smooth());
+        }
+        assert!(world.check_topology(CheckScope::Operation).is_empty());
+        world.remove_body(sheet);
+    }
+}
+
+#[test]
 fn a_mapped_copy_pairs_every_face_with_its_copy() {
     let mut world = World::new();
     let body = cube(&mut world, 1);
@@ -2283,7 +2316,9 @@ fn joining_the_rim_with_a_hole_makes_one_loop_with_a_slit() {
     let mut world = World::new();
     let (body, top, ring, bridge) = rim_and_hole(&mut world);
     assert_eq!(world.face(top).loops().count(), 2);
+    assert!(world.face(top).has_simple_boundary());
     join_rim_and_hole(&mut world, top, ring, bridge);
+    assert!(!world.face(top).has_simple_boundary());
     assert_eq!(world.face(top).loops().count(), 1);
     assert_eq!(
         world.face(top).lanes().count(),
@@ -3180,7 +3215,9 @@ fn uniting_two_faces_at_a_vertex_splices_their_loops_and_cutting_the_pinch_away_
     let (body, middle, [front, right, back, left]) = fanned_top(&mut world);
     assert_valid(&world, body, 0);
     let centre = world.vertex(middle).point();
+    assert!(world.face(front).has_simple_boundary());
     world.unite_faces_at(front, back, middle);
+    assert!(!world.face(front).has_simple_boundary());
     // Two regions that meet in a point count as two faces: until the pinch is cut away the formula of the shell is
     // off by that one, and nothing else is.
     let findings = world.check_topology(CheckScope::Operation);

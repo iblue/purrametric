@@ -1051,6 +1051,18 @@ describe('newSweep', () => {
 });
 
 describe('newLoft', () => {
+  it('accepts a whole planar Face as a section and rejects a curved Face', () => {
+    const state = stateWithFaces([6]);
+    for (const kind of ['solid', 'surface'] as const) {
+      const spec = newLoft(state, kind);
+      const sections = FEATURES.loft.fields(spec).find((field) => field.id === 'regions');
+      const picked = sections?.pick(spec, { kind: 'face', name: 1 }, state);
+      expect(picked?.profile).toEqual([6, 1]);
+      expect(picked && sections?.pick(picked, { kind: 'face', name: 1 }, state)?.profile).toEqual([6]);
+      expect(sections?.pick(spec, { kind: 'face', name: 2 }, state)).toBeNull();
+    }
+  });
+
   it('lofts the selected regions in the order selected without a start, connections, guides or points, added to every body', () => {
     expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]), 'solid')).toEqual({
       type: 'loft',
@@ -1183,9 +1195,9 @@ describe('newLoft', () => {
     const surface = withResultKind(solid, 'surface', state);
     expect(surface.result).toEqual({ type: 'surface' });
     const sections = FEATURES.loft.fields(surface).find((field) => field.id === 'regions');
-    expect(sections?.kinds).toEqual(['region', 'sketchCurve', 'edge']);
+    expect(sections?.kinds).toEqual(['region', 'face', 'sketchCurve', 'edge']);
     expect(sections?.hint).toBe('loft.contourSectionsHint');
-    expect(FEATURES.loft.fields(solid).find((field) => field.id === 'regions')?.kinds).toEqual(['region']);
+    expect(FEATURES.loft.fields(solid).find((field) => field.id === 'regions')?.kinds).toEqual(['region', 'face']);
     const withCurve = sections?.pick(surface, { kind: 'sketchCurve', name: 14 }, state);
     expect(withCurve?.profile).toEqual([6, 14]);
     expect(withCurve && FEATURES.loft.complete(withCurve)).toBe(true);
@@ -1199,9 +1211,9 @@ describe('newLoft', () => {
 
   it('takes the selected edges into the sections of new sheets, besides regions and curves', () => {
     // 6 is a region, 7 and 8 are curves of a sketch, 5 is an edge, 1 is a face.
-    const state = stateWithFaces([7, 5, 1, 6, 8]);
-    expect(newLoft(state, 'surface').profile).toEqual([7, 5, 6, 8]);
-    expect(newLoft(state, 'solid').profile).toEqual([6]);
+    const state = stateWithFaces([7, 5, 1, 6, 8, 2]);
+    expect(newLoft(state, 'surface').profile).toEqual([7, 5, 1, 6, 8]);
+    expect(newLoft(state, 'solid').profile).toEqual([1, 6]);
     // Other features that build sheets take no edges into their profile.
     expect(selectedProfile(state, 'surface')).toEqual([7, 6, 8]);
   });

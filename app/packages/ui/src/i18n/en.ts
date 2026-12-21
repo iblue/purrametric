@@ -712,12 +712,10 @@ export const en = {
     'Curves in a plane and helices keep their own.',
   'sweep.twist': 'Twist',
   'loft.sections': 'Sections',
-  'loft.sectionsHint':
-    'Pick regions of two or more sketches, in the order the loft runs through them: one section per sketch.',
+  'loft.sectionsHint': 'Pick planar faces or sketch regions in loft order. Each face or sketch makes one section.',
   'loft.contourSectionsHint':
-    'Pick regions or curves of two or more sketches, or edges, in the order the loft runs through them: one section ' +
-    'per sketch, its regions or curves that form one chain, and one per chain of edges. The sections are all closed ' +
-    'or all open.',
+    'Pick planar faces, sketch regions, sketch curves or edges in loft order. Each face, sketch or chain of ' +
+    'edges makes one section. All sections must be open or all closed.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: pick a corner point or a vertex at a corner of a section where the matching of the sections begins.',

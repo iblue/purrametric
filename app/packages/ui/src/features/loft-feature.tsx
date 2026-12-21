@@ -34,7 +34,7 @@ import {
   ProfileSection,
   scopeField,
   profilePreview,
-  type CurvePickKind,
+  type ProfileOptions,
   type ResultKind,
   selectedProfile,
   tabResultKind,
@@ -51,11 +51,11 @@ type LoftSpec = SpecOf<'loft'>;
  */
 export const MIN_LOFT_SECTIONS = 2;
 
-/** The curves the sections of sheets take besides regions: curves of sketches, one chain per sketch, and edges. */
-const SECTION_CURVES: readonly CurvePickKind[] = ['sketchCurve', 'edge'];
+/** Each planar Face is one section. Sheets also take chains of Sketch curves or Edges. */
+const SECTION_OPTIONS: ProfileOptions = { curves: ['sketchCurve', 'edge'], planarFaces: true };
 
 /**
- * The fields of the sections: the regions of sketches in the order the loft runs through them, and for sheets also
+ * The fields of the sections: planar Faces and regions of sketches in the order the loft runs through them, and for sheets also
  * curves, which form one chain per sketch, and edges of bodies, which form a section per chain.
  */
 const SECTIONS = profileFields<LoftSpec>(
@@ -63,7 +63,7 @@ const SECTIONS = profileFields<LoftSpec>(
     solid: { label: 'loft.sections', hint: 'loft.sectionsHint' },
     surface: { label: 'loft.sections', hint: 'loft.contourSectionsHint' },
   },
-  SECTION_CURVES,
+  SECTION_OPTIONS,
 );
 
 const SCOPE: SelectionField<'loft'> = scopeField<LoftSpec>();
@@ -150,7 +150,7 @@ function complete(spec: LoftSpec): boolean {
 export function newLoft(state: AppState, kind: ResultKind): LoftSpec {
   return {
     type: 'loft',
-    profile: selectedProfile(state, kind, [], SECTION_CURVES),
+    profile: selectedProfile(state, kind, [], SECTION_OPTIONS),
     start: null,
     connections: [],
     guides: [],
@@ -210,7 +210,7 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
         fields={SECTIONS}
         title="loft.sections"
         kinds={LOFT_RESULTS}
-        changeKind={(kind) => change(withResultKind(spec, kind, app.store.getState()))}
+        changeKind={(kind) => change(withResultKind(spec, kind, app.store.getState(), SECTION_OPTIONS))}
       />
       <Section title="loft.start" icon="loft">
         <SelectionBox field={START} spec={spec} change={change} />

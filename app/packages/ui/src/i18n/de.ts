@@ -740,12 +740,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sweep.twist': 'Verdrehung',
   'loft.sections': 'Querschnitte',
   'loft.sectionsHint':
-    'Bereiche von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie durchläuft: ein ' +
-    'Querschnitt je Skizze.',
+    'Ebene Flächen oder Skizzenbereiche in der Reihenfolge der Ausformung wählen. Jede Fläche oder Skizze ' +
+    'bildet einen Querschnitt.',
   'loft.contourSectionsHint':
-    'Bereiche oder Kurven von zwei oder mehr Skizzen oder Kanten wählen, in der Reihenfolge, in der die Ausformung ' +
-    'sie durchläuft: ein Querschnitt je Skizze, seine Bereiche oder Kurven, die eine Kette bilden, und einer je ' +
-    'Kette von Kanten. Die Querschnitte sind alle geschlossen oder alle offen.',
+    'Ebene Flächen, Skizzenbereiche, Skizzenkurven oder Kanten in der Reihenfolge der Ausformung wählen. Jede ' +
+    'Fläche, Skizze oder Kantenkette bildet einen Querschnitt. Alle Querschnitte müssen offen oder alle ' +
+    'geschlossen sein.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: einen Punkt oder Eckpunkt an einer Ecke eines Querschnitts wählen, an dem die Zuordnung der ' +
