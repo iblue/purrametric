@@ -398,10 +398,18 @@ stops = [[2.5, "Built"]]
 [[case]]
 id = "crease-across-a-chain"
 title = "Crease across a chain"
-group = "error"
-why = "A twisted sweep at the jump of the curvature of its path: the edge goes on, its faces end in a slight crease, and neither a cap nor a mitre closes the round there."
+group = "ladder"
+why = "The selected Edge ends at a curvature change of the path. The contacts reach their rims at different stations. A plane through both crossings and the Vertex closes the Fillet."
 part = "bugs/round-across-the-crease-of-a-sweep-twisted-by-half-a-turn"
-stops = [[3.0, "Operation.Blend.Unsupported.Crease"]]
+stops = [[3.0, "Built"]]
+
+[[case]]
+id = "rounds-across-a-crease"
+title = "Two rounds across a crease"
+group = "error"
+why = "Selecting both adjoining Edges calls for a mitre between the rounds. At the larger radius the contacts leave no supported transition across the crease."
+part = "bugs/round-both-segments-of-a-twisted-sweep"
+stops = [[3.0, "Built"], [5.0, "Operation.Blend.Unsupported.Crease"]]
 
 [[case]]
 id = "chamfer-cannot-run-out"

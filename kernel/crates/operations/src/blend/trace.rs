@@ -92,8 +92,8 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use super::cap::{
-    CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, EdgeCrossing, MitreEnd, PieceCap, SideWay, UnitedFaces,
-    cap_points, side_way,
+    CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd, PieceCap, SideWay,
+    UnitedFaces, cap_points, side_way,
 };
 use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
@@ -1454,6 +1454,34 @@ impl TracedPiece {
             }
         }
         Ok(())
+    }
+
+    /// Whether a cap leaves both contacts a positive length up to the opposite cap or station.
+    /// Two caps must also be disjoint.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if the cuts cannot be intersected.
+    fn room_for_cap(
+        &self,
+        cap: &PieceCap,
+        k: usize,
+        other: Option<&PieceCap>,
+        end: PieceEnd,
+    ) -> Result<bool, BlendError> {
+        let (far, order) = if k == 0 {
+            (self.range.1, Comparison::Less)
+        } else {
+            (self.range.0, Comparison::Greater)
+        };
+        let Some(other) = other else {
+            let at_joint = matches!(end, PieceEnd::Joint(..)) && cap.rim_end_at(far).is_some();
+            return Ok(at_joint || compare_parameters(cap.inner, far) == order);
+        };
+        let crossing = cap.crosses(other).map_err(|why| {
+            let cell = BlendCell::Blend(self.edge);
+            BlendError::IntersectionFailed(cell, super::SewPartner::Sheet(cell), why)
+        })?;
+        Ok(!crossing && (0..2).all(|s| compare_parameters(cap.places[s], other.places[s]) == order))
     }
 
     /// Ends the piece at `range` of its blend, as its caps bound it, within its blend surface: the reach of a cap is
@@ -3844,6 +3872,9 @@ pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) 
 /// a bounding rim the search for a cap runs first.
 #[derive(Clone, Debug)]
 struct SectionEnd {
+    /// The two measured contact parameters where the section follows two rims at a crease.
+    /// Otherwise both contacts use the terminal station of the Edge.
+    places: Option<[f64; 2]>,
     /// The vertex where the chain ends.
     vertex: VertexId,
     /// Per side, where the contact point at the end lies: inside the support (`Nothing`), or on the edge of the
@@ -3863,6 +3894,94 @@ struct SectionEnd {
 }
 
 impl SectionEnd {
+    /// The cut of the band by this plane in order from the left contact to the right.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if no cut connects the contacts.
+    fn cut(&self, piece: &TracedPiece, places: [f64; 2], tol: f64) -> Result<CapSegment, BlendError> {
+        let cut = section_rim(
+            &self.plane,
+            &piece.blended.surface,
+            piece.band(),
+            None,
+            piece.contact_point(0, places[0]),
+            piece.contact_point(1, places[1]),
+            tol,
+        )
+        .map_err(|why| {
+            BlendError::IntersectionFailed(
+                BlendCell::End(piece.edge, self.vertex),
+                super::SewPartner::Sheet(BlendCell::Blend(piece.edge)),
+                why,
+            )
+        })?;
+        let (curve, a, b, pcurve) = if cut.forward {
+            (cut.curve, cut.t0, cut.t1, cut.on_support)
+        } else {
+            (cut.curve.reversed(), -cut.t1, -cut.t0, cut.on_support.reversed())
+        };
+        Ok(CapSegment {
+            against: CapAgainst::Section,
+            curve,
+            t0: a,
+            t1: b,
+            forward: true,
+            on_blend: pcurve,
+            on_face: None,
+            tol: larger_tolerance(tol, cut.deviation),
+        })
+    }
+
+    /// Bound the piece by the plane through the Vertex and its two measured rim crossings.
+    /// The ends of the contact Curves keep the crossing parameters. The cut between them can
+    /// reach farther along the band than either one.
+    ///
+    /// # Preconditions
+    /// Both rims have been verified in this plane. The other end has its current cap or station.
+    ///
+    /// # Errors
+    /// [`BlendError::NoCap`] if the cut runs along a contact or leaves no room at the opposite end,
+    /// the errors of [`Self::cut`] and [`TracedPiece::end_at`] otherwise.
+    fn cap_at_crease(
+        &self,
+        piece: &mut TracedPiece,
+        k: usize,
+        places: [f64; 2],
+        far: PieceEnd,
+    ) -> Result<(), BlendError> {
+        let tol = larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1));
+        let segment = self.cut(piece, places, tol)?;
+        let points = [0, 1].map(|side| CapPoint {
+            on: match self.on[side] {
+                CornerOn::Edge(edge, t) => CapPointOn::Edge(edge, t),
+                CornerOn::Vertex(v) => CapPointOn::Vertex(v),
+                CornerOn::Nothing => unreachable!("both rim crossings lie on Edges of the crease"),
+            },
+            position: piece.contact_point(side, places[side]),
+            tol,
+        });
+        let place = |uv| piece.blended.place_of(uv, (places[0] + places[1]) / 2.0).x;
+        let mut cap = PieceCap::assembled(
+            (vec![segment], Vec::new()),
+            points,
+            (&piece.blended.surface, piece.width),
+            (place, &piece.contact(0).curve),
+            k,
+        )
+        .ok_or(BlendError::NoCap(self.vertex))?;
+        cap.places = places;
+        if !piece.room_for_cap(&cap, k, piece.caps[1 - k].as_ref(), far)? {
+            return Err(BlendError::NoCap(self.vertex));
+        }
+        let range = if k == 0 {
+            (cap.reach, piece.range.1)
+        } else {
+            (piece.range.0, cap.reach)
+        };
+        piece.caps[k] = Some(cap);
+        piece.end_at(range)
+    }
+
     /// True if a face flush with the cross section grows over this end face beside a rim of it, and no one face lies
     /// beyond both rims. A face beyond both (the side of a block whose top edge is rounded up to the corner) caps the
     /// blend as any face at the vertex does, and the search for a cap finds it; a face flush beside one rim only cuts
@@ -3956,6 +4075,8 @@ enum SectionAsked {
     Fallback,
     /// A contact reaches a rim at the terminal station, independently of any later crossing.
     AtRim,
+    /// Both contacts leave across rims through the Vertex, each at its own station.
+    AtCrease,
 }
 
 /// The corners of the sheet while it is built, each place once, on the objects of `world`.
@@ -4719,7 +4840,15 @@ fn trace_guided(
             if crease && !chain.section.is_chord() {
                 creases.push(((i, k), v));
             }
-            if let Some(section) = builder.rim_end((i, piece), k, v, &meets, crease)? {
+            let mut section = builder.rim_end((i, piece), k, v, &meets, crease)?;
+            if section.is_none() && crease && !chain.section.is_chord() && !mitre_ends.contains_key(&(piece.edge, v)) {
+                section = match builder.end_at_cross_section((i, piece), k, v, &meets, SectionAsked::AtCrease) {
+                    Ok(found) => found,
+                    Err(BlendError::NoCap(_)) => None,
+                    Err(other) => return Err(other),
+                };
+            }
+            if let Some(section) = section {
                 sections.insert((i, k), section);
             }
         }
@@ -4728,8 +4857,13 @@ fn trace_guided(
     sections.retain(|&(i, k), section| {
         !passing.contains(&(i, k)) && !section.stands_beside_a_blend(world, chains, i, &traced[i], &overlapping)
     });
-    for &(i, k) in sections.keys() {
-        end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+    for (&(i, k), section) in &sections {
+        if let Some(places) = section.places {
+            section.cap_at_crease(&mut traced[i], k, places, ends[i][1 - k])?;
+            ends[i][k] = PieceEnd::Section;
+        } else {
+            end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+        }
     }
     // A ball that reaches over a crease needs a transition there unless a rim closed the band.
     for (end, v) in creases {
@@ -8723,9 +8857,13 @@ impl<'w> Builder<'w> {
                     closings[k] = boundary;
                     continue;
                 }
-                if let (PieceEnd::Cap, Some(cap)) = (ends[i][k], &piece.caps[k]) {
+                if let (PieceEnd::Cap | PieceEnd::Section, Some(cap)) = (ends[i][k], &piece.caps[k]) {
                     corners[k] = [0, 1].map(|side| self.cap_corner(piece, cap, side, k));
                     closings[k] = self.cap_uses(i, cap, corners[k]);
+                    if matches!(ends[i][k], PieceEnd::Section) {
+                        joints.insert((i, k), closings[k][0].curve);
+                        continue;
+                    }
                     for (j, used) in closings[k].iter().enumerate() {
                         if matches!(self.curves[used.curve].kind, SheetCurveKind::Section) {
                             cap_sections.push(CapSection {
@@ -9278,37 +9416,17 @@ impl<'w> Builder<'w> {
                 proven: None,
             });
         };
-        let cut = section_rim(
-            &end.plane,
-            &piece.blended.surface,
-            piece.band(),
-            None,
-            piece.contact_point(0, u),
-            piece.contact_point(1, u),
-            tol,
-        )
-        .map_err(|why| {
-            BlendError::IntersectionFailed(
-                BlendCell::End(piece.edge, end.vertex),
-                super::SewPartner::Sheet(BlendCell::Blend(piece.edge)),
-                why,
-            )
-        })?;
-        let (curve, a, b, pcurve) = if cut.forward {
-            (cut.curve, cut.t0, cut.t1, cut.on_support)
-        } else {
-            (cut.curve.reversed(), -cut.t1, -cut.t0, cut.on_support.reversed())
-        };
+        let cut = end.cut(piece, [u; 2], tol)?;
         self.curves.push(SheetCurve::between(
-            curve,
-            [(a, corners[0]), (b, corners[1])],
-            larger_tolerance(tol, cut.deviation),
+            cut.curve,
+            [(cut.t0, corners[0]), (cut.t1, corners[1])],
+            cut.tol,
             kind,
         ));
         Ok(SheetUse {
             curve: self.curves.len() - 1,
             direction: Direction::Along,
-            pcurve,
+            pcurve: cut.on_blend,
             proven: None,
         })
     }
@@ -9712,32 +9830,12 @@ impl<'w> Builder<'w> {
         // before both. Towards an end that is no cap, a cap ends before the cross section of that end.
         for (&(i, k), cap) in &found {
             let piece = &traced[i];
-            if let Some(other) = found.get(&(i, 1 - k)) {
-                if k == 1 {
-                    continue;
-                }
-                let no_length =
-                    (0..2).any(|side| compare_parameters(cap.places[side], other.places[side]) != Comparison::Less);
-                let crossing = cap.crosses(other).map_err(|why| {
-                    BlendError::IntersectionFailed(
-                        BlendCell::Blend(piece.edge),
-                        super::SewPartner::Sheet(BlendCell::Blend(piece.edge)),
-                        why,
-                    )
-                })?;
-                if no_length || crossing {
-                    return Ok(false);
-                }
-            } else {
-                let (far, beyond) = if k == 0 {
-                    (piece.range.1, Comparison::Less)
-                } else {
-                    (piece.range.0, Comparison::Greater)
-                };
-                let at_joint = matches!(ends[i][1 - k], PieceEnd::Joint(..)) && cap.rim_end_at(far).is_some();
-                if !at_joint && compare_parameters(cap.inner, far) != beyond {
-                    return Ok(false);
-                }
+            let other = found.get(&(i, 1 - k));
+            if k == 1 && other.is_some() {
+                continue;
+            }
+            if !piece.room_for_cap(cap, k, other, ends[i][1 - k])? {
+                return Ok(false);
             }
         }
         // Each piece ends at the reach of its caps, once for both ends.
@@ -9853,6 +9951,7 @@ impl<'w> Builder<'w> {
             let (left, right) = (stops[j], stops[j + 1]);
             let [start, end] = if segment.forward { [left, right] } else { [right, left] };
             let (kind, shared) = match segment.against {
+                CapAgainst::Section => (SheetCurveKind::Section, None),
                 CapAgainst::Rim(direction) => (SheetCurveKind::Rim(direction), None),
                 CapAgainst::Face(face) => (
                     SheetCurveKind::Cap(face, segment.on_face.clone().expect("a wall carries its cut")),
@@ -12296,7 +12395,8 @@ impl<'w> Builder<'w> {
         })
     }
 
-    /// Locate both contacts at the terminal station and construct their common plane with the Vertex.
+    /// Locate both contacts at the terminal station or at the two exits across a crease.
+    /// The Vertex and both contacts determine the plane when at least one rim bounds the end.
     /// The extended contact ranges matter only when no rim has already bounded the end there.
     fn end_at_cross_section(
         &mut self,
@@ -12319,6 +12419,7 @@ impl<'w> Builder<'w> {
         }
         let mut crossings: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
         let mut stays = [false; 2];
+        let mut places = [u; 2];
         let mut leaves_later = [false; 2];
         for side in 0..2 {
             let Some(contact) = &piece.contacts[side] else {
@@ -12339,6 +12440,25 @@ impl<'w> Builder<'w> {
                 return Ok(None);
             }
             let face = self.world.face(piece.supports[side]);
+            if asked == SectionAsked::AtCrease {
+                // In the direction out of the piece, take the last crossing before the extension ends.
+                let (limit, transition) = if k == 0 {
+                    (to, Transition::Entering)
+                } else {
+                    (from, Transition::Leaving)
+                };
+                let Some(crossing) = crossings[side].iter().find(|c| {
+                    c.kind == transition
+                        && c.in_a_point()
+                        && same_parameter(c.t0, limit)
+                        && same_parameter(c.t1, limit)
+                        && crosses_within(c, piece.range)
+                }) else {
+                    return Ok(None);
+                };
+                places[side] = crossing.t0;
+                continue;
+            }
             if asked == SectionAsked::AtRim {
                 let leaves = crossings[side]
                     .iter()
@@ -12367,13 +12487,13 @@ impl<'w> Builder<'w> {
         }
         let asked_for = match asked {
             SectionAsked::Fallback => stays.contains(&true),
-            SectionAsked::AtRim => stays.contains(&false),
+            SectionAsked::AtRim | SectionAsked::AtCrease => stays.contains(&false),
         };
         if !asked_for || (stays.contains(&true) && self.wall_turned_away(piece, k, v)) {
             return Ok(None);
         }
         let vertex = self.world.vertex(v);
-        let p = [0, 1].map(|side| piece.contact_point(side, u));
+        let p = [0, 1].map(|side| piece.contact_point(side, places[side]));
         let tol = vertex.tolerance() + larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1));
         // The opposite contact needs this section. A later exit does not bound it here.
         for side in 0..2 {
@@ -12383,7 +12503,7 @@ impl<'w> Builder<'w> {
                     || self.rim_along_an_edge(piece, side, v, p[side])
                 {
                     return match asked {
-                        SectionAsked::AtRim => Ok(None),
+                        SectionAsked::AtRim | SectionAsked::AtCrease => Ok(None),
                         SectionAsked::Fallback => Err(BlendError::NoCap(v)),
                     };
                 }
@@ -12411,7 +12531,7 @@ impl<'w> Builder<'w> {
             let face = self.world.face(piece.supports[side]);
             let Some(crossing) = crossings[side]
                 .iter()
-                .find(|c| same_parameter(c.t0, u) && same_parameter(c.t1, u))
+                .find(|c| same_parameter(c.t0, places[side]) && same_parameter(c.t1, places[side]))
             else {
                 return Err(BlendError::NoCap(v));
             };
@@ -12420,7 +12540,7 @@ impl<'w> Builder<'w> {
             // Where the next edge of the chain lies almost along it and was left out, the blend ends at x, whose
             // support continues tangentially.
             let left_out = self.tangent.iter().any(|&(e, end, _)| e == piece.edge && end == k);
-            if x.is_smooth() && !left_out {
+            if x.is_smooth() && !left_out && asked != SectionAsked::AtCrease {
                 // The support continues across x tangentially: the blend changes its support there instead of ending
                 // (B2), which the segments resolve or refuse.
                 return Ok(None);
@@ -12500,6 +12620,7 @@ impl<'w> Builder<'w> {
             }
         }
         Ok(Some(SectionEnd {
+            places: (asked == SectionAsked::AtCrease).then_some(places),
             vertex: v,
             on,
             along,

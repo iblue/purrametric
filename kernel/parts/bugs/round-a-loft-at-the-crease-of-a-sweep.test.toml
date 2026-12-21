@@ -1,0 +1,12 @@
+description = "Close both ends of a 1 mm Fillet at the creases in a trimmed Loft after adding a Sweep and a 22 mm Fillet."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 31
+edges = 79
+vertices = 50
+genus = 0
+volume = 334693.0561814726
+area = 62876.50196394096
+centroid = [-0.0000000010091118907835998, -60.27734888421861, -0.30775561759529957]

@@ -1713,6 +1713,8 @@ fn about_chord(surface: &Surface, region: Box2, ends: [Vec3; 2]) -> Box2 {
 /// What a cap edge is the cut of the blend with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CapAgainst {
+    /// The plane of an end through two creases. The end Face is built from the cut.
+    Section,
     /// An exposed rim, in the direction inherited from the input sheet.
     Rim(Direction),
     /// A face of the body.
@@ -1734,7 +1736,7 @@ pub(super) enum CapAgainst {
 ///
 /// Invariant: `curve` over [`t0`, `t1`] runs on the blend surface of its piece (`on_blend`) and on the surface of
 /// what it is cut with (`on_face`) within `tol`, from the left end to the right one of its stretch of the way where
-/// `forward`, the other way otherwise. Established by [`PieceCap::traced`] and [`PieceCap::mitred`].
+/// `forward`, the other way otherwise. Established by the cap tracers and the cuts of end planes.
 #[derive(Clone, Debug)]
 pub(super) struct CapSegment {
     /// What it is the cut with.
@@ -1750,7 +1752,7 @@ pub(super) struct CapSegment {
     /// The curve on the blend surface, in the parameter of `curve`.
     pub on_blend: PCurve,
     /// The curve on the surface of the face, or on the blend surface of the other piece.
-    /// Absent on a sheet rim with no opposite Lane.
+    /// Absent on a sheet rim with no opposite Lane or a section whose plane supplies its PCurve later.
     pub on_face: Option<PCurve>,
     /// The largest deviation of the curve from both surfaces, at least the linear resolution.
     pub tol: f64,
@@ -2079,7 +2081,7 @@ impl PieceCap {
     ///
     /// # Cost
     /// [`CAP_SAMPLES`] places on the blend per cap edge.
-    fn assembled(
+    pub(super) fn assembled(
         (segments, joints): (Vec<CapSegment>, Vec<CapJointPoint>),
         points: [CapPoint; 2],
         (surface, width): (&Surface, f64),
@@ -2591,7 +2593,11 @@ impl PieceCap {
                     // Where the cap goes on from Y along an Edge of the body, Y lies on that Edge.
                     let on_edge = walked_segments.first().and_then(|first| match first.against {
                         CapAgainst::Edge(along) => Some((along, first.ends()[0])),
-                        CapAgainst::Face(_) | CapAgainst::Piece(_) | CapAgainst::Beyond(_) | CapAgainst::Rim(_) => None,
+                        CapAgainst::Face(_)
+                        | CapAgainst::Piece(_)
+                        | CapAgainst::Beyond(_)
+                        | CapAgainst::Rim(_)
+                        | CapAgainst::Section => None,
                     });
                     joints.push(CapJointPoint {
                         position: y,

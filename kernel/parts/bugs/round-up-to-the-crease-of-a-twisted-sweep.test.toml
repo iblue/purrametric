@@ -1,0 +1,12 @@
+description = "The two contacts of a 3 mm Fillet reach the last crease of a twisted Sweep at different stations."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 33
+vertices = 19
+genus = 0
+volume = 268088.311903211
+area = 38992.11569541615
+centroid = [6.066187560842751, -72.82937714764537, 37.91469006912119]

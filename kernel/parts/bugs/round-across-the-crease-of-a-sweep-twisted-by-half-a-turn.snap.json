@@ -1,38 +1,37 @@
 {
   "test": "bugs/round-across-the-crease-of-a-sweep-twisted-by-half-a-turn",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 3,
-    "name": "Fillet 1",
-    "error": "Operation.Blend.Unsupported.Crease"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Sweep 2 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 10,
-      "edges": 20,
-      "vertices": 12,
+      "faces": 12,
+      "edges": 25,
+      "vertices": 15,
       "genus": 0,
-      "volume": 154772.9246329055,
-      "area": 22531.82018517412,
+      "volume": 154532.98471002397,
+      "area": 22363.71627855461,
       "centroid": [
-        4.783719688489418,
-        0.585357882753904,
-        53.785229068924494
+        4.803629323159413,
+        0.5656098445123322,
+        53.73157724195906
       ],
       "min": [
-        -36.854736561977596,
+        -34.43996743018206,
         -36.854736565131184,
         -3.19220399859786e-10
       ],
       "max": [
         66.19743569467528,
-        36.85473656159354,
-        129.8859330214462
+        36.08840162162013,
+        127.83481158194603
       ],
       "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Arc 1)))",
+        "Fillet 1 · End(Edge(Sweep 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Arc 1)), Vertex(Sweep 2 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1), Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Arc 1)))",
         "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
         "Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1)",
         "Sweep 2 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
@@ -63,27 +62,34 @@
     {
       "feature": "Sweep 2",
       "counters": {
-        "CurveEvaluations": 4076,
+        "CurveEvaluations": 3860,
         "NewtonSolves": 146,
         "NewtonSteps": 300,
-        "Projections": 424,
-        "SurfaceEvaluations": 2468
+        "Projections": 416,
+        "SurfaceEvaluations": 2332
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 233,
-        "Classifications": 8,
-        "CurveEvaluations": 8004,
-        "CurveSurfaceIntersections": 2,
+        "BandParts": 2,
+        "BlendSections": 231,
+        "Classifications": 22,
+        "CurveEvaluations": 30103,
+        "CurveSurfaceIntersections": 61,
         "Fits": 3,
+        "IsolationParts": 247,
+        "LeafCopies": 28,
+        "MarchingSteps": 104,
         "MatrixRounds": 89,
-        "NewtonSolves": 739,
-        "NewtonSteps": 812,
-        "Projections": 254,
-        "RootSteps": 239,
-        "SurfaceEvaluations": 4343
+        "NewtonSolves": 2228,
+        "NewtonSteps": 3162,
+        "NotConverged": 6,
+        "Projections": 1389,
+        "RootSteps": 1447,
+        "SubdivisionPairs": 196,
+        "SurfaceEvaluations": 18366,
+        "SurfaceIntersections": 4
       }
     }
   ]

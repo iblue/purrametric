@@ -1,0 +1,12 @@
+description = "Select the two adjoining Edges across the crease of a Sweep twisted by half a turn. A 3 mm Fillet joins the rounds at the crease."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 19
+genus = 0
+volume = 154377.14235916935
+area = 22245.226073272537
+centroid = [4.793555402455129, 0.5414494439555549, 53.762692715671584]

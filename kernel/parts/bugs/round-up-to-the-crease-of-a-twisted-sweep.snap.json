@@ -1,0 +1,100 @@
+{
+  "test": "bugs/round-up-to-the-crease-of-a-twisted-sweep",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 16,
+      "edges": 33,
+      "vertices": 19,
+      "genus": 0,
+      "volume": 268088.311903211,
+      "area": 38992.11569541615,
+      "centroid": [
+        6.066187560842751,
+        -72.82937714764537,
+        37.91469006912119
+      ],
+      "min": [
+        -36.69014728345273,
+        -115.92576374846465,
+        -11.434464582881374
+      ],
+      "max": [
+        46.052830662218696,
+        1.391048631746329e-9,
+        120.07796760210871
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)))",
+        "Fillet 1 · End(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)), Vertex(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)))",
+        "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)",
+        "Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 14,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 56,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 5046,
+        "NewtonSolves": 180,
+        "NewtonSteps": 203,
+        "Projections": 602,
+        "SurfaceEvaluations": 2757
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 2,
+        "BlendSections": 37,
+        "Classifications": 30,
+        "CurveEvaluations": 21644,
+        "CurveSurfaceIntersections": 41,
+        "Fits": 4,
+        "IsolationParts": 460,
+        "LeafCopies": 28,
+        "MarchingSteps": 120,
+        "MatrixRounds": 25,
+        "NewtonSolves": 1602,
+        "NewtonSteps": 1644,
+        "Projections": 1132,
+        "RootSteps": 445,
+        "SubdivisionPairs": 12,
+        "SurfaceEvaluations": 12577,
+        "SurfaceIntersections": 5
+      }
+    }
+  ]
+}

@@ -514,9 +514,9 @@ pub enum BlendUnsupported {
     /// vertex in edges across the chain with a slight crease, as where a twisted sweep passes a jump of the curvature
     /// of its path, and neither a cap nor a mitre closes the end there. Where the next edge is rounded too and the
     /// contact curves of both rounds meet on each crease, the two meet in a mitre; where they reach the creases at
-    /// different places, a round between them meets each in a mitre. The round that ends at such a crease is not
-    /// built, nor a round between whose mitres are not, nor one where a contact curve of the two rounds crosses its
-    /// crease nowhere or more than once.
+    /// different places, a round between them meets each in a mitre. A single round can end in a plane
+    /// through both rims and the Vertex. This failure marks a missing closure, including a missing
+    /// mitre or an ambiguous crossing of a crease by a contact Curve.
     Crease(VertexId),
 }
 

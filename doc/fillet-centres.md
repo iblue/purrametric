@@ -255,6 +255,17 @@ The [guide](../kernel/crates/operations/src/blend/definition.rs) uses the tangen
 
 An existing cap or mitre bounds the band where it meets it. At a crease that the ball cannot cross, a rim from the Vertex to one contact can close the end while the opposite contact is still inside its support. A contact leaving that support farther along the extension cannot move this limit. A wall lying flush with an end can grow over it. Where an existing Edge bounds a rim, the Vertex and both contacts determine the plane. With both contacts free, the natural section of the roll can close the end only if it contains the Vertex. Intersections with the supports and the band bound the end Face.
 
+At the end of one selected Edge the ball can reach two rims at different stations. This occurs on a twisted Sweep even with a tangent path because its curvature changes at the joint. The end treatment depends on which contacts reach the boundary.
+
+| Contacts at the end | Limit of the Fillet |
+| --- | --- |
+| A rim at the terminal station and a contact inside the opposite support | Use the section through the Vertex and the two contacts at that station. |
+| Two exits on Edges through the Vertex, with both rim segments in the same plane | Intersect that plane with the band between the two measured exits. Keep the parameter of each contact separately. The interior of the cut may extend past either exit. |
+| Another selected round continues across the crease | The two rounds require a common mitre or a transition bounded by mitres. A separate planar end would overlap the other round. |
+| No valid closure at a crease | Report the Vertex where the band remains open. |
+
+The two-exit case uses the outermost crossing on each extended contact in the direction of the end. Each must be an exit in a Point, and the cut must leave positive length on both sides without intersecting the opposite cap. Selecting the exits takes one pass over the contact events. A plane intersection supplies one cap segment shared by the end Face and the band. Its samples bound the search for cuts on the band just as for caps against existing Faces.
+
 | Boundary in the end plane | Construction |
 |---|---|
 | The entire prescribed Curve lies in the plane | Keep it with its PCurve. This includes a chamfer chord and a circular section whose centre lies in the plane. |

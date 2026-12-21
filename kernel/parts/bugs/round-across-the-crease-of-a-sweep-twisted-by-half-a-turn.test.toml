@@ -1,17 +1,12 @@
-# Proposed from the result of the kernel: check every value against what the part should be.
-description = "A round of a long edge of a rectangle swept along a line and a tangent arc with half a turn: the crease across the chain at the jump of the curvature fails visibly."
-
-[fails]
-feature = "Fillet 1"
-error = "Operation.Blend.Unsupported.Crease"
+description = "A 3 mm Fillet on the curved segment of a Sweep twisted by half a turn stops at the plane of the crease. Each contact meets its own rim."
 
 [[bodies]]
 name = "Sweep 2 · Body()"
 shells = 1
-faces = 10
-edges = 20
-vertices = 12
+faces = 12
+edges = 25
+vertices = 15
 genus = 0
-volume = 154772.9246329055
-area = 22531.82018517412
-centroid = [4.783719688489418, 0.585357882753904, 53.785229068924494]
+volume = 154532.98471002397
+area = 22363.71627855461
+centroid = [4.803629323159413, 0.5656098445123322, 53.73157724195906]
