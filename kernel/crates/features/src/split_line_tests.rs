@@ -12,7 +12,7 @@ use pm_topology::BodyKind;
 
 use crate::prelude::*;
 use crate::surface_sketch_tests::{
-    CARRIED, cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot, surface_sketch,
+    CARRIED, RADIUS, cylinder, line_edits, line_edits_after, middle_of, sketch_on_cylinder, slot, surface_sketch,
 };
 use crate::tests::{circle, created, face_reference, sketch_on};
 use crate::{
@@ -120,6 +120,29 @@ fn a_circle_on_the_mantle_splits_a_disc_from_it() {
         part.features()[at].consumes(),
         vec![part.features()[sketch].name().clone()]
     );
+}
+
+#[test]
+fn a_chord_splits_the_cap_only_when_both_ends_reach_the_rim() {
+    // A visible gap in the flat, small compared with the radius and well above the Face tolerance.
+    const GAP: f64 = 0.142;
+    for (end, cuts) in [(RADIUS - GAP, false), (RADIUS, true)] {
+        let (mut part, at) = cylinder();
+        let lid = face_reference(&part, at, Token::End);
+        let origin = middle_of(&part, at, &lid, 0);
+        let edits = line_edits(Vec2::new(0.0, -RADIUS), Vec2::new(0.0, end));
+        let (sketch, _) = surface_sketch(&mut part, vec![lid], origin, &edits).expect("flat");
+        let before = faces_of_solid(&part, sketch);
+        let result = split_line(&mut part, sketch);
+        if cuts {
+            assert_eq!(faces_of_solid(&part, result.expect("a diameter")), before + 1);
+        } else {
+            assert!(matches!(
+                result,
+                Err(FeatureError::Parameter(ParameterError::NothingSplit { .. }))
+            ));
+        }
+    }
 }
 
 #[test]

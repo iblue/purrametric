@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A line held on both boundaries of a cylindrical Surface Sketch splits the Face."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 23
+vertices = 14
+genus = 0
+volume = 396430.98842838744
+area = 38173.15620418422
+centroid = [-0.005826267874492186, -15.063398340289199, -0.13139523932849131]

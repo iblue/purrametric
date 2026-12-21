@@ -1963,7 +1963,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{objects} falten sich beim Abwickeln über sich selbst: Sie sind zu stark gekrümmt. Weniger oder flachere Flächen wählen.',
   'error.Parameter.FlatteningFails': 'Die Flächen ließen sich bei {o0} nicht abwickeln: ein Fehler des Kernels.',
   'error.Parameter.NothingSplit':
-    'Keine Kurve von {o0} teilt eine Fläche: Jede liegt auf einer Kante der Flächen, außerhalb von ihnen oder endet in ihnen. Kurven zeichnen, die sich schließen oder von Kante zu Kante laufen.',
+    'Keine Kurve von {o0} teilt eine Fläche. Einen geschlossenen Zug zeichnen oder zwei Kanten verbinden. Auch ein kleiner Spalt verhindert die Teilung. Den Endpunkt mit „Punkt auf Kurve“ auf den Rand legen.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NoEdges': 'Mindestens eine Kante wählen.',
   'error.Parameter.NoRimFaces': 'Die Randflächen wählen, auf denen das Band liegt.',

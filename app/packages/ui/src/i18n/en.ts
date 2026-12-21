@@ -1883,7 +1883,7 @@ export const en = {
     '{objects} fold over themselves when laid flat: they are curved too strongly. Choose fewer or flatter faces.',
   'error.Parameter.FlatteningFails': 'The faces could not be laid flat at {o0}: a failure of the kernel.',
   'error.Parameter.NothingSplit':
-    'No curve of {o0} splits a face: each lies on an edge of the faces, beyond them, or ends inside them. Draw curves that close or run from edge to edge.',
+    'No curve of {o0} splits a face. Draw a closed loop or connect two edges. Even a small gap matters. Use Point on curve to attach an endpoint to the boundary.',
   'error.Parameter.EmptyScope': 'Choose the bodies to act on.',
   'error.Parameter.NoEdges': 'Choose at least one edge.',
   'error.Parameter.NoRimFaces': 'Choose the rim faces the band lies on.',

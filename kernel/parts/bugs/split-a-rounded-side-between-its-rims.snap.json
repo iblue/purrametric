@@ -1,0 +1,300 @@
+{
+  "test": "bugs/split-a-rounded-side-between-its-rims",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 23,
+      "vertices": 14,
+      "genus": 0,
+      "volume": 396430.98842838744,
+      "area": 38173.15620418422,
+      "centroid": [
+        -0.005826267874492186,
+        -15.063398340289199,
+        -0.13139523932849131
+      ],
+      "min": [
+        -88.89018541008376,
+        -30.0,
+        -88.89018541008375
+      ],
+      "max": [
+        88.89018541008375,
+        0.0,
+        88.89018541008375
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Extrude 1 · StartEdge(Sketch 1 / Circle 1))",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Fillet 4 · Blend(Edge(Chamfer 1 · Blend(Extrude 1 · StartEdge(Sketch 1 / Circle 1)), PlanarSurface 1 · Face(Extrude 1 · StartEdge(Sketch 1 / Circle 1))))",
+        "Fillet 4 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Chamfer 1 · Blend(Extrude 1 · StartEdge(Sketch 1 / Circle 1))))",
+        "MeowNurbs 2 · Face(SpatialSketch 2 / Line 1, Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 1, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 2›))›)",
+        "MeowNurbs 3 · Face(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 2, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›))›)",
+        "MeowNurbs 4 · Face(MeowNurbs 2 · Copy(SpatialSketch 2 / Line 1), MeowNurbs 3 · Copy(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2)) ‹MeowNurbs 3: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 4›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 5›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 6›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 1›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 2›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 3›)",
+        "PlanarSurface 1 · Face(Extrude 1 · StartEdge(Sketch 1 / Circle 1))",
+        "PlanarSurface 2 · Face(Extrude 1 · EndEdge(Sketch 1 / Circle 1))",
+        "Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)",
+        "Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1) ‹SplitLine 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 82,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 98,
+        "Projections": 10
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 654,
+        "CurveSurfaceIntersections": 10,
+        "Projections": 60,
+        "SurfaceEvaluations": 300
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "LeafCopies": 3
+      }
+    },
+    {
+      "feature": "TrimSurface 2",
+      "counters": {
+        "CandidatePairs": 24,
+        "Classifications": 19,
+        "CurveEvaluations": 614,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 6,
+        "IsolationParts": 1140,
+        "LeafCopies": 3,
+        "MarchingSteps": 48,
+        "NewtonSolves": 100,
+        "NewtonSteps": 53,
+        "Projections": 70,
+        "RootSteps": 33,
+        "SubdivisionPairs": 8,
+        "SurfaceEvaluations": 1040,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 83,
+        "Projections": 1,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "DeleteBody 2",
+      "counters": {
+        "LeafCopies": 13
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 24,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "MatrixRounds": 48,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 343,
+        "Projections": 8,
+        "SurfaceEvaluations": 236
+      }
+    },
+    {
+      "feature": "TrimSurface 3",
+      "counters": {
+        "CandidatePairs": 19,
+        "Classifications": 26,
+        "CurveEvaluations": 751,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 5,
+        "IsolationParts": 1196,
+        "LeafCopies": 12,
+        "MarchingSteps": 48,
+        "NewtonSolves": 101,
+        "NewtonSteps": 58,
+        "Projections": 102,
+        "RootSteps": 147,
+        "SubdivisionPairs": 10,
+        "SurfaceEvaluations": 1045,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "DeleteBody 3",
+      "counters": {
+        "LeafCopies": 13
+      }
+    },
+    {
+      "feature": "SpatialSketch 2",
+      "counters": {
+        "LeafCopies": 1
+      }
+    },
+    {
+      "feature": "MeowNurbs 2",
+      "counters": {
+        "CurveEvaluations": 7203,
+        "Fits": 4,
+        "MatrixRounds": 17,
+        "NewtonSolves": 436,
+        "NewtonSteps": 873,
+        "Projections": 44,
+        "SurfaceEvaluations": 2830
+      }
+    },
+    {
+      "feature": "MeowNurbs 3",
+      "counters": {
+        "CurveEvaluations": 7872,
+        "Fits": 4,
+        "MatrixRounds": 17,
+        "NewtonSolves": 598,
+        "NewtonSteps": 1148,
+        "Projections": 45,
+        "QuadratureIntervals": 68,
+        "SurfaceEvaluations": 3601
+      }
+    },
+    {
+      "feature": "MeowNurbs 4",
+      "counters": {
+        "CurveEvaluations": 15532,
+        "Fits": 8,
+        "MatrixRounds": 374,
+        "NewtonSolves": 1500,
+        "NewtonSteps": 1600,
+        "Projections": 152,
+        "QuadratureIntervals": 544,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 10623
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 45,
+        "SurfaceEvaluations": 33
+      }
+    },
+    {
+      "feature": "PlanarSurface 2",
+      "counters": {
+        "CurveEvaluations": 45,
+        "SurfaceEvaluations": 33
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "BandParts": 8,
+        "CandidatePairs": 331,
+        "Classifications": 14,
+        "CurveEvaluations": 7975,
+        "CurveSurfaceIntersections": 54,
+        "Fits": 2,
+        "LeafCopies": 63,
+        "MatrixRounds": 8,
+        "NewtonSolves": 884,
+        "NewtonSteps": 786,
+        "Projections": 1040,
+        "RootSteps": 185,
+        "SurfaceEvaluations": 18447
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BandParts": 1,
+        "Classifications": 8,
+        "CurveEvaluations": 319,
+        "CurveSurfaceIntersections": 4,
+        "LeafCopies": 17,
+        "Projections": 31,
+        "SurfaceEvaluations": 246
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "Classifications": 16,
+        "CurveEvaluations": 364,
+        "LeafCopies": 19,
+        "Projections": 31,
+        "SurfaceEvaluations": 391
+      }
+    },
+    {
+      "feature": "SurfaceSketch 2",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 1464,
+        "Fits": 1,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 12,
+        "MatrixRounds": 43,
+        "NewtonSolves": 127,
+        "NewtonSteps": 49,
+        "Projections": 329,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 6293
+      }
+    },
+    {
+      "feature": "SplitLine 1",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 1604,
+        "LeafCopies": 28,
+        "NewtonSolves": 110,
+        "NewtonSteps": 85,
+        "Projections": 312,
+        "RootSteps": 21,
+        "SurfaceEvaluations": 289
+      }
+    }
+  ]
+}
