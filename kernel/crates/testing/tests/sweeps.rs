@@ -1041,6 +1041,41 @@ fn the_contact_of_a_round_follows_the_split_lower_rim_at_the_height_of_the_extru
     assert_builds_following(&points, 1, Volume::Falls);
 }
 
+/// The concave round of the cut into a Sweep with a spherical corner between two bands.
+const ROUND_AT_SPHERE: &str =
+    "bugs/report-231255-round-r10-whose-ball-rolls-on-a-cliff-edge-up-to-the-end-of-its-chain";
+
+/// Follow the support Surfaces all the way to the end wall, including the spherical corner.
+fn round_at_sphere_on_surfaces(radii: &[f64]) -> Vec<SweepPoint> {
+    let test = part_test(ROUND_AT_SPHERE);
+    TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_file(&test, radii, |file, radius| {
+            let last = file["features"]
+                .as_array_mut()
+                .expect("feature list")
+                .last_mut()
+                .expect("final round");
+            last["sets"][0]["radius"] = radius.into();
+            last["overflow"] = "KeepSurface".into();
+        })
+        .expect("the round at the end wall")
+}
+
+#[test]
+fn the_cap_must_cross_the_seams_of_a_spherical_corner_in_order() {
+    // At 17 mm the intervening arc on the sphere is short but still runs forward.
+    // From 18 mm the extensions meet in reverse order and the wall cannot close.
+    const ORDERED: [f64; 2] = [16.0, 17.0];
+    const REVERSED: [f64; 3] = [18.0, 20.0, 24.0];
+    let ordered = round_at_sphere_on_surfaces(&ORDERED);
+    assert_builds_following(&ordered, 1, Volume::Rises);
+    let reversed = round_at_sphere_on_surfaces(&REVERSED);
+    assert_fails_cleanly(&reversed, 1, "Fillet 2");
+    for pair in reversed.windows(2) {
+        assert_eq!(pair[0].bodies, pair[1].bodies);
+    }
+}
+
 #[test]
 fn the_inside_round_stops_at_the_near_side_of_the_boss_when_the_far_contact_clears_it() {
     // The guide lies half a millimetre from the axis of the boss. The contact is

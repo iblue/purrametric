@@ -1754,7 +1754,34 @@ fn wall_way(
     }
     let way_faces: Vec<FaceId> = over.iter().map(|&f| faces[f]).collect();
     let way_joints: Vec<CapJointPoint> = way.iter().map(|&n| turns[n].point.clone()).collect();
-    way_segments(world, ball, (&way_faces, &stops), way_joints, exits)
+    let Some(path) = way_segments(world, ball, (&way_faces, &stops), way_joints, exits)? else {
+        return Ok(None);
+    };
+    // Two tangent walls can meet the band in reverse order. Their normals agree at
+    // the joint even when the path returns along its incoming tangent. Read the
+    // directions on the actual bounded Curves, including turns beyond the rim.
+    for (joint, pair) in path.joints.iter().zip(path.segments.windows(2)) {
+        let edge = match &joint.seam {
+            Some(CapSeam::Continued(edge, ..)) => *edge,
+            Some(CapSeam::Cut(_)) => continue,
+            None => match joint.on_edge {
+                Some((edge, _)) => edge,
+                None => continue,
+            },
+        };
+        if !world.edge(edge).is_smooth() {
+            continue;
+        }
+        let (Some(a), Some(b)) = (pair[0].along(pair[0].ends()[1]), pair[1].along(pair[1].ends()[0])) else {
+            return Ok(None);
+        };
+        let tol = larger_tolerance(joint.tol, pair[0].tol + pair[1].tol);
+        match a.side_within(b, width, tol) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return Ok(None),
+        }
+    }
+    Ok(Some(path))
 }
 
 /// The range of the parameters of `surface` about the chord of the points `ends`: the box of their feet in `region`,

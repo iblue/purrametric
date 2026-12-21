@@ -82,6 +82,12 @@ An earlier round can be split into several Faces with overlapping Surface extens
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
 
+## Direction across a smooth wall
+
+A cap of a Fillet is a directed path between the two contacts. Across a smooth joint the tangent planes of the two walls agree. This determines a tangent line of the cap and leaves its direction undecided. Check the directed tangents of the two bounded segments where they meet, including a joint on the continuation of an Edge. The outgoing tangent must point forward at the scale of the strip width and the combined tolerances of the two segments. A reversal, an unresolved direction or a stationary end disqualifies this wall path. Sharp joints keep their separate material-side test. This costs a single pass over the joints with two Curve derivatives per smooth joint and constant additional space.
+
+At the [through cut in a rounded Sweep](../kernel/parts/bugs/report-231255-round-r10-whose-ball-rolls-on-a-cliff-edge-up-to-the-end-of-its-chain.test.toml), the two wall seams bound a short arc on a sphere at 17 mm. At 18 mm they meet the band in reverse order. Joining them would make the cap cross itself and the band Loop visit one Vertex twice.
+
 ## A contact beyond a whole support
 
 When the ball clears a narrow support along the entire Edge, it can stand on the Face beyond a smooth rim. The tangent contact there is the first choice. If that arrangement leaves a gap in the shell, a notch can instead trim the original blend against the adjoining wall.
