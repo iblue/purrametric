@@ -10903,7 +10903,26 @@ impl<'w> Builder<'w> {
                 && along
                 && first != last
             {
-                out.push(self.along_edge(face, piece, contact, crossing, (c0, first), (c1, last))?);
+                // A contact can follow several Edges through their common Vertices. Each Edge
+                // contributes its own Curve, parameter map and pair of corners to the sheet.
+                let mut start = (c0, first);
+                let mut spans = crossing.runs().copied();
+                let mut span = spans.next().unwrap_or(crossing.lanes[0]);
+                for next in spans {
+                    if compare_parameters(span.t1, start.0) != Comparison::Greater
+                        || compare_parameters(span.t1, c1) != Comparison::Less
+                    {
+                        let edge = face.lane_at(span.lane).edge();
+                        return Err(BlendError::Unsupported(BlendUnsupported::Overflow(
+                            piece.edge,
+                            edge.id(),
+                        )));
+                    }
+                    let end = self.contact_vertex(face, piece, contact, span, next)?;
+                    out.push(self.along_edge(face, piece, contact, span, start, end)?);
+                    (span, start) = (next, end);
+                }
+                out.push(self.along_edge(face, piece, contact, span, start, (c1, last))?);
             }
             from = (c1, last);
         }
@@ -11258,7 +11277,16 @@ impl<'w> Builder<'w> {
         };
         let from = (segment.t0, segment.start);
         let to = (segment.t1, segment.end);
-        let Ok(on_edge) = self.along_edge(face, piece, contact, run, from, to) else {
+        let mut spans = run.runs();
+        let Some(&span) = spans.next() else {
+            return;
+        };
+        // This segment already has its two corners. Only the walk of a whole crossing can
+        // insert the common Vertices of several Edges.
+        if spans.next().is_some() {
+            return;
+        }
+        let Ok(on_edge) = self.along_edge(face, piece, contact, span, from, to) else {
             return;
         };
         if let Some((edge, alpha, beta)) = on_edge.on_edge {
@@ -13380,36 +13408,53 @@ impl<'w> Builder<'w> {
         }
     }
 
-    /// The segment where the contact curve lies along an edge of its support: that edge between the corners, with the
-    /// map from its parameter to that of the contact curve.
+    /// The corner between consecutive Lane spans of one contact. Both measured hits must
+    /// identify the same Vertex at one parameter of the contact Curve.
     ///
     /// # Errors
-    /// [`BlendUnsupported::Overflow`] if it lies along more than one edge (the spans of single points at its ends, the
-    /// vertices where it meets the edges beyond, aside) or the parameters are not related affinely.
-    fn along_edge(
-        &self,
-        face: pm_topology::FaceRef<'_>,
+    /// [`BlendUnsupported::Overflow`] when the spans overlap or leave a gap, their Edges
+    /// have no common Vertex there, or the contact misses that Vertex.
+    fn contact_vertex(
+        &mut self,
+        face: FaceRef<'_>,
         piece: &TracedPiece,
         contact: &ContactCurve,
-        crossing: &Crossing,
+        left: LaneSpan,
+        right: LaneSpan,
+    ) -> Result<(f64, usize), BlendError> {
+        let before = face.lane_at(left.lane).edge();
+        let after = face.lane_at(right.lane).edge();
+        let unsupported = || BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, before.id()));
+        let vertex = before.vertex_at(left.lane_t1).ok_or_else(unsupported)?;
+        if after.vertex_at(right.lane_t0) != Some(vertex) || !same_parameter(left.t1, right.t0) {
+            return Err(unsupported());
+        }
+        let v = self.world.vertex(vertex);
+        let point = contact.curve.eval(left.t1);
+        let tol = larger_tolerance(v.tolerance(), contact.tolerance() + point.dist(v.point()));
+        if !point.coincides(v.point(), v.tolerance() + contact.tolerance()) {
+            return Err(unsupported());
+        }
+        let corner = self.corners.add(v.point(), tol, CornerOn::Vertex(vertex));
+        Ok((left.t1, corner))
+    }
+
+    /// The segment where the contact Curve follows one Lane of its support. Reuse its Edge
+    /// between the corners with the parameter map onto the contact Curve.
+    ///
+    /// # Errors
+    /// [`BlendUnsupported::Overflow`] if the contact has no interval on this Lane or the
+    /// parameters are not related affinely.
+    fn along_edge(
+        &self,
+        face: FaceRef<'_>,
+        piece: &TracedPiece,
+        contact: &ContactCurve,
+        span: LaneSpan,
         from: (f64, usize),
         to: (f64, usize),
     ) -> Result<Segment, BlendError> {
-        // The spans along which it lies; those of a single point are the vertices at the ends of the run, where it
-        // touches the edges beyond.
-        let runs: Vec<_> = crossing
-            .lanes
-            .iter()
-            .filter(|l| {
-                compare_exact(
-                    l.t1,
-                    l.t0,
-                    "the ends of the span of a lane, equal by construction for a hit in a point",
-                ) == Ordering::Greater
-            })
-            .collect();
-        let first = runs.first().map_or(crossing.lanes[0], |l| **l);
-        let edge = face.lane_at(first.lane).edge();
+        let edge = face.lane_at(span.lane).edge();
         let unsupported = BlendError::Unsupported(BlendUnsupported::Overflow(piece.edge, edge.id()));
         // Along an edge that is rounded itself (a lid as wide as the radius of the round of its rim) the contact curve
         // bounds no face: the edge goes with its own round, and the blend meets that round where the two blends cross.
@@ -13425,10 +13470,9 @@ impl<'w> Builder<'w> {
                 on_edge: None,
             });
         }
-        if runs.len() != 1 || !matches!(contact.on_blend, PCurve::Line2(_)) {
+        if same_parameter(span.t0, span.t1) || !matches!(contact.on_blend, PCurve::Line2(_)) {
             return Err(unsupported);
         }
-        let span = first;
         let mut range = (
             smaller_exact(
                 span.lane_t0,

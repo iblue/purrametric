@@ -253,12 +253,36 @@ impl Crossing {
     /// # }
     /// ```
     pub fn in_a_point(&self) -> bool {
-        self.lanes.iter().all(|span| {
+        self.runs().next().is_none()
+    }
+
+    /// The Lane spans on which the Curve follows the boundary over an interval, in Curve order.
+    /// Omits point incidences, including those at the Vertices between successive Lanes.
+    ///
+    /// # Preconditions
+    /// The spans are those of the original Curve intersections.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// One pass over the Lane spans, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(hit: &pm_face_algorithms::Crossing) {
+    /// for span in hit.runs() {
+    ///     assert!(span.t0 < span.t1);
+    /// }
+    /// # }
+    /// ```
+    pub fn runs(&self) -> impl Iterator<Item = &LaneSpan> {
+        self.lanes.iter().filter(|span| {
             pm_numerics::compare_exact(
                 span.t1,
                 span.t0,
                 "the ends of a Lane span are equal by construction for a hit in a point",
-            ) == std::cmp::Ordering::Equal
+            ) == std::cmp::Ordering::Greater
         })
     }
 }

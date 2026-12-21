@@ -995,6 +995,20 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
 }
 
 #[test]
+fn the_contact_of_a_round_follows_the_split_lower_rim_at_the_height_of_the_extrusion() {
+    // At the height the outer wall disappears. Sample one millimetre either side and again
+    // a hundredth of a millimetre away to distinguish a short wall from a contact on the rim.
+    const HEIGHT: f64 = 4.0;
+    const NEAR: f64 = 0.01;
+    const RADII: [f64; 5] = [HEIGHT - 1.0, HEIGHT - NEAR, HEIGHT, HEIGHT + NEAR, HEIGHT + 1.0];
+    let test = part_test("bugs/round-an-extrusion-up-to-a-split-rim");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 9", &RADII)
+        .expect("the part has the round around the extrusion");
+    assert_builds_following(&points, 1, Volume::Falls);
+}
+
+#[test]
 fn the_grip_round_ends_at_the_parting_plane_as_its_contacts_turn_back_beyond_it() {
     // The saved radius, the next two whole millimetres and a larger round whose two contacts
     // intersect again on the far side of the barrel if extended past the plane.

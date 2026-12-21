@@ -331,3 +331,16 @@ When the supports become tangent at an Edge end, the section solve loses rank. T
 An offset past the Edge by more than its tolerance requires a search for a crossing. From a fully open sample, bisect the smaller of the two signed contact clearances. The section lies on both supports only while that lower bound stays positive. The limiting contact can change during the search. In particular, one can leave its support and come back before the other leaves. Advance the open end of the bracket only when both distances are positive. Each sampled exit then limits the search to the interval before that exit. The final section must have one contact on the Edge within tolerance and neither beyond it. This costs one bisection and constant storage for both contacts. An excursion between samples can escape detection.
 
 A crossing found by this search takes precedence over a second probe. The wider probe supplies a bracket for a separate end when a contact lies outside. Only a section that can close at the original Vertex contributes to the decision to keep that Vertex. It costs at most one more bisection on the arc and one section solve per unresolved end.
+
+## A contact along a split rim
+
+A round can consume a wall exactly when its radius reaches the height of the wall. The contact then follows the opposite rim. Earlier operations may have divided that rim among several Edges. The [boundary crossing](../kernel/crates/face-algorithms/src/lib.rs) supplies the Lane spans in contact order. A point incidence at a Vertex contributes no interval.
+
+| Contact on a support | Boundary of the blend |
+|---|---|
+| One Lane interval | Use its Edge with the verified affine parameter map to the contact Curve |
+| Consecutive Lane intervals | Split the contact at each common Vertex and apply the one-Lane rule separately to each span |
+| An Edge also selected for rounding | Leave the segment off the support for the intersection of the two rounds |
+| Gap, overlap, distinct Vertices or missing map | Refuse that boundary |
+
+Each split must lie strictly inside the retained contact. The two measured parameters agree at parameter resolution, the Lane ends identify the same Vertex and the contact reaches it within the sum of tolerances. The Vertex encloses both its original tolerance and the contact with its deviation. The [sheet builder](../kernel/crates/operations/src/blend/trace.rs) walks the spans once with constant auxiliary storage. Each additional Edge contributes one segment and one parameter map to check.

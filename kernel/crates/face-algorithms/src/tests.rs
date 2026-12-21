@@ -1519,6 +1519,7 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
         .expect("lines");
     assert_eq!(places.len(), 2, "each corner is one place with two lanes");
     assert!(places.iter().all(|c| c.lanes.len() == 2 && c.in_a_point()));
+    assert!(places.iter().all(|c| c.runs().next().is_none()));
     assert_eq!(places[0].kind, Transition::Entering);
     for place in &places {
         for span in &place.lanes {
@@ -1632,6 +1633,7 @@ fn a_ring_on_the_rim_of_a_face_meets_its_lane_all_round() {
     assert_eq!(places.len(), 1, "{places:?}");
     assert_eq!(places[0].lanes.len(), 1);
     assert!(!places[0].in_a_point());
+    assert!(places[0].runs().eq(&places[0].lanes));
     let span = places[0].lanes[0];
     assert!(span.t0.abs() < 1e-12 && (span.t1 - TAU).abs() < 1e-12, "{span:?}");
     for face in [bottom, mantle] {

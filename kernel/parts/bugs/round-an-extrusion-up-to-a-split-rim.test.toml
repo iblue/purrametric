@@ -1,0 +1,12 @@
+description = "Roll a Fillet over a slot-shaped extrusion by its height. The contact follows the split circular Edges of the lower rim between the earlier rounds."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 51
+edges = 123
+vertices = 74
+genus = 4
+volume = 70976.9291094941
+area = 30855.429753138513
+centroid = [-0.05122647356504813, 1.3321630820580361, 31.34415485510294]
