@@ -106,6 +106,16 @@ Whether the image Surfaces cross or touch is read as for the points beside a sha
 | cross | a NURBS or a Curve on a Surface | every end keeps its place in its connected group of corners | its image |
 | cross | a NURBS or a Curve on a Surface | any end lacks one image in its group | sharp, the branch through the images of its places |
 
+**Free rims at a sharp join.** At the end of an open fan the rim of a Face meets the branch of intersection with the next Face. The signed distance to the next Surface locates the end before the branch is available. Where the Surfaces meet at a small angle, the distance can be within tolerance along a stretch of the rim even though the branch crosses the rim at a single point.
+
+| Geometry at a Vertex | How to locate the common endpoint |
+|---|---|
+| All corner points agree and the new Curves pass through the point | Use the corner point with the parameters of the images and the feet on the branches. |
+| The check fails at an open fan | Where the branch of a sharp join misses a free rim endpoint by more than the combined tolerances, intersect the rim with the actual branch. Search the image of the rim including the extension up to the estimated endpoint. Choose the meeting nearest to the estimate on the rim and its foot on the branch by the sum of chord lengths. Require every corrected and unchanged corner to agree and every new Curve to pass the common point. |
+| No common endpoint, or an annulus | Use the rules for splitting the Vertex. |
+
+Only a failed common-point check on an open fan incurs the extra work of one Curve intersection per free end at a sharp join. The correction keeps the existing tolerances. It changes no stored geometry per object.
+
 **Which corners constrain an end.** Determine the steps from the images along the Edges first. At a Vertex, join corners across each incident Edge end except a step. Each connected group constrains only the ends in that group. A step has an end on each side and joins their images with its side Face. A single cut in a closed fan still leaves one connected group. Two cuts can separate a raised band from the two walls that meet below it. A ring has no ends to constrain. A gap that draws Vertices together gives no guarantee that an end stays in place. The same test applies to both ends of a closed Edge at one Vertex, separately.
 
 | Corners connected to the end | Can the stored endpoint be used? |

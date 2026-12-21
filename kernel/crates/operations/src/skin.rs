@@ -4007,7 +4007,8 @@ fn step_vertex_plan(
 /// [`step_vertex_plan`].
 ///
 /// # Cost
-/// Per end of a new edge at the vertex its parameter at the point: a projection onto a branch.
+/// One projection per branch end. An open fan whose ends disagree can also need
+/// a Curve intersection at each free end ([`CornerPoint::on_curves`]).
 fn vertex_plan(
     vertex: &Node<'_>,
     gaps: &Gaps,
@@ -4054,45 +4055,103 @@ fn vertex_plan(
             corners: Vec::new(),
         });
     }
-    let mut points: Vec<(Vec3, f64)> = Vec::new();
-    for found in at.points.iter().flatten() {
-        place(&mut points, found.position, vertex.tolerance());
-    }
-    // Every corner that has a point ends at one: every new edge runs through it. Around an annulus the new edges
-    // between the faces of its two cycles run between the points of the node.
-    let annulus = matches!(at.around, Some(split::Around::Annulus(_)));
-    if let (&[(point, tol)], false) = (points.as_slice(), annulus)
-        && let Some(plan) = one_point(at, edges, steps, gaps, point, tol)
-    {
-        return Ok(plan);
+    // Around an annulus the new edges run between the points of its two cycles.
+    if !matches!(at.around, Some(split::Around::Annulus(_))) {
+        let single = |refine| one_point(at, edges, steps, gaps, vertex.tolerance(), refine);
+        if let Some(plan) = single(false) {
+            return Ok(plan);
+        }
+        // At the free ends of a fan the surfaces may pass within tolerance well before the
+        // images of the rim reach the actual branch. Intersect the curves themselves there.
+        if matches!(at.around, Some(split::Around::Fan(_, false)))
+            && let Some(plan) = single(true)
+        {
+            return Ok(plan);
+        }
     }
     split_vertex_plan(vertex, gaps, at, index, faces, edges)
 }
 
-/// The plan of a vertex all of whose new edges run through `point` (with the tolerance `tol`), the one point its
-/// corners end at: per end of a new edge its parameter there, on an image from the corner that found the point on it,
-/// on a branch the foot of the point. None where a new edge does not run through the point within its tolerance.
+impl CornerPoint {
+    /// The meeting on the new curves at a free rim that reaches a sharp join. The search
+    /// spans the rim and the extension up to the point found on the other surface. Among
+    /// meetings take the one nearest to that point on the rim and its foot on the branch.
+    /// No meeting if the curves stay apart. Other corners keep their position.
+    ///
+    /// # Cost
+    /// One projection per free end and a Curve intersection only if the
+    /// branch misses that end.
+    fn on_curves(&self, pair: [&EdgePlan; 2]) -> Option<(Vec3, [Option<f64>; 2])> {
+        let kept = match self.at {
+            [Some(_), None] => 0,
+            [None, Some(_)] => 1,
+            _ => return Some((self.position, self.at)),
+        };
+        let rim = pair[kept];
+        if rim.lanes.len() != 1 {
+            return Some((self.position, self.at));
+        }
+        let join = pair[1 - kept];
+        let (lo, hi) = join.span?;
+        let (foot, off) = join.curve.project(self.position, lo, hi);
+        if passes(join, off, rim.tol) {
+            return Some((self.position, self.at));
+        }
+        let t = self.at[kept]?;
+        rim.curve.domain(t, t).range?;
+        let range = Range::hull([rim.at[0], rim.at[1], t])?;
+        let range = rim.curve.domain(range.lo(), range.hi()).range?;
+        let (at, _, _) = rim
+            .curve
+            .meeting_near(
+                (range.lo(), range.hi()),
+                &join.curve,
+                (lo, hi),
+                rim.tol + join.tol,
+                (t, foot),
+            )
+            .ok()??;
+        let mut places = self.at;
+        places[kept] = Some(at);
+        Some((rim.curve.eval(at), places))
+    }
+}
+
+/// The plan where the corners agree on one point within their tolerance and every new
+/// edge runs through it. With `refine`, locate free ends on the actual intersection curves.
+/// Each image retains its parameter from the corner that found it. Each branch uses
+/// the foot of the common point.
 ///
 /// # Cost
-/// Per end of a new edge at the vertex a projection onto a branch.
+/// One projection per branch end, plus [`CornerPoint::on_curves`] when refining.
 fn one_point(
     at: &VertexPoints<'_>,
     edges: &BTreeMap<Image, &EdgePlan>,
     steps: &BTreeSet<EdgeId>,
     gaps: &Gaps,
-    point: Vec3,
     tol: f64,
+    refine: bool,
 ) -> Option<VertexPlan> {
-    // The parameter of the point on every image, from the corner that found it there.
     let mut known: BTreeMap<(Image, usize), f64> = BTreeMap::new();
+    let mut common = None;
     for (corner, found) in at.corners.iter().zip(&at.points) {
         let Some(found) = found else { continue };
-        for (k, key) in corner.ends(steps, gaps).into_iter().enumerate() {
-            if let Some(t) = found.at[k] {
+        let ends = corner.ends(steps, gaps);
+        let (position, parameters) = if refine {
+            found.on_curves(ends.map(|key| edges[&key.0]))?
+        } else {
+            (found.position, found.at)
+        };
+        if !position.coincides(*common.get_or_insert(position), tol + tol) {
+            return None;
+        }
+        for (key, parameter) in ends.into_iter().zip(parameters) {
+            if let Some(t) = parameter {
                 known.entry(key).or_insert(t);
             }
         }
     }
+    let point = common?;
     let mut tol = tol;
     let mut on = BTreeMap::new();
     for corner in &at.corners {

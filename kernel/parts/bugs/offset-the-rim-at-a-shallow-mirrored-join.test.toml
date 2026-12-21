@@ -1,0 +1,21 @@
+description = "Offset the three Faces at a shallow mirrored join. The two free rims meet the intersection branch at one Vertex."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 22
+vertices = 15
+genus = 0
+volume = 591295.411933305
+area = 51675.073969279394
+centroid = [0.0000029670264877898288, 0.6263255391907877, 18.33545861121658]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 3
+edges = 13
+vertices = 11
+genus = 0
+area = 8544.467903531298
