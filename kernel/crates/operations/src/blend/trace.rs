@@ -5023,7 +5023,7 @@ fn trace_guided(
     if let Some((edge, failure)) = Trace::span(Span::BlendChangeSupports, Module::Operations, || {
         change_supports(
             world,
-            (options, chains, &mitre_ends),
+            (options, chains, &mitre_ends, &cap_ends),
             &mut traced,
             &mut ends,
             &mut builder.crossings,
@@ -5551,7 +5551,7 @@ fn beyond_joints(
 /// those of [`walk_beyond`].
 fn change_supports(
     world: &World,
-    (options, chains, partners): (&BlendOptions, &[Chain], &MitreEnds),
+    (options, chains, partners, caps): (&BlendOptions, &[Chain], &MitreEnds, &CapEnds),
     traced: &mut Vec<TracedPiece>,
     ends: &mut Vec<[PieceEnd; 2]>,
     known: &mut BTreeMap<(usize, usize), ContactEvents>,
@@ -5620,10 +5620,15 @@ fn change_supports(
             let piece = &traced[i];
             let chain = &chains[piece.chain];
             for (k, end) in ends[i].iter().enumerate() {
-                if let PieceEnd::Open(v) = *end
-                    && !chain.section.is_chord()
-                    && ends_in_a_crease(world, piece.edge, v, chain.radius)
+                let PieceEnd::Open(v) = *end else { continue };
+                if let Some((at, cap)) = caps.get(&(piece.edge, v))
+                    && *at == k
+                    && !options.overflow.keep
+                    && options.overflow.notch
                 {
+                    events.bound_at_wall(world, piece, k, cap, &options.cliff_edges);
+                }
+                if !chain.section.is_chord() && ends_in_a_crease(world, piece.edge, v, chain.radius) {
                     let peer = partners.get(&(piece.edge, v)).copied();
                     events.bound_at_crease(world, piece, (k, v), peer, (traced, ends))?;
                 }
@@ -8145,6 +8150,37 @@ struct Changes {
 }
 
 impl Changes {
+    /// Keep a terminal crossing on a continuous wall as the end of the contact. A seam in the
+    /// wall can put the cap point on a different Edge from the one incident to the guide end.
+    /// Both contact points must be on the actual rim. An excursion that returns to the support
+    /// and an Edge explicitly selected for rolling keep their changes.
+    ///
+    /// # Preconditions
+    /// The cap walk starts at the open end `k` of this piece and the policy permits a notch.
+    ///
+    /// # Cost
+    /// One pass over the joints and the changes, with a scan of the requested Edges per roll.
+    fn bound_at_wall(&mut self, world: &World, piece: &TracedPiece, k: usize, cap: &CapEnd, requested: &[EdgeId]) {
+        if cap.joints.is_empty()
+            || cap.joints.iter().any(|joint| !world.edge(joint.edge).is_smooth())
+            || cap.exits.iter().any(Option::is_some)
+            || piece.rolls_on.iter().any(Option::is_some)
+            || !cap.points.iter().all(|p| matches!(p.on, CapPointOn::Edge(..)))
+        {
+            return;
+        }
+        let exit = [Transition::Entering, Transition::Leaving][k];
+        self.changes.retain(|c| {
+            let Some(edge) = c.rolls_on else { return true };
+            let point = &cap.points[c.side];
+            if c.kind != exit || c.comes_back.is_some() || point.edge() != Some(edge) || requested.contains(&edge) {
+                return true;
+            }
+            let tol = piece.contact_tolerance(c.side) + point.tol;
+            !piece.contact_point(c.side, c.t).coincides(point.position, tol)
+        });
+    }
+
     /// Retain the rim crossings for an end section instead of walking onto the supports
     /// beyond it. With another selected Edge across the crease a section must also be
     /// available to both bands. A staggered pair needs the intermediate supports.

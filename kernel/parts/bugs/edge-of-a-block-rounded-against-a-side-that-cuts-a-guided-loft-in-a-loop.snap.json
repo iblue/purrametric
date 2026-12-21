@@ -1,31 +1,28 @@
 {
   "test": "bugs/edge-of-a-block-rounded-against-a-side-that-cuts-a-guided-loft-in-a-loop",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 8,
-    "name": "Fillet 99",
-    "error": "Operation.Blend.Unclosed"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Loft 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 19,
-      "edges": 41,
-      "vertices": 24,
+      "faces": 20,
+      "edges": 44,
+      "vertices": 26,
       "genus": 0,
-      "volume": 635706.0219598995,
-      "area": 49182.53133794523,
+      "volume": 632791.4488078178,
+      "area": 48760.39970222682,
       "centroid": [
-        -15.99426928951985,
-        -18.474923309412052,
-        58.019829350402375
+        -15.910089229288868,
+        -18.263615129088613,
+        57.9171076950148
       ],
       "min": [
-        -140.50409015707223,
+        -140.50409015720922,
         -99.0,
-        -56.62269029267331
+        -56.6226902928056
       ],
       "max": [
         102.08720537018975,
@@ -38,6 +35,7 @@
         "Extrude 3 · Side(Sketch 5 / Line 2)",
         "Extrude 3 · Side(Sketch 5 / Line 3)",
         "Extrude 3 · Side(Sketch 5 / Line 4)",
+        "Fillet 99 · Blend(Edge(Extrude 3 · Side(Sketch 5 / Line 2), Extrude 3 · Side(Sketch 5 / Line 3)))",
         "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
         "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Arc 1, Sketch 3 / Arc 2) ‹Loft 1: Twin, Rank 1› ‹Extrude 3: Piece, Around(Extrude 3 · Side(Sketch 5 / Line 1), Extrude 3 · Side(Sketch 5 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 3, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 4, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›)›",
         "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Arc 1, Sketch 3 / Arc 2) ‹Loft 1: Twin, Rank 1› ‹Extrude 3: Piece, Around(Extrude 3 · Side(Sketch 5 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1, Sketch 3 / Line 3, Sketch 3 / Arc 1) ‹Loft 1: Twin, Rank 1›)›",
@@ -85,11 +83,11 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 13256,
+        "CurveEvaluations": 14312,
         "NewtonSolves": 84,
         "Projections": 434,
         "QuadratureIntervals": 24,
-        "SurfaceEvaluations": 2508
+        "SurfaceEvaluations": 2332
       }
     },
     {
@@ -110,44 +108,40 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 188,
-        "Classifications": 43,
-        "CurveEvaluations": 113285,
-        "CurveSurfaceIntersections": 92,
+        "Classifications": 41,
+        "CurveEvaluations": 106963,
+        "CurveSurfaceIntersections": 90,
         "FaceIntersections": 46,
-        "Fits": 6,
+        "Fits": 4,
         "IsolationParts": 2134,
-        "LeafCopies": 17,
+        "LeafCopies": 29,
         "MarchingSteps": 168,
-        "MatrixRounds": 262,
-        "NewtonSolves": 1243,
-        "NewtonSteps": 1946,
-        "Projections": 2637,
-        "RootSteps": 335,
-        "SubdivisionPairs": 688,
-        "SurfaceEvaluations": 25855,
+        "MatrixRounds": 170,
+        "NewtonSolves": 1222,
+        "NewtonSteps": 1894,
+        "Projections": 2372,
+        "RootSteps": 312,
+        "SubdivisionPairs": 652,
+        "SurfaceEvaluations": 24374,
         "SurfaceIntersections": 46
       }
     },
     {
       "feature": "Fillet 99",
       "counters": {
-        "BandParts": 23,
-        "BlendSections": 2199,
-        "Classifications": 57,
-        "CurveEvaluations": 179558,
-        "CurveSurfaceIntersections": 73,
-        "Fits": 31,
-        "IsolationParts": 1227,
-        "LeafCopies": 25,
-        "MarchingSteps": 700,
-        "MatrixRounds": 2142,
-        "NewtonSolves": 13549,
-        "NewtonSteps": 18443,
-        "NotConverged": 4,
-        "Projections": 8209,
-        "RootSteps": 796,
-        "SurfaceEvaluations": 55618,
-        "SurfaceIntersections": 8
+        "BandParts": 45,
+        "Classifications": 24,
+        "CurveEvaluations": 110701,
+        "CurveSurfaceIntersections": 48,
+        "IsolationParts": 944,
+        "LeafCopies": 45,
+        "MarchingSteps": 200,
+        "NewtonSolves": 2012,
+        "NewtonSteps": 4116,
+        "Projections": 1758,
+        "RootSteps": 827,
+        "SurfaceEvaluations": 24494,
+        "SurfaceIntersections": 7
       }
     }
   ]

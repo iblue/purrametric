@@ -82,6 +82,18 @@ An earlier round can be split into several Faces with overlapping Surface extens
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
 
+## Which contact ends on a wall
+
+For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.
+
+| Condition | Contact |
+| --- | --- |
+| The policy requires keeping Edges, the specific Edge has been selected for rolling, or the ball is already rolling on an Edge | Keep the requested roll. |
+| The wall has a sharp joint, a contact needs an extension, or a contact returns to its support | Keep the general support walk. |
+| Both contacts land on rim Edges of a wall joined across smooth seams | A crossing directed out of the support at the matching cap point ends that contact. Other crossings keep their support changes. |
+
+The cap must still close across all its Faces. The test scans the joints and the changes at an open end and uses the existing cap points. It needs no new intersections.
+
 ## Direction across a smooth wall
 
 A cap of a Fillet is a directed path between the two contacts. Across a smooth joint the tangent planes of the two walls agree. This determines a tangent line of the cap and leaves its direction undecided. Check the directed tangents of the two bounded segments where they meet, including a joint on the continuation of an Edge. The outgoing tangent must point forward at the scale of the strip width and the combined tolerances of the two segments. A reversal, an unresolved direction or a stationary end disqualifies this wall path. Sharp joints keep their separate material-side test. This costs a single pass over the joints with two Curve derivatives per smooth joint and constant additional space.

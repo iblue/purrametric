@@ -1,8 +1,15 @@
-description = "Bug report 2026-11-08-224412 with the round of r = 14 it names: a loft from a circle on Top to a circle on a plane 80 off Right along six guides, and a block extruded 99 and added, whose side x = −37.41 cuts the guided loft of half circles; the vertical edge of the block between its sides of Line 2 and Line 3 rounded with r = 14. The ball rolls along the edge in which that side cuts the loft, an intersection curve, and its support asked for the whole branch. On its extension the u of the loft runs on around the whole circle without the surface having a period, so the branch ran around its loop with u growing by 2 per turn and never came back to its seed in the parameters: the fillet traced for more than 15 minutes until the memory ran out. Now the support asks for the curve only as far as the ball can reach along it (the diagonal of the box of the body widened by the diameter, beyond each end of the edge), and every branch ends after a bounded number of chunks. The fillet ended in about 5 s then and in about 0.15 s since the search of intersections runs on pieces of the surfaces, but fails in the sewing (all its intersections succeed): the gap in the rim of the cut side of the loft has no single path along its cuts with the sheet. That failure is a bug of its own and open; a tenfold reach gives the same result."
+description = "Round the vertical Edge of the block where its side cuts a guided Loft in a closed Loop. The 14 mm Fillet must end on the Loft across smooth seams and retain the whole block outside the round. The Loft has no period in its parameters. Avoid following the same section again on every turn."
 
-[fails]
-feature = "Fillet 99"
-error = "Operation.Blend.Unclosed"
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 20
+edges = 44
+vertices = 26
+genus = 0
+volume = 632791.4488078178
+area = 48760.39970222682
+centroid = [-15.910089229288868, -18.263615129088613, 57.9171076950148]
 
 # The evaluations of the surfaces rose from 153 273 to 168 095 when the chunks of the fit of a blend surface became
 # whole again (their ends those of the definition, not of the window an operation names): the round of Fillet 99 fits

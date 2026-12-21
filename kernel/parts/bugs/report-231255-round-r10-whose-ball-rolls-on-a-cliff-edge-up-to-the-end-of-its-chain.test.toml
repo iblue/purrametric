@@ -1,19 +1,12 @@
-description = 'Bug report 2026-11-15-231255 ("Fillet 2 fails"), a documented limit of the blend: the concave round of r = 10 of one Edge of a sweep whose Edges are rounded with r = 11. Towards one end of its chain the ball rolls on the cliff Edge between a plane and an older round up to the Vertex where that Edge ends on the sphere of an earlier corner, the wall at the end. The row "the ball rolls on an Edge up to the end" of the table of the ends of a chain is not built (the bottom-up construction): a piece that rolls on an Edge gets no cap, every end of the sheet stays open, and the sphere finds no path between the anchors of its gap (Operation.Blend.Unclosed).'
-# Measured 2026-12-08 on main: the piece of the rounded Edge at the sewing rolls on Edge 252 on one side; its end at
-# the Vertex where the chain ends stays open because the cap of an end asks for a piece that rolls on no Edge, and the
-# rerouting of the sphere (Face 45 there) finds no path from its anchor around its loop.
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.Unclosed"
+description = "Round the inner corner of a through cut in a rounded Sweep at 10 mm. The three Faces of the end wall meet smoothly across the spherical corner."
 
 [[bodies]]
 name = "Sweep 1 · Body()"
 shells = 1
-faces = 35
-edges = 90
-vertices = 56
+faces = 36
+edges = 93
+vertices = 58
 genus = 1
-volume = 93431.87220672445
-area = 36460.4397003985
-centroid = [-65.70758960291063, 1.4098264665318094, 12.765658638445213]
+volume = 94251.8036474401
+area = 36361.03138726639
+centroid = [-66.21544869789953, 0.7931119862894445, 12.78446302681218]

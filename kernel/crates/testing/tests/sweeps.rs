@@ -1062,6 +1062,26 @@ fn round_at_sphere_on_surfaces(radii: &[f64]) -> Vec<SweepPoint> {
 }
 
 #[test]
+fn the_end_wall_of_a_round_can_cross_a_smooth_seam_before_either_contact() {
+    // At 5 mm both contacts end on the sphere. At 6 mm they reach its neighbours.
+    // The wider round has its first contact inside the length of the guide.
+    const NOMINAL: f64 = 10.0;
+    const RADII: [f64; 7] = [5.0, 6.0, 9.0, NOMINAL - CUT_STEP, NOMINAL, NOMINAL + CUT_STEP, 11.0];
+    let test = part_test(ROUND_AT_SPHERE);
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 2", &RADII)
+        .expect("round on the through cut");
+    let surface = round_at_sphere_on_surfaces(&RADII);
+    for points in [&sweep, &surface] {
+        assert_builds_following(points, 1, Volume::Rises);
+    }
+    for (a, b) in sweep.iter().zip(surface) {
+        assert_eq!(a.bodies, b.bodies, "radius {}", a.value);
+    }
+}
+
+#[test]
 fn the_cap_must_cross_the_seams_of_a_spherical_corner_in_order() {
     // At 17 mm the intervening arc on the sphere is short but still runs forward.
     // From 18 mm the extensions meet in reverse order and the wall cannot close.
