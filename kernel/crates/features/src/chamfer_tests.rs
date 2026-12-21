@@ -9,7 +9,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, sin, tan};
 
 use pm_oriented_geometry::prelude::*;
 
-use crate::chamfer::sides;
+use crate::chamfer::support_directions;
 use crate::prelude::*;
 use crate::tests::{block, face_reference};
 use crate::{
@@ -438,8 +438,8 @@ fn the_first_offset_belongs_to_the_left_support_and_flip_swaps_the_sides() {
             .expect("the edge");
         let e = before.edge(id);
         let t = (e.t0() + e.t1()) / 2.0;
-        let [left, right] = sides(e, t).expect("a right-angled edge has sides");
-        let (origin, into_left, into_right) = (e.point(t), left.inward(t), right.inward(t));
+        let [into_left, into_right] = support_directions(e, t).expect("a right-angled edge has sides");
+        let origin = e.point(t);
         let after = block.part.state_after(at).expect("computed").world();
         let (band, _) = after
             .faces()
@@ -760,13 +760,33 @@ fn a_face_as_target_cuts_its_edges() {
 
 #[test]
 fn the_numbers_of_a_measure_lie_where_they_act() {
-    let block = block();
-    let edge = top_edge(&block.part);
+    use crate::tests::{Collect, circle, extrude_with, sketch_on};
+    use crate::{BasePlane, EndCondition, ExtrudeExtent, PlaneChoice};
+    use std::sync::Arc;
+
+    let mut cylinder = Part::new(Arc::new(Collect::default()));
+    let sketch = sketch_on(&mut cylinder, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 6.0));
+    extrude_with(
+        &mut cylinder,
+        sketch,
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+    )
+    .expect("a cylinder");
+    // The line runs at unit speed. The circle runs at its radius per radian.
+    for part in [&block().part, &cylinder] {
+        check_measure_locations(part);
+    }
+}
+
+/// Check offset and angle marks on the right-angled rim of the top Face.
+fn check_measure_locations(part: &Part) {
+    let edge = top_edge(part);
     let locate = |measure| {
         let name = Name::numbered(None, Token::Chamfer, 1);
         let targets = vec![edge.clone()];
         Feature::Chamfer(ChamferFeature::new(name, vec![ChamferSet { targets, measure }], true))
-            .parameter_locations(block.part.current())
+            .parameter_locations(part.current())
             .expect("the edge resolves")
     };
     let of = |locations: &[crate::ParameterLocation]| -> Vec<FeatureParameter> {
@@ -784,6 +804,10 @@ fn the_numbers_of_a_measure_lie_where_they_act() {
         of(&plain),
         [FeatureParameter::ChamferFirst(0), FeatureParameter::ChamferSecond(0)]
     );
+    for location in &plain {
+        let mark = &location.geometry;
+        assert!((mark.point(2.0).dist(mark.point(0.0)) - 2.0).abs() < EPS);
+    }
     // Flipping moves the marks to the other support.
     let flipped = locate(two(true));
     assert!((plain[0].geometry.point(1.0) - flipped[1].geometry.point(1.0)).length() < EPS);

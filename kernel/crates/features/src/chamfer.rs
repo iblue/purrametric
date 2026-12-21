@@ -19,7 +19,7 @@ use pm_operations::{
     BlendCell, BlendChainSpec, BlendOptions, CONVEXITY_SAMPLES, CornerStyle, Propagation, SectionCourses,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, LaneRef, World};
+use pm_topology::{EdgeId, EdgeRef, World};
 
 use crate::blend_targets::{
     TargetEdge, between_faces, blend_each_body, blend_failure, cell_name, collect, resolve_target,
@@ -708,14 +708,16 @@ fn settled(known: &mut Vec<f64>, opening: f64, lever: f64, tolerance: f64) -> f6
     opening
 }
 
-/// The lanes of an edge on its left and on its right at t, seen along the edge from outside the material; on a concave
-/// edge as on a convex one. Empty for an edge without two lanes, or with lanes that lie on no side of each other.
-pub(crate) fn sides(edge: EdgeRef<'_>, t: f64) -> Option<[LaneRef<'_>; 2]> {
+/// Unit directions into the two supports at `t`, left and right when looking along the Edge from outside
+/// the material. The inward vectors include the speed of the Edge parameterization. Without two regular
+/// directions or a distinct side there is no frame for the parameter marks.
+pub(crate) fn support_directions(edge: EdgeRef<'_>, t: f64) -> Option<[Vec3; 2]> {
     let mut lanes = edge.lanes();
     let (a, b) = (lanes.next()?, lanes.next()?);
     let outside = (a.normal(t) + b.normal(t)).normalized()?;
     let left = outside.cross(edge.tangent(t)).normalized()?;
-    match classify(a.inward(t).dot(left), ANGULAR_RESOLUTION) {
+    let (a, b) = (a.inward(t).normalized()?, b.inward(t).normalized()?);
+    match classify(a.dot(left), ANGULAR_RESOLUTION) {
         Comparison::Greater => Some([a, b]),
         Comparison::Less => Some([b, a]),
         Comparison::Within => None,
@@ -743,23 +745,23 @@ fn measure_locations(world: &World, hit: Located, set: usize, measure: ChamferMe
             .collect();
     }
     let t = (edge.t0() + edge.t1()) / 2.0;
-    let Some([left, right]) = sides(edge, t) else {
+    let Some([left, right]) = support_directions(edge, t) else {
         return Vec::new();
     };
     let [near, far] = if measure.flip() { [right, left] } else { [left, right] };
     let at = edge.point(t);
     let mut locations = vec![ParameterLocation {
         parameter: FeatureParameter::ChamferFirst(set),
-        geometry: ParameterGeometry::linear(at, far.inward(t), 1.0),
+        geometry: ParameterGeometry::linear(at, far, 1.0),
     }];
     if let ChamferMeasure::TwoOffsets { .. } = measure {
         locations.push(ParameterLocation {
             parameter: FeatureParameter::ChamferSecond(set),
-            geometry: ParameterGeometry::linear(at, near.inward(t), 1.0),
+            geometry: ParameterGeometry::linear(at, near, 1.0),
         });
     }
     if let (ChamferMeasure::OffsetAngle { .. }, Ok(Some(opening))) = (measure, opening(edge, measure.lever()))
-        && let Some(geometry) = angle_geometry(measure, opening, at, near.inward(t), far.inward(t))
+        && let Some(geometry) = angle_geometry(measure, opening, at, near, far)
     {
         locations.push(ParameterLocation {
             parameter: FeatureParameter::ChamferAngle(set),
