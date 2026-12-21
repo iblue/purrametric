@@ -75,17 +75,23 @@ fn fitted(
     surface: &Surface,
     breaks: Vec<f64>,
     winding: Option<Vec2>,
-    point_at: impl Fn(f64) -> Result<Vec2, OffsetError>,
+    point_at: impl Fn(f64) -> Result<Vec2, OffsetError> + Sync,
 ) -> Result<(PCurve, f64), OffsetError> {
     let failure = Cell::new(None);
-    let exact = |t: f64| {
-        point_at(t).map_err(|error| {
-            failure.set(Some(error));
-            SolveError::NotConverged
-        })
+    let batch = |ts: &[f64]| {
+        let points = pm_trace::map_slots(pm_trace::Module::GeometricAlgorithms, ts, |&t| point_at(t));
+        points
+            .into_iter()
+            .map(|point| {
+                point.map_err(|error| {
+                    failure.set(Some(error));
+                    SolveError::NotConverged
+                })
+            })
+            .collect()
     };
     surface
-        .fit_pcurve(breaks, winding, exact)
+        .fit_pcurve_batched(breaks, winding, batch)
         .map_err(|_| failure.get().unwrap_or(OffsetError::NotConverged))
 }
 

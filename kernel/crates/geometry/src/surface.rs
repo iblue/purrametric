@@ -539,14 +539,48 @@ impl Surface {
         winding: Option<Vec2>,
         exact: impl Fn(f64) -> Result<Vec2, SolveError>,
     ) -> Result<(PCurve, f64), SolveError> {
+        self.fit_pcurve_over(breaks, winding, exact, None)
+    }
+
+    /// As [`Self::fit_pcurve`], evaluating the new places of each round together. A batch includes both
+    /// samples of the fit and the places between them. The initial breaks and individual points needed
+    /// to locate joints or merge short spans are separate requests.
+    ///
+    /// # Preconditions
+    /// As for [`Self::fit_pcurve`]. The evaluator returns one exact point per parameter in the same order.
+    ///
+    /// # Errors
+    /// As for [`Self::fit_pcurve`], including any error from a batch.
+    ///
+    /// # Cost
+    /// As for [`Self::fit_pcurve`], with O(n) temporary storage for n places in a round.
+    pub fn fit_pcurve_batched(
+        &self,
+        breaks: Vec<f64>,
+        winding: Option<Vec2>,
+        batch: impl Fn(&[f64]) -> Result<Vec<Vec2>, SolveError>,
+    ) -> Result<(PCurve, f64), SolveError> {
+        let exact = |t| {
+            let points = batch(&[t])?;
+            assert_eq!(points.len(), 1, "one point per requested parameter");
+            Ok(points[0])
+        };
+        self.fit_pcurve_over(breaks, winding, exact, Some(&batch))
+    }
+
+    /// Fit with the same held controls, kink breaks and spatial deviation for either sampling schedule.
+    fn fit_pcurve_over(
+        &self,
+        breaks: Vec<f64>,
+        winding: Option<Vec2>,
+        exact: impl Fn(f64) -> Result<Vec2, SolveError>,
+        batch: Option<&crate::fit::Batch<'_, Vec2>>,
+    ) -> Result<(PCurve, f64), SolveError> {
         let deviation = |_, f: Vec2, e: Vec2| self.eval(f.x, f.y).dist(self.eval(e.x, e.y));
         let domain = self.held_at_ends(Box2::unbounded());
         let hold = |p: Vec2| domain.held(p);
         let breaks = self.breaks_at_kinks(breaks, &exact)?;
-        let (curve, error) = match winding {
-            Some(w) => Nurbs::fit_closed_held(breaks, w, hold, exact, deviation)?,
-            None => Nurbs::fit_held(breaks, hold, exact, deviation)?,
-        };
+        let (curve, error) = Nurbs::fit_over(breaks, winding, hold, exact, deviation, batch)?;
         Ok((PCurve::Nurbs2(Arc::new(curve)), error))
     }
 
@@ -3869,6 +3903,10 @@ mod tests {
         let exact = |t: f64| Ok(Vec2::new(t, sin(3.0 * t)));
         for (breaks, winding) in [(vec![0.0, 2.0], None), (vec![0.0, TAU], Some(Vec2::new(TAU, 0.0)))] {
             let (pcurve, error) = s.fit_pcurve(breaks.clone(), winding, exact).expect("fits");
+            let grouped = s.fit_pcurve_batched(breaks.clone(), winding, |ts| ts.iter().copied().map(exact).collect());
+            assert_eq!(grouped, Ok((pcurve.clone(), error)));
+            let failed = s.fit_pcurve_batched(breaks.clone(), winding, |_| Err(SolveError::Singular));
+            assert_eq!(failed, Err(SolveError::Singular));
             assert!(matches!(pcurve, PCurve::Nurbs2(_)));
             assert!(error <= pm_numerics::FIT_ACCURACY, "{error}");
             for k in 0..=50 {

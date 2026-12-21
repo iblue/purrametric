@@ -628,6 +628,8 @@ If any check fails, the World has the state from before the operation. Not check
 
 **Intended:** if only one of the two faces at an edge in the interior grows, the edge here runs on by d. Only this way does extending one after the other give the same as extending in one go. And a free side here always grows until it has the distance d from the selected edge, even if an edge in the interior lies at the other end of the edge; there it grows in this case by d along itself.
 
+**Sampling a moved Edge.** On each refinement of its PCurve, collect the parameters of the new samples and the new error checks in parameter order. Compute the independent geodesics with the kernel worker pool. Collect the results in the same order, report the first failure in that order and reuse earlier samples by their exact subdivision keys. The least squares problem, measured deviations and knot refinement use the same code as for one point at a time. A round with m new places needs O(m) temporary result slots and O(n) space to enumerate the places of the current n spans. With one worker the computations run serially.
+
 **Costs:** per end of a selected edge a length on a curve or a few Newton steps with one geodesic each; per selected edge a family of geodesics and a fit, computed once. A geodesic is integrated with step size control (one step where it is straight in the parameter plane; a few dozen over a blend surface). Analytic cases (straight line or circle in a plane, generator or circle of a cylinder) have the new edge in closed form and are optimizations, tested against the general case.
 
 **Status:** all rows of the table "Where an edge gets its further piece from" are built.

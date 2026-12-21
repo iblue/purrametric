@@ -303,6 +303,9 @@ impl Place {
     }
 }
 
+/// The exact points at a list of parameters in the same order. Used only between refinement rounds.
+pub(crate) type Batch<'a, P> = dyn Fn(&[f64]) -> Result<Vec<P>, SolveError> + 'a;
+
 /// The places and parameters of a fit with its exact points, computed once per place.
 struct Places<'f, F, P> {
     breaks: &'f [f64],
@@ -314,6 +317,21 @@ impl<P: FitPoint, F: Fn(f64) -> Result<P, SolveError>> Places<'_, F, P> {
     /// The parameter of a place ([`Place::t`]).
     fn t(&self, p: Place) -> f64 {
         p.t(self.breaks)
+    }
+
+    /// Evaluate only the new places in this round, including those between samples. Points from coarser
+    /// rounds stay in the table. The order of the returned values is the order of the new places.
+    fn fill(&mut self, spans: &[Place], batch: &Batch<'_, P>) -> Result<(), SolveError> {
+        let mut missing = round_places(spans);
+        missing.retain(|p| !self.known.contains_key(&p.key()));
+        if !missing.is_empty() {
+            let parameters: Vec<_> = missing.iter().map(|&p| self.t(p)).collect();
+            let values = batch(&parameters)?;
+            assert_eq!(values.len(), missing.len(), "one point per requested parameter");
+            self.known
+                .extend(missing.into_iter().zip(values).map(|(p, x)| (p.key(), x)));
+        }
+        Ok(())
     }
 
     /// The exact point at a place.
@@ -720,6 +738,7 @@ enum Layout<P> {
 fn refine<P: FitPoint>(
     breaks: Vec<f64>,
     layout: Layout<P>,
+    batch: Option<&Batch<'_, P>>,
     hold: impl Fn(P) -> P,
     exact: impl Fn(f64) -> Result<P, SolveError>,
     deviation: impl Fn(f64, P, P) -> f64,
@@ -736,7 +755,14 @@ fn refine<P: FitPoint>(
         // The start without a break that bounds a piece within the accuracy ([`fit_breaks`]), measured as the fit
         // measures: a piece is longer where the exact point at its end or at its middle deviates from the one at its
         // start by more than the accuracy. A middle that cannot be found keeps the break.
-        let given: Vec<P> = breaks.iter().map(|&t| exact(t)).collect::<Result<_, _>>()?;
+        let given: Vec<P> = match batch {
+            Some(many) => {
+                let points = many(&breaks)?;
+                assert_eq!(points.len(), breaks.len(), "one point per requested parameter");
+                points
+            }
+            None => breaks.iter().map(|&t| exact(t)).collect::<Result<_, _>>()?,
+        };
         let beyond = |a: f64, at: P, from: P| {
             compare_exact(
                 deviation(a, at, from),
@@ -777,6 +803,9 @@ fn refine<P: FitPoint>(
                 spans = Place::halved(&spans, |_| true);
                 continue;
             };
+            if let Some(many) = batch {
+                places.fill(&spans, many)?;
+            }
             let (mut sample_ts, mut samples) = (Vec::with_capacity(n * FIT_SAMPLES_PER_SPAN + 1), Vec::new());
             for p in sample_places(&spans) {
                 sample_ts.push(places.t(p));
@@ -982,7 +1011,7 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        refine(breaks, Layout::Open, hold, exact, deviation)
+        Self::fit_over(breaks, None, hold, exact, deviation, None)
     }
 
     /// [`Nurbs::fit`] with the point and the first derivative of the spline held at both ends of the range of
@@ -1030,7 +1059,7 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        refine(breaks, Layout::Ended(ends), |p| p, exact, deviation)
+        refine(breaks, Layout::Ended(ends), None, |p| p, exact, deviation)
     }
 
     /// The same for a closed curve over one period, the range of `breaks`: a periodic B-spline that moves by
@@ -1069,7 +1098,21 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        refine(breaks, Layout::Periodic(winding), hold, exact, deviation)
+        Self::fit_over(breaks, Some(winding), hold, exact, deviation, None)
+    }
+
+    /// Open or periodic fit with held controls. An optional batch computes the same points as `exact`
+    /// in groups of new parameters for each round.
+    pub(crate) fn fit_over(
+        breaks: Vec<f64>,
+        winding: Option<P>,
+        hold: impl Fn(P) -> P,
+        exact: impl Fn(f64) -> Result<P, SolveError>,
+        deviation: impl Fn(f64, P, P) -> f64,
+        batch: Option<&Batch<'_, P>>,
+    ) -> Result<(Nurbs<P>, f64), SolveError> {
+        let layout = winding.map_or(Layout::Open, Layout::Periodic);
+        refine(breaks, layout, batch, hold, exact, deviation)
     }
 }
 
