@@ -90,7 +90,7 @@ Outside the mode each of these inserts a new feature `Subd` with the result as i
 | Sweep | a profile carried along a path | profile curves, path, faces along both; a second rail optionally (the profile is scaled and turned to stay on both) |
 | Loft | a cage through sections | two or more chains of curves, faces along each section and between sections, closed |
 | Pipe | a tube around a chain of curves | path, radius, faces around, faces per length, ends open, flat or round |
-| From Faces | a cage whose surface follows chosen four-sided Faces | Faces, faces per direction |
+| From Faces | a cage fitted to four-sided Faces or annuli | Faces, faces per direction |
 | Import Mesh | the faces of an OBJ file as a cage | file, whether unwelded edges become creases |
 
 ### 2.2 Edit the topology
@@ -532,7 +532,7 @@ A vertex with exactly two edges inside the surface (not on a boundary) is remove
 | Sweep | the fitted profile carried along the fitted path in the frame the Sweep feature uses for rigid profiles; a closed path in space whose frame comes back turned about the tangent at its start has the turn taken away evenly along its length by a twist, so that the last row meets the first; with a second rail the profile is scaled and turned about the path so that its marked point lies on the point of the rail at the same share of its length. Before the profile is fitted the tool refuses (`Cage.SweepFolds`) a profile whose surface those rows fold over itself, by the rule below the table, the decision that sits with the motion of a sweep |
 | Loft | every section fitted with the same count, from corresponding start points (the first point of each chain as chosen; for closed sections the point nearest to the start of the previous section), rows between sections by fitting chains through corresponding points |
 | Pipe | a ring of the radius rule around the path at each of its fitted points, in the rotation-minimizing frame, mitred at kinks of the path; ends open, closed by a disc, or round: a disc of quads lifted onto a hemisphere (the rim of a half Quadball does not lie at equal angles, so it cannot continue the rings); the cage of a round end keeps its faces by the rule of section 6.3 |
-| From Faces | a grid of sample points on each four-sided Face (transfinite interpolation of its four sides in its parameter plane), then Interpolate so that the limit points are the samples; adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
+| From Faces | a grid of samples on each four-sided Face or annulus, then Interpolate so that the limit points are the samples. Adjacent Faces share the vertices on their common Edge when their counts agree. Fails with `NotFourSided` |
 | Import Mesh | faces by index; fails with `NotManifold` or `NotOrientable` naming the faces; orientation made consistent per component from its first face; optionally edges whose two faces do not share vertex indices in the file become creases after welding |
 
 **The side of the plane to which a Sweep carries a profile** (signed off by the user on 2026-12-08). The rows of a Sweep carry a point q of the profile to X(s, q) at the arc length s of the path. A piece of the profile lies in a plane Π (a straight piece in the plane through it that the path crosses most squarely at its start, whose normal is the part of the tangent of the path across the piece); at the row s the plane is Π(s) with the unit normal n(s), the one the motion turns. The surface of the piece folds where its points do not all pass through the moving plane to the same side.
@@ -776,11 +776,26 @@ pub trait GeometrySource {
 ```
 
 - **Curves** (profiles, paths, sections, the target of Match) arrive as `Curve` with a range and a direction, resolved by the feature layer from references to curves of sketches, Edges and pieces of either, with the kinds meowNURBS accepts. Any kind of Curve works: the fit only evaluates points, tangents and arc length.
-- **Faces** (From Faces) arrive as `Surface` with the four chains of curves of their sides in the parameter plane.
+- **Faces** (From Faces) arrive as `Surface` with four sides or two closed rims in the parameter plane.
 - **Pull targets** arrive as a `GeometrySource` the session builds over the certified distance of `pm-analysis` on the chosen Faces and Bodies.
 - **The normal of the Face beside a Match target** arrives as a function of the parameter of the target Curve.
 
 An operation of the open mode that uses such geometry stores positions only: the cage does not remember the target. The exception is an associative Match, which the feature stores as a reference with the numbers of the chain (section 8.1).
+
+### From Faces on a sheet with a hole
+
+Keep both boundaries of an annulus. A closed row of the cage follows each rim, with no duplicated column at the join. The first count specifies faces per quarter of the circumference, so the default of four produces sixteen columns. The limit per direction applies to the whole circumference. The second count specifies faces across the band.
+
+| Boundary | Grid |
+| --- | --- |
+| Four smooth chains meeting at corners | Interpolate the four sides in the parameter plane. |
+| Two winding rings of one Lane each | Open the tube between the rings and use the four sides of the resulting patch. |
+| Two non-winding, smooth closed Loops | Match the rims cyclically and build a periodic grid. |
+| Broken or kinked rims, no consistent orientation, or other boundary structure | Refuse the fit before changing the cage. |
+
+Sample each rim at equal fractions of its arc length in space. Traverse the second rim in reverse. For each cyclic shift, check the sign of the bilinear Jacobian at the four corners of every cell between the sampled rims. A zero or change of sign rules out the shift, since the determinant is affine on each cell. Choose the shortest total length of the straight segments between paired samples, keeping the smaller shift on a tie within the sum of the linear resolutions. Interpolate each pair in the parameter plane and evaluate the Surface at the resulting grid points. This checks the sampled grid. It cannot certify the shape of the subdivision limit between samples.
+
+Matching costs at most O(n²) for n columns. Sampling and storing the grid takes O(nm) for m rows, followed by the same limit solve as on a rectangular grid.
 
 ## 7. The Body
 

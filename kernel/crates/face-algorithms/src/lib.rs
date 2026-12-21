@@ -923,15 +923,16 @@ pub trait FaceAlgorithmsFaceRef {
     /// edge, a classification per branch.
     fn section(self, plane: &Plane) -> Result<Vec<FaceSection>, IntersectionError>;
 
-    /// The four sides of the face in its parameter plane, in the order round its loop, each a chain of pieces (the
+    /// The boundary chains of the Face in its parameter plane, in the order round its loop, each a chain of pieces (the
     /// curve of a lane over the range of its edge, run as the lane runs): of one loop cut at its four corners, a vertex
     /// where the lane that arrives and the one that leaves do not join tangentially ([`FaceAlgorithmsVertexRef::joint`]),
-    /// the first side beginning at the first corner after the start of the loop; of two loops of one lane each (the
+    /// the first side beginning at the first corner after the start of the Loop. Two Loops with zero winding give
+    /// the two closed chains in their traversal order. For two winding Loops of one Lane each (the
     /// rings of a tube), the first ring, the segment of the parameter plane to the start of the second, the second ring
     /// and the segment back. Empty for any other face. What SubD From Faces and the sides map of a Freeform take.
     ///
     /// # Returns
-    /// Four sides, or none.
+    /// Four sides, two closed rims, or none.
     ///
     /// # Cost
     /// A joint per vertex of the loop; a clone of every curve in the parameter plane.

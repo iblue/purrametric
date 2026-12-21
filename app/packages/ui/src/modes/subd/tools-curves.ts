@@ -234,7 +234,7 @@ export const LOFT_TOOL: SubdTool = {
   },
 };
 
-/** The tool From Faces: a cage whose surface follows the picked four-sided Faces. */
+/** The tool From Faces: a cage whose surface follows the picked quadrilateral or annular Faces. */
 export const FROM_FACES_TOOL: SubdTool = {
   id: 'fromFaces',
   creates: true,

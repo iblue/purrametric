@@ -2877,7 +2877,8 @@ export const en = {
   'subd.error.Cage.RailDegenerate':
     'The marked point lies on the path or the rail passes through the path, so the profile cannot follow the rail.',
   'subd.error.Cage.ZeroVolume': 'The closed result encloses no volume.',
-  'subd.error.Cage.NotFourSided': 'The face {n0} does not have four sides that close.',
+  'subd.error.Cage.NotFourSided':
+    'Face {n0} needs four connected sides or two smooth closed boundaries that form a band.',
   'subd.error.Cage.NotARow': 'The vertex {e0} has no row of quads beside the boundary.',
   'subd.error.Cage.TargetEmpty': 'The target has no extent between the points nearest to the two ends of the chain.',
   'subd.error.Cage.NoTangentPlane': 'The surface beside the target has no tangent plane near the vertex {e0}.',
@@ -2953,9 +2954,9 @@ export const en = {
   'subd.hint.loft':
     'Pick the curves of each section in its box, in the order of the sections; add sections with the button. Outside the mode this makes a new SubD.',
   'subd.cmd.fromFaces': 'From faces',
-  'subd.tip.fromFaces': 'Add a cage whose surface follows four-sided faces of the model.',
+  'subd.tip.fromFaces': 'Fit a cage to four-sided or ring-shaped faces.',
   'subd.hint.fromFaces':
-    'Pick four-sided faces in the view; set the faces per side. Outside the mode this makes a new SubD.',
+    'Pick faces and set the counts along each side. For a ring, set the count per quarter and across the band.',
   'subd.cmd.interpolate': 'Interpolate',
   'subd.tip.interpolate': 'Change the cage so that the surface passes through where the selected vertices are now.',
   'subd.hint.interpolate': 'Select vertices.',

@@ -3022,7 +3022,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.error.Cage.RailDegenerate':
     'Der markierte Punkt liegt auf dem Pfad oder die Schiene geht durch den Pfad, das Profil kann der Schiene nicht folgen.',
   'subd.error.Cage.ZeroVolume': 'Das geschlossene Ergebnis schließt kein Volumen ein.',
-  'subd.error.Cage.NotFourSided': 'Die Fläche {n0} hat keine vier Seiten, die sich schließen.',
+  'subd.error.Cage.NotFourSided':
+    'Fläche {n0} benötigt vier verbundene Seiten oder zwei glatte geschlossene Ränder, die einen Ring bilden.',
   'subd.error.Cage.NotARow': 'Am Eckpunkt {e0} gibt es keine Reihe von Vierecken neben dem Rand.',
   'subd.error.Cage.TargetEmpty':
     'Das Ziel hat zwischen den Punkten, die den beiden Enden der Kette am nächsten liegen, keine Ausdehnung.',
@@ -3101,9 +3102,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'subd.hint.loft':
     'Wählen Sie die Kurven jedes Schnitts in seinem Feld, in der Reihenfolge der Schnitte; fügen Sie Schnitte mit der Schaltfläche hinzu. Außerhalb des Modus entsteht ein neues SubD.',
   'subd.cmd.fromFaces': 'Aus Flächen',
-  'subd.tip.fromFaces': 'Fügt einen Käfig hinzu, dessen Fläche vierseitigen Flächen des Modells folgt.',
+  'subd.tip.fromFaces': 'Passt einen Käfig an vierseitige oder ringförmige Flächen an.',
   'subd.hint.fromFaces':
-    'Wählen Sie vierseitige Flächen in der Ansicht; legen Sie die Flächen pro Seite fest. Außerhalb des Modus entsteht ein neues SubD.',
+    'Wählen Sie Flächen und die Anzahl pro Seite. Bei Ringen gelten die Werte pro Viertel und quer über den Ring.',
   'subd.cmd.interpolate': 'Interpolieren',
   'subd.tip.interpolate': 'Ändert den Käfig so, dass die Fläche dort durchgeht, wo die gewählten Knoten jetzt liegen.',
   'subd.hint.interpolate': 'Wählen Sie Knoten.',

@@ -258,6 +258,18 @@ fn holed_at(world: &mut World, body: BodyId, centre: Vec3, r: f64) -> (FaceId, F
 }
 
 #[test]
+fn the_two_trims_of_a_holed_face_are_returned_as_separate_chains() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let (top, _) = holed(&mut world, body);
+    let sides = world.face(top).sides();
+    let mut pieces: Vec<_> = sides.iter().map(Vec::len).collect();
+    pieces.sort_unstable();
+    assert_eq!(pieces, [1, 4]);
+    assert!(world.face(top).side_lanes().is_empty());
+}
+
+#[test]
 fn a_hole_is_outside_and_the_disk_cut_out_is_inside_itself() {
     let mut world = World::new();
     let body = unit(&mut world);

@@ -1,5 +1,5 @@
 //! What the tools of a cage take from the model: curves of sketches, edges and pieces of either, joined into chains; the
-//! Faces whose four sides a cage follows; the Faces beside an Edge; the Faces and Bodies a Pull measures to.
+//! Faces whose boundary a cage follows; the Faces beside an Edge; the Faces and Bodies a Pull measures to.
 //!
 //! The cage ([`pm_subd`]) knows no topology, so the feature layer, which resolves references, turns what they name into
 //! the values the tools take: [`CurveChain`]s, [`FaceSource`]s and a [`GeometrySource`]. Both the open cage of the
@@ -9,12 +9,11 @@
 //! | The reference names | The tool gets |
 //! |---|---|
 //! | curves of sketches, edges, pieces of either ([`MeowNurbsFeature::KINDS`]) | the chains the curves join into ([`State::curve_chains`], its failures as [`SubdFailure::of_chain`]) |
-//! | a Face | its Surface, its facing and the chains of its four sides in the parameter plane ([`State::face_sources`]) |
+//! | a Face | its Surface, its facing and its boundary chains in the parameter plane ([`State::face_sources`]) |
 //! | an Edge, a piece of an Edge | the Face beside it ([`State::faces_beside`]) |
 //! | Faces and Bodies | the nearest point and the normal there ([`SurfaceTargets`]) |
 //!
-//! The four sides of a Face are those of [`FaceAlgorithmsFaceRef::sides`]; a Face without them has none, which the tool
-//! refuses as not four-sided.
+//! [`FaceAlgorithmsFaceRef::sides`] provides the four sides of a patch or the two rims of an annulus.
 
 use std::collections::BTreeSet;
 
@@ -103,11 +102,10 @@ impl State {
     /// Every hit is a Face of this state.
     ///
     /// # Returns
-    /// A source per Face, in the order of `hits`; a Face that has not four sides (see the module) has no sides, and the
-    /// tool refuses it.
+    /// A source per Face, in the order of `hits`. The tool checks the boundary chains before fitting a cage.
     ///
     /// # Cost
-    /// A joint per vertex of the outer Loop, a clone of every curve in the parameter plane.
+    /// At most one joint per Vertex and a clone of each PCurve in the boundary chains.
     pub fn face_sources(&self, hits: &[Located]) -> Vec<FaceSource> {
         hits.iter()
             .map(|&hit| {

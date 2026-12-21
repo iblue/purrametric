@@ -1,11 +1,12 @@
-//! The four sides of a Face: see [`crate::FaceAlgorithmsFaceRef::sides`].
+//! The boundary chains of a Face: see [`crate::FaceAlgorithmsFaceRef::sides`].
 //!
-//! The boundary of a Face in its parameter plane is a rectangle or something that closes into one.
+//! The chains follow a quadrilateral, a tube cut open in the parameter plane, or two closed trims.
 //!
 //! | The Loops of the Face | Its sides |
 //! |---|---|
 //! | one, cut at four corners: a vertex where the Lane that arrives and the one that leaves do not join tangentially ([`crate::FaceAlgorithmsVertexRef::joint`]) | the chains of Lanes between the corners; the first side begins at the first corner after the start of the Loop |
-//! | two, each of one Lane (the rings of a tube, whose surface closes on itself in one direction) | the Lane of the first Loop, the straight segment of the parameter plane from its end to the start of the Lane of the second, that Lane, and the segment back: the Face cut open along a line between the rings |
+//! | two with zero winding | the two complete chains in Loop order |
+//! | two with winding, each of one Lane (the rings of a tube, whose surface closes on itself in one direction) | the Lane of the first Loop, the straight segment of the parameter plane from its end to the start of the Lane of the second, that Lane, and the segment back: the Face cut open along a line between the rings |
 //! | any other | none |
 
 use pm_geometry::{JointKind, Line2, PCurve, SQUARE_SIDES, SidePiece, SurfaceEval};
@@ -21,6 +22,9 @@ pub(crate) fn face_sides(face: FaceRef<'_>) -> Vec<Vec<SidePiece>> {
         [outer] => {
             let lanes: Vec<LaneRef<'_>> = outer.lanes().collect();
             per_side(&lanes, |lane| lane_piece(lane))
+        }
+        [first, second] if first.winding() == (0, 0) && second.winding() == (0, 0) => {
+            loops.iter().map(|rim| rim.lanes().map(lane_piece).collect()).collect()
         }
         [first, second] => ring_sides(face, first.lanes().collect(), second.lanes().collect()),
         _ => Vec::new(),

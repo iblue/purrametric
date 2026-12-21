@@ -1,5 +1,4 @@
-//! From Faces: a cage whose surface follows chosen four-sided Faces, each given as its Surface and the chains of curves of
-//! its four sides in the parameter plane.
+//! From Faces fits a cage to patches and annuli from their Surfaces and boundary chains in the parameter plane.
 
 use std::collections::BTreeMap;
 
@@ -8,34 +7,36 @@ use pm_geometry::{
     coons_point,
 };
 use pm_numerics::{
-    Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec2, Vec3, classify, compare_parameters, larger_exact,
+    Comparison, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, Vec2, Vec3, classify, compare_parameters,
+    compare_with_tolerance, larger_exact, parameter_resolution_at,
 };
 
 use crate::cage::Cage;
 use crate::error::{CageError, Parameter};
-use crate::fit::{FittedChain, Strand, fit_chain, run_count};
+use crate::fit::{FittedChain, Strand, fit_chain, is_cyclic, run_count};
 use crate::ops::lattice::{LatticeSpec, Shared, add_lattice_sharing};
 use crate::ops::round::Blueprint;
 use crate::ops::{Outcome, count};
 use crate::source::GeometrySource;
 
-/// The number of sides of a Face the tool takes: those of the square a Face is mapped from.
+/// The number of sides of a quadrilateral patch, also the number of quarters on a closed rim.
 pub const FROM_FACES_SIDES: usize = SQUARE_SIDES;
 
-/// A Face as the tool takes it: its Surface, the chains of curves of its four sides, and which way it faces.
+/// A Face as the tool takes it: its Surface, its boundary chains, and which way it faces.
 ///
-/// The sides are listed in the order round the Face: each is a chain of pieces whose end is the start of the next side,
+/// For a quadrilateral the sides run round the Face in order: each is a chain of pieces whose end is the start of the next side,
 /// the last side ending where the first begins. The side chains are smooth (no corner between their pieces): a corner
 /// of the loop of the Face is a corner between two sides. The first side runs along the first direction of the grid of
 /// the Face, from the corner where the first side begins; the third runs back along it and the fourth back along the
 /// second direction.
 ///
-/// Invariant: those of [`SidePiece`]; checked by the tool.
+/// For an annulus, each chain is a smooth closed rim with zero winding in the parameter plane. The rims run
+/// in opposite directions. The tool checks the chains and the invariants of [`SidePiece`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct FaceSource {
     /// The Surface of the Face.
     pub surface: Surface,
-    /// The four sides, each a chain of pieces.
+    /// Four sides or two closed rims, each a chain of pieces.
     pub sides: Vec<Vec<SidePiece>>,
     /// Whether the Face faces against the normal of its Surface (S_u × S_v).
     pub reversed: bool,
@@ -44,7 +45,11 @@ pub struct FaceSource {
 /// The parameters of the tool From Faces: a grid of sample points on each Face, and a cage whose surface passes through
 /// them.
 ///
-/// **The grid of a Face.** The four sides are sampled at equal fractions of their arc length on the Surface
+/// **The grid of an annulus.** Sample each rim by length, match their cyclic orders and interpolate across
+/// the band in the parameter plane. The first count is per quarter turn, at most a quarter of
+/// [`FACES_PER_DIRECTION_MAX`](crate::FACES_PER_DIRECTION_MAX). The second count is across the band.
+///
+/// **The grid of a quadrilateral.** The four sides are sampled at equal fractions of their arc length on the Surface
 /// ([`fit_chain`](crate::fit_chain)): `faces[0]` faces along the first and the third side, `faces[1]` along the second and
 /// the fourth. The sample points of the inside are the transfinite interpolation of the four sides in the parameter plane
 /// (the Coons patch of the sampled sides: the two linear blends of opposite sides minus the bilinear blend of the corners)
@@ -92,12 +97,12 @@ pub struct FromFacesParameters {
     pub counts: [u32; 2],
 }
 
-/// The sample points of one Face: its grid, and the points of its four sides in the order round the Face.
+/// The sample points of one Face: its grid and the points of its boundary chains in the order round the Face.
 struct Grid {
     /// `points[row][column]`: the first direction runs along the columns.
     points: Vec<Vec<Vec3>>,
-    /// The loop of the Face as places of the grid (row, column), the first side first.
-    boundary: [Vec<(usize, usize)>; FROM_FACES_SIDES],
+    /// Grid indices (row, column) per side. Two rims mean the columns wrap around.
+    boundary: Vec<Vec<(usize, usize)>>,
     /// Whether the faces of the lattice are turned round to face as the Face does.
     reversed: bool,
 }
@@ -115,7 +120,7 @@ struct Side {
 /// [`CageError::NotFourSided`] with the position of the Face for a side without pieces, a piece with a range that is not
 /// ascending and finite, a piece at whose ends the curve in space has no tangent (the side collapses to a point there), or
 /// pieces that do not follow each other within the linear resolution.
-fn side_of(face: usize, surface: &Surface, pieces: &[SidePiece]) -> Result<Side, CageError> {
+fn side_of(face: usize, surface: &Surface, pieces: &[SidePiece], closed: bool) -> Result<Side, CageError> {
     let broken = CageError::NotFourSided(face);
     if pieces.is_empty() {
         return Err(broken);
@@ -148,8 +153,17 @@ fn side_of(face: usize, surface: &Surface, pieces: &[SidePiece]) -> Result<Side,
             return Err(broken);
         }
     }
+    if closed
+        && !chain
+            .last()
+            .expect("a side has pieces")
+            .end()
+            .coincides(chain[0].start(), LINEAR_RESOLUTION)
+    {
+        return Err(broken);
+    }
     Ok(Side {
-        chain: CurveChain::new(chain, false),
+        chain: CurveChain::new(chain, closed),
         pieces: curves,
     })
 }
@@ -168,13 +182,16 @@ fn parameter_point(side: &Side, fitted: &FittedChain, k: usize) -> Vec2 {
 /// smooth chain, a loop that does not close or has no area in the parameter plane; the errors of
 /// [`fit_chain`](crate::fit_chain) with [`Parameter::Sides`].
 fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid, CageError> {
+    if let [a, b] = source.sides.as_slice() {
+        return ring_grid(face, source, [a, b], counts);
+    }
     if source.sides.len() != FROM_FACES_SIDES {
         return Err(CageError::NotFourSided(face));
     }
     let sides: Vec<Side> = source
         .sides
         .iter()
-        .map(|pieces| side_of(face, &source.surface, pieces))
+        .map(|pieces| side_of(face, &source.surface, pieces, false))
         .collect::<Result<_, _>>()?;
     for k in 0..FROM_FACES_SIDES {
         let (end, start) = (
@@ -246,7 +263,7 @@ fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid,
             });
         }
     }
-    let boundary = [
+    let boundary = vec![
         (0..=a).map(|c| (0, c)).collect(),
         (0..=b).map(|r| (r, a)).collect(),
         (0..=a).map(|i| (b, a - i)).collect(),
@@ -258,6 +275,123 @@ fn grid_of(face: usize, source: &FaceSource, counts: [usize; 2]) -> Result<Grid,
         points,
         boundary,
         reversed,
+    })
+}
+
+/// The two closed boundaries of an annulus.
+const RIMS: usize = 2;
+
+/// The sample at one column of a closed boundary, on the Surface and in its parameter plane.
+#[derive(Clone, Copy)]
+struct RimSample {
+    uv: Vec2,
+    point: Vec3,
+}
+
+/// Sample a smooth closed boundary by length. A kink has no matching prescribed column on the other rim.
+fn sample_rim(face: usize, surface: &Surface, pieces: &[SidePiece], around: u32) -> Result<Vec<RimSample>, CageError> {
+    let rim = side_of(face, surface, pieces, true)?;
+    if !is_cyclic(&rim.chain) {
+        return Err(CageError::NotFourSided(face));
+    }
+    let fit = fit_chain(&rim.chain, around, Parameter::LengthFaces)?;
+    Ok(fit
+        .samples
+        .iter()
+        .enumerate()
+        .map(|(i, s)| RimSample {
+            uv: parameter_point(&rim, &fit, i),
+            point: s.point,
+        })
+        .collect())
+}
+
+/// Match the rims in opposite traversal directions. The bilinear map of each cell has an affine
+/// Jacobian determinant, so its sign at the four corners decides whether it folds.
+/// Return the total length of the across segments and their common cell orientation, or no match.
+fn ring_match(a: &[RimSample], b: &[RimSample], shift: usize) -> Option<(f64, bool)> {
+    let n = a.len();
+    let mut positive = None;
+    let mut cost = 0.0;
+    for i in 0..n {
+        let j = (shift + n - i) % n;
+        let corners = [a[i].uv, a[(i + 1) % n].uv, b[(j + n - 1) % n].uv, b[j].uv];
+        for k in 0..SQUARE_SIDES {
+            let at = corners[k];
+            let after = corners[(k + 1) % SQUARE_SIDES] - at;
+            let before = corners[(k + SQUARE_SIDES - 1) % SQUARE_SIDES] - at;
+            let tol = parameter_resolution_at(at.length()) * (before.length() + after.length());
+            let sign = match classify(after.cross(before), tol) {
+                Comparison::Less => false,
+                Comparison::Within => return None,
+                Comparison::Greater => true,
+            };
+            if *positive.get_or_insert(sign) != sign {
+                return None;
+            }
+        }
+        cost += a[i].point.dist(b[j].point);
+    }
+    Some((cost, positive?))
+}
+
+/// A periodic grid between two non-winding Loops. Of the cyclic matches with no folded cell, use the
+/// shortest total span, resolving ties within the accumulated linear resolution by the least shift.
+///
+/// # Cost
+/// Two fits and O(n² + n·m) for n columns and m rows, with O(n·m) points.
+fn ring_grid(
+    face: usize,
+    source: &FaceSource,
+    rims: [&[SidePiece]; RIMS],
+    counts: [usize; 2],
+) -> Result<Grid, CageError> {
+    // The first count is per quarter of the closed boundary, the second across the band.
+    let [quarter, across] = counts;
+    let n = quarter * FROM_FACES_SIDES;
+    let around = u32::try_from(n).expect("four side counts fit");
+    let a = sample_rim(face, &source.surface, rims[0], around)?;
+    let b = sample_rim(face, &source.surface, rims[1], around)?;
+    let tol = f64::from(around) * LINEAR_RESOLUTION;
+    let mut best = None;
+    for shift in 0..n {
+        let Some((cost, positive)) = ring_match(&a, &b, shift) else {
+            continue;
+        };
+        if let Some((_, prev, _)) = best {
+            match compare_with_tolerance(cost, prev, tol) {
+                Comparison::Greater | Comparison::Within => continue,
+                Comparison::Less => {}
+            }
+        }
+        best = Some((shift, cost, positive));
+    }
+    let (shift, _, positive) = best.ok_or(CageError::NotFourSided(face))?;
+    let points = (0..=across)
+        .map(|r| {
+            (0..n)
+                .map(|c| {
+                    let (start, end) = (a[c], b[(shift + n - c) % n]);
+                    if r == 0 {
+                        return start.point;
+                    }
+                    if r == across {
+                        return end.point;
+                    }
+                    let uv = start.uv + (end.uv - start.uv) * (r as f64 / across as f64);
+                    source.surface.eval(uv.x, uv.y)
+                })
+                .collect()
+        })
+        .collect();
+    let boundary = vec![
+        (0..n).map(|c| (0, c)).collect(),
+        (0..n).map(|c| (across, (shift + n - c) % n)).collect(),
+    ];
+    Ok(Grid {
+        points,
+        boundary,
+        reversed: positive == source.reversed,
     })
 }
 
@@ -346,7 +480,8 @@ fn classes_of(grids: &[Grid]) -> Vec<Vec<Vec<usize>>> {
 /// # Errors
 /// [`CageError::EmptySelection`] for no Face; [`CageError::CountOutOfRange`] with [`Parameter::LengthFaces`] or
 /// [`Parameter::WidthFaces`] for a count out of range; [`CageError::NotFourSided`] with the position of the first Face that
-/// has no four sides ([`FaceSource`]); the errors of [`fit_chain`](crate::fit_chain) with [`Parameter::Sides`] (a side too
+/// admits neither a patch nor a ring ([`FaceSource`]). Fitting can return errors of [`fit_chain`](crate::fit_chain)
+/// with [`Parameter::Sides`] or [`Parameter::LengthFaces`] (a side too
 /// short for its faces); [`CageError::NotManifold`] or [`CageError::Orientation`] where the Faces make no manifold surface
 /// together (three Faces on one side, two Faces that face against each other); [`CageError::ShapeOutsideModel`] or
 /// [`CageError::PositionOutsideModel`] if the surface leaves the model space.
@@ -377,7 +512,7 @@ pub(crate) fn run(
     let mut known = BTreeMap::new();
     for (grid, class) in grids.iter().zip(&classes) {
         let rows = Strand::new(grid.points.len(), false, Vec::new());
-        let columns = Strand::new(grid.points[0].len(), false, Vec::new());
+        let columns = Strand::new(grid.points[0].len(), grid.boundary.len() == RIMS, Vec::new());
         add_lattice_sharing(
             &mut blueprint,
             &LatticeSpec {

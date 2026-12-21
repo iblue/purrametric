@@ -147,7 +147,7 @@ fn a_cylinder_patch_has_every_limit_point_on_the_cylinder_and_equal_steps_along_
     let chains: Vec<_> = face
         .sides
         .iter()
-        .map(|pieces| side_of(0, &face.surface, pieces).expect("a side").chain)
+        .map(|pieces| side_of(0, &face.surface, pieces, false).expect("a side").chain)
         .collect();
     let deviation = farthest_from(&sharp_edge_points(cage), &chains);
     // A quarter of a circle of radius 5 in 6 faces: the corners of the boundary have the curvature 0, and the cubic spline
@@ -340,6 +340,72 @@ fn what_is_no_four_sided_face_is_refused_with_its_position() {
     ));
     let apex = rectangle(&sphere, (0.0, 1.0), (0.5, FRAC_PI_2));
     assert_eq!(fails(&base, from_faces(vec![apex], [2, 2])), CageError::NotFourSided(0));
+}
+
+/// A circular rim split into quadrants, with its seam at the requested quarter turn.
+fn rim(radius: f64, start: usize, reversed: bool) -> Vec<SidePiece> {
+    use pm_geometry::{Circle2, Frame2};
+
+    let frame = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
+    let quadrants = 4;
+    (0..quadrants)
+        .map(|i| {
+            let k = if reversed { quadrants - 1 - i } else { i };
+            let t0 = ((start + k) % quadrants) as f64 * FRAC_PI_2;
+            SidePiece {
+                curve: PCurve::Circle2(Circle2::new(frame, radius)),
+                t0,
+                t1: t0 + FRAC_PI_2,
+                reversed,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn the_two_smooth_rims_of_a_sheet_give_a_periodic_cage_without_a_seam() {
+    // Two radial steps between radii three and five, three faces per quarter turn.
+    const COLUMNS: usize = 12;
+    const ROWS: usize = 3;
+    for reversed in [false, true] {
+        let face = FaceSource {
+            surface: plane(),
+            sides: vec![rim(5.0, 0, false), rim(3.0, 1, true)],
+            reversed,
+        };
+        let applied = built(&Cage::new(), from_faces(vec![face], [3, 2]));
+        let cage = &applied.cage;
+        assert_eq!(
+            (cage.vertex_count(), cage.face_count()),
+            (COLUMNS * ROWS, COLUMNS * (ROWS - 1))
+        );
+        for (row, points) in limits(cage).as_chunks::<COLUMNS>().0.iter().enumerate() {
+            for p in points {
+                assert!((radius_of(*p) - (5.0 - row as f64)).abs() < LINEAR_RESOLUTION);
+            }
+        }
+        for (_, f) in cage.faces() {
+            let corners = f.corners().iter().map(|&v| cage.vertex(v).position());
+            assert_eq!(Vec3::area_vector(corners).dot(Vec3::Z) < 0.0, reversed);
+        }
+    }
+}
+
+#[test]
+fn the_rims_of_a_periodic_grid_must_close_and_bound_an_unfolded_band() {
+    let mut open = rim(3.0, 0, true);
+    open.pop();
+    for inner in [open, rim(5.0, 0, true), rim(3.0, 0, false)] {
+        let source = FaceSource {
+            surface: plane(),
+            sides: vec![rim(5.0, 0, false), inner],
+            reversed: false,
+        };
+        assert_eq!(
+            fails(&Cage::new(), from_faces(vec![source], [2, 2])),
+            CageError::NotFourSided(0)
+        );
+    }
 }
 
 #[test]
