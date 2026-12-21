@@ -98,6 +98,16 @@ pub(super) struct CapPoint {
 }
 
 impl CapPoint {
+    /// The radius about this Point enclosing its own tolerance and both incident Curve ends.
+    /// Each end contributes its distance from the Point plus that Curve's tolerance.
+    pub(super) fn corner_tolerance(&self, contact: (Vec3, f64), cap: (Vec3, f64)) -> f64 {
+        pm_numerics::largest_tolerance([
+            self.tol,
+            self.position.dist(contact.0) + contact.1,
+            self.position.dist(cap.0) + cap.1,
+        ])
+    }
+
     /// The edge of the support the point lies on or on whose continuation it lies; none at a vertex and at a mitre.
     ///
     /// # Cost
@@ -2929,6 +2939,23 @@ mod tests {
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains_of_whole_edges as chains;
     use crate::boolean_tests::{block, prism};
+
+    #[test]
+    fn a_cap_corner_encloses_each_end_with_its_own_tolerance() {
+        let tol = pm_numerics::LINEAR_RESOLUTION;
+        let mut point = super::CapPoint {
+            position: Vec3::ZERO,
+            tol,
+            on: super::CapPointOn::Mitre,
+        };
+        let distant = (Vec3::X * (4.0 * tol), tol);
+        let wide = (Vec3::Y * tol, 3.0 * tol);
+        for [a, b] in [[wide, distant], [distant, wide]] {
+            assert_eq!(point.corner_tolerance(a, b), 5.0 * tol);
+        }
+        point.tol = 6.0 * tol;
+        assert_eq!(point.corner_tolerance(distant, wide), point.tol);
+    }
 
     #[test]
     fn the_way_around_a_vertex_of_a_loop_takes_every_face_between_those_beyond_its_two_lanes() {

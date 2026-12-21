@@ -9872,13 +9872,7 @@ impl<'w> Builder<'w> {
             &cap.segments[cap.segments.len() - 1]
         };
         let cap_end = segment.curve.eval(segment.ends()[side]);
-        let gap = larger_exact(
-            point.position.dist(contact_end),
-            point.position.dist(cap_end),
-            "distances of the curves that end at a cap point from it, the larger of which it encloses; a tie changes \
-             nothing",
-        );
-        let tol = larger_tolerance(point.tol, larger_tolerance(cap.tol, piece.contact_tolerance(side))) + gap;
+        let tol = point.corner_tolerance((contact_end, piece.contact_tolerance(side)), (cap_end, cap.tol));
         if matches!(segment.against, CapAgainst::Beyond(_)) {
             // The exit splits the wall. The other end lies on the foot of a new Face or on a free rim.
             return self.corners.add(point.position, tol, CornerOn::Nothing);

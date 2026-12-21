@@ -268,6 +268,8 @@ The two-exit case uses the outermost crossing on each extended contact in the di
 
 The initial search for cuts with a nearby Face extends a little beyond its boundary. Before growing the search farther, apply the same interior test used for a cut. A tangential branch with its middle on the rim of the band or outside it cannot supply a cut to extend. A transverse branch can enter the band farther along. This check costs one Curve evaluation, one PCurve evaluation and a location on the band per tangential branch reaching the search boundary.
 
+At a cap Point each incident Curve contributes the distance from its end to the Point plus its own tolerance. The Vertex takes the largest of the two radii and the Point's tolerance. A displacement of a contact end can be larger than that of the cap Curve while the cap Curve has the larger tolerance. Combining these maxima independently would charge the displacement twice when the cap already encloses that contact.
+
 | Boundary in the end plane | Construction |
 |---|---|
 | The entire prescribed Curve lies in the plane | Keep it with its PCurve. This includes a chamfer chord and a circular section whose centre lies in the plane. |
