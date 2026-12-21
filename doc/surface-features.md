@@ -588,6 +588,8 @@ Order the two Surfaces so the normal cross product follows the increasing Curve 
 
 **The selected edge travels as a whole.** Its new curve runs between the places of the edge opposite which its two new vertices lie (the foot points), at the distance each has from it; in between the distance changes in proportion to the traversed length of the edge. At a boundary all distances are d, and the new curve is the offset of the edge by d, if needed beyond its ends. Only the new end of an edge in the interior has a different distance, because it grows by its own length: between it and the other end the new edge runs slightly oblique to the offset (for a straight line in the plane as a straight line). For a ring the new curve is closed.
 
+**Measuring the distance law.** When the two feet have different distances, accumulate lengths at span boundaries of the Curve between them, including the constant-speed continuations. A sample locates its span by binary search and measures only the remaining part of that span with the same length algorithm. For n spans and m samples this takes O(n) storage, O(m log n) searches and at most n + m span measurements. A constant offset needs no length table.
+
 "Smooth" means: the tangents at the vertex deviate by less than shifts a point at distance d by the linear resolution.
 
 Failure, always as an error of the feature, never as a half result:

@@ -29,6 +29,7 @@
 //! The first three are exact and only optimizations of the last: a candidate is taken where it lies within the
 //! accuracy of a fit ([`FIT_ACCURACY`]) of the exact points at every place it is measured at, in space.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -148,6 +149,66 @@ pub struct Offsets<'a> {
     t0: f64,
     t1: f64,
     ends: [Base; 2],
+}
+
+/// Distances from the first foot at the span boundaries of a variable offset. Construction clips the spans to the
+/// part of the measured Curve between the feet and includes the constant-speed continuations on either side.
+/// The first entry is always the first foot at length zero. The last entry is the second foot at the total length.
+struct OffsetLengths<'a> {
+    offsets: &'a Offsets<'a>,
+    curve: Cow<'a, Curve>,
+    sums: Vec<(f64, f64)>,
+}
+
+impl<'a> OffsetLengths<'a> {
+    /// Measure each complete span once, lifting the PCurve once if there is no separate Curve.
+    fn between(offsets: &'a Offsets<'a>, from: f64, to: f64) -> Result<Self, OffsetError> {
+        let curve = match offsets.curve {
+            Some(curve) => Cow::Borrowed(curve),
+            None => Cow::Owned(Curve::Surface(Arc::new(SurfaceCurve::new(
+                offsets.surface.clone(),
+                offsets.pcurve.clone(),
+            )))),
+        };
+        let lo = offsets.held(from);
+        let hi = offsets.held(to);
+        let spans = match compare_parameters(lo, hi) {
+            Comparison::Less => curve.spans(lo, hi),
+            Comparison::Within | Comparison::Greater => Vec::new(),
+        };
+        let mut sums = Vec::with_capacity(spans.len() + 2);
+        let (mut previous, mut length) = (from, 0.0);
+        sums.push((from, length));
+        for t in spans.into_iter().chain([to]) {
+            if compare_exact(previous, t, "skip a repeated endpoint of the clipped spans") == Ordering::Less {
+                length += offsets.length(&curve, previous, t)?;
+                sums.push((t, length));
+                previous = t;
+            }
+        }
+        match classify(length, LINEAR_RESOLUTION) {
+            Comparison::Greater => Ok(Self { offsets, curve, sums }),
+            Comparison::Within | Comparison::Less => Err(OffsetError::NotRegular),
+        }
+    }
+
+    /// The length up to a sample between the feet. One binary search and at most one partial span to measure.
+    fn to(&self, t: f64) -> Result<f64, OffsetError> {
+        let i = self.sums.partition_point(|&(s, _)| {
+            compare_exact(
+                s,
+                t,
+                "locate a sample among the ordered parameters of the measured spans",
+            ) != Ordering::Greater
+        });
+        let (start, length) = self.sums[i - 1];
+        Ok(length + self.offsets.length(&self.curve, start, t)?)
+    }
+
+    /// The sum up to the second foot, including both continuations.
+    fn total(&self) -> f64 {
+        self.sums.last().expect("the sums include the two feet").1
+    }
 }
 
 impl<'a> Offsets<'a> {
@@ -279,24 +340,18 @@ impl<'a> Offsets<'a> {
         })
     }
 
+    /// The parameter on the original range, held at the nearest end on the continuations.
+    fn held(&self, t: f64) -> f64 {
+        pm_numerics::clamp_exact(t, self.t0, self.t1, "a parameter held to the range of its curve")
+    }
+
     /// The length of the curve it is measured from between two parameters `a` ≤ `b`, also beyond its range: what of
     /// [a, b] lies before the range at the speed of its start, what lies within it along the curve, and what lies
     /// beyond it at the speed of its end.
-    fn length(&self, a: f64, b: f64) -> Result<f64, OffsetError> {
-        let held = |t: f64| pm_numerics::clamp_exact(t, self.t0, self.t1, "a parameter held to the range of its curve");
-        let (lo, hi) = (held(a), held(b));
+    fn length(&self, curve: &Curve, a: f64, b: f64) -> Result<f64, OffsetError> {
+        let (lo, hi) = (self.held(a), self.held(b));
         let inside = match compare_parameters(lo, hi) {
-            Comparison::Less => {
-                let lifted;
-                let curve = match self.curve {
-                    Some(curve) => curve,
-                    None => {
-                        lifted = Curve::Surface(Arc::new(SurfaceCurve::new(self.surface.clone(), self.pcurve.clone())));
-                        &lifted
-                    }
-                };
-                curve.length(lo, hi).map_err(|_| OffsetError::NotConverged)?
-            }
+            Comparison::Less => curve.length(lo, hi).map_err(|_| OffsetError::NotConverged)?,
             Comparison::Within | Comparison::Greater => 0.0,
         };
         // Up to the start of the range, and from its end on; empty where [a, b] does not reach there.
@@ -334,6 +389,8 @@ impl<'a> Offsets<'a> {
     ///
     /// # Cost
     /// A geodesic per place, [`PLACES_PER_SPAN`] places per span of the curve; for a fit those of its rounds as well.
+    /// For variable distances, O(n) measured lengths and storage for n spans, then a binary search and at most
+    /// one partial span per place.
     pub fn curve(&self, from: Foot, to: Foot, closed: bool) -> Result<(PCurve, f64), OffsetError> {
         assert!(
             compare_exact(
@@ -360,17 +417,16 @@ impl<'a> Offsets<'a> {
         if unshifted && whole {
             return Ok((self.pcurve.clone(), 0.0));
         }
-        let total = if one { 0.0 } else { self.length(from.t, to.t)? };
+        let lengths = (!one).then(|| OffsetLengths::between(self, from.t, to.t)).transpose()?;
         let lever = pm_numerics::larger_exact(
             from.distance.abs(),
             to.distance.abs(),
             "the magnitudes of two distances, the larger of which is the lever",
         );
         let point_at = |t: f64| -> Result<Vec2, OffsetError> {
-            let distance = if one {
-                from.distance
-            } else {
-                from.distance + (to.distance - from.distance) * (self.length(from.t, t)? / total)
+            let distance = match &lengths {
+                None => from.distance,
+                Some(lengths) => from.distance + (to.distance - from.distance) * (lengths.to(t)? / lengths.total()),
             };
             let point = self.point(t, distance)?;
             // Neighbouring points apart by no more than the linear resolution over the lever: the curve stands still
@@ -385,7 +441,7 @@ impl<'a> Offsets<'a> {
             }
         };
         // The spans of the curve within its range, and the stretches beyond it as one span each.
-        let held = |t: f64| pm_numerics::clamp_exact(t, self.t0, self.t1, "a parameter held to the range of its curve");
+        let held = |t| self.held(t);
         let mut breaks = match compare_parameters(held(from.t), held(to.t)) {
             Comparison::Less => self.pcurve.spans(held(from.t), held(to.t)),
             Comparison::Within | Comparison::Greater => vec![from.t, to.t],
@@ -725,6 +781,32 @@ mod tests {
     }
 
     #[test]
+    fn measured_spans_agree_with_the_whole_path_inside_and_beyond_the_curve() {
+        let plane = Surface::Plane(Plane::new(frame()));
+        let (spline, _) = NurbsCurve2::fit(
+            vec![0., 1., 2., 3.],
+            |t| Ok(Vec2::new(t, t * t)),
+            |_, p, q| (p - q).length(),
+        )
+        .unwrap();
+        let base = PCurve::Nurbs2(Arc::new(spline));
+        let lifted = Curve::Surface(Arc::new(SurfaceCurve::new(plane.clone(), base.clone())));
+        for offsets in [
+            Offsets::new(&base, &plane, 0., 3.).unwrap(),
+            Offsets::along(&base, &plane, &lifted, (0., 3.)).unwrap(),
+        ] {
+            for (a, b) in [(-1., 4.), (0., 3.), (0.5, 2.5), (-2., -1.), (4., 5.)] {
+                let lengths = OffsetLengths::between(&offsets, a, b).unwrap();
+                for t in part_bounds(a, b, 20) {
+                    let direct = offsets.length(&lifted, a, t).unwrap();
+                    assert!((lengths.to(t).unwrap() - direct).abs() < FIT_ACCURACY);
+                }
+                assert!((lengths.total() - offsets.length(&lifted, a, b).unwrap()).abs() < FIT_ACCURACY);
+            }
+        }
+    }
+
+    #[test]
     fn between_two_feet_the_distance_changes_evenly() {
         // A line along +u from 0 to 10: from 3 to its left at u = 2 to 5 at u = 12, beyond its end.
         let plane = Surface::Plane(Plane::new(frame()));
@@ -788,7 +870,8 @@ mod tests {
             );
         }
         // At a place within the range the distance has changed by the share of the length passed.
-        let length = |a: f64, b: f64| offsets.length(a, b).expect("converges");
+        let lifted = Curve::Surface(Arc::new(SurfaceCurve::new(plane.clone(), ellipse.clone())));
+        let length = |a: f64, b: f64| offsets.length(&lifted, a, b).expect("converges");
         let share = length(from.t, 0.9) / length(from.t, to.t);
         let exact = offsets.point(0.9, -1.0 - 1.5 * share).expect("the plane goes on").uv;
         assert!((curve.eval(0.9) - exact).length() < 2.0 * FIT_ACCURACY);
