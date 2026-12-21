@@ -777,13 +777,10 @@ fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
     }
 }
 
-#[test]
-fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
-    // The same pyramid closed by its base, with every face moved inwards by 1: the solid below the four planes and above
-    // the base. Its volume against the count of the cells of a grid inside all of them.
-    let mut world = World::new();
+/// The four-sided pyramid with its base on the ground plane, closed as a solid.
+pub(crate) fn closed_pyramid(world: &mut World) -> BodyId {
     let base = [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)];
-    let sides = pyramid(&mut world, base);
+    let sides = pyramid(world, base);
     let corners: Vec<Vec3> = base.iter().rev().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
     let segments = (0..4)
         .map(|k| segment(corners[k], corners[(k + 1) % 4], 50 + k as u32))
@@ -797,7 +794,15 @@ fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
             name(Token::Body, 8),
         )
         .expect("a quadrilateral");
-    let body = world.knit(&[sides, bottom], true, None).expect("a closed surface").body;
+    world.knit(&[sides, bottom], true, None).expect("a closed surface").body
+}
+
+#[test]
+fn a_solid_whose_offset_splits_a_vertex_is_the_solid_between_its_planes() {
+    // The same pyramid closed by its base, with every face moved inwards by 1: the solid below the four planes and above
+    // the base. Its volume against the count of the cells of a grid inside all of them.
+    let mut world = World::new();
+    let body = closed_pyramid(&mut world);
     name_all(&mut world);
     let offset = world
         .offset_solid(body, |_| FaceImage::offset(-1.0), keep)

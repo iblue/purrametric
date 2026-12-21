@@ -1583,7 +1583,9 @@ pub trait OperationsWorld {
     /// that share no edge, a sheet per piece. The first piece stays the body, every further one is a new sheet of the
     /// same name. A body that loses all its faces is removed. The edges the removed faces shared with remaining ones
     /// stay, as boundary edges of the sheets, with their names; none of them is smooth any more
-    /// ([`pm_topology::EdgeRef::is_smooth`]), since it joins no two faces.
+    /// ([`pm_topology::EdgeRef::is_smooth`]), since it joins no two faces. At each new boundary Vertex,
+    /// disconnected groups of incident Edges receive separate Vertices at the same position, according to
+    /// [`World::separate_fans`].
     ///
     /// | Body | Faces removed | What remains |
     /// |---|---|---|
@@ -1602,7 +1604,9 @@ pub trait OperationsWorld {
     /// The faces live in this world, each named once.
     ///
     /// # Cost
-    /// Per removed face O(its lanes); per body of them O(faces of the world + lanes of the body) to find its pieces.
+    /// For L Lanes of the removed Faces, O(L log L) time and O(L) temporary storage for membership and
+    /// the new boundary, plus [`World::separate_fans`] at each Vertex of that boundary. Per affected Body
+    /// O(Faces of the World + Lanes of the Body) to find the connected pieces.
     ///
     /// # Examples
     /// ```

@@ -145,3 +145,30 @@ fn an_edge_that_loses_a_face_is_smooth_no_more() {
     after.sort_unstable();
     assert_eq!(after, vec![(1, false), (1, false), (2, true), (2, true)]);
 }
+
+#[test]
+fn deleting_opposite_sides_of_a_pyramid_gives_each_remaining_triangle_its_own_tip() {
+    for closed in [false, true] {
+        let mut world = World::new();
+        let body = if closed {
+            crate::skin_tests::closed_pyramid(&mut world)
+        } else {
+            crate::skin_tests::pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-6.0, 0.0), (0.0, -4.0)])
+        };
+        let opposite = [1, 3].map(|side| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| f.name() == &name(Token::Face, side))
+                .expect("a side")
+                .id()
+        });
+        let sheets = world.delete_faces(&opposite);
+        assert_eq!(sheets.len(), if closed { 1 } else { 2 });
+        for sheet in sheets {
+            assert_open_sheet(&world, sheet);
+            assert!(world.body(sheet).vertices().all(|v| v.fans() == 1));
+            assert_eq!(counts(&world, sheet), if closed { (3, 8, 6, 6) } else { (1, 3, 3, 3) });
+        }
+    }
+}

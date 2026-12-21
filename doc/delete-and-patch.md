@@ -10,6 +10,18 @@ Delete Face has an option with two values: **Delete** (a solid that loses a face
 
 It is the same feature with the same references; switching the option keeps them. "Delete and Fill" (a new face that fills the hole) is not part of this. Nor is merging faces into one surface: Freeform rebuilds the surface of each face on its own and keeps every face ([freeform.md](freeform.md)).
 
+### Boundary of a sheet after deletion
+
+With **Delete**, split the boundary into corners before grouping the retained Faces into Shells. Where removed Faces meet only at a Vertex, two parts of the surviving boundary can touch at its position. A fan consists of the corners connected through surviving Edges at that Vertex. Give each disconnected group of Edges its own Vertex there. A closed Edge belongs to the group at both ends.
+
+| Surviving neighbourhood | Result |
+|---|---|
+| One connected fan | Keep the Vertex and its name |
+| Separate fans connected elsewhere through Faces | One sheet with separate boundary corners at the same position |
+| Separate fans with no other connection | A Vertex on each of the separate sheets |
+
+Only endpoints of Edges that have just lost their partner Lane need this check. For L Lanes of removed Faces the two ordered sets and boundary list take O(L) space and O(L log L) time. Splitting a Vertex visits its incident Lanes and their Loops, adding one Vertex per extra group.
+
 ## Principle
 
 ### 1. Nothing new is defined: the neighbors grow
