@@ -546,10 +546,15 @@ The default orientation follows the parameter u of the original Surface. An expl
 | --- | --- |
 | A regular four-sided map | Keep the side fit and its continuity conditions. |
 | No four sides or a folded sides map, with free non-winding trims | Fit an unbound rectangular net and carry each PCurve into the square using the inverse affine map. |
-| A held or shared trim requiring a box, or an image that changes the Edge parameter | Refuse with `BoxMap`. |
+| Held trims on the perimeter of the box | Keep each held Edge and its condition. Fit the rows that touch its interval. |
+| A held trim through the interior, overlapping intervals, or a free image that changes the Edge parameter | Refuse with `BoxMap`. |
 | A winding boundary or a box outside the Surface | Refuse without extending the Surface. |
 
-The rectangular fit uses the existing unconstrained least-squares solve. Computing bounds and transforming the trims costs two affine images per Lane, linear in the number of control points of its PCurve. Both Loops of a trimmed annulus survive, with their original Edges, Vertices and names. The geometry on these free trims follows the fitted net and its edits.
+For a held trim the entire PCurve box must lie on a side within the tolerance of the Edge, measured with the parameter scales of the Surface. The Lane must advance along that side. Sort the intervals by their starting parameter, reject overlap beyond the combined tolerances and fill uncovered intervals with straight segments in the parameter plane. These intervals belong only to the fit. They introduce no new Edges. The sides map gives the held intervals their shares by length. The position and continuity checks on the rebuilt Faces still apply.
+
+Use the derivative of the original Surface through the map as the transverse direction in the first derivative pass, including the free ends of a partially held side. Taking that direction from the position fit introduces a change of tangent at the end of the held interval. The higher orders continue to use the derivatives of the preceding net.
+
+For H held intervals, ordering costs O(H log H) time and O(H) space. A free rectangular fit uses the unconstrained least-squares solve. Computing bounds and transforming the trims costs two affine images per Lane, linear in the number of control points of its PCurve. Both Loops of a trimmed annulus survive, with their original Edges, Vertices and names. The geometry on these free trims follows the fitted net and its edits.
 
 Not built in this stage, each a point of its own:
 

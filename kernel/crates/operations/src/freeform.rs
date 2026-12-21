@@ -28,8 +28,9 @@
 //! no rebuilt Face cuts a Face of its Body ([`FaceAlgorithmsBodyRef::crossing_faces_of`], which leaves out the Faces
 //! that share an Edge or a Vertex with it).
 //!
-//! A Face with free, non-winding trims can use a rectangular net over its parameter bounds. The original
-//! PCurves are mapped into the unit square at the same Edge parameters. The fit includes the whole rectangle.
+//! A Face with non-winding trims can use a rectangular net over its parameter bounds. The original
+//! free PCurves are mapped into the unit square at the same Edge parameters. Held Edges can occupy
+//! all or part of a side. Their conditions apply to the rows along that side.
 //!
 //! The remaining limits are trims whose images need another parameter ([`NoChartReason::BoxMap`]),
 //! the tube map ([`NoChartReason::Tube`]), Edges held through spans, the spans chosen by a tolerance, the reliefs at
@@ -47,12 +48,12 @@ use pm_geometric_algorithms::{
     OtherSide, freeform_base, freeform_edited, freeform_places,
 };
 use pm_geometry::{
-    Continuity, Curve, Frame2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap, SquareMapError,
-    Surface, SurfaceCurve, SurfaceEval,
+    Continuity, Curve, Frame2, Line2, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidePiece, SidesMap,
+    SquareMapError, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, compare_parameters, compare_with_tolerance,
-    same_parameter,
+    same_parameter, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, Facing, LaneId, LaneRef, VertexId, World};
@@ -293,9 +294,50 @@ fn plan(world: &World, face: FaceId, spec: &FreeformSpec, rebuilt: &BTreeSet<Fac
         Err(FreeformError::NoChart {
             reason: NoChartReason::BoxMap,
             ..
-        }) => box_plan(world, face, spec),
+        }) => box_plan(world, face, spec, rebuilt),
         result => result,
     }
+}
+
+/// Resolve an Edge condition and the Surfaces it must follow. Include all neighbours in the lever.
+fn boundary_piece<'a>(
+    lane: LaneRef<'a>,
+    spec: &FreeformSpec,
+    rebuilt: &BTreeSet<FaceId>,
+    bounds: &mut pm_numerics::Box3,
+) -> Result<(FreeformEdge, Option<FreeformPiece<'a>>), FreeformError> {
+    let edge = lane.edge();
+    let other = edge.lanes().find(|l| l.id() != lane.id());
+    let default = match other {
+        None => None,
+        Some(_) if edge.joins_smoothly_along(CONVEXITY_SAMPLES) => Some(Continuity::G1),
+        Some(_) => Some(Continuity::G0),
+    };
+    let used = spec.conditions.get(&edge.id()).copied().unwrap_or(default);
+    if other.is_some() && used.is_none() {
+        return Err(FreeformError::FreeOnSharedEdge { edge: edge.id() });
+    }
+    let others = match (used, other) {
+        (None, _) => Vec::new(),
+        (Some(_), None) => vec![other_side(lane)],
+        (Some(_), Some(o)) if rebuilt.contains(&o.face().id()) => vec![other_side(lane), other_side(o)],
+        (Some(_), Some(o)) => vec![other_side(o)],
+    };
+    if let Some(o) = other {
+        *bounds = bounds.union(&o.face().space_box());
+    }
+    let condition = FreeformEdge {
+        edge: edge.id(),
+        default,
+        used,
+    };
+    let piece = used.map(|order| FreeformPiece {
+        order: order.order(),
+        curve: edge.curve(),
+        tol: edge.tolerance(),
+        others,
+    });
+    Ok((condition, piece))
 }
 
 /// Fit using the four chains of Lanes as the sides of the square.
@@ -323,45 +365,17 @@ fn sides_plan(
     // The conditions, piece by piece, and the box of the Faces involved.
     let mut bounds = f.space_box();
     let (mut edges, mut lanes) = (Vec::new(), Vec::new());
-    let mut pieces: [Vec<FreeformPiece<'_>>; SQUARE_SIDES] = Default::default();
+    let mut pieces: [Vec<Option<FreeformPiece<'_>>>; SQUARE_SIDES] = Default::default();
     for (side, side_pieces) in pieces.iter_mut().enumerate() {
         for (piece, &id) in side_lanes[turned(side)].iter().enumerate() {
             let lane = world.lane(id);
-            let edge = lane.edge();
-            let other = edge.lanes().find(|l| l.id() != id);
-            let default = match other {
-                None => None,
-                Some(_) if edge.joins_smoothly_along(CONVEXITY_SAMPLES) => Some(Continuity::G1),
-                Some(_) => Some(Continuity::G0),
-            };
-            let used = spec.conditions.get(&edge.id()).copied().unwrap_or(default);
-            if other.is_some() && used.is_none() {
-                return Err(FreeformError::FreeOnSharedEdge { edge: edge.id() });
-            }
-            let others = match (used, other) {
-                (None, _) => Vec::new(),
-                (Some(_), None) => vec![other_side(lane)],
-                (Some(_), Some(o)) if rebuilt.contains(&o.face().id()) => vec![other_side(lane), other_side(o)],
-                (Some(_), Some(o)) => vec![other_side(o)],
-            };
-            if let Some(o) = other {
-                bounds = bounds.union(&o.face().space_box());
-            }
-            edges.push(FreeformEdge {
-                edge: edge.id(),
-                default,
-                used,
-            });
+            let (condition, data) = boundary_piece(lane, spec, rebuilt, &mut bounds)?;
+            edges.push(condition);
+            side_pieces.push(data);
             lanes.push(PlannedLane {
                 axis: side % 2,
                 carried: map.carried(side, piece),
                 lane: id,
-            });
-            side_pieces.push(FreeformPiece {
-                order: used.map(Continuity::order),
-                curve: edge.curve(),
-                tol: edge.tolerance(),
-                others,
             });
         }
     }
@@ -377,8 +391,24 @@ fn sides_plan(
     finish_plan(face, spec, edges, lanes, base)
 }
 
-/// A rectangular net carrying the unbound trims of the Face in the original Edge parameters.
-fn box_plan(world: &World, face: FaceId, spec: &FreeformSpec) -> Result<Plan, FreeformError> {
+/// A held Lane on the side of a rectangle. Its interval increases along that side, and its reach
+/// is the tolerance of its Edge expressed as a fraction of the side length. Established by the box fit.
+struct HeldInterval<'a> {
+    index: usize,
+    lo: f64,
+    hi: f64,
+    reach: f64,
+    piece: FreeformPiece<'a>,
+}
+
+/// Carry free trims in their original parameters. Held trims on the perimeter bind rows of the net.
+/// Complete each such side with free intervals in the uncovered parts of the perimeter.
+fn box_plan(
+    world: &World,
+    face: FaceId,
+    spec: &FreeformSpec,
+    rebuilt: &BTreeSet<FaceId>,
+) -> Result<Plan, FreeformError> {
     let f = world.face(face);
     let no_map = || without_sides(world, face);
     if f.loops().any(|l| l.winding() != (0, 0)) {
@@ -403,22 +433,17 @@ fn box_plan(world: &World, face: FaceId, spec: &FreeformSpec) -> Result<Plan, Fr
     let local = [Vec2::new(x.x, y.x), Vec2::new(x.y, y.y)];
     let mut bounds = Box2::empty();
     let mut edges = Vec::new();
-    for l in &rim {
+    let mut global = f.space_box();
+    let mut held = Vec::new();
+    for (i, &l) in rim.iter().enumerate() {
         let e = l.edge();
-        let condition = spec.conditions.get(&e.id());
-        if e.lanes().count() != 1 && condition == Some(&None) {
-            return Err(FreeformError::FreeOnSharedEdge { edge: e.id() });
+        let (condition, piece) = boundary_piece(l, spec, rebuilt, &mut global)?;
+        if let Some(piece) = piece {
+            held.push((i, piece));
         }
-        if e.lanes().count() != 1 || condition.is_some_and(Option::is_some) {
-            return Err(no_map());
-        }
+        edges.push(condition);
         let (curve, scale, shift) = l.pcurve().affine_image(local, Vec2::ZERO).ok_or_else(no_map)?;
         bounds = bounds.union(&curve.bounding_box(scale * e.t0() + shift, scale * e.t1() + shift));
-        edges.push(FreeformEdge {
-            edge: e.id(),
-            default: None,
-            used: None,
-        });
     }
     let size = bounds.max - bounds.min;
     if !bounds.is_finite()
@@ -444,8 +469,111 @@ fn box_plan(world: &World, face: FaceId, spec: &FreeformSpec) -> Result<Plan, Fr
             carried,
         });
     }
-    let base = FreeformBase::in_box(f.surface(), frame, bounds, spec.space)
-        .map_err(|error| fit_error(face, error, |_, _| unreachable!("no held pieces on a free net")))?;
+    let base = if held.is_empty() {
+        FreeformBase::in_box(f.surface(), frame, bounds, spec.space)
+            .map_err(|error| fit_error(face, error, |_, _| unreachable!("no held pieces on a free net")))?
+    } else {
+        let [a, b, d, c] = bounds.corners().map(|p| frame.global(p));
+        let corners = [a, b, c, d];
+        let scales = f.surface().parameter_scales(f.uv_box()).lengths;
+        let length = |v: Vec2| v.x.abs() * scales.x + v.y.abs() * scales.y;
+        let lengths = [length(b - a), length(d - a)];
+        let mut sides: [Vec<HeldInterval<'_>>; SQUARE_SIDES] = Default::default();
+        for (i, piece) in held {
+            let lane = world.lane(lanes[i].lane);
+            let e = lane.edge();
+            let trim = &lanes[i].carried;
+            let area = trim.bounding_box(e.t0(), e.t1());
+            let start = unit(frame.local(lane.start_uv()) - bounds.min);
+            let stop = unit(frame.local(lane.end_uv()) - bounds.min);
+            let tol = e.tolerance() + LINEAR_RESOLUTION;
+            // Keep the entire trim on a side. Two ends on the same side do not suffice for an arc.
+            let side = (0..SQUARE_SIDES)
+                .find(|&side| {
+                    let across = 1 - side % 2;
+                    let border = if matches!(side, 0 | 3) { 0.0 } else { 1.0 };
+                    [area.min, area.max].iter().all(|p| {
+                        let gap = (p.component(across) - border).abs() * lengths[across];
+                        compare_with_tolerance(gap, 0.0, tol) == Comparison::Within
+                    })
+                })
+                .ok_or_else(no_map)?;
+            let along = side % 2;
+            let place = |p: Vec2| {
+                let x = p.component(along);
+                if side < 2 { x } else { 1.0 - x }
+            };
+            let (lo, hi) = (place(start), place(stop));
+            let reach = tol / lengths[along];
+            if compare_with_tolerance(hi, lo, reach) != Comparison::Greater {
+                return Err(no_map());
+            }
+            sides[side].push(HeldInterval {
+                index: i,
+                lo,
+                hi,
+                reach,
+                piece,
+            });
+        }
+        let mut chains: [Vec<SidePiece>; SQUARE_SIDES] = Default::default();
+        let mut pieces: [Vec<Option<FreeformPiece<'_>>>; SQUARE_SIDES] = Default::default();
+        let mut positions: [Vec<Option<usize>>; SQUARE_SIDES] = Default::default();
+        for (k, side) in sides.iter_mut().enumerate() {
+            side.sort_by_key(|interval| total_order_key(interval.lo));
+            let (a, b) = (corners[k], corners[(k + 1) % SQUARE_SIDES]);
+            let mut add = |curve, index, condition| {
+                chains[k].push(curve);
+                positions[k].push(index);
+                pieces[k].push(condition);
+            };
+            let gap = |lo, hi| SidePiece {
+                curve: PCurve::Line2(Line2::new(a, b - a)),
+                t0: lo,
+                t1: hi,
+                reversed: false,
+            };
+            let mut from = 0.0;
+            let mut previous = 0.0;
+            for interval in side.drain(..) {
+                match compare_with_tolerance(interval.lo, from, previous + interval.reach) {
+                    Comparison::Less => return Err(no_map()),
+                    Comparison::Within => {}
+                    Comparison::Greater => add(gap(from, interval.lo), None, None),
+                }
+                let lane = world.lane(lanes[interval.index].lane);
+                add(lane.side_piece(), Some(interval.index), Some(interval.piece));
+                from = interval.hi;
+                previous = interval.reach;
+            }
+            match compare_with_tolerance(1.0, from, previous + LINEAR_RESOLUTION / lengths[k % 2]) {
+                Comparison::Less => return Err(no_map()),
+                Comparison::Within => {}
+                Comparison::Greater => add(gap(from, 1.0), None, None),
+            }
+        }
+        let map = SidesMap::new(f.surface(), chains).map_err(|error| chart_error(face, error))?;
+        for (side, row) in positions.iter().enumerate() {
+            for (piece, index) in row.iter().enumerate() {
+                if let Some(i) = *index {
+                    lanes[i].carried = map.carried(side, piece);
+                    lanes[i].axis = side % 2;
+                }
+            }
+        }
+        let input = FreeformInput {
+            surface: f.surface(),
+            map: &map,
+            space: spec.space,
+            pieces,
+            lever: global.diagonal(),
+        };
+        let edge_of = |side: usize, piece: usize| {
+            let index = positions[side][piece].expect("only an Edge with a condition can miss a target");
+            edges[index].edge
+        };
+        freeform_base(&input).map_err(|error| fit_error(face, error, edge_of))?
+    };
     finish_plan(face, spec, edges, lanes, base)
 }
 

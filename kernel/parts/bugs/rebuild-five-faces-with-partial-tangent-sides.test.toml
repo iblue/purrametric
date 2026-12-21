@@ -1,0 +1,10 @@
+description = "Rebuild five joined Faces with one quintic span in each direction. Keep both tangent circular Edges, including the shorter shared interval near the end of the bend, and both sharp joints."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 5
+edges = 20
+vertices = 16
+genus = 0
+area = 25614.09596671575

@@ -365,7 +365,34 @@ fn equal_pairs_of_sides_need_a_direction_or_the_same_space_both_ways() {
 }
 
 #[test]
-fn a_free_triangle_uses_a_box_but_a_held_trim_and_a_winding_tube_need_other_maps() {
+fn a_partial_side_of_a_trimmed_net_holds_the_position_and_the_first_derivative() {
+    let mut world = World::new();
+    let (_, face) = flat(
+        &mut world,
+        &[(1.0, 0.0), (3.0, 0.0), (4.0, 1.0), (4.0, 3.0), (0.0, 3.0), (0.0, 1.0)],
+    );
+    let bottom = world
+        .face(face)
+        .lanes()
+        .find(|l| l.start_uv().y == 0.0 && l.end_uv().y == 0.0)
+        .expect("the lower side")
+        .edge()
+        .id();
+    let mut request = spec(vec![face], [3, 3], [1, 1]);
+    request.conditions.insert(bottom, Some(Continuity::G1));
+    let result = world
+        .freeform(&request)
+        .expect("hold the middle half, with a free interval at each end");
+    let held = &result.faces[0];
+    assert_eq!(held.bound.iter().filter(|&&b| b).count(), 8);
+    assert_eq!(held.edges.iter().filter(|e| e.used.is_some()).count(), 1);
+    let edge = world.edge(bottom);
+    assert!(edge.deviation() < 1e-12);
+    assert!(world.check_topology(CheckScope::Operation).is_empty());
+}
+
+#[test]
+fn a_triangle_can_hold_a_box_side_but_an_interior_constraint_and_a_winding_tube_need_other_maps() {
     let mut world = World::new();
     let (_, triangle) = flat(&mut world, &[(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
     let mut request = spec(vec![triangle], [3, 3], [1, 1]);
@@ -387,6 +414,14 @@ fn a_free_triangle_uses_a_box_but_a_held_trim_and_a_winding_tube_need_other_maps
     }
     request.direction = None;
     request.conditions.insert(edges[0], Some(Continuity::G0));
+    let mut rebuilt = world.clone();
+    let result = rebuilt
+        .freeform(&request)
+        .expect("the bottom Edge occupies a whole side");
+    assert_eq!(result.faces[0].bound.iter().filter(|&&b| b).count(), 4);
+    assert!(rebuilt.check_topology(CheckScope::Operation).is_empty());
+    request.conditions.clear();
+    request.conditions.insert(edges[1], Some(Continuity::G0));
     assert_eq!(
         world.freeform(&request).map(|_| ()),
         Err(FreeformError::NoChart {

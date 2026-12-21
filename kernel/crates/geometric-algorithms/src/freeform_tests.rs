@@ -103,7 +103,7 @@ impl Face {
     }
 
     /// The conditions of its four sides: side k held to `orders[k]` against the Face itself (open Edges), or free.
-    fn pieces(&self, orders: [Option<usize>; SQUARE_SIDES]) -> [Vec<FreeformPiece<'_>>; SQUARE_SIDES] {
+    fn pieces(&self, orders: [Option<usize>; SQUARE_SIDES]) -> [Vec<Option<FreeformPiece<'_>>>; SQUARE_SIDES] {
         [0, 1, 2, 3].map(|k| {
             let others = match orders[k] {
                 Some(_) => vec![OtherSide {
@@ -113,12 +113,12 @@ impl Face {
                 }],
                 None => Vec::new(),
             };
-            vec![FreeformPiece {
-                order: orders[k],
+            vec![orders[k].map(|order| FreeformPiece {
+                order,
                 curve: &self.edges[k],
                 tol: 1e-6,
                 others,
-            }]
+            })]
         })
     }
 }
@@ -350,7 +350,7 @@ fn two_other_sides_that_fold_back_have_no_common_tangent_plane() {
     let face = Face::rectangle();
     let map = face.map();
     let mut pieces = face.pieces([Some(1), None, None, None]);
-    pieces[0][0].others.push(OtherSide {
+    pieces[0][0].as_mut().expect("held").others.push(OtherSide {
         surface: &face.surface,
         pcurve: &face.pcurves[0],
         facing: -1.0,

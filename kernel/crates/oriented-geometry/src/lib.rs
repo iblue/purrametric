@@ -36,7 +36,7 @@ mod sign;
 
 use std::f64::consts::TAU;
 
-use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
+use pm_geometry::{CurveEval, PCurve, PCurveEval, SidePiece, Surface, SurfaceEval, representative_from};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, part_bound};
 use pm_topology::{
     Direction, EdgeRef, FaceId, FaceRef, Facing, GenusError, LaneRef, LaneSpec, LoopRef, LoopSpec, ShellRef, World,
@@ -302,6 +302,12 @@ pub trait OrientedLoopRef {
 
 /// The extension of [`LaneRef`].
 pub trait OrientedLaneRef {
+    /// The PCurve on the interval of the Edge, traversed in the direction of this Lane.
+    ///
+    /// # Cost
+    /// One clone of the PCurve.
+    fn side_piece(self) -> SidePiece;
+
     /// The tangent of the curve in the direction of travel: C′(t), negated for `Against`. Not normalized.
     fn tangent(self, t: f64) -> Vec3;
 
@@ -598,6 +604,16 @@ impl OrientedLoopRef for LoopRef<'_> {
 }
 
 impl OrientedLaneRef for LaneRef<'_> {
+    fn side_piece(self) -> SidePiece {
+        let edge = self.edge();
+        SidePiece {
+            curve: self.pcurve().clone(),
+            t0: edge.t0(),
+            t1: edge.t1(),
+            reversed: self.direction() == Direction::Against,
+        }
+    }
+
     fn tangent(self, t: f64) -> Vec3 {
         self.edge().tangent_along(self.direction(), t)
     }

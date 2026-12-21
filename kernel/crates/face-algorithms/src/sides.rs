@@ -11,7 +11,8 @@
 
 use pm_geometry::{JointKind, Line2, PCurve, SQUARE_SIDES, SidePiece, SurfaceEval};
 use pm_numerics::{LINEAR_RESOLUTION, Vec2};
-use pm_topology::{Direction, FaceRef, LaneId, LaneRef};
+use pm_oriented_geometry::OrientedLaneRef;
+use pm_topology::{FaceRef, LaneId, LaneRef};
 
 use crate::FaceAlgorithmsVertexRef;
 
@@ -21,11 +22,12 @@ pub(crate) fn face_sides(face: FaceRef<'_>) -> Vec<Vec<SidePiece>> {
     match loops[..] {
         [outer] => {
             let lanes: Vec<LaneRef<'_>> = outer.lanes().collect();
-            per_side(&lanes, |lane| lane_piece(lane))
+            per_side(&lanes, OrientedLaneRef::side_piece)
         }
-        [first, second] if first.winding() == (0, 0) && second.winding() == (0, 0) => {
-            loops.iter().map(|rim| rim.lanes().map(lane_piece).collect()).collect()
-        }
+        [first, second] if first.winding() == (0, 0) && second.winding() == (0, 0) => loops
+            .iter()
+            .map(|rim| rim.lanes().map(OrientedLaneRef::side_piece).collect())
+            .collect(),
         [first, second] => ring_sides(face, first.lanes().collect(), second.lanes().collect()),
         _ => Vec::new(),
     }
@@ -40,17 +42,6 @@ pub(crate) fn side_lanes(face: FaceRef<'_>) -> Vec<Vec<LaneId>> {
             per_side(&lanes, |lane| lane.id())
         }
         _ => Vec::new(),
-    }
-}
-
-/// The side piece of a Lane: its curve in the parameter plane over the range of its Edge, run as the Lane runs.
-fn lane_piece(lane: LaneRef<'_>) -> SidePiece {
-    let edge = lane.edge();
-    SidePiece {
-        curve: lane.pcurve().clone(),
-        t0: edge.t0(),
-        t1: edge.t1(),
-        reversed: lane.direction() == Direction::Against,
     }
 }
 
@@ -105,7 +96,7 @@ fn ring_sides(face: FaceRef<'_>, first: Vec<LaneRef<'_>>, second: Vec<LaneRef<'_
         }])
     };
     match (seam(a.end_uv(), b.start_uv()), seam(b.end_uv(), a.start_uv())) {
-        (Some(up), Some(down)) => vec![vec![lane_piece(a)], up, vec![lane_piece(b)], down],
+        (Some(up), Some(down)) => vec![vec![a.side_piece()], up, vec![b.side_piece()], down],
         _ => Vec::new(),
     }
 }

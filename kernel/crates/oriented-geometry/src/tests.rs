@@ -116,6 +116,22 @@ fn outward_along_follows_the_geometry() {
 }
 
 #[test]
+fn a_side_piece_follows_the_lane_in_either_direction() {
+    for (facing, bottom) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ] {
+        let mut world = World::new();
+        let (face, _) = mantle(&mut world, facing, bottom);
+        let lane = world.face(face).lanes().next().expect("the bottom ring");
+        let piece = lane.side_piece();
+        assert_eq!(piece.curve, *lane.pcurve());
+        assert_eq!((piece.t0, piece.t1), (lane.edge().t0(), lane.edge().t1()));
+        assert_eq!(piece.reversed, bottom == Direction::Against);
+    }
+}
+
+#[test]
 fn the_normal_curvature_in_a_direction_is_that_of_the_lane_along_and_across_it() {
     // On the mantle of radius 2 the curvature around the axis is −1/2 for the outward normal and +1/2 for the inward
     // one, 0 along the axis, and between them it follows Euler: κ(θ) = κ₁ cos²θ for the angle θ from the circle.

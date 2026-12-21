@@ -17,7 +17,8 @@
 //! of the side, the four sides of a pass one system (a corner a side reaches first in the pass is one unknown of both,
 //! a control point an earlier pass kept is held). Along a held piece of order m or more, D_m is the target of its
 //! condition ([`SurfaceDerivatives::matched_cross_derivative`], position: the Edge itself); elsewhere it is what the
-//! net of the pass before has (position: the Surface at Q). Of the row, the control points the held pieces bind are
+//! Surface at Q has for position and first derivative, and the preceding net for higher orders.
+//! Of the row, the control points the held pieces bind are
 //! kept ([`freeform_bound`]); every other control point is then fitted to the places of the square with the kept ones
 //! held, and that is the net of pass m, the pass before of pass m + 1. The net of the last pass is B.
 //!
@@ -90,17 +91,17 @@ pub struct OtherSide<'a> {
     pub facing: f64,
 }
 
-/// The condition of a piece of a side of the net: an Edge of the Face with its curve, free or held to an order.
+/// A held interval of a side of the net. The caller supplies one or two other sides and a valid order.
 #[derive(Clone, Debug)]
 pub struct FreeformPiece<'a> {
-    /// The order the piece is held to, 0 (position) to [`FREEFORM_MAX_ORDER`]; none for a free piece.
-    pub order: Option<usize>,
+    /// The order the piece is held to, 0 (position) to [`FREEFORM_MAX_ORDER`].
+    pub order: usize,
     /// The curve of the Edge, at the parameter of the piece.
     pub curve: &'a Curve,
     /// The tolerance of the Edge: the scale of the decision whether two normals of the other side fold back.
     pub tol: f64,
     /// The other side: one Surface (a Face that stays, or the Face itself for an open Edge), or two (the mean of two
-    /// rebuilt Faces). Empty for a free piece.
+    /// rebuilt Faces).
     pub others: Vec<OtherSide<'a>>,
 }
 
@@ -115,8 +116,8 @@ pub struct FreeformInput<'a> {
     pub map: &'a SidesMap,
     /// The space of the net.
     pub space: NetSpace,
-    /// Per side, per piece its condition.
-    pub pieces: [Vec<FreeformPiece<'a>>; SQUARE_SIDES],
+    /// Per side, one condition per piece. A free interval needs no Edge or neighbour.
+    pub pieces: [Vec<Option<FreeformPiece<'a>>>; SQUARE_SIDES],
     /// The lever of the decisions on directions: the diagonal of the box of the Faces involved.
     pub lever: f64,
 }
@@ -513,20 +514,22 @@ impl Places {
 /// O(N · b²) for N control points and the half bandwidth b = p_u · n_v + p_v; the proof of regularity of B.
 pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, FreeformFitError> {
     let knots = input.space.knots().map_err(FreeformFitError::Space)?;
-    let orders: [Vec<Option<usize>>; SQUARE_SIDES] =
-        [0, 1, 2, 3].map(|side| input.pieces[side].iter().map(|piece| piece.order).collect());
+    let orders: [Vec<Option<usize>>; SQUARE_SIDES] = [0, 1, 2, 3].map(|side| {
+        input.pieces[side]
+            .iter()
+            .map(|piece| piece.as_ref().map(|held| held.order))
+            .collect()
+    });
     for (side, pieces) in input.pieces.iter().enumerate() {
         assert_eq!(
             pieces.len(),
             input.map.pieces(side).len(),
             "a condition per piece of side {side}"
         );
-        for piece in pieces {
+        for piece in pieces.iter().flatten() {
             assert!(
-                piece.order.is_none_or(|order| order <= FREEFORM_MAX_ORDER)
-                    && piece.order.is_some() == !piece.others.is_empty()
-                    && piece.others.len() <= 2,
-                "a held piece of an order up to {FREEFORM_MAX_ORDER} has one or two other sides, a free one none"
+                piece.order <= FREEFORM_MAX_ORDER && (1..=2).contains(&piece.others.len()),
+                "a held piece of an order up to {FREEFORM_MAX_ORDER} has one or two other sides"
             );
         }
     }
@@ -607,10 +610,7 @@ fn fit_rows(
     let active: Vec<usize> = (0..SQUARE_SIDES)
         .filter(|&side| {
             let (_, across) = directions(side);
-            places.knots[across].degree() >= m
-                && input.pieces[side]
-                    .iter()
-                    .any(|piece| piece.order.is_some_and(|order| order >= m))
+            places.knots[across].degree() >= m && input.pieces[side].iter().flatten().any(|piece| piece.order >= m)
         })
         .collect();
     // The unknowns: the control points of the rows m of the active sides that no earlier pass kept.
@@ -649,11 +649,25 @@ fn fit_rows(
                 })
             };
             let rows: Vec<Vec3> = (0..=m).map(row).collect();
-            let own = |k: usize| (0..=k).fold(Vec3::ZERO, |sum, r| sum + rows[r] * c(k, r));
+            let own = |k: usize| {
+                // The transverse direction follows the mapped Surface on both sides of the end of a
+                // held interval. The position fit alone need not reproduce that direction.
+                if k == 1 && m == 1 {
+                    let [s, t] = if along == 0 {
+                        [x, end.parameter()]
+                    } else {
+                        [end.parameter(), x]
+                    };
+                    let uv = input.map.point(s, t);
+                    let d = input.map.derivatives(s, t)[across] * end.sign();
+                    input.surface.derivatives(uv.x, uv.y, 1).image(d)
+                } else {
+                    (0..=k).fold(Vec3::ZERO, |sum, r| sum + rows[r] * c(k, r))
+                }
+            };
             let (piece, tau) = input.map.on_side(side, share_of(side, x));
-            let condition = &input.pieces[side][piece];
-            let target = match condition.order {
-                Some(order) if order >= m => match m {
+            let target = match &input.pieces[side][piece] {
+                Some(condition) if condition.order >= m => match m {
                     0 => condition.curve.eval(tau),
                     _ => matched(input, side, piece, tau, m, &(1..=m).map(own).collect::<Vec<_>>())?,
                 },
@@ -703,7 +717,7 @@ fn fit_rows(
 }
 
 /// The target of order `m` ≥ 1 of piece `piece` of side `side` at the parameter `tau` of its Edge, from the derivatives
-/// `own` of the orders 1 to m of the net of the pass before into the square.
+/// `own` into the square. For m = 1 the derivative comes from the mapped Surface, otherwise from the previous net.
 fn matched(
     input: &FreeformInput<'_>,
     side: usize,
@@ -712,7 +726,9 @@ fn matched(
     m: usize,
     own: &[Vec3],
 ) -> Result<Vec3, FreeformFitError> {
-    let condition = &input.pieces[side][piece];
+    let condition = input.pieces[side][piece]
+        .as_ref()
+        .expect("only a held piece asks for a match");
     let missing = FreeformFitError::NoTarget { side, piece };
     let turned = if input.map.pieces(side)[piece].reversed {
         -1.0
