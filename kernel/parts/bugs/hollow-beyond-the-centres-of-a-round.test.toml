@@ -1,0 +1,12 @@
+description = "Hollow the knitted solid by 3 mm past the 2 mm Fillet. Both supports shrink to the new intersection."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 25
+genus = 0
+volume = 23728.994337823246
+area = 16111.724819028526
+centroid = [-32.97792763162406, 45.28372158652687, 39.1189982430219]

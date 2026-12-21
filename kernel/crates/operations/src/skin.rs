@@ -1315,6 +1315,11 @@ struct Moving {
 }
 
 impl Moving {
+    /// Whether both original Faces undergo the same offset, with their parameters unchanged.
+    fn shares_offset(&self, other: &Moving) -> bool {
+        self.on_own && other.on_own && self.image.is_same_as(&other.image)
+    }
+
     /// Whether this face and `other` are one face of the image where they meet: both on one surface, facing one side,
     /// under one image ([`FaceImage::is_same_as`]).
     fn is_one_with(&self, other: &Moving) -> bool {
@@ -2143,9 +2148,7 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
             // Where both Faces take the same offset, an end shared up to the tolerance of
             // the Edge remains a contact if the two normals also agree over the displacement.
             let common_end = (k == 0 || k == EDGE_PLACES)
-                && a.on_own
-                && b.on_own
-                && a.image.is_same_as(&b.image)
+                && a.shares_offset(b)
                 && images.points[0].coincides(images.points[1], edge.tolerance())
                 && images.touch(edge, [a, b], room, edge.tolerance());
             if common_end || images.agree() {
@@ -2176,23 +2179,106 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
     (points, room)
 }
 
+/// The side of a displaced Lane on which the two supports of a vanished Face meet.
+/// Established from the two contacts and their common offset by [`MeetingSide::of`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MeetingSide {
+    /// Each Face grows over the vanished Face.
+    Beyond,
+    /// The common offset has passed the centres of a round. Each support loses a strip.
+    Inside,
+}
+
+impl MeetingSide {
+    /// At the radius of a constant round the two contact images meet on the locus of
+    /// centres. Past the radius the sharp intersection trims both supports.
+    ///
+    /// # Cost
+    /// Two partner lookups. At most one inversion test on the Surface of the round.
+    fn of(lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> Self {
+        let [Some(first), Some(second)] = lanes.map(|lane| lane.partner()) else {
+            return Self::Beyond;
+        };
+        let face = first.face();
+        if face.id() == second.face().id()
+            && let (Some(left), Some(right)) = (first.blend_side(), second.blend_side())
+            && left != right
+            && let Some(BlendKind::Section(section, _)) = face.blend()
+            && let Some(radius) = section.constant_size()
+            && a.shares_offset(b)
+            && match pm_numerics::compare_with_tolerance(a.distance.abs(), radius, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => false,
+                Comparison::Greater => true,
+            }
+            && a.image.inverts(face)
+        {
+            Self::Inside
+        } else {
+            Self::Beyond
+        }
+    }
+
+    /// The direction of a Point from the Lane. Equal includes the Lane on either side.
+    fn accepts(self, side: Ordering) -> bool {
+        match side {
+            Ordering::Less => self == Self::Beyond,
+            Ordering::Equal => true,
+            Ordering::Greater => self == Self::Inside,
+        }
+    }
+
+    /// Whether a Point lies on the meeting side of the displaced Lane at `t`. Measure its
+    /// displacement along the inward direction on the image. Keep the Point if the Lane
+    /// does not resolve a direction or if the Point lies on the Lane within its tolerance.
+    ///
+    /// # Cost
+    /// One tangent and one normal of the displaced Lane, and one evaluation of the image.
+    fn reaches(self, lane: LaneRef<'_>, moving: &Moving, t: f64, uv: Vec2, point: Vec3, tol: f64) -> bool {
+        let sense = match lane.direction() {
+            Direction::Along => 1.0,
+            Direction::Against => -1.0,
+        };
+        // The direction of the lane on the base surface at the image of the place.
+        let Some(tangent) = moving.carried_tangent(lane, t, uv) else {
+            return true;
+        };
+        let Some(into) = moving.normal_of(uv).cross(tangent * sense).normalized() else {
+            return true;
+        };
+        match classify((point - moving.image_of(uv)).dot(into), tol) {
+            Comparison::Less => self.accepts(Ordering::Less),
+            Comparison::Within => true,
+            Comparison::Greater => self.accepts(Ordering::Greater),
+        }
+    }
+
+    /// Whether the image Point is on the meeting side of the ring, in the coordinates
+    /// of the original Face. A Point on the ring within tolerance belongs to either side.
+    ///
+    /// # Cost
+    /// One evaluation of the Surface and one projection onto the ring.
+    fn at_ring(self, lane: LaneRef<'_>, plan: &FacePlan, uv: Vec2, tol: f64) -> bool {
+        let at = plan.carry.frame().local(uv - plan.shift);
+        let point = lane.face().surface().eval(at.x, at.y);
+        self.accepts(side_of_ring(lane, point, tol))
+    }
+}
+
 /// The points of the new edge between the faces across the two edges of a face of two edges that vanishes (a band
 /// between two rings, a lens: [`Gaps`]), whose lanes on the two edges are `lanes` and whose images are `moving`: per
 /// edge, beside each of its places ([`EDGE_PLACES`] parts with both ends), the point at the distances of the two faces
 /// in the plane across the edge there, each with (u, v) of its feet on the base surfaces of the two faces in the order
 /// of `lanes`. The foot on the face across the other edge is sought from that edge at its point nearest to the place. A
 /// point counts only within the reach of both faces around the vanished face ([`reach_around`]): the box of each with
-/// the feet of the places of the edge across from it, widened by the room. And it counts only where the face across the
-/// edge of its place grows to it ([`grows_to`]): each face grows over the vanished face beyond its lane, so a point on
-/// the side of the lane where the face lies already is a meeting of the two faces elsewhere, as the other arc of the
-/// circle in which a plane cuts a cylinder beside a lens whose side along the plane is far from the arc it collapses
-/// to. With the points the room: the longest distance by which the image of a face moves a place of either edge. None
-/// for a place whose point is not found, out of reach or behind its lane; none of the points is a touch.
+/// the feet of the places of the edge across from it, widened by the room. Keep only the Points on
+/// the meeting side of the Lane. With the Points return the longest displacement of either Edge.
+/// A place with no reachable Point gives none. None of the Points is a touch.
 ///
 /// # Cost
 /// Per place of each edge a projection onto the other edge, one point at three distances and the first derivatives of
 /// the base surface of its face; per face the feet of the places of the edge across from it.
 fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<Beside>>; 2], f64) {
+    let side = MeetingSide::of(lanes, moving);
     let DrawnReach { places, room, reach } = DrawnReach::of(lanes, moving);
     let found = [0, 1].map(|k| {
         let ring = lanes[k].edge();
@@ -2213,7 +2299,7 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
                 let found = MeetingPoint::at_distances(sides, point).ok()?;
                 let feet = [found.feet[0], found.feet[1]];
                 ((0..2).all(|face| moving[face].surface.region_holds(reach[face], feet[face]))
-                    && grows_to(lanes[k], moving[k], t, uv[k], found.position, ring.tolerance()))
+                    && side.reaches(lanes[k], moving[k], t, uv[k], found.position, ring.tolerance()))
                 .then_some(Beside {
                     position: found.position,
                     uv: feet,
@@ -2223,33 +2309,6 @@ fn drawn_beside(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> ([Vec<Option<B
             .collect()
     });
     (found, room)
-}
-
-/// Whether the image `moving` of the face of `lane` grows over the face across the lane to `point`: the point does not
-/// lie on the side of the lane where the face lies, measured from the image of the place `t` of the lane (`uv` on the
-/// face) along the direction into the face there, normal × tangent on the image, against the tolerance `tol` of the
-/// edge. A point on the lane within it is reached. Where the lane has no direction on the image (its tangent vanishes
-/// there), the side is not decided and the point counts.
-///
-/// # Cost
-/// The first derivatives of the curve of the lane in the parameter plane and of the base surface, a normal and an
-/// evaluation of the image.
-fn grows_to(lane: LaneRef<'_>, moving: &Moving, t: f64, uv: Vec2, point: Vec3, tol: f64) -> bool {
-    let sense = match lane.direction() {
-        Direction::Along => 1.0,
-        Direction::Against => -1.0,
-    };
-    // The direction of the lane on the base surface at the image of the place.
-    let Some(tangent) = moving.carried_tangent(lane, t, uv) else {
-        return true;
-    };
-    let Some(into) = moving.normal_of(uv).cross(tangent * sense).normalized() else {
-        return true;
-    };
-    match classify((point - moving.image_of(uv)).dot(into), tol) {
-        Comparison::Less | Comparison::Within => true,
-        Comparison::Greater => false,
-    }
 }
 
 /// Where the faces across the two edges of a face of two edges that vanishes (a band between two rings, a lens:
@@ -2305,12 +2364,12 @@ impl DrawnReach {
 }
 
 /// Whether the images of the faces across the two rings of a band that vanishes, whose lanes on the rings are `lanes`
-/// and whose images are `moving`, meet where the band was: each grows over the gap on its image, beyond its ring on
-/// the side away from it, and they meet where both have grown. The offsets of their base surfaces over their reaches
+/// and whose images are `moving`, meet on the expected side of both rings ([`MeetingSide`]).
+/// The offsets of their base surfaces over their reaches
 /// ([`DrawnReach`], [`face_plan`]) are intersected over those regions and the space both reach
 /// ([`GeometricAlgorithmsSurface::intersect`]), to the tolerance of the rings and the deviation of the offsets. True
 /// where the intersection has a point, or a branch with one of its places ([`EDGE_PLACES`] parts with both ends), that
-/// lies beyond both rings ([`beyond_ring`]), or a region where they lie on each other facing the same side: there they
+/// lies on that side of both rings ([`MeetingSide::at_ring`]), or a region where they lie on each other facing the same side: there they
 /// go on as one face across the rings. False where it has nothing else or the two reach no common space. A region
 /// where they lie on each other facing opposite sides is nothing else: the rings have come to lie on each other, and
 /// the two faces enclose nothing between them there, as where they have passed each other. None where that is not
@@ -2335,14 +2394,14 @@ fn images_meet(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<bool> {
         larger_tolerance(a.deviation, b.deviation),
     ));
     let found = a.surface.intersect(&b.surface, &region, &Hints::default(), tol).ok()?;
-    // A place of the intersection where both faces have grown over the gap.
-    let beyond_both =
-        |uv_a: Vec2, uv_b: Vec2| beyond_ring(lanes[0], &a, uv_a, tol) && beyond_ring(lanes[1], &b, uv_b, tol);
-    let at_point = found.points.iter().any(|point| beyond_both(point.uv_a, point.uv_b));
+    let side = MeetingSide::of(lanes, moving);
+    let on_both =
+        |uv_a: Vec2, uv_b: Vec2| side.at_ring(lanes[0], &a, uv_a, tol) && side.at_ring(lanes[1], &b, uv_b, tol);
+    let at_point = found.points.iter().any(|point| on_both(point.uv_a, point.uv_b));
     let on_branch = found.branches.iter().any(|branch| {
         (0..=EDGE_PLACES).any(|place| {
             let t = part_bound(branch.t0, branch.t1, EDGE_PLACES, place);
-            beyond_both(branch.pcurve_a.eval(t), branch.pcurve_b.eval(t))
+            on_both(branch.pcurve_a.eval(t), branch.pcurve_b.eval(t))
         })
     });
     // The normals of the two offsets point the same way where the faces face the same side of them, or both the
@@ -2357,19 +2416,6 @@ fn images_meet(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<bool> {
         return Some(true);
     }
     found.uncertain.is_empty().then_some(false)
-}
-
-/// Whether the place `uv` of the image `plan` of the face of `lane`, a ring, lies beyond the ring: on the side of it
-/// away from the face, where the face grows over a gap beyond the ring, or on the ring within `tol`. Told on the face
-/// itself at the place the image comes from (μ⁻¹ of the place of the base surface, `uv` less the shift of the offset),
-/// by the side of the ring there ([`side_of`]).
-///
-/// # Cost
-/// An evaluation of the surface of the face and a projection onto the curve of the ring.
-fn beyond_ring(lane: LaneRef<'_>, plan: &FacePlan, uv: Vec2, tol: f64) -> bool {
-    let at = plan.carry.frame().local(uv - plan.shift);
-    let point = lane.face().surface().eval(at.x, at.y);
-    side_of_ring(lane, point, tol) != Ordering::Greater
 }
 
 /// On which side of the ring of `lane`, the one lane of a loop of its face, the point `point` of the surface of the
@@ -7182,6 +7228,39 @@ mod tests {
     }
 
     #[test]
+    fn both_rings_retreat_when_the_supports_move_past_the_round_centres() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 10.0);
+        crate::boolean_tests::name_all(&mut world);
+        let rim = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_ring() && e.curve().eval(0.0).z > 5.0)
+            .expect("top rim")
+            .id();
+        crate::blend_tests::fillet(&mut world, body, &[(vec![rim], 2.0)]).expect("round the rim");
+        let band = world
+            .body(body)
+            .faces()
+            .find(|f| f.blend().is_some())
+            .expect("the torus")
+            .id();
+        let lanes = across_band(&world, band);
+        // The Torus touches the top at radius 8 and the column at height 8. At an inward
+        // offset of 3 the new rim has both radius and height 7, inside both rings.
+        for (offset, inside) in [(3.0, false), (-1.0, false), (-2.0, false), (-3.0, true)] {
+            let pair = lanes.map(|lane| Moving::of(lane.face(), &FaceImage::offset(offset)));
+            let moving = [&pair[0], &pair[1]];
+            assert_eq!(
+                MeetingSide::of(lanes, moving) == MeetingSide::Inside,
+                inside,
+                "{offset}"
+            );
+            assert_eq!(images_meet(lanes, moving), Some(true), "{offset}");
+        }
+    }
+
+    #[test]
     fn the_faces_across_a_band_meet_only_where_both_grew_over_it() {
         // The chamfer 1 × 1 on the rim of the hole of radius 5 in the block 40 × 40 × 20, the top raised by 3: the top
         // at z = 23 and the wall of the hole meet in the circle of radius 5 there, inside the ring of the top (radius
@@ -7250,10 +7329,14 @@ mod tests {
             .project(Vec3::new(26.0, 20.0, 20.0), edge.t0(), edge.t1())
             .0;
         let uv = lane.pcurve().eval(t);
-        let grows = |p: Vec3| grows_to(lane, &moving, t, uv, p, LINEAR_RESOLUTION);
+        let grows = |p: Vec3| MeetingSide::Beyond.reaches(lane, &moving, t, uv, p, LINEAR_RESOLUTION);
         assert!(grows(Vec3::new(25.0, 20.0, 23.0)), "towards the hole");
         assert!(grows(Vec3::new(26.0, 20.0, 23.0)), "on the ring");
         assert!(!grows(Vec3::new(27.0, 20.0, 23.0)), "over the top");
+        let trims = |p: Vec3| MeetingSide::Inside.reaches(lane, &moving, t, uv, p, LINEAR_RESOLUTION);
+        assert!(!trims(Vec3::new(25.0, 20.0, 23.0)));
+        assert!(trims(Vec3::new(26.0, 20.0, 23.0)));
+        assert!(trims(Vec3::new(27.0, 20.0, 23.0)));
     }
 
     #[test]
@@ -7285,16 +7368,22 @@ mod tests {
                     .0
                     + plan.shift
             };
-            let beyond = |p: Vec3| beyond_ring(lane, &plan, at(p), LINEAR_RESOLUTION);
+            let beyond = |p: Vec3| MeetingSide::Beyond.at_ring(lane, &plan, at(p), LINEAR_RESOLUTION);
+            let inside = |p: Vec3| MeetingSide::Inside.at_ring(lane, &plan, at(p), LINEAR_RESOLUTION);
             match face.surface() {
                 Surface::Plane(_) => {
                     assert!(beyond(Vec3::new(25.0, 20.0, 20.0)), "inside the ring");
                     assert!(beyond(Vec3::new(26.0, 20.0, 20.0)), "on the ring");
                     assert!(!beyond(Vec3::new(30.0, 20.0, 20.0)), "outside the ring, on the top");
+                    assert!(!inside(Vec3::new(25.0, 20.0, 20.0)));
+                    assert!(inside(Vec3::new(26.0, 20.0, 20.0)));
+                    assert!(inside(Vec3::new(30.0, 20.0, 20.0)));
                 }
                 _ => {
                     assert!(!beyond(Vec3::new(25.0, 20.0, 10.0)), "on the wall");
                     assert!(beyond(Vec3::new(25.0, 20.0, 19.5)), "above the ring of the wall");
+                    assert!(inside(Vec3::new(25.0, 20.0, 10.0)));
+                    assert!(!inside(Vec3::new(25.0, 20.0, 19.5)));
                 }
             }
         }
