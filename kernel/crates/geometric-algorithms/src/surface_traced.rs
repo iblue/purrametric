@@ -4880,13 +4880,101 @@ impl<'s> Search<'s> {
         touch_zone(self.region.space.diagonal() / 2.0, l, self.tol) == Comparison::Within
     }
 
+    /// The through point at which a line of tangency ends on both ranges. Each
+    /// direction along the flat axis must leave one range across its rim. The
+    /// inward normals in the tangent plane must agree with the two opposite
+    /// directions over the second order reach across the line. A second distinct
+    /// event in the same zone leaves the candidate unresolved.
+    ///
+    /// # Preconditions
+    /// One eigenvalue at `c` is flat across the region. `reach` is the width
+    /// across the line of tangency, from the other eigenvalue.
+    ///
+    /// # Cost
+    /// One pass over the through points. Second derivatives only within the zone.
+    fn opposite_rim_touch(&self, c: &GuidePoint, reach: f64) -> Option<GuidePoint> {
+        let mut event: Option<GuidePoint> = None;
+        for &p in &self.through {
+            if !p.position.coincides(c.position, reach)
+                || !self.a.is_same_place(p.uv_a, c.uv_a, reach)
+                || !self.b.is_same_place(p.uv_b, c.uv_b, reach)
+                || !self.meets(&p)
+                || classify(self.sine(&p) * reach, self.tol) != Comparison::Within
+            {
+                continue;
+            }
+            let Some(([e1, e2], [x, y, z])) = self.second_order(&p) else {
+                continue;
+            };
+            let eigen = SymmetricEigen2::new(x, y, z);
+            let (l1, l2) = eigen.by_magnitude();
+            if !self.flat_across(l1) || self.flat_across(l2) {
+                continue;
+            }
+            let v = eigen.dominant_axis().perpendicular();
+            let along = e1 * v.x + e2 * v.y;
+            let enters = |side, direction| self.enters_across_rim(&p, side, direction, reach);
+            if !(enters(Side::A, along) && enters(Side::B, -along) || enters(Side::A, -along) && enters(Side::B, along))
+            {
+                continue;
+            }
+            if let Some(q) = event {
+                if !p.position.coincides(q.position, self.tol) || !self.at_places(&p, q.uv_a, q.uv_b) {
+                    return None;
+                }
+                // Duplicate observations of one event. Use the closest pair of feet,
+                // with a stable order of the coordinates for equally close pairs.
+                let key = |t: &GuidePoint| {
+                    let x = t.position;
+                    [self.gap(t), x.x, x.y, x.z, t.uv_a.x, t.uv_a.y, t.uv_b.x, t.uv_b.y].map(total_order_key)
+                };
+                if key(&q) <= key(&p) {
+                    continue;
+                }
+            }
+            event = Some(p);
+        }
+        event
+    }
+
+    /// Whether `direction` points straight into the range at a bounded rim at `p`,
+    /// within the tolerance over `reach`. The inward normal to the rim in the tangent
+    /// plane accounts for skew parameter lines.
+    fn enters_across_rim(&self, p: &GuidePoint, side: Side, direction: Vec3, reach: f64) -> bool {
+        let uv = p.uv(side);
+        let d = self.surface_of(side).derivatives(uv.x, uv.y, 1);
+        let Some(normal) = d.normal() else {
+            return false;
+        };
+        self.range_rims(side).any(|line| {
+            let j = line.axis.other().index();
+            let (across, inward) = match line.axis {
+                ParameterAxis::U => (d.at(0, 1), normal.cross(d.at(1, 0))),
+                ParameterAxis::V => (d.at(1, 0), d.at(0, 1).cross(normal)),
+            };
+            let distance = (uv.component(j) - line.at).abs() * across.length();
+            if classify(distance, self.tol) != Comparison::Within {
+                return false;
+            }
+            let lower = compare_exact(
+                line.at,
+                self.uv(side).min.component(j),
+                "the rim is one of the two stored bounds",
+            ) == Ordering::Equal;
+            let want = if lower { direction } else { -direction };
+            inward
+                .normalized()
+                .is_some_and(|n| n.is_same_direction_within(want, reach, self.tol))
+        })
+    }
+
     /// Classifies the candidate `c` from the bottom of a subdivision at once where it lies on a touch along a curve:
     /// λ₁ of Q is flat across the region (w₁ at least half its diagonal, as for `Tangential` in step 5) while λ₂ is
     /// not, and `c` lies in the zone across that curve, where the band in which the surfaces lie within the tolerance
     /// of each other, tol / sin θ, is wider than the way across to where their normals are parallel, sin θ / |λ₂|:
     /// sin² θ ≤ tol · |λ₂|, the zone of touch of [`Search::in_touch_zone`] with the rate across the curve. Such a touch
-    /// is `Tangential` unless a known touch explains it ([`Search::on_touch`] with the hints and `touches`); for that
-    /// the touches along the rims of the region and the contact curves are looked for now, once per search
+    /// is `Tangential` unless opposite rims bound it at a point ([`Search::opposite_rim_touch`]) or a known touch
+    /// explains it ([`Search::on_touch`]). The search checks the rims and the contact curves once
     /// ([`Search::region_touches`]): they join `touches`, and the strips about them join `found`, in which the
     /// subdivision drops what lies along them. Where both eigenvalues are flat and the normals parallel
     /// ([`Search::may_be_singular`]), the continued surfaces lie on each other across the region, and what the
@@ -4974,6 +5062,9 @@ impl<'s> Search<'s> {
             if self.on_touch(c, w2, touches, hints) {
                 return Ok(());
             }
+        }
+        if self.opposite_rim_touch(c, w2).is_some() {
+            return Ok(());
         }
         self.step_classify(
             c,
@@ -7528,6 +7619,31 @@ impl<'s> Search<'s> {
                 self.region_touches(touches)?;
                 self.touch_branches(&touches[before..], branches)?;
                 on_touch = self.on_touch(&p, w2, touches, hints);
+            }
+            if flat1
+                && !flat2
+                && !on_touch
+                && c.ends.is_empty()
+                && let Some(q) = self.opposite_rim_touch(&p, w2)
+            {
+                if !points
+                    .iter()
+                    .any(|x| x.position.coincides(q.position, self.tol) && self.at_places(&q, x.uv_a, x.uv_b))
+                {
+                    self.step_classify(
+                        &q,
+                        "Touching",
+                        "the flat direction leaves one of the ranges each way at a common endpoint",
+                    );
+                    points.push(IntersectionPoint {
+                        position: q.position,
+                        uv_a: q.uv_a,
+                        uv_b: q.uv_b,
+                        kind: PointKind::Touching,
+                        hint: None,
+                    });
+                }
+                continue;
             }
             if flat1 && !on_touch {
                 self.step_classify(
@@ -10488,6 +10604,35 @@ mod tests {
             touching: Vec::new(),
             ..Hints::default()
         }
+    }
+
+    #[test]
+    fn a_tangent_generator_ends_at_one_point_only_between_opposite_rims() {
+        // The plane x = 1 and the unit cylinder touch along (1, 0, z).
+        // The plane covers positive z. Vary how much of z the cylinder covers.
+        let plane_frame = Frame::new(Vec3::X, Vec3::X, Vec3::Y).expect("a frame");
+        let plane = Surface::Plane(Plane::new(plane_frame));
+        let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let cylinder = Surface::Cylinder(Cylinder::new(axis, 1.0));
+        let ends = |lo, hi, through: Vec<Vec3>| {
+            let region = SearchRegion {
+                uv_a: Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 1.0)),
+                uv_b: Box2::new(Vec2::new(-1.0, lo), Vec2::new(1.0, hi)),
+                space: Box3::new(Vec3::new(0.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
+            };
+            let hints = Hints {
+                through,
+                ..Hints::default()
+            };
+            let search = Search::new(&plane, &cylinder, &region, &hints, TOL).expect("two regular surfaces");
+            let at = search.through(Vec3::X);
+            let across = search.reaches(&at).1;
+            search.opposite_rim_touch(&at, across).map(|p| p.position)
+        };
+        assert_eq!(ends(-1.0, 0.0, vec![Vec3::X, Vec3::X]), Some(Vec3::X));
+        assert_eq!(ends(-1.0, 0.0, Vec::new()), None);
+        assert_eq!(ends(-1.0, 1.0, vec![Vec3::X]), None);
+        assert_eq!(ends(0.0, 1.0, vec![Vec3::X]), None);
     }
 
     #[test]

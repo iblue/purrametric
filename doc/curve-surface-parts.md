@@ -52,6 +52,20 @@ To fit a PCurve, the kernel finds parameters of each sample starting from the pr
 
 The prediction projects the displacement onto the tangent plane and converts its unit direction into rates of the Surface parameters, then scales by the tangential length. Checking the result costs one Surface evaluation and checking the starting point costs another only when the first residual exceeds the projection target. A second local solve needs one set of first derivatives for the prediction. Storage per model object is unchanged.
 
+### When a line of contact ends between opposite rims
+
+A round can touch its mirror along a Curve that crosses several Faces. Two successive pieces on opposite sides of the mirror plane may share only the endpoint. The stationary point of the distance can slide along the common tangent onto a continuation of either Surface. Use the already observed boundary point to locate the contact.
+
+For one flat eigenvalue of the relative second fundamental form, let w be the second order reach across the line of contact. The test considers boundary events within w in space and at the corresponding places on both Surfaces. At the event the two feet must meet, the normals must be parallel within the linear tolerance over w, and the same separation into flat and curved directions must hold. At a bounded rim take the normal to the rim in the tangent plane, oriented into the range. A parameter derivative alone can be skew to the rim.
+
+| Geometry at the candidate | Result |
+|---|---|
+| An established contact Curve covers the candidate | Keep the Curve and its branch ends. |
+| Each direction of the flat axis points into one range and out of the other, perpendicular to both rims within tolerance over w, with a single boundary event and no incident branch | Return that event as a single point of tangency. Multiple observations use the smallest gap between feet, then coordinate order. |
+| Both pieces extend in the same direction, a rim is missing, distinct events compete, or a branch still needs an end | Leave the tangency unresolved for the enclosing intersection search. |
+
+The endpoint test scans the supplied events only after the Curve search has failed to explain a flat candidate. It uses constant extra storage and evaluates second derivatives only near the candidate. A plane tangent to a cylinder along a generator exercises both choices of range. The mirror cases check the resulting solid through the stops of successive rounds.
+
 ## What exists, as cases of the rule
 
 - **The whole range lying on a surface** is a part that covers the range. Closed forms (a line or a conic in a plane, a line along a cylinder, a circle about an axis, a section the curve already carries), the band (a part lying over the whole range) and the probes (every start value within τ of the whole surface, then the fit) all give the section over the range.

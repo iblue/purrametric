@@ -1,0 +1,12 @@
+description = "Unite a Loft with its mirror across the end Face. Each split of the round meets the next section at a single point."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 42
+edges = 92
+vertices = 52
+genus = 0
+volume = 1052659.5570160998
+area = 64782.433984837
+centroid = [0.000000000000121983185069239, -0.00000000000010289346662916058, 102.0]

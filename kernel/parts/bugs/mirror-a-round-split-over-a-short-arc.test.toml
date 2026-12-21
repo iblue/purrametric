@@ -1,0 +1,12 @@
+description = "Unite a rounded solid with its second mirror. The ends of adjacent sections of a round meet at the mirror plane."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 158
+edges = 356
+vertices = 194
+genus = 5
+volume = 33615.11857395586
+area = 11988.784065252143
+centroid = [0.00000000011574345560199728, 0.2984907603721245, 20.98765231408173]
