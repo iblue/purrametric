@@ -1,0 +1,19 @@
+description = "Mirroring a boss tangent to the plane over its full wall leaves a line of contact. Keep the original solid."
+
+[fails]
+feature = "Mirror 2"
+error = "Operation.Boolean.Touching"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 90
+edges = 230
+vertices = 139
+genus = 4
+volume = 643225.927719895
+area = 92447.50134931627
+centroid = [-3.101767134354977, -1.942249234692493, -0.0000000000000013303324525229776]
+
+[budget.time_ms]
+"Mirror 2" = 100.0
