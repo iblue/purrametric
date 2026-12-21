@@ -1,0 +1,12 @@
+description = "Hollow the knitted solid by the radius of a Fillet whose contact and both end sections lie on one support."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 25
+genus = 0
+volume = 16737.301698773135
+area = 16934.94484057603
+centroid = [-33.05055273756219, 45.37976877644592, 38.901530981721166]

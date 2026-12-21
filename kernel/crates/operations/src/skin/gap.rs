@@ -39,7 +39,8 @@
 //! faces meet there, and it splits the run of edges along which they meet, e.g. a circle where it runs through a pole
 //! of a sphere, which no curve in the parameter plane of the sphere passes. So the corners of a loop are its vertices
 //! that carry shape, and a **side** of a loop is the run of its edges between two corners, with one face across. A
-//! side of several edges is one edge to a gap: the edge of the lowest ID stays, and every other edge of it is **drawn
+//! side of several Edges is one Edge to a gap. A blend contact takes precedence over an end section.
+//! The lowest Edge ID breaks ties. Every other Edge of that side is **drawn
 //! to a point** ([`Gaps::with_drawn`]), its two vertices one node. So is an edge that collapses at a vertex that carries
 //! no shape: a vertex of the faces moved past that vertex, which lies on the run no longer, and the edge beyond it runs
 //! on from the vertex that moved. No face vanishes then. Nor does one where an edge collapses between two corners
@@ -666,11 +667,14 @@ impl Gaps {
             _ => return None,
         };
         if let Some(sides) = lens_sides(lanes) {
-            // Each side is one edge: the one of the lowest ID, every other edge of it drawn to a point.
+            // The contact runs along the disappearing band. Its end sections collapse across
+            // the band and supply no interior place from which to trace the new Edge.
             let mut gaps = self.clone();
             let mut kept = Vec::with_capacity(sides.len());
             for side in sides {
-                let first = *side.iter().min_by_key(|lane| lane.edge().id())?;
+                let first = *side
+                    .iter()
+                    .min_by_key(|lane| (lane.blend_side().is_none(), lane.edge().id()))?;
                 for lane in side.iter().filter(|lane| lane.edge().id() != first.edge().id()) {
                     gaps = gaps.with_drawn(world, lane.edge().id())?;
                 }
