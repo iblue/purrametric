@@ -1,0 +1,12 @@
+description = "Offset a Freeform side by 36 mm. Only the portion of the intersection between the two rims belongs to the Edge."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 263520.64085764566
+area = 56150.27675314163
+centroid = [-15.868016691836019, 0.0000000000019284656765250416, -0.3445446350630874]

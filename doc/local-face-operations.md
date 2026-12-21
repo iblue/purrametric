@@ -106,6 +106,8 @@ Whether the image Surfaces cross or touch is read as for the points beside a sha
 | cross | a NURBS or a Curve on a Surface | every end keeps its place in its connected group of corners | its image |
 | cross | a NURBS or a Curve on a Surface | any end lacks one image in its group | sharp, the branch through the images of its places |
 
+**Tolerance after trimming an intersection.** The search rectangle can extend well beyond both ends of a sharp Edge. Its intersection Curve and both PCurves measure their initial deviation over that whole rectangle. If it exceeds the local storage limit, place the ends using only the tolerances of the old Edge and the two displaced Surfaces. An inaccurate continuation must never enlarge the search at a Vertex. Once both ends are fixed, prove the deviation on each Lane over the retained interval. Keep the larger bound and the input tolerance. Refuse an Edge if either proof fails or the resulting tolerance exceeds the storage limit. An intersection already within budget keeps its measured tolerance, with an interval check only on a Lane whose trimmed samples exceed it.
+
 **Free rims at a sharp join.** At the end of an open fan the rim of a Face meets the branch of intersection with the next Face. The signed distance to the next Surface locates the end before the branch is available. Where the Surfaces meet at a small angle, the distance can be within tolerance along a stretch of the rim even though the branch crosses the rim at a single point.
 
 | Geometry at a Vertex | How to locate the common endpoint |

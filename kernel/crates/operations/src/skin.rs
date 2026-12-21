@@ -829,7 +829,10 @@ struct EdgePlan {
     /// from, which lies between the ends of the edge. The branch runs over one period, and an end of the edge has
     /// its parameter in the turn in which the edge reaches it from that point ([`EdgePlan::in_turn`]).
     around: Option<f64>,
-    /// The tolerance of the new edge.
+    /// Whether the whole branch exceeds the storage limit. In that case the input tolerance
+    /// governs placement and both Lanes need a proof over the retained interval.
+    verify_trim: bool,
+    /// The tolerance of the new Edge, provisional until the ends are placed.
     tol: f64,
 }
 
@@ -862,20 +865,24 @@ impl EdgePlan {
     /// entire interval. None if it cannot be held within the local tolerance limit.
     ///
     /// # Cost
-    /// One deviation measurement per fitted Lane, with an interval check only for an excess.
+    /// One deviation measurement per fitted Lane. An excess on a Lane requires an interval
+    /// check there. An excess on the full branch requires one on both Lanes.
     fn trimmed_tolerance<'a>(&self, (lo, hi): (f64, f64), surface_of: impl Fn(LaneId) -> &'a Surface) -> Option<f64> {
         let mut tol = self.tol;
         let [(first, a), (second, b)] = &self.lanes[..] else {
             unreachable!("an intersection has a Lane on each of its two Faces");
         };
-        if !matches!(self.curve, Curve::Nurbs(_)) && !matches!(a, PCurve::Nurbs2(_)) && !matches!(b, PCurve::Nurbs2(_))
+        if !self.verify_trim
+            && !matches!(self.curve, Curve::Nurbs(_))
+            && !matches!(a, PCurve::Nurbs2(_))
+            && !matches!(b, PCurve::Nurbs2(_))
         {
             return Some(tol);
         }
         let sides = [(surface_of(*first), a), (surface_of(*second), b)];
         let measured = self.curve.deviations_on_surfaces(sides, lo, hi);
         for ((surface, pcurve), deviation) in sides.into_iter().zip(measured) {
-            if pm_numerics::exceeds_stored_tolerance(deviation, self.tol) {
+            if self.verify_trim || pm_numerics::exceeds_stored_tolerance(deviation, self.tol) {
                 if !storable(deviation) {
                     return None;
                 }
@@ -3035,6 +3042,7 @@ fn edge_plan(
                         reversed: false,
                         span: None,
                         around: None,
+                        verify_trim: false,
                         tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
                     };
                     (Image::Step(edge.id(), lane.face().id()), image)
@@ -3073,6 +3081,7 @@ fn edge_plan(
                     reversed: false,
                     span: None,
                     around: None,
+                    verify_trim: false,
                     tol: floored_tolerance(larger_tolerance(edge.tolerance(), deviation)),
                 },
             )]);
@@ -3224,6 +3233,7 @@ fn edge_plan(
             }
         }
     }
+    let verify_trim = !storable(branch.tolerance());
     let mut plan = EdgePlan {
         curve: branch.curve.clone(),
         at: ends,
@@ -3234,7 +3244,12 @@ fn edge_plan(
         reversed,
         span: Some((branch.t0, branch.t1)),
         around: (!closes && matches!(branch.ends, BranchEnds::Closed)).then_some(at_start),
-        tol: floored_tolerance(larger_tolerance(tol, branch.tolerance())),
+        verify_trim,
+        tol: if verify_trim {
+            tol
+        } else {
+            larger_tolerance(tol, branch.tolerance())
+        },
     };
     if !closes {
         // Beside its old ends; where the offsets do not meet beside an end, the end of the branch.
@@ -6809,7 +6824,41 @@ mod tests {
             reversed,
             span: Some((0.0, TAU)),
             around,
+            verify_trim: false,
             tol: LINEAR_RESOLUTION,
+        }
+    }
+
+    #[test]
+    fn only_a_proven_trim_can_keep_a_branch_with_an_excess_beyond_its_ends() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 1.0, 1.0));
+        let side = face_facing(&world, body, -Vec3::Y);
+        let top = face_facing(&world, body, Vec3::Z);
+        let [a, b] = lanes_between(&world, side, top).map(|lane| lane.id());
+        let plane = |normal| {
+            Surface::Plane(Plane::new(
+                Frame::new(Vec3::ZERO, normal, Vec3::X).expect("perpendicular axes"),
+            ))
+        };
+        let planes = [plane(Vec3::Z), plane(-Vec3::Y)];
+        let surface = |lane| &planes[usize::from(lane == b)];
+        let path = |slope| PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::new(1.0, slope)));
+        let mut plan = EdgePlan {
+            curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+            at: [0.0, 2.0],
+            lanes: vec![(a, path(0.0)), (b, path(MAX_LOCAL_TOL))],
+            reversed: false,
+            span: Some((0.0, 2.0)),
+            around: None,
+            verify_trim: true,
+            tol: LINEAR_RESOLUTION,
+        };
+        for _ in 0..2 {
+            let tol = plan.trimmed_tolerance((0.0, 0.5), surface).expect("both Lanes hold");
+            assert!((0.5 * MAX_LOCAL_TOL..=MAX_LOCAL_TOL).contains(&tol));
+            assert_eq!(plan.trimmed_tolerance((0.0, 2.0), surface), None);
+            plan.lanes.swap(0, 1);
         }
     }
 

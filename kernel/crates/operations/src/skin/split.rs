@@ -1618,6 +1618,7 @@ mod tests {
         let (named, _) = world.edges().iter().next().expect("a block has edges");
         let (other, _) = world.vertices().iter().next().expect("a block has vertices");
         let edge = |at: [f64; 2]| EdgePlan {
+            verify_trim: false,
             curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
             at,
             lanes: Vec::new(),
