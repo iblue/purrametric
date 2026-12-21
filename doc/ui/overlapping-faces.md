@@ -16,6 +16,19 @@ The terms of the rule:
 - **First and last body:** The bodies are numbered in the order of the view. The first is the one with the smallest number among those that overlap at the pixel, the last the one with the largest. A cap (the back side of a solid, seen through the section) has the number 0: it stands for the material in front of this back side and thus lies in front of everything that lies on it.
 - **Stripes:** at 45° in the image, fixed to the window, `OVERLAP_STRIPE_PIXELS` wide. Each body appears in its look with its highlight. The stripes of the last are darker by `OVERLAP_SHADE`, so that the hatching is visible even when both bodies have the same look.
 
+## Visibility before the depth test
+
+The depth, overlap and shading passes must agree on which sides of a Face can be visible. The polygon offset that keeps Edges visible depends on the screen slope of each triangle. At a thin rim it can move a steep triangle of the outer Surface behind the reverse side of an inner wall. A depth comparison alone cannot establish visibility there.
+
+| Fragment | Treatment after clipping |
+|---|---|
+| Front of a Face or either side of a sheet | Keep for the material test |
+| Back of an uncut solid in an opaque view | Discard before it contributes depth or colour |
+| Back of a sectioned solid | Keep for the cap test |
+| Back of a solid in a view with transmission | Keep for the material and cap tests as an opaque wall may be visible through a transparent Face |
+
+The test uses the triangle winding and the sheet flag already present per slot. It adds constant work per fragment and requires no additional buffer.
+
 ## Cases
 
 All cases follow from the rule; none has a decision of its own in the code.

@@ -383,6 +383,9 @@ void main() {
   }
 #endif
   if (cutAway(vWorld)) discard;
+#if !defined(LOOK_TRANSMISSION)
+  if (hiddenInterior(vFlags)) discard;
+#endif
   bool cap = isCap(vFlags);
 #if defined(LOOK_TRANSMISSION)
   // A back face of glass behind a face of its body is seen through it, not through the cut.
@@ -654,7 +657,7 @@ const float AMBIENT = 0.35;
 const float MAIN_STRENGTH = 0.55;
 const float FILL_STRENGTH = 0.2;
 void main() {
-  if (cutAway(vWorld)) discard;
+  if (cutAway(vWorld) || hiddenInterior(vFlags)) discard;
   if (isCap(vFlags)) {
     outColor = vec4(uCapColor, 1.0);
     return;
@@ -705,6 +708,7 @@ void main() {
   float depthChange = depthStep();
   float slack = glassSlack(depthChange);
   if (cutAway(vWorld)) discard;
+  if (uSelect != SELECT_GLASS && !uGlassShown && hiddenInterior(vFlags)) discard;
   bool glass = uGlassShown && drawnAsGlass(vLook, vFlags, depthChange);
   if (uSelect == SELECT_OPAQUE && glass) discard;
   if (uSelect == SELECT_GLASS && !transmitsLight(vLook)) discard;

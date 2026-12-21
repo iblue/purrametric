@@ -21,7 +21,8 @@ ${SURFACE_DEPTH}
 ${ON_NEAREST}
 uniform bool uGlassShown;
 bool takesPart(float depthChange) {
-  return !cutAway(vWorld) && !(uGlassShown && drawnAsGlass(vLook, vFlags, depthChange));
+  if (cutAway(vWorld)) return false;
+  return uGlassShown ? !drawnAsGlass(vLook, vFlags, depthChange) : !hiddenInterior(vFlags);
 }
 vec2 ownDepth() {
   vec3 normal = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));

@@ -204,7 +204,7 @@ uniform mat3 uViewRotation;
 uniform float uOpacity;
 out vec4 outColor;
 void main() {
-  if (cutAway(vWorld)) discard;
+  if (cutAway(vWorld) || hiddenInterior(vFlags)) discard;
   if (isCap(vFlags)) {
     outColor = vec4(uCapColor, uOpacity);
     return;

@@ -300,8 +300,16 @@ bool cutAway(vec3 world) {
 export const SECTION_CAP = `
 uniform vec3 uCapColor;
 const uint SLOT_FLAG_SHEET = ${SLOT_FLAG_SHEET}u;
+bool solidBack(uint flags) {
+  return !gl_FrontFacing && (flags & SLOT_FLAG_SHEET) == 0u;
+}
 bool isCap(uint flags) {
-  return uSection.xyz != vec3(0.0) && !gl_FrontFacing && (flags & SLOT_FLAG_SHEET) == 0u;
+  return uSection.xyz != vec3(0.0) && solidBack(flags);
+}
+// An opaque solid hides its inside. Slope-dependent polygon offset can otherwise place a steep outer
+// triangle behind the inner wall at a thin rim. Glass passes still need both sides of the wall.
+bool hiddenInterior(uint flags) {
+  return uSection.xyz == vec3(0.0) && solidBack(flags);
 }
 `;
 
