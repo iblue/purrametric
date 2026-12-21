@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Curve, Surface};
+use pm_geometry::{Curve, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec3, classify};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, FaceId, FaceRef, World};
 
@@ -13,7 +13,9 @@ use crate::{BoolOp, OperationsWorld, SweepCell, solid_offset};
 
 /// Two congruent polygonal Faces of a rib and the flat Face between their free Edges. At every
 /// other Edge, one plane continues from one side to the other. Established by `Partition::of`.
-pub(super) struct Partition {
+pub(crate) struct Partition {
+    end: FaceId,
+    opposite: FaceId,
     side: FaceId,
     across: Vec3,
     /// Names for the strips across the gap, in Lane order on the side.
@@ -23,6 +25,9 @@ pub(super) struct Partition {
 }
 
 impl Partition {
+    /// Two broad sides and one exposed end.
+    pub(crate) const FACE_COUNT: usize = 3;
+
     /// Recognizes one straight partition in a solid. The only selected Face touching both others is its
     /// free end. Its two sides are interchangeable. Read from the lower Face ID towards the other.
     ///
@@ -34,12 +39,10 @@ impl Partition {
     ///
     /// # Cost
     /// O(n log n) time and O(n) storage for n Faces and Lanes, plus comparisons of the paired planes.
-    pub(super) fn of(world: &World, deleted: &BTreeSet<FaceId>) -> Option<Self> {
-        // A partition has two broad sides and one exposed end.
-        const FACES: usize = 3;
+    pub(crate) fn of(world: &World, deleted: &BTreeSet<FaceId>) -> Option<Self> {
         // Two rails and the Edge of each side.
         const END_EDGES: usize = 4;
-        if deleted.len() != FACES {
+        if deleted.len() != Self::FACE_COUNT {
             return None;
         }
         let mut sides = Vec::new();
@@ -135,11 +138,80 @@ impl Partition {
         );
         survivors.sort_unstable();
         Some(Self {
+            end,
+            opposite: b.id(),
             side: a.id(),
             across,
             strips,
             survivors,
         })
+    }
+
+    /// Rebuilds the partition in a new position along its floor. Its length is set by the compartment
+    /// containing the moved middle of the partition. All intermediate Bodies belong to the scratch World.
+    ///
+    /// # Preconditions
+    /// The partition belongs to this scratch World. The motion is rigid.
+    ///
+    /// # Errors
+    /// None without one parallel floor, if the exposed end changes plane, or if the compartment
+    /// cannot be isolated and filled.
+    ///
+    /// # Cost
+    /// One scan of the side, closing the gap and intersecting the new sides with the compartment.
+    pub(crate) fn moved(&self, world: &mut World, motion: &Transform) -> Option<BodyId> {
+        let end = world.face(self.end);
+        let side = world.face(self.side);
+        let normal = end.normal(end.inner_point());
+        let size = side.space_box().union(&end.space_box()).diagonal();
+        if !normal.is_same_direction_within(motion.apply_direction(normal), size, LINEAR_RESOLUTION)
+            || !normal.is_perpendicular_within(side.normal(side.inner_point()), size, LINEAR_RESOLUTION)
+        {
+            return None;
+        }
+        let rim = side
+            .lanes()
+            .find(|l| l.partner().is_some_and(|p| p.face().id() == self.end))?;
+        let middle = (rim.start_vertex()?.point() + rim.end_vertex()?.point() + self.across) * 0.5;
+        let moved = motion.apply_point(middle);
+        match classify((moved - middle).dot(normal), LINEAR_RESOLUTION) {
+            Comparison::Within => {}
+            Comparison::Less | Comparison::Greater => return None,
+        }
+        let floor = {
+            let mut floors = side.lanes().filter_map(|l| l.partner().map(|p| p.face())).filter(|f| {
+                f.id() != self.end
+                    && matches!(f.surface(), Surface::Plane(p) if
+                    normal.is_same_direction_within(p.frame().z() * f.facing().normal_sign(),size,LINEAR_RESOLUTION))
+            });
+            let floor = floors.next()?;
+            if floors.next().is_some() {
+                return None;
+            }
+            floor
+        };
+        let Surface::Plane(plane) = floor.surface() else {
+            return None;
+        };
+        let height = plane.distance_along(moved, -normal);
+        match classify(height, LINEAR_RESOLUTION) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return None,
+        }
+        let seed = moved - normal * (height / 2.0);
+        let mut sides = Vec::with_capacity(Self::FACE_COUNT + 1);
+        for id in [self.side, self.opposite, self.end] {
+            let face = world.face(id);
+            sides.push((face.surface().transformed(motion), face.facing(), face.name().clone()));
+        }
+        // The floor bounds the added material on its other side and disappears in the union.
+        sides.push((
+            floor.surface().clone(),
+            floor.facing().reversed(),
+            side.body().name().clone(),
+        ));
+        let base = self.close(world)?;
+        crate::sides::fill_at(world, base, &sides, seed)
     }
 
     /// The two neighbours of one strip occupy a single oriented plane.

@@ -28,6 +28,7 @@
 //! If anything fails, the world is as it was.
 
 mod partition;
+pub(crate) use partition::Partition;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -119,7 +120,7 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
         let plan = match planned(world, body, deleted) {
             Ok(patch) => Closure::Patch(patch),
             Err(error @ PatchError::DoesNotClose(_)) => {
-                Closure::Partition(partition::Partition::of(world, deleted).ok_or(error)?, error)
+                Closure::Partition(Partition::of(world, deleted).ok_or(error)?, error)
             }
             Err(error) => return Err(error),
         };
@@ -151,7 +152,7 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
 /// The deletion planner keeps the original failure if that closure fails.
 enum Closure<'a> {
     Patch(BodyPatch<'a>),
-    Partition(partition::Partition, PatchError),
+    Partition(Partition, PatchError),
 }
 
 /// The patch of the faces `faces` of one body, built beside it ([`Patched`]): the body given stays as it is, whether

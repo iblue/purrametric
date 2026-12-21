@@ -1,0 +1,12 @@
+description = "Turn one partition through a right angle, ending it at the next partition and the opposite sloped wall."
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 180
+edges = 406
+vertices = 228
+genus = 0
+volume = 47084.111480065396
+area = 33198.02818423202
+centroid = [-0.00000000000028140744416757515, 0.19028917310767465, 6.364198344261859]

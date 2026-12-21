@@ -633,6 +633,49 @@ pub(crate) fn tilted_end(
     }
 }
 
+/// Adds the bounded component of free space between the given sides containing the interior Point
+/// `seed`. Discard any component open at the enclosing cube.
+///
+/// # Preconditions
+/// The solid and every temporary Body are in a disposable World. The caller takes out only the
+/// returned Body. The planes include a base on the solid, so a valid union has one solid.
+///
+/// # Errors
+/// None if any Boolean fails, the Point identifies no unique bounded component, or the result
+/// has more than one Body or has crossing Faces.
+///
+/// # Cost
+/// One intersection of sides, a subtraction, a classification per component, a union and a local
+/// merge. Temporary storage for the solids of all the components and the Boolean operations.
+pub(crate) fn fill_at(
+    world: &mut World,
+    body: BodyId,
+    sides: &[(Surface, Facing, Name)],
+    seed: Vec3,
+) -> Option<BodyId> {
+    let cube = Cube::about(faces_space_box(world.body(body).faces()))?;
+    let rest = world.body(body).name().clone();
+    let slab = intersection(world, sides, cube, &rest, &rest)?;
+    let [slab] = slab[..] else { return None };
+    let copy = world.copy_body(body);
+    let spaces = boolean(world, slab, &[copy], BoolOp::Subtract).ok()?;
+    let mut selected = None;
+    for id in spaces.bodies {
+        if is_unbounded(world, id, cube) {
+            continue;
+        }
+        match world.body(id).classify(seed, None) {
+            pm_face_algorithms::Containment3::Inside if selected.is_none() => selected = Some(id),
+            pm_face_algorithms::Containment3::Outside => {}
+            pm_face_algorithms::Containment3::Inside | pm_face_algorithms::Containment3::OnFace(..) => return None,
+        }
+    }
+    let solid = boolean(world, body, &[selected?], BoolOp::Unite).ok()?;
+    let [one] = solid.bodies[..] else { return None };
+    world.merge_faces_along(&solid.edges);
+    world.body(one).crossing_faces().is_none().then_some(one)
+}
+
 /// The plane of the face `face`; none where its surface is another.
 fn plane_of<'w>(face: FaceRef<'w>) -> Option<&'w Plane> {
     match face.surface() {

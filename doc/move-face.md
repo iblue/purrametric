@@ -173,6 +173,18 @@ Taking the image of a Surface as a set removes motion along that Surface. For ex
 
 The choice depends on which Surfaces move, independent of the order of selection. The extra pass visits at most the Lanes of the selected Faces and looks up each neighbour in the existing ordered map. For *n* selected Faces and *l* Lanes this costs O((*n* + *l*) log *n*) time and constant extra storage besides the carried Surface.
 
+### Turning a partition in its compartment
+
+A partition can lose both of its original end walls when it turns. When continuing the old neighbors fails, use the same [partition recognition and closure](delete-and-patch.md#continuing-the-walls-across-a-partition) as Delete Face. Keep the exposed end in the selection even when its motion lies in its own plane.
+
+| Condition | Result |
+|---|---|
+| A rigid motion of the two sides and exposed end keeps the end in its own plane and the partition has one parallel floor | Close the original gap in a scratch World. Intersect the inward sides of the two moved planes and the exposed end with the space above the floor. |
+| Subtracting the closed solid from this slab leaves a unique bounded component containing the moved middle of the partition | Unite that component with the solid and merge only along affected Edges. |
+| The middle lies on a boundary, the space runs out through the enclosing cube, or the result is disconnected or crosses itself | Retain the original failure. |
+
+The middle is halfway across the exposed rectangle and halfway down to the floor. Testing that Point chooses the compartment independently of the order of connected components. Another cavity on the same line stays empty. This costs a copy of the solid with the names of its image, a patch, four plane intersections, a subtraction, a classification per component, a union and the Face checks. Temporary storage for the copies and the Boolean pieces is released with the scratch World.
+
 ## Contracts
 
 | Error | Data | When |

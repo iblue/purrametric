@@ -20,6 +20,7 @@ use pm_topology::{BodyId, FaceId, World};
 
 use crate::OperationsWorld;
 use crate::local::{LocalOperationError, binds};
+use crate::patch::Partition;
 use crate::skin::{FaceImage, SkinCell};
 
 /// Why faces of a solid are not moved.
@@ -106,7 +107,26 @@ pub(crate) fn move_faces(
     }
     let image = |face: FaceId| images.get(&face).cloned().unwrap_or_else(FaceImage::identity);
     world
-        .local_operation(body, &chosen, image, name)
+        .local_operation(body, &chosen, image, &name)
+        .or_else(|failure| {
+            if offset || blends || !motion.is_rigid() || faces.len() != Partition::FACE_COUNT {
+                return Err(failure);
+            }
+            // A partition can leave its original walls. Keep its stationary end in the selection,
+            // since it bounds the prism even when the motion slides it along its own plane.
+            let mut work = World::new();
+            let copy = work.copy_body_from(world, body);
+            crate::solid_offset::name_copy(&mut work, &copy, &name);
+            let selected = copy
+                .faces
+                .iter()
+                .filter_map(|&(old, new)| faces.contains(&old).then_some(new))
+                .collect();
+            let result = Partition::of(&work, &selected)
+                .and_then(|p| p.moved(&mut work, motion))
+                .ok_or(failure)?;
+            Ok(vec![world.copy_body_from(&work, result).body])
+        })
         .map(Some)
         .map_err(MoveFacesError::Offset)
 }

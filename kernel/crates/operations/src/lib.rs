@@ -2499,7 +2499,9 @@ pub trait OperationsWorld {
     /// [`LocalOperationError::OnlyBlends`] where every face of `faces` is a blend). The world is unchanged then.
     ///
     /// # Cost
-    /// Per face its image, O(1) for an analytic surface, then that of [`OperationsWorld::local_operation`].
+    /// Per Face its image, O(1) for an analytic Surface, then that of [`OperationsWorld::local_operation`].
+    /// If a partition must reach new walls, a copy of the solid, a patch, four plane cuts, a subtraction
+    /// and a union in a scratch World.
     ///
     /// # Examples
     /// ```

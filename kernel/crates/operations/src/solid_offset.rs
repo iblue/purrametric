@@ -1981,6 +1981,20 @@ fn keeps_hidden(world: &mut World, before: BodyId, image: &[BodyId], kind: Featu
 /// A copy of the body ([`World::copy_body_mapped`]).
 fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Name) -> BodyId {
     let copy = world.copy_body_mapped(body);
+    name_copy(world, &copy, name);
+    copy.body
+}
+
+/// Gives a Body copy the names of its skin, including the names referenced by blends. Clear Edge and
+/// Vertex names for the feature to assign after changes to the boundary.
+///
+/// # Preconditions
+/// The copy belongs to `world` and still bears the original names. The source IDs in `copy` are the
+/// ones accepted by `name`, including when the original belongs to a different World.
+///
+/// # Cost
+/// One pass over the cells of the copy plus the renaming of recorded blends.
+pub(crate) fn name_copy(world: &mut World, copy: &BodyCopy, name: &dyn Fn(SkinCell<'_>) -> Name) {
     world.body_mut(copy.body).set_name(name(SkinCell::Body));
     let mut names: Vec<(Name, Name)> = Vec::with_capacity(copy.faces.len());
     for &(old, new) in &copy.faces {
@@ -2000,7 +2014,6 @@ fn unchanged(world: &mut World, body: BodyId, name: &dyn Fn(SkinCell<'_>) -> Nam
     for vertex in vertices {
         world.vertex_mut(vertex).clear_name();
     }
-    copy.body
 }
 
 /// The bodies `target` combined with `parts` by `op`, a union or a difference, with the faces the boolean leaves side

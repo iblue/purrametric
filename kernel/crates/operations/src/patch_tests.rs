@@ -755,8 +755,9 @@ fn a_notch_at_an_edge_closes_along_the_edge() {
     assert_valid(&mut world, patched[0], BodyKind::Solid, Some(400.0));
 }
 
-#[test]
-fn the_two_sides_and_top_of_a_partition_leave_one_pocket() {
+/// A square pocket and its partition. Return the World with the partition, the original
+/// World without it, their common Body ID, the three Faces and the centre of the base.
+fn partitioned_pocket() -> (World, World, BodyId, [FaceId; 3], Vec3) {
     // A square blank with a pocket inset a tenth of its width. The partition stands halfway
     // up the pocket and spans the full width between its walls.
     const WIDTH: f64 = 10.0;
@@ -794,6 +795,51 @@ fn the_two_sides_and_top_of_a_partition_leave_one_pocket() {
         face_at(&world, solid, 2, TOP),
         face_at(&world, solid, 1, FAR),
     ];
+    (world, empty, solid, faces, Vec3::new(WIDTH / 2.0, WIDTH / 2.0, WALL))
+}
+
+#[test]
+fn a_partition_turns_to_run_between_the_other_two_walls_of_the_pocket() {
+    use crate::SkinCell;
+    use pm_numerics::Transform;
+    let (mut world, _, solid, faces, centre) = partitioned_pocket();
+    let before = world.clone();
+    let keep = |cell: SkinCell<'_>| match cell {
+        SkinCell::Body => before.body(solid).name().clone(),
+        SkinCell::Face(_, source) => source.clone(),
+        SkinCell::Step(..) => panic!("a partition turns without steps"),
+    };
+    let turn = Transform::from_rotation_about(centre, Vec3::Z, PI / 2.0);
+    let made = world
+        .move_faces(solid, &faces, &turn, 0.0, keep)
+        .expect("the partition reaches two new walls")
+        .expect("it changes direction");
+    let [one] = made[..] else {
+        panic!("one solid with a partition")
+    };
+    assert_same_solid(&mut world, one, &before, solid);
+    for id in [faces[0], faces[2]] {
+        let old = before.face(id);
+        let new = world
+            .body(one)
+            .faces()
+            .find(|f| f.name() == old.name())
+            .expect("the wall keeps its name");
+        let Surface::Plane(plane) = old.surface() else {
+            panic!("a flat side")
+        };
+        let turned = plane.frame().transformed(&turn);
+        assert!(
+            new.lanes()
+                .flat_map(|l| l.edge().vertices())
+                .all(|v| pm_geometry::Plane::new(turned).holds(v.point(), v.tolerance()))
+        );
+    }
+}
+
+#[test]
+fn the_two_sides_and_top_of_a_partition_leave_one_pocket() {
+    let (mut world, empty, solid, faces, _) = partitioned_pocket();
     let before = world.clone();
     let mut reversed = world.clone();
     let [a, b, c] = faces;
