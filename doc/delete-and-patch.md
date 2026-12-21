@@ -30,17 +30,32 @@ Only endpoints of Edges that have just lost their partner Lane need this check. 
 
 This is the rule of Extend Surface (each face grows on its surface, each edge along its curve as it is defined), with a different end: there the edge stops after a distance, here where it meets another face. No surface and no face is created, so:
 
-- The body has the same faces afterwards, minus the deleted ones. A face that grows keeps its surface, its facing and its name; only its boundary changes.
+- Each remaining Face keeps its Surface and facing. Where a single Face grows it keeps its name. Where two Faces join across a gap the resulting Face carries their merged name.
 - The edges and vertices that stay one keep their names; the new edges and vertices get theirs at the end of the feature from the faces they lie between, as for every feature. An edge that a fillet replaced and the patch restores between the same faces gets the name it had.
 
-### 2. Two ways to close, from the one rule
+### 2. How the neighboring Faces close the region
 
 The deleted faces of a body fall into **regions**, the faces that hang together across edges. A region is closed as its shape allows:
 
 - **Every loop it borders lies on one face, as a foot of that face** (a hole, a pocket, a slot, a boss, a column standing in a ball): a foot is a loop that bounds a disc of the surface of its face on the side away from the face ([local-face-operations.md](local-face-operations.md#the-solid-taken-by-its-features), the table of feet; `OrientedFaceRef::disc_loops`). No other face is met; each face covers the disc of its loop on its own surface, and the loop goes. This is how the offset of a solid closes a feature ([hollow.md](hollow.md), the decomposition of the solid; `solid_offset::close_feet`).
 - **Its boundary runs over several faces and has vertices** (a fillet, a chamfer, a face with corners, a disk of several faces): the faces around it are drawn together at one node, the gap, and meet there in one point, or in the points every three of them meet in with new edges between them. **Or it is a face of two edges with a different face across each:** a band between two rings, a face of two loops, each one edge without vertices (a fillet or a chamfer on the rim of a cylinder, the round at the foot of a boss), or a lens, a face of one loop of two edges that share their two vertices (the cap of a column where a ball cut it beside its start). The face is drawn together to one edge, along which the two faces across meet, the branch of the intersection of their surfaces near it; the vertices of a lens stay, and one that then carries no shape goes, its two edges merged into one by the rule of the kernel for such vertices (`merge_edges_at`). **Or it is an annulus:** its boundary is two loops, its rings, each running over one face without corners or over several faces with corners (a round on the rim of a column whose end is cut by a plane, a band whose rings have vertices, a ring of bands around a closed run). It is drawn together to the ring where the faces of its two rings meet ([local-face-operations.md](local-face-operations.md), "Stage 3, corrected: the gap a ring of bands leaves"): the faces around each ring are a cycle, and the annulus is closed by a triangulation between the two cycles, as the fan of a node by a triangulation of its one cycle. Each triangle is the edge at a corner of one cycle, grown along its curve until it meets a face of the other cycle (principle 1), and between two triangles that follow each other lies a new edge between a face of each cycle; a face of a cycle without corners is bounded by those new edges alone. **Or each of its rings closes:** a face of one ring, of two rings with one face across both, or a band whose faces across do not meet where it was: the face across each ring covers the side of it away from it, and goes in turn where that side is no disc of its surface ([local-face-operations.md](local-face-operations.md#rings-that-close)). Both are the rule by which a skin closes a face that vanishes ([hollow.md](hollow.md), "Faces that vanish"; `skin::gap` and `skin::split`), at distance 0: the patch is the skin of the body at distance 0 with the deleted faces as its gaps (`skin::patched`).
 
-A region of any other shape is not built (see "Cases").
+- **A straight partition stands on several planes.** Its two sides and exposed end can span a floor and walls that continue across its thickness. The [partition planner](../kernel/crates/operations/src/patch/partition.rs) checks this when a point or a fan of Edges cannot close the gap.
+
+#### Continuing the walls across a partition
+
+The end must be a flat quadrilateral touching each of the other two selected Faces along one Edge. Those Faces must be simple planar polygons in parallel planes, facing away from one another. Starting at the exposed end, read the two Loops in opposite directions. Each Vertex translated normally by the separation of the planes must coincide with its partner within the sum of their tolerances. The correspondence is fixed by the exposed end, independent of the order of selection.
+
+| Boundary on the two sides | Continuation |
+|---|---|
+| The Edge shared with the exposed end | This part of the prism already lies on the boundary and disappears with the end. |
+| Concave Edges on one common neighboring plane Face | Extend that Face across the thickness and retain its name. |
+| Concave Edges on two distinct Faces in one oriented plane | Join the pair by a strip on that plane. Each Face can occur in only one such pair. The resulting Face carries both names. |
+| Any other correspondence | Keep the failure of the original patch. |
+
+Extrude one polygon to the other, subtract the prism from a copy of the solid, and merge across affected Edges. The strips inherit the names of their neighbors. Accept one solid with exactly the predicted surviving Face names, including multiplicities, and no crossing between separate Faces. The original Bodies survive until every patch succeeds.
+
+For *n* Faces and Lanes the plan uses O(*n* log *n*) time and O(*n*) storage plus the comparisons of neighboring planes. Building the patch needs a Body copy, the extruded polygon, a subtraction, a local merge and the ordinary check for crossing Faces. The operation has no per-Body storage cost after completion.
 
 ### 3. One plan, then one new body
 

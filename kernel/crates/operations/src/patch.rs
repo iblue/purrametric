@@ -19,10 +19,15 @@
 //! The two ways to close follow from one rule, each face grows on its surface until it meets another: a loop on one
 //! face meets no other face, so the face covers it alone; a loop over several faces is closed where they meet.
 //!
+//! Where the gap of one straight partition cannot close at a node, its neighbours continue across its
+//! thickness on their own planes ([`partition`]).
+//!
 //! Every region of every body is planned before the world changes. The patched body is built new beside the old one,
 //! checked for faces that cut each other ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`]), and only
 //! then replaces it, under its name; its faces keep their names, and so do the edges and vertices that stay one each.
 //! If anything fails, the world is as it was.
+
+mod partition;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,14 +72,14 @@ struct OnFeet {
 }
 
 /// The patch of one body: its deleted faces by the way their regions close, and the plan of the skin.
-struct BodyPatch {
+struct BodyPatch<'a> {
     body: BodyId,
     /// The regions closed by their feet.
     features: Vec<OnFeet>,
     /// The plan of the skin of the faces that stay around the deleted faces of the other regions, if there are any.
-    skin: Option<Plan>,
+    skin: Option<Box<Plan>>,
     /// Every deleted face of the body.
-    deleted: BTreeSet<FaceId>,
+    deleted: &'a BTreeSet<FaceId>,
 }
 
 /// A patched body built beside the body it patches, with where its faces, edges and vertices come from.
@@ -107,34 +112,46 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
     for &face in faces {
         by_body.entry(world.face(face).body().id()).or_default().insert(face);
     }
-    let patches: Vec<BodyPatch> = by_body
-        .into_iter()
-        .map(|(body, deleted)| planned(world, body, deleted))
-        .collect::<Result<_, _>>()?;
-    let mut built: Vec<Patched> = Vec::with_capacity(patches.len());
-    for patch in &patches {
-        match build(world, patch) {
-            Ok(made) => built.push(made),
+    // Plan all Bodies first. A partition joins Faces across a finite strip, so its closure
+    // has no single source Face for each result as the ordinary patch does.
+    let mut plans = Vec::with_capacity(by_body.len());
+    for (&body, deleted) in &by_body {
+        let plan = match planned(world, body, deleted) {
+            Ok(patch) => Closure::Patch(patch),
+            Err(error @ PatchError::DoesNotClose(_)) => {
+                Closure::Partition(partition::Partition::of(world, deleted).ok_or(error)?, error)
+            }
+            Err(error) => return Err(error),
+        };
+        plans.push(plan);
+    }
+    let mut bodies = Vec::with_capacity(plans.len());
+    for plan in plans {
+        let result = match plan {
+            Closure::Patch(patch) => build_checked(world, &patch).map(|made| made.body),
+            Closure::Partition(partition, error) => partition.close(world).ok_or(error),
+        };
+        match result {
+            Ok(body) => bodies.push(body),
             Err(error) => {
-                for made in &built {
-                    world.remove_body(made.body);
+                for made in bodies {
+                    world.remove_body(made);
                 }
                 return Err(error);
             }
         }
     }
-    for k in 0..built.len() {
-        if let Err(error) = checked(world, &built[k]) {
-            for made in &built {
-                world.remove_body(made.body);
-            }
-            return Err(error);
-        }
+    for body in by_body.into_keys() {
+        world.remove_body(body);
     }
-    for patch in &patches {
-        world.remove_body(patch.body);
-    }
-    Ok(built.into_iter().map(|made| made.body).collect())
+    Ok(bodies)
+}
+
+/// An ordinary patch or the partition that can close an otherwise unresolved gap.
+/// The deletion planner keeps the original failure if that closure fails.
+enum Closure<'a> {
+    Patch(BodyPatch<'a>),
+    Partition(partition::Partition, PatchError),
 }
 
 /// The patch of the faces `faces` of one body, built beside it ([`Patched`]): the body given stays as it is, whether
@@ -154,8 +171,14 @@ pub(crate) fn patched_beside(world: &mut World, faces: &[FaceId]) -> Result<Patc
         faces.iter().all(|&face| world.face(face).body().id() == body),
         "the faces patched beside their body are faces of one body"
     );
-    let patch = planned(world, body, faces.iter().copied().collect())?;
-    let made = build(world, &patch)?;
+    let deleted = faces.iter().copied().collect();
+    let patch = planned(world, body, &deleted)?;
+    build_checked(world, &patch)
+}
+
+/// Builds the plan beside its source and removes the result again if the Face checks fail.
+fn build_checked(world: &mut World, patch: &BodyPatch<'_>) -> Result<Patched, PatchError> {
+    let made = build(world, patch)?;
     if let Err(error) = checked(world, &made) {
         world.remove_body(made.body);
         return Err(error);
@@ -198,11 +221,11 @@ fn checked(world: &World, made: &Patched) -> Result<(), PatchError> {
 ///
 /// # Cost
 /// Per region its feet; for the regions closed by the skin its plan of all faces of the body.
-fn planned(world: &World, body: BodyId, deleted: BTreeSet<FaceId>) -> Result<BodyPatch, PatchError> {
+fn planned<'a>(world: &World, body: BodyId, deleted: &'a BTreeSet<FaceId>) -> Result<BodyPatch<'a>, PatchError> {
     let all: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
     let mut features = Vec::new();
     let mut gone: Vec<FaceId> = Vec::new();
-    for region in regions(world, &deleted) {
+    for region in regions(world, deleted) {
         let faces: BTreeSet<FaceId> = region.iter().copied().collect();
         if let Some(feet) = solid_offset::feet_of(world, &faces) {
             features.push(OnFeet { faces: region, feet });
@@ -231,11 +254,15 @@ fn planned(world: &World, body: BodyId, deleted: BTreeSet<FaceId>) -> Result<Bod
         None
     } else {
         let faces: Vec<FaceId> = all.iter().copied().filter(|face| !gone.contains(face)).collect();
-        Some(skin::patched(world, &faces, &gone).map_err(|why| match why {
-            Unpatched::NoGap(face) => PatchError::NotCovered(face),
-            Unpatched::Fails(SkinError::Unclosed(face)) => PatchError::DoesNotClose(face),
-            Unpatched::Fails(error) => PatchError::Skin(error),
-        })?)
+        Some(
+            skin::patched(world, &faces, &gone)
+                .map(Box::new)
+                .map_err(|why| match why {
+                    Unpatched::NoGap(face) => PatchError::NotCovered(face),
+                    Unpatched::Fails(SkinError::Unclosed(face)) => PatchError::DoesNotClose(face),
+                    Unpatched::Fails(error) => PatchError::Skin(error),
+                })?,
+        )
     };
     Ok(BodyPatch {
         body,
@@ -283,7 +310,7 @@ fn regions(world: &World, deleted: &BTreeSet<FaceId>) -> Vec<Vec<FaceId>> {
 /// # Cost
 /// O(objects of the body); per foot its face rebuilt; for the faces of the skin that grew and may fold their loops and
 /// the fold check.
-fn build(world: &mut World, patch: &BodyPatch) -> Result<Patched, PatchError> {
+fn build(world: &mut World, patch: &BodyPatch<'_>) -> Result<Patched, PatchError> {
     let kind = world.body(patch.body).kind();
     let mut vertex_sources: BTreeMap<VertexId, VertexId> = BTreeMap::new();
     let mut anew: BTreeMap<EdgeId, VertexId> = BTreeMap::new();

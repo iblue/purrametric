@@ -756,6 +756,62 @@ fn a_notch_at_an_edge_closes_along_the_edge() {
 }
 
 #[test]
+fn the_two_sides_and_top_of_a_partition_leave_one_pocket() {
+    // A square blank with a pocket inset a tenth of its width. The partition stands halfway
+    // up the pocket and spans the full width between its walls.
+    const WIDTH: f64 = 10.0;
+    const WALL: f64 = WIDTH / 10.0;
+    const HEIGHT: f64 = WIDTH / 2.0;
+    const TOP: f64 = (HEIGHT + WALL) / 2.0;
+    const NEAR: f64 = WIDTH / 2.0 - WALL;
+    const FAR: f64 = WIDTH - NEAR;
+    // Separate primitive names keep the two tools distinct from the blank.
+    const BLANK: u32 = 1;
+    const POCKET: u32 = BLANK + 1;
+    const PARTITION: u32 = POCKET + 1;
+    let mut world = World::new();
+    let solid = block(&mut world, BLANK, Vec3::ZERO, Vec3::new(WIDTH, WIDTH, HEIGHT));
+    let tool = block(
+        &mut world,
+        POCKET,
+        Vec3::new(WALL, WALL, WALL),
+        Vec3::new(WIDTH - WALL, WIDTH - WALL, HEIGHT + WALL),
+    );
+    world.boolean(solid, &[tool], BoolOp::Subtract).expect("an open pocket");
+    let empty = world.clone();
+    let partition = block(
+        &mut world,
+        PARTITION,
+        Vec3::new(WALL / 2.0, NEAR, WALL / 2.0),
+        Vec3::new(WIDTH - WALL / 2.0, FAR, TOP),
+    );
+    let joined = world
+        .boolean(solid, &[partition], BoolOp::Unite)
+        .expect("the partition spans the pocket");
+    world.merge_faces_along(&joined.edges);
+    let faces = [
+        face_at(&world, solid, 1, NEAR),
+        face_at(&world, solid, 2, TOP),
+        face_at(&world, solid, 1, FAR),
+    ];
+    let before = world.clone();
+    let mut reversed = world.clone();
+    let [a, b, c] = faces;
+    let patched = world
+        .delete_and_patch_faces(&faces)
+        .expect("the walls continue across the gap");
+    let other = reversed
+        .delete_and_patch_faces(&[c, b, a])
+        .expect("the order of selection is immaterial");
+    assert_same_solid(&mut world, patched[0], &empty, solid);
+    assert_same_solid(&mut reversed, other[0], &empty, solid);
+    assert_eq!(face_names(&world, patched[0]), face_names(&reversed, other[0]));
+    let mut incomplete = before.clone();
+    assert!(incomplete.delete_and_patch_faces(&[a, c]).is_err());
+    assert_unchanged(&incomplete, &before);
+}
+
+#[test]
 fn a_groove_across_a_face_closes_and_the_two_parts_of_the_face_are_one() {
     // The same block with a groove 2 wide and 2 deep across its top from the side at y = 0 to the side at y = 10: a
     // floor and two walls, which part the top in two. Deleted, the two parts of the top lie around the gap with the two

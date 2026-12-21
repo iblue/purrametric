@@ -1,0 +1,12 @@
+description = "Delete both sides and the top of a partition that reaches up the sloping walls of a compartment."
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 174
+edges = 388
+vertices = 216
+genus = 0
+volume = 46393.750600065396
+area = 31498.16988321934
+centroid = [-0.0000000000002855559041972193, 0.3655983528083357, 6.258672758046647]

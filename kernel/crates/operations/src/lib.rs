@@ -1745,6 +1745,7 @@ pub trait OperationsWorld {
     /// | a disk whose boundary has vertices (a fillet, a chamfer, a face with corners) | the faces around meet in one point, or in the points every three of them meet in, with new edges between them |
     /// | a band between two rings, each one edge without vertices (a fillet or a chamfer on the rim of a cylinder) | the two faces across meet in one ring edge |
     /// | an annulus, between two rings over several faces or with vertices (a round on a rim whose end is cut by a plane) | the edge at each corner of the faces around one ring grows until it meets a face around the other, and new edges between such points join them |
+    /// | two polygonal sides and the top of a straight partition | each surrounding plane continues across the gap |
     /// | any other shape | [`PatchError::NotCovered`] |
     ///
     /// The patched body is a new body that takes the place of the old one: its faces have new IDs, and keep their
@@ -1771,7 +1772,8 @@ pub trait OperationsWorld {
     /// Per region of faces beyond inner loops its feet; for the other regions the plan of the skin of the body at
     /// distance 0, O(1) per face and edge away from them besides the points where the faces around them meet, and the
     /// fold check of the faces that grew on surfaces that may fold; the new body, O(objects of the body); and its
-    /// check for faces that cut each other, O(faces²) box tests.
+    /// check for faces that cut each other, O(faces²) box tests. A straight partition also needs a copy of the
+    /// solid, the extrusion of one side, a Boolean subtraction and a merge along the affected Edges.
     ///
     /// # Examples
     /// ```
