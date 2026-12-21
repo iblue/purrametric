@@ -1,0 +1,23 @@
+description = "One round ends at the crease between segments of the Sweep. The other two rounds meet across the opposite crease."
+
+[[bodies]]
+name = "Sweep 1 · Body() ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›, Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›)›"
+shells = 1
+faces = 6
+edges = 10
+vertices = 6
+genus = 0
+volume = 3048.3016100072923
+area = 2815.7859418850144
+centroid = [4.9193613000495535, -4.5639351428399415, 37.334065365394714]
+
+[[bodies]]
+name = "Sweep 1 · Body() ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›))›, Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›))›)›"
+shells = 1
+faces = 11
+edges = 24
+vertices = 15
+genus = 0
+volume = 2318.5025236099264
+area = 1996.4529677225553
+centroid = [-4.854521578814741, 10.842925193747444, 31.000206109353307]

@@ -9460,9 +9460,10 @@ impl<'w> Builder<'w> {
     /// within the range. Where it reaches beyond (a cap traced in the strip grown beyond the band), the contact curves
     /// are fitted over the range it reaches.
     ///
-    /// The ends of one sheet are capped all or none: a sheet that reaches beyond some ends lets the faces there grow
-    /// and cut its pieces up to its free rims, which a cap would end instead. None either where the caps of both ends
-    /// of a piece leave a contact curve no length between them.
+    /// The ends of one sheet are capped together. A free extension lets Faces grow and cut
+    /// the sheet. An unpaired crease without a wall must close in a section before the Loops
+    /// are built, so it leaves the other caps in force. Opposite caps must leave both contacts
+    /// a positive length.
     ///
     /// # Errors
     /// Those of [`PieceCap::traced`] and of the crossings of the contact curves.
@@ -9535,11 +9536,16 @@ impl<'w> Builder<'w> {
             return Ok(self.meets(traced, ends, contacts, &PieceCaps::new()).0);
         };
         let mut found = PieceCaps::new();
+        let mut sections = BTreeSet::new();
         for (i, k, v, wall) in walls {
             let piece = &traced[i];
             let Some(cap) = wall else {
                 if !self.rim_caps((traced, ends), (i, k, v), &mut found)? {
-                    return Ok(self.meets(traced, ends, contacts, &PieceCaps::new()).0);
+                    let chain = &self.chains[piece.chain];
+                    if chain.section.is_chord() || !ends_in_a_crease(world, piece.edge, v, chain.radius) {
+                        return Ok(self.meets(traced, ends, contacts, &PieceCaps::new()).0);
+                    }
+                    sections.insert((i, k));
                 }
                 continue;
             };
@@ -9566,7 +9572,7 @@ impl<'w> Builder<'w> {
                 &meets,
                 traced,
                 &mut candidate,
-                found,
+                (found, &sections),
             )?
         {
             candidate.apply(traced, ends, &mut meets, &mut self.crossings, overlaps);
@@ -9590,7 +9596,7 @@ impl<'w> Builder<'w> {
         meets: &Meets,
         traced: &mut [TracedPiece],
         cuts: &mut MitreCuts,
-        mut found: PieceCaps,
+        (mut found, sections): (PieceCaps, &BTreeSet<(usize, usize)>),
     ) -> Result<bool, BlendError> {
         let ends = &mut cuts.ends;
         let world = self.world;
@@ -9656,7 +9662,7 @@ impl<'w> Builder<'w> {
                 if met_beyond {
                     return Ok(false);
                 }
-                if found.contains_key(&(i, k)) {
+                if found.contains_key(&(i, k)) || sections.contains(&(i, k)) {
                     continue;
                 }
                 // A contact crossing another away from a mitre can cut the band before its cap.
