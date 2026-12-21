@@ -1,0 +1,12 @@
+description = "Grow a 20 mm wall in a rounded Loft with oblique ends. The plane of the inner cap cuts the opening and splits one wall in two."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 12
+edges = 27
+vertices = 18
+genus = 0
+volume = 305481.617482087
+area = 38799.460606605986
+centroid = [-3.0343513196761496, -0.00000000002707449842637247, 20.525718438094994]

@@ -927,6 +927,22 @@ The check is what makes the reading safe: a piece read wrongly is larger than it
 | a ball and a column standing on it, whose reading by features gives no image (fuzz layout 1/105: the end of a wide column partly in the ball) | the ball; the column with its start and end | the union of the moved ball or column with the other |
 | an L-shaped block | one piece: the Faces across the concave Edge hang together over the sides that both parts share | not taken, as above |
 
+#### An inward cap that crosses the opposite rim
+
+A solid with two planar ends can have curved walls. When one end advances inward, the two rims may intersect on a wall. Continuing both complete rims would make a Loop cross itself. After the ordinary skin and the decomposition fail, use the wall whose Loop failed to distinguish the two kinds of motion.
+
+| Wall motion | Candidate moving cap | Temporary Body |
+|---|---|---|
+| Stationary | The only Face with a nonidentity image | Copy the solid with the names of its image |
+| Inward offset shared with all the walls | The only Face across from the single stationary end | Offset the walls between the original planes |
+| Any other motion | None | Keep the original failure |
+
+Each end must have one simple Loop. At each rim Edge the midpoint must have convex dihedral angle. Both rims must border exactly the same set of walls, covering every other Face. The two outward normals must make an obtuse angle or be opposed. The moving cap keeps its normal and must move strictly inward. The failed wall determines which row applies independently of Face order.
+
+Intersect the temporary Body with the material side of the final plane using the same cut as for a tilted prism. The cut may leave disconnected regions on one Surface. Keep the name of the moving cap on the cut. The temporary Body and cutting solid are consumed even on failure. Two ordered sets of walls need linear storage and O(E log F) construction for E rim Edges and F Faces. The geometric work is one copy or skin and one Boolean intersection.
+
+For the [hollow Loft](../kernel/parts/bugs/hollow-a-loft-until-the-inner-cap-cuts-the-opening.test.toml), at 16 mm both rims are disjoint. At 17 mm the cavity wall has split into two Faces. The [Hollow construction](hollow.md#an-opening-that-cuts-the-inner-cap) uses this trimmed cavity as its tool.
+
 #### A straight prism with a tilted end
 
 A prism may have a nonconvex section or holes. When the tilted end cuts the opposite end, two Edges formerly on different Loops of a wall can cross. A single section of the old wall may even become two Faces. The [construction for a tilted end](../kernel/crates/operations/src/sides.rs) applies when the skin and the readings by pieces or their union have given no result.

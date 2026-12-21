@@ -1468,7 +1468,15 @@ fn regularized(
         }
         Err(error) => error,
     };
-    decomposed(world, body, caps, images, name, reading, extent)?.ok_or(SolidOffsetError::Skin(failure))
+    if let Some(result) = decomposed(world, body, caps, images, name, reading, extent)? {
+        return Ok(result);
+    }
+    if let SkinError::LoopsPass(wall) = failure
+        && let Some(result) = sides::clipped_end(world, body, wall, images, name)
+    {
+        return Ok(result);
+    }
+    Err(SolidOffsetError::Skin(failure))
 }
 
 /// The solid `body`, a skin as it is built, with its shells combined: itself where it has one shell. The skin keeps

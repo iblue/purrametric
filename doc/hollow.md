@@ -264,6 +264,10 @@ In the plane, a piece of a contour whose offset keeps no length fails the wall o
 
 **A Face of the image bounds its region as before.** The plan sees the Loops of a Face that keep their Lanes; where Edges of a gap are drawn together, the Loops are seen as they are built (`unwound`, after the skin and after a patch is built): the windings of the Loops of a Face around its Surface, in sum, along a direction no pole closes, are those of the Face before (a closed curve keeps its turns while it moves on the Surface), and on a Surface without a pole it has no more outer Loops, no more holes and no more Loops that enclose nothing than before (a Loop keeps the Face on its left; one may close and vanish, none turns into the other kind). Where an image does not, the skin or the patch fails with `LoopsPass`: the side of a column that starts in a ball, left open below where the ball is taken away, would wind around its cylinder (2/182); the end of a column whose side moves in past its axis would bound the disc inside the ball from the other side, or along one arc twice (1/98).
 
+### An opening that cuts the inner cap
+
+If the plane of the opening and the opposite cap are oblique, advancing the cap can put part of its rim beyond the opening while the rest of the cavity still has positive depth. In the [rounded Loft with oblique ends](../kernel/parts/bugs/hollow-a-loft-until-the-inner-cap-cuts-the-opening.test.toml) the boundary of the inner cap passes about 2.52 mm beyond the opening at a wall thickness of 20 mm. The [cut by the inner plane](local-face-operations.md#an-inward-cap-that-crosses-the-opposite-rim) keeps just the material side of that plane in the cavity tool. The difference leaves one solid, including the region where no cavity reaches the opening.
+
 ### A lens that passes the opening
 
 A round can leave a narrow Face between its smooth contact and a planar opening. As the wall grows inward the whole offset of that Face can move through the plane. Looking for a corner on the displaced Face then fails even though the round itself intersects the plane.

@@ -636,6 +636,103 @@ pub(crate) fn grow_end(world: &mut World, end: FaceId, image: &FaceImage) -> Opt
     world.body(one).crossing_faces().is_none().then_some(one)
 }
 
+/// The walls joining a single planar cap to the other end of the solid. Both rims
+/// must be convex where they meet the walls, so the caps bound the material from outside.
+fn walls_at(cap: FaceRef<'_>) -> Option<BTreeSet<FaceId>> {
+    if cap.loops().count() != 1 || !cap.has_simple_boundary() {
+        return None;
+    }
+    cap.lanes()
+        .map(|lane| {
+            let edge = lane.edge();
+            if !matches!(edge.convexity((edge.t0() + edge.t1()) / 2.0), Convexity::Convex(_)) {
+                return None;
+            }
+            Some(lane.partner()?.face().id())
+        })
+        .collect()
+}
+
+/// The image of a Body between two planar ends when the inward movement of one end
+/// makes its rim cross the other on `wall`. Form the walls between the original planes
+/// and trim them by the moved plane. The cut may leave several Faces of one wall.
+///
+/// # Preconditions
+/// The images cover the solid, `wall` belongs to it and `name` names its cells.
+///
+/// # Errors
+/// Returns None unless the same walls join both ends and the construction succeeds.
+/// The walls either keep their places or move by the same inward offset as the end.
+///
+/// # Cost
+/// One pass over the images, two sets of the walls, a copy or a skin of the Body and
+/// a Boolean intersection with the half space of the new end.
+pub(crate) fn clipped_end(
+    world: &mut World,
+    body: BodyId,
+    wall: FaceId,
+    images: &BTreeMap<FaceId, FaceImage>,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+) -> Option<Vec<BodyId>> {
+    let stationary = images.get(&wall)?.is_identity();
+    let mut distinct = images.iter().filter(|(_, image)| image.is_identity() != stationary);
+    let (&one, _) = distinct.next()?;
+    if distinct.next().is_some() {
+        return None;
+    }
+    let walls = walls_at(world.face(one))?;
+    if !walls.contains(&wall) || walls.len() + 2 != images.len() {
+        return None;
+    }
+    let other = *images.keys().find(|&&id| id != one && !walls.contains(&id))?;
+    if walls_at(world.face(other))? != walls {
+        return None;
+    }
+    let (end, open) = if stationary { (one, other) } else { (other, one) };
+    let image = &images[&end];
+    if image.is_on_steps()
+        || (!stationary && (image.base().is_some() || walls.iter().any(|id| !images[id].is_same_as(image))))
+    {
+        return None;
+    }
+
+    let cap = world.face(end);
+    let base = plane_of(cap)?;
+    let normal = base.frame().z() * cap.facing().normal_sign();
+    let rim = world.face(open);
+    let axis = plane_of(rim)?.frame().z() * rim.facing().normal_sign();
+    let (surface, facing) = image.surface_of(cap)?;
+    let Surface::Plane(plane) = &surface else { return None };
+    let front = plane.frame().z() * facing.normal_sign();
+    let bounds = faces_space_box(world.body(body).faces());
+    let size = bounds.diagonal();
+    let displacement = (plane.frame().origin() - base.frame().origin()).dot(normal);
+    if normal.side_within(axis, size, LINEAR_RESOLUTION) != Comparison::Less
+        || !normal.is_same_direction_within(front, size, LINEAR_RESOLUTION)
+        || classify(displacement, LINEAR_RESOLUTION) != Comparison::Less
+    {
+        return None;
+    }
+    let cap_name = name(SkinCell::Face(end, cap.name()));
+    let rest = name(SkinCell::Body);
+    let raw = if stationary {
+        let copy = world.copy_body_mapped(body);
+        crate::solid_offset::name_copy(world, &copy, name);
+        copy.body
+    } else {
+        let walls_only = |id| {
+            if id == end {
+                FaceImage::identity()
+            } else {
+                images[&id].clone()
+            }
+        };
+        crate::skin::solid_skin(world, body, walls_only, name).ok()??.body
+    };
+    let cube = Cube::about(faces_space_box(world.body(raw).faces()));
+    cut_at_end(world, raw, &surface, facing, cube, &cap_name, &rest)
+}
+
 /// The image of a straight prism when just one end is tilted. The walls run along the old normal between
 /// two parallel caps. Continue them past the entire new plane and intersect with the material side of that
 /// plane, so the caps can meet across a nonconvex section or across a hole.
@@ -709,7 +806,21 @@ pub(crate) fn tilted_end(
         }
     };
     let extended = crate::skin::solid_skin(world, body, extend, name).ok()??.body;
-    let Some(Side::Behind(sheet)) = side_of(world, &surface, facing, cube, &cap_name, &rest, &rest) else {
+    cut_at_end(world, extended, &surface, facing, Some(cube), &cap_name, &rest)
+}
+
+/// Keep the material behind the end plane. The temporary Body is consumed even if the cut fails.
+fn cut_at_end(
+    world: &mut World,
+    extended: BodyId,
+    surface: &Surface,
+    facing: Facing,
+    cube: Option<Cube>,
+    cap_name: &Name,
+    rest: &Name,
+) -> Option<Vec<BodyId>> {
+    let Some(Side::Behind(sheet)) = cube.and_then(|cube| side_of(world, surface, facing, cube, cap_name, rest, rest))
+    else {
         world.remove_body(extended);
         return None;
     };
@@ -2330,6 +2441,36 @@ mod tests {
             assert!((volume(&world, one) - volume(&world, body)).abs() < 1e-7 * volume(&world, body));
             assert_valid(&mut world, one);
         }
+    }
+
+    #[test]
+    fn cutting_at_an_inward_end_agrees_with_the_skin_before_the_rims_meet() {
+        // The offset is half the radius of the column, so the inner wall remains regular.
+        const WIDTH: f64 = 5.0;
+        // A tenth of a part per million for independent constructions of the same volume.
+        const RELATIVE_VOLUME: f64 = 1e-7;
+        let mut world = World::new();
+        let (body, end) = column(&mut world);
+        let wall = world
+            .body(body)
+            .faces()
+            .find(|f| plane_of(*f).is_none())
+            .expect("the cylinder")
+            .id();
+        for changed in [&[end][..], &[end, wall][..]] {
+            let map = images(&world, body, changed, &FaceImage::offset(-WIDTH));
+            let cut = clipped_end(&mut world, body, wall, &map, &keep).expect("a section of the column");
+            let [one] = cut[..] else { panic!("one solid") };
+            let skin = crate::skin::solid_skin(&mut world, body, |f| map[&f].clone(), keep)
+                .expect("disjoint rims")
+                .expect("material remains");
+            assert_eq!(counts(&world, one), counts(&world, skin.body));
+            let expected = volume(&world, skin.body);
+            assert!((volume(&world, one) - expected).abs() < RELATIVE_VOLUME * expected);
+            assert_valid(&mut world, one);
+        }
+        let outward = images(&world, body, &[end], &FaceImage::offset(WIDTH));
+        assert!(clipped_end(&mut world, body, wall, &outward, &keep).is_none());
     }
 
     #[test]

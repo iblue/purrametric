@@ -1024,6 +1024,39 @@ fn the_contact_beside_a_tangent_end_keeps_the_same_faces_as_its_radius_changes()
     assert_faces(&points, |_| FACES);
 }
 
+/// Rebuild the final Hollow with each wall thickness and check the volume of the single solid.
+fn growing_wall(case: &str, thicknesses: &[f64]) -> Vec<SweepPoint> {
+    let test = part_test(case);
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_file(&test, thicknesses, |file, d| {
+            let features = file["features"].as_array_mut().expect("feature list");
+            let shell = features.last_mut().expect("the final Hollow");
+            assert_eq!(shell["type"], "hollow");
+            shell["thickness"] = d.into();
+        })
+        .expect("a Hollow at each thickness");
+    assert_builds_following(&points, 1, Volume::Rises);
+    points
+}
+
+#[test]
+fn the_ends_of_a_rounded_loft_meet_across_one_wall_of_the_cavity() {
+    // At 16 mm the two rims are disjoint. The next millimetre splits the inner wall
+    // and the two pieces remain separate through the rest of the sweep.
+    const DISJOINT: f64 = 16.0;
+    const THICKNESSES: [f64; 7] = [DISJOINT, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0];
+    // Six outer Faces including the opening plane and five inner Faces before the split.
+    const FACES: u32 = 11;
+    let points = growing_wall("bugs/hollow-a-loft-until-the-inner-cap-cuts-the-opening", &THICKNESSES);
+    assert_faces(&points, |d| {
+        if pm_numerics::equal_exact(&d, &DISJOINT, "the first of the fixed input thicknesses") {
+            FACES
+        } else {
+            FACES + 1
+        }
+    });
+}
+
 #[test]
 fn the_lens_below_a_round_disappears_when_its_contact_passes_the_opening() {
     // At 2.665 mm the offset contact has a short arc above the opening. The next
@@ -1033,16 +1066,7 @@ fn the_lens_below_a_round_disappears_when_its_contact_passes_the_opening() {
     const THICKNESSES: [f64; 4] = [LAST_LENS, LAST_LENS + MICROMETRE, 3.0, 11.0];
     // Sixteen outer Faces including the opening plane, and fourteen inside after losing the lens.
     const FACES: u32 = 30;
-    let test = part_test("bugs/hollow-a-rounded-loft-past-a-lens-at-the-opening");
-    let points = TestRunner::new(repository_parts(), Timing::Reported)
-        .sweep_file(&test, &THICKNESSES, |file, d| {
-            let features = file["features"].as_array_mut().expect("feature list");
-            let shell = features.last_mut().expect("the final Hollow");
-            assert_eq!(shell["type"], "hollow");
-            shell["thickness"] = d.into();
-        })
-        .expect("a Hollow at each thickness");
-    assert_builds_following(&points, 1, Volume::Rises);
+    let points = growing_wall("bugs/hollow-a-rounded-loft-past-a-lens-at-the-opening", &THICKNESSES);
     assert_faces(&points, |d| {
         if pm_numerics::equal_exact(&d, &LAST_LENS, "the first of the fixed input thicknesses") {
             FACES + 1
