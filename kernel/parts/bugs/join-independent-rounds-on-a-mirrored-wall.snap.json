@@ -1,0 +1,298 @@
+{
+  "test": "bugs/join-independent-rounds-on-a-mirrored-wall",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 88,
+      "edges": 201,
+      "vertices": 115,
+      "genus": 0,
+      "volume": 2919.168760308666,
+      "area": 1171.7511437867647,
+      "centroid": [
+        -3.1292725740886586e-8,
+        -1.4398284778759087,
+        5.097203389286474
+      ],
+      "min": [
+        -15.999691365481409,
+        -19.046265962968548,
+        -0.9407672804362983
+      ],
+      "max": [
+        15.984506150366972,
+        12.937939488276777,
+        10.000010000011002
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Around(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1))))›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Around(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)))›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Around(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1))))›), Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 3), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 12)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 6), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 6), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 10), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 10), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 4›), Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 10), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 5)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 4›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›), Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 10), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 5)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 4›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 11), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 4›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 11), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 6›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 12), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 6›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Around(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)))›), Subd 1 · Patch(Subd 1 / CageVertex 20, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 7)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 6›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›), Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 12), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6)))›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 6›) ‹Fillet 1: Twin, Around(Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 9), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 7)))›",
+        "Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Around(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))›)",
+        "Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Around(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)))›)",
+        "Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Around(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))›), Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 3), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 12)))›",
+        "Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Rank 2›), Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 12)))›",
+        "Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Around(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)))›), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 12))›",
+        "Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))) ‹TrimSurface 2: Twin, Rank 1›), Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 12))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Around(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))›)",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Around(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1))))›)",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Around(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))›), Subd 1 · Patch(Subd 1 / CageVertex 20, Subd 1 / CageFace 7))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 2›), Subd 1 · FaceCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 6))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 1: Twin, Around(Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 7))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 1›), Subd 1 · FaceCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 6))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 2›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 3›), Subd 1 · FaceCap(Subd 1 / CageVertex 11, Subd 1 / CageFace 6))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 3›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 2›), Subd 1 · FaceCap(Subd 1 / CageVertex 11, Subd 1 / CageFace 6))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 3›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 4›), Subd 1 · Patch(Subd 1 / CageVertex 10, Subd 1 / CageFace 5))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 4›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 3›), Subd 1 · Patch(Subd 1 / CageVertex 10, Subd 1 / CageFace 5))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 4›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 5›), Subd 1 · FaceCap(Subd 1 / CageVertex 10, Subd 1 / CageFace 4))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 5›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 4›), Subd 1 · FaceCap(Subd 1 / CageVertex 10, Subd 1 / CageFace 4))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 5›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 6›), Subd 1 · FaceCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 4))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 6›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Around(Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1))))›), Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 12))›",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 6›) ‹Fillet 1: Twin, Around(Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))) ‹TrimSurface 2: Twin, Rank 5›), Subd 1 · FaceCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 4))›",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1))",
+        "PlanarSurface 1 · Face(Extrude 1 · EndEdge(Sketch 1 / InterpolatingSpline 1), Mirror 1 · Copy(Extrude 1 · EndEdge(Sketch 1 / InterpolatingSpline 1)), Merged(Extrude 1 · EndEdge(Sketch 1 / Line 1), Mirror 1 · Copy(Extrude 1 · EndEdge(Sketch 1 / Line 1))))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 10, Subd 1 / CageFace 4)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 11, Subd 1 / CageFace 6)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 12, Subd 1 / CageFace 6)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 13)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 13, Subd 1 / CageFace 4)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 14, Subd 1 / CageFace 6)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 14, Subd 1 / CageFace 9)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 21, Subd 1 / CageFace 6)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 21, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 22, Subd 1 / CageFace 6)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 22, Subd 1 / CageFace 9)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 22, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 22, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 9))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 23, Subd 1 / CageFace 13)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 23, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 13))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 24, Subd 1 / CageFace 9)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 24, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 9))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 25, Subd 1 / CageFace 4)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 25, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 26, Subd 1 / CageFace 13)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 26, Subd 1 / CageFace 4)",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 26, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 13))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 26, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4))",
+        "Subd 1 · FaceCap(Subd 1 / CageVertex 6, Subd 1 / CageFace 4)",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 10), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 11), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 12), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 13), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 13))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 13), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 14), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 6))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 14), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 9))",
+        "Subd 1 · FaceCap(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 6), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 4))",
+        "Subd 1 · Patch(Subd 1 / CageVertex 10, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 13, Subd 1 / CageFace 5)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 13, Subd 1 / CageFace 8)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 / CageFace 12)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 2, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 12))",
+        "Subd 1 · Patch(Subd 1 / CageVertex 20, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 20, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 7))",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 / CageFace 8)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 23, Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 8))",
+        "Subd 1 · Patch(Subd 1 / CageVertex 3, Subd 1 / CageFace 12)",
+        "Subd 1 · Patch(Subd 1 / CageVertex 9, Subd 1 / CageFace 7)",
+        "Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 10), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 5))",
+        "Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 13), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 5))",
+        "Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 13), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 8))",
+        "Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 3), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 12))",
+        "Subd 1 · Patch(Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageVertex 9), Subd 1 · Copy(Subd 1 / Instance 1, Subd 1 / CageFace 7))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 3103,
+        "LeafCopies": 5,
+        "NewtonSolves": 82,
+        "NewtonSteps": 210,
+        "Projections": 112,
+        "SurfaceEvaluations": 3200
+      }
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 374,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 5,
+        "MatrixRounds": 46,
+        "NewtonSolves": 56,
+        "NewtonSteps": 42,
+        "Projections": 62
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 250,
+        "MatrixRounds": 8,
+        "Projections": 14,
+        "QuadratureIntervals": 12,
+        "SurfaceEvaluations": 104
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CurveEvaluations": 183,
+        "SurfaceEvaluations": 104
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "BandParts": 12,
+        "CandidatePairs": 84,
+        "Classifications": 8,
+        "CurveEvaluations": 11057,
+        "CurveSurfaceIntersections": 27,
+        "FaceIntersections": 2,
+        "Fits": 2,
+        "LeafCopies": 26,
+        "MatrixRounds": 8,
+        "NewtonSolves": 378,
+        "NewtonSteps": 282,
+        "Projections": 586,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 8814,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "BandParts": 9,
+        "CandidatePairs": 211,
+        "Classifications": 81,
+        "CurveEvaluations": 67419,
+        "CurveSurfaceIntersections": 107,
+        "FaceIntersections": 50,
+        "IsolationParts": 2340,
+        "LeafCopies": 146,
+        "MarchingSteps": 221,
+        "NewtonSolves": 4026,
+        "NewtonSteps": 5719,
+        "Projections": 957,
+        "RootSteps": 399,
+        "SubdivisionPairs": 220,
+        "SurfaceEvaluations": 74318,
+        "SurfaceIntersections": 50
+      }
+    },
+    {
+      "feature": "TrimSurface 2",
+      "counters": {
+        "BandParts": 53,
+        "CandidatePairs": 259,
+        "Classifications": 56,
+        "CurveEvaluations": 167150,
+        "CurveSurfaceIntersections": 127,
+        "FaceIntersections": 50,
+        "Fits": 20,
+        "IsolationParts": 432,
+        "LeafCopies": 23,
+        "MarchingSteps": 14,
+        "MatrixRounds": 492,
+        "NewtonSolves": 8685,
+        "NewtonSteps": 12969,
+        "NotConverged": 2,
+        "Projections": 2050,
+        "RootSteps": 121,
+        "SubdivisionPairs": 282,
+        "SurfaceEvaluations": 174375,
+        "SurfaceIntersections": 50
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 594,
+        "NewtonSolves": 32,
+        "NewtonSteps": 20,
+        "Projections": 108,
+        "SurfaceEvaluations": 49
+      }
+    },
+    {
+      "feature": "Knit 2",
+      "counters": {
+        "BandParts": 6,
+        "CandidatePairs": 60,
+        "CurveEvaluations": 8626,
+        "CurveSurfaceIntersections": 9,
+        "LeafCopies": 13,
+        "NewtonSolves": 192,
+        "NewtonSteps": 151,
+        "Projections": 240,
+        "RootSteps": 4,
+        "SurfaceEvaluations": 7457
+      }
+    },
+    {
+      "feature": "Knit 3",
+      "counters": {
+        "BandParts": 21,
+        "CandidatePairs": 508,
+        "Classifications": 2,
+        "CurveEvaluations": 64144,
+        "CurveSurfaceIntersections": 115,
+        "FaceIntersections": 24,
+        "LeafCopies": 151,
+        "NewtonSolves": 3953,
+        "NewtonSteps": 5088,
+        "NotConverged": 5,
+        "Projections": 2234,
+        "RootSteps": 113,
+        "SubdivisionPairs": 56,
+        "SurfaceEvaluations": 62293,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 3095,
+        "Classifications": 308,
+        "CurveEvaluations": 236194,
+        "CurveSurfaceIntersections": 312,
+        "Fits": 256,
+        "IsolationParts": 654,
+        "LeafCopies": 201,
+        "MarchingSteps": 584,
+        "MatrixRounds": 3172,
+        "NewtonSolves": 19151,
+        "NewtonSteps": 21058,
+        "NotConverged": 45,
+        "Projections": 12203,
+        "QuadratureIntervals": 38,
+        "RootSteps": 4648,
+        "SurfaceEvaluations": 262662,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

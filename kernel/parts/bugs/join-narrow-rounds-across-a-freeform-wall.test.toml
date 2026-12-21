@@ -1,0 +1,12 @@
+description = "Carry a narrow Fillet over a join between Edges on a freeform wall. The two incident rolls share the section at the original Vertex station."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 591294.8100871063
+area = 51663.15358982643
+centroid = [0.000002966857018755232, 0.626260711379737, 18.335441699713524]

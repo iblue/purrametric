@@ -9109,11 +9109,13 @@ impl<'w> Builder<'w> {
                     let t = [traced[j].range.0, traced[j].range.1][kj];
                     let shared_use = piece.shared_section(u, &traced[j], t, curve, same);
                     closings[k] = vec![shared_use.clone()];
-                    let changes = (0..2).any(|side| {
-                        let other = if same { side } else { 1 - side };
-                        piece.supports[side] != traced[j].supports[other]
-                            || piece.rolls_on[side] != traced[j].rolls_on[other]
-                    });
+                    // Separate Edges can carry independently fitted rolls even on the same supports.
+                    let changes = piece.edge != traced[j].edge
+                        || (0..2).any(|side| {
+                            let other = if same { side } else { 1 - side };
+                            piece.supports[side] != traced[j].supports[other]
+                                || piece.rolls_on[side] != traced[j].rolls_on[other]
+                        });
                     // Where the curve ends at an apex, that is the end of this piece on the side of the fold too.
                     let end_at = |side: usize| match fold {
                         Some(f) if f.side == side => (f.position, piece.contact_tolerance(side)),

@@ -371,3 +371,9 @@ When both sections pass these checks, the builder closes them together at their 
 When the two bands meet at the rim of both supports, each contact walk locates its own end. The [mitre construction](../kernel/crates/operations/src/blend/cap.rs) uses one Edge crossing for the shared Curve. When both walks end on that same Edge, the two uses of the Curve take the crossing as their common centre and parameter. Its tolerance must contain the crossing and the two walk results, each with its own uncertainty. The join to the shared Curve then measures the displacement from that same centre on both sides. A difference between walks enters the bound only once.
 
 This requires two distance evaluations and constant storage per such corner. A Vertex, a continuation beyond the rim or a cap walking over another Face keeps its own location. The usual local tolerance limit applies to every resulting corner.
+
+## A shared section between independent rolls
+
+A change of guide Edge can separate two fits even when the supports are identical on both sides of the section. The [roll trace](../kernel/crates/operations/src/blend/trace.rs) treats this like a change of support or of rolling constraint. Measure the shared Curve on the second blend, bound its deviation over the full interval and enclose both ends of the Lane and both contact ends in the corner tolerances. An unverified interval or a required tolerance above the local limit prevents the join.
+
+The proof travels with the Lane to the sheet check. The cost is one adaptive interval verification per shared section and constant work at the corners. A split of the same roll on the same supports with unchanged constraints keeps its original tolerance.

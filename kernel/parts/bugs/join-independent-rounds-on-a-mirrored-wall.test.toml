@@ -1,0 +1,12 @@
+description = "Propagate a Fillet over two selected Edges of a trimmed mirrored wall. Two independent fits reach a common section on the same pair of supports."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 88
+edges = 201
+vertices = 115
+genus = 0
+volume = 2919.168760308666
+area = 1171.7511437867647
+centroid = [-0.000000031292725740886586, -1.4398284778759087, 5.097203389286474]
