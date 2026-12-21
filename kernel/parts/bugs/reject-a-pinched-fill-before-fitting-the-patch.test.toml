@@ -1,0 +1,63 @@
+description = "The open chain ends against the interior of a curved Edge. Closing it gives a pinched boundary with no simple domain."
+
+[fails]
+feature = "MeowNurbs 3"
+error = "Operation.Meow.NoDomain"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 8238.147725986626
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹TrimSurface 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1) ‹TrimSurface 1: Piece, Rank 2›)›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 8238.147725328039
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 24841.021379982798
+
+[[bodies]]
+name = "MeowNurbs 2 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 1928.9423267525276
+
+[[bodies]]
+name = "Mirror 1 · Copy(MeowNurbs 2 · Body())"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 1928.9423267525276
+
+[[bodies]]
+name = "Extrude 8 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 1199.999999947856
+
+# Keep validation of this five-Edge selection within a tenth of a second for interactive preview.
+[budget.time_ms]
+"MeowNurbs 3" = 100
