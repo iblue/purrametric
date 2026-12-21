@@ -1001,7 +1001,7 @@ pub trait SurfaceEval {
     /// ([`crate::approximation::second_derivative_bounds`]), the largest over the spans. Within a span the second
     /// derivatives are Lipschitz with the bounds of the third ones; across the line between two spans they may jump
     /// (where the extension of a NURBS beyond its knots is C2, and one order lower on an offset of it), and are bounded
-    /// on either side. A span without width adds nothing: the spans beside it hold its line. Empty where the surface has
+    /// on either side. A line or point is itself covered by the spans in it. Empty where the surface has
     /// no bounds of the third derivatives over a span. `of_region`, where the caller has them, are the bounds of the
     /// higher derivatives of the surface over `region` itself ([`SurfaceEval::higher_derivative_bounds`]): where
     /// `region` is one span of the surface, they are those of that span, taken instead of asking the surface again.
@@ -1018,26 +1018,19 @@ pub trait SurfaceEval {
         region: Box2,
         of_region: Option<&HigherDerivativeBounds>,
     ) -> Option<[UpperBound; 3]> {
-        let (us, vs) = self.spans(region);
-        let wide =
-            |w: &[f64]| compare_exact(w[0], w[1], "the bounds of a span as the surface gives them") == Ordering::Less;
         let mut largest = [UpperBound::ZERO; 3];
-        for u in us.windows(2).filter(|w| wide(w)) {
-            for v in vs.windows(2).filter(|w| wide(w)) {
-                let span = Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
-                let higher = match of_region {
-                    Some(bounds) if equal_exact(&span, &region, "a span of the region against the region itself") => {
-                        *bounds
-                    }
-                    _ => self.higher_derivative_bounds(span)?,
-                };
-                let middle = span.center();
-                let (a, b) = crate::approximation::half_widths(span, middle);
-                let at = self.derivatives(middle.x, middle.y, 2);
-                let second =
-                    crate::approximation::second_derivative_bounds(&at, higher.third, a, b).map(UpperBound::new);
-                largest = std::array::from_fn(|k| largest[k].larger(second[k]));
-            }
+        for span in self.span_regions(region) {
+            let higher = match of_region {
+                Some(bounds) if equal_exact(&span, &region, "a span of the region against the region itself") => {
+                    *bounds
+                }
+                _ => self.higher_derivative_bounds(span)?,
+            };
+            let middle = span.center();
+            let (a, b) = crate::approximation::half_widths(span, middle);
+            let at = self.derivatives(middle.x, middle.y, 2);
+            let second = crate::approximation::second_derivative_bounds(&at, higher.third, a, b).map(UpperBound::new);
+            largest = std::array::from_fn(|k| largest[k].larger(second[k]));
         }
         Some(largest)
     }
@@ -2134,6 +2127,22 @@ mod tests {
 
     fn frame() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")
+    }
+
+    #[test]
+    fn second_derivative_bounds_cover_parameter_lines_and_single_points() {
+        let surface = Torus::new(frame(), 5.0, 2.0);
+        let point = Vec2::new(0.5, 0.75);
+        for reach in [Vec2::ZERO, Vec2::X, Vec2::Y] {
+            let region = Box2::new(point - reach, point + reach);
+            let d = surface.derivatives(point.x, point.y, 2);
+            let second = surface.second_partial_bounds(region, None).expect("smooth torus");
+            for (i, bound) in second.into_iter().enumerate() {
+                let length = d.at(2 - i, i).length();
+                assert!(length > 0.0 && length <= bound.value());
+            }
+            crate::test_support::check_partial_bounds(&surface, region);
+        }
     }
 
     #[test]

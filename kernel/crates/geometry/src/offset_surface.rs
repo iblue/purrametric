@@ -308,15 +308,6 @@ fn partial_of<const N: usize>(vector: &Jet3<Jet<f64, N>, N>, i: usize, j: usize)
     std::array::from_fn(|c| vector.coordinate(c).derivative(i).derivative(j))
 }
 
-/// The ranges between neighbouring boundaries of the spans of one direction ([`SurfaceEval::spans`]); for one
-/// boundary, a range of one value, that range of no width.
-fn between(spans: &[f64]) -> Vec<(f64, f64)> {
-    match spans {
-        [a] => vec![(*a, *a)],
-        _ => spans.windows(2).map(|w| (w[0], w[1])).collect(),
-    }
-}
-
 /// The one or two halves of [lo, hi] and how many: one, the range itself, where it is a sliver ([`is_sliver`]), which
 /// is not divided further.
 fn halves(lo: f64, hi: f64) -> ([(f64, f64); 2], usize) {
@@ -431,25 +422,9 @@ impl OffsetSurface {
     /// assert!(!OffsetSurface::on(base, -2.0).unwrap().is_regular_over(region));
     /// ```
     pub fn is_regular_over(&self, region: Box2) -> bool {
-        self.spans_in(region)
-            .into_iter()
+        self.base
+            .span_regions(region)
             .all(|span| self.is_regular_over_piece(span, OFFSET_REGULARITY_HALVINGS))
-    }
-
-    /// The parts of `region` within the spans of the base ([`SurfaceEval::spans`]): within each the base is smooth,
-    /// and it has its enclosures.
-    ///
-    /// # Cost
-    /// The spans of the base; two allocations and that of the parts.
-    fn spans_in(&self, region: Box2) -> Vec<Box2> {
-        let (us, vs) = self.base.spans(region);
-        let (pu, pv) = (between(&us), between(&vs));
-        pu.iter()
-            .flat_map(|&(u0, u1)| {
-                pv.iter()
-                    .map(move |&(v0, v1)| Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
-            })
-            .collect()
     }
 
     /// [`OffsetSurface::is_regular_over`] over a piece of one span of the base, halved up to `halvings` times.
@@ -844,7 +819,7 @@ impl SurfaceEval for OffsetSurface {
     /// ([`OFFSET_BOUND_QUARTERINGS`]). Empty where the base has no bounds over a span.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let mut largest = [UpperBound::ZERO; 2];
-        for span in self.spans_in(region) {
+        for span in self.base.span_regions(region) {
             let over = self.regional_bounds(span)?.first;
             largest = std::array::from_fn(|k| largest[k].larger(over[k]));
         }
