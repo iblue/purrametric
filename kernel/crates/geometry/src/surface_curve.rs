@@ -310,7 +310,8 @@ impl SurfaceCurve {
     }
 
     /// The parameters in [t0, t1] (closed) at which a derivative of the curve may jump, ascending, each with the order
-    /// of the lowest such derivative: those of its curve in the parameter plane ([`PCurve::joints`]) and those where it
+    /// of the lowest such derivative. The search is restricted to the domain of the PCurve even when the requested
+    /// interval extends past a bounded end. It includes the joints of the PCurve ([`PCurve::joints`]) and those where it
     /// meets a joint line of its surface ([`SurfaceEval::singularities`]). A boundary of its spans
     /// ([`CurveEval::spans`]) at which the curve in the parameter plane lies on such a line, within the parameter
     /// resolution, is a joint of the order of the line; a span whose box in the parameter plane
@@ -325,6 +326,10 @@ impl SurfaceCurve {
     /// The joints of the curve in the parameter plane and the singular lines of the surface over its box; where the
     /// surface has joint lines there, the spans of the curve and per span its box and two searches of the lines.
     pub fn joints(&self, t0: f64, t1: f64) -> Vec<(f64, usize)> {
+        let Some(range) = self.pcurve.domain(t0, t1).range else {
+            return Vec::new();
+        };
+        let (t0, t1) = range.ends();
         let mut out = self.pcurve.joints(t0, t1);
         let mut lines = self.surface.singularities(self.pcurve.reached_box(t0, t1));
         lines.retain(|line| line.joint_order().is_some());
@@ -1997,6 +2002,19 @@ mod tests {
         PCurve::Nurbs2(std::sync::Arc::new(
             NurbsCurve2::new(knots, points, Vec::new()).expect("a line"),
         ))
+    }
+
+    #[test]
+    fn a_joint_search_across_bounded_ends_uses_only_the_defined_part_of_the_pcurve() {
+        let PCurve::Nurbs2(line) = along_u(vec![0.0, 0.0, 0.0, 0.0, 3.0, 3.0, 3.0, 3.0]) else {
+            unreachable!("the line is a cubic");
+        };
+        let limited = (*line).clone().bounded([crate::DomainLimit::EndOfData; 2]);
+        let curve = SurfaceCurve::new(three_spans(), PCurve::Nurbs2(Arc::new(limited)));
+        let joints = curve.joints(0.0, 3.0);
+        assert!(joints.iter().any(|&(at, _)| at == 1.0));
+        assert_eq!(curve.joints(-1.0, 4.0), joints);
+        assert!(curve.joints(4.0, 5.0).is_empty());
     }
 
     #[test]
