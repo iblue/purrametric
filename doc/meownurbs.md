@@ -89,9 +89,11 @@ Over a rectangle every edge runs along a line of the grid: the boundary row of c
 
 **Rule: a fill is accepted when it meets its conditions within their tolerances, wherever no relief applies, and when it does not fold. Otherwise the feature fails with the piece where it misses.**
 
-- **Position:** the largest distance of an edge from the fill. The edges of the fill keep their curves; their tolerance is the measured distance (a tolerant edge), and it must stay below the tolerance of the fill (open point 2).
+- **Position.** The Edges keep their spatial Curves. The fitted PCurves describe the feet of those Curves on the fill. The tolerance accounts for both the fit of each PCurve and the distance of the boundary from the Surface.
 - **G1 to G3** outside the reliefs, measured as Evaluate › Continuity measures them.
 - **Folds:** the normal of the fill turns over between neighboring points of a grid finer than its spans (a fold turns it by half a turn within one step, a sound fill by a few degrees).
+
+For a sampled distance the kernel reserves a margin of half that distance for variation between samples. If the estimate including this margin exceeds the local tolerance limit, the kernel checks the separation between every spatial Curve and its PCurve on the Surface over the full interval. It bounds the discrepancy on each smooth interval and subdivides inconclusive intervals. The largest verified bound supplies the tolerance shared by the boundary. An interval that cannot be verified within the limit gives `OffEdges` before the kernel creates any topology. Verification takes a pair of derivative evaluations per interval and a depth-first stack.
 
 The grid is refined while it misses the tolerances and has not reached its largest size; the best grid is the one that misses least.
 

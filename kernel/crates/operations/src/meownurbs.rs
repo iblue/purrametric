@@ -37,7 +37,9 @@ use pm_geometric_algorithms::{
 use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact, larger_tolerance};
+use pm_numerics::{
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec3, compare_exact, exceeds_local_tolerance, larger_tolerance,
+};
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::align::aligned;
@@ -648,7 +650,7 @@ fn built(
     name: &mut impl FnMut(MeowCell<'_>) -> Name,
 ) -> Result<BodyId, MeowError> {
     let surface = Surface::Nurbs(std::sync::Arc::new(fill.surface));
-    let gap = GAP_MARGIN * fill.deviation;
+    let mut gap = GAP_MARGIN * fill.deviation;
     // the curves on the fill, per part
     let mut pcurves: Vec<Option<(PCurve, f64)>> = vec![None; parts.len()];
     for chain in chains {
@@ -658,11 +660,11 @@ fn built(
             // closed B-spline) runs over its whole range and gets a curve in the parameter plane that ends where it
             // starts, up to the winding.
             let closed = chain.len() == 1 && p.curve.period().is_some();
-            let laid = p
+            let (pcurve, deviation) = p
                 .curve
                 .pcurve_on(&surface, p.t0, p.t1, closed)
                 .map_err(|_| MeowError::Fill(MeowFailure::Surface))?;
-            pcurves[part] = Some(laid);
+            pcurves[part] = Some((pcurve, GAP_MARGIN * deviation));
         }
     }
     // (the tolerant edges and vertices the fill needs, within the largest local tolerance: what an operation creates
@@ -670,14 +672,21 @@ fn built(
     let widest = pcurves
         .iter()
         .flatten()
-        .fold(gap, |m, (_, deviation)| m.max(GAP_MARGIN * deviation));
-    if compare_exact(
-        widest,
-        MAX_LOCAL_TOL,
-        "a tolerance the fill needs against the bound of the model: the bound is the contract",
-    ) == Ordering::Greater
-    {
-        return Err(MeowError::Fill(MeowFailure::OffEdges));
+        .fold(gap, |m, (_, tol)| larger_tolerance(m, *tol));
+    if exceeds_local_tolerance(widest) {
+        // The margin covers separation between samples. If it exceeds the budget, bound the actual
+        // separation of every Curve and its fitted PCurve over the entire interval instead.
+        let allowed = Range::new(LINEAR_RESOLUTION, MAX_LOCAL_TOL);
+        gap = LINEAR_RESOLUTION;
+        for (part, laid) in parts.iter().zip(&mut pcurves) {
+            if let Some((pcurve, tol)) = laid {
+                *tol = part
+                    .curve
+                    .verified_on_surface(&surface, pcurve, part.t0, part.t1, allowed)
+                    .map_err(|_| MeowError::Fill(MeowFailure::OffEdges))?;
+                gap = larger_tolerance(gap, *tol);
+            }
+        }
     }
     let facing = if fill.outward { Facing::Outward } else { Facing::Inward };
     let mut sources: Vec<Name> = parts.iter().map(|p| p.source.clone()).collect();
@@ -703,10 +712,10 @@ fn built(
         for k in 0..n {
             let (part, forward) = chain[k];
             let p = &parts[part];
-            let (pcurve, deviation) = pcurves[part].clone().expect("laid");
+            let (pcurve, laid_tolerance) = pcurves[part].clone().expect("laid");
             let (from, to) = (vertices[k], vertices[(k + 1) % n]);
             let (start, end) = if forward { (from, to) } else { (to, from) };
-            let tol = p.tol.max(GAP_MARGIN * deviation).max(gap).max(LINEAR_RESOLUTION);
+            let tol = pm_numerics::largest_tolerance([p.tol, laid_tolerance, gap, LINEAR_RESOLUTION]);
             let edge = world.add_edge(
                 p.curve.clone(),
                 p.t0,

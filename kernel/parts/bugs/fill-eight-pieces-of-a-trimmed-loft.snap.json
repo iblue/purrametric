@@ -1,10 +1,7 @@
 {
   "test": "bugs/fill-eight-pieces-of-a-trimmed-loft",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 11,
-    "name": "MeowNurbs 2",
-    "error": "Operation.Meow.OffEdges"
+    "type": "built"
   },
   "bodies": [
     {
@@ -81,6 +78,35 @@
       ],
       "faceNames": [
         "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    },
+    {
+      "name": "MeowNurbs 2 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 8,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 8003.058274409138,
+      "centroid": [
+        0.00018558412713076677,
+        0.00011134644443799857,
+        90.63769510415585
+      ],
+      "min": [
+        -45.5115567084835,
+        -42.9735839307763,
+        79.53022334210874
+      ],
+      "max": [
+        45.511927876737765,
+        42.973806623665176,
+        101.74516686620296
+      ],
+      "faceNames": [
+        "MeowNurbs 2 · Face(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))))"
       ]
     }
   ],
@@ -207,14 +233,14 @@
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 46756,
+        "CurveEvaluations": 59899,
         "Fits": 8,
         "MatrixRounds": 2550,
         "NewtonSolves": 6234,
         "NewtonSteps": 9522,
-        "Projections": 48,
+        "Projections": 224,
         "QuadratureIntervals": 952,
-        "SurfaceEvaluations": 103212
+        "SurfaceEvaluations": 128684
       }
     }
   ]
