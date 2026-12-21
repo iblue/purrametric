@@ -1,0 +1,147 @@
+{
+  "test": "bugs/round-a-tangent-seam-on-a-hollow-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 20,
+      "edges": 48,
+      "vertices": 31,
+      "genus": 0,
+      "volume": 310076.27317937714,
+      "area": 72946.47931851984,
+      "centroid": [
+        0.0007580407545151767,
+        -0.0007264686016523127,
+        48.66030895333323
+      ],
+      "min": [
+        -50.93900719420264,
+        -48.859224251381846,
+        -0.5813911016801588
+      ],
+      "max": [
+        50.93900719419109,
+        48.85922425139147,
+        113.53426574369274
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 2 · Blend(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))), Fillet 2 · Blend(Edge(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))) ‹Fillet 2: Twin, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))›",
+        "Hollow 1 · Offset(Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 671,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 34,
+        "CurveEvaluations": 106845,
+        "FaceIntersections": 4,
+        "IsolationParts": 6378,
+        "LeafCopies": 7,
+        "MarchingSteps": 362,
+        "NewtonSolves": 5273,
+        "NewtonSteps": 7958,
+        "NotConverged": 2,
+        "Projections": 489,
+        "QuadratureIntervals": 128,
+        "RootSteps": 620,
+        "SubdivisionPairs": 4,
+        "SurfaceEvaluations": 160906,
+        "SurfaceIntersections": 16
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 4,
+        "BlendSections": 2398,
+        "Classifications": 94,
+        "CurveEvaluations": 118913,
+        "CurveSurfaceIntersections": 96,
+        "Fits": 34,
+        "IsolationParts": 1688,
+        "LeafCopies": 31,
+        "MarchingSteps": 1014,
+        "MatrixRounds": 2574,
+        "NewtonSolves": 13262,
+        "NewtonSteps": 15551,
+        "NotConverged": 70,
+        "Projections": 5084,
+        "RootSteps": 7613,
+        "SurfaceEvaluations": 122978,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 19,
+        "BlendSections": 558,
+        "Classifications": 65,
+        "CurveEvaluations": 85192,
+        "CurveSurfaceIntersections": 72,
+        "Fits": 46,
+        "IsolationParts": 433,
+        "LeafCopies": 51,
+        "MarchingSteps": 125,
+        "MatrixRounds": 354,
+        "NewtonSolves": 11652,
+        "NewtonSteps": 12729,
+        "NotConverged": 27,
+        "Projections": 12536,
+        "RootSteps": 4076,
+        "SurfaceEvaluations": 43351,
+        "SurfaceIntersections": 6
+      }
+    }
+  ]
+}

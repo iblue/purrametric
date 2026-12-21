@@ -7959,8 +7959,9 @@ struct Beyond {
     runs_out: Option<VertexId>,
 }
 
-/// Ordered hits with the support. A contact owns a point at its end, so that point
-/// does not split it again. It still belongs to the boundary walked across pieces.
+/// Ordered hits with the support. A contact owns its terminal Point and a return within
+/// tolerance to its guide at a tangent end. These hits do not split the contact again.
+/// They still belong to the boundary walked across pieces.
 /// The mask has one entry per hit, established by the search for changes of support.
 #[derive(Default)]
 struct ContactEvents {
@@ -8171,10 +8172,53 @@ fn changes(
                 (true, true) | (false, false) => None,
             }
         };
+        // After entering at a tangent end, the contact may still touch the guide within
+        // tolerance. A return to the inside across the same Lane leaves the strip intact.
+        // Look only at the neighbour of the terminal hit, in either direction of travel.
+        let tangent_touch = |i: usize, hit: &Crossing| {
+            if hit.kind != Transition::Touching
+                || hit.in_a_point()
+                || !hit
+                    .lanes
+                    .iter()
+                    .all(|span| face.lane_at(span.lane).edge().id() == piece.edge)
+            {
+                return false;
+            }
+            let Some(run_outs) = rules.1[piece.chain].run_outs.get(&piece.edge) else {
+                return false;
+            };
+            let edge = world.edge(piece.edge);
+            let adjacent = [(0, i), (1, crossings.len() - 1 - i)].into_iter().any(|(k, distance)| {
+                if distance != 1 || run_outs[k] != Some(RunOut::Tangent) {
+                    return false;
+                }
+                let (end, station, terminal) = if k == 0 {
+                    (a, edge.t0(), &crossings[0])
+                } else {
+                    (b, edge.t1(), &crossings[crossings.len() - 1])
+                };
+                if !same_parameter(end, station)
+                    || from_an_end(terminal) != Some(k)
+                    || terminal.kind != [Transition::Entering, Transition::Leaving][k]
+                {
+                    return false;
+                }
+                // The strip must still close in a single Point at the far end of the hit.
+                let far = [hit.t1, hit.t0][k];
+                if !inside(edge.t0(), edge.t1(), far) {
+                    return false;
+                }
+                let p = edge.curve().eval(far);
+                let width = p.dist(piece.contact_point(0, far)) + p.dist(piece.contact_point(1, far));
+                super::definition::is_point(edge, width)
+            });
+            adjacent && face.classify(contact.on_support.eval((hit.t0 + hit.t1) / 2.0)) == Containment::Inside
+        };
         let mut owned = Vec::with_capacity(crossings.len());
-        for crossing in &crossings {
+        for (i, crossing) in crossings.iter().enumerate() {
             let from_end = from_an_end(crossing);
-            let at_end = !around && is_own_end(crossing, from_end, piece.range);
+            let at_end = !around && (is_own_end(crossing, from_end, piece.range) || tangent_touch(i, crossing));
             owned.push(at_end);
             if at_end {
                 continue;

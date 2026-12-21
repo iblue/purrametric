@@ -411,3 +411,15 @@ Each candidate stores the two original trace parameters, 16 bytes. An oblique se
 The [strip width](../kernel/crates/operations/src/blend/trace.rs) at a regular end is the greater of the two distances from the guide to the contacts. Both Points come from one section solve. At an end classified as a tangent runout the two contacts meet the Vertex, giving zero terminal width even when the section equations there are singular. This applies only to the original endpoint. If trimming or an earlier stop has moved the end, measure the section at the retained station.
 
 The endpoint widths determine the space needed by neighbouring rolls. The strip also needs a width for its own search window. If neither endpoint gives a width above the Edge tolerance, use the section halfway along the retained parameter range for the window. This costs one additional section solve for such a strip and no additional storage per Edge. All contact fits and the final Lane checks still cover the retained intervals.
+
+## A tangent contact returning to the guide
+
+A contact can enter a Face at a tangent runout, stay inside and still touch the Edge being rounded over a short interval. Splitting there would leave the two sides of the strip indistinguishable. Read the ordered crossings from the tangent end, reversing entry and exit when reading from the upper end.
+
+| Evidence | Treatment |
+|---|---|
+| A hit at the terminal Point itself | Keep the hit with the end. |
+| Immediately after entry at the original tangent endpoint, a touching interval lies entirely on Lanes of the guide, its midpoint classifies inside, and the strip still fits in one Vertex at the far end of the interval | Keep that hit with the end too. Both hits remain available for the boundary walk. |
+| A later hit, a different Edge, a resolved strip, or any other classification | Use the ordinary support transition rules. |
+
+The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification per end and side, with constant extra storage.

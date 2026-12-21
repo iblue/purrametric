@@ -1009,6 +1009,22 @@ fn the_contact_of_a_round_follows_the_split_lower_rim_at_the_height_of_the_extru
 }
 
 #[test]
+fn the_contact_beside_a_tangent_end_keeps_the_same_faces_as_its_radius_changes() {
+    // At a millimetre the contact comes back within tolerance of its guide. Sample both sides of that radius.
+    const RADIUS: f64 = 1.0;
+    const STEP: f64 = RADIUS / 10.0;
+    const RADII: [f64; 3] = [RADIUS - STEP, RADIUS, RADIUS + STEP];
+    // The fifteen original Faces and five Faces of the new Fillet.
+    const FACES: u32 = 20;
+    let test = part_test("bugs/round-a-tangent-seam-on-a-hollow-loft");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 2", &RADII)
+        .expect("the part has a second Fillet along the rounded seams");
+    assert_builds_following(&points, 1, Volume::Falls);
+    assert_faces(&points, |_| FACES);
+}
+
+#[test]
 fn the_grip_round_ends_at_the_parting_plane_as_its_contacts_turn_back_beyond_it() {
     // The saved radius, the next two whole millimetres and a larger round whose two contacts
     // intersect again on the far side of the barrel if extended past the plane.

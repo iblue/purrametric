@@ -1,0 +1,12 @@
+description = "Propagate a second Fillet along the rounded seams of a hollow Loft. A short return to the guide within tolerance beside the tangent Vertex keeps both contacts on the original supports."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 20
+edges = 48
+vertices = 31
+genus = 0
+volume = 310076.27317937714
+area = 72946.47931851984
+centroid = [0.0007580407545151767, -0.0007264686016523127, 48.66030895333323]

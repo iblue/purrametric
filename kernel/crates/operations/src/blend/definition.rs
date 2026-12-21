@@ -1599,7 +1599,7 @@ fn closing(e: EdgeRef<'_>, clearance: [f64; 2], convex: bool) -> RunOut {
 ///
 /// # Cost
 /// O(1).
-fn is_point(e: EdgeRef<'_>, width: f64) -> bool {
+pub(super) fn is_point(e: EdgeRef<'_>, width: f64) -> bool {
     let largest = e.largest_tolerance();
     let small = match compare_with_tolerance(width, MIN_FEATURE_FACTOR * largest, largest) {
         Comparison::Less | Comparison::Within => true,
