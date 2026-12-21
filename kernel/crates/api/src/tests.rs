@@ -7458,6 +7458,56 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
 }
 
 #[test]
+fn editing_a_fill_reports_a_continuity_marker_position_on_every_edge_and_surface_sketch_curve() {
+    let mut ui = Ui::new();
+    let (built, _) = part(
+        ui.send(RequestBody::OpenPart {
+            content: include_str!(
+                "../../../parts/meownurbs/a-fill-with-a-small-corner-between-two-pieces-does-not-fold.part.json"
+            )
+            .to_string(),
+            quality: None,
+        }),
+    );
+    let fill = built.features.last().expect("the fill after the Surface Sketch");
+    assert_eq!(fill.status, FeatureStatus::Ok);
+    let FeatureSpec::MeowNurbs { boundary, .. } = &fill.spec else {
+        panic!("the last feature must be a fill");
+    };
+    let ReplyBody::Views { views } = ui.send(RequestBody::FeatureInput {
+        feature: fill.name,
+        quality: None,
+    }) else {
+        panic!("the input to the fill");
+    };
+    let base = views.iter().find(|v| v.kind == ViewKind::Base).expect("input view");
+    let mut on_sketch = 0;
+    for piece in boundary {
+        assert_eq!(piece.continuity, ContinuityLevel::G0);
+        let middle = base
+            .sketches
+            .iter()
+            .flat_map(|s| &s.curves)
+            .find(|c| c.entity == piece.piece)
+            .map(|curve| {
+                on_sketch += 1;
+                curve.middle.expect("a marker on the Surface Sketch")
+            })
+            .or_else(|| {
+                base.faces
+                    .iter()
+                    .flat_map(|f| &f.edges)
+                    .find(|e| e.edge == piece.piece)
+                    .map(|e| e.middle)
+            })
+            .expect("each selected piece has a marker in the input");
+        assert!(middle.into_iter().all(f64::is_finite));
+    }
+    assert_eq!(on_sketch, 2, "the two Curves of the Surface Sketch");
+    assert_eq!(boundary.len() - on_sketch, 4, "the four Edges of the sheet");
+}
+
+#[test]
 fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
     // The contour of the 20 × 10 rectangle as a sheet of four sides, 10 high: an open box.
     let mut ui = Ui::new();
