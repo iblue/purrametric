@@ -1,0 +1,19 @@
+description = "Extend the starting Edge of the sheet along the extrusion direction. The adjacent PCurve starts at the same parameter and runs the other way."
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 26012.296443638017
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 14
+vertices = 10
+genus = 0
+area = 4547.142600734243

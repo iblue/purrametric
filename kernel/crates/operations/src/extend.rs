@@ -60,7 +60,7 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Newton, Vec2, Vec3, clamp_exact, compare_exact,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Newton, Range, Vec2, Vec3, clamp_exact, compare_exact,
     compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact, larger_tolerance,
     parameter_resolution_at, smaller_exact,
 };
@@ -1304,8 +1304,8 @@ fn on_face(joined: &[(FaceId, PCurve); 2], face: FaceId) -> &PCurve {
 
 /// The boundary edge of the other face of `edge` that already lies on the curve `edge` grows along, from `vertex` on,
 /// where the parameter of that curve is `from`: the new part `edge` got when that face was extended before. It has
-/// the parameter of that curve and lies on it as far as it and the growth up to `to` both reach, at their common end
-/// and half way to it.
+/// the parameter of that curve and lies on it over a shared interval longer than the parameter resolution,
+/// checked at the far end of the overlap and at its midpoint.
 fn rim_along<'w>(
     world: &'w World,
     edge: EdgeRef<'w>,
@@ -1329,16 +1329,13 @@ fn rim_along<'w>(
         {
             return false;
         }
-        // The nearer of its far end and of where the edge grows to: up to there both are defined.
-        let far = if first { other.t1() } else { other.t0() };
-        let nearer = compare_exact(
-            (far - from).abs(),
-            (to - from).abs(),
-            "the ways along one parameter to two ends, the shorter of which both reach",
-        ) == Ordering::Less;
-        let upto = if nearer { far } else { to };
+        let rim = Range::new(other.t0(), other.t1());
+        let Some(overlap) = rim.overlap(Range::spanning(from, to)) else {
+            return false;
+        };
+        let upto = if first { overlap.hi() } else { overlap.lo() };
         let tol = larger_tolerance(other.tolerance(), LINEAR_RESOLUTION);
-        [(from + upto) / 2.0, upto]
+        [overlap.middle(), upto]
             .into_iter()
             .all(|t| other.curve().eval(t).coincides(along.curve.eval(t), tol))
     })
