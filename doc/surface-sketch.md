@@ -362,7 +362,18 @@ What takes an image as a whole (a path, a guide, Convert) refuses an entity that
 
 **A Surface Sketch converts what lies on its Faces: a Curve on one of their Surfaces is flattened through its PCurve**, by the same map that lays the boundary, on the turn on which its middle lies (section 4). That covers an Edge inside the Faces, or a Curve of another Surface Sketch or of a Projected Curve on the same Faces. Its image is the source itself (section 8). A source that does not lie on the Faces is refused (`NotOnFaces`): putting it onto them is a projection, which is the Projected Curve (later).
 
-Offset works in the flat as in a planar sketch; on developable Faces it is the offset along the Faces. Intersection and Silhouette are refused (`PlanarOnly`) until a case needs them.
+Offset works in the flat. On developable Faces it gives the offset along the Faces. On a strained chart the distance is the planar distance in that chart. Intersection and Silhouette require a plane (`PlanarOnly`).
+
+The offset follows chains of lines, arcs and fixed Curves. A closed fixed Curve with no endpoints forms its own chain. The signed area integral over the actual Curves determines the outside of a closed chain, even when its endpoints alone enclose no area. An open chain follows its first piece. Reversing a piece for travel exchanges its endpoint assignments where its own parameter runs backwards.
+
+| At a corner | Result |
+|---|---|
+| The displaced ends meet | Share one Point |
+| The offsets diverge | Connect the ends with an arc about the corner |
+| The offsets cut into each other | Trim at the nearest resolved crossing |
+| A piece collapses, the offset loses regularity, or no unique crossing closes the corner | Refuse the offset and identify its source |
+
+A moved fixed Curve retains its derivation key and gets its own fitted parallel where necessary. Its original Curve on the Faces belongs to the source alone. The new image comes from mapping the offset back through the chart. Area evaluation is linear in the number of pieces with quadrature where needed. Each general piece needs one offset fit, and each inside corner needs a Curve intersection.
 
 ### 11. The regions of a Surface Sketch are the pieces of its Faces
 

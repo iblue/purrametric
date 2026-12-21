@@ -131,7 +131,7 @@ pub struct FixedPlaneEntity {
 /// surface (which the derivation fits); its range ascends; its ends lie at the ends of the curve over the range;
 /// `on_faces`, where present, is kept for this curve over this range, and only a fixed curve of a Surface Sketch (and
 /// its copies on other turns) has one. Established by the derivation that yields it (Convert of a curve for which the
-/// sketch has no entity built from points, and the boundary of a Surface Sketch).
+/// sketch has no entity built from points, the boundary of a Surface Sketch or an offset of a fixed Curve).
 ///
 /// # Cost
 /// 48 bytes inline, the curve and the Curve on the Faces, shared.

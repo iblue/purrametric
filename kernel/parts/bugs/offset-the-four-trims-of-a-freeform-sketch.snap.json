@@ -1,0 +1,150 @@
+{
+  "test": "bugs/offset-the-four-trims-of-a-freeform-sketch",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 497480.98344430525,
+      "area": 57159.17841951599,
+      "centroid": [
+        -1.9219353290279932,
+        -5.157442267164576,
+        11.255749697206785
+      ],
+      "min": [
+        -957.6573447802574,
+        -255.46552736856523,
+        -268.1333920234036
+      ],
+      "max": [
+        844.2638653504885,
+        285.7745065892072,
+        231.88312772665125
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)",
+        "Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 132,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 317,
+        "LeafCopies": 4,
+        "MatrixRounds": 36,
+        "NewtonSolves": 25,
+        "Projections": 66,
+        "SurfaceEvaluations": 885
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 2204,
+        "LeafCopies": 7,
+        "NewtonSolves": 142,
+        "NewtonSteps": 12,
+        "Projections": 334,
+        "QuadratureIntervals": 28,
+        "SurfaceEvaluations": 3954
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 13,
+        "CurveEvaluations": 44692,
+        "IsolationParts": 3038,
+        "LeafCopies": 46,
+        "MarchingSteps": 286,
+        "NewtonSolves": 3168,
+        "NewtonSteps": 5707,
+        "NotConverged": 342,
+        "Projections": 405,
+        "QuadratureIntervals": 222,
+        "RootSteps": 266,
+        "SurfaceEvaluations": 127229,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "MoveFace 3",
+      "counters": {
+        "Classifications": 23,
+        "CurveEvaluations": 103700,
+        "IsolationParts": 2834,
+        "LeafCopies": 46,
+        "MarchingSteps": 386,
+        "NewtonSolves": 3834,
+        "NewtonSteps": 6015,
+        "NotConverged": 239,
+        "Projections": 2270,
+        "QuadratureIntervals": 501,
+        "RootSteps": 456,
+        "SurfaceEvaluations": 213172,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "MoveFace 4",
+      "counters": {
+        "Classifications": 51,
+        "CurveEvaluations": 44854,
+        "IsolationParts": 1672,
+        "LeafCopies": 46,
+        "MarchingSteps": 231,
+        "NewtonSolves": 2507,
+        "NewtonSteps": 3620,
+        "NotConverged": 103,
+        "Projections": 1987,
+        "QuadratureIntervals": 597,
+        "RootSteps": 346,
+        "SurfaceEvaluations": 170379,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 1815,
+        "Fits": 20,
+        "FlatteningSteps": 10,
+        "LeafCopies": 4,
+        "MatrixRounds": 13149,
+        "NewtonSolves": 171,
+        "NewtonSteps": 240,
+        "Projections": 382,
+        "RootSteps": 61,
+        "SurfaceEvaluations": 206218
+      }
+    }
+  ]
+}

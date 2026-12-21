@@ -1,0 +1,12 @@
+description = "Offset all four curved boundary Edges of a Surface Sketch on a moved freeform Face inward by 1 mm."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 497480.98344430525
+area = 57159.17841951599
+centroid = [-1.9219353290279932, -5.157442267164576, 11.255749697206785]

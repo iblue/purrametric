@@ -1,9 +1,9 @@
-//! The offset of what a derivation yields (Offset Entities): every chain of lines and arcs moved sideways by a
+//! The offset of what a derivation yields (Offset Entities): chains of lines, arcs and fixed Curves moved by a
 //! distance, with its corners closed again, and every circle grown or shrunk.
 //!
-//! **Chains.** Lines and arcs that share an end point form chains; a chain ends where its end point belongs to one
-//! entity or to more than two, and a chain whose last entity ends where its first starts is closed. A face converted
-//! before yields its loops as closed chains.
+//! **Chains.** Lines, arcs and fixed Curves that share an end point form chains; a chain ends where its end belongs to
+//! one entity or to more than two, and a chain whose last entity ends where its first starts is closed. A face converted
+//! before yields its loops as closed chains. A closed fixed Curve is a chain on its own.
 //!
 //! **Side.** A positive distance moves a closed chain outward, away from the area it encloses (to the right of a chain
 //! that runs counterclockwise), and an open chain to the left of its direction (that of its first entity); a negative
@@ -11,7 +11,8 @@
 //!
 //! **Pieces and corners.** A chain is moved as a chain of curves in the plane of the sketch
 //! ([`GeometricAlgorithmsChain::offset_in`] with round joins): a line moves along its normal, an arc keeps its centre
-//! and changes its radius. Where two neighbours meet at an angle, their offsets part on the outside of the corner and
+//! and changes its radius. A fixed Curve stays fixed, with a fit of its parallel where necessary.
+//! Where two neighbours meet at an angle, their offsets part on the outside of the corner and
 //! are joined by an arc around the corner with the distance as radius, named `Corner` after the two entities, as
 //! offsets do in common sketchers; on its inside they are cut back to their crossing nearest the corner, which takes
 //! the place of the corner. Neighbours that meet tangentially need neither. An arc whose radius would not stay above
@@ -24,17 +25,18 @@
 //! centre and the middle of the arc `Center` and `Mid` by the corner.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom};
+use pm_geometric_algorithms::{ChainOffsetError, Join, MovedFrom, PlanarLoop, PlanarPiece};
 use pm_geometry::{ChainPiece, Curve, CurveChain, CurveEval, Frame, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Comparison, Vec2, Vec3, compare_exact};
+use pm_numerics::{Box3, CONSTRAINT_TARGET, Comparison, Vec3, compare_exact};
 
 use crate::area_sense;
 use crate::curve::{beyond_resolution, placed_curve};
 use crate::derivation::{Derived, DerivedKey};
-use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
+use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, FixedCurveEntity, LineEntity};
 use crate::error::SketchError;
 
 /// An entity of a chain, in the direction the chain runs.
@@ -54,7 +56,7 @@ struct Chain {
 }
 
 impl Derived {
-    /// The offset of this yield by `distance`, as the module describes: the chains of its lines and arcs moved to the
+    /// The offset of this yield by `distance`, as chains of lines, arcs and fixed Curves moved to the
     /// side the sign chooses, their corners closed by arcs or cut back, its circles grown or shrunk. Points that no
     /// entity uses, and point entities, are left out.
     ///
@@ -65,10 +67,11 @@ impl Derived {
     /// # Errors
     /// [`SketchError::NotOffsettable`] with the source of an entity whose offset degenerates: an arc or a circle whose
     /// radius would not stay above the linear resolution, a line cut back to nothing, or neighbours whose offsets
-    /// cross nowhere; and with the source of an ellipse, a spline, a text or a fixed curve, which have no offset.
+    /// cross nowhere, or a fixed Curve that cannot be moved regularly. An ellipse entity, a spline entity or
+    /// text also gives this error.
     ///
     /// # Cost
-    /// O(entities · points) for the chains and the keys, an intersection of two curves per inner corner.
+    /// O(entities · points) for the chains and the keys, an intersection per inner corner, a fit per general Curve.
     pub fn offset(&self, distance: f64) -> Result<Derived, SketchError> {
         assert!(
             distance.is_finite()
@@ -88,7 +91,6 @@ impl Derived {
                     | EntityGeometry::InterpolatingSpline(_)
                     | EntityGeometry::ControlPointSpline(_)
                     | EntityGeometry::Text(_)
-                    | EntityGeometry::FixedCurve(_)
             )
         }) {
             return Err(SketchError::NotOffsettable(source_of(&e.key)));
@@ -110,12 +112,12 @@ impl Derived {
         Ok(out)
     }
 
-    /// The start and end point of a line or an arc, by their indices; empty for other entities (ellipses and splines,
-    /// which an offset refuses before it builds chains, among them).
+    /// The endpoint indices of an entity that participates in a chain through shared points.
     fn ends_of(&self, entity: usize) -> Option<(usize, usize)> {
         match &self.entities[entity].geometry {
             EntityGeometry::Line(l) => Some((l.start, l.end)),
             EntityGeometry::Arc(a) => Some((a.start, a.end)),
+            EntityGeometry::FixedCurve(f) => f.ends.map(|[a, b]| (a, b)),
             EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
@@ -123,13 +125,11 @@ impl Derived {
             | EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::ControlPointSpline(_)
             | EntityGeometry::Text(_)
-            | EntityGeometry::FixedCurve(_)
             | EntityGeometry::FixedPlane(_) => None,
         }
     }
 
-    /// The chains of the lines and arcs, in the order of their first entities: open chains from their free ends first,
-    /// then the closed ones.
+    /// The chains in order of their first entities, open chains from their free ends before closed ones.
     fn chains(&self) -> Vec<Chain> {
         let mut at: Vec<Vec<usize>> = vec![Vec::new(); self.points.len()];
         for e in 0..self.entities.len() {
@@ -146,10 +146,14 @@ impl Derived {
             let mut closed = false;
             loop {
                 let last = *pieces.last().expect("a chain has a piece");
-                let (start, end) = self.ends_of(last.entity).expect("a chain holds lines and arcs");
+                let (start, end) = self
+                    .ends_of(last.entity)
+                    .expect("a chain walked from an end holds pieces with endpoints");
                 let point = if last.reversed { start } else { end };
                 let first_start = {
-                    let (s, e) = self.ends_of(first.entity).expect("a chain holds lines and arcs");
+                    let (s, e) = self
+                        .ends_of(first.entity)
+                        .expect("a chain walked from an end holds pieces with endpoints");
                     if first.reversed { e } else { s }
                 };
                 if at[point].len() != 2 {
@@ -164,7 +168,9 @@ impl Derived {
                     break;
                 }
                 visited[next] = true;
-                let (next_start, _) = self.ends_of(next).expect("a chain holds lines and arcs");
+                let (next_start, _) = self
+                    .ends_of(next)
+                    .expect("a chain walked from an end holds pieces with endpoints");
                 pieces.push(Piece {
                     entity: next,
                     reversed: next_start != point,
@@ -198,7 +204,17 @@ impl Derived {
             }
         }
         for e in 0..self.entities.len() {
-            if self.ends_of(e).is_some() && !visited[e] {
+            if let EntityGeometry::FixedCurve(f) = &self.entities[e].geometry
+                && f.ends.is_none()
+            {
+                chains.push(Chain {
+                    pieces: vec![Piece {
+                        entity: e,
+                        reversed: false,
+                    }],
+                    closed: true,
+                });
+            } else if self.ends_of(e).is_some() && !visited[e] {
                 chains.push(walk(
                     Piece {
                         entity: e,
@@ -218,43 +234,15 @@ impl Derived {
 
     /// The start and the end of a piece in the direction of its chain, by their indices.
     fn travel(&self, piece: Piece) -> (usize, usize) {
-        let (start, end) = self.ends_of(piece.entity).expect("a chain holds lines and arcs");
+        let (start, end) = self
+            .ends_of(piece.entity)
+            .expect("a chain walked from an end holds pieces with endpoints");
         if piece.reversed { (end, start) } else { (start, end) }
     }
 
-    /// The sense of the signed area a closed chain encloses through the starts and middles of its pieces, by the rule
-    /// for areas in the plane of the sketch over the diagonal of their box ([`area_sense`]): `Greater` if it runs
-    /// counterclockwise, `Within` if it encloses no area that tells. The polygon has the sense of the chain, which is
-    /// all that is asked of it.
-    fn orientation(&self, chain: &Chain) -> Comparison {
-        let mut corners = Vec::new();
-        for &piece in &chain.pieces {
-            let (start, _) = self.travel(piece);
-            corners.push(self.at(start).xy());
-            if let EntityGeometry::Arc(a) = &self.entities[piece.entity].geometry {
-                corners.push(self.at(a.mid).xy());
-            }
-        }
-        let size = Box2::from_points(corners.iter().copied()).diagonal();
-        area_sense(Vec2::signed_area(corners), size)
-    }
-
-    /// Offsets one chain into `out`: its lines and arcs as curves moved by `distance` with round joins
+    /// Offsets one chain into `out`: its Curves moved by `distance` with round joins
     /// ([`GeometricAlgorithmsChain::offset_in`]), to the side the module names, keyed as it describes.
     fn offset_chain(&self, chain: &Chain, distance: f64, out: &mut Derived) -> Result<(), SketchError> {
-        let outward = if chain.closed {
-            match self.orientation(chain) {
-                Comparison::Greater => -1.0,
-                Comparison::Less => 1.0,
-                Comparison::Within => {
-                    let first = &self.entities[chain.pieces[0].entity].key;
-                    return Err(SketchError::NotOffsettable(source_of(first)));
-                }
-            }
-        } else {
-            1.0
-        };
-        let side = distance * outward;
         let n = chain.pieces.len();
         let key_of = |i: usize| &self.entities[chain.pieces[i].entity].key;
         let refused = |i: usize| SketchError::NotOffsettable(source_of(key_of(i)));
@@ -265,9 +253,47 @@ impl Derived {
             .map(|(i, &p)| {
                 let geometry = self.entities[p.entity].geometry.map(|&k| self.at(k));
                 let placed = placed_curve(&geometry).ok().flatten().ok_or_else(|| refused(i))?;
+                if [placed.t0, placed.t1]
+                    .into_iter()
+                    .any(|t| placed.curve.derivative(t).normalized().is_none())
+                {
+                    return Err(refused(i));
+                }
                 Ok(ChainPiece::new(placed.curve, placed.t0, placed.t1, p.reversed))
             })
             .collect::<Result<Vec<ChainPiece>, SketchError>>()?;
+        let side = if chain.closed {
+            let size = pieces
+                .iter()
+                .fold(Box3::empty(), |bounds, p| {
+                    bounds.union(&p.curve.bounding_box(p.t0, p.t1))
+                })
+                .diagonal();
+            let arcs: Vec<_> = pieces
+                .iter()
+                .map(|p| PlanarPiece {
+                    curve: &p.curve,
+                    t0: p.t0,
+                    t1: p.t1,
+                    reversed: p.reversed,
+                })
+                .collect();
+            let corners: Vec<_> = pieces.iter().map(ChainPiece::start).collect();
+            let boundary = PlanarLoop {
+                pieces: &arcs,
+                corners: &corners,
+            };
+            let area = boundary
+                .signed_area(Vec3::Z, CONSTRAINT_TARGET * size)
+                .map_err(|_| refused(0))?;
+            match area_sense(area, size) {
+                Comparison::Greater => -distance,
+                Comparison::Less => distance,
+                Comparison::Within => return Err(refused(0)),
+            }
+        } else {
+            distance
+        };
         // The plane of the sketch, in whose coordinates a yield lies.
         let plane = Plane::new(Frame::WORLD);
         let moved = CurveChain::new(pieces, chain.closed)
@@ -290,6 +316,20 @@ impl Derived {
             let MovedFrom::Piece(i) = m.from else {
                 continue;
             };
+            // A moved Curve has its own image on the Faces. Its source's exact lift belongs only to the source.
+            let fixed = |ends| {
+                EntityGeometry::FixedCurve(FixedCurveEntity {
+                    curve: Arc::new(m.piece.curve.clone()),
+                    t0: m.piece.t0,
+                    t1: m.piece.t1,
+                    ends,
+                    on_faces: None,
+                })
+            };
+            if self.ends_of(chain.pieces[i].entity).is_none() {
+                out.entity(key_of(i).clone(), fixed(None));
+                continue;
+            }
             let (start, end) = self.travel(chain.pieces[i]);
             let before = if i == 0 {
                 chain.closed.then(|| n - 1)
@@ -308,6 +348,14 @@ impl Derived {
             };
             let start = out.point(start_key, m.start);
             let end = out.point(end_key, m.end);
+            if matches!(
+                self.entities[chain.pieces[i].entity].geometry,
+                EntityGeometry::FixedCurve(_)
+            ) {
+                let ends = if m.piece.reversed { [end, start] } else { [start, end] };
+                out.entity(key_of(i).clone(), fixed(Some(ends)));
+                continue;
+            }
             let geometry = match &m.piece.curve {
                 Curve::Line(_) => EntityGeometry::Line(LineEntity { start, end }),
                 Curve::Circle(c) => {
@@ -571,6 +619,77 @@ mod tests {
         // Counterclockwise, the centre lies to the left: moving it 2 to the left passes the centre.
         assert_eq!(d.offset(2.0), Err(SketchError::NotOffsettable(model(110))));
         assert!(d.offset(-2.0).is_ok());
+    }
+
+    #[test]
+    fn a_reversed_fixed_arc_keeps_its_joint_with_the_line_before_it() {
+        use pm_geometry::Circle;
+        use std::f64::consts::FRAC_PI_2;
+
+        let mut d = polyline(&[(0.0, 0.0), (4.0, 0.0)], false);
+        let end = d.point(key(3), Vec3::new(6.0, 2.0, 0.0));
+        let frame = Frame::new(Vec3::new(4.0, 2.0, 0.0), -Vec3::Z, Vec3::X).expect("a clockwise arc");
+        d.entity(
+            key(110),
+            G::FixedCurve(FixedCurveEntity {
+                curve: Arc::new(Curve::Circle(Circle::new(frame, 2.0))),
+                t0: 0.0,
+                t1: FRAC_PI_2,
+                ends: Some([end, 1]),
+                on_faces: None,
+            }),
+        );
+        let offset = d.offset(0.5).expect("the arc and the line stay tangent");
+        let [first, second] = &offset.entities[..] else {
+            panic!("no corner arc")
+        };
+        let (G::Line(line), G::FixedCurve(arc)) = (&first.geometry, &second.geometry) else {
+            panic!("line and fixed arc")
+        };
+        let [a, b] = arc.ends.expect("an open arc");
+        assert_eq!(b, line.end);
+        assert!(near(offset.at(a), Vec3::new(5.5, 2.0, 0.0)));
+        assert!(near(offset.at(b), Vec3::new(4.0, 0.5, 0.0)));
+        assert!(near(arc.curve.eval(arc.t0), offset.at(a)));
+        assert!(near(arc.curve.eval(arc.t1), offset.at(b)));
+        assert!(arc.on_faces.is_none());
+        assert_eq!(d.offset(2.0), Err(SketchError::NotOffsettable(model(110))));
+    }
+
+    #[test]
+    fn a_closed_fixed_curve_offsets_outward_in_either_direction_without_a_seam_point() {
+        use pm_geometry::Ellipse;
+        use std::f64::consts::{FRAC_PI_2, TAU};
+        let ellipse = Curve::Ellipse(Ellipse::new(Frame::WORLD, 4.0, 2.0));
+        for curve in [ellipse.clone(), ellipse.reversed()] {
+            let mut d = Derived::default();
+            d.entity(
+                key(110),
+                G::FixedCurve(FixedCurveEntity {
+                    curve: Arc::new(curve),
+                    t0: 0.0,
+                    t1: TAU,
+                    ends: None,
+                    on_faces: None,
+                }),
+            );
+            for distance in [0.5, -0.5] {
+                let offset = d.offset(distance).expect("inside the smallest radius of curvature");
+                assert!(offset.points.is_empty());
+                let G::FixedCurve(f) = &offset.entities[0].geometry else {
+                    panic!("a closed parallel")
+                };
+                assert!(f.ends.is_none());
+                assert!(
+                    f.curve
+                        .eval(f.t0)
+                        .coincides(f.curve.eval(f.t1), pm_numerics::LINEAR_RESOLUTION)
+                );
+                assert!((f.curve.eval(0.0).length() - 4.0 - distance).abs() < pm_numerics::LINEAR_RESOLUTION);
+                assert!((f.curve.eval(FRAC_PI_2).length() - 2.0 - distance).abs() < pm_numerics::LINEAR_RESOLUTION);
+            }
+            assert_eq!(d.offset(-1.5), Err(SketchError::NotOffsettable(model(110))));
+        }
     }
 
     #[test]
