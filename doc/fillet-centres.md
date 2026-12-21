@@ -359,3 +359,9 @@ The section plane is perpendicular to the motion of the ball. A curved guide can
 The plane tolerance sums the Vertex tolerance and the larger contact tolerance. The search doubles its physical reach from the minimum feature length, stopping within half the Edge parameter range and within the available trace. A sign change brackets the station for bisection. The two free contacts must stay inside their respective Faces without crossing a boundary up to that station, and the plane through the centre and the two contacts must contain the Vertex within tolerance. The retained strip ends at that same station.
 
 Each step costs one fitted circle evaluation. Finding and refining the bracket takes logarithmic time in the ratio of the search span to the resolved span and constant additional space. The end check scans the cached contact crossings and incident ends.
+
+### Two bands on the same pair of supports
+
+Two free ends at the same Vertex can be consecutive pieces of one roll when the guide splits there. Once the cap search has found no wall and a section must move, the builder looks for exactly one other open end there. It rejects a further incident section. Both bands must have the same convexity and the same two supports in travel order. Their outward section normals must oppose within the angular tolerance over the larger width. Each pair of contacts must coincide within the sum of its tolerances.
+
+When both sections pass these checks, the builder closes them together at their respective stations. The bands share one Curve with a Lane on each Surface. The ordinary joint checks still apply to that Curve. Mismatched sections leave the original cap failure in place. The second section uses the same bounded search and requires no additional search over pairs of bands.

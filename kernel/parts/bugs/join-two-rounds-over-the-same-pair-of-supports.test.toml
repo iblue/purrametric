@@ -1,0 +1,12 @@
+description = "Round the two curved Edges where the top plane meets a freeform wall. The two bands have the same supports and share a single section through the middle Vertex."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 591235.0974964884
+area = 51553.97585044935
+centroid = [0.000002979061856092963, 0.6198424826387221, 18.333790807561563]

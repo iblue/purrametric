@@ -3942,7 +3942,48 @@ struct SectionEnd {
     grows: [Option<FaceId>; 2],
 }
 
+/// A free end and, when both rolls share the terminal section, its mate.
+/// The end search verifies both sections before either piece is trimmed.
+struct FreeClosure {
+    section: SectionEnd,
+    mate: Option<(usize, usize, SectionEnd)>,
+}
+
 impl SectionEnd {
+    /// Whether two free sections on the same pair of supports meet at their common Vertex. The
+    /// outward normals must oppose each other and both pairs of contacts must coincide.
+    /// The two Lanes of the resulting shared Curve still need verification on both blends.
+    fn matches(
+        &self,
+        (piece, k): (&TracedPiece, usize),
+        mate: &Self,
+        (other, l): (&TracedPiece, usize),
+        tol: f64,
+    ) -> bool {
+        if self.along.iter().chain(&mate.along).any(Option::is_some) || piece.convex != other.convex {
+            return false;
+        }
+        let normal = |s: &Self| s.plane.frame().z() * s.facing.normal_sign();
+        if !normal(self).is_same_direction_within(
+            -normal(mate),
+            larger_exact(
+                piece.width,
+                other.width,
+                "the longer lever bounds both angular displacements",
+            ),
+            tol,
+        ) {
+            return false;
+        }
+        (0..2).all(|side| {
+            let partner = if k == l { 1 - side } else { side };
+            piece.contact_point(side, self.station).coincides(
+                other.contact_point(partner, mate.station),
+                piece.contact_tolerance(side) + other.contact_tolerance(partner),
+            )
+        })
+    }
+
     /// End the retained strip at the chosen station of this section.
     fn close(&self, piece: &mut TracedPiece, end: &mut PieceEnd, k: usize) {
         if k == 0 {
@@ -4132,7 +4173,7 @@ fn rims_passing_each_other(world: &World, sections: &BTreeMap<(usize, usize), Se
 enum SectionAsked {
     /// After the search for a cap found none: a contact curve stays on its support up to the end of the sheet.
     Fallback {
-        /// The Vertex has no competing end.
+        /// The Vertex has no competing end or the incident pair can share a section.
         can_move: bool,
     },
     /// A contact reaches a rim at the terminal station, independently of any later crossing.
@@ -4968,33 +5009,40 @@ fn trace_guided(
                         None if tangent => BlendError::NoCap(v),
                         None => uncapped_failure(failure, traced[i].edge, traced[i].range, k),
                     };
-                    let section = match builder.section_end(&traced, &ends, &sections, (i, k), v, &meets) {
-                        Ok(Some(section)) => section,
-                        // The end face cannot close the blend either. Where the contact curve stays on its support up
-                        // to the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to
-                        // where the contact curve has left its supports ([`support_span`]). Otherwise the failure of
-                        // the search for a cap stands. This comes only after the end face, whose plane is the nearer
-                        // end.
-                        Ok(None) | Err(BlendError::NoCap(_)) => {
-                            let span = support_span(world, &traced[i], v);
-                            let no_farther = refused.is_some()
-                                || tangent
-                                || builder.bounded.contains_key(&(edge, k))
-                                || farther.contains_key(&(edge, k))
-                                || compare_exact(
-                                    span,
-                                    builder.reaches[&(edge, k)],
-                                    "lengths beyond the end of the chain",
-                                ) != Ordering::Greater;
-                            if no_farther {
-                                return Err(failure);
+                    let FreeClosure { section, mate } =
+                        match builder.section_end(&traced, &ends, &sections, (i, k), v, &meets) {
+                            Ok(Some(section)) => section,
+                            // The end face cannot close the blend either. Where the contact curve stays on its support up
+                            // to the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to
+                            // where the contact curve has left its supports ([`support_span`]). Otherwise the failure of
+                            // the search for a cap stands. This comes only after the end face, whose plane is the nearer
+                            // end.
+                            Ok(None) | Err(BlendError::NoCap(_)) => {
+                                let span = support_span(world, &traced[i], v);
+                                let no_farther = refused.is_some()
+                                    || tangent
+                                    || builder.bounded.contains_key(&(edge, k))
+                                    || farther.contains_key(&(edge, k))
+                                    || compare_exact(
+                                        span,
+                                        builder.reaches[&(edge, k)],
+                                        "lengths beyond the end of the chain",
+                                    ) != Ordering::Greater;
+                                if no_farther {
+                                    return Err(failure);
+                                }
+                                return Ok(Attempt::Farther((edge, k), span, failure));
                             }
-                            return Ok(Attempt::Farther((edge, k), span, failure));
-                        }
-                        Err(other) => return Err(other),
-                    };
+                            Err(other) => return Err(other),
+                        };
                     section.close(&mut traced[i], &mut ends[i][k], k);
-                    sections.insert((i, k), section);
+                    if let Some((j, l, other)) = mate {
+                        other.close(&mut traced[j], &mut ends[j][l], l);
+                        ends[i][k] = PieceEnd::Joint(j, l);
+                        ends[j][l] = PieceEnd::Joint(i, k);
+                    } else {
+                        sections.insert((i, k), section);
+                    }
                     (builder.corners.corners, builder.curves, builder.inner) = before.clone();
                 }
                 built => break built?,
@@ -12493,14 +12541,57 @@ impl<'w> Builder<'w> {
         (i, k): (usize, usize),
         v: VertexId,
         meets: &Meets,
-    ) -> Result<Option<SectionEnd>, BlendError> {
-        let shared = ends.iter().enumerate().any(|(j, pair)| {
-            pair.iter()
-                .enumerate()
-                .any(|(l, end)| (j, l) != (i, k) && matches!(end, PieceEnd::Open(w) if *w == v))
-        }) || sections.values().any(|s| s.vertex == v);
-        let asked = SectionAsked::Fallback { can_move: !shared };
-        self.end_at_cross_section((i, &pieces[i]), k, v, meets, asked)
+    ) -> Result<Option<FreeClosure>, BlendError> {
+        let mut others = ends.iter().enumerate().flat_map(|(j, pair)| {
+            pair.iter().enumerate().filter_map(move |(l, end)| {
+                ((j, l) != (i, k) && matches!(end, PieceEnd::Open(w) if *w == v)).then_some((j, l))
+            })
+        });
+        let other = others.next();
+        let shared = sections.values().any(|s| s.vertex == v) || others.next().is_some();
+        let partner = other.filter(|&(j, l)| {
+            !shared
+                && i != j
+                && (0..2)
+                    .all(|side| pieces[i].supports[side] == pieces[j].supports[if k == l { 1 - side } else { side }])
+        });
+        let isolated = !shared && other.is_none();
+        let asked = SectionAsked::Fallback {
+            can_move: isolated || partner.is_some(),
+        };
+        let Some(section) = self.end_at_cross_section((i, &pieces[i]), k, v, meets, asked)? else {
+            return Ok(None);
+        };
+        // Either roll can be the one whose guide needs to continue past the Vertex.
+        if let Some((j, l)) = partner
+            && section.along == [None; 2]
+        {
+            let mate = match self.end_at_cross_section((j, &pieces[j]), l, v, meets, asked) {
+                Ok(found) => found,
+                Err(BlendError::NoCap(_)) => None,
+                Err(error) => return Err(error),
+            };
+            if let Some(mate) = mate
+                && section.matches(
+                    (&pieces[i], k),
+                    &mate,
+                    (&pieces[j], l),
+                    self.world.vertex(v).tolerance(),
+                )
+            {
+                return Ok(Some(FreeClosure {
+                    section,
+                    mate: Some((j, l, mate)),
+                }));
+            }
+        }
+        // A moved end at a shared Vertex cannot be closed independently.
+        let edge = self.world.edge(pieces[i].edge);
+        let original = if k == 0 { edge.t0() } else { edge.t1() };
+        if !isolated && !same_parameter(section.station, original) {
+            return Ok(None);
+        }
+        Ok(Some(FreeClosure { section, mate: None }))
     }
 
     /// A wall flush with a rim or a crease across the guide bounds the section at that rim.
