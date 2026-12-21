@@ -1,6 +1,6 @@
 //! Closing a straight partition by continuing its surrounding planes across its thickness.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Curve, Surface, SurfaceEval};
@@ -9,7 +9,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, FaceId, FaceRef, World};
 
-use crate::{BoolOp, OperationsWorld, SweepCell, solid_offset};
+use crate::{BoolOp, OperationsWorld, solid_offset};
 
 /// Two congruent polygonal Faces of a rib and the flat Face between their free Edges. At every
 /// other Edge, one plane continues from one side to the other. Established by `Partition::of`.
@@ -236,21 +236,7 @@ impl Partition {
     pub(super) fn close(&self, world: &mut World) -> Option<BodyId> {
         let body = world.face(self.side).body();
         let (original, rest) = (body.id(), body.name().clone());
-        let profile = world.copy_face_sheet(self.side, rest.clone());
-        let names: BTreeMap<_, _> = world
-            .body(profile)
-            .faces()
-            .flat_map(|f| f.lanes())
-            .map(|lane| lane.edge().id())
-            .zip(&self.strips)
-            .collect();
-        let tool = world.extrude(profile, self.across, rest.clone(), |_, cell| match cell {
-            SweepCell::Side(edge, _) => Some(names[&edge].clone()),
-            SweepCell::Cap(..) => Some(rest.clone()),
-            _ => None,
-        });
-        world.remove_body(profile);
-        let tool = tool.ok()?;
+        let tool = crate::sweep::face_prism(world, self.side, self.across, &rest, &self.strips)?;
         let copy = world.copy_body(original);
         let Ok(result) = world.boolean(copy, &[tool], BoolOp::Subtract) else {
             world.remove_body(copy);

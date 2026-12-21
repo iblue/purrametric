@@ -173,6 +173,18 @@ Taking the image of a Surface as a set removes motion along that Surface. For ex
 
 The choice depends on which Surfaces move, independent of the order of selection. The extra pass visits at most the Lanes of the selected Faces and looks up each neighbour in the existing ordered map. For *n* selected Faces and *l* Lanes this costs O((*n* + *l*) log *n*) time and constant extra storage besides the carried Surface.
 
+### Advancing a planar end into another wall
+
+When moving a single planar Face makes its boundary pass through a wall, the original Loops may no longer bound the exposed end. The [end construction](../kernel/crates/operations/src/sides.rs) measures the advance from an interior point of the Face to the target plane along the outward normal. The plane must keep its orientation. Each neighboring Face must carry straight generators along the advance, either a plane parallel to the motion or a cylinder with a parallel axis.
+
+| Condition | Result |
+| --- | --- |
+| The local edit already builds | Keep its result. |
+| A simple planar end advances outwards along straight walls | Extrude the Face over the advance, unite the prism with the solid and merge the continued walls along affected Edges. |
+| The end retreats, tilts or has a different support, or the union cannot give one solid without crossing Faces | Keep the local failure. |
+
+The cap keeps the name of the end. Each strip takes the name of its neighbor, even when the end disappears inside a wall. The [partition across a stepped compartment](../kernel/parts/bugs/grow-a-partition-into-the-opposite-wall.test.toml) reaches the far wall at three different depths along its height.
+
 ### Turning a partition in its compartment
 
 A partition can lose both of its original end walls when it turns. When continuing the old neighbors fails, use the same [partition recognition and closure](delete-and-patch.md#continuing-the-walls-across-a-partition) as Delete Face. Keep the exposed end in the selection even when its motion lies in its own plane.
@@ -204,7 +216,7 @@ The middle is halfway across the exposed rectangle and halfway down to the floor
 
 ## Costs
 
-Those of the local operation ([local-face-operations.md](local-face-operations.md#costs)); nothing of its own.
+The [local operation](local-face-operations.md#costs) handles the ordinary edit. The two partition constructions work on a copy of the solid. Advancing an end adds a prism, a union, a merge and a crossing check. Turning a partition also requires closing the original gap and cutting the slab to the compartment.
 
 ## UI
 

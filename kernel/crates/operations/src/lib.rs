@@ -2500,8 +2500,9 @@ pub trait OperationsWorld {
     ///
     /// # Cost
     /// Per Face its image, O(1) for an analytic Surface, then that of [`OperationsWorld::local_operation`].
-    /// If a partition must reach new walls, a copy of the solid, a patch, four plane cuts, a subtraction
-    /// and a union in a scratch World.
+    /// A growing straight end can require a copy of the solid, an extrusion, a union and a merge.
+    /// A turning partition can require a copy of the solid, a patch, four plane cuts, a subtraction
+    /// and a union. Both constructions use a scratch World and check for crossing Faces.
     ///
     /// # Examples
     /// ```

@@ -1746,6 +1746,45 @@ struct Sweep {
     orbits: Orbits,
 }
 
+/// A solid swept from a planar Face of a solid. Both caps take `cap`, the strips take the
+/// supplied Face names in Lane order. The original Body is unchanged and the temporary sheet
+/// is removed even when extrusion fails.
+///
+/// # Preconditions
+/// The Face has a simple boundary. Each Lane has one strip name. The vector is normal to
+/// the Face and longer than the linear resolution.
+///
+/// # Errors
+/// Returns None when the profile cannot be extruded into a single regular prism.
+///
+/// # Cost
+/// One sheet copy, one name lookup per strip and one extrusion. For n Lanes the copy and
+/// strip map take O(n log n) time and O(n) storage.
+pub(crate) fn face_prism(world: &mut World, face: FaceId, vector: Vec3, cap: &Name, strips: &[Name]) -> Option<BodyId> {
+    let source = world.face(face);
+    let rest = source.body().name().clone();
+    assert_eq!(
+        source.lanes().count(),
+        strips.len(),
+        "a prism has a strip name for each Lane"
+    );
+    let profile = world.copy_face_sheet(face, rest.clone());
+    let names: BTreeMap<_, _> = world
+        .body(profile)
+        .faces()
+        .flat_map(|f| f.lanes())
+        .map(|lane| lane.edge().id())
+        .zip(strips)
+        .collect();
+    let tool = extrude(world, profile, vector, rest.clone(), |_, cell| match cell {
+        SweepCell::Side(edge, _) => Some(names[&edge].clone()),
+        SweepCell::Cap(..) => Some(cap.clone()),
+        _ => None,
+    });
+    world.remove_body(profile);
+    tool.ok()
+}
+
 /// See [`crate::OperationsWorld::extrude`].
 pub(crate) fn extrude(
     world: &mut World,

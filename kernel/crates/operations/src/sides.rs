@@ -52,7 +52,7 @@ use std::f64::consts::TAU;
 use pm_analysis::prelude::*;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Circle, Coincidence, Curve, Frame, Implicit, Line, Plane, Surface};
+use pm_geometry::{Circle, Coincidence, Curve, Frame, Implicit, Line, Plane, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify,
@@ -541,6 +541,67 @@ fn against_sides(sides: &Sides<'_>, point: Vec3, tol: f64) -> Comparison {
     }
 }
 
+/// Whether a plane or cylinder can carry an unchanged generator along `axis` over `reach`.
+fn axial_wall(surface: &Surface, axis: Vec3, reach: f64) -> bool {
+    match surface {
+        Surface::Plane(wall) => axis.is_perpendicular_within(wall.frame().z(), reach, LINEAR_RESOLUTION),
+        Surface::Cylinder(wall) => axis.is_parallel_within(wall.frame().z(), reach, LINEAR_RESOLUTION),
+        _ => false,
+    }
+}
+
+/// Grow a planar end along straight walls, trimming the swept material against the rest of the
+/// solid. Surviving strips carry the names of the walls they continue.
+///
+/// # Preconditions
+/// The Face belongs to a named solid in a temporary World. The image describes the only moved Face.
+///
+/// # Errors
+/// None unless the end moves outwards parallel to itself, the adjacent walls can continue
+/// unchanged and the union gives one solid without crossing Faces. Consumes the temporary
+/// solid on a successful Boolean.
+///
+/// # Cost
+/// One pass over the Lanes, a prism, a union, a merge along affected Edges and a crossing check.
+pub(crate) fn grow_end(world: &mut World, end: FaceId, image: &FaceImage) -> Option<BodyId> {
+    let face = world.face(end);
+    if !face.has_simple_boundary() || image.is_on_steps() {
+        return None;
+    }
+    let body = face.body().id();
+    let axis = plane_of(face)?.frame().z() * face.facing().normal_sign();
+    let (Surface::Plane(target), facing) = image.surface_of(face)? else {
+        return None;
+    };
+    let front = target.frame().z() * facing.normal_sign();
+    let size = face.space_box().diagonal();
+    if !axis.is_same_direction_within(front, size, LINEAR_RESOLUTION) {
+        return None;
+    }
+    let uv = face.inner_point();
+    let distance = target.distance_along(face.surface().eval(uv.x, uv.y), axis);
+    match classify(distance, LINEAR_RESOLUTION) {
+        Comparison::Greater => {}
+        Comparison::Less | Comparison::Within => return None,
+    }
+    let cap = face.name().clone();
+    let mut walls = Vec::new();
+    for lane in face.lanes() {
+        let wall = lane.partner()?.face();
+        if !axial_wall(wall.surface(), axis, distance + size) {
+            return None;
+        }
+        walls.push(wall.name().clone());
+    }
+    let prism = crate::sweep::face_prism(world, end, axis * distance, &cap, &walls)?;
+    let union = world.boolean(body, &[prism], BoolOp::Unite).ok()?;
+    let [one] = union.bodies[..] else {
+        return None;
+    };
+    world.merge_faces_along(&union.edges);
+    world.body(one).crossing_faces().is_none().then_some(one)
+}
+
 /// The image of a straight prism when just one end is tilted. The walls run along the old normal between
 /// two parallel caps. Continue them past the entire new plane and intersect with the material side of that
 /// plane, so the caps can meet across a nonconvex section or across a hole.
@@ -592,20 +653,14 @@ pub(crate) fn tilted_end(
     let extent = size + distance;
     let mut opposite = false;
     for face in world.body(body).faces().filter(|f| f.id() != end) {
-        match face.surface() {
-            Surface::Plane(wall) => {
-                let outward = wall.frame().z() * face.facing().normal_sign();
-                if axis.is_perpendicular_within(outward, extent, LINEAR_RESOLUTION) {
-                    continue;
-                }
-                if opposite || !axis.is_same_direction_within(-outward, extent, LINEAR_RESOLUTION) {
-                    return None;
-                }
-                opposite = true;
-            }
-            Surface::Cylinder(wall) if axis.is_parallel_within(wall.frame().z(), extent, LINEAR_RESOLUTION) => {}
-            _ => return None,
+        if axial_wall(face.surface(), axis, extent) {
+            continue;
         }
+        let outward = plane_of(face)?.frame().z() * face.facing().normal_sign();
+        if opposite || !axis.is_same_direction_within(-outward, extent, LINEAR_RESOLUTION) {
+            return None;
+        }
+        opposite = true;
     }
     if !opposite {
         return None;

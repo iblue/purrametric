@@ -758,8 +758,12 @@ fn a_notch_at_an_edge_closes_along_the_edge() {
 /// A square pocket and its partition. Return the World with the partition, the original
 /// World without it, their common Body ID, the three Faces and the centre of the base.
 fn partitioned_pocket() -> (World, World, BodyId, [FaceId; 3], Vec3) {
-    // A square blank with a pocket inset a tenth of its width. The partition stands halfway
-    // up the pocket and spans the full width between its walls.
+    pocket_with_partition(false)
+}
+
+/// As for the full partition, optionally ending in the middle of the pocket.
+fn pocket_with_partition(stop_halfway: bool) -> (World, World, BodyId, [FaceId; 3], Vec3) {
+    // A square blank with a pocket inset a tenth of its width. The partition stands halfway up the pocket.
     const WIDTH: f64 = 10.0;
     const WALL: f64 = WIDTH / 10.0;
     const HEIGHT: f64 = WIDTH / 2.0;
@@ -780,11 +784,12 @@ fn partitioned_pocket() -> (World, World, BodyId, [FaceId; 3], Vec3) {
     );
     world.boolean(solid, &[tool], BoolOp::Subtract).expect("an open pocket");
     let empty = world.clone();
+    let end = if stop_halfway { WIDTH / 2.0 } else { WIDTH - WALL / 2.0 };
     let partition = block(
         &mut world,
         PARTITION,
         Vec3::new(WALL / 2.0, NEAR, WALL / 2.0),
-        Vec3::new(WIDTH - WALL / 2.0, FAR, TOP),
+        Vec3::new(end, FAR, TOP),
     );
     let joined = world
         .boolean(solid, &[partition], BoolOp::Unite)
@@ -796,6 +801,20 @@ fn partitioned_pocket() -> (World, World, BodyId, [FaceId; 3], Vec3) {
         face_at(&world, solid, 1, FAR),
     ];
     (world, empty, solid, faces, Vec3::new(WIDTH / 2.0, WIDTH / 2.0, WALL))
+}
+
+#[test]
+fn growing_a_partition_into_the_opposite_wall_stops_its_exposed_faces_at_the_wall() {
+    use crate::FaceImage;
+    let (mut world, _, solid, _, centre) = pocket_with_partition(true);
+    let end = face_at(&world, solid, 0, centre.x);
+    // Reach half a wall thickness into the opposite wall, as for the original full partition.
+    let reach = centre.x - centre.z / 2.0;
+    assert!(crate::sides::grow_end(&mut world, end, &FaceImage::offset(-reach)).is_none());
+    let result = crate::sides::grow_end(&mut world, end, &FaceImage::offset(reach))
+        .expect("the partition reaches the opposite wall");
+    let (whole, _, reference, _, _) = partitioned_pocket();
+    assert_same_solid(&mut world, result, &whole, reference);
 }
 
 #[test]
