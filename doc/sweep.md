@@ -185,11 +185,20 @@ Projecting a Point onto the spine locates its section exactly when the profile l
 
 On a helical screw the candidate distance and the axial extent of the profile bound the turns to search. The additional search costs the span areas in this region. A periodic profile without finite limits needs only one period.
 
+### Two places of a side Edge on one Face
+
+A square swept around a closed path with a quarter turn carries each corner to the next. All four corners therefore trace one closed Edge and the four sides form a single Face. Both Lanes of the Edge belong to that Face. Each Lane supplies its own place on the Surface. A query by Face identity alone cannot tell the two places apart.
+
+A Fillet or chamfer along that Edge must preserve both contact Curves and leave a closed ring without introducing a Vertex at the start of the path. A transverse cut through the ring can meet the same Face several times. When a Fillet on the cut reaches the winding Edge, it can consume a Face of the cut while the genus stays one. The regression sweeps exercise both regimes on the same saved notch and check that increasing the radius removes more material.
+
 ## Naming
 
 The cells stay what they are (`SweepCell`): the copy of an edge at a mitre is `EdgeCopy(edge, joint)` and gets its name at the end of the feature from the two side faces around it, like every copy at an inner joint. CADFS calls it `MID_CAP_EDGE` with the edge of the profile and the vertex of the path at the corner; the translator translates that into the edge between the side faces of the edge along the two curves of the path that end at this vertex.
 
 ## Open
+
+- The quarter-turn regressions cover sharp side Edges. A smooth side Edge used twice by the same Face and overflow across that Edge still need separate coverage of support changes, end caps and Edge continuation during sewing. The choice at either Lane must preserve the place on the Face.
+- A blend Surface that covers more than one period of a closed intersection Curve can trace both copies in the overlap. Any reduction in that work must preserve genuinely distinct places on a swept Face.
 
 - **Mitre next to curved pieces and back into earlier pieces:** the continuation of a piece by translation on the outside and the intersection of its side surfaces with the mitre plane on the inside. This requires faces whose boundary is the intersection curve of a sweep surface with a plane; the general path would be the union of the pieces between the corners, each with its continuation, cut at the mitre planes.
 - **Mitre that exactly touches the profile:** a point of the profile with zero travel between two mitres (e.g. a circle whose radius equals the length of the piece up to the corner) gives a side face whose boundaries touch in a point. CADFS builds it; the kernel fails with `TooShort`.

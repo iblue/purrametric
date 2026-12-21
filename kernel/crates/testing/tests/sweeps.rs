@@ -125,6 +125,46 @@ fn volume_accuracy(point: &SweepPoint) -> f64 {
     MASS_TARGET * diagonal * diagonal * diagonal
 }
 
+/// The half-turn reference selects one winding Edge after the twist changes. A round
+/// and a chamfer of this Edge each leave just two closed rims. On a notch the larger
+/// round passes the side Edge and consumes one more Face.
+#[test]
+fn the_two_places_of_a_square_rings_side_edge_stay_distinct_as_the_round_grows() {
+    const SIZES: [f64; 5] = [1., 10., 30., 40., 50.];
+    const CHAMFER: usize = 3;
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let fillet = part_test("bugs/round-of-the-side-edge-of-a-square-twisted-by-a-quarter-turn");
+    let chamfer = part_test("bugs/chamfer-of-the-side-edge-of-a-square-twisted-by-a-quarter-turn");
+    let notch = part_test("bugs/round-of-an-edge-of-a-notch-into-a-square-ring-twisted-by-a-quarter-turn");
+    let side = runner
+        .sweep_fillet(&fillet, "Fillet 3", &SIZES)
+        .expect("round on the side");
+    let bevel = runner
+        .sweep_file(&chamfer, &SIZES, |file, width| {
+            file["features"][CHAMFER]["sets"][0]["measure"]["width"] = serde_json::json!(width);
+        })
+        .expect("chamfer on the side");
+    let across = runner
+        .sweep_fillet(&notch, "Fillet 3", &SIZES)
+        .expect("round across the notch");
+    for series in [&side, &bevel, &across] {
+        assert_builds_following(series, 1, Volume::Falls);
+    }
+    let topology = |p: &SweepPoint| {
+        let b = &p.bodies[0];
+        (b.faces, b.edges, b.vertices, b.genus)
+    };
+    for (a, b) in side.iter().zip(&bevel) {
+        assert_eq!(topology(a), (2, 2, 0, 1), "radius {}", a.value);
+        assert_eq!(topology(b), topology(a), "width {}", b.value);
+        assert!(a.bodies[0].volume > b.bodies[0].volume);
+    }
+    for p in &across {
+        let expected = if p.value <= 30. { (8, 24, 16, 1) } else { (7, 21, 14, 1) };
+        assert_eq!(topology(p), expected, "radius {}", p.value);
+    }
+}
+
 /// The post touches the two straight sides of the plate. The contact on the plate
 /// first crosses the curved rim and then clears it altogether as the radius grows.
 #[test]
