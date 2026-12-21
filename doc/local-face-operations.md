@@ -1065,6 +1065,23 @@ The tolerance of an intersection branch measures the fit to its guide. Once the 
 
 A fitted Lane costs one distance measurement per sample of each span. Two Lanes with identical span boundaries share the evaluation of the spatial Curve at each sample. Different boundaries keep their own sample positions. Only a measured excess needs adaptive subdivision. Closed forms keep their existing bounds.
 
+## Restoring a notch through a sharp Edge
+
+An inner Face can lose its entire Loop when adjacent chamfers are removed. A Loop made of two Lanes can come from a notch through the interior of a sharp Edge. Each of the two outer Faces then has **two separate Edges** on the same pair of supports. Connecting all the outer corners directly to the inner Face would extend the notch up to unrelated walls.
+
+| Geometry at the gap | Construction |
+|---|---|
+| A regular annular closure succeeds | Keep it. |
+| A two-Lane inner Loop on unchanged supports, with a unique outer fan producing one new Edge | Intersect the new Edge with the inner Surface. |
+| Two transverse interior crossings leave and reenter the material | Keep the two outside intervals and construct the two Lanes between the crossings on the inner Face. |
+| Any other crossing pattern, overlapping intervals of uncertainty, a missed end or an ambiguous fan | Reject this closure. |
+
+The fan uses the same triple Points, order and checks as a closed fan without an inner Loop. Each new Lane can bow beyond the old trim. The search extends the unchanged Surfaces by the chord length between the two crossings, clipped to their domains. The new Curves must contain both ends within the combined tolerances. The restored Body still undergoes the winding and Face intersection checks.
+
+Several disconnected paths can now be candidates for one removed band. Follow the Lanes on its left support to orient each path. Compare the start and end separately to the midpoints of the corresponding pairs of contacts. Both ends must choose the same path with no other candidate within their combined Vertex tolerances. Two bands cannot claim the same Edge.
+
+The usual limit on the number of Faces at a split still applies. Only the two-Lane case needs additional triples for the outer fan. After the ordinary closure fails, a successful reconstruction needs one Curve–Surface intersection, two Surface–Surface intersections and four projections of endpoints. Disconnected paths use the existing path enumeration and two distance measurements per path.
+
 ## Tangent seams at a free rim
 
 A fitted Face can meet its neighbour tangentially along a shared Edge and have slightly different normals at the free ends. Offsetting each Face by the same distance then separates the endpoint images. There may be no transverse intersection through the interior of the Edge.

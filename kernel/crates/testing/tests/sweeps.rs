@@ -1302,6 +1302,43 @@ fn attaching_the_bands_of_a_bore_is_independent_of_the_order_of_its_edges() {
 }
 
 #[test]
+fn moving_the_end_wall_before_or_after_chamfering_the_notch_leaves_the_same_material() {
+    // The short arc on the far side of the notch stays sharp. Move the opposite
+    // wall in both directions and bracket the 6 mm extension.
+    const SHIFTS: [f64; 5] = [-6.0, -0.1, 5.9, 6.0, 6.1];
+    let test = part_test("bugs/move-the-end-wall-of-a-chamfered-notch");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |move_first: bool| {
+        runner
+            .sweep_file(&test, &SHIFTS, |file, shift| {
+                let features = file["features"].as_array_mut().expect("features in order");
+                let end = features.len();
+                features[end - 1]["motion"]["shift"][2] = shift.into();
+                if move_first {
+                    features.swap(end - 2, end - 1);
+                }
+            })
+            .expect("both operations refer to the unchamfered solid")
+    };
+    for (a, b) in sweep(false).into_iter().zip(sweep(true)) {
+        let mut pair = [a, b];
+        let [first, second] = &mut pair;
+        let tool = |p: &mut SweepPoint| {
+            assert_eq!(p.bodies.len(), 2, "shift {}: {:?}", p.value, p.failures);
+            let i = p
+                .bodies
+                .iter()
+                .position(|b| b.name == "Sweep 2 · Body()")
+                .expect("the retained cutting tool");
+            p.bodies.remove(i)
+        };
+        assert_eq!(tool(first), tool(second));
+        assert_material_within_resolution(&pair, 2);
+        assert_faces(&pair, |_| 26);
+    }
+}
+
+#[test]
 fn tilting_a_rounded_slot_and_rounding_the_tilted_slot_leave_the_same_material() {
     // The short wall disappears before both contacts have passed its ends. The sharp slot stays open
     // down to a little past −20 degrees. Sample both sides of each contact passing an end.

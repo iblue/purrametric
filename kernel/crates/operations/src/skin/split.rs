@@ -40,7 +40,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{AtDistance, BranchEnds, BranchGuess, LiftedCurve, MeetingPoint, PROJECTION_TARGET};
+use pm_geometric_algorithms::{
+    AtDistance, BranchEnds, BranchGuess, Contact, LiftedCurve, MeetingPoint, PROJECTION_TARGET,
+};
 use pm_geometry::{Carrier, Curve, CurveEval, Line2, PCurve, PCurveEval, SurfaceCurve, SurfaceEval};
 use pm_numerics::{
     Box2, Comparison, Vec2, Vec3, classify, compare_exact, compare_parameters, floored_tolerance, larger_exact,
@@ -290,9 +292,19 @@ impl<'a, 'w> Layout<'a, 'w> {
         layout
     }
 
+    /// The member inside a closed fan whose entire Loop consists of two Lanes.
+    /// Its two replacement Edges can interrupt a single diagonal of the outer fan.
+    fn lens(&self) -> Option<usize> {
+        let [(_, count, _, sides), (inner, 1, _, 0)] = self.cycles[..] else {
+            return None;
+        };
+        let ring = self.faces[inner].inner?;
+        (count == sides && count >= SPLIT_FAN_MIN && ring.lanes.len() == 2).then_some(inner)
+    }
+
     /// The triangles of the triangulation of the closed fan of `self` given by `triples` of faces, ascending.
     fn fan_triangles(&self, triples: &[[usize; 3]]) -> Vec<Tri> {
-        let k = self.faces.len();
+        let k = self.sides.len();
         triples
             .iter()
             .map(|&faces| {
@@ -564,16 +576,20 @@ pub(super) fn triples(
     }
     let of = |i: usize| &moving[index[&layout.faces[i].face]];
     let near = |i: usize, position: Vec3| layout.near(i, of(i), position);
-    let triangles: Vec<Tri> = match around {
-        Around::Annulus(_) => layout.annulus_triangles(),
-        Around::Fan(..) => {
-            let k = layout.faces.len();
-            let all: Vec<[usize; 3]> = (0..k)
-                .flat_map(|a| (a + 1..k).flat_map(move |b| (b + 1..k).map(move |c| [a, b, c])))
-                .collect();
-            layout.fan_triangles(&all)
-        }
+    let mut triangles = if layout.is_annulus() {
+        layout.annulus_triangles()
+    } else {
+        Vec::new()
     };
+    if !layout.is_annulus()
+        || (layout.lens().is_some() && layout.faces.iter().all(|member| moving[index[&member.face]].identity))
+    {
+        let k = layout.sides.len();
+        let all: Vec<[usize; 3]> = (0..k)
+            .flat_map(|a| (a + 1..k).flat_map(move |b| (b + 1..k).map(move |c| [a, b, c])))
+            .collect();
+        triangles.extend(layout.fan_triangles(&all));
+    }
     let corner_point = |i: usize| {
         let into = layout.faces[i].corner?.into.id();
         let at = known.corners.iter().position(|corner| corner.into.id() == into)?;
@@ -586,7 +602,7 @@ pub(super) fn triples(
         let met = match triangle.key {
             Triangle::AtSide(side, apex) => edge_meets(&layout, side, apex, gaps, index, moving, known, &near),
             Triangle::Of([a, b, c]) => {
-                let k = layout.faces.len();
+                let k = layout.sides.len();
                 // The middle of three faces that follow each other around the fan, if they do.
                 let middle = [(a, b, c), (b, c, a), (c, a, b)]
                     .into_iter()
@@ -903,7 +919,7 @@ pub(super) fn split_vertex_plan(
                 triples: &at.triples,
                 ones: &at.ones,
             };
-            let triangulations = match closed {
+            let alternatives = match closed {
                 Around::Fan(corners, _) if (SPLIT_FAN_MIN..=SPLIT_FACES_MAX).contains(&corners.len()) => {
                     triangulations(0, corners.len() - 1)
                         .iter()
@@ -913,7 +929,33 @@ pub(super) fn split_vertex_plan(
                 Around::Annulus(_) if layout.faces.len() <= SPLIT_FACES_MAX => layout.interleavings(),
                 _ => Vec::new(),
             };
-            return closure.split(&triangulations).ok_or(splits);
+            if let Some(plan) = closure.split(&alternatives) {
+                return Ok(plan);
+            }
+            // An inner Loop can split the Edge between two opposite Faces without
+            // reaching either of the other corners on the outside of the gap.
+            if let Around::Annulus([Cycle::Corners(fan), Cycle::Inner(_)]) = closed
+                && let Some(inner) = layout.lens()
+                && layout.faces.len() <= SPLIT_FACES_MAX
+                && closure.plans.iter().all(|plan| plan.identity)
+            {
+                let outer = Layout::of_fan(fan);
+                let choices: Vec<_> = triangulations(0, fan.len() - 1)
+                    .iter()
+                    .map(|t| outer.fan_triangles(t))
+                    .collect();
+                let outside = Closure {
+                    layout: &outer,
+                    ..closure
+                };
+                let base = outside.split(&choices).ok_or(splits)?;
+                let complete = Closure {
+                    layout: &layout,
+                    ..outside
+                };
+                return complete.cut_lens(base, inner).ok_or(splits);
+            }
+            return Err(splits);
         }
     };
     if vertex.is_drawn() {
@@ -1120,6 +1162,116 @@ struct Closure<'a> {
 }
 
 impl Closure<'_> {
+    /// Restore a two-sided Face where it cuts a single new Edge of the closed fan.
+    /// The Curve must leave and reenter the material transversely at two distinct
+    /// interior Points. Its outer intervals stay on both supports. Each support
+    /// acquires a new interval along the inner Face between the same two Points.
+    ///
+    /// # Preconditions
+    /// The fan is closed without the inner Face, all images are identities and
+    /// `inner` is the index of the two-sided Face in this layout.
+    ///
+    /// # Returns
+    /// None for other incidence, an unresolved intersection or a missing contact.
+    ///
+    /// # Cost
+    /// One Curve against a Surface and two Surface intersections, then four projections.
+    fn cut_lens(&self, mut plan: VertexPlan, inner: usize) -> Option<VertexPlan> {
+        let p = self.plans[inner];
+        let [across] = &plan.corners[..] else { return None };
+        let [(fa, _, pa), (fb, _, pb)] = &across.faces[..] else {
+            return None;
+        };
+        let index = |id| self.layout.faces.iter().position(|m| m.face == id);
+        let pair = [index(*fa)?, index(*fb)?];
+        let carriers = [
+            Carrier {
+                surface: &self.plans[pair[0]].surface,
+                pcurve: pa.clone(),
+            },
+            Carrier {
+                surface: &self.plans[pair[1]].surface,
+                pcurve: pb.clone(),
+            },
+        ];
+        let tol = across.tol + p.deviation;
+        let x = across
+            .curve
+            .intersect_surface_knowing(&p.surface, across.range, p.region, tol, &carriers, &|| None)
+            .ok()?;
+        let [left, right] = &x.points[..] else {
+            return None;
+        };
+        if !x.sections.is_empty()
+            || compare_parameters(left.zone.lo(), across.range.0) != Comparison::Greater
+            || compare_parameters(right.zone.hi(), across.range.1) != Comparison::Less
+            || compare_parameters(left.zone.hi(), right.zone.lo()) != Comparison::Less
+        {
+            return None;
+        }
+        let length = left.position.dist(right.position);
+        let mut points = Vec::with_capacity(2);
+        let base = plan.points.len();
+        for (hit, side) in [(left, Comparison::Greater), (right, Comparison::Less)] {
+            let along = across.curve.derivatives(hit.t, 1).at(1).normalized()?;
+            if hit.contact != Contact::Transversal || along.side_within(p.normal(hit.uv), length, tol) != side {
+                return None;
+            }
+            let feet = vec![
+                (*fa, pa.eval(hit.t) - self.plans[pair[0]].shift),
+                (*fb, pb.eval(hit.t) - self.plans[pair[1]].shift),
+                (self.face(inner), hit.uv - p.shift),
+            ];
+            points.push(TriplePoint {
+                position: hit.position,
+                feet,
+                at: Vec::new(),
+            });
+            plan.points.push((hit.position, tol));
+        }
+        let ends = [&points[0], &points[1]];
+        let mut first = plan.corners.pop()?;
+        let second = CornerPlan {
+            ends: [base + 1, first.ends[1]],
+            curve: first.curve.clone(),
+            range: (right.t, first.range.1),
+            faces: first.faces.clone(),
+            steps: Vec::new(),
+            tol: first.tol,
+        };
+        first.ends[1] = base;
+        first.range.1 = left.t;
+        plan.corners.extend([first, second]);
+        for i in pair {
+            let d = self.diagonal((i, inner), ends, None)?;
+            let [(a, d0), (b, d1)] = ends.map(|pt| d.curve.project(pt.position, d.range.0, d.range.1));
+            let (ends, range) = match compare_parameters(a, b) {
+                Comparison::Less => ([base, base + 1], (a, b)),
+                Comparison::Greater => ([base + 1, base], (b, a)),
+                Comparison::Within => return None,
+            };
+            for (k, gap) in [d0, d1].into_iter().enumerate() {
+                if classify(gap, d.tol + tol) != Comparison::Within {
+                    return None;
+                }
+                plan.points[base + k].1 = larger_tolerance(plan.points[base + k].1, gap);
+            }
+            plan.corners.push(CornerPlan {
+                ends,
+                range,
+                curve: d.curve,
+                tol: d.tol,
+                faces: [i, inner]
+                    .into_iter()
+                    .zip(d.on)
+                    .map(|(f, pc)| (self.face(f), self.layout.hang(f), pc))
+                    .collect(),
+                steps: Vec::new(),
+            });
+        }
+        Some(plan)
+    }
+
     /// The split of the vertex ([`split_vertex_plan`]): the one triangulation of `triangulations` that turns no face
     /// over and joins every two faces that are one face of the image. None where there is none or more than one.
     fn split(&self, triangulations: &[Vec<Tri>]) -> Option<VertexPlan> {
@@ -1357,10 +1509,17 @@ impl Closure<'_> {
         }
         let (guess, _) = start?;
         // A new edge of an annulus runs along the rings, far from its points: as for a face of two edges.
-        let region = match along {
+        let mut region = match along {
             Some(_) => drawn_region(a, b)?,
             None => search_region(a, b)?,
         };
+        // A lens restored between crossings can bow past its previous rim.
+        // On unchanged supports allow a chord length of room about the two ends.
+        if along.is_none() && self.layout.faces[j].inner.is_some() {
+            region.uv_a = a.surface.grown_range(a.region, length);
+            region.uv_b = b.surface.grown_range(b.region, length);
+            region.space = region.space.expanded(length);
+        }
         let found = a
             .surface
             .branch_near(&b.surface, &region, &guess, &through, tol)

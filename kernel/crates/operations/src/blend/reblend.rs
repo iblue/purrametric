@@ -2563,6 +2563,66 @@ pub(crate) fn unblend_beside(world: &mut World, faces: &[FaceId]) -> Result<(Unb
     }
 }
 
+impl Round {
+    /// The connected run of restored Edges belonging to this band. An intervening notch can split
+    /// one new Edge into disjoint paths on the same pair of supports. Both ends of the band must
+    /// identify the same path by proximity to the midpoints of the two contacts, with no tie.
+    ///
+    /// # Preconditions
+    /// Each candidate has a Lane on `left`. The two contacts of an end are ordered as the section.
+    ///
+    /// # Returns
+    /// All candidates for a single path. None for separated paths without two unambiguous ends.
+    ///
+    /// # Cost
+    /// For several candidates the cost of [`paths_of`], then two distance comparisons per path.
+    fn restored_run(&self, world: &World, left: FaceId, edges: Vec<EdgeId>) -> Option<Vec<EdgeId>> {
+        if edges.len() <= 1 {
+            return Some(edges);
+        }
+        let lanes = left_lanes(world, &edges, |f| f == left)?;
+        let paths = paths_of(&[lanes], false);
+        if paths.len() <= 1 {
+            return Some(edges);
+        }
+        let ends = self.ends?;
+        let mut chosen = None;
+        for (end, contacts) in ends.into_iter().enumerate() {
+            let [a, b] = contacts.map(|v| world.vertex(v));
+            let middle = (a.point() + b.point()) * 0.5;
+            let mut distances = Vec::with_capacity(paths.len());
+            for path in &paths {
+                let run = path.first()?;
+                let at = if end == 0 { run.first()? } else { run.last()? };
+                let lane = world.edge(*at).lane_in(left)?;
+                let corner = if end == 0 {
+                    lane.start_vertex()?
+                } else {
+                    lane.end_vertex()?
+                };
+                distances.push((corner.point().dist(middle), corner.tolerance()));
+            }
+            let (best, &(nearest, tol)) = distances.iter().enumerate().min_by(|(_, a), (_, b)| {
+                compare_exact(
+                    a.0,
+                    b.0,
+                    "the smallest stored distance before testing ties within the Vertex tolerances",
+                )
+            })?;
+            if distances.iter().enumerate().any(|(i, &(d, t))| {
+                i != best
+                    && compare_with_tolerance(d, nearest, t + tol + a.tolerance() + b.tolerance())
+                        != Comparison::Greater
+            }) || chosen.is_some_and(|i| i != best)
+            {
+                return None;
+            }
+            chosen = Some(best);
+        }
+        paths.into_iter().nth(chosen?)?.into_iter().next()
+    }
+}
+
 /// What [`unblend_beside`] reads off the patched body `patched` for the bands `rounds` and the corner faces and end
 /// faces `joints` of the body given: the spines, per sharp vertex at an end of a band the vertex of that end of its
 /// contact curve on its left support, and the faces of `joints` with the sharp vertex their bands end at.
@@ -2610,6 +2670,7 @@ fn read_beside(
                     || patched.edges.get(edge).is_some_and(|source| own.contains(source))
             })
             .collect();
+        let edges = round.restored_run(world, left, edges).ok_or(round.face)?;
         if edges.is_empty() || edges.iter().any(|&edge| !taken.insert(edge)) {
             return Err(round.face);
         }
