@@ -1,0 +1,12 @@
+description = "Place a Surface Sketch on each of the eight nonplanar Faces after Knit, Chamfer and Fillet."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 423956.03389479185
+area = 39212.16064877194
+centroid = [-0.005448001555998782, -14.029783430940768, -0.12286449640365966]
