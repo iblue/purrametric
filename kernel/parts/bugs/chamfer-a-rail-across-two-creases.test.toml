@@ -1,0 +1,12 @@
+description = "Chamfer the rail of an oblique Sweep where both supporting Faces turn at the bend. The curved segment supplies the closing Face for the straight one."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 19
+edges = 46
+vertices = 29
+genus = 0
+volume = 1580730.8368723018
+area = 97493.70648909453
+centroid = [-101.31723634145614, -35.35214035110689, 2.540419207910049]

@@ -2554,6 +2554,27 @@ pub(super) fn rounds(world: &World, chains: Vec<Chain>, order: MixedOrder) -> Ve
     split_rounds(chains, convex_first)
 }
 
+/// The two distinct Chamfer chains ending at `vertex`, if they are the only ends there. The lowest Edge
+/// ID of each disjoint chain orders the attempts independently of the order and direction of selection.
+///
+/// # Cost
+/// O(Edges · joints) per chain to find its ends, and a scan of the two chains for their least Edge IDs.
+pub(super) fn chamfer_pair(world: &World, chains: &[Chain], vertex: VertexId) -> Option<[usize; 2]> {
+    let mut ends = chains.iter().enumerate().flat_map(|(i, chain)| {
+        chain
+            .end_vertices(world)
+            .into_iter()
+            .filter(move |&v| v == vertex)
+            .map(move |_| i)
+    });
+    let mut pair = [ends.next()?, ends.next()?];
+    if ends.next().is_some() || pair[0] == pair[1] || !pair.iter().all(|&i| chains[i].section.is_chord()) {
+        return None;
+    }
+    pair.sort_by_key(|&i| chains[i].edges.iter().min());
+    Some(pair)
+}
+
 /// The two rounds of `chains` by their convexity, the convex ones first if `convex_first`, each in the order of
 /// `chains`.
 ///

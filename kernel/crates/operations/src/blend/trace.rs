@@ -4993,7 +4993,7 @@ fn trace_guided(
                 creases.push(((i, k), v));
             }
             let mut section = builder.rim_end((i, piece), k, v, &meets, crease)?;
-            if section.is_none() && crease && !chain.section.is_chord() && !mitre_ends.contains_key(&(piece.edge, v)) {
+            if section.is_none() && crease && !mitre_ends.contains_key(&(piece.edge, v)) {
                 section = match builder.end_at_cross_section((i, piece), k, v, &meets, SectionAsked::AtCrease) {
                     Ok(found) => found,
                     Err(BlendError::NoCap(_)) => None,

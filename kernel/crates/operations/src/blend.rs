@@ -997,69 +997,72 @@ fn plain_blend(
         &mut on_common_surface,
         met,
     );
-    match first {
-        Err(error) if (reverse.is_some() && error.missing_join()) || (mixed && single && error.is_unsewn()) => {
-            // A joint missed in one order can lie on the band cut by the other. Start every attempt
-            // from the same sharp Edges. Only a single simultaneous round leaves both orders untried.
-            let preferred = options.order.convex_first();
-            let attempts = if single {
-                &[preferred, !preferred][..]
-            } else {
-                reverse.as_slice()
-            };
-            for &first_convex in attempts {
-                *world = input.clone();
-                let split = definition::split_rounds(chains.to_vec(), first_convex);
-                if let Ok(result) = run_rounds(
-                    world,
-                    body,
-                    specs,
-                    options,
-                    Rounds::of_the_call(split),
-                    input,
-                    name,
-                    &mut None,
-                    met,
-                ) {
-                    return Ok(result);
+    let error = match first {
+        Ok(result) => return Ok(result),
+        Err(error) => error,
+    };
+    let mut retry = |rounds| {
+        *world = input.clone();
+        run_rounds(
+            world,
+            body,
+            specs,
+            options,
+            Rounds::of_the_call(rounds),
+            input,
+            name,
+            &mut None,
+            met,
+        )
+    };
+    if (reverse.is_some() && error.missing_join()) || (mixed && single && error.is_unsewn()) {
+        // A joint missed in one order can lie on the band cut by the other. Only a single simultaneous
+        // round leaves both orders untried.
+        let preferred = options.order.convex_first();
+        let attempts = if single {
+            &[preferred, !preferred][..]
+        } else {
+            reverse.as_slice()
+        };
+        for &first_convex in attempts {
+            if let Ok(result) = retry(definition::split_rounds(chains.to_vec(), first_convex)) {
+                return Ok(result);
+            }
+        }
+    } else if single {
+        // Separate overlapping components on a common Surface, or let each side of a missing
+        // Chamfer mitre in turn supply the end Face for the other side.
+        let attempts: Vec<BTreeSet<usize>> = match error {
+            BlendError::Unsupported(BlendUnsupported::Crease(v)) => definition::chamfer_pair(input, chains, v)
+                .into_iter()
+                .flatten()
+                .map(|chain| BTreeSet::from([chain]))
+                .collect(),
+            _ if error.is_unsewn() => on_common_surface.into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if attempts.is_empty() {
+            return Err(error);
+        }
+        for alone in attempts {
+            let mut first = Vec::new();
+            let mut rest = Vec::new();
+            for (i, chain) in chains.iter().enumerate() {
+                if alone.contains(&i) {
+                    first.push(chain.clone());
+                } else {
+                    rest.push(chain.clone());
                 }
             }
-            *world = input.clone();
-            Err(error)
+            if let Ok(result) = retry(vec![first, rest]) {
+                return Ok(result);
+            }
         }
-        Err(error) if single && error.is_unsewn() => {
-            // The blends of two chains on one surface each reach over the other, and one round cannot tell their
-            // pieces apart: apply the two components separately, retaining every shared rim.
-            let Some(alone) = on_common_surface else {
-                return Err(error);
-            };
-            *world = input.clone();
-            let (first, rest): (Vec<_>, Vec<_>) = chains
-                .iter()
-                .cloned()
-                .enumerate()
-                .partition(|&(c, _)| alone.contains(&c));
-            let first: Vec<Chain> = first.into_iter().map(|(_, c)| c).collect();
-            let rest: Vec<Chain> = rest.into_iter().map(|(_, c)| c).collect();
-            let rounds = vec![first, rest];
-            run_rounds(
-                world,
-                body,
-                specs,
-                options,
-                Rounds::of_the_call(rounds),
-                input,
-                name,
-                &mut None,
-                met,
-            )
-            .map_err(|_| {
-                *world = input.clone();
-                error
-            })
-        }
-        result => result,
+    } else {
+        return Err(error);
     }
+    *world = input.clone();
+    Err(error)
 }
 
 /// The blend where it fails on the older rounds `rounds` in the way of its ball: those rounds taken out of the body

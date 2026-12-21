@@ -2723,3 +2723,33 @@ fn the_sides_of_a_thickened_helical_round_can_cross_before_its_layers_do() {
         }
     }
 }
+
+/// The oblique rail turns at the joint of the straight and circular parts of the Sweep.
+const CREASE_RAIL: &str = "bugs/chamfer-a-rail-across-two-creases";
+
+/// A narrow cut, the two sides of the nominal width and a cut across most of the narrower Face.
+const CREASE_WIDTHS: [f64; 5] = [0.1, 2.9, 3.0, 3.1, 7.0];
+
+#[test]
+fn the_chamfer_of_a_rail_with_two_creases_builds_alike_in_both_selection_orders() {
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |reverse: bool| {
+        runner
+            .sweep_file(&part_test(CREASE_RAIL), &CREASE_WIDTHS, |file, width| {
+                let chamfer = file["features"].as_array_mut().unwrap().last_mut().unwrap();
+                let set = &mut chamfer["sets"][0];
+                set["measure"]["width"] = width.into();
+                if reverse {
+                    set["targets"].as_array_mut().unwrap().reverse();
+                }
+            })
+            .expect("the part has an equal-width chamfer")
+    };
+    let forward = sweep(false);
+    let reverse = sweep(true);
+    assert_builds_following(&forward, 1, Volume::Falls);
+    assert_builds_following(&reverse, 1, Volume::Falls);
+    for (a, b) in forward.iter().zip(&reverse) {
+        assert_eq!(a.bodies, b.bodies, "width = {}", a.value);
+    }
+}

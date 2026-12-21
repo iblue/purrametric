@@ -39,6 +39,19 @@ For one concave and two convex chamfers of width w on three faces at right angle
 
 The triangle is refused (`Unsupported.Vertex`) where the corner does not have this shape after the rounds: the three faces at the vertex and the band of each chamfer between two of them are not found next to the corner, a contact line that has to run on to its meeting point is not straight or does not meet the other one, the three meeting points do not span a plane, or a band does not hold the straight edge between its two meeting points (on a cone with different offsets it is no generator).
 
+## Two Chamfers meeting across a crease
+
+The simultaneous construction has priority. Where both supporting Faces turn at a Vertex, the two Chamfers may have no common mitre. A contact Curve can miss the continuation of the opposite Chamfer even though each Chamfer can end on a section across its own rail.
+
+| Condition | Construction |
+| --- | --- |
+| A Chamfer ends at a crease with no paired mitre | Use the rim where it closes the end. Otherwise try a cross section at the crease. |
+| A simultaneous pass fails to form the mitre and exactly two distinct Chamfer chains end there | Cut one chain first, then locate the remaining Edges on the resulting Body and cut the remaining chains together. Try the chain with the least Edge ID first so that selection order cannot decide which result wins. |
+| The first order fails | Retry from the same input with the other chain first. |
+| Both orders fail, or the joint involves other chains, a Fillet or a returning chain | Keep the original error. |
+
+The retry uses the same two rounds and Edge lineage as a corner of mixed convexity. It makes at most two further attempts, each with a fresh World and two rounds. Successful simultaneous joints incur no search for alternative orders.
+
 ## What the reference and the earlier application build
 
 - **CADFS** builds the triangle: in the part `00857889` of the library ([library-goal.md](library-goal.md)), a block chamfered on every edge, each of its eight corners is a triangle in the plane through the points at the chamfer distance on each two faces of the corner.
