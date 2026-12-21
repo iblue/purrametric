@@ -50,7 +50,9 @@ use pm_geometry::{
     ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface,
     SurfaceEval,
 };
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance};
+use pm_numerics::{
+    Box2, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance,
+};
 
 use band::Band;
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
@@ -334,10 +336,10 @@ pub fn thin_plate_fill(src: &MeowSource, loops: &[Vec<FillEdge>]) -> Result<Meow
 const SPANS_START: usize = 16;
 const SPANS_MAX: usize = 72;
 
-/// A band's spans round the ring are no shorter than its width over this. Each chain is a line of the band's grid, so
+/// A band's ordinary refinement floor divides its width by this count. Each chain is a line of the band's grid, so
 /// a tight round of a chain asks for short spans round the ring where its curvature jumps; the energy is of the
 /// parameters, and a few spans much shorter than the band's width outweigh the rest of the band, which then runs off
-/// along the round's line. The value is the earlier implementation's floor of a band's spans round the ring.
+/// along the round's line. At a kink the tangent jumps and the two sides can take one more bisection.
 const BAND_SPANS_FINEST: f64 = 400.0;
 
 /// A boundary sample.
@@ -781,20 +783,31 @@ impl<'a> Setup<'a> {
         Some(widest.map_or(0.0, |(_, middle)| middle.rem_euclid(band.l)))
     }
 
-    /// Whether the knot interval `interval` of the axis is halved where the fill misses in it: always over the plane
-    /// and across a band; round a band while its halves are no shorter than the band's width over
-    /// [`BAND_SPANS_FINEST`].
-    fn halves(&self, axis: usize, (a, b): (f64, f64)) -> bool {
-        match (&self.over, axis) {
-            (Over::Band(band), 0) => {
-                compare_exact(
-                    0.5 * (b - a),
-                    band.w / BAND_SPANS_FINEST,
-                    "a half of a knot interval against the finest span of the band: a policy, a tie halves",
-                ) != Ordering::Less
-            }
-            _ => true,
+    /// Whether a marked interval can be bisected. Round a band, stop when the halves would fall below
+    /// the width divided by [`BAND_SPANS_FINEST`]. A kink in the interval or within one span of either
+    /// end allows one more bisection on both sides of the turn, including across the periodic seam.
+    fn halves(&self, grid: &Grid, axis: usize, (a, b): (f64, f64)) -> bool {
+        let (Over::Band(band), 0) = (&self.over, axis) else {
+            return true;
+        };
+        let span = b - a;
+        let floor = band.w / BAND_SPANS_FINEST;
+        let fits = |length| {
+            compare_exact(
+                length,
+                floor,
+                "grid spacing against its subdivision limit, a tie admits the span",
+            ) != Ordering::Less
+        };
+        if fits(0.5 * span) {
+            return true;
         }
+        let vicinity = Range::new(a - span, b + span);
+        fits(span)
+            && self
+                .kinks
+                .iter()
+                .any(|q| vicinity.holds(grid.unwrap_near(q.x, 0.5 * (a + b))) == Placement::Within)
     }
 
     /// The first grid of nu × nv spans with the knot lines `us` and `vs` of the joints: over a band closed round u,
@@ -899,7 +912,7 @@ fn refine(s: &Setup, guides: &Guides, position_rounds: usize) -> Result<MeowFill
         let mut marked: [Vec<(f64, f64)>; 2] = [Vec::new(), Vec::new()];
         for &(q, axis) in &out.missed {
             let interval = grid.interval(axis, if axis == 0 { q.x } else { q.y });
-            if !s.halves(axis, interval) {
+            if !s.halves(&grid, axis, interval) {
                 continue;
             }
             if !marked[axis].contains(&interval) {

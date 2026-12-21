@@ -575,6 +575,26 @@ fn ring_of_circles(ra: f64, rb: f64, height: f64) -> (MeowSource, Vec<Vec<FillEd
 }
 
 #[test]
+fn a_kink_refines_both_sides_of_the_periodic_seam_once_beyond_the_smooth_band_floor() {
+    let (src, loops) = ring_of_circles(10.0, 10.0, 20.0);
+    let mut setup = Setup::new(&src, &loops).expect("a band");
+    let Over::Band(band) = &setup.over else {
+        panic!("a tube stands on its plane");
+    };
+    let span = 1.5 * band.w / BAND_SPANS_FINEST;
+    let grid = setup.first_grid(SPANS_START, SPANS_START, &[], &[], Some(0.0));
+    let end = (band.l - span, band.l);
+    let start = (0.0, span);
+    assert!(!setup.halves(&grid, 0, start));
+    setup.kinks.push(v2(0.5 * span, band.w));
+    assert!(setup.halves(&grid, 0, start));
+    assert!(setup.halves(&grid, 0, end));
+    assert!(!setup.halves(&grid, 0, (0.0, 0.5 * span)));
+    assert!(!setup.halves(&grid, 0, (2.0 * span, 3.0 * span)));
+    assert!(setup.halves(&grid, 1, (0.0, 0.5 * span)));
+}
+
+#[test]
 fn a_tube_between_two_circles_is_filled_by_its_band() {
     let (src, loops) = ring_of_circles(10.0, 10.0, 20.0);
     let fill = meow_fill(&src, &loops, &Guides::NONE).expect("a band");

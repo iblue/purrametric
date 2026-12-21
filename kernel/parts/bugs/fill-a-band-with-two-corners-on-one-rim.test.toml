@@ -1,0 +1,19 @@
+description = "Close the band between two rims where one rim turns sharply at each end of its arc."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 55
+edges = 123
+vertices = 70
+genus = 0
+area = 39392.579390964696
+
+[[bodies]]
+name = "MeowNurbs 5 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 738.4463733485231
