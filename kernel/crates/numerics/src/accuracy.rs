@@ -170,6 +170,23 @@ pub fn larger_tolerance(a: f64, b: f64) -> f64 {
     )
 }
 
+/// Whether a measured deviation exceeds a stored tolerance by more than [`MODEL_SPACING`].
+/// The coordinates used to measure a distance again can differ by one spacing at the edge
+/// of the model space.
+///
+/// # Preconditions
+/// Both values are finite nonnegative lengths.
+///
+/// # Cost
+/// O(1).
+#[inline]
+pub fn exceeds_stored_tolerance(deviation: f64, tol: f64) -> bool {
+    match compare_with_tolerance(deviation, tol, MODEL_SPACING) {
+        Comparison::Greater => true,
+        Comparison::Less | Comparison::Within => false,
+    }
+}
+
 /// True if the tolerance `tol` lies above [`MAX_LOCAL_TOL`], the bound of a stored tolerance: a vertex or an edge would
 /// take it as a bug. A tolerance at the bound is kept.
 ///
@@ -1061,6 +1078,15 @@ mod tests {
     #[should_panic(expected = "lies from 0 to the largest f32")]
     fn the_rounding_to_f32_of_a_negative_extent_is_a_bug() {
         single_precision_rounding(-1.0);
+    }
+
+    #[test]
+    fn remeasuring_a_stored_tolerance_allows_one_model_spacing() {
+        let tol = LINEAR_RESOLUTION;
+        assert!(!exceeds_stored_tolerance(0.0, tol));
+        assert!(!exceeds_stored_tolerance(tol, tol));
+        assert!(!exceeds_stored_tolerance(MODEL_SPACING, 0.0));
+        assert!(exceeds_stored_tolerance(tol + 2.0 * MODEL_SPACING, tol));
     }
 
     #[test]

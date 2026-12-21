@@ -819,6 +819,37 @@ struct EdgePlan {
 }
 
 impl EdgePlan {
+    /// The tolerance of the intersection between its final ends. The error of a fitted branch is
+    /// measured against its guide. On a trimmed span the distance between its Curve and a PCurve
+    /// lifted onto the Face can exceed that estimate. In that case bound the distance over the
+    /// entire interval. None if it cannot be held within the local tolerance limit.
+    ///
+    /// # Cost
+    /// One deviation measurement per fitted Lane, with an interval check only for an excess.
+    fn trimmed_tolerance<'a>(&self, (lo, hi): (f64, f64), surface_of: impl Fn(LaneId) -> &'a Surface) -> Option<f64> {
+        let mut tol = self.tol;
+        let [(first, a), (second, b)] = &self.lanes[..] else {
+            unreachable!("an intersection has a Lane on each of its two Faces");
+        };
+        if !matches!(self.curve, Curve::Nurbs(_)) && !matches!(a, PCurve::Nurbs2(_)) && !matches!(b, PCurve::Nurbs2(_))
+        {
+            return Some(tol);
+        }
+        let sides = [(surface_of(*first), a), (surface_of(*second), b)];
+        let measured = self.curve.deviations_on_surfaces(sides, lo, hi);
+        for ((surface, pcurve), deviation) in sides.into_iter().zip(measured) {
+            if pm_numerics::exceeds_stored_tolerance(deviation, self.tol) {
+                if !storable(deviation) {
+                    return None;
+                }
+                let allowed = Range::new(deviation, MAX_LOCAL_TOL);
+                let bound = self.curve.verified_on_surface(surface, pcurve, lo, hi, allowed).ok()?;
+                tol = larger_tolerance(tol, bound);
+            }
+        }
+        Some(tol)
+    }
+
     /// The parameter `t` of the new curve as that of the end `end` of the edge (0 its start, 1 its end). On a branch
     /// that closes while the edge does not, a point has a parameter per turn; the edge runs from its start through
     /// the known point it was followed from to its end within one turn, so the parameter of an end is the one before
@@ -1804,11 +1835,7 @@ fn feet_of(curve: &Curve, range: (f64, f64), plan: &FacePlan, near: &PCurve) -> 
 /// Whether a plan may hold the tolerance `tol`: within the largest local tolerance, whatever the world admits for the
 /// bodies of a file. An edge or a point of a vertex that would need more is not where the plan put it.
 fn storable(tol: f64) -> bool {
-    compare_exact(
-        tol,
-        MAX_LOCAL_TOL,
-        "a tolerance against the bound of the model, which holds it exactly: a tolerance at it is kept",
-    ) != Ordering::Greater
+    !pm_numerics::exceeds_local_tolerance(tol)
 }
 
 /// The other lane of the new edge of `lane` in the faces of the skin (`index` by their IDs) around `gaps`
@@ -4805,13 +4832,16 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     .collect();
                 step_plans.push(step_plan(world.edge(step), &index, &images, &by_vertex).map_err(Stop::Fails)?);
             }
-            // An image runs on along its curves beyond the old ends of its edge: there its tolerance covers how far the
-            // curve of each lane lies from its curve, as it covers that over the old range.
-            for ((_, plan), &range) in edge_plans.iter_mut().zip(&ranges) {
-                if plan.span.is_none() {
-                    let surface_of = |lane: LaneId| &face_plans[index[&world.lane(lane).face().id()]].1.surface;
-                    plan.tol = run_on_tolerance(plan, range, surface_of);
-                }
+            // The final range is known only after placing the Vertices. Measure the extensions of an
+            // image and the trimmed portions of fitted intersections on the Surfaces the Lanes will use.
+            for ((image, plan), &range) in edge_plans.iter_mut().zip(&ranges) {
+                let surface_of = |lane: LaneId| &face_plans[index[&world.lane(lane).face().id()]].1.surface;
+                plan.tol = if plan.span.is_none() {
+                    run_on_tolerance(plan, range, surface_of)
+                } else {
+                    plan.trimmed_tolerance(range, surface_of)
+                        .ok_or_else(|| Stop::Fails(SkinError::EdgeLost(image.edge())))?
+                };
             }
             // The images of a step and the corners of its face lie on it within its deviation.
             for step in &step_plans {

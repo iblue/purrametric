@@ -1,0 +1,12 @@
+description = "The cut of the offset Loft with the planar cap lies near a joint. The tolerance of each trimmed Edge must cover the actual Curve and both PCurves."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 102385.56360762696
+area = 54414.96211241381
+centroid = [-0.6759919283554723, -21.262970447549534, 18.95173085832002]

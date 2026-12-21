@@ -1176,6 +1176,17 @@ pub trait GeometricAlgorithmsCurve {
     /// O(1) where they are shared, for a curve on a surface.
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64;
 
+    /// Measure this Curve against two lifted PCurves in input order. Each result equals the
+    /// individual [`Self::deviation_on_surface`] measurement, including for different span boundaries.
+    ///
+    /// # Preconditions
+    /// Both representations are defined over the finite interval t0 ≤ t1.
+    ///
+    /// # Cost
+    /// One shared pass of Curve evaluations for identical span boundaries. Otherwise two individual
+    /// measurements. Storage is linear in the number of spans.
+    fn deviations_on_surfaces(&self, sides: [(&Surface, &PCurve); 2], t0: f64, t1: f64) -> [f64; 2];
+
     /// Return a tolerance in `allowed` covering the separation from the PCurve image at every parameter.
     /// Use a point range to verify a fixed tolerance. When measuring a new tolerance, the result
     /// exceeds the larger of the lower limit and the measured maximum by at most
@@ -3059,6 +3070,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn deviation_on_surface(&self, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
         check::deviation_on_surface(self, surface, pcurve, t0, t1)
+    }
+
+    fn deviations_on_surfaces(&self, sides: [(&Surface, &PCurve); 2], t0: f64, t1: f64) -> [f64; 2] {
+        check::deviations_on_surfaces(self, sides, t0, t1)
     }
 
     fn verified_on_surface(

@@ -14,8 +14,8 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveOverlap, DistanceCheck, IntersectionError};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, MODEL_SPACING, Vec2, Vec3,
-    classify, compare_exact, compare_parameters, compare_with_tolerance, larger_exact, largest_exact, same_parameter,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify,
+    compare_exact, compare_parameters, exceeds_stored_tolerance, larger_exact, largest_exact, same_parameter,
     smaller_exact, total_order_key,
 };
 use pm_oriented_geometry::prelude::*;
@@ -915,7 +915,7 @@ fn check_edge(world: &World, e: EdgeId, errors: &mut Vec<DeepCheckError>) {
         errors.push(DeepCheckError::EdgeTooShort { edge: e, length });
     }
     let deviation = edge_deviation(edge);
-    if exceeds_tolerance(deviation, edge.tolerance()) {
+    if exceeds_stored_tolerance(deviation, edge.tolerance()) {
         errors.push(DeepCheckError::EdgeOffTolerance {
             edge: e,
             deviation,
@@ -941,23 +941,11 @@ fn beyond_period(edge: EdgeRef<'_>) -> Option<(f64, f64)> {
     }
 }
 
-/// True if a deviation measured now lies beyond the stored tolerance `tol` it is checked against: by more than
-/// [`MODEL_SPACING`], the spacing of `f64` numbers at the edge of the model space. A stored tolerance is itself a
-/// deviation, measured when the geometry was made, from points that no coordinate pins down more finely than that
-/// spacing; the same geometry measured again, from points computed by another route or at neighbouring places near
-/// the largest deviation, differs by that rounding and no more, and is no deviation beyond the tolerance.
-fn exceeds_tolerance(deviation: f64, tol: f64) -> bool {
-    match compare_with_tolerance(deviation, tol, MODEL_SPACING) {
-        Comparison::Greater => true,
-        Comparison::Less | Comparison::Within => false,
-    }
-}
-
 /// The distance of a vertex from the ends of the curves of its edges and lanes.
 fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
     let vertex = world.vertex(v);
     let deviation = vertex_deviation(vertex);
-    if exceeds_tolerance(deviation, vertex.tolerance()) {
+    if exceeds_stored_tolerance(deviation, vertex.tolerance()) {
         errors.push(DeepCheckError::VertexOffTolerance {
             vertex: v,
             deviation,
@@ -968,6 +956,16 @@ fn check_vertex(world: &World, v: VertexId, errors: &mut Vec<DeepCheckError>) {
 
 /// See [`crate::AnalysisEdgeRef::deviation`].
 pub(crate) fn edge_deviation(edge: EdgeRef<'_>) -> f64 {
+    let mut lanes = edge.lanes();
+    if let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) {
+        let sides = [a, b].map(|lane| (lane.face().surface(), lane.pcurve()));
+        let [first, second] = edge.curve().deviations_on_surfaces(sides, edge.t0(), edge.t1());
+        return larger_exact(
+            first,
+            second,
+            "the larger of the two Lane deviations is the Edge deviation",
+        );
+    }
     largest_exact(
         edge.lanes().map(|l| {
             edge.curve()

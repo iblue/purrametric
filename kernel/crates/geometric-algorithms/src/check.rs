@@ -25,11 +25,32 @@ pub(crate) fn deviation_on_surface(curve: &Curve, surface: &Surface, pcurve: &PC
     sampled_deviation(curve, surface, pcurve, t0, t1)
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::deviations_on_surfaces`].
+pub(crate) fn deviations_on_surfaces(curve: &Curve, sides: [(&Surface, &PCurve); 2], t0: f64, t1: f64) -> [f64; 2] {
+    assert!(
+        is_finite_range(t0, t1),
+        "a deviation needs a finite ordered range, got [{t0}, {t1}]"
+    );
+    if sides.iter().any(|&(s, p)| is_defined_by(curve, s, p)) {
+        return sides.map(|(s, p)| deviation_on_surface(curve, s, p, t0, t1));
+    }
+    let bounds = sides.map(|(_, p)| shared_spans(curve, p, t0, t1));
+    if pm_numerics::equal_exact(
+        &bounds[0],
+        &bounds[1],
+        "only identical span boundaries produce the same sampling parameters",
+    ) {
+        sampled_worst(curve, sides, &distance_samples(&bounds[0])).map(|(distance, _)| distance)
+    } else {
+        std::array::from_fn(|i| sampled_worst(curve, [sides[i]], &distance_samples(&bounds[i]))[0].0)
+    }
+}
+
 /// The deviation at the samples of the spans of both curves, the measure the proof of [`is_defined_by`] replaces
 /// where it applies.
 fn sampled_deviation(curve: &Curve, surface: &Surface, pcurve: &PCurve, t0: f64, t1: f64) -> f64 {
     let bounds = shared_spans(curve, pcurve, t0, t1);
-    sampled_worst(curve, surface, pcurve, &distance_samples(&bounds)).0
+    sampled_worst(curve, [(surface, pcurve)], &distance_samples(&bounds))[0].0
 }
 
 /// The ordered union of the Curve and PCurve span boundaries.
@@ -576,20 +597,27 @@ pub(crate) fn worst_on_surface(curve: &Curve, surface: &Surface, pcurve: &PCurve
     if is_defined_by(curve, surface, pcurve) {
         return (0.0, at[0]);
     }
-    sampled_worst(curve, surface, pcurve, at)
+    sampled_worst(curve, [(surface, pcurve)], at)[0]
 }
 
 /// The largest distance at the places `at` and the first place where it is measured, by evaluation.
-fn sampled_worst(curve: &Curve, surface: &Surface, pcurve: &PCurve, at: &[f64]) -> (f64, f64) {
-    at.iter().fold((0.0, at[0]), |worst, &t| {
-        let d = pcurve.eval_on(surface, t).dist(curve.eval(t));
-        let farther = compare_exact(
-            d,
-            worst.0,
-            "distances at the samples, of which the largest is the deviation; on a tie the first place stays",
-        ) == Ordering::Greater;
-        if farther { (d, t) } else { worst }
-    })
+fn sampled_worst<const N: usize>(curve: &Curve, sides: [(&Surface, &PCurve); N], at: &[f64]) -> [(f64, f64); N] {
+    let mut worst = [(0.0, at[0]); N];
+    for &t in at {
+        let point = curve.eval(t);
+        for ((surface, pcurve), best) in sides.iter().zip(&mut worst) {
+            let d = pcurve.eval_on(surface, t).dist(point);
+            if compare_exact(
+                d,
+                best.0,
+                "distances at the samples, of which the largest is the deviation. A tie keeps the first place",
+            ) == Ordering::Greater
+            {
+                *best = (d, t);
+            }
+        }
+    }
+    worst
 }
 
 #[cfg(test)]
@@ -842,6 +870,32 @@ mod tests {
     }
 
     #[test]
+    fn measuring_two_lifts_shares_only_the_samples_they_have_in_common() {
+        use crate::GeometricAlgorithmsCurve;
+        use pm_geometry::{Line, NurbsCurve2, Plane};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let surface = Surface::Plane(Plane::new(frame));
+        let axis = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+        let bent =
+            NurbsCurve2::bezier(vec![Vec2::ZERO, Vec2::new(0.5, 1.0), Vec2::new(1.0, 0.0)]).expect("a quadratic");
+        let split = bent
+            .clone()
+            .on_knots(&std::sync::Arc::new(bent.knots().with_parts_per_interval(2)));
+        let one = PCurve::Nurbs2(std::sync::Arc::new(bent));
+        let two = PCurve::Nurbs2(std::sync::Arc::new(split));
+        for other in [&line, &two] {
+            let sides = [(&surface, &one), (&surface, other)];
+            for (lo, hi) in [(0.0, 1.0), (0.1, 0.8), (0.4, 0.4)] {
+                assert_eq!(
+                    axis.deviations_on_surfaces(sides, lo, hi),
+                    sides.map(|(s, p)| axis.deviation_on_surface(s, p, lo, hi))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_curve_defined_as_the_curve_of_a_lane_on_its_surface_has_no_deviation_as_the_samples_measure() {
         // The proof against the general case: the samples of the same curve on the same surface measure exactly zero
         // too, over the rim of a cylinder as a curve on it, and a curve on a surface with another curve in the
@@ -861,6 +915,10 @@ mod tests {
         let higher = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.6), Vec2::new(1.0, 0.0)));
         assert!(!is_defined_by(&curve, &cylinder, &higher));
         assert!((deviation_on_surface(&curve, &cylinder, &higher, 0.0, TAU) - 0.1).abs() < 1e-14);
+        assert_eq!(
+            deviations_on_surfaces(&curve, [(&cylinder, &rim), (&cylinder, &higher)], 0.0, TAU),
+            [0.0, deviation_on_surface(&curve, &cylinder, &higher, 0.0, TAU)]
+        );
         let wider = Surface::Cylinder(Cylinder::new(frame, 2.5));
         assert!(!is_defined_by(&curve, &wider, &rim));
         assert!(!is_defined_by(&Curve::Circle(Circle::new(frame, 2.0)), &cylinder, &rim));

@@ -910,7 +910,15 @@ Every Body with a chosen Face is planned before the World changes, built new bes
 | the normals at the images agree (step or sharp) | directions, with the lever of the Edge: the longest distance by which the maps move a place of it | `n_a.is_same_direction_within(n_b, lever, LINEAR_RESOLUTION)` | – (a yes or no of the helper) |
 | the base Surface is regular over what the Face needs: the box of the Face and each place and piece held beyond it, each on its own | by the kind of the base: `offset_with_room` for an offset, the proof of the sweep for a drafted Surface ([draft.md](draft.md)) | theirs | not regular: `SurfaceEnds`, no Surface is proven there |
 
-The tolerances of the points, branches and corners are those of the skin, unchanged.
+The tolerance of an intersection branch measures the fit to its guide. Once the Vertices determine the part of the branch used for an Edge, check each fitted Lane over that interval on the actual Face Surface. The samples of a trimmed span can fall in different places from the samples of the fit, especially at a joint of the Surface.
+
+| Distance between the Curve and the lifted PCurve | Edge tolerance |
+|---|---|
+| Within the branch tolerance, allowing one model spacing for rounding | Keep the tolerance. |
+| Above the branch tolerance but within the local limit | Bound the distance over the entire interval with `verified_on_surface`. Keep the larger bound of both Lanes, or reject the Edge if the bound cannot be established. |
+| Above the local limit | Reject the Edge. |
+
+A fitted Lane costs one distance measurement per sample of each span. Two Lanes with identical span boundaries share the evaluation of the spatial Curve at each sample. Different boundaries keep their own sample positions. Only a measured excess needs adaptive subdivision. Closed forms keep their existing bounds.
 
 ## Contracts
 
