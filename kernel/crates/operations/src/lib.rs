@@ -2227,6 +2227,8 @@ pub trait OperationsWorld {
     /// For a single Face clear of all the lower layers, the operation first rebuilds only the top layer.
     /// The sharp image must respect the neighbours exposed by its removal and the final solid must respect
     /// the original neighbours of each retained blend. A failed trial leaves the full group to be rebuilt.
+    /// When the layers of a single constant round cover every Edge of their support pairs but no longer
+    /// close, the mixed corner order can be chosen anew on the sharp image.
     /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and
     /// the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow, Thicken) is
     /// [`OperationsWorld::offset_solid`], in which a round is offset like every face. The solid given stays as it is.
@@ -2276,7 +2278,8 @@ pub trait OperationsWorld {
     /// intersections ([`OperationsWorld::blend`] takes one round out by the same means), the search of the edges of
     /// each result for the names of the supports (O(edges)), one blend of those edges per layer, and a copy of each
     /// result from the working copy of the world. A trial confined to the top layer can add one such pass
-    /// for that layer. All of it once more per time the operation fails at readings: at
+    /// for that layer. Reordering a mixed round can add one blend per result and keeps a copy of the sharp
+    /// image until the layers close. All of it once more per time the operation fails at readings: at
     /// most once per reading of the solid and once without any. An independently recovered pocket adds a blend
     /// of the cavity, the extension of the rim and one Boolean arrangement.
     ///
@@ -3180,7 +3183,10 @@ pub trait OperationsWorld {
     /// Where chains of different convexity end at a vertex or their strips overlap, steps 2 to 4 run in two rounds,
     /// the convexity of `options.order` first; the second round blends the pieces of its edges that the first left,
     /// with the tangential edges the first created, and fails with [`BlendError::Consumed`] for an edge it left none
-    /// of. The new faces of both rounds are returned, those of the first as far as the second kept them.
+    /// of. With [`MixedOrder::MinorityFirst`], two rounds defined by a shared Vertex with an unresolved section,
+    /// missing cap or failed sewing are tried in the other order from the original Edges. If both attempts fail,
+    /// the first failure stands.
+    /// The new faces of both rounds are returned, those of the first as far as the second kept them.
     ///
     /// Where the ball rolls along the edge of a support narrower than its reach along the whole piece, which the table
     /// of overflows keeps where the blend can be built with it, and the blend fails, it runs once more from the start
@@ -3216,7 +3222,8 @@ pub trait OperationsWorld {
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
     /// supports and [`CONVEXITY_SAMPLES`] evaluations of its opening; per corner a Newton of three unknowns; per piece
     /// of the sheet an intersection with every face and piece near it; per support an imprint, O(lanes of the face).
-    /// Twice that for a blend that fails after keeping the edge of such a narrow support.
+    /// One further pair of rounds if the automatic order of a mixed corner fails. Up to twice that for a blend
+    /// that fails after keeping the edge of such a narrow support.
     ///
     /// # Examples
     /// ```

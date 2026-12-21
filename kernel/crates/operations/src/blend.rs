@@ -304,7 +304,8 @@ pub enum CornerStyle {
 pub enum MixedOrder {
     /// At a vertex with three blended edges first the one of the deviating convexity (the single concave edge at the
     /// corner of a box, the single convex edge at the foot of a web); where vertices disagree or none has a
-    /// minority, as [`MixedOrder::ConvexFirst`].
+    /// minority, as [`MixedOrder::ConvexFirst`]. A missing closure or an unresolved section at a
+    /// mixed corner allows the other order on the same sharp Edges. A proven size limit stands.
     #[default]
     MinorityFirst,
     /// The convex chains first.
@@ -622,6 +623,16 @@ impl BlendError {
         matches!(self, BlendError::Unclosed(..) | BlendError::NotManifold(_))
     }
 
+    /// Whether changing the bands that delimit a mixed corner can supply the missing closure or section.
+    /// A vanished Edge or a section with a geometric limit gives a definite result for the chosen order.
+    fn missing_join(&self) -> bool {
+        self.is_unsewn()
+            || matches!(
+                self,
+                Self::NoCap(_) | Self::NoSection(_, SectionStop { rejection: Some(_), .. })
+            )
+    }
+
     /// The place on its edge where a ball does not fit ([`BlendError::NoSection`], [`BlendError::CannotRunOut`]), where
     /// the curve of the edge is defined there: a blend along the data of an intersection can fail on their continuation
     /// beyond them, which the edge does not hold. Empty for other failures and for an edge no longer in `world`.
@@ -887,7 +898,7 @@ fn blend_rounds(
         // Chains of different convexity that neither share a vertex nor overlap in their strips go in one round; their
         // sheets may still meet where the wedge of one holds an edge of the other. Where the sewing of that round finds
         // no closed faces (`BlendError::is_unsewn`), the two rounds decide as they do for a corner of mixed convexity,
-        // the given order first ([`plain_blend`]); any other failure stands.
+        // the given order first ([`plain_blend`]).
         let error = match plain_blend(world, body, &pieces, &options, &chains, &defined, &mut name, met) {
             Ok(result) => return Ok(result),
             Err(error) => error,
@@ -969,6 +980,7 @@ fn plain_blend(
     let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
     let rounds = definition::rounds(world, chains.to_vec(), options.order);
     let single = rounds.len() == 1;
+    let reverse = (!single && options.order == MixedOrder::MinorityFirst).then(|| !rounds[0][0].convex);
     let mut on_common_surface = None;
     let first = run_rounds(
         world,
@@ -982,9 +994,16 @@ fn plain_blend(
         met,
     );
     match first {
-        Err(error) if mixed && single && error.is_unsewn() => {
-            let convex_first = options.order.convex_first();
-            for first_convex in [convex_first, !convex_first] {
+        Err(error) if (reverse.is_some() && error.missing_join()) || (mixed && single && error.is_unsewn()) => {
+            // A joint missed in one order can lie on the band cut by the other. Start every attempt
+            // from the same sharp Edges. Only a single simultaneous round leaves both orders untried.
+            let preferred = options.order.convex_first();
+            let attempts = if single {
+                &[preferred, !preferred][..]
+            } else {
+                reverse.as_slice()
+            };
+            for &first_convex in attempts {
                 *world = input.clone();
                 let split = definition::split_rounds(chains.to_vec(), first_convex);
                 if let Ok(result) = run_rounds(
@@ -1289,6 +1308,35 @@ pub(crate) fn blend_again(
     joints: &JointNames,
     created: &BTreeSet<EdgeId>,
 ) -> Result<BlendResult, BlendError> {
+    rebuild_spines(world, body, spines, joints, Some(created))
+}
+
+/// Restore a single round of constant radius from its sharp Edges, choosing its mixed corner order anew.
+///
+/// # Preconditions
+/// As for [`blend_again`]. At least one spine, all with one common circular section and covering every
+/// Edge on their supports.
+///
+/// # Errors
+/// Those of [`blend_again`]. A failure leaves the working copy in no meaningful state.
+pub(crate) fn blend_reordered(
+    world: &mut World,
+    body: BodyId,
+    spines: &[reblend::Spine],
+    joints: &JointNames,
+) -> Result<BlendResult, BlendError> {
+    rebuild_spines(world, body, spines, joints, None)
+}
+
+/// Build the spines in their recorded layers when `created` holds the Edges of earlier layers.
+/// Without that order, start one mixed blend with all surviving sharp Edges.
+fn rebuild_spines(
+    world: &mut World,
+    body: BodyId,
+    spines: &[reblend::Spine],
+    joints: &JointNames,
+    created: Option<&BTreeSet<EdgeId>>,
+) -> Result<BlendResult, BlendError> {
     let options = BlendOptions {
         propagation: Propagation::None,
         ..BlendOptions::default()
@@ -1298,7 +1346,8 @@ pub(crate) fn blend_again(
         let input = world.clone();
         let mut splits = Vec::new();
         let mut order = Vec::new();
-        let along = (created, options.propagation.kink());
+        let empty = BTreeSet::new();
+        let along = (created.unwrap_or(&empty), options.propagation.kink());
         let spine_of = spine_rounds(world, body, spines, along, &mut splits, &mut order)?;
         let bare = world.clone();
         // A corner lies among blended edges only, each of a spine or a piece of one.
@@ -1322,6 +1371,21 @@ pub(crate) fn blend_again(
         };
         let met = Met::default();
         let result = notching_beyond_where_kept_fails(world, options, &met, |world, options| {
+            if created.is_none() {
+                let [chains] = order.as_slice() else {
+                    unreachable!("a single constant cross section has one group of chains");
+                };
+                // These sharp Edges are the recovered selection. A round consuming any one of them
+                // cannot restore that selection.
+                let required = BlendChainSpec {
+                    edges: spine_of.keys().copied().collect(),
+                    section: spines[0].section.clone(),
+                    skip_unblendable: false,
+                    courses: SectionCourses::default(),
+                };
+                return plain_blend(world, body, &[required], &options, chains, &bare, &mut named, &met)
+                    .map_err(BlendFailure::unexplained);
+            }
             run_rounds(
                 world,
                 body,

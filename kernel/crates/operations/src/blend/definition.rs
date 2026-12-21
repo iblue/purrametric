@@ -1500,18 +1500,20 @@ fn meeting_near_end(
         }
         Some(_) => (end, false),
     };
+    // A singular solve inside the unresolved end can leave the side of each contact unknown.
+    // Sample at the minimum width of a distinct section and verify its actual span.
+    let fits = |offsets: [f64; 2]| is_point(e, offsets[0].abs() + offsets[1].abs());
+    let probe = || {
+        let station = closes_at(MIN_FEATURE_FACTOR * tol)?;
+        let offsets = clearances(e, station, ball.at(station), convex).map_err(|_| unsupported())?;
+        if !fits(offsets) {
+            return Err(unsupported());
+        }
+        Ok((station, offsets))
+    };
     let (asked, at_asked) = match clearances(e, asked, ball.at(asked), convex) {
         Ok(offsets) => (asked, offsets),
-        Err(BlendSurfaceError::NoSection(stop)) if tangent && stop.rejection.is_some() => {
-            // A singular solve inside the unresolved end can leave the side of each contact unknown.
-            // Sample at the minimum width of a distinct section and verify its actual span.
-            let station = closes_at(MIN_FEATURE_FACTOR * tol)?;
-            let offsets = clearances(e, station, ball.at(station), convex).map_err(|_| unsupported())?;
-            if !is_point(e, offsets[0].abs() + offsets[1].abs()) {
-                return Err(unsupported());
-            }
-            (station, offsets)
-        }
+        Err(BlendSurfaceError::NoSection(stop)) if tangent && stop.rejection.is_some() => probe()?,
         Err(_) => return Err(unsupported()),
     };
     let crossing: Vec<usize> = (0..2)
@@ -1542,7 +1544,20 @@ fn meeting_near_end(
             Ordering::Less => Roots::find_in_from(clearance, from_asked, from_next, 0.0),
             Ordering::Greater | Ordering::Equal => Roots::find_in_from(clearance, from_next, from_asked, 0.0),
         };
-        let t = found.map_err(|_| unsupported())?;
+        let t = match found {
+            Ok(t) => t,
+            Err(_) if tangent && fits(at_asked) => {
+                let (station, offsets) = probe()?;
+                let here = Place::on(e, end, 0.0);
+                if here.apart_from(&Place::on(e, station, 0.0), e.largest_tolerance())
+                    || offsets.into_iter().any(|d| classify(d, tol) == Comparison::Less)
+                {
+                    return Err(unsupported());
+                }
+                return Ok(Meeting::AtEnd(RunOut::Tangent));
+            }
+            Err(_) => return Err(unsupported()),
+        };
         // Places of one bisection between two samples, constructed: the one nearer to `next` comes first from the side
         // that opens; a tie is one place.
         let nearer = nearest.is_none_or(|known| {

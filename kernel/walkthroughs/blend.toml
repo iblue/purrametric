@@ -300,12 +300,12 @@ part = "fillet/spindle/large-round-of-an-edge-of-a-rounded-block-on-a-rounded-sp
 stops = [[150.0, "Operation.Blend.CannotExtend"]]
 
 [[case]]
-id = "unclosed"
-title = "Round of a rim and of the inner face of a notch"
-group = "error"
-why = "The notch loses its last anchor on one wall. No cut replaces its Loop, yet an interior point lies outside every removed sector. The wall cannot be discarded."
+id = "mixed-notch"
+title = "Round of a rim and of the inner Face of a notch"
+group = "ladder"
+why = "Rounding the rim and the notch in the preferred order leaves an open Loop. The other order closes the wall and keeps the selected radius."
 part = "bugs/round-of-the-rim-and-the-inner-face-of-a-notch-in-a-ring-revolved-by-324-degrees-r3"
-stops = [[3.0, "Operation.Blend.Unclosed"]]
+stops = [[3.0, "Built"]]
 
 [[case]]
 id = "not-manifold"

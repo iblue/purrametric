@@ -1,19 +1,12 @@
-description = "Bug report 2026-10-30-220737: the ring of bugs/round-of-the-chord-edge-of-a-notched-ring-revolved-by-324-degrees-r12, the circular edge at the rim of the notch and the edges of its inner face rounded with r = 3 (Fillet 6). It panicked: tracing a cut of the sheet in the second round, the guide took a step width that grew past the way back to its seed for a return to it, though the seed lay behind, and the closed branch built for that loop never came back to its seed. It fails now with Unclosed, as at most angles below the full turn (at 9° to 345° and 353° to 359°, with IntersectionFailed between them; it builds at 4° to 6°, and on the full turn, where the inner face is a ring without edges at end faces). That failure is not justified: the target is a body."
-
-[fails]
-feature = "Fillet 6"
-error = "Operation.Blend.Unclosed"
+description = "Round the rim and the inner Face of a notch in a ring revolved through 324 degrees. Both rounds close at 3 mm in the second order."
 
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
-faces = 10
-edges = 24
-vertices = 16
+faces = 31
+edges = 79
+vertices = 50
 genus = 0
-volume = 2007695.9343957948
-area = 150037.93002419567
-centroid = [52.01582053318894, 48.23215321831593, -2.513331010984303]
-
-[budget.time_ms]
-"Fillet 6" = 500
+volume = 2006207.1508415998
+area = 147502.12247915086
+centroid = [52.049633463287044, 48.203928215494734, -2.516666879446386]

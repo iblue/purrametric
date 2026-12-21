@@ -398,6 +398,19 @@ Cost of the build: in `skin::gap`, the shape "an annulus of Faces" beside the di
 
 **The order.** The blends are taken out together, and built again in one operation of the blend, in the order its rounds have: a blend whose support is another blend of T after that one, and of blends that do not depend on each other the larger first (a ball rolls on over a larger round where it cannot over a smaller one). This is the order the blend rebuilds older rounds in (the rule of the continuation beside a Face, the re-blend), by the same function.
 
+### Reconstructing a mixed round after a change of support
+
+The recorded layers preserve the previous order of a [mixed corner](fillet-centres.md#mixed-corners). Moving a support can shorten a band until its boundary no longer closes in that order. The sharp image then permits a second construction when the original selection can be recovered uniquely.
+
+| Available information | Reconstruction |
+|---|---|
+| The recorded layers close | Keep their result |
+| Sewing fails and all layers belong to one feature with one constant ball radius, covering all Edges on each pair of supports | Recover the surviving sharp Edges and use the order of a fresh mixed round. A continuation over a removed round is built on the Edges created by the first round |
+| Different features or sections, a variable course, a path selecting only some Edges, or multiple bands claiming the same sharp Edge | Preserve the original failure |
+| The new order also fails | Preserve the original failure |
+
+Only a candidate for this second construction keeps a copy of the sharp image. Cloning the World takes constant time, with copy-on-write costs for the modified cells. At most one extra mixed blend per result is attempted. Every affected band keeps its name when placed on the sharp image.
+
 ### Keeping stationary supports
 
 When only the highest layer stands on a single chosen Face, a change to that layer can leave its supporting rounds in place. A compound edit can change the relative placement of several boundaries at once, so it starts with the connected group. The layer calculation includes the full group of bands joined at their ends. This keeps mitres together. The test for a moving support uses both incidences and recorded supports because trimming can remove the last contact of a pair of Faces.

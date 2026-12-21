@@ -1,0 +1,12 @@
+description = "Chamfer the notches and the selected Edges of a prism by 2 mm. Cutting the convex Edges first leaves room to close the concave bands."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 54
+vertices = 32
+genus = 0
+volume = 715716.3307581096
+area = 73253.89562039483
+centroid = [-11.010126091015831, -78.96307790004659, -24.80706377271946]

@@ -1,16 +1,12 @@
-description = "The 3 mm round of eight Edges on the cut plate stops at an unresolved section and leaves the plate intact."
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.UnresolvedSection"
+description = "Round the eight Edges of the cut plate by 3 mm. The concave bands leave a continuous path for the convex bands on both sides."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 17
-edges = 31
-vertices = 16
+faces = 51
+edges = 117
+vertices = 68
 genus = 0
-volume = 124508.9279408425
-area = 17039.049842088112
-centroid = [1.8527721726380795, -0.0000000000000022342156731079607, -0.0000000000000010632172594501468]
+volume = 124245.95963362494
+area = 16564.80722023146
+centroid = [1.902041796405924, -0.0000000000006270076895555775, -0.00000000000016216416470424316]

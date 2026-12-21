@@ -816,9 +816,25 @@ fn without_blends(
     }
     // Built again from the lowest layer up, each on the result of the one before.
     let mut created = BTreeMap::new();
-    for (unblended, bands) in out.iter().rev() {
-        built_again(world, &mut work, &offset, unblended, bands, &mut created, name)
-            .map_err(|error| (Stage::BuiltAgain, error))?;
+    let sharp = can_reorder(world, &out).then(|| work.clone());
+    for layer in out.iter().rev() {
+        if let Err(error) = built_again(
+            world,
+            &mut work,
+            &offset,
+            std::slice::from_ref(layer),
+            &mut created,
+            name,
+        ) {
+            if let Some(mut alternative) = sharp
+                && matches!(&error,LocalOperationError::Rebuild(RebuildError::Fails(_,why)) if why.is_unsewn())
+                && built_again(world, &mut alternative, &offset, &out, &mut BTreeMap::new(), name).is_ok()
+            {
+                work = alternative;
+                break;
+            }
+            return Err((Stage::BuiltAgain, error));
+        }
     }
     if !left.hold(&work, &offset) || (left.beside_removed && !left.read(&work, &offset)) {
         return Ok(None);
@@ -1112,7 +1128,34 @@ fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, Face
     lead
 }
 
-/// Builds the blends of one layer of T again, taken out of the solid given in `world` (`unblended`), on the results
+/// Whether the layers are one constant round whose selection is recoverable on the sharp solid.
+/// Every band must take all Edges between its supports. Bands on other bands are continuations,
+/// reached by propagation over the Edges created in the first round.
+///
+/// # Cost
+/// One pass over the bands and a lookup of each band among the bands of its layer.
+fn can_reorder(world: &World, out: &[(Unblended, Bands)]) -> bool {
+    if out.len() < 2 {
+        return false;
+    }
+    let Some(first) = out.iter().flat_map(|(u, _)| &u.spines).next() else {
+        return false;
+    };
+    let Some(owner) = world.face(first.round).name().owning_feature() else {
+        return false;
+    };
+    first.section.constant_size().is_some()
+        && out.iter().all(|(layer, bands)| {
+            layer.spines.iter().all(|s| {
+                !s.has_courses()
+                    && s.section == first.section
+                    && bands.is_of_all_edges(s)
+                    && world.face(s.round).name().owning_feature().as_ref() == Some(&owner)
+            })
+        })
+}
+
+/// Builds the blends of a layer or a group of layers of T again, taken out of the solid given in `world` (`unblended`), on the results
 /// `offset` of the operation in `work`, as the layers below have left them. The edges of a band are those between the
 /// faces that descend from its supports (`bands`, by the names the operation gives; [`is_support`]) ([`placed`]): all
 /// of them in every result for a band that is the blend of all its supports share, and those on the one path of its
@@ -1131,59 +1174,70 @@ fn leads(world: &World, body: BodyId, spines: &[Spine]) -> BTreeMap<FaceId, Face
 ///
 /// # Cost
 /// Per chain and result the search of the edges of the result for the names of its supports, O(edges) per band, and
-/// the walk of its path; one blend per result with a blend of the layer.
+/// the walk of its path. One blend per result with a blend of the group. For several layers, one ordered
+/// set with a lookup per sharp Edge excludes conflicting selections.
 fn built_again(
     world: &World,
     work: &mut World,
     offset: &[BodyId],
-    unblended: &Unblended,
-    bands: &Bands,
+    group: &[(Unblended, Bands)],
     created: &mut BTreeMap<BodyId, BTreeSet<EdgeId>>,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<(), LocalOperationError> {
     let in_the_way = |f: FaceId| LocalOperationError::Rebuild(RebuildError::InTheWay(f));
     let mut rebuilt: BTreeMap<BodyId, Vec<Spine>> = BTreeMap::new();
-    for chain in &unblended.chains {
-        let spines = spines_of(unblended, chain);
-        let pairs: Vec<[Descent; 2]> = spines.iter().map(|s| bands.supports[&s.round].clone()).collect();
-        let Some(found) = placed(work, offset, bands, chain, &spines, &pairs) else {
-            return Err(in_the_way(chain.rounds[0]));
-        };
-        for (result, spine, [a, b], edges) in found {
-            let named = |side: usize| {
-                work.edge(edges[0])
-                    .faces()
-                    .find(|f| is_support(f.name(), [a, b], side))
-                    .expect("the edges between two supports lie between faces that are those supports")
-                    .id()
+    for (unblended, bands) in group.iter().rev() {
+        for chain in &unblended.chains {
+            let spines = spines_of(unblended, chain);
+            let pairs: Vec<[Descent; 2]> = spines.iter().map(|s| bands.supports[&s.round].clone()).collect();
+            let Some(found) = placed(work, offset, bands, chain, &spines, &pairs) else {
+                return Err(in_the_way(chain.rounds[0]));
             };
-            let blend_name = world.face(spine.round).name().clone();
-            let mut spine = Spine {
-                round: spine.round,
-                supports: [named(0), named(1)],
-                section: spine.section.clone(),
-                name: Some(name(SkinCell::Face(spine.round, &blend_name))),
-                edges,
-                courses: spine.courses.clone(),
-                parts: spine
-                    .parts
-                    .iter()
-                    .map(|(part, face, old)| (*part, *face, old.as_ref().map(|n| name(SkinCell::Face(*face, n)))))
-                    .collect(),
-            };
-            // A course is placed by the shares of the length of its run: its edges in the order of the run.
-            if spine.has_courses() {
-                spine.edges = spine.in_run_order(work).ok_or_else(|| in_the_way(spine.round))?;
+            for (result, spine, [a, b], edges) in found {
+                let named = |side: usize| {
+                    work.edge(edges[0])
+                        .faces()
+                        .find(|f| is_support(f.name(), [a, b], side))
+                        .expect("the edges between two supports lie between faces that are those supports")
+                        .id()
+                };
+                let blend_name = world.face(spine.round).name().clone();
+                let mut spine = Spine {
+                    round: spine.round,
+                    supports: [named(0), named(1)],
+                    section: spine.section.clone(),
+                    name: Some(name(SkinCell::Face(spine.round, &blend_name))),
+                    edges,
+                    courses: spine.courses.clone(),
+                    parts: spine
+                        .parts
+                        .iter()
+                        .map(|(part, face, old)| (*part, *face, old.as_ref().map(|n| name(SkinCell::Face(*face, n)))))
+                        .collect(),
+                };
+                // A course is placed by the shares of the length of its run: its edges in the order of the run.
+                if spine.has_courses() {
+                    spine.edges = spine.in_run_order(work).ok_or_else(|| in_the_way(spine.round))?;
+                }
+                rebuilt.entry(result).or_default().push(spine);
             }
-            rebuilt.entry(result).or_default().push(spine);
         }
     }
     for (&result, spines) in &rebuilt {
-        let joints = joint_names(work, spines, &unblended.joints, |face, old| {
+        let joints = joint_names(work, spines, group.iter().flat_map(|(u, _)| &u.joints), |face, old| {
             name(SkinCell::Face(face, old))
         });
         let below = created.entry(result).or_default();
-        let built = blend_again(work, result, spines, &joints, below).map_err(|error| {
+        let built = if group.len() > 1 {
+            let mut used = BTreeSet::new();
+            if spines.iter().flat_map(|s| &s.edges).any(|&e| !used.insert(e)) {
+                return Err(in_the_way(spines[0].round));
+            }
+            crate::blend::blend_reordered(work, result, spines, &joints)
+        } else {
+            blend_again(work, result, spines, &joints, below)
+        }
+        .map_err(|error| {
             LocalOperationError::Rebuild(RebuildError::Fails(
                 spines.iter().map(|s| s.round).collect(),
                 Box::new(error),
@@ -1647,7 +1701,12 @@ fn can_be_taken_out(face: FaceRef<'_>) -> bool {
 ///
 /// # Cost
 /// Per corner face the vertices of the edges of its spines; per end face the order of the edges of its spine.
-fn joint_names(world: &World, spines: &[Spine], joints: &[Joint], name: impl Fn(FaceId, &Name) -> Name) -> JointNames {
+fn joint_names<'a>(
+    world: &World,
+    spines: &[Spine],
+    joints: impl IntoIterator<Item = &'a Joint>,
+    name: impl Fn(FaceId, &Name) -> Name,
+) -> JointNames {
     let mut names = JointNames::default();
     for joint in joints {
         let Some(old) = &joint.name else { continue };

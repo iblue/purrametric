@@ -4,6 +4,19 @@
 
 Build the same connected band regardless of its division into Edges, the position of a periodic seam or the direction of traversal. A constant radius fixes the two support offsets. Their connected intersection carries the sections. The selected run supplies the side, the initial branch, limits and any imposed controls. Losing the projection of the centre onto the Edge does not end a contact.
 
+## Mixed corners
+
+Where concave and convex chains end at a common Vertex, one set of bands changes the supports and the remaining lengths available to the other set. The same choice applies to a [Chamfer](chamfer-corner.md). Count chain ends at each mixed Vertex. A Vertex with three ends votes for the convexity that appears once. If all votes agree, that convexity goes first. Without a vote or with conflicting votes, the automatic order starts with the convex bands.
+
+| Chains at the start | First attempt | If it fails |
+|---|---|---|
+| A common Vertex and an explicit order | Apply the specified order | Keep the failure |
+| A common Vertex and automatic order | Use the votes above | Try the opposite order once if a section remains unresolved, a cap is missing or sewing cannot make a closed manifold. Keep other failures, including a consumed Edge or a proven size limit |
+| Mixed chains without a common Vertex | Build together, separating overlapping strips | If sewing cannot close the result or gives a nonmanifold result, try separate rounds in the preferred order and then the other order |
+| All chains of one convexity | One round | No change of order |
+
+Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
+
 ## Centre travel and controls
 
 **Approved on 2026-12-17.**
@@ -312,6 +325,7 @@ When the supports become tangent at an Edge end, the section solve loses rank. T
 |---|---|
 | Solved | Use both signed distances from the shoulder of the ball |
 | Unresolved solve | Locate the arc of one minimum feature width using the same Edge tolerance. Use this section only if the sum of the two absolute distances fits in a single Vertex by the local width and maximum tolerance tests |
+| A contact crosses but the crossing cannot be located | Keep the tangent end only if both measured spans fit in one Vertex, the wider probe lies within the minimum feature length of that end, and neither contact there crosses the Edge by more than its tolerance |
 | Geometric limit, no bracket, or no usable second section | Report that the runout cannot be constructed |
 
-An offset past the Edge by more than its tolerance still requires locating the crossing of that contact. The wider probe changes neither the end Vertex nor its tolerance. It costs at most one more bisection on the arc and one section solve per unresolved end.
+An offset past the Edge by more than its tolerance requires a search for the crossing of that contact. A crossing found by this search takes precedence over a second probe. The wider probe changes neither the end Vertex nor its tolerance. It costs at most one more bisection on the arc and one section solve per unresolved end.

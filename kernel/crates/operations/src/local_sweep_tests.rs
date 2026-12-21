@@ -916,6 +916,46 @@ fn the_rounded_ball_and_wide_column_pass() {
 }
 
 #[test]
+fn enlarging_a_ball_can_reverse_the_order_of_the_rounds_on_a_wide_column() {
+    use pm_face_algorithms::FaceAlgorithmsBodyRef;
+    let layout = layouts().into_iter().find(|(name, _)| *name == "wide").unwrap().1;
+    let rounds = round_sets().into_iter().find(|(name, _)| *name == "all").unwrap().1;
+    let distance = 12.0;
+    let build = |edit: bool| {
+        let mut world = World::new();
+        let start = if edit {
+            layout
+        } else {
+            layout.moved(Part::Sphere, distance)
+        };
+        let mut bodies = start.united(&mut world).unwrap();
+        assert!(rounded(&mut world, start, &bodies, &rounds, ROUND_RADIUS).unwrap());
+        if edit {
+            let chosen = start.faces(&world, bodies[0], Part::Sphere);
+            bodies = world
+                .local_operation(bodies[0], &chosen, |_| FaceImage::offset(distance), keep)
+                .unwrap();
+        }
+        let measured = measures(&mut world, &bodies).unwrap();
+        assert_eq!(bodies.len(), 1);
+        let body = world.body(bodies[0]);
+        assert!(body.crossing_faces().is_none());
+        let mut junctions: Vec<_> = body
+            .vertices()
+            .map(|v| v.edges().count())
+            .filter(|&degree| degree != 2)
+            .collect();
+        junctions.sort_unstable();
+        (measured, junctions)
+    };
+    let (edited, after) = build(true);
+    let (direct, before) = build(false);
+    assert!(same_solids(&edited, &direct));
+    assert_eq!(edited[0].counts.0, direct[0].counts.0);
+    assert_eq!(after, before);
+}
+
+#[test]
 fn the_rounded_ball_and_wide_column_lying_obliquely_pass() {
     assert_sweep_passes("wide", &["oblique"], &ALL_ROUNDS);
 }
