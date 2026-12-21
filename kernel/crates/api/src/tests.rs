@@ -7494,18 +7494,110 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
 }
 
+/// A Surface Sketch with nine converted boundary Curves followed by a fill on the same sheet.
+const FILL_AFTER_SURFACE_SKETCH: &str =
+    include_str!("../../../parts/meownurbs/a-fill-with-a-small-corner-between-two-pieces-does-not-fold.part.json");
+
+#[test]
+fn an_interpolating_spline_is_tangent_to_a_converted_surface_sketch_boundary() {
+    use pm_numerics::Vec3;
+    use pm_protocol::sketch::SplineEndsSpec;
+    let mut ui = Ui::new();
+    let (built, _) = part(ui.send(RequestBody::OpenPart {
+        content: FILL_AFTER_SURFACE_SKETCH.to_string(),
+        quality: None,
+    }));
+    let feature = built
+        .features
+        .iter()
+        .rev()
+        .find(|f| matches!(f.spec, FeatureSpec::SurfaceSketch { .. }))
+        .expect("the last Surface Sketch")
+        .name;
+    let (boundary, _) = sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let position = |view: &SketchView, name| {
+        Vec3::from(
+            view.points
+                .iter()
+                .find(|p| p.name == name)
+                .expect("a sketch Point")
+                .position,
+        )
+    };
+    // The first two controls of the saved clamped cubic define its tangent line. The Surface
+    // Sketch rebuilds its flat chart on opening, so compare to the saved positions within the
+    // local tolerance of a boundary Curve.
+    let first = Vec3::new(2.242044956589967, -1.6439382600431667, 0.0);
+    let next = Vec3::new(2.5439079740911685, -1.4735846530940175, 0.0);
+    let (curve, start) = boundary
+        .entities
+        .iter()
+        .find_map(|e| {
+            let EntitySpec::FixedCurve { ends: Some([a, _]) } = e.geometry else {
+                return None;
+            };
+            position(&boundary, a)
+                .coincides(first, pm_numerics::MAX_LOCAL_TOL)
+                .then_some((e.name, a))
+        })
+        .expect("the boundary Curve");
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [5.0, 4.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [11.0, 16.0, 0.0],
+            },
+            SketchOp::AddEntity {
+                geometry: EntitySpec::InterpolatingSpline {
+                    points: vec![SketchRef::Name { name: start }, created(0), created(1)],
+                    ends: SplineEndsSpec::Open { start: None, end: None },
+                    nodes: None,
+                },
+                construction: false,
+            },
+        ],
+    }));
+    let (related, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::Tangent {
+                curve_a: SketchRef::Name {
+                    name: drawn.created[2][0],
+                },
+                curve_b: SketchRef::Name { name: curve },
+            },
+        }],
+    }));
+    let [relation, handle, leg] = related.created[0][..] else {
+        panic!("one tangent relation with its handle and leg")
+    };
+    assert!(related.constraints.iter().any(|c| c.name == relation
+        && c.constraint
+            == ConstraintSpec::Tangent {
+                curve_a: leg,
+                curve_b: curve
+            }));
+    let direction = (position(&related, handle) - position(&related, start))
+        .normalized()
+        .expect("a nonzero handle");
+    let origin = position(&related, start);
+    for control in [first, next] {
+        let off = direction.cross(control - origin).length();
+        assert!(
+            off <= pm_numerics::MAX_LOCAL_TOL,
+            "{control:?} misses the tangent by {off}"
+        );
+    }
+}
+
 #[test]
 fn editing_a_fill_reports_a_continuity_marker_position_on_every_edge_and_surface_sketch_curve() {
     let mut ui = Ui::new();
-    let (built, _) = part(
-        ui.send(RequestBody::OpenPart {
-            content: include_str!(
-                "../../../parts/meownurbs/a-fill-with-a-small-corner-between-two-pieces-does-not-fold.part.json"
-            )
-            .to_string(),
-            quality: None,
-        }),
-    );
+    let (built, _) = part(ui.send(RequestBody::OpenPart {
+        content: FILL_AFTER_SURFACE_SKETCH.to_string(),
+        quality: None,
+    }));
     let fill = built.features.last().expect("the fill after the Surface Sketch");
     assert_eq!(fill.status, FeatureStatus::Ok);
     let FeatureSpec::MeowNurbs { boundary, .. } = &fill.spec else {
