@@ -1,0 +1,432 @@
+{
+  "test": "bugs/remove-a-round-after-moving-the-bin-walls",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Import 1 · Body(Import 1 / Body 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 181,
+      "edges": 409,
+      "vertices": 230,
+      "genus": 0,
+      "volume": 51768.63372269932,
+      "area": 33750.65885038283,
+      "centroid": [
+        -0.06446522978780349,
+        0.12384771730376,
+        7.005569002085619
+      ],
+      "min": [
+        -41.69001000000002,
+        -41.69001000000002,
+        -2.1795898419441073e-12
+      ],
+      "max": [
+        41.690010000000015,
+        41.69001000000002,
+        25.866652448902002
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 4), Import 1 · Face(Import 1 / Face 144)))",
+        "Import 1 · Face(Import 1 / Face 1)",
+        "Import 1 · Face(Import 1 / Face 10)",
+        "Import 1 · Face(Import 1 / Face 100)",
+        "Import 1 · Face(Import 1 / Face 101)",
+        "Import 1 · Face(Import 1 / Face 102)",
+        "Import 1 · Face(Import 1 / Face 103)",
+        "Import 1 · Face(Import 1 / Face 104)",
+        "Import 1 · Face(Import 1 / Face 105)",
+        "Import 1 · Face(Import 1 / Face 106)",
+        "Import 1 · Face(Import 1 / Face 107)",
+        "Import 1 · Face(Import 1 / Face 108)",
+        "Import 1 · Face(Import 1 / Face 109)",
+        "Import 1 · Face(Import 1 / Face 11)",
+        "Import 1 · Face(Import 1 / Face 110)",
+        "Import 1 · Face(Import 1 / Face 111)",
+        "Import 1 · Face(Import 1 / Face 112)",
+        "Import 1 · Face(Import 1 / Face 113)",
+        "Import 1 · Face(Import 1 / Face 114)",
+        "Import 1 · Face(Import 1 / Face 115)",
+        "Import 1 · Face(Import 1 / Face 116)",
+        "Import 1 · Face(Import 1 / Face 117)",
+        "Import 1 · Face(Import 1 / Face 118)",
+        "Import 1 · Face(Import 1 / Face 119)",
+        "Import 1 · Face(Import 1 / Face 12)",
+        "Import 1 · Face(Import 1 / Face 120)",
+        "Import 1 · Face(Import 1 / Face 121)",
+        "Import 1 · Face(Import 1 / Face 122)",
+        "Import 1 · Face(Import 1 / Face 123)",
+        "Import 1 · Face(Import 1 / Face 124)",
+        "Import 1 · Face(Import 1 / Face 126)",
+        "Import 1 · Face(Import 1 / Face 127)",
+        "Import 1 · Face(Import 1 / Face 128)",
+        "Import 1 · Face(Import 1 / Face 129)",
+        "Import 1 · Face(Import 1 / Face 13)",
+        "Import 1 · Face(Import 1 / Face 130)",
+        "Import 1 · Face(Import 1 / Face 131)",
+        "Import 1 · Face(Import 1 / Face 132)",
+        "Import 1 · Face(Import 1 / Face 133)",
+        "Import 1 · Face(Import 1 / Face 134)",
+        "Import 1 · Face(Import 1 / Face 135)",
+        "Import 1 · Face(Import 1 / Face 136)",
+        "Import 1 · Face(Import 1 / Face 137)",
+        "Import 1 · Face(Import 1 / Face 138)",
+        "Import 1 · Face(Import 1 / Face 139)",
+        "Import 1 · Face(Import 1 / Face 14)",
+        "Import 1 · Face(Import 1 / Face 140)",
+        "Import 1 · Face(Import 1 / Face 141)",
+        "Import 1 · Face(Import 1 / Face 142)",
+        "Import 1 · Face(Import 1 / Face 144)",
+        "Import 1 · Face(Import 1 / Face 144) ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Merged(Import 1 · Face(Import 1 / Face 160), PlanarSurface 1 · Face(SpatialSketch 1 / Line 4, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 160)), Edge(Import 1 · Face(Import 1 / Face 147), Import 1 · Face(Import 1 / Face 160)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 160)))), Merged(Import 1 · Face(Import 1 / Face 166), Import 1 · Face(Import 1 / Face 170), PlanarSurface 3 · Face(SpatialSketch 1 / Line 5, SpatialSketch 1 / Line 6, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 166)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 170)))), Merged(Import 1 · Face(Import 1 / Face 167), Import 1 · Face(Import 1 / Face 171), PlanarSurface 2 · Face(SpatialSketch 1 / Line 4, SpatialSketch 1 / Line 5, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 167)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 171)))))›",
+        "Import 1 · Face(Import 1 / Face 15)",
+        "Import 1 · Face(Import 1 / Face 150)",
+        "Import 1 · Face(Import 1 / Face 151)",
+        "Import 1 · Face(Import 1 / Face 152)",
+        "Import 1 · Face(Import 1 / Face 153)",
+        "Import 1 · Face(Import 1 / Face 154)",
+        "Import 1 · Face(Import 1 / Face 155)",
+        "Import 1 · Face(Import 1 / Face 156)",
+        "Import 1 · Face(Import 1 / Face 157)",
+        "Import 1 · Face(Import 1 / Face 158)",
+        "Import 1 · Face(Import 1 / Face 159)",
+        "Import 1 · Face(Import 1 / Face 16)",
+        "Import 1 · Face(Import 1 / Face 161)",
+        "Import 1 · Face(Import 1 / Face 162)",
+        "Import 1 · Face(Import 1 / Face 163)",
+        "Import 1 · Face(Import 1 / Face 17)",
+        "Import 1 · Face(Import 1 / Face 172)",
+        "Import 1 · Face(Import 1 / Face 173)",
+        "Import 1 · Face(Import 1 / Face 174)",
+        "Import 1 · Face(Import 1 / Face 175)",
+        "Import 1 · Face(Import 1 / Face 176)",
+        "Import 1 · Face(Import 1 / Face 176) ‹Extrude 2: Twin, Around(Import 1 · Face(Import 1 / Face 181), Import 1 · Face(Import 1 / Face 182), Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))))›",
+        "Import 1 · Face(Import 1 / Face 177)",
+        "Import 1 · Face(Import 1 / Face 178)",
+        "Import 1 · Face(Import 1 / Face 179)",
+        "Import 1 · Face(Import 1 / Face 18)",
+        "Import 1 · Face(Import 1 / Face 180)",
+        "Import 1 · Face(Import 1 / Face 180) ‹Extrude 2: Twin, Around(Import 1 · Face(Import 1 / Face 172), Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4))))))›",
+        "Import 1 · Face(Import 1 / Face 181)",
+        "Import 1 · Face(Import 1 / Face 182)",
+        "Import 1 · Face(Import 1 / Face 19)",
+        "Import 1 · Face(Import 1 / Face 2)",
+        "Import 1 · Face(Import 1 / Face 20)",
+        "Import 1 · Face(Import 1 / Face 21)",
+        "Import 1 · Face(Import 1 / Face 22)",
+        "Import 1 · Face(Import 1 / Face 23)",
+        "Import 1 · Face(Import 1 / Face 24)",
+        "Import 1 · Face(Import 1 / Face 25)",
+        "Import 1 · Face(Import 1 / Face 26)",
+        "Import 1 · Face(Import 1 / Face 27)",
+        "Import 1 · Face(Import 1 / Face 28)",
+        "Import 1 · Face(Import 1 / Face 29)",
+        "Import 1 · Face(Import 1 / Face 3)",
+        "Import 1 · Face(Import 1 / Face 30)",
+        "Import 1 · Face(Import 1 / Face 31)",
+        "Import 1 · Face(Import 1 / Face 32)",
+        "Import 1 · Face(Import 1 / Face 33)",
+        "Import 1 · Face(Import 1 / Face 34)",
+        "Import 1 · Face(Import 1 / Face 35)",
+        "Import 1 · Face(Import 1 / Face 36)",
+        "Import 1 · Face(Import 1 / Face 37)",
+        "Import 1 · Face(Import 1 / Face 38)",
+        "Import 1 · Face(Import 1 / Face 39)",
+        "Import 1 · Face(Import 1 / Face 4)",
+        "Import 1 · Face(Import 1 / Face 40)",
+        "Import 1 · Face(Import 1 / Face 41)",
+        "Import 1 · Face(Import 1 / Face 42)",
+        "Import 1 · Face(Import 1 / Face 43)",
+        "Import 1 · Face(Import 1 / Face 44)",
+        "Import 1 · Face(Import 1 / Face 45)",
+        "Import 1 · Face(Import 1 / Face 46)",
+        "Import 1 · Face(Import 1 / Face 47)",
+        "Import 1 · Face(Import 1 / Face 48)",
+        "Import 1 · Face(Import 1 / Face 49)",
+        "Import 1 · Face(Import 1 / Face 5)",
+        "Import 1 · Face(Import 1 / Face 50)",
+        "Import 1 · Face(Import 1 / Face 51)",
+        "Import 1 · Face(Import 1 / Face 52)",
+        "Import 1 · Face(Import 1 / Face 53)",
+        "Import 1 · Face(Import 1 / Face 54)",
+        "Import 1 · Face(Import 1 / Face 55)",
+        "Import 1 · Face(Import 1 / Face 56)",
+        "Import 1 · Face(Import 1 / Face 57)",
+        "Import 1 · Face(Import 1 / Face 58)",
+        "Import 1 · Face(Import 1 / Face 59)",
+        "Import 1 · Face(Import 1 / Face 6)",
+        "Import 1 · Face(Import 1 / Face 60)",
+        "Import 1 · Face(Import 1 / Face 61)",
+        "Import 1 · Face(Import 1 / Face 62)",
+        "Import 1 · Face(Import 1 / Face 63)",
+        "Import 1 · Face(Import 1 / Face 64)",
+        "Import 1 · Face(Import 1 / Face 65)",
+        "Import 1 · Face(Import 1 / Face 66)",
+        "Import 1 · Face(Import 1 / Face 67)",
+        "Import 1 · Face(Import 1 / Face 68)",
+        "Import 1 · Face(Import 1 / Face 69)",
+        "Import 1 · Face(Import 1 / Face 7)",
+        "Import 1 · Face(Import 1 / Face 70)",
+        "Import 1 · Face(Import 1 / Face 71)",
+        "Import 1 · Face(Import 1 / Face 72)",
+        "Import 1 · Face(Import 1 / Face 73)",
+        "Import 1 · Face(Import 1 / Face 74)",
+        "Import 1 · Face(Import 1 / Face 75)",
+        "Import 1 · Face(Import 1 / Face 76)",
+        "Import 1 · Face(Import 1 / Face 77)",
+        "Import 1 · Face(Import 1 / Face 78)",
+        "Import 1 · Face(Import 1 / Face 79)",
+        "Import 1 · Face(Import 1 / Face 8)",
+        "Import 1 · Face(Import 1 / Face 80)",
+        "Import 1 · Face(Import 1 / Face 81)",
+        "Import 1 · Face(Import 1 / Face 82)",
+        "Import 1 · Face(Import 1 / Face 83)",
+        "Import 1 · Face(Import 1 / Face 84)",
+        "Import 1 · Face(Import 1 / Face 85)",
+        "Import 1 · Face(Import 1 / Face 86)",
+        "Import 1 · Face(Import 1 / Face 87)",
+        "Import 1 · Face(Import 1 / Face 88)",
+        "Import 1 · Face(Import 1 / Face 89)",
+        "Import 1 · Face(Import 1 / Face 9)",
+        "Import 1 · Face(Import 1 / Face 90)",
+        "Import 1 · Face(Import 1 / Face 91)",
+        "Import 1 · Face(Import 1 / Face 92)",
+        "Import 1 · Face(Import 1 / Face 93)",
+        "Import 1 · Face(Import 1 / Face 94)",
+        "Import 1 · Face(Import 1 / Face 95)",
+        "Import 1 · Face(Import 1 / Face 96)",
+        "Import 1 · Face(Import 1 / Face 97)",
+        "Import 1 · Face(Import 1 / Face 98)",
+        "Import 1 · Face(Import 1 / Face 99)",
+        "Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Extrude 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›), Import 1 · Face(Import 1 / Face 143))))), Import 1 · Face(Import 1 / Face 143))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4)))))",
+        "Merged(Import 1 · Face(Import 1 / Face 125), PlanarSurface 7 · Face(SpatialSketch 1 / Line 1, Edge(Import 1 · Face(Import 1 / Face 125), Import 1 · Face(Import 1 / Face 146)), Edge(Import 1 · Face(Import 1 / Face 125), Import 1 · Face(Import 1 / Face 147)), Edge(Import 1 · Face(Import 1 / Face 125), Import 1 · Face(Import 1 / Face 148))))",
+        "Merged(Import 1 · Face(Import 1 / Face 145), Import 1 · Face(Import 1 / Face 149), PlanarSurface 6 · Face(SpatialSketch 1 / Line 1, SpatialSketch 1 / Line 2, Edge(Import 1 · Face(Import 1 / Face 145), Import 1 · Face(Import 1 / Face 146)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 149))))",
+        "Merged(Import 1 · Face(Import 1 / Face 160), PlanarSurface 1 · Face(SpatialSketch 1 / Line 4, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 160)), Edge(Import 1 · Face(Import 1 / Face 147), Import 1 · Face(Import 1 / Face 160)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 160))))",
+        "Merged(Import 1 · Face(Import 1 / Face 164), Import 1 · Face(Import 1 / Face 168), PlanarSurface 5 · Face(SpatialSketch 1 / Line 2, SpatialSketch 1 / Line 3, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 164)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 168))))",
+        "Merged(Import 1 · Face(Import 1 / Face 165), Import 1 · Face(Import 1 / Face 169), PlanarSurface 4 · Face(SpatialSketch 1 / Line 3, SpatialSketch 1 / Line 6, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 165)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 169))))",
+        "Merged(Import 1 · Face(Import 1 / Face 165), Import 1 · Face(Import 1 / Face 169), PlanarSurface 4 · Face(SpatialSketch 1 / Line 3, SpatialSketch 1 / Line 6, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 165)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 169)))) ‹Extrude 2: Twin, Around(Import 1 · Face(Import 1 / Face 144), Import 1 · Face(Import 1 / Face 172), Merged(Extrude 1 · Side(Sketch 1 / Line 4), Extrude 2 · Side(Sketch 2 / Convert 1 · Projected(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 4))))), Merged(Import 1 · Face(Import 1 / Face 164), Import 1 · Face(Import 1 / Face 168), PlanarSurface 5 · Face(SpatialSketch 1 / Line 2, SpatialSketch 1 / Line 3, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 164)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 168)))))›",
+        "Merged(Import 1 · Face(Import 1 / Face 166), Import 1 · Face(Import 1 / Face 170), PlanarSurface 3 · Face(SpatialSketch 1 / Line 5, SpatialSketch 1 / Line 6, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 166)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 170))))",
+        "Merged(Import 1 · Face(Import 1 / Face 167), Import 1 · Face(Import 1 / Face 171), PlanarSurface 2 · Face(SpatialSketch 1 / Line 4, SpatialSketch 1 / Line 5, Edge(Import 1 · Face(Import 1 / Face 146), Import 1 · Face(Import 1 / Face 167)), Edge(Import 1 · Face(Import 1 / Face 148), Import 1 · Face(Import 1 / Face 171))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Import 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 85961,
+        "CurveSurfaceIntersections": 1,
+        "Fits": 344,
+        "IsolationParts": 5288,
+        "MatrixRounds": 1774,
+        "NewtonSolves": 2448,
+        "NewtonSteps": 1185,
+        "NotConverged": 4,
+        "Projections": 4931,
+        "QuadratureIntervals": 96,
+        "RootSteps": 3885,
+        "StepInstances": 11785,
+        "SurfaceEvaluations": 52911,
+        "SurfaceIntersections": 116
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "CurveEvaluations": 356,
+        "LeafCopies": 24,
+        "SurfaceEvaluations": 200
+      }
+    },
+    {
+      "feature": "SpatialSketch 1",
+      "counters": {
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 2",
+      "counters": {
+        "CurveEvaluations": 110,
+        "Projections": 6,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 3",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 4",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 5",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 6",
+      "counters": {
+        "CurveEvaluations": 110,
+        "Projections": 6,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 7",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 742,
+        "Classifications": 144,
+        "CurveEvaluations": 6014,
+        "CurveSurfaceIntersections": 172,
+        "FaceIntersections": 2,
+        "LeafCopies": 161,
+        "NewtonSolves": 17,
+        "NewtonSteps": 14,
+        "Projections": 1790,
+        "SurfaceEvaluations": 1401,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 67,
+        "Classifications": 81,
+        "CurveEvaluations": 3109,
+        "CurveSurfaceIntersections": 32,
+        "FaceIntersections": 12,
+        "LeafCopies": 30,
+        "Projections": 1450,
+        "SurfaceEvaluations": 731,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 48,
+        "LeafCopies": 2,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 631,
+        "Classifications": 455,
+        "CurveEvaluations": 16363,
+        "CurveSurfaceIntersections": 260,
+        "FaceIntersections": 89,
+        "LeafCopies": 73,
+        "NewtonSolves": 8,
+        "NewtonSteps": 9,
+        "Projections": 7548,
+        "SurfaceEvaluations": 2162,
+        "SurfaceIntersections": 89
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 36,
+        "CurveEvaluations": 2032,
+        "CurveSurfaceIntersections": 28,
+        "IsolationParts": 728,
+        "LeafCopies": 77,
+        "Projections": 183,
+        "RootSteps": 53,
+        "SurfaceEvaluations": 1380,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "MoveFace 7",
+      "counters": {
+        "Classifications": 57,
+        "CurveEvaluations": 16204,
+        "CurveSurfaceIntersections": 44,
+        "FaceIntersections": 22,
+        "IsolationParts": 2128,
+        "LeafCopies": 937,
+        "NewtonSolves": 179,
+        "NewtonSteps": 72,
+        "Projections": 829,
+        "QuadratureIntervals": 213,
+        "RootSteps": 143,
+        "SurfaceEvaluations": 20390,
+        "SurfaceIntersections": 40
+      }
+    },
+    {
+      "feature": "MoveFace 8",
+      "counters": {
+        "Classifications": 33,
+        "CurveEvaluations": 15627,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 24,
+        "IsolationParts": 2110,
+        "LeafCopies": 964,
+        "NewtonSolves": 197,
+        "NewtonSteps": 78,
+        "Projections": 731,
+        "QuadratureIntervals": 225,
+        "RootSteps": 50,
+        "SurfaceEvaluations": 20186,
+        "SurfaceIntersections": 41
+      }
+    },
+    {
+      "feature": "DeleteFace 5",
+      "counters": {
+        "Classifications": 28,
+        "CurveEvaluations": 12527,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 88,
+        "IsolationParts": 12384,
+        "LeafCopies": 919,
+        "NewtonSolves": 81,
+        "NewtonSteps": 46,
+        "Projections": 716,
+        "RootSteps": 159,
+        "SurfaceEvaluations": 13228,
+        "SurfaceIntersections": 89
+      }
+    }
+  ]
+}

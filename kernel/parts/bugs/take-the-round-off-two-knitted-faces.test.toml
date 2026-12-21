@@ -1,0 +1,12 @@
+description = "Restore the sharp Edges beneath two rounded sections after a 7 mm translation."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 52
+edges = 111
+vertices = 61
+genus = 0
+volume = 3897.136979920812
+area = 1491.740233614
+centroid = [-0.0000000005006899807614255, -4.264331138376443, 5.382404609661904]

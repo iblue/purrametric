@@ -1,0 +1,12 @@
+description = "Remove the eight sections of the inner round while keeping the outside round and the Chamfer of the hollow Loft."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 27
+edges = 64
+vertices = 40
+genus = 0
+volume = 164912.98764948625
+area = 40669.66385828885
+centroid = [-3.133795824899488, 0.00000000014735281216503983, 22.917990045915428]

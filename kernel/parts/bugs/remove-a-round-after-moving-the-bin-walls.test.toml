@@ -1,0 +1,12 @@
+description = "Remove a cylindrical round from the edited bin after shifting two Faces."
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 181
+edges = 409
+vertices = 230
+genus = 0
+volume = 51768.63372269932
+area = 33750.65885038283
+centroid = [-0.06446522978780349, 0.12384771730376, 7.005569002085619]

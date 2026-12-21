@@ -1,0 +1,12 @@
+description = "Remove the eight sections of a small rim round recognized on import and recover the sharp rim."
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 174
+edges = 396
+vertices = 224
+genus = 0
+volume = 47367.01769584173
+area = 33974.05087859906
+centroid = [-0.00000000000018427334807227916, 0.14323450894788803, 6.407403163237299]

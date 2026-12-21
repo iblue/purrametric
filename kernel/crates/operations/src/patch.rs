@@ -113,12 +113,18 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
     for &face in faces {
         by_body.entry(world.face(face).body().id()).or_default().insert(face);
     }
-    // Plan all Bodies first. A partition joins Faces across a finite strip, so its closure
-    // has no single source Face for each result as the ordinary patch does.
+    // Plan all Bodies first. Build the closures beside their originals until every Body is ready.
     let mut plans = Vec::with_capacity(by_body.len());
     for (&body, deleted) in &by_body {
         let plan = match planned(world, body, deleted) {
             Ok(patch) => Closure::Patch(patch),
+            Err(error @ PatchError::DoesNotClose(_))
+                if deleted
+                    .iter()
+                    .all(|&id| matches!(world.face(id).blend(), Some(pm_topology::BlendKind::Section(..)))) =>
+            {
+                Closure::Rounds(body, deleted, error)
+            }
             Err(error @ PatchError::DoesNotClose(_)) => {
                 Closure::Partition(Partition::of(world, deleted).ok_or(error)?, error)
             }
@@ -130,6 +136,7 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
     for plan in plans {
         let result = match plan {
             Closure::Patch(patch) => build_checked(world, &patch).map(|made| made.body),
+            Closure::Rounds(body, deleted, error) => remove_rounds(world, body, deleted, error),
             Closure::Partition(partition, error) => partition.close(world).ok_or(error),
         };
         match result {
@@ -148,10 +155,11 @@ pub(crate) fn delete_and_patch_faces(world: &mut World, faces: &[FaceId]) -> Res
     Ok(bodies)
 }
 
-/// An ordinary patch or the partition that can close an otherwise unresolved gap.
-/// The deletion planner keeps the original failure if that closure fails.
+/// How to close the selected region. A specialized closure carries the planning failure
+/// for the case where it cannot reconstruct the missing boundary.
 enum Closure<'a> {
     Patch(BodyPatch<'a>),
+    Rounds(BodyId, &'a BTreeSet<FaceId>, PatchError),
     Partition(Partition, PatchError),
 }
 
@@ -180,14 +188,49 @@ pub(crate) fn patched_beside(world: &mut World, faces: &[FaceId]) -> Result<Patc
 /// Builds the plan beside its source and removes the result again if the Face checks fail.
 fn build_checked(world: &mut World, patch: &BodyPatch<'_>) -> Result<Patched, PatchError> {
     let made = build(world, patch)?;
-    if let Err(error) = checked(world, &made) {
-        world.remove_body(made.body);
-        return Err(error);
-    }
+    checked(world, made.body, &made.faces)?;
     Ok(made)
 }
 
-/// Whether the patched body `made` holds no two faces that cut each other: a face that grew may run through another
+/// Restore the sharp Edges of a selection consisting entirely of blend sections.
+/// The sharp construction may change its input before failing, so it works on a private Body.
+///
+/// # Preconditions
+/// All selected Faces belong to `body` and carry section data.
+///
+/// # Errors
+/// The original closure failure if the contacts, supports or ends cannot be recovered.
+/// The same winding and crossing failures as for a patch built by the skin.
+///
+/// # Cost
+/// Two copies of the Body sharing geometry, one traversal of the selected bands and the
+/// intersections at their supports and ends. The final Face checks are those of any patch.
+fn remove_rounds(
+    world: &mut World,
+    body: BodyId,
+    deleted: &BTreeSet<FaceId>,
+    error: PatchError,
+) -> Result<BodyId, PatchError> {
+    let mut work = World::new();
+    let copy = work.copy_body_from(world, body);
+    let sources: BTreeMap<_, _> = copy.faces.into_iter().map(|(old, new)| (new, old)).collect();
+    let rounds: Vec<_> = sources
+        .iter()
+        .filter_map(|(&new, old)| deleted.contains(old).then_some(new))
+        .collect();
+    crate::blend::unblend(&mut work, &rounds).map_err(|_| error)?;
+
+    let result = world.copy_body_from(&work, copy.body);
+    let faces = result
+        .faces
+        .into_iter()
+        .map(|(old, new)| (new, sources[&old]))
+        .collect();
+    checked(world, result.body, &faces)?;
+    Ok(result.body)
+}
+
+/// Remove the patched Body if two Faces cut each other. A Face that grew may run through another
 /// face of its body, which no plan sees. Before that, whether every face winds around its surface as it did
 /// ([`skin::unwound`]).
 ///
@@ -197,22 +240,16 @@ fn build_checked(world: &mut World, patch: &BodyPatch<'_>) -> Result<Patched, Pa
 ///
 /// # Cost
 /// That of [`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`] over the patched body.
-fn checked(world: &World, made: &Patched) -> Result<(), PatchError> {
-    if let Some(face) = skin::unwound(world, made.faces.iter().map(|(&new, &old)| (old, new))) {
+fn checked(world: &mut World, body: BodyId, faces: &BTreeMap<FaceId, FaceId>) -> Result<(), PatchError> {
+    if let Some(face) = skin::unwound(world, faces.iter().map(|(&new, &old)| (old, new))) {
+        world.remove_body(body);
         return Err(PatchError::Skin(SkinError::LoopsPass(face)));
     }
-    match world.body(made.body).crossing_faces() {
-        Some((a, b)) => {
-            let source = |new: FaceId| {
-                *made
-                    .faces
-                    .get(&new)
-                    .expect("every face of a patched body comes from a face of the body given")
-            };
-            Err(PatchError::Crosses(source(a), source(b)))
-        }
-        None => Ok(()),
+    if let Some((a, b)) = world.body(body).crossing_faces() {
+        world.remove_body(body);
+        return Err(PatchError::Crosses(faces[&a], faces[&b]));
     }
+    Ok(())
 }
 
 /// The patch of `body` without its faces `deleted` ([`BodyPatch`]), planned without changing the world.

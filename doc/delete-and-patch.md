@@ -42,6 +42,25 @@ The deleted faces of a body fall into **regions**, the faces that hang together 
 
 - **A straight partition stands on several planes.** Its two sides and exposed end can span a floor and walls that continue across its thickness. The [partition planner](../kernel/crates/operations/src/patch/partition.rs) checks this when a point or a fan of Edges cannot close the gap.
 
+#### Recovering the sharp Edges beneath a round
+
+A circular section can pass over several supports. If an entire band disappears, drawing all its corners to one Point can lose the path of the sharp Edge. Each section records its two contact sides. These identify the supports even where the path crosses the boundary between two sections.
+
+| Planning result for a Body | Closure |
+|---|---|
+| The ordinary plan closes all selected regions | Use that plan |
+| The gap stays open and every selected Face records a blend section | Try to recover the sharp Edges of the complete selection |
+| The gap stays open and the selection describes a straight partition | Continue its surrounding planes |
+| Other failures | Keep the planning error |
+
+A corner or end Face has no pair of contact sides. A selection containing one stays subject to the ordinary reach test.
+
+For the second case, copy the Body into a private World. The [round reconstruction](../kernel/crates/operations/src/blend/reblend.rs) reads the contacts, joins consecutive sections, intersects the supports and extends the Edges arriving at the ends. A missing support or an end without a solution preserves the original closure failure. On success copy the Body back beside the original. Compose the two Face maps so the ordinary winding and crossing checks can report the original Faces. A failure discards the candidate and every other candidate built for the same deletion.
+
+The copies share geometry and each costs linear storage in the topology of one Body. The correspondence between Face IDs takes O(F log F) time for F Faces. The geometric work is the reconstruction at the supports and ends followed by the same checks as any other closure.
+
+The [imported rim](../kernel/parts/bugs/strip-the-round-from-an-imported-rim.test.toml) and the [inside of a hollow Loft](../kernel/parts/bugs/strip-the-inner-round-from-a-hollow-loft.test.toml) each lose eight sections. The [edited bin](../kernel/parts/bugs/remove-a-round-after-moving-the-bin-walls.test.toml) loses just one of two rounds and the [knitted Body](../kernel/parts/bugs/take-the-round-off-two-knitted-faces.test.toml) loses both. In those last two cases building the part without the selected rounds gives the same topology and volume.
+
 #### Continuing the walls across a partition
 
 The end must be a flat quadrilateral touching each of the other two selected Faces along one Edge. Those Faces must be simple planar polygons in parallel planes, facing away from one another. Starting at the exposed end, read the two Loops in opposite directions. Each Vertex translated normally by the separation of the planes must coincide with its partner within the sum of their tolerances. The correspondence is fixed by the exposed end, independent of the order of selection.
