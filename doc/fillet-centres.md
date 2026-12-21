@@ -405,3 +405,9 @@ The last available section of a roll can coincide with the guide endpoint. The [
 The last construction reflects the first-order estimate of the missing station into the available interval. The displacement must fit inside the retained trace and the nearer half of the Edge. It provides room for the planar cut to curve back towards the terminal station between the contacts. Both contact paths must stay inside their supports without crossing a rim. The cut must connect the two contacts on the original band, and the two rims from the Vertex must lie on their respective supports. The measured Curve and Lane tolerances apply throughout.
 
 Each candidate stores the two original trace parameters, 16 bytes. An oblique section adds one intersection of the band with a plane. The rims use the same two support intersections as a natural free section.
+
+## Width where the contacts meet
+
+The [strip width](../kernel/crates/operations/src/blend/trace.rs) at a regular end is the greater of the two distances from the guide to the contacts. Both Points come from one section solve. At an end classified as a tangent runout the two contacts meet the Vertex, giving zero terminal width even when the section equations there are singular. This applies only to the original endpoint. If trimming or an earlier stop has moved the end, measure the section at the retained station.
+
+The endpoint widths determine the space needed by neighbouring rolls. The strip also needs a width for its own search window. If neither endpoint gives a width above the Edge tolerance, use the section halfway along the retained parameter range for the window. This costs one additional section solve for such a strip and no additional storage per Edge. All contact fits and the final Lane checks still cover the retained intervals.

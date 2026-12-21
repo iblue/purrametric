@@ -1,0 +1,12 @@
+description = "Propagate a round over the seam of mirrored Fillets. At the tangent endpoint the two contacts meet the Vertex and the section equations are singular."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 45
+edges = 108
+vertices = 65
+genus = 0
+volume = 7491.204199746973
+area = 8038.947752861877
+centroid = [0.0000000000002214004106179793, -23.837611727806653, 21.598568835916147]

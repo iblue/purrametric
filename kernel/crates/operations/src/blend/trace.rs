@@ -2033,31 +2033,40 @@ impl Crossed {
     }
 }
 
-/// The widths of the strip of the blend of `edge` at the start and the end of the part of the edge it holds over
-/// ([`EdgeBlended::holds`]): the larger distance of the edge from its contact points there.
+impl EdgeBlended {
+    /// Larger distance from the Edge to the two contacts at a regular station on the retained guide.
+    /// A missing section gives [`BlendError::NoSection`]. One section solve.
+    fn width_at(&self, edge: EdgeRef<'_>, t: f64) -> Result<f64, BlendError> {
+        let p = edge.curve().eval(t);
+        let (_, contacts) = self
+            .blended
+            .ball_and_contacts(t)
+            .map_err(|why| surface_failure(edge.id(), why))?;
+        Ok(larger_exact(
+            contacts[0].dist(p),
+            contacts[1].dist(p),
+            "the larger of the two contact distances measures the strip on both sides",
+        ))
+    }
+}
+
+/// The widths of the strip at the two ends of the retained part of the Edge ([`EdgeBlended::holds`]).
+/// At a tangent end both contacts meet the Vertex. An earlier stop or a trimmed end
+/// still needs the actual section at the new station.
 ///
 /// # Errors
-/// [`BlendError::NoSection`] where the blend has no cross section at an end.
+/// [`BlendError::NoSection`] where the blend has no cross section at a regular end.
 fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 2], BlendError> {
     let e = world.edge(edge);
-    let width_at = |t: f64| -> Result<f64, BlendError> {
-        let p = e.curve().eval(t);
-        let mut w: f64 = 0.0;
-        for side in [SupportSide::Left, SupportSide::Right] {
-            let c = blend
-                .blended
-                .contact_at(side, t)
-                .map_err(|why| surface_failure(edge, why))?;
-            w = larger_exact(
-                w,
-                c.dist(p),
-                "widths of the strip on both sides, the larger of which is its width; a tie changes nothing",
-            );
+    let at = |k: usize, t: f64| {
+        if blend.run_outs[k] == Some(RunOut::Tangent) && same_parameter(t, [e.t0(), e.t1()][k]) {
+            Ok(0.0)
+        } else {
+            blend.width_at(e, t)
         }
-        Ok(w)
     };
     let (t0, t1) = blend.holds(e);
-    Ok([width_at(t0)?, width_at(t1)?])
+    Ok([at(0, t0)?, at(1, t1)?])
 }
 
 /// How far the section through the terminal Vertex may move from the Edge end.
@@ -8936,6 +8945,14 @@ impl<'w> Builder<'w> {
             widths[1],
             "widths of the strip at both ends of the edge, the larger of which measures it; a tie changes nothing",
         );
+        // A strip ending in a Point at both ends has its scale in the interior.
+        let width = match classify(width, e.tolerance()) {
+            Comparison::Greater => width,
+            Comparison::Less | Comparison::Within => {
+                let (lo, hi) = blend.holds(e);
+                blend.width_at(e, (lo + hi) / 2.0)?
+            }
+        };
         let window = sheet_window(e.curve(), (t0, t1), range, width);
         let blended = blend.blended.extended(window.0, window.1);
         // Where the range of the surface ends before the reach, the sheet reaches as far as it does: whether the
