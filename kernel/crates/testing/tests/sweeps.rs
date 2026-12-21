@@ -995,6 +995,27 @@ fn the_rounds_of_the_foot_of_a_d_shaped_boss_build_up_to_the_height_of_the_boss(
 }
 
 #[test]
+fn the_corner_balls_at_a_helical_notch_can_reach_past_the_vertices_of_the_rim() {
+    // One tenth of the nominal section, the nominal radius, and two larger sections
+    // still leaving a band between the two corner spheres.
+    const RADII: [f64; 4] = [0.1, 1.0, 2.0, 3.0];
+    let test = part_test("bugs/round-a-rim-across-a-helical-notch");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 4", &RADII)
+        .expect("the rim and the notch share the round");
+    // The part retains the helical cutting tool as a second Body.
+    assert_builds_following(&points, 2, Volume::Falls);
+    let mut tools = points.iter().map(|p| {
+        p.bodies
+            .iter()
+            .find(|body| body.name == "Sweep 2 · Body()")
+            .expect("the helical tool remains")
+    });
+    let tool = tools.next().expect("at least one radius");
+    assert!(tools.all(|body| body == tool));
+}
+
+#[test]
 fn the_end_rounds_still_close_when_the_ball_reaches_the_bend_of_a_sweep() {
     // At whole millimetres in the transfer interval and half a millimetre past either end,
     // a larger section cuts more material from the four convex corners.

@@ -56,6 +56,19 @@ The guide can extend beyond its last Vertex while searching for a wall that boun
 
 The [single exit](../kernel/parts/bugs/round-to-the-section-before-a-late-crossing.test.toml) and the [return](../kernel/parts/bugs/round-to-the-section-before-a-return.test.toml) are two radii on the same pair of Edges beside a helical cut. The test reuses the crossing intervals and adds at most one containment check and one walk over the incident Edges per affected end.
 
+### A terminal sphere past the Vertex
+
+An oblique cut can put the centre of a corner sphere past the end of one incident Edge. The section must still place the centre and both contacts on the same sphere. Its direction into the band must clear every other active support.
+
+| Station on the guide | Result |
+| --- | --- |
+| Between the Vertices | Trim the band to the station. |
+| At or beyond its own Vertex | Continue the guide to the station and include the extension in the interval reserved on a periodic Curve. |
+| At or beyond the opposite Vertex | Refuse the corner. |
+| The occupied interval exhausts a previously open period | Refuse the extension before fitting contact Curves. |
+
+The ordering and the interval check take constant time per Edge. The [notched rim](../kernel/parts/bugs/round-a-rim-across-a-helical-notch.test.toml) has four selected Edges and two such spheres. At a radius of 1 mm the first sphere needs about 0.32 mm of the circular guide past its Vertex.
+
 ### A ridge between corner spheres
 
 A ridge joins two stations that share two supports. At each end its cross section belongs to the sphere at that station. Bound the cross section by the two contact PCurves evaluated at that end, expressed in the coordinates of the band. The two supports can have a different angle at each station. Even at constant radius the contact parameters from the first station need not describe the second. This takes two PCurve evaluations and two parameter conversions per end with no additional storage.

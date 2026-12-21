@@ -3200,7 +3200,7 @@ use envelope::{Envelope, Ridge};
 ///
 /// # Errors
 /// A required ball cannot be reached on its band, the offset boundary is unresolved,
-/// or a terminal section would lie outside its Edge.
+/// or a terminal section reaches the opposite end of its Edge.
 ///
 /// # Cost
 /// One triple solve at a single station, otherwise up to one per triple of
@@ -3281,7 +3281,10 @@ fn rolling_corner(
             return Err(unsupported());
         }
         let e = world.edge(edges[i].1);
-        if !inside(e.t0(), e.t1(), u) {
+        // The terminal ball can stand past this Vertex on the continuation of the guide.
+        // It must still leave a run towards the opposite end.
+        let ordered = if k == 0 { (u, e.t1()) } else { (e.t0(), u) };
+        if compare_parameters(ordered.0, ordered.1) != Comparison::Less {
             return Err(BlendError::CornerFailed(v));
         }
         Ok(u)
@@ -8966,7 +8969,8 @@ impl<'w> Builder<'w> {
     /// the linear resolution.
     ///
     /// # Errors
-    /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range.
+    /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range
+    /// or a corner extension takes the last free arc of a periodic guide.
     #[allow(
         clippy::too_many_arguments,
         reason = "what phase B knows about the ends of the piece before it exists"
@@ -8986,6 +8990,15 @@ impl<'w> Builder<'w> {
         // The part of the edge the blend holds over: where it ends before a joined end, the piece has yet to reach
         // that end ([`TracedPiece::unreached`]).
         let mut range = blend.holds(e);
+        // A corner outside the Edge already occupies part of the free arc of a periodic guide.
+        let occupied =
+            Range::new(t0, t1).union(Range::spanning(at_corner[0].unwrap_or(t0), at_corner[1].unwrap_or(t1)));
+        if let Some(period) = e.curve().period()
+            && !covers_period(t0, t1, period)
+            && covers_period(occupied.lo(), occupied.hi(), period)
+        {
+            return Err(BlendError::CannotExtend(ExtendTarget::Edge(edge), DomainLimit::Loop));
+        }
         let open = ends.iter().filter(|end| matches!(end, PieceEnd::Open(_))).count();
         for (k, end) in ends.iter().enumerate() {
             if let Some(u) = at_corner[k] {
@@ -9004,7 +9017,7 @@ impl<'w> Builder<'w> {
                 let mut reach = along + e.curve().parameter_reach(t, reach - search);
                 if let Some(period) = e.curve().period() {
                     let apart = e.curve().parameter_reach(t, MIN_FEATURE_FACTOR * LINEAR_RESOLUTION);
-                    let share = (rest_of_period(t0, t1, period) - apart) / open as f64;
+                    let share = (rest_of_period(occupied.lo(), occupied.hi(), period) - apart) / open as f64;
                     // Within the parameter resolution of its share the end reaches its farthest cap: the range ends
                     // at the share.
                     match compare_parameters(contact_reach(&blend.blended, e.curve(), t, sign, need), share) {
