@@ -1,0 +1,12 @@
+description = "Tilt a column twice beside a ball. Its base meets the ball along two arcs of one circle joined at the spherical pole."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 4
+edges = 5
+vertices = 3
+genus = 0
+volume = 1348694.93023077
+area = 76827.58433458579
+centroid = [-13.302785026416817, 5.352808302677985, 31.45592782386506]
