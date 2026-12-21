@@ -79,6 +79,13 @@ impl ViewCache {
         }
     }
 
+    /// Index of the retained tessellation at this exact requested display quality, if any.
+    fn level(&self, quality: MeshQuality) -> Option<usize> {
+        self.levels
+            .iter()
+            .position(|level| level.as_ref().is_some_and(|l| l.tessellation.quality() == quality))
+    }
+
     /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
     /// first change resets the view. The sketches and construction planes and points of the features named in `hidden`
     /// are left out. The threads are those of `state` ([`thread_views`]), the looks of its faces those `appearance` gives them
@@ -106,17 +113,37 @@ impl ViewCache {
         names: &mut NameTable,
         writer: &mut EnvelopeWriter,
     ) -> ModelView {
+        self.update_using(state, hidden, appearance, quality, None, (names, writer))
+    }
+
+    /// As [`Self::update`], sharing meshes with another view. Prefer an exact World version, then an
+    /// incremental update within the family. The changes sent to the UI are relative to this view's own
+    /// last reply. The secondary lookup costs at most one more scan of the retained levels.
+    pub(crate) fn update_using(
+        &mut self,
+        state: &State,
+        hidden: &[&Name],
+        appearance: &Appearance,
+        quality: MeshQuality,
+        fallback: Option<&Self>,
+        (names, writer): (&mut NameTable, &mut EnvelopeWriter),
+    ) -> ModelView {
         let world = state.world();
-        // A quality is positive and finite, so `==` meets no NaN and no zero of either sign.
-        let kept = self
-            .levels
-            .iter()
-            .position(|l| l.as_ref().is_some_and(|l| l.tessellation.quality() == quality));
-        let tessellation = match kept.and_then(|i| self.levels[i].as_deref()) {
-            Some(level) if level.world.faces().same_family(world.faces()) => {
-                level.tessellation.updated(&level.world, world, quality)
-            }
-            _ => Tessellation::new(world, quality),
+        let kept = self.level(quality);
+        let compatible = |level: &&Level| level.world.faces().same_family(world.faces());
+        let local = kept.and_then(|i| self.levels[i].as_deref()).filter(compatible);
+        let shared = fallback
+            .and_then(|other| other.levels[other.level(quality)?].as_deref())
+            .filter(compatible);
+        let source = [local, shared]
+            .into_iter()
+            .flatten()
+            .find(|level| level.world.same_version(world))
+            .or(local)
+            .or(shared);
+        let tessellation = match source {
+            Some(level) => level.tessellation.updated(&level.world, world, quality),
+            None => Tessellation::new(world, quality),
         };
         let mut bodies = Vec::with_capacity(state.bodies().len());
         let mut faces = Held::new();

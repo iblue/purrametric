@@ -267,13 +267,13 @@ impl SessionState {
             chord: quality.chord(),
             shown: ShownSubd::default(),
         });
-        let base = self.base.update(
+        let base = self.base.update_using(
             &base,
             &part.hidden(),
             part.appearance(),
             quality,
-            &mut self.names,
-            writer,
+            Some(&self.main),
+            (&mut self.names, writer),
         );
         Ok(self.subd_body(true, Made::default(), vec![base], writer))
     }

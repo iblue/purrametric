@@ -431,3 +431,19 @@ Of the 115 triangles left beyond 4 at the bound of 4, 65 were forced by a corner
 - H. Borouchaki, P. L. George, F. Hecht, P. Laug, E. Saltel, "Delaunay mesh generation governed by metric specifications", Finite Elements in Analysis and Design 25 (1997).
 - D. Engwirda, D. Ivers, "Off-centre Steiner points for Delaunay-refinement on curved surfaces", Computer-Aided Design 72 (2016).
 - N. Amenta, S. Choi, G. Rote, "Incremental constructions con BRIO", Symposium on Computational Geometry (2003).
+
+## Reusing meshes between views
+
+Opening a Sketch or a SubD cage and previewing an edit need their own views of the part. Each view records the Faces the UI has received for that view. It can reuse a tessellation from the main view without transferring that record. For example, the first display of a Sketch after an extrusion sends every Face of its input even when the kernel can reuse every triangle.
+
+For the requested quality, choose the first applicable row.
+
+| Available level | Action |
+|---|---|
+| Same World version in the receiving view | Keep its meshes |
+| Same World version in the main view | Share its meshes |
+| Same World family in the receiving view | Update its tessellation for the changed Faces and their dependents |
+| Same World family in the main view | Update from that tessellation |
+| No matching level | Tessellate the entire World |
+
+The extra lookup examines at most the two levels retained in the main view. Comparing versions costs one pointer comparison per arena. The lifetime of shared meshes follows the existing limits on retained levels. A view sends a Face when its own previous mesh or Body assignment differs, regardless of which view supplied the mesh.

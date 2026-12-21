@@ -8693,6 +8693,35 @@ fn tessellations(ui: &mut Ui, body: RequestBody) -> (serde_json::Value, Vec<u64>
 }
 
 #[test]
+fn opening_a_sketch_borrows_the_main_meshes_but_sends_every_face_of_the_new_base() {
+    let mut ui = Ui::new();
+    cylinder(&mut ui);
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base {
+                    plane: BasePlane::Right,
+                },
+                flip: false,
+            },
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let feature = inserted.features.last().expect("the new sketch").name;
+    let (opened, made) = tessellations(&mut ui, RequestBody::OpenSketch { feature, quality: None });
+    assert_eq!(made, [0], "the cylinder has already been tessellated");
+    assert_eq!(
+        triangle_counts(&opened).len(),
+        3,
+        "the base view still needs its own meshes"
+    );
+    let (_, made) = tessellations(&mut ui, RequestBody::Refresh { quality: COARSE });
+    assert!(made[0] > 0, "the main view has no coarse level");
+    assert_eq!(made[1], 0, "the base view reuses the coarse meshes just computed");
+}
+
+#[test]
 fn two_qualities_of_one_state_are_two_tessellations_and_switching_back_tessellates_nothing() {
     let mut ui = Ui::new();
     cylinder(&mut ui);

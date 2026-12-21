@@ -511,9 +511,14 @@ impl SessionState {
                 let at = feature_at(part, *feature, &self.names)?;
                 let input = part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?;
                 let hidden = hidden_except(part, &part.features()[at].consumes());
-                let base = self
-                    .base
-                    .update(input, &hidden, part.appearance(), quality, &mut self.names, writer);
+                let base = self.base.update_using(
+                    input,
+                    &hidden,
+                    part.appearance(),
+                    quality,
+                    Some(&self.main),
+                    (&mut self.names, writer),
+                );
                 let references = crate::views::reference_view(input, quality, &mut self.names, writer);
                 Ok(ReplyBody::Views {
                     views: vec![base, references],
@@ -1002,13 +1007,13 @@ impl SessionState {
             let step = self.step();
             let part = &step.part;
             let hidden = part.hidden();
-            views.push(self.base.update(
+            views.push(self.base.update_using(
                 &open.input,
                 &hidden,
                 part.appearance(),
                 quality,
-                &mut self.names,
-                writer,
+                Some(&self.main),
+                (&mut self.names, writer),
             ));
         }
         ReplyBody::Views { views }
@@ -1131,19 +1136,23 @@ impl SessionState {
         };
         let input = replaced.unwrap_or_else(|| applied.part.current());
         let appearance = step.part.appearance();
-        let mut views = vec![self.preview.update(
+        let mut views = vec![self.preview.update_using(
             step.part.current(),
             &hidden,
             appearance,
             quality,
-            &mut self.names,
-            writer,
+            Some(&self.main),
+            (&mut self.names, writer),
         )];
         if let Some(base) = replaced {
-            views.push(
-                self.base
-                    .update(base, &hidden, appearance, quality, &mut self.names, writer),
-            );
+            views.push(self.base.update_using(
+                base,
+                &hidden,
+                appearance,
+                quality,
+                Some(&self.main),
+                (&mut self.names, writer),
+            ));
         }
         views.push(crate::views::reference_view(input, quality, &mut self.names, writer));
         let changed_objects = crate::views::changed_preview_objects(input, step.part.current(), &mut self.names);
@@ -1210,13 +1219,13 @@ impl SessionState {
             snap_curves: None,
             turns_shown: 0..=0,
         });
-        let base = self.base.update(
+        let base = self.base.update_using(
             &base,
             &part.hidden(),
             part.appearance(),
             quality,
-            &mut self.names,
-            writer,
+            Some(&self.main),
+            (&mut self.names, writer),
         );
         Ok(self.sketch_body(&[], true, true, vec![base], writer))
     }
