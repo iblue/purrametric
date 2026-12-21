@@ -2529,3 +2529,58 @@ fn rim_lines(surface: &Surface, uv: Box2) -> Vec<(Curve, f64, f64)> {
         (line(Vec2::new(0.0, uv.max.y), Vec2::new(1.0, 0.0)), uv.min.x, uv.max.x),
     ]
 }
+
+/// The helical sheet has a 50 mm pitch. At 6 mm its side Faces intersect on the next turn,
+/// before the front layer reaches the back. At 16 mm the two layers themselves intersect.
+#[test]
+fn the_sides_of_a_thickened_helical_round_can_cross_before_its_layers_do() {
+    use pm_features::{Feature, FeatureError, OperationError, ThickenFeature};
+    use pm_operations::{SkinError, SkinFace, ThickenError};
+    use pm_topology::BodyKind;
+
+    let test = part_test("bugs/reject-crossed-layers-of-a-helical-round");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let mut part = runner.regenerated(&test).expect("the saved sheet opens");
+    let last = part.features().len() - 1;
+    let Feature::Thicken(original) = part.features()[last].clone() else {
+        panic!("a final thickening")
+    };
+    let sheet = part.state_before(last).expect("the input").bodies()[0];
+    for thickness in [4.0, 6.0, 16.0] {
+        let thicken = ThickenFeature::new(
+            original.header().name().clone(),
+            original.sheets().to_vec(),
+            thickness,
+            original.side(),
+        );
+        part.replace(last, Feature::Thicken(thicken));
+        let result = part.regenerate(last);
+        if thickness == 4.0 {
+            result.expect("the neighboring turns remain apart");
+            let state = part.current();
+            assert_eq!(state.bodies().len(), 1);
+            assert_eq!(state.world().body(state.bodies()[0]).kind(), BodyKind::Solid);
+            continue;
+        }
+        let FeatureError::Operation(failure) = result.expect_err("the turns intersect").error else {
+            panic!("an operation failure")
+        };
+        let OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(a, b))) = failure.error else {
+            panic!("a crossing, got {:?}", failure.error)
+        };
+        let state = part.current();
+        assert_eq!(state.bodies(), &[sheet]);
+        let input = state.world().body(sheet);
+        assert_eq!(input.kind(), BodyKind::Sheet);
+        assert_eq!(input.faces().count(), 1);
+        assert_eq!(input.edges().count(), 4);
+        if thickness == 6.0 {
+            assert!(matches!((a,b),(SkinFace::Step(x),SkinFace::Step(y)) if x!=y));
+            assert_eq!(failure.objects.len(), 2);
+        } else {
+            assert_eq!(a, b);
+            assert_eq!(a, SkinFace::Image(input.faces().next().expect("one face").id()));
+            assert_eq!(failure.objects.len(), 1);
+        }
+    }
+}

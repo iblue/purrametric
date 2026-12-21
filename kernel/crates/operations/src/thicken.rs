@@ -28,12 +28,14 @@
 //! The line to a point lies on the side face of the edge whose image ends there; each new edge at the boundary is
 //! closed by the face on the cone from that image over the edge, between the edge and the lines to its two points.
 //!
-//! Everything is planned before the world changes ([`thicken`]); a failure leaves it as it was.
+//! Plan the skins and sides before assembly. Check the completed boundary for crossings before
+//! committing it. A failure leaves the World as it was.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use pm_face_algorithms::FaceAlgorithmsBodyRef;
 use pm_geometry::{Curve, CurveEval, KnotVector, Line2, NurbsCurve, NurbsSurface, PCurve, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance};
@@ -43,7 +45,7 @@ use pm_topology::{
 };
 
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
-use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError};
+use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
 
@@ -444,7 +446,8 @@ fn between(
     for &vertex in &rim {
         cones.extend(cone_plans(world, vertex, &layers)?);
     }
-    // Everything is known: the skins are built, the layer behind turned around, and the sides added between them.
+    // Keep the sheet until the complete boundary, including the sides, passes the crossing test.
+    let before = world.clone();
     let body_name = world.body(sheet).name().clone();
     let skins: Vec<Option<Skin>> = plans
         .iter()
@@ -509,7 +512,7 @@ fn between(
         between.push((key, edge));
         edge
     };
-    let mut made = Vec::with_capacity(sides.len());
+    let mut made = Vec::with_capacity(sides.len() + cones.len());
     for side in sides {
         // The direction of the lane as planned: the layer behind is turned around by now.
         let old = world.edge(side.edge);
@@ -582,7 +585,7 @@ fn between(
             None,
             loops,
         );
-        made.push(face);
+        made.push((face, SkinFace::Step(side.edge)));
     }
     debug_assert_eq!(made.len(), boundary.len(), "a side face per boundary edge");
     for cone in cones {
@@ -651,7 +654,17 @@ fn between(
                 },
             ]
         };
-        world.add_face(
+        let adjacent = world
+            .edge(corner)
+            .faces()
+            .next()
+            .expect("a corner belongs to the split skin")
+            .id();
+        let source = skins[cone.layer]
+            .as_ref()
+            .and_then(|skin| skin.source(adjacent))
+            .expect("a cone continues the Face at the split");
+        let face = world.add_face(
             shell,
             cone.surface,
             facing,
@@ -659,6 +672,19 @@ fn between(
             None,
             vec![LoopSpec { lanes }],
         );
+        made.push((face, source));
+    }
+    if let Some((a, b)) = world.body(solid).crossing_faces() {
+        let source = |face| {
+            made.iter()
+                .find(|(id, _)| *id == face)
+                .map(|&(_, source)| source)
+                .or_else(|| skins.iter().flatten().find_map(|skin| skin.source(face)))
+                .unwrap_or(SkinFace::Image(face))
+        };
+        let error = SkinError::Crosses(source(a), source(b));
+        *world = before;
+        return Err(ThickenError::Skin(error));
     }
     // The bodies the faces came from are empty now, or, where both skins are new, hold the sheet that is used up.
     for skin in skins.iter().flatten() {

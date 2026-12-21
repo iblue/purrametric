@@ -2311,6 +2311,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Thicken.Steps':
     'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
+  'error.Operation.Thicken.LayersCross':
+    'Die beiden Schichten von {o0} schneiden sich. Verringere die Dicke oder wechsle die Seite.',
   'error.Operation.Thicken.Crosses':
     'Die Offsets von {o0} und {o1} schneiden sich: Der Körper würde sich selbst durchdringen.',
   'error.Operation.Thicken.LoopsPass':

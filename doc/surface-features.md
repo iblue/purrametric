@@ -900,6 +900,17 @@ Where the free rim meets a circular round whose offset shrinks to a Point, [the 
 | vertex of the boundary | an edge between its two images: the segment between them. It lies on both adjacent side faces, otherwise the thicken fails (`SidesDoNotClose`) |
 | edge in the interior, vertex in the interior | nothing of their own: they occur in both skins |
 
+The complete boundary is checked before the sheet is consumed. A helical strip can have regular layers throughout and still meet another turn. For the same strip at smaller thickness the sides can cross while the layers are disjoint.
+
+| Pair on the assembled boundary | Result |
+| --- | --- |
+| The Faces share an Edge or a Vertex | The local construction governs the join. The pair check cannot distinguish a second crossing from the shared boundary. |
+| The enclosures separate, or intersection finds no Curve in both trimmed Faces | This pair supplies no crossing. Isolated contacts and inconclusive intersections give no proof of separation. |
+| Two images of the same source meet along a Curve | Restore the sheet and identify the source once. |
+| Other Faces meet along a Curve | Restore the sheet and identify both sources. Side Faces refer to their rim Edges. A cone at a split Vertex refers to the Face it continues. |
+
+The World checkpoint shares its arenas until a write. The check stores the boundary incidence and enclosures in linear space, considers at most a quadratic number of pairs and intersects only the remaining candidates until the first crossing in Body order. The result is a refusal when a crossing is found. Resolving intersecting turns into a different boundary would additionally require trimming the two patches and classifying the intervening material.
+
 Side faces that lie next to each other on one surface (the two ends of a fold in a plane) merge as for every feature (`merge_faces_along`).
 
 **The side face** is in the general case a fit of the ruled surface. Optimizations, each measured against the ruled surface and taken only if it hits it: the plane (a straight line on a planar face; a circle or a generator of a cylinder), the extrusion of the edge along the normal (every edge of a planar face) and the surface of revolution (a circle with which the normal turns: cone, cylinder, plane).

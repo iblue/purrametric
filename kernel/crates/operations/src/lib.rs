@@ -2641,12 +2641,14 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where a vertex of the
     /// boundary splits in both skins (where it splits in one, a face on a cone closes each of its new edges at the
-    /// boundary); [`ThickenError::SidesDoNotClose`] where the line between the images of a vertex of the boundary does
+    /// boundary), or [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve.
+    /// [`ThickenError::SidesDoNotClose`] where the line between the images of a vertex of the boundary does
     /// not lie on a side face beside it; [`ThickenError::SideFails`] where a side face cannot be built. The world is
     /// unchanged then.
     ///
     /// # Cost
-    /// That of the skins; per boundary edge the curves of its boundary on a side surface, and a fit of a surface
+    /// That of the skins and the [`pm_face_algorithms::FaceAlgorithmsBodyRef::crossing_faces`] check on
+    /// the complete boundary. Per boundary edge the curves of its boundary on a side surface, and a fit of a surface
     /// where no special case holds. Building the sheet of centres takes O(n log n) time and O(n) storage for
     /// n Lanes, followed by a regular sheet offset for any remaining thickness.
     ///

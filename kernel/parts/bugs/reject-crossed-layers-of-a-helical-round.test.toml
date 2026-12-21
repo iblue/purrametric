@@ -1,0 +1,14 @@
+description = "The front of a 16 mm thickening cuts the opposite turn of the helical round twice. Keep the original sheet."
+
+[fails]
+feature = "Thicken 2"
+error = "Operation.Thicken.LayersCross"
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 29064.701387318448

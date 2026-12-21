@@ -1,0 +1,163 @@
+{
+  "test": "bugs/reject-crossed-layers-of-an-offset-helical-round",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 9,
+    "name": "Thicken 1",
+    "error": "Operation.Thicken.LayersCross"
+  },
+  "bodies": [
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 39836.116400432715,
+      "centroid": [
+        46.43535254716591,
+        -74.99999999800603,
+        -1.5283596610515815e-8
+      ],
+      "min": [
+        -29.542975648448287,
+        -172.36804198860725,
+        -77.24203214805921
+      ],
+      "max": [
+        122.41368074278012,
+        22.36804199259517,
+        77.24203211749202
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 74,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Helix 1",
+      "counters": {
+        "CurveEvaluations": 2,
+        "SurfaceEvaluations": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 199548,
+        "CurveSurfaceIntersections": 1,
+        "NewtonSolves": 3602,
+        "NewtonSteps": 9741,
+        "Projections": 2244,
+        "RootSteps": 134,
+        "SurfaceEvaluations": 318081
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 42,
+        "BlendSections": 1637,
+        "Classifications": 18,
+        "CurveEvaluations": 155469,
+        "CurveSurfaceIntersections": 35,
+        "Fits": 5,
+        "IsolationParts": 200,
+        "LeafCopies": 32,
+        "MarchingSteps": 80,
+        "MatrixRounds": 1069,
+        "NewtonSolves": 8740,
+        "NewtonSteps": 13403,
+        "NotConverged": 8,
+        "Projections": 4151,
+        "RootSteps": 5016,
+        "SurfaceEvaluations": 132366,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 489,
+        "LeafCopies": 25,
+        "NewtonSolves": 26,
+        "NewtonSteps": 47,
+        "Projections": 61,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 297
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 483,
+        "LeafCopies": 25,
+        "NewtonSolves": 26,
+        "NewtonSteps": 47,
+        "Projections": 61,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 335
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "BlendSections": 2156,
+        "CurveEvaluations": 59559,
+        "Fits": 3,
+        "MatrixRounds": 995,
+        "NewtonSolves": 4360,
+        "NewtonSteps": 1836,
+        "Projections": 118,
+        "QuadratureIntervals": 556,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 68024
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "LeafCopies": 7
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "BlendSections": 2160,
+        "Classifications": 70,
+        "CurveEvaluations": 69797,
+        "FaceIntersections": 1,
+        "Fits": 3,
+        "IsolationParts": 154,
+        "LeafCopies": 5,
+        "MarchingSteps": 256,
+        "MatrixRounds": 999,
+        "NewtonSolves": 5839,
+        "NewtonSteps": 3442,
+        "Projections": 2320,
+        "QuadratureIntervals": 556,
+        "RootSteps": 203,
+        "SubdivisionPairs": 1719,
+        "SurfaceEvaluations": 81176,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

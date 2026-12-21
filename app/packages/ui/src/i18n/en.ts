@@ -2205,6 +2205,8 @@ export const en = {
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
   'error.Operation.Thicken.Steps':
     'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
+  'error.Operation.Thicken.LayersCross':
+    'The two layers of {o0} cut through each other. Reduce the thickness or change the side.',
   'error.Operation.Thicken.Crosses': 'The offsets of {o0} and {o1} cut each other: the solid would run through itself.',
   'error.Operation.Thicken.LoopsPass':
     'The edges of {o0} would pass each other: the thickness is too large for the face.',

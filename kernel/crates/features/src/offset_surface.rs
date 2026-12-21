@@ -176,10 +176,13 @@ pub(crate) fn skin_objects(world: &World, error: SkinError) -> Vec<Name> {
             vec![world.edge_name(edge)]
         }
         SkinError::VertexSplits(vertex) => vec![world.vertex_name(vertex)],
-        SkinError::Crosses(a, b) => Vec::from([a, b].map(|face| match face {
-            SkinFace::Image(face) => world.face_name(face),
-            SkinFace::Step(edge) => world.edge_name(edge),
-        })),
+        SkinError::Crosses(a, b) => {
+            let name = |face| match face {
+                SkinFace::Image(face) => world.face_name(face),
+                SkinFace::Step(edge) => world.edge_name(edge),
+            };
+            if a == b { vec![name(a)] } else { vec![name(a), name(b)] }
+        }
     };
     named.into_iter().flatten().collect()
 }

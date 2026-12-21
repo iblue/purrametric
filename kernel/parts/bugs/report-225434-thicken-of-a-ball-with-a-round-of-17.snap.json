@@ -128,14 +128,16 @@
       "feature": "Thicken 2",
       "counters": {
         "BlendSections": 700,
+        "Classifications": 64,
         "CurveEvaluations": 11682,
         "Fits": 1,
         "LeafCopies": 7,
         "MatrixRounds": 178,
         "NewtonSolves": 1410,
         "NewtonSteps": 663,
-        "Projections": 10,
+        "Projections": 1309,
         "QuadratureIntervals": 345,
+        "RootSteps": 175,
         "SurfaceEvaluations": 28971
       }
     }

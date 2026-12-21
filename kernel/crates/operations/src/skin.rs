@@ -146,7 +146,7 @@ pub enum SkinError {
 pub enum SkinFace {
     /// The image of this face.
     Image(FaceId),
-    /// The step face at this step edge, between the images of its two faces.
+    /// The Face between the two images of an Edge, at a step or on the rim of a thickened sheet.
     Step(EdgeId),
 }
 

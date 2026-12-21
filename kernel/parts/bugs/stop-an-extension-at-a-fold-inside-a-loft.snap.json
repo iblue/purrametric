@@ -212,13 +212,14 @@
     {
       "feature": "Thicken 2",
       "counters": {
+        "Classifications": 28,
         "CurveEvaluations": 161146,
         "LeafCopies": 15,
-        "NewtonSolves": 390,
-        "NewtonSteps": 455,
+        "NewtonSolves": 752,
+        "NewtonSteps": 807,
         "Projections": 861,
         "QuadratureIntervals": 1082,
-        "RootSteps": 65,
+        "RootSteps": 171,
         "SurfaceEvaluations": 107043
       }
     },

@@ -142,16 +142,17 @@
     {
       "feature": "Thicken 1",
       "counters": {
+        "Classifications": 75,
         "CurveEvaluations": 5455,
         "IsolationParts": 18,
         "LeafCopies": 15,
         "MarchingSteps": 428,
         "NewtonSolves": 827,
         "NewtonSteps": 1202,
-        "Projections": 151,
+        "Projections": 914,
         "QuadratureIntervals": 281,
         "RootSteps": 45,
-        "SurfaceEvaluations": 25110,
+        "SurfaceEvaluations": 41222,
         "SurfaceIntersections": 2
       }
     },

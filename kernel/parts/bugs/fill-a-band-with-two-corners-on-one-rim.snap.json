@@ -369,17 +369,22 @@
       "feature": "Thicken 1",
       "counters": {
         "BlendSections": 444,
+        "Classifications": 79,
         "CurveEvaluations": 24381,
         "CurveSurfaceIntersections": 6,
+        "FaceIntersections": 166,
         "Fits": 26,
+        "IsolationParts": 3692,
         "LeafCopies": 19,
         "MatrixRounds": 806,
         "NewtonSolves": 1123,
         "NewtonSteps": 801,
         "Projections": 1148,
         "QuadratureIntervals": 553,
-        "RootSteps": 41,
-        "SurfaceEvaluations": 281220
+        "RootSteps": 114,
+        "SubdivisionPairs": 127,
+        "SurfaceEvaluations": 281220,
+        "SurfaceIntersections": 166
       }
     },
     {

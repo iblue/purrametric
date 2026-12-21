@@ -170,7 +170,7 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "Classifications": 34,
+        "Classifications": 64,
         "CurveEvaluations": 2520,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 78,

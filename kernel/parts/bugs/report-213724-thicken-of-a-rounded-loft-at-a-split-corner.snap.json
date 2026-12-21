@@ -158,9 +158,10 @@
         "NewtonSolves": 2252,
         "NewtonSteps": 4078,
         "NotConverged": 2,
-        "Projections": 744,
+        "Projections": 1507,
         "QuadratureIntervals": 259,
-        "RootSteps": 132,
+        "RootSteps": 220,
+        "SubdivisionPairs": 75,
         "SurfaceEvaluations": 90116,
         "SurfaceIntersections": 2
       }

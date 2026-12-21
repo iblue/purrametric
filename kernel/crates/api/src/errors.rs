@@ -947,6 +947,7 @@ impl Coded for OperationFailure {
                     ThickenError::Skin(SkinError::VertexSplits(_)) => "VertexSplits",
                     ThickenError::Skin(SkinError::EdgeLost(_)) => "EdgeLost",
                     ThickenError::Skin(SkinError::Steps(_)) => "Steps",
+                    ThickenError::Skin(SkinError::Crosses(a, b)) if a == b => "LayersCross",
                     ThickenError::Skin(SkinError::Crosses(..)) => "Crosses",
                     ThickenError::Skin(SkinError::LoopsPass(_)) => "LoopsPass",
                     ThickenError::Skin(SkinError::Unclosed(_)) => "Unclosed",
@@ -2666,6 +2667,14 @@ mod tests {
                 OperationError::Skin(SkinError::SurfaceEnds(FaceId::from_index(0))),
                 face(),
                 "Operation.Offset.SurfaceEnds",
+            ),
+            (
+                OperationError::Thicken(ThickenError::Skin(SkinError::Crosses(
+                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                    pm_operations::SkinFace::Image(FaceId::from_index(0)),
+                ))),
+                face(),
+                "Operation.Thicken.LayersCross",
             ),
             (
                 OperationError::Rebuild(RebuildError::Fails(
