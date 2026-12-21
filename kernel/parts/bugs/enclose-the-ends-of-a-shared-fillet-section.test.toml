@@ -1,0 +1,12 @@
+description = "At 3 mm the greater of the two contact gaps exceeds half the maximum local tolerance. Both ends still fit within it."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 45
+vertices = 25
+genus = 0
+volume = 343300.92080624064
+area = 64582.90702462425
+centroid = [0.1502845501235272, -61.944357375595395, -0.5448759485669594]

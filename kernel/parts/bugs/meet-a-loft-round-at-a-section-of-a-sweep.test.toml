@@ -1,0 +1,12 @@
+description = "Share the end section of a 1 mm round along a Sweep with the round along its Loft. Both contact Points are on the creases."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 45
+vertices = 25
+genus = 0
+volume = 344417.29618740495
+area = 65155.52583551145
+centroid = [0.01783754678867477, -61.99991547065318, -0.5044483456508555]

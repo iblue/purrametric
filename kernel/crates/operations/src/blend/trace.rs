@@ -1905,6 +1905,11 @@ impl CreaseContacts {
         }))
     }
 
+    /// The two crossings on each piece ordered by its own supports.
+    fn per_piece(&self) -> [[EdgeCrossing; 2]; 2] {
+        [self.first, self.sides.map(|s| self.second[s])]
+    }
+
     /// The two cap points on each band, in that band's own order, if both contacts
     /// on each crease coincide. Otherwise a direct cut cannot close both bands.
     fn shared(&self) -> Option<[[EdgeCrossing; 2]; 2]> {
@@ -1912,7 +1917,7 @@ impl CreaseContacts {
             .iter()
             .zip(&self.second)
             .all(|(a, b)| a.position.coincides(b.position, a.tol + b.tol))
-            .then(|| [self.first, self.sides.map(|s| self.second[s])])
+            .then(|| self.per_piece())
     }
 }
 
@@ -9678,12 +9683,15 @@ impl<'w> Builder<'w> {
                     }
                     // The meeting belongs to the actual supports of these pieces.
                     if let Some(creases) = piece.creases_to(world, q, v) {
-                        let Some(points) = CreaseContacts::between(world, piece, q, creases)?.and_then(|c| c.shared())
-                        else {
+                        let Some(contacts) = CreaseContacts::between(world, piece, q, creases)? else {
                             return Ok(false);
                         };
-                        let pair = [(i, piece, k), (j, &traced[j], l)];
-                        let Some([at_i, at_j]) = PieceCap::mitred_across(pair, points)? else {
+                        let pair = [(i, piece, k), (j, q, l)];
+                        let caps = match contacts.shared() {
+                            Some(points) => PieceCap::mitred_across(pair, points)?,
+                            None => PieceCap::mitred_at_section(pair, contacts.per_piece())?,
+                        };
+                        let Some([at_i, at_j]) = caps else {
                             return Ok(false);
                         };
                         found.insert((i, k), at_i);

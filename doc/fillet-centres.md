@@ -288,4 +288,14 @@ The incoming piece records the crossing even at a subdivision. To remove the joi
 | A common support | The two contact Curves meet on that Face. The intersection of the bands goes from the meeting to the opposite rim. |
 | Separate supports | The two creases between the supports bound the intersection. Where a roll intervenes between successive crossings, apply the same rule to the two resulting pairs. |
 
+With separate supports, compare the two pairs of crossings on their respective Edges.
+
+| Crossings on the creases | Common cut |
+| --- | --- |
+| Both pairs coincide within their summed tolerances | Trace the intersection of the bands between the two shared Points. |
+| The pairs differ and exactly one band crosses both creases at one station | Test that band's cross section on the other band. Use the section's ends on the crease Edges and retain each contact's measured station. |
+| Neither band supplies a unique section | The rounds need an intervening roll or another transition. |
+
+The section needs a PCurve on the opposite Surface. Its fit and measured deviation over the full range must fit the local tolerance budget, as must each contact separation plus the two crossing tolerances. The larger bound governs the shared Curve. Each band traverses it according to its own Edge order. Reversing the selection preserves the construction because the crossing stations identify which band supplies the section. The additional work consists of one projection and deviation check for the section and the usual cap samples on both bands.
+
 A unique meeting and the whole cut have to fit on the participating pieces. An unresolved crossing or a cut spanning a change of support cannot close a piece by itself. Only after every cap passes validation can the [tracer](../kernel/crates/operations/src/blend/trace.rs) discard the parts beyond a mitre. Otherwise the complete extensions remain available for the sheet intersection.

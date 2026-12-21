@@ -1175,6 +1175,55 @@ struct MitreCurve {
     tol: f64,
 }
 
+impl MitreCurve {
+    /// Carry a section of one band onto the other and measure the deviation over the full section.
+    /// No mitre where the section would require more than the largest local tolerance.
+    ///
+    /// # Errors
+    /// The projection error if the PCurve cannot be fitted on the other Surface.
+    fn projected(
+        (curve, on_own): (Curve, PCurve),
+        (t0, t1): (f64, f64),
+        (own, other): (usize, &Surface),
+        from_x: bool,
+        tol: f64,
+    ) -> Result<Option<Self>, IntersectionError> {
+        let (on_other, deviation) = curve.pcurve_on(other, t0, t1, false)?;
+        let off = curve.deviation_on_surface(other, &on_other, t0, t1);
+        let tol = tol + deviation + off;
+        if exceeds_local_tolerance(tol) {
+            return Ok(None);
+        }
+        let on = if own == 0 {
+            [on_own, on_other]
+        } else {
+            [on_other, on_own]
+        };
+        Ok(Some(Self {
+            curve,
+            t0,
+            t1,
+            from_x,
+            on,
+            tol,
+        }))
+    }
+
+    /// The common cut on band `n`, directed from X to Y, with the opposite piece at `other`.
+    fn segment(&self, n: usize, other: usize) -> CapSegment {
+        CapSegment {
+            against: CapAgainst::Piece(other),
+            curve: self.curve.clone(),
+            t0: self.t0,
+            t1: self.t1,
+            forward: self.from_x,
+            on_blend: self.on[n].clone(),
+            on_face: Some(self.on[1 - n].clone()),
+            tol: self.tol,
+        }
+    }
+}
+
 /// A cap edge on one face of the way, with the parameter of its branch at each exit there, before its right end and
 /// after its left one ([`face_segment`]).
 struct FaceCut {
@@ -2259,28 +2308,13 @@ impl PieceCap {
             return Ok(None);
         };
         let branch = &section.branches[index];
-        let other = &q.piece.blended.surface;
-        let (on_other, deviation) = branch.curve.pcurve_on(other, branch.t0, branch.t1, false)?;
-        let off = branch
-            .curve
-            .deviation_on_surface(other, &on_other, branch.t0, branch.t1);
-        let mitre_tol = larger_tolerance(tol, branch.tolerance()) + deviation + off;
-        if exceeds_local_tolerance(mitre_tol) {
-            return Ok(None);
-        }
-        let on = if own == 0 {
-            [branch.pcurve_a.clone(), on_other]
-        } else {
-            [on_other, branch.pcurve_a.clone()]
-        };
-        Ok(Some(MitreCurve {
-            curve: branch.curve.clone(),
-            t0: branch.t0,
-            t1: branch.t1,
+        MitreCurve::projected(
+            (branch.curve.clone(), branch.pcurve_a.clone()),
+            (branch.t0, branch.t1),
+            (own, &q.piece.blended.surface),
             from_x,
-            on,
-            tol: mitre_tol,
-        }))
+            larger_tolerance(tol, branch.tolerance()),
+        )
     }
 
     /// The caps of the two pieces `ends` whose chains end at a Vertex with the meeting of their contact curves
@@ -2533,16 +2567,7 @@ impl PieceCap {
                 on: CapPointOn::Mitre,
             };
             // The way from X to the cap point of the other side, each segment running that way where `forward`.
-            let mut segments = vec![CapSegment {
-                against: CapAgainst::Piece(q.index),
-                curve: mitre.curve.clone(),
-                t0: mitre.t0,
-                t1: mitre.t1,
-                forward: mitre.from_x,
-                on_blend: mitre.on[n].clone(),
-                on_face: Some(mitre.on[1 - n].clone()),
-                tol: mitre.tol,
-            }];
+            let mut segments = vec![mitre.segment(n, q.index)];
             let mut joints: Vec<CapJointPoint> = Vec::new();
             let surface = &p.piece.blended.surface;
             let (band, width) = (p.piece.band(), p.piece.width);
@@ -2654,6 +2679,90 @@ impl PieceCap {
         }
         let [cap_a, cap_b]: [PieceCap; 2] = caps.try_into().expect("one cap per piece");
         Ok(Some([cap_a, cap_b]))
+    }
+
+    /// Share a section where exactly one band crosses both creases at one station.
+    /// Its contact Points fix the corners on the two Edges. The other contact ends must reach
+    /// them within the local tolerance, and the section must fit on both bands throughout.
+    ///
+    /// # Preconditions
+    /// The meetings are the unique crossings of the same two Edges in each band's own order.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if projection of the section fails.
+    ///
+    /// # Cost
+    /// One PCurve fit and deviation check, one segment and its cap samples per band.
+    pub(super) fn mitred_at_section(
+        ends: [(usize, &TracedPiece, usize); 2],
+        meetings: [[EdgeCrossing; 2]; 2],
+    ) -> Result<Option<[PieceCap; 2]>, BlendError> {
+        let own = match meetings.map(|pair| same_parameter(pair[0].u, pair[1].u)) {
+            [true, false] => 0,
+            [false, true] => 1,
+            [true, true] | [false, false] => return Ok(None),
+        };
+        let other = 1 - own;
+        let section = ends[own].1;
+        let mate = ends[other].1;
+        let [left, right] = meetings[own];
+        let corner = |m: EdgeCrossing| if m.edge == left.edge { left } else { right };
+        let tol = pm_numerics::largest_tolerance(meetings[other].map(|m| {
+            let at = corner(m);
+            at.position.dist(m.position) + at.tol + m.tol
+        }));
+        if exceeds_local_tolerance(tol) {
+            return Ok(None);
+        }
+        let u = (left.u + right.u) / 2.0;
+        let [lo, hi] = [0, 1].map(|side| section.rim_place(side, u));
+        if compare_parameters(lo, hi) != Comparison::Less {
+            return Ok(None);
+        }
+        let cross = (section.blended.cross_curve(u), section.blended.cross(u));
+        let Some(mut mitre) = MitreCurve::projected(
+            cross,
+            (lo, hi),
+            (own, &mate.blended.surface),
+            true,
+            larger_tolerance(left.tol, right.tol),
+        )
+        .map_err(|why| {
+            BlendError::IntersectionFailed(
+                BlendCell::Blend(section.edge),
+                SewPartner::Sheet(BlendCell::Blend(mate.edge)),
+                why,
+            )
+        })?
+        else {
+            return Ok(None);
+        };
+        mitre.tol = larger_tolerance(mitre.tol, tol);
+        let cap = |n: usize| {
+            let (_, piece, k) = ends[n];
+            let mut segment = mitre.segment(n, ends[1 - n].0);
+            segment.forward = meetings[n][0].edge == left.edge;
+            let points = meetings[n].map(|m| {
+                let x = corner(m);
+                CapPoint {
+                    on: CapPointOn::Edge(x.edge, x.t),
+                    position: x.position,
+                    tol: x.tol,
+                }
+            });
+            let middle = (meetings[n][0].u + meetings[n][1].u) / 2.0;
+            let place = |uv| piece.blended.place_of(uv, middle).x;
+            let mut cap = Self::assembled(
+                (vec![segment], Vec::new()),
+                points,
+                (&piece.blended.surface, piece.width),
+                (place, &piece.contact(0).curve),
+                k,
+            )?;
+            cap.places = meetings[n].map(|m| m.u);
+            Some(cap)
+        };
+        Ok(cap(0).zip(cap(1)).map(|(a, b)| [a, b]))
     }
 
     /// The caps of the two pieces `ends` (index, piece, end of its range at the vertex: 0 at its start, 1 at its end)
