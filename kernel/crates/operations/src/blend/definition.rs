@@ -1496,11 +1496,20 @@ fn meeting_near_end(
     };
     // A singular solve inside the unresolved end can leave the side of each contact unknown.
     // Sample at the minimum width of a distinct section and verify its actual span.
+    let least = |[left, right]: [f64; 2]| {
+        smaller_exact(
+            left,
+            right,
+            "the lower envelope of two signed distances, independent of which contact attains it",
+        )
+    };
     let fits = |offsets: [f64; 2]| is_point(e, offsets[0].abs() + offsets[1].abs());
     let probe = || {
         let station = closes_at(MIN_FEATURE_FACTOR * tol)?;
         let offsets = clearances(e, station, ball.at(station), convex).map_err(|_| unsupported())?;
-        if !fits(offsets) {
+        // An outside contact brackets a separate crossing. Only a section that would close at
+        // the tangent end itself must fit in the Vertex there.
+        if !fits(offsets) && classify(least(offsets), tol) != Comparison::Less {
             return Err(unsupported());
         }
         Ok((station, offsets))
@@ -1509,13 +1518,6 @@ fn meeting_near_end(
         Ok(offsets) => (asked, offsets),
         Err(BlendSurfaceError::NoSection(stop)) if tangent && stop.rejection.is_some() => probe()?,
         Err(_) => return Err(unsupported()),
-    };
-    let least = |[left, right]: [f64; 2]| {
-        smaller_exact(
-            left,
-            right,
-            "the lower envelope of two signed distances, independent of which contact attains it",
-        )
     };
     if classify(least(at_asked), tol) != Comparison::Less {
         return Ok(Meeting::AtEnd(if tangent {
@@ -1545,7 +1547,7 @@ fn meeting_near_end(
             let (station, offsets) = probe()?;
             let here = Place::on(e, end, 0.0);
             if here.apart_from(&Place::on(e, station, 0.0), e.largest_tolerance())
-                || offsets.into_iter().any(|d| classify(d, tol) == Comparison::Less)
+                || classify(least(offsets), tol) == Comparison::Less
             {
                 return Err(unsupported());
             }
