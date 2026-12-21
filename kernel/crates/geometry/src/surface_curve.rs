@@ -648,7 +648,8 @@ impl SurfaceCurve {
         Some(bound.value())
     }
 
-    /// A box of every C′(t) over [t0, t1] by the mean value theorem: C′(t) lies within B₂ · |t − m| of C′(m) at the
+    /// The bound of the speed and a box of every C′(t) over [t0, t1] from one application of the chain rule.
+    /// By the mean value theorem C′(t) lies within B₂ · |t − m| of C′(m) at the
     /// middle m, B₂ the bound of |C″| over the range ([`CurveEval::derivative_bounds_to_fourth`]), so in the cube about
     /// C′(m) of half the width B₂ · (t1 − t0) / 2. It shrinks with the range, linearly about a derivative that does not
     /// vanish, which a box from a cone of directions and a bound of the speed never does. Empty where the range is not
@@ -656,17 +657,17 @@ impl SurfaceCurve {
     ///
     /// # Cost
     /// One evaluation of the first derivative and the bounds of the derivatives of the curve over the range.
-    fn mean_value_derivative_box(&self, t0: f64, t1: f64) -> Option<Box3> {
+    fn mean_value_derivative_box(&self, t0: f64, t1: f64) -> Option<(f64, Box3)> {
         if !is_finite_range(t0, t1) {
             return None;
         }
-        let [_, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
+        let [first, second, _, _] = self.derivative_bounds_to_fourth(t0, t1)?;
         let reach = (second * UpperBound::new((t1 - t0) / 2.0)).value();
         if !reach.is_finite() {
             return None;
         }
         let middle = self.derivatives((t0 + t1) / 2.0, 1).at(1);
-        Some(Box3::from_point(middle).expanded(reach))
+        Some((first.value(), Box3::from_point(middle).expanded(reach)))
     }
 
     /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box the curve
@@ -1335,7 +1336,7 @@ impl CurveEval for SurfaceCurve {
     /// them apart from the opposite ones.
     fn tangent_cone(&self, t0: f64, t1: f64) -> NormalCone {
         match self.mean_value_derivative_box(t0, t1) {
-            Some(derivatives) if !derivatives.contains(Vec3::ZERO) => cone_of(derivatives.corners().into_iter()),
+            Some((_, derivatives)) if !derivatives.contains(Vec3::ZERO) => cone_of(derivatives.corners().into_iter()),
             _ => NormalCone::all(),
         }
     }
@@ -1350,10 +1351,11 @@ impl CurveEval for SurfaceCurve {
     /// coordinate to that by the mean value theorem ([`SurfaceCurve::mean_value_derivative_box`]) where it exists:
     /// both hold every C′ over the range, so their meet does; where rounding leaves them apart, the mean value box.
     fn derivative_box(&self, t0: f64, t1: f64) -> Box3 {
-        let wide = derivative_box_from(NormalCone::all(), self.derivative_bound(t0, t1));
-        let Some(narrow) = self.mean_value_derivative_box(t0, t1) else {
-            return wide;
+        let fallback = || self.derivative_bound(t0, t1);
+        let Some((speed, narrow)) = self.mean_value_derivative_box(t0, t1) else {
+            return derivative_box_from(NormalCone::all(), fallback());
         };
+        let wide = derivative_box_from(NormalCone::all(), speed.is_finite().then_some(speed).or_else(fallback));
         let meet = |k: usize| {
             let (a, b) = (
                 Range::new(wide.min.component(k), wide.max.component(k)),
@@ -2495,6 +2497,25 @@ mod tests {
     }
 
     #[test]
+    fn one_chain_rule_bounds_the_speed_and_the_spread_of_the_derivative() {
+        let curve = helix();
+        let (speed, local) = curve
+            .mean_value_derivative_box(-1.0, 4.0)
+            .expect("a bounded acceleration");
+        let direct = curve.derivative_bound(-1.0, 4.0).expect("a bounded speed");
+        assert!((direct - speed).abs() < 1e-12);
+        let clipped = curve.derivative_box(-1.0, 4.0);
+        assert!(local.min.x < clipped.min.x && local.max.x > clipped.max.x);
+        assert_eq!(clipped, derivative_box_from(NormalCone::all(), Some(speed)));
+        let t = 0.25;
+        assert!(curve.mean_value_derivative_box(t, t).is_none());
+        assert_eq!(
+            curve.derivative_box(t, t),
+            derivative_box_from(NormalCone::all(), curve.derivative_bound(t, t))
+        );
+    }
+
+    #[test]
     fn the_derivative_box_by_the_mean_value_theorem_holds_the_derivatives_and_shrinks_with_the_range() {
         // On the helix of speed √(1.2² + 0.8²) the derivative turns about the axis: over a short range its box lies
         // about the derivative at the middle, away from the origin, and so does the tangent cone; over a long one the
@@ -2859,6 +2880,7 @@ mod tests {
             assert_eq!(on.bounds_region(0.0, 1.0), Ok(clipped));
             for (a, b) in [(0.0, 1.0), (0.0, 0.5), (0.5, 1.0)] {
                 check_curve_bounds_to_fourth(&on, a, b);
+                check_curve_derivative_box(&on, a, b);
             }
         }
     }

@@ -93,6 +93,8 @@ O over the base S with distance d (`SurfaceEval` and the methods of `Surface`):
 
 The enclosures converge with the region: the box of O is that of S plus d times the box of the cone, and the cone becomes narrow with the region. A box that grows by \|d\| across the board would never bring the subdivision of the intersection below 2·\|d\|.
 
+For a Curve carried by an offset Surface, the chain rule gives the speed bound and the bound on acceleration over the same reached rectangle. A box for the derivative intersects the speed cube with the cube about the middle derivative whose radius is half the parameter span times the acceleration bound. The two bounds share one subdivision of the underlying Surface. If the acceleration or the composed speed is unbounded, the independent speed estimate over the PCurve box remains available. This also applies to Curves on other Surfaces.
+
 ### Reusing the geometry of an offset family
 
 **Goal.** Reduce first construction and preview time for Shell without changing the model, its tolerances or the meaning of an unresolved proof.
