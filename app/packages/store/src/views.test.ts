@@ -642,6 +642,26 @@ describe('selectedFeature', () => {
     });
   });
 
+  it('uses the creator of a single Face only when requested and unambiguous', () => {
+    const main = composeView(
+      EMPTY_VIEW,
+      change({
+        faces: [
+          { ...bounded(1, []), feature: 5 },
+          { ...bounded(2, []), feature: null },
+        ],
+      }),
+    );
+    const state = { ...initial(), part, views: { ...EMPTY_VIEWS, Main: main }, selection: [1] };
+    expect(selectedFeature(state)).toBeNull();
+    expect(selectedFeature(state, 'featureOrFace')).toEqual(selectedFeature({ ...state, selection: [5] }));
+    expect(selectedFeature({ ...state, selection: [2] }, 'featureOrFace')).toBeNull();
+    expect(selectedFeature({ ...state, selection: [1, 2] }, 'featureOrFace')).toBeNull();
+    expect(selectedFeature({ ...state, selection: [5] }, 'featureOrFace')).toEqual(
+      selectedFeature({ ...state, selection: [5] }),
+    );
+  });
+
   it('is none for no selection, several, an object that is no feature, or without a part', () => {
     expect(selectedFeature({ ...initial(), part, selection: [] })).toBeNull();
     expect(selectedFeature({ ...initial(), part, selection: [4, 5] })).toBeNull();

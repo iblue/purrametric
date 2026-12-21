@@ -2147,6 +2147,22 @@ describe('Viewport', () => {
     });
   });
 
+  it('edits the creating feature of a curved Face without selecting it for other feature commands', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container, transport } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    viewer.hit = { kind: 'face', name: 15, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    expect(app.store.getState().selection).toEqual([15]);
+    expect(screen.queryByRole('menuitem', { name: t('command.suppress') })).toBeNull();
+    fireEvent.click(menuItem('command.editFeature'));
+    await waitFor(() =>
+      expect(transport.requestsOf('featureInput')).toContainEqual(expect.objectContaining({ feature: 11 })),
+    );
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type).toBe('extrude');
+  });
+
   it('offers no sketch on a curved face', async () => {
     const viewer = new ViewerDouble();
     const { container } = renderShell({ viewer });

@@ -180,17 +180,25 @@ export interface PlacedFeature {
 }
 
 /**
- * The selected feature with its position, if exactly one object is selected and it is a feature of the part.
+ * The feature and its position for a single selection. With `featureOrFace`, a Face can also identify the
+ * feature the kernel attributes it to. A Face without a unique creator gives no feature.
+ *
+ * # Preconditions
+ * None.
  *
  * # Cost
- * O(features).
+ * O(features) time and constant space.
  */
-export function selectedFeature(state: AppState): PlacedFeature | null {
+export function selectedFeature(
+  state: AppState,
+  source: 'feature' | 'featureOrFace' = 'feature',
+): PlacedFeature | null {
   const [name] = state.selection;
   if (state.selection.length !== 1 || name === undefined || !state.part) {
     return null;
   }
-  const index = state.part.features.findIndex((feature) => feature.name === name);
+  const target = source === 'featureOrFace' ? (inputView(state).faces.get(name)?.feature ?? name) : name;
+  const index = state.part.features.findIndex((feature) => feature.name === target);
   const feature = state.part.features[index];
   return feature ? { feature, index } : null;
 }

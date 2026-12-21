@@ -97,7 +97,7 @@ function face(name: number, planar: boolean, body: NameId = 14): FaceMesh {
   return {
     face: name,
     body,
-    feature: 12,
+    feature: 11,
     planar,
     positions: empty,
     normals: empty,

@@ -654,9 +654,9 @@ const FEATURE_TREE_COMMANDS: readonly Command[] = [
     icon: 'edit',
     label: 'command.editFeature',
     tip: 'tip.editFeature',
-    enabled: (context) => inModel(context) && selectedFeature(context.state) !== null,
+    enabled: (context) => inModel(context) && selectedFeature(context.state, 'featureOrFace') !== null,
     run({ app, ui, state }) {
-      const selected = selectedFeature(state);
+      const selected = selectedFeature(state, 'featureOrFace');
       if (selected) {
         openFeaturePage(app, ui, selected.feature.spec, selected.feature.name);
       }
@@ -1324,6 +1324,9 @@ export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
 /** The commands for selected Bodies in the feature tree. */
 export const BODY_MENU: readonly string[] = ['hideBody', 'showBody', 'deleteBody'];
+
+/** The command for the feature that created a picked Face. */
+export const FACE_MENU: readonly string[] = ['editFeature'];
 
 /** The commands that act on an edge or a curve of a sketch in a context menu. */
 export const CURVE_MENU: readonly string[] = ['selectTangentChain'];
