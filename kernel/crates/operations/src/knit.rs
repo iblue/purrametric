@@ -321,13 +321,39 @@ pub(crate) fn knit(
     solid: bool,
     tolerance: Option<f64>,
 ) -> Result<Knitted, KnitError> {
+    assembled(world, sheets, solid, tolerance, Neighbours::ByBoundaries)
+}
+
+/// Join the sheets along matching parts of their rims. The caller must
+/// verify the joins and reject crossings in the assembled Body.
+///
+/// # Preconditions
+/// A nonempty list of distinct sheets. The caller discards the trial World on failure.
+///
+/// # Errors
+/// A failed intersection, stamping or join, disconnected sheets or a non-manifold boundary.
+///
+/// # Cost
+/// Like Knit with no Curve against Surface or Surface against Surface intersections.
+pub(crate) fn assemble_rims(world: &mut World, sheets: &[BodyId]) -> Result<Knitted, KnitError> {
+    assembled(world, sheets, false, None, Neighbours::Rims)
+}
+
+/// Assemble sheets with the requested intersection checks.
+fn assembled(
+    world: &mut World,
+    sheets: &[BodyId],
+    solid: bool,
+    tolerance: Option<f64>,
+    neighbours: Neighbours,
+) -> Result<Knitted, KnitError> {
     assert_sheets(world, sheets);
     let loose = tolerance.map(|t| loosened(world, sheets, t)).transpose()?;
     let body = sheets[0];
     let mut joined: Vec<EdgeId> = Vec::new();
     if sheets.len() > 1 {
         let participants = participants(world, sheets);
-        let table = Table::build(world, &participants, Neighbours::ByBoundaries)?;
+        let table = Table::build(world, &participants, neighbours)?;
         if let Some((a, b)) = crossings(world, &table).next() {
             return Err(KnitError::Crosses(a, b));
         }

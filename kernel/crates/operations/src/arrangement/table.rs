@@ -220,8 +220,8 @@ pub(crate) struct Touch {
     pub(crate) position: Vec3,
 }
 
-/// Whether two faces of different participants that are joined along a section of two of their boundary edges (each
-/// edge with one lane), or at an end of such a section, are intersected with each other.
+/// The intersections required between different participants. A shared
+/// section of their boundaries can already establish adjacency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Neighbours {
     /// As every pair of faces: the boolean, which needs their cut pieces.
@@ -232,6 +232,9 @@ pub(crate) enum Neighbours {
     /// nothing, and a curve along which they cross away from the join leaves them through an edge of one of them,
     /// unless it is a ring inside both, which is not seen.
     ByBoundaries,
+    /// Only match Vertices and Edges. The caller knows the expected joins
+    /// and checks the Faces for crossings in the completed Body.
+    Rims,
 }
 
 /// All answers of one step.
@@ -438,7 +441,15 @@ impl Table {
         neighbours: Neighbours,
     ) -> Result<Table, ArrangementError> {
         Trace::span(Span::ArrangementTable, Module::Operations, || {
-            let pairs = candidates(world, participants);
+            let mut pairs = candidates(world, participants);
+            if neighbours == Neighbours::Rims {
+                pairs.retain(|p| {
+                    matches!(
+                        p,
+                        CandidatePair::VertexVertex(..) | CandidatePair::VertexEdge(..) | CandidatePair::EdgeEdge(..)
+                    )
+                });
+            }
             Trace::count(Counter::CandidatePairs, pairs.len() as u64);
             let mut table = Table::empty();
             let mut faces = Vec::new();

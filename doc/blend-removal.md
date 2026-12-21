@@ -30,6 +30,15 @@ A sheet of planar walls joined smoothly by circular cylindrical bands and spheri
 | t at r within linear resolution | The planes of the limiting sheet are the inner walls. A straight rim Edge sweeps a quadrilateral, a circular section sweeps a sector |
 | t above r | Continue the limiting sheet by t − r with the ordinary sheet offset. Discard internal Faces and sew the exposed sides along the Edges of the limiting sheet |
 
+For rolling bands between curved walls the two contacts can cover different intervals of the same spine. A skew cut through a band leaves a short interval between its projected endpoints. Collapsing the whole section to a Point would break both adjacent walls.
+
+1. Offset the surviving wall groups towards the centres. Each disappearing band must have exactly two distinct surviving neighbours.
+2. Knit the rims of the wall groups. Require one joined Edge per band between the expected pair of wall Faces. Check the multiset of pairs, including repeated pairs. The search intersects boundary Curves only. The final solid still undergoes topology and Face crossing checks.
+3. Match each original rim Vertex by its offset along both incident normals. Require a unique image in tolerance and the same result from each side. Each oriented rim Edge must have one image between distinct matched Vertices, and every free Edge must be accounted for once.
+4. Use the same ruled side as for a regular offset between each Edge and its image, including a skew section and its short spine interval. A further offset beyond the centres still requires a valid continuation of the sharp sheet. A split corner on that sheet can prevent continuation.
+
+For n rim Edges the Vertex index and correspondence maps occupy O(n) space. Building the index and maps costs O(n log n) plus the local candidate comparisons. Intersecting the rims costs one Curve intersection per candidate pair, quadratic in the worst case.
+
 Both orientations and two-sided thicknesses use the same construction. A [smooth opening in Hollow](hollow.md#faces-that-vanish) has the same step Surfaces as the free rim in [Thicken](surface-features.md#offset-surface-and-thicken). When the ordinary solid offset loses a Surface there, Hollow opens the sheet and calls Thicken with the Hollow naming rule. A sharp cut retains its own boundary conditions. Unmatched contacts, a mixture of radii or an unclosed result leave the original failure in force.
 
 The centre sheet takes O(n log n) time and O(n) working storage for n Lanes. Each retained side beyond it costs the usual sheet offset. Both new constructions use the same straight Edge and Lane builder for planar polygons.

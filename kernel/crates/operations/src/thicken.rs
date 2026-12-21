@@ -41,7 +41,7 @@ use pm_naming::Name;
 use pm_numerics::{Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, VertexId, World,
+    BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
@@ -143,6 +143,8 @@ struct SidePlan {
     edge: EdgeId,
     /// The direction of the lane of the edge in the sheet as it was given.
     direction: Direction,
+    /// Whether each image runs against the original Edge.
+    reversed: [bool; 2],
     surface: Surface,
     facing: Facing,
     /// The curves of the image in front and of the image behind on the surface.
@@ -154,6 +156,64 @@ struct SidePlan {
     ends: Option<[Line; 2]>,
     /// How far the boundary of the face may lie from the surface.
     deviation: f64,
+}
+
+impl SidePlan {
+    /// Close the two images with the links from back to front, in the order
+    /// the original Lane meets their Vertices. The back skin is reversed.
+    fn build(self, world: &mut World, shell: ShellId, name: Name, images: [EdgeId; 2], lines: &[EdgeId]) -> FaceId {
+        let (direction, reversed) = (self.direction, self.reversed);
+        // In its skin the image runs as the lane does, turned where its curve runs against the old one.
+        let in_skin = |k: usize| if reversed[k] { opposite(direction) } else { direction };
+        let [in_front, at_back] = self.images;
+        let loops = match (lines, self.lines) {
+            // Against the lane in front, down at the vertex the lane starts at, with the lane behind, up at the
+            // vertex it ends at.
+            ([from, to], Some([down, up])) => vec![LoopSpec {
+                lanes: vec![
+                    LaneSpec {
+                        edge: images[0],
+                        direction: opposite(in_skin(0)),
+                        pcurve: in_front,
+                    },
+                    LaneSpec {
+                        edge: *from,
+                        direction: Direction::Against,
+                        pcurve: down,
+                    },
+                    LaneSpec {
+                        edge: images[1],
+                        direction: in_skin(1),
+                        pcurve: at_back,
+                    },
+                    LaneSpec {
+                        edge: *to,
+                        direction: Direction::Along,
+                        pcurve: up,
+                    },
+                ],
+            }],
+            // A ring: the band between its two images, each a loop of its own.
+            _ => vec![
+                LoopSpec {
+                    lanes: vec![LaneSpec {
+                        edge: images[0],
+                        direction: opposite(in_skin(0)),
+                        pcurve: in_front,
+                    }],
+                },
+                LoopSpec {
+                    lanes: vec![LaneSpec {
+                        edge: images[1],
+                        direction: in_skin(1),
+                        pcurve: at_back,
+                    }],
+                },
+            ],
+        };
+
+        world.add_face(shell, self.surface, self.facing, name, None, loops)
+    }
 }
 
 /// A line between the images of a vertex of the boundary: the vertex, and the index of the point among its images in
@@ -169,7 +229,11 @@ type Line = (VertexId, [usize; 2]);
 /// tolerance; [`ThickenError::SideFails`] where the side faces no side of the sheet, or the edge starts and ends at one
 /// vertex that marks a place of it: another edge of the boundary passes it as well, or the edge does not run on across
 /// it ([`EdgeRef::repeats_over_range`]).
-fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Result<SidePlan, ThickenError> {
+fn side_plan(
+    lane: LaneRef<'_>,
+    images: [(Curve, (f64, f64), bool); 2],
+    points: impl Fn(VertexId) -> [(usize, Vec3); 2],
+) -> Result<SidePlan, ThickenError> {
     let edge = lane.edge();
     let fails = ThickenError::SideFails(edge.id());
     let ends = match (edge.start(), edge.end()) {
@@ -189,7 +253,6 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
         _ => None,
     };
     let tol = floored_tolerance(edge.tolerance());
-    let images = [layers[0].edge(edge), layers[1].edge(edge)];
     // The lines between the images of the vertices, in the order the lane runs through them, each with the end of the
     // edge it closes.
     let mut lines: Vec<(Line, (Curve, f64), SideEnd)> = Vec::with_capacity(2);
@@ -199,7 +262,7 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
             Direction::Against => [(ends[1], SideEnd::End), (ends[0], SideEnd::Start)],
         };
         for (vertex, end) in ordered {
-            let ((front, high), (back, low)) = (layers[0].end(world, vertex, edge), layers[1].end(world, vertex, edge));
+            let [(front, high), (back, low)] = points(vertex);
             let line = line_between(low, high).ok_or(ThickenError::SidesDoNotClose(vertex))?;
             lines.push(((vertex, [front, back]), line, end));
         }
@@ -245,6 +308,7 @@ fn side_plan(world: &World, lane: LaneRef<'_>, layers: &[Layer<'_>; 2]) -> Resul
     Ok(SidePlan {
         edge: edge.id(),
         direction: lane.direction(),
+        reversed: [images[0].2, images[1].2],
         surface: side.surface,
         facing: side.facing,
         images: [in_front, at_back],
@@ -437,7 +501,9 @@ fn between(
             let edge = lane.edge();
             if edge.lanes().count() == 1 && !boundary.contains(&edge.id()) {
                 boundary.push(edge.id());
-                sides.push(side_plan(world, lane, &layers)?);
+                sides.push(side_plan(lane, layers.each_ref().map(|l| l.edge(edge)), |v| {
+                    layers.each_ref().map(|l| l.end(world, v, edge))
+                })?);
                 rim.extend([edge.start(), edge.end()].into_iter().flatten().map(|v| v.id()));
             }
         }
@@ -514,13 +580,12 @@ fn between(
     };
     let mut made = Vec::with_capacity(sides.len() + cones.len());
     for side in sides {
-        // The direction of the lane as planned: the layer behind is turned around by now.
         let old = world.edge(side.edge);
-        let (direction, source) = (side.direction, old.name().cloned());
+        let side_name = name(ThickenCell::Side {
+            edge: Some(side.edge),
+            name: old.name(),
+        });
         let tol = floored_tolerance(larger_tolerance(old.tolerance(), side.deviation));
-        let reversed = [0, 1].map(|k| layers[k].edge(old).2);
-        // In its skin the image runs as the lane does, turned where its curve runs against the old one.
-        let in_skin = |k: usize| if reversed[k] { opposite(direction) } else { direction };
         let images = [0, 1].map(|k| edge_in(&skins, k, side.edge));
         let lines: Vec<EdgeId> = side
             .ends
@@ -528,64 +593,9 @@ fn between(
             .flatten()
             .map(|key| line(world, key, tol))
             .collect();
-        let [in_front, at_back] = side.images;
-        let loops = match (lines.as_slice(), side.lines) {
-            // Against the lane in front, down at the vertex the lane starts at, with the lane behind, up at the
-            // vertex it ends at.
-            ([from, to], Some([down, up])) => vec![LoopSpec {
-                lanes: vec![
-                    LaneSpec {
-                        edge: images[0],
-                        direction: opposite(in_skin(0)),
-                        pcurve: in_front,
-                    },
-                    LaneSpec {
-                        edge: *from,
-                        direction: Direction::Against,
-                        pcurve: down,
-                    },
-                    LaneSpec {
-                        edge: images[1],
-                        direction: in_skin(1),
-                        pcurve: at_back,
-                    },
-                    LaneSpec {
-                        edge: *to,
-                        direction: Direction::Along,
-                        pcurve: up,
-                    },
-                ],
-            }],
-            // A ring: the band between its two images, each a loop of its own.
-            _ => vec![
-                LoopSpec {
-                    lanes: vec![LaneSpec {
-                        edge: images[0],
-                        direction: opposite(in_skin(0)),
-                        pcurve: in_front,
-                    }],
-                },
-                LoopSpec {
-                    lanes: vec![LaneSpec {
-                        edge: images[1],
-                        direction: in_skin(1),
-                        pcurve: at_back,
-                    }],
-                },
-            ],
-        };
-        let face = world.add_face(
-            shell,
-            side.surface,
-            side.facing,
-            name(ThickenCell::Side {
-                edge: Some(side.edge),
-                name: source.as_ref(),
-            }),
-            None,
-            loops,
-        );
-        made.push((face, SkinFace::Step(side.edge)));
+        let edge = side.edge;
+        let face = side.build(world, shell, side_name, images, &lines);
+        made.push((face, SkinFace::Step(edge)));
     }
     debug_assert_eq!(made.len(), boundary.len(), "a side face per boundary edge");
     for cone in cones {

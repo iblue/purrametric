@@ -1,0 +1,12 @@
+description = "Thicken the six walls of a twisted Sweep inwards by the radius of the rounds. The contact Edges overlap along the six spines. The exposed end of each spine closes a side of the solid."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 42
+edges = 90
+vertices = 48
+genus = 1
+volume = 3661.0206059693974
+area = 3745.8382144382226
+centroid = [0.1018339725015123, 16.75297285793453, -0.3489614861565822]

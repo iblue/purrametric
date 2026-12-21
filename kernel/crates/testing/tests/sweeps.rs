@@ -1389,6 +1389,42 @@ fn the_contact_beside_a_tangent_end_keeps_the_same_faces_as_its_radius_changes()
     assert_faces(&points, |_| FACES);
 }
 
+/// The six inner bands have radius 2 mm minus the thickness. Near zero
+/// they lose area while the volume of material keeps growing. At zero
+/// each leaves an Edge between the two adjacent walls.
+#[test]
+fn the_six_inner_rounds_of_a_twisted_wall_vanish_at_their_centres() {
+    const RADIUS: f64 = 2.0;
+    const THICKNESSES: [f64; 3] = [1.9, 1.99, RADIUS];
+    const ROUNDS: u32 = 6;
+    const FACES_WITH_ROUNDS: u32 = 48;
+    let test = part_test("bugs/thicken-a-twisted-sweep-through-the-centres-of-its-rounds");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_file(&test, &THICKNESSES, |file, d| {
+            let last = file["features"]
+                .as_array_mut()
+                .expect("feature list")
+                .last_mut()
+                .expect("a Thicken");
+            last["thickness"] = d.into();
+        })
+        .expect("inward thickness up to the radius");
+    assert_builds_following(&points, 1, Volume::Rises);
+    assert_faces(&points, |d| {
+        if d < RADIUS {
+            FACES_WITH_ROUNDS
+        } else {
+            FACES_WITH_ROUNDS - ROUNDS
+        }
+    });
+    for p in &points {
+        assert_eq!(p.bodies[0].genus, 1);
+    }
+    for step in points.windows(2) {
+        assert!(step[0].bodies[0].area > step[1].bodies[0].area);
+    }
+}
+
 /// Rebuild the final Hollow with each wall thickness and check the volume of the single solid.
 fn growing_wall(case: &str, thicknesses: &[f64]) -> Vec<SweepPoint> {
     let test = part_test(case);

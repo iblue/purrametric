@@ -1,31 +1,35 @@
-//! The limiting skin of a sheet of planes joined by circular rounds of a common radius.
+//! The limiting skin of a sheet of walls joined by rounds of a common radius.
 //!
 //! The offset by the radius toward the centres sends a spherical patch to its centre, a cylindrical band to
 //! its axis and each planar wall to its parallel plane. The two contacts of a band give the same oriented
 //! boundary there, traversed in opposite directions. A circular section on the rim has one image Point and
-//! sweeps a sector. Beyond this limit the surviving sheet bounds the rest of the thickness.
+//! sweeps a sector. On curved walls the offset contacts share part of a spine. A skew section of the
+//! band sweeps a ruled side up to the uncovered portion. Beyond the common radius the surviving sheet
+//! bounds the rest of the thickness.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, Frame, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{
-    Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance, floored_tolerance,
+    Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, classify, compare_with_tolerance,
+    floored_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World,
 };
 
-use super::{ThickenCell, Thickened, between};
+use super::{ThickenCell, Thickened, between, side_plan};
 use crate::planar::PolygonEdges;
 use crate::ruled::{line_between, on_side};
+use crate::{OperationsWorld, SkinCell};
 
-/// The sheet of the centres. Each Vertex of the original sheet maps to one Vertex, each straight boundary
-/// Edge to one Edge in the same direction. Circular boundary Edges map to their centre and have no Edge.
-/// Established by [`Centres::build`] from matching contacts.
+/// The sheet of the centres. Each rim Vertex maps to one Vertex. Each noncollapsed rim Edge maps
+/// to one Edge in the same boundary traversal. Collapsed circular sections have no image Edge.
+/// Established by [`Centres::build`] or [`Centres::knitted`] from matching contacts.
 struct Centres {
     body: BodyId,
     vertices: BTreeMap<VertexId, VertexId>,
@@ -33,6 +37,138 @@ struct Centres {
 }
 
 impl Centres {
+    /// At the ball radius the two contacts of a rolling band project to the
+    /// same spine. Their ranges can be staggered. Knit the offset walls along
+    /// the common range and match the exposed parts to the ends of the band.
+    ///
+    /// The caller discards the trial World on failure.
+    ///
+    /// # Cost
+    /// One offset per wall group and a Knit of their rims. For n Edges,
+    /// O(n log n) indexing and one Curve intersection per candidate pair.
+    fn knitted(world: &mut World, sheet: BodyId, radius: f64) -> Option<Self> {
+        let input = world.body(sheet);
+        let mut walls = Vec::new();
+        let mut pairs = Vec::new();
+        for face in input.faces() {
+            if matches!(face.surface(), Surface::Blend(_))
+                && face.facing() == Facing::Outward
+                && face
+                    .surface()
+                    .tube_radius()
+                    .is_some_and(|r| compare_with_tolerance(r, radius, LINEAR_RESOLUTION) == Comparison::Within)
+            {
+                let mut contacts = face.lanes().filter_map(|l| l.partner().map(|p| p.face().id()));
+                let pair = [contacts.next()?, contacts.next()?];
+                if contacts.next().is_some() || pair[0] == pair[1] {
+                    return None;
+                }
+                pairs.push(pair);
+            } else {
+                walls.push(face.id());
+            }
+        }
+        let name = input.name().clone();
+        if pairs.is_empty() || walls.is_empty() {
+            return None;
+        }
+        let skins = world
+            .offset_faces(&walls, -radius, |cell| match cell {
+                SkinCell::Face(_, name) => name.clone(),
+                _ => name.clone(),
+            })
+            .ok()?;
+        let ids: Vec<_> = skins.iter().map(|s| s.body).collect();
+        if ids.len() < 2 {
+            return None;
+        }
+        let images: BTreeMap<_, _> = skins.iter().flat_map(|s| s.faces.iter().copied()).collect();
+        if images.len() != walls.len() {
+            return None;
+        }
+        for pair in &mut pairs {
+            for id in pair.iter_mut() {
+                *id = *images.get(id)?;
+            }
+            pair.sort();
+        }
+        pairs.sort();
+        let joined = crate::knit::assemble_rims(world, &ids).ok()?;
+        let mut found = Vec::new();
+        for &id in &joined.joined {
+            let mut faces = world.edge(id).faces();
+            let mut pair = [faces.next()?.id(), faces.next()?.id()];
+            pair.sort();
+            found.push(pair);
+        }
+        found.sort();
+        if pairs != found {
+            return None;
+        }
+        Self::matched(world, sheet, joined.body, radius)
+    }
+
+    /// Match each original rim Edge to a unique oriented Edge between
+    /// the images of its Vertices, including the uncovered spine portions.
+    fn matched(world: &World, sheet: BodyId, body: BodyId, radius: f64) -> Option<Self> {
+        let candidates: Vec<_> = world.body(body).edges().filter(|e| e.lanes().count() == 1).collect();
+        let points: Vec<_> = candidates
+            .iter()
+            .flat_map(|e| e.vertices().map(|v| v.id()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|v| world.vertex(v))
+            .collect();
+        let index = BoxTree::new(
+            points
+                .iter()
+                .map(|v| Box3::from_point(v.point()).expanded(floored_tolerance(v.tolerance())))
+                .collect(),
+        );
+        let mut vertices = BTreeMap::new();
+        let mut boundary = BTreeMap::new();
+        let mut used = BTreeSet::new();
+        for edge in world.body(sheet).edges().filter(|e| e.lanes().count() == 1) {
+            let lane = edge.lanes().next()?;
+            for (v, t) in [(edge.start()?, edge.t0()), (edge.end()?, edge.t1())] {
+                let target = v.point() - lane.normal(t) * radius;
+                let tol = floored_tolerance(edge.largest_tolerance());
+                let mut close = index
+                    .query(&Box3::from_point(target).expanded(tol))
+                    .into_iter()
+                    .map(|i| points[i])
+                    .filter(|p| p.point().coincides(target, tol + p.tolerance()));
+                let new = close.next()?.id();
+                if close.next().is_some() || vertices.insert(v.id(), new).is_some_and(|old| old != new) {
+                    return None;
+                }
+            }
+            let start = vertices[&lane.start_vertex()?.id()];
+            let end = vertices[&lane.end_vertex()?.id()];
+            if start == end {
+                return None;
+            }
+            let mut matching = world
+                .vertex(start)
+                .edges()
+                .filter(|e| e.lanes().count() == 1)
+                .filter(|e| {
+                    let l = e.lanes().next().expect("boundary lane");
+                    l.start_vertex().is_some_and(|v| v.id() == start) && l.end_vertex().is_some_and(|v| v.id() == end)
+                });
+            let id = matching.next()?.id();
+            if matching.next().is_some() || !used.insert(id) {
+                return None;
+            }
+            boundary.insert(edge.id(), id);
+        }
+        (!boundary.is_empty() && boundary.len() == candidates.len()).then_some(Centres {
+            body,
+            vertices,
+            boundary,
+        })
+    }
+
     /// Build the limiting sheet. Each original Vertex reaches the same Point along all its incident normals.
     /// Identify Vertices only along an Edge which becomes a Point, and identify the two contacts by their ends.
     /// Reject open contacts in the interior, non-circular sections and mixed radii.
@@ -263,7 +399,12 @@ pub(super) fn through(
             work.reverse_shell(shell);
         }
     }
-    let centres = Centres::build(&mut work, sheet, radius)?;
+    let curved = matches!(face.surface(), Surface::Blend(_));
+    let centres = if curved {
+        Centres::knitted(&mut work, sheet, radius)?
+    } else {
+        Centres::build(&mut work, sheet, radius)?
+    };
     // Both portions of the side stand on the original boundary Edge. The IDs of the limiting sheet
     // are internal to this construction and have no meaning to the caller.
     let sources: BTreeMap<_, _> = centres.boundary.iter().map(|(&from, &to)| (to, from)).collect();
@@ -281,12 +422,31 @@ pub(super) fn through(
             (_, cell) => cell,
         })
     };
-    let sides: Vec<_> = work
-        .body(sheet)
-        .edges()
-        .filter(|e| e.lanes().count() == 1)
-        .map(|e| Side::at(&work, e.id()))
-        .collect::<Option<_>>()?;
+    let mut ruled = Vec::new();
+    let mut sides = Vec::new();
+    if curved {
+        for (&old, &new) in &centres.boundary {
+            let original = work.edge(old);
+            let image = work.edge(new);
+            let rev = centres.vertices[&original.start()?.id()] != image.start()?.id();
+            let images = [
+                (original.curve().clone(), (original.t0(), original.t1()), false),
+                (image.curve().clone(), (image.t0(), image.t1()), rev),
+            ];
+            let side = side_plan(original.lanes().next()?, images, |v| {
+                [
+                    (0, work.vertex(v).point()),
+                    (0, work.vertex(centres.vertices[&v]).point()),
+                ]
+            })
+            .ok()?;
+            ruled.push((side.ends?.map(|e| e.0), side));
+        }
+    } else {
+        for edge in work.body(sheet).edges().filter(|e| e.lanes().count() == 1) {
+            sides.push(Side::at(&work, edge.id())?);
+        }
+    }
     let mut seams = Vec::new();
     let outer = exposed(&mut work, sheet, outside, true, &named, &mut seams)?;
     let inner = exposed(&mut work, centres.body, inside - radius, false, &named, &mut seams)?;
@@ -300,8 +460,11 @@ pub(super) fn through(
         work.remove_body(layer);
     }
     let mut links = BTreeMap::new();
-    for side in &sides {
-        let v = side.from;
+    for v in sides
+        .iter()
+        .map(|s| s.from)
+        .chain(ruled.iter().map(|(ends, _)| ends[0]))
+    {
         let start = centres.vertices[&v];
         let (curve, length) = line_between(work.vertex(start).point(), work.vertex(v).point())?;
         let link = work.add_edge(curve, 0.0, length, Some(start), Some(v), None, None);
@@ -322,6 +485,16 @@ pub(super) fn through(
             None,
             vec![boundary],
         );
+    }
+    for (ends, side) in ruled {
+        let edges = [side.edge, centres.boundary[&side.edge]];
+        let lines = ends.map(|v| links[&v]);
+        let name = named(ThickenCell::Side {
+            edge: Some(side.edge),
+            name: work.edge(side.edge).name(),
+        });
+        seams.push(side.edge);
+        side.build(&mut work, shell, name, edges, &lines);
     }
     seams.extend(links.into_values());
     seams.extend(centres.boundary.values().copied());
