@@ -95,6 +95,10 @@ An Edge can end at the tip of a third Face. Both incoming strips can then move o
 
 Walk inwards to the original pair of supports. A change can lie before the original Vertex in the Edge parameter, so a walk that stops as soon as it reaches the parameter of the Vertex can miss a whole common interval. The station is halfway between the changes in the parameter of the lower-ID Edge's strip. Projecting its two contacts onto the other strip preserves the cross section when the two parameters differ. Both original Edges keep a named piece. The order of selection has no role in the choice. The search compares the two lists of extension pieces at each paired end, with at most three projections per matching pair. Storage is linear in the number of pieces.
 
+## A contact at the terminal station
+
+A guide ends at a Vertex. A contact Curve can exit its support at a separate Point on a rim Edge incident to that Vertex. The exit and the guide end are determined independently. If a point crossing near the station bounds the outside interval, compare the entire intervening contact segment with the sum of the contact and Edge tolerances. The diagonal of its box bounds its extent. Within that tolerance, use the measured crossing for the Lane and retain the terminal station for the section. A return to the same Point after a longer excursion, a crossing of a remote Edge and a run along the rim do not qualify.
+
 ## A convex rim interrupted by a cut
 
 Two disjoint Edges of the same two Faces can end at opposite tips of a single cut. Each tip then has its own end section, and the original solid between the end sections limits the reach of each round. At larger radii those end sections can cross the cut or the two bands can meet past it. The material of the continuous round inside the original Body gives the common boundary even when part of the cut survives as a hole in the band.

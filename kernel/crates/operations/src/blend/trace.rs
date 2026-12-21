@@ -12940,6 +12940,28 @@ impl<'w> Builder<'w> {
             } else {
                 compare_parameters(from, u) == Comparison::Greater
             };
+            // The incident rim and the guide end are measured on different Curves. When the short
+            // interval between them fits inside their joint tolerance, the contact ends on that rim.
+            // Keep the measured crossing for the Lane and the guide station for the cross section.
+            if containment == Containment::Outside {
+                let t = if k == 0 { to } else { from };
+                if let Some(hit) = crossings[side]
+                    .iter()
+                    .find(|c| c.in_a_point() && same_parameter(c.t0, t) && same_parameter(c.t1, t))
+                {
+                    let rim = face.lane_at(hit.lanes[0].lane).edge();
+                    let tol = rim.tolerance() + contact.tolerance();
+                    let interval = Range::spanning(t, u);
+                    if !same_parameter(t, u)
+                        && rim.vertices().any(|w| w.id() == v)
+                        && classify(contact.curve.bounding_box(interval.lo(), interval.hi()).diagonal(), tol)
+                            == Comparison::Within
+                    {
+                        places[side] = t;
+                        leaves_later[side] = false;
+                    }
+                }
+            }
             if leaves_later[side] || containment == Containment::Outside {
                 continue;
             }

@@ -1,0 +1,12 @@
+description = "Move the side of the cylindrical boss 17 mm across the two ends of the rim Fillet. Both rounds must end on the incident straight Edges of the boss."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 29
+vertices = 18
+genus = 0
+volume = 271094.68618939293
+area = 28095.008250459094
+centroid = [24.091091665845042, -39.313429350496264, 28.838210356593112]

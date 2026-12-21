@@ -1405,16 +1405,15 @@ fn rounding_both_sides_of_a_helical_notch_leaves_one_band_in_either_order() {
     }
 }
 
-#[test]
-fn moving_the_end_wall_before_or_after_chamfering_the_notch_leaves_the_same_material() {
-    // The short arc on the far side of the notch stays sharp. Move the opposite
-    // wall in both directions and bracket the 6 mm extension.
-    const SHIFTS: [f64; 5] = [-6.0, -0.1, 5.9, 6.0, 6.1];
-    let test = part_test("bugs/move-the-end-wall-of-a-chamfered-notch");
-    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+/// Shift a Face before and after the preceding edge treatment. Both selections refer to the sharp solid.
+fn shifts_in_both_orders(
+    runner: &TestRunner,
+    test: &PartTest,
+    shifts: &[f64],
+) -> impl Iterator<Item = [SweepPoint; 2]> {
     let sweep = |move_first: bool| {
         runner
-            .sweep_file(&test, &SHIFTS, |file, shift| {
+            .sweep_file(test, shifts, |file, shift| {
                 let features = file["features"].as_array_mut().expect("features in order");
                 let end = features.len();
                 features[end - 1]["motion"]["shift"][2] = shift.into();
@@ -1422,10 +1421,32 @@ fn moving_the_end_wall_before_or_after_chamfering_the_notch_leaves_the_same_mate
                     features.swap(end - 2, end - 1);
                 }
             })
-            .expect("both operations refer to the unchamfered solid")
+            .expect("both operations refer to the sharp solid")
     };
-    for (a, b) in sweep(false).into_iter().zip(sweep(true)) {
-        let mut pair = [a, b];
+    sweep(false).into_iter().zip(sweep(true)).map(|(a, b)| [a, b])
+}
+
+#[test]
+fn the_two_rounds_keep_their_incident_rims_as_the_boss_moves_down_the_block() {
+    // At 17 and 22 mm the rim intersections fall just beyond the stations of the guide ends.
+    // Moving first at 15.022 mm puts the crossings just short of them.
+    const SHIFTS: [f64; 9] = [15.022, 16.0, 16.99, 17.0, 17.01, 20.0, 21.99, 22.0, 22.01];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("bugs/shift-a-cylindrical-boss-through-a-rounded-block");
+    for pair in shifts_in_both_orders(&runner, &test, &SHIFTS) {
+        assert_material_within_resolution(&pair, 0);
+        assert_faces(&pair, |_| 13);
+    }
+}
+
+#[test]
+fn moving_the_end_wall_before_or_after_chamfering_the_notch_leaves_the_same_material() {
+    // The short arc on the far side of the notch stays sharp. Move the opposite
+    // wall in both directions and bracket the 6 mm extension.
+    const SHIFTS: [f64; 5] = [-6.0, -0.1, 5.9, 6.0, 6.1];
+    let test = part_test("bugs/move-the-end-wall-of-a-chamfered-notch");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    for mut pair in shifts_in_both_orders(&runner, &test, &SHIFTS) {
         compare_notched_bodies(&mut pair);
         assert_faces(&pair, |_| 26);
     }
