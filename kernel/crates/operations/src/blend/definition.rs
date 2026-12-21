@@ -1447,15 +1447,10 @@ enum Meeting {
 /// the end, they are tangent between both samples instead, and both contact curves meet the edge where the signed
 /// angle of the opening ([`Convexity::signed_angle`]) changes its sign, found by bisection ([`Meeting::Turns`]).
 ///
-/// Where every contact point of the ball asked lies on its side or on the edge within the tolerance of the edge, both
-/// contact curves stay on their sides up to the end: at an end where the faces are tangent they meet the edge there,
-/// the system of the cross section singular ([`RunOut::Tangent`]); at an end where they open, the cross section there
-/// closes the band as its width tells ([`closing`]). Otherwise a contact point lies beyond the edge there: its contact
-/// curve crosses the edge between that place and `next`, at the zero of its distance from the edge (its offset of
-/// [`contact_offsets_at`] with the sign of its side), found by bisection; where both do, the place nearer to `next`,
-/// the first from the side that opens. So a tangent end is the end of the piece only where the edge lies on the
-/// intersection of its supports up to there; where the supports intersect beside the edge, a contact curve leaves the
-/// edge before the faces close.
+/// A section stays on its supports while both signed contact clearances are positive. Where one contact has
+/// passed the Edge at the end, bisect the smaller clearance between the open sample and the end. Either contact
+/// can limit the band along that interval, including one that crosses back before the end. Bisection retains a
+/// sampled exit nearest the open side. An excursion between samples can still escape detection.
 ///
 /// # Errors
 /// [`BlendUnsupported::RunOut`] where no ball is found at the place asked although the faces open there, or the
@@ -1465,9 +1460,8 @@ enum Meeting {
 /// # Cost
 /// A cross section at the place asked, and where the faces are tangent at the end before it a bisection on the
 /// opening, about 50 openings, repeated once if the section is unresolved. A bisection down to the
-/// parameter resolution on the cross sections per contact curve
-/// that crosses the edge, about 50; where the faces open to the other side at the end, instead a bisection on the
-/// opening, about 50 openings.
+/// parameter resolution on both contacts together, about 50 sections.
+/// Where the faces open to the other side at the end, only a bisection on the opening is needed.
 fn meeting_near_end(
     e: EdgeRef<'_>,
     (end, next): (f64, f64),
@@ -1516,10 +1510,14 @@ fn meeting_near_end(
         Err(BlendSurfaceError::NoSection(stop)) if tangent && stop.rejection.is_some() => probe()?,
         Err(_) => return Err(unsupported()),
     };
-    let crossing: Vec<usize> = (0..2)
-        .filter(|&side| classify(at_asked[side], tol) == Comparison::Less)
-        .collect();
-    if crossing.is_empty() {
+    let least = |[left, right]: [f64; 2]| {
+        smaller_exact(
+            left,
+            right,
+            "the lower envelope of two signed distances, independent of which contact attains it",
+        )
+    };
+    if classify(least(at_asked), tol) != Comparison::Less {
         return Ok(Meeting::AtEnd(if tangent {
             RunOut::Tangent
         } else {
@@ -1527,52 +1525,38 @@ fn meeting_near_end(
         }));
     }
     let at_next = clearances(e, next, ball.at(next), convex).map_err(|_| unsupported())?;
-    let mut nearest: Option<f64> = None;
-    for side in crossing {
-        // Surely beyond the edge at the place asked and surely on its side at the next sample: the contact curve
-        // crosses the edge between them.
-        if classify(at_next[side], tol) != Comparison::Greater {
-            return Err(unsupported());
-        }
-        let clearance = |t: f64| (clearances(e, t, ball.at(t), convex).map_or(f64::NAN, |c| c[side]), 0.0);
-        let (from_asked, from_next) = ((asked, (at_asked[side], 0.0)), (next, (at_next[side], 0.0)));
-        let found = match compare_exact(
-            asked,
-            next,
-            "a sample of a range and a place between it and the sample at its end, constructed in its order",
-        ) {
-            Ordering::Less => Roots::find_in_from(clearance, from_asked, from_next, 0.0),
-            Ordering::Greater | Ordering::Equal => Roots::find_in_from(clearance, from_next, from_asked, 0.0),
-        };
-        let t = match found {
-            Ok(t) => t,
-            Err(_) if tangent && fits(at_asked) => {
-                let (station, offsets) = probe()?;
-                let here = Place::on(e, end, 0.0);
-                if here.apart_from(&Place::on(e, station, 0.0), e.largest_tolerance())
-                    || offsets.into_iter().any(|d| classify(d, tol) == Comparison::Less)
-                {
-                    return Err(unsupported());
-                }
-                return Ok(Meeting::AtEnd(RunOut::Tangent));
-            }
-            Err(_) => return Err(unsupported()),
-        };
-        // Places of one bisection between two samples, constructed: the one nearer to `next` comes first from the side
-        // that opens; a tie is one place.
-        let nearer = nearest.is_none_or(|known| {
-            compare_exact(
-                (t - next).abs(),
-                (known - next).abs(),
-                "places found between the same two samples, constructed; a tie is one place",
-            ) == Ordering::Less
-        });
-        if nearer {
-            nearest = Some(t);
-        }
+    if classify(least(at_next), tol) != Comparison::Greater {
+        return Err(unsupported());
     }
-    let t = nearest.expect("a contact curve crosses the edge");
+    let clearance = |t: f64| (clearances(e, t, ball.at(t), convex).map_or(f64::NAN, least), 0.0);
+    let from_asked = (asked, (least(at_asked), 0.0));
+    let from_next = (next, (least(at_next), 0.0));
+    let found = match compare_exact(
+        asked,
+        next,
+        "a sample of a range and a place between it and the sample at its end, constructed in its order",
+    ) {
+        Ordering::Less => Roots::find_in_from(clearance, from_asked, from_next, 0.0),
+        Ordering::Greater | Ordering::Equal => Roots::find_in_from(clearance, from_next, from_asked, 0.0),
+    };
+    let t = match found {
+        Ok(t) => t,
+        Err(_) if tangent && fits(at_asked) => {
+            let (station, offsets) = probe()?;
+            let here = Place::on(e, end, 0.0);
+            if here.apart_from(&Place::on(e, station, 0.0), e.largest_tolerance())
+                || offsets.into_iter().any(|d| classify(d, tol) == Comparison::Less)
+            {
+                return Err(unsupported());
+            }
+            return Ok(Meeting::AtEnd(RunOut::Tangent));
+        }
+        Err(_) => return Err(unsupported()),
+    };
     let [left, right] = clearances(e, t, ball.at(t), convex).map_err(|_| unsupported())?;
+    if classify(least([left, right]), tol) != Comparison::Within {
+        return Err(unsupported());
+    }
     Ok(Meeting::Inside {
         t,
         width: left + right,

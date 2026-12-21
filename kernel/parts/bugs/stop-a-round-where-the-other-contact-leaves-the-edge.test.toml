@@ -1,0 +1,12 @@
+description = "Roll a 1 mm Fillet from the cylindrical wall onto two trimmed fills. Each contact crosses the Edge near the end. Stop at the crossing from the open side, before the other contact leaves its support."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 396987.85706253495
+area = 39038.25325442719
+centroid = [-0.00951958390591699, -14.99717457907254, -0.32957726152092426]
