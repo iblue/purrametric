@@ -1,0 +1,12 @@
+description = "Tilt the open end until the bottom Face disappears. The outer round keeps its curved tip and the inner round keeps both contacts."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 12
+edges = 27
+vertices = 18
+genus = 0
+volume = 201603.2069376657
+area = 45709.417308200864
+centroid = [32.294216252343176, -50.39694530171073, 54.81109425527795]

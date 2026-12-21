@@ -1,12 +1,12 @@
-description = "Move the rim of the 10 mm shell by 1 mm and turn it through 56 degrees about its local x axis. The result remains one closed solid."
+description = "Tilt the open end by 56 degrees. Both bottom Faces disappear and both cylindrical Faces end at trimmed arcs."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 9
-edges = 18
-vertices = 12
+faces = 11
+edges = 24
+vertices = 16
 genus = 0
-volume = 203044.04000919452
-area = 46014.1389038128
-centroid = [33.791489178829885, -50.625954199274744, 55.67334783997407]
+volume = 202447.2627623908
+area = 45819.205851839
+centroid = [33.889982320562154, -50.458595348747, 55.805570034829984]

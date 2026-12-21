@@ -341,7 +341,7 @@ fn as_recorded(
 struct BlendsLeft {
     /// For each surviving blend name, the neighbours expected along its Edges, including their descendants
     /// when a step merges with a wall.
-    beside: Vec<(Name, Vec<Descent>)>,
+    beside: BTreeMap<Name, Vec<Descent>>,
     /// The names of blends for which the move changes an incident Edge or Vertex.
     met: Vec<Name>,
 }
@@ -369,7 +369,7 @@ fn blends_left(
         .filter(|f| f.name().parts().len() > 1)
         .collect();
     let mut left = BlendsLeft {
-        beside: Vec::new(),
+        beside: BTreeMap::new(),
         met: Vec::new(),
     };
     let mut steps = BTreeMap::new();
@@ -386,13 +386,7 @@ fn blends_left(
             continue;
         }
         let own = named(face);
-        let at = match left.beside.iter().position(|(n, _)| *n == own) {
-            Some(at) => at,
-            None => {
-                left.beside.push((own.clone(), Vec::new()));
-                left.beside.len() - 1
-            }
-        };
+        let neighbours = left.beside.entry(own.clone()).or_default();
         for lane in face.lanes() {
             for other in lane.edge().lanes() {
                 let neighbour = if stands(other, &image(other.face().id())) {
@@ -403,8 +397,8 @@ fn blends_left(
                 } else {
                     Descent::among(other.face(), merged.iter().copied(), |id| named(world.face(id)))
                 };
-                if !left.beside[at].1.contains(&neighbour) {
-                    left.beside[at].1.push(neighbour);
+                if !neighbours.contains(&neighbour) {
+                    neighbours.push(neighbour);
                 }
             }
         }
@@ -440,22 +434,22 @@ impl BlendsLeft {
     /// anew.
     ///
     /// # Cost
-    /// O(edges of the blend faces of the result), a comparison of names per face beside one.
+    /// One lookup per Face among the original blend names. For each match, check its neighbours
+    /// along each Edge against the expected names.
     fn hold(&self, world: &World, result: &[BodyId]) -> bool {
-        result.iter().all(|&body| {
-            world
-                .body(body)
-                .faces()
-                .filter(|face| face.blend().is_some())
-                .all(|face| {
-                    let Some((_, before)) = self.beside.iter().find(|(n, _)| n == face.name()) else {
+        // A cap can cut a section free of a support. Its Face still has the original name even
+        // after losing the blend record. A new neighbour there still calls for rebuilding.
+        self.beside.is_empty()
+            || result.iter().all(|&body| {
+                world.body(body).faces().all(|face| {
+                    let Some(before) = self.beside.get(face.name()) else {
                         return true;
                     };
                     face.edges()
                         .flat_map(|e| e.faces().collect::<Vec<_>>())
                         .all(|other| before.iter().any(|source| source.held_by(other.name())))
                 })
-        })
+            })
     }
 
     /// Whether the blends left in the solid whose bounds the operation changed are, in its `result`, blends of
@@ -1897,10 +1891,8 @@ pub(crate) mod tests {
             &|f| FaceImage::offset(if f == sphere { 1.0 } else { 0.0 }),
             &keep,
         );
-        let [(of, others)] = &left.beside[..] else {
-            panic!("one blend is left: {:?}", left.beside);
-        };
-        assert_eq!(*of, round);
+        assert_eq!(left.beside.len(), 1);
+        let others = &left.beside[&round];
         let mut expected = vec![round.clone(), name_of(&world, Part::Side), name_of(&world, Part::End)];
         expected.sort();
         let mut others: Vec<_> = others.iter().map(|d| d.name.clone()).collect();
@@ -1913,7 +1905,11 @@ pub(crate) mod tests {
             beside: left.beside.clone(),
             met: Vec::new(),
         };
-        fewer.beside[0].1.retain(|d| d.name != name_of(&world, Part::End));
+        fewer
+            .beside
+            .get_mut(&round)
+            .expect("one round")
+            .retain(|d| d.name != name_of(&world, Part::End));
         assert!(!fewer.hold(&world, &[body]));
         // With nothing taken out, the grown ball cuts the round, which has the sphere beside it then.
         let image_of = |f: FaceId| {
@@ -3304,9 +3300,14 @@ pub(crate) mod tests {
             };
             let left = blends_left(&world, body, &[], &image, &keep);
             assert_eq!(left.met.is_empty(), stands);
-            assert_eq!(left.beside[0].1.iter().any(|d| d.name == step), stands);
+            assert_eq!(
+                left.beside[world.face(round).name()].iter().any(|d| d.name == step),
+                stands
+            );
             assert_ne!(
-                left.beside[0].1.iter().any(|d| &d.name == world.face(top).name()),
+                left.beside[world.face(round).name()]
+                    .iter()
+                    .any(|d| &d.name == world.face(top).name()),
                 stands
             );
         }

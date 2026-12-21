@@ -707,13 +707,24 @@ struct FacePlan {
 impl FacePlan {
     /// What the image of `old` records of its blend. A parallel Surface of a round has the same centres. It remains
     /// a round where the images of both contacts still join the same Faces. A step at a contact breaks that relation.
-    /// `contact` tests that the Lane survives on the image of its Edge between the images of its two Faces.
+    /// On a stationary Surface the section left when a support vanishes keeps its shape as an ordinary Face.
+    /// For a moved Face, `contact` tests that the Lane survives on the image of its Edge between the images
+    /// of its two Faces.
     ///
     /// # Cost
-    /// At most one pass over the Lanes and one section allocation for a new radius.
-    fn blend(&self, old: FaceRef<'_>, contact: impl Fn(LaneRef<'_>) -> bool) -> Option<BlendKind> {
+    /// O(Lanes), with one lookup among the vanished Faces per contact on a stationary section.
+    /// One section allocation for a new radius.
+    fn blend(&self, old: FaceRef<'_>, gaps: &Gaps, contact: impl Fn(LaneRef<'_>) -> bool) -> Option<BlendKind> {
         let blend = old.blend()?;
         if self.identity {
+            let vanished = |side| {
+                let mut contacts = old.lanes().filter(|lane| lane.blend_side() == Some(side)).peekable();
+                contacts.peek().is_some()
+                    && contacts.all(|lane| lane.partner().is_some_and(|p| gaps.holds_face(p.face().id())))
+            };
+            if matches!(blend, BlendKind::Section(..)) && (vanished(BlendSide::Left) || vanished(BlendSide::Right)) {
+                return None;
+            }
             return Some(blend.clone());
         }
         if !self.on_own {
@@ -2327,6 +2338,25 @@ fn corner_point(
         },
         lift: of(lane).signed,
     };
+    // When the moved boundary crosses a gap, it can cut an Edge whose tangent at the old end
+    // is parallel to the cutting plane. If the solve from that end fails, walk from it to the
+    // first meeting on the surviving Edge. Only a change of image can introduce such a cut.
+    let reaches = |k: usize, other: LaneRef<'_>, at: f64| {
+        let target = of(other);
+        let side = target.side_at(other.pcurve().eval(at));
+        let image = image_of(lanes[k]);
+        let from = at_vertex(k);
+        image.reaching(side, from).ok().or_else(|| {
+            if !across_gap || (own.identity && target.identity) {
+                return None;
+            }
+            let edge = lanes[k].edge();
+            let to = [edge.t1(), edge.t0()][ends[k]];
+            image
+                .first_reaching(side, (from, to), pm_numerics::CORRECTOR_TARGET)
+                .ok()?
+        })
+    };
     // The foot on the base surface of the face of `lane` of the place `t` of its edge.
     let foot = |lane: LaneRef<'_>, t: f64| of(lane).carry.point(lane.pcurve().eval(t));
     // Two faces beyond joined by a step at the vertex along which their images lie apart, which the face of the
@@ -2405,9 +2435,7 @@ fn corner_point(
                     }
                     _ => at_vertex(1 - k),
                 };
-                let found = image_of(lanes[k])
-                    .reaching(of(other).side_at(other.pcurve().eval(at_other)), at_vertex(k))
-                    .ok()?;
+                let found = reaches(k, other, at_other)?;
                 Some((found, other.face().id()))
             };
             let ((first, beyond_out), (second, beyond_into)) = (reach(0)?, reach(1)?);
@@ -2435,9 +2463,7 @@ fn corner_point(
             if joins && apart_along_step([lane_beyond(lanes[kept], index, gaps).face().id(), other.face().id()]) {
                 return None;
             }
-            let found = image_of(lanes[kept])
-                .reaching(of(other).side_at(other.pcurve().eval(at_other)), at_vertex(kept))
-                .ok()?;
+            let found = reaches(kept, other, at_other)?;
             let mut at = [None, None];
             at[kept] = Some(found.t);
             Some(CornerPoint {
@@ -6169,7 +6195,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             };
             let old = world.face(*id);
             let (facing, source) = (face.facing, old.name().clone());
-            let blend = face.blend(old, |lane| {
+            let blend = face.blend(old, &plan.gaps, |lane| {
                 lane_plans
                     .get(&lane.id())
                     .is_some_and(|(_, edge, image)| edge.span.is_none() && joins.contains(image))

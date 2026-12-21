@@ -8,26 +8,26 @@
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 9,
-      "edges": 18,
-      "vertices": 12,
+      "faces": 11,
+      "edges": 24,
+      "vertices": 16,
       "genus": 0,
-      "volume": 203044.04000919452,
-      "area": 46014.1389038128,
+      "volume": 202447.2627623908,
+      "area": 45819.205851839,
       "centroid": [
-        33.791489178829885,
-        -50.625954199274744,
-        55.67334783997407
+        33.889982320562154,
+        -50.458595348747,
+        55.805570034829984
       ],
       "min": [
         -3.197442310920451e-14,
         -101.2519083985495,
-        4.093787269290985
+        4.093787269288144
       ],
       "max": [
-        105.97287831234532,
+        105.97287831234533,
         0.0,
-        75.57339624527398
+        75.573396245274
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
@@ -35,10 +35,12 @@
         "Extrude 1 · Side(Sketch 1 / Line 3)",
         "Extrude 1 · Side(Sketch 1 / Line 4)",
         "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
         "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
         "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
         "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
-        "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))"
+        "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))"
       ]
     }
   ],
@@ -89,21 +91,21 @@
     {
       "feature": "MoveFace 1",
       "counters": {
-        "CandidatePairs": 232,
-        "Classifications": 544,
-        "CurveEvaluations": 6633,
-        "CurveSurfaceIntersections": 73,
-        "FaceIntersections": 16,
-        "IsolationParts": 2106,
-        "LeafCopies": 81,
-        "NewtonSolves": 813,
-        "NewtonSteps": 734,
-        "NotConverged": 24,
-        "Projections": 1774,
-        "QuadratureIntervals": 66,
-        "RootSteps": 167,
-        "SurfaceEvaluations": 24926,
-        "SurfaceIntersections": 98
+        "CandidatePairs": 171,
+        "Classifications": 296,
+        "CurveEvaluations": 7340,
+        "CurveSurfaceIntersections": 51,
+        "FaceIntersections": 19,
+        "IsolationParts": 3113,
+        "LeafCopies": 70,
+        "NewtonSolves": 649,
+        "NewtonSteps": 924,
+        "NotConverged": 30,
+        "Projections": 1520,
+        "QuadratureIntervals": 85,
+        "RootSteps": 184,
+        "SurfaceEvaluations": 21750,
+        "SurfaceIntersections": 69
       }
     }
   ]

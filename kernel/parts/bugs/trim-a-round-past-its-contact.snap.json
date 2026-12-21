@@ -1,0 +1,113 @@
+{
+  "test": "bugs/trim-a-round-past-its-contact",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 27,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 201603.2069376657,
+      "area": 45709.417308200864,
+      "centroid": [
+        32.294216252343176,
+        -50.39694530171073,
+        54.81109425527795
+      ],
+      "min": [
+        -1.4210854715202004e-14,
+        -101.2519083985495,
+        1.3880186888184056
+      ],
+      "max": [
+        102.10741243203343,
+        0.0,
+        75.573396245274
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2)))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3))",
+        "Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4))",
+        "Hollow 1 · Offset(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 384,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 18,
+        "CurveEvaluations": 736,
+        "CurveSurfaceIntersections": 14,
+        "IsolationParts": 364,
+        "LeafCopies": 24,
+        "Projections": 84,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 490,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 1084,
+        "FaceIntersections": 9,
+        "IsolationParts": 702,
+        "LeafCopies": 11,
+        "NewtonSolves": 108,
+        "NewtonSteps": 21,
+        "Projections": 142,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 1724,
+        "SurfaceIntersections": 22
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "CandidatePairs": 177,
+        "Classifications": 284,
+        "CurveEvaluations": 6292,
+        "CurveSurfaceIntersections": 57,
+        "FaceIntersections": 16,
+        "IsolationParts": 2296,
+        "LeafCopies": 87,
+        "NewtonSolves": 460,
+        "NewtonSteps": 551,
+        "NotConverged": 12,
+        "Projections": 1389,
+        "QuadratureIntervals": 69,
+        "RootSteps": 110,
+        "SurfaceEvaluations": 13405,
+        "SurfaceIntersections": 52
+      }
+    }
+  ]
+}
