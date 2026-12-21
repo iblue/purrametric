@@ -245,6 +245,12 @@ For Jacobian columns a and b, grid spans U and V, and positional target ε, the 
 
 The image and both columns share the cell evaluation and the motion across periods. This takes constant storage and one evaluation per iteration. The second start costs a linear scan of the grid nodes.
 
+#### Repeated queries during length integration
+
+Every sample needs a winding test. Split each polyline into runs monotone across the winding ray. For each run spanning the ray coordinate, binary search finds the only segment that can cross it. The half open endpoint rule is the same at plateaus and at ordinary vertices. For n vertices and r runs, building the runs takes linear time and 32 bytes per run on a 64-bit target. A query takes O(r + Σ log m) for the lengths m of the runs spanning its coordinate, at worst linear. Periodic copies reuse the runs.
+
+Beyond a patch, the nearest boundary point controls both the fade of the metric and its derivative. Index the laid out segments of the patch and any adjacent turns in a box tree, preserving turn, Loop and segment order for equal distances. With n segments including copies, construction takes O(n log n), storage 32 bytes for each pair of endpoints plus the box tree. The nearest search visits only boxes that can still tie or improve the current bound. Both queries use constant extra space and allocate nothing per sample.
+
 ### 5. The sketch measures lengths on its Faces
 
 **Rule: what holds a length holds the length on the Faces, and a dimension shows that length.** A length is measured along the segment or the curve that a planar sketch measures, in the **metric of the sketch**: on the Faces their own, so that the length there is the length of the image; beyond them (outside the Faces, over a hole, beyond the cut, between the two sides of a sharp Edge) the flat's own, reached continuously. Every other relation is a condition in the flat:

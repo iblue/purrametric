@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use pm_geometry::{DEVELOPMENT_MARGIN, MetricForm, PlaneMetric, SurfaceEval, SymmetricForm2};
-use pm_numerics::{Vec2, clamp_exact, compare_exact, smaller_exact};
+use pm_numerics::{Box3, BoxTree, Vec2, clamp_exact, compare_exact, smaller_exact};
 
 use super::Flattening;
 
@@ -37,28 +37,89 @@ pub const METRIC_FADE_SHARE: f64 = DEVELOPMENT_MARGIN / 2.0;
 /// per patch the width of its band. Established by [`FacesMetric::new`].
 ///
 /// # Cost
-/// The flattening shared; per patch 16 bytes per point of the polylines of its region.
+/// The flattening shared. Per boundary segment and turn, 32 bytes
+/// for the endpoints and one box in a [`BoxTree`].
 #[derive(Debug)]
 pub struct FacesMetric {
     flattening: Arc<Flattening>,
-    boundaries: Vec<Vec<Vec<Vec2>>>,
+    boundaries: Vec<Boundary>,
     fades: Vec<f64>,
+}
+
+/// Segments of one laid out boundary with the adjacent turns that can
+/// contribute to its metric. The tree and the segments have identical
+/// indices in turn, loop and segment order, established by `Boundary::new`.
+#[derive(Debug)]
+struct Boundary {
+    segments: Vec<[Vec2; 2]>,
+    tree: BoxTree,
+}
+
+impl Boundary {
+    fn new(flat: &Flattening, f: usize) -> Self {
+        let mut segments = Vec::new();
+        let copies: &[i32] = match flat.turns.motion() {
+            Some(_) => &[-1, 0, 1],
+            None => &[0],
+        };
+        for &k in copies {
+            let motion = flat.turns.power(k);
+            for polyline in flat.regions[f].loops() {
+                let mut points = polyline.iter().map(|&uv| motion.apply(flat.laid_out_point(f, uv)));
+                let Some(mut a) = points.next() else { continue };
+                for b in points {
+                    segments.push([a, b]);
+                    a = b;
+                }
+            }
+        }
+        Self::from_segments(segments)
+    }
+
+    fn from_segments(segments: Vec<[Vec2; 2]>) -> Self {
+        let boxes = segments
+            .iter()
+            .map(|pair| Box3::from_points(pair.map(|p| p.with_z(0.0))))
+            .collect();
+        Self {
+            segments,
+            tree: BoxTree::new(boxes),
+        }
+    }
+
+    /// The nearest point in the segment order of the boundary. The first
+    /// segment gives the initial bound, which shrinks after each improvement.
+    fn foot(&self, q: Vec2) -> Vec2 {
+        let [a, b] = *self
+            .segments
+            .first()
+            .expect("a patch has a boundary with at least one segment");
+        let first = segment_foot(q, a, b);
+        let mut best = ((q - first).length(), 0, first);
+        self.tree.visit_near(q.with_z(0.0), best.0, |i| {
+            let [a, b] = self.segments[i];
+            let foot = segment_foot(q, a, b);
+            let d = (q - foot).length();
+            if compare_exact(d, best.0, "nearest boundary segment, ties in polyline order").then(i.cmp(&best.1))
+                == std::cmp::Ordering::Less
+            {
+                best = (d, i, foot);
+            }
+            best.0
+        });
+        best.2
+    }
 }
 
 impl FacesMetric {
     /// The metric of the sketch on the patches of `flattening`.
     ///
     /// # Cost
-    /// An evaluation of a map per point of the polylines of the regions.
+    /// One evaluation per polyline point on each turn and O(n log n)
+    /// to index n segments per patch. A winding patch includes adjacent turns.
     pub fn new(flattening: Arc<Flattening>) -> FacesMetric {
         let boundaries = (0..flattening.patches.len())
-            .map(|f| {
-                flattening.regions[f]
-                    .loops()
-                    .iter()
-                    .map(|polyline| polyline.iter().map(|&uv| flattening.laid_out_point(f, uv)).collect())
-                    .collect()
-            })
+            .map(|f| Boundary::new(&flattening, f))
             .collect();
         let fades = flattening
             .boxes
@@ -158,30 +219,10 @@ impl FacesMetric {
     /// its derivative by `q`: the unit vector from the nearest point of the boundary, zero on it.
     ///
     /// # Cost
-    /// O(points of the polylines), three times where the flat goes around.
+    /// One tree traversal, linear in the number of segments in the
+    /// worst case. No allocation.
     fn beyond(&self, f: usize, q: Vec2) -> (f64, Vec2) {
-        let turns = &self.flattening.turns;
-        let copies: &[i32] = match turns.motion() {
-            Some(_) => &[-1, 0, 1],
-            None => &[0],
-        };
-        let foot = copies
-            .iter()
-            .flat_map(|&k| {
-                let m = turns.power(k);
-                self.boundaries[f]
-                    .iter()
-                    .flat_map(|polyline| polyline.windows(2))
-                    .map(move |pair| segment_foot(q, m.apply(pair[0]), m.apply(pair[1])))
-            })
-            .min_by(|a, b| {
-                compare_exact(
-                    (q - *a).length(),
-                    (q - *b).length(),
-                    "distances to the boundary, the least of which counts",
-                )
-            })
-            .expect("a patch has a boundary, and every polyline of its region two points at least");
+        let foot = self.boundaries[f].foot(q);
         let away = q - foot;
         (away.length(), away.normalized().unwrap_or(Vec2::ZERO))
     }
@@ -238,6 +279,33 @@ impl PlaneMetric for FacesMetric {
             value: on_main.value.pulled(columns),
             by_x: on_main.along(columns[0]).pulled(columns),
             by_y: on_main.along(columns[1]).pulled(columns),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pm_numerics::BOX_TREE_LEAF;
+
+    #[test]
+    fn nearest_boundary_feet_match_a_scan_including_ties_across_tree_leaves() {
+        let x = Vec2::X;
+        let y = Vec2::Y;
+        let mut segments = vec![[x - y, x + y], [-x - y, -x + y]];
+        for k in 1..=BOX_TREE_LEAF {
+            let far = x * (1.0 + k as f64);
+            segments.extend([[far - y, far + y], [-far - y, -far + y]]);
+        }
+        let boundary = Boundary::from_segments(segments);
+        for q in [Vec2::ZERO, x, -x, y, x + y, -x - y, x * 1.5, y * 2.0] {
+            let foot = boundary
+                .segments
+                .iter()
+                .map(|&[a, b]| segment_foot(q, a, b))
+                .min_by(|a, b| (q - *a).length().total_cmp(&(q - *b).length()))
+                .expect("a nonempty boundary");
+            assert_eq!(boundary.foot(q), foot);
         }
     }
 }
