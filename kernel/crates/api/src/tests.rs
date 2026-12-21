@@ -7494,6 +7494,59 @@ fn a_point_held_on_a_converted_edge_cuts_it_into_pieces_a_fill_takes_through_the
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
 }
 
+#[test]
+fn the_hole_of_a_periodic_face_and_its_converted_edges_share_the_flat_of_the_outer_loop() {
+    use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    const PART: &str = include_str!("../../../parts/bugs/flatten-a-torus-with-a-hole-across-the-seam.part.json");
+    let mut ui = Ui::new();
+    let (built, views) = part(ui.send(RequestBody::OpenPart {
+        content: PART.to_string(),
+        quality: None,
+    }));
+    let feature = built.features.last().expect("the Surface Sketch");
+    let FeatureSpec::SurfaceSketch { faces, .. } = &feature.spec else {
+        panic!("a Surface Sketch")
+    };
+    let face = views[0]
+        .faces
+        .iter()
+        .find(|f| f.face == faces[0])
+        .expect("the trimmed torus");
+    let (boundary, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: feature.name,
+        quality: None,
+    }));
+    assert_eq!(boundary.regions.len(), 1, "one region around the hole");
+    assert_eq!(boundary.entities.len(), face.edges.len());
+    let (converted, _) = sketch(ui.send(RequestBody::PreviewSketch {
+        ops: vec![SketchOp::Derive {
+            kind: DerivationKindSpec::Convert,
+            sources: face.edges.iter().map(|edge| edge.edge).collect(),
+            construction: true,
+        }],
+    }));
+    assert_eq!(converted.entities.len(), 2 * face.edges.len());
+    let mut points: Vec<_> = boundary
+        .points
+        .iter()
+        .filter(|p| p.derivation.is_some())
+        .map(|p| Vec3::from(p.position))
+        .collect();
+    for added in converted
+        .points
+        .iter()
+        .filter(|p| !boundary.points.iter().any(|b| b.name == p.name))
+    {
+        let at = Vec3::from(added.position);
+        let hit = points
+            .iter()
+            .position(|p| p.coincides(at, LINEAR_RESOLUTION))
+            .expect("every converted Point belongs to the same copy as a boundary Point");
+        points.swap_remove(hit);
+    }
+    assert!(points.is_empty(), "every boundary Point occurs in the conversion");
+}
+
 /// A Surface Sketch with nine converted boundary Curves followed by a fill on the same sheet.
 const FILL_AFTER_SURFACE_SKETCH: &str =
     include_str!("../../../parts/meownurbs/a-fill-with-a-small-corner-between-two-pieces-does-not-fold.part.json");

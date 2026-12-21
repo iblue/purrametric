@@ -163,6 +163,10 @@ So a curve drawn across a smooth Edge continues on the next Face, tangent on the
 
 ### 4. Holes and bands: where the sketch goes around
 
+A periodic Surface can carry the PCurves of a hole a whole period away from the outer Loop. Before flattening a Face with several Loops, use the same parameter layout as the Face mesh. Translate every Lane of a Loop by its common shift in that layout. Keep the Edge parameter range, direction and join indices. The winding check then measures the boundary of the actual patch. In a winding direction with no preferred copy the layout leaves the shift at zero.
+
+The automatic boundary, Convert of an Edge or a Vertex, and the Curve on the Faces retained by a conversion all use these same PCurves. The topology keeps its original PCurves. The placement computes the layout once per periodic Face with multiple Loops and stores the translated curves in the patch. Finding a converted Lane by its Loop and position takes time linear in the number of Loops plus the length of its Loop.
+
 The Faces, joined along their smooth Edges, form one surface D. A way around D is a **hole** or a **band**.
 
 **Rule: a way around comes back as a hole where going around it moves the flat by the identity, and goes around as a band otherwise: going around once moves the flat by a motion R of the plane. Where developable Faces go around it, their developments fix R (section 2); otherwise the least strain finds R together with Φ, as the least E lays the Faces out, so that a band of a sphere lies flat as a strip or a sector rather than as an annulus. Only where a Face of double curvature reaches a smooth pole that closes it (a cap) does its way around come back by a whole turn about the image of the pole, as a hole. Where R is the identity, every turn is the main turn, and the flat is one piece, as around a hole.**

@@ -606,6 +606,26 @@ impl SurfacePlacement {
             .find_map(|(l, lanes)| lanes.iter().position(|name| name == edge).map(|i| (f, l, i)))
     }
 
+    /// The PCurve of an original Lane in the same periodic copy as all the Loops of its patch.
+    ///
+    /// # Preconditions
+    /// The Lane belongs to the Face of patch `f`.
+    ///
+    /// # Cost
+    /// Constant except on periodic Faces with several Loops, where the Loop and Lane are located by position.
+    pub(crate) fn lane_curve<'a>(&'a self, f: usize, lane: LaneRef<'a>) -> &'a PCurve {
+        let patch = &self.flattening.patches()[f];
+        if patch.loops.len() == 1 || !patch.surface.is_periodic() {
+            return lane.pcurve();
+        }
+        let l = lane
+            .face()
+            .loops()
+            .position(|lp| lp.id() == lane.r#loop().id())
+            .expect("a Lane belongs to a Loop of its Face");
+        &patch.loops[l][lane.position()].pcurve
+    }
+
     /// The failure to lay the Faces flat at patch `f`: [`ParameterError::FlatteningFails`] naming its Face.
     pub(crate) fn flattening_fails(&self, f: usize) -> FeatureError {
         parameter(ParameterError::FlatteningFails {
@@ -798,23 +818,26 @@ fn patches_and_joins(faces: &[FaceRef<'_>], lever: f64) -> (Vec<FlatPatch>, Vec<
     let mut patches: Vec<FlatPatch> = faces
         .iter()
         .enumerate()
-        .map(|(f, face)| FlatPatch {
-            surface: face.surface().clone(),
-            against: face.facing() == Facing::Inward,
-            loops: face
-                .loops()
-                .enumerate()
-                .map(|(l, lp)| {
-                    lp.lanes()
-                        .enumerate()
-                        .map(|(i, lane)| {
-                            at.insert(lane.id(), (f, l, i));
-                            flat_lane(lane)
-                        })
-                        .collect()
-                })
-                .collect(),
-            winds: winding_axis(*face),
+        .map(|(f, face)| {
+            let layout = (face.surface().is_periodic() && face.loops().nth(1).is_some()).then(|| face.uv_layout());
+            FlatPatch {
+                surface: face.surface().clone(),
+                against: face.facing() == Facing::Inward,
+                loops: face
+                    .loops()
+                    .enumerate()
+                    .map(|(l, lp)| {
+                        lp.lanes()
+                            .enumerate()
+                            .map(|(i, lane)| {
+                                at.insert(lane.id(), (f, l, i));
+                                flat_lane(lane, layout.as_ref().map_or(Vec2::ZERO, |layout| layout.shifts[l]))
+                            })
+                            .collect()
+                    })
+                    .collect(),
+                winds: winding_axis(*face),
+            }
         })
         .collect();
     let mut joins = Vec::new();
@@ -835,11 +858,19 @@ fn patches_and_joins(faces: &[FaceRef<'_>], lever: f64) -> (Vec<FlatPatch>, Vec<
     (patches, joins)
 }
 
-/// The lane of a patch for `lane`: its curve in the parameter plane over the range of its Edge, in its direction.
-fn flat_lane(lane: LaneRef<'_>) -> FlatLane {
+/// The Lane of a patch over the range of its Edge, shifted to the periodic copy of its Loop.
+fn flat_lane(lane: LaneRef<'_>, shift: Vec2) -> FlatLane {
     let edge = lane.edge();
     FlatLane {
-        pcurve: lane.pcurve().clone(),
+        pcurve: if pm_numerics::equal_exact(
+            &shift,
+            &Vec2::ZERO,
+            "a shift by whole periods is exactly zero in the original copy",
+        ) {
+            lane.pcurve().clone()
+        } else {
+            lane.pcurve().shifted(shift)
+        },
         range: (edge.t0(), edge.t1()),
         backwards: lane.direction() == Direction::Against,
         join: None,

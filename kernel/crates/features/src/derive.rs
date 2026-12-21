@@ -624,7 +624,13 @@ pub(crate) fn boundary_derived(
                     face: faces[f].name().clone(),
                 })
             })?;
-        sources.extend(state.edge_sources(lane.edge(), laid_from(&state.curve_on_face(lane), laid)));
+        sources.extend(state.edge_sources(
+            lane.edge(),
+            laid_from(
+                &state.curve_on_face(lane, &flattening.patches()[f].loops[l][i].pcurve),
+                laid,
+            ),
+        ));
     }
     ranked_by_place(&mut sources);
     projection(sources, &Frame::WORLD).map_err(FeatureError::Parameter)
@@ -1298,11 +1304,12 @@ impl State {
             };
             let range = (edge.t0(), edge.t1());
             let middle = (range.0 + range.1) / 2.0;
-            let image = faces.laid_image(f, lane.pcurve(), range, middle)?;
+            let pcurve = faces.lane_curve(f, lane);
+            let image = faces.laid_image(f, pcurve, range, middle)?;
             let turns = faces.flattening().turns();
             let laid = laid_in_reach(turns, &image, range, middle, || faces.flattening_fails(f))?;
             return Ok(Some(
-                self.edge_sources(edge, laid_from(&self.curve_on_face(lane), laid)),
+                self.edge_sources(edge, laid_from(&self.curve_on_face(lane, pcurve), laid)),
             ));
         }
         Ok(None)
@@ -1314,14 +1321,14 @@ impl State {
     ///
     /// # Cost
     /// Clones of the Curve, the curve of the lane, the Surface and the names.
-    fn curve_on_face(&self, lane: LaneRef<'_>) -> CurveOnFaces {
+    fn curve_on_face(&self, lane: LaneRef<'_>, pcurve: &PCurve) -> CurveOnFaces {
         let (face, edge) = (lane.face(), lane.edge());
         CurveOnFaces {
             face: face.name().clone(),
             surface: face.surface().clone(),
             curve: edge.curve().clone(),
             curve_map: (1.0, 0.0),
-            pcurve: lane.pcurve().clone(),
+            pcurve: pcurve.clone(),
             pcurve_map: (1.0, 0.0),
             range: (edge.t0(), edge.t1()),
             edge: Some(self.name_of(Located::Edge(edge.id()))),
@@ -1341,7 +1348,7 @@ impl State {
             edge.lanes().find_map(|lane| {
                 let face = lane.face();
                 let f = faces.patch_of(face.name(), face.surface())?;
-                Some(faces.point_on_main_turn(f, lane.pcurve().eval(t)))
+                Some(faces.point_on_main_turn(f, faces.lane_curve(f, lane).eval(t)))
             })
         })
     }

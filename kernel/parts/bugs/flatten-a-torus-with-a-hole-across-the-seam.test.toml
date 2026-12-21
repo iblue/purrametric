@@ -1,0 +1,12 @@
+description = "Place a Surface Sketch on a transformed torus whose inner Loop is stored a period away from the outer one."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 50
+edges = 124
+vertices = 76
+genus = 1
+volume = 58468.32252666464
+area = 59392.16725782319
+centroid = [-19.858486126864744, 3.120220129304224, 3.4978486570558793]

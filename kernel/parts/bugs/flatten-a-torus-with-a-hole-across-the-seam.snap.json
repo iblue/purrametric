@@ -1,0 +1,310 @@
+{
+  "test": "bugs/flatten-a-torus-with-a-hole-across-the-seam",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 50,
+      "edges": 124,
+      "vertices": 76,
+      "genus": 1,
+      "volume": 58468.32252666464,
+      "area": 59392.16725782319,
+      "centroid": [
+        -19.858486126864744,
+        3.120220129304224,
+        3.4978486570558793
+      ],
+      "min": [
+        -76.01476155523885,
+        -33.14139771831035,
+        -54.566422071844016
+      ],
+      "max": [
+        33.118082588449184,
+        33.31477765434316,
+        95.56642207184402
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Line 1))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Line 2))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Line 3))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Line 3))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Line 3))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Line 3))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Line 3))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 4), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Line 4))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 4), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 4), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Chamfer 1: Twin, Around(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))))›",
+        "Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Line 3))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Chamfer 1 · Blend(Edge(Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Extrude 1 · Side(SurfaceSketch 1 / Line 4))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 1)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 2)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 3)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 4)",
+        "Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›)",
+        "Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›)",
+        "Fillet 4 · Blend(Edge(Hollow 1 · Offset(Revolve 1 · Side(Sketch 2 / Arc 2)), Hollow 1 · Offset(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Hollow 1: Twin, Rank 1›)",
+        "Fillet 4 · Blend(Edge(Hollow 1 · Offset(Revolve 1 · Side(Sketch 2 / Arc 2)), Hollow 1 · Offset(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Hollow 1: Twin, Rank 2›)",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›)",
+        "Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 2›)",
+        "Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›), Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›)))",
+        "Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Fillet 5: Twin, Around(Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›), Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›), Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›))))›",
+        "Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Fillet 5: Twin, Around(Fillet 5 · Blend(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))›",
+        "Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›), Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 2›)))",
+        "Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Fillet 5: Twin, Around(Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 2›), Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›), Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 2›))))›",
+        "Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))) ‹Fillet 5: Twin, Around(Fillet 5 · Blend(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))›",
+        "Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›))) ‹Fillet 5: Twin, Around(Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›), Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›), Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›))))›",
+        "Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›))) ‹Fillet 5: Twin, Around(Revolve 1 · Side(Sketch 2 / Arc 2), Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))))›",
+        "Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›))) ‹Fillet 5: Twin, Around(Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 2›), Fillet 5 · Blend(Edge(Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›), Fillet 4 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 2›))))›",
+        "Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›))) ‹Fillet 5: Twin, Around(Revolve 1 · Side(Sketch 2 / Arc 2), Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))))›",
+        "Fillet 5 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2)))",
+        "Fillet 5 · Blend(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2)))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 4)))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Line 3)))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(SurfaceSketch 1 / Line 3), Extrude 1 · Side(SurfaceSketch 1 / Line 4)))",
+        "Hollow 1 · Offset(Merged(Revolve 1 · Side(Sketch 2 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 2))))",
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 2 / Arc 2))",
+        "Hollow 1 · Offset(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))",
+        "Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2)))",
+        "Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Merged(Revolve 1 · Side(Sketch 2 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 2)))",
+        "Revolve 1 · Side(Sketch 2 / Arc 2)",
+        "Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 70
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 181,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 72,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 112,
+        "CurveEvaluations": 4908,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 5,
+        "IsolationParts": 1880,
+        "LeafCopies": 21,
+        "MarchingSteps": 208,
+        "NewtonSolves": 519,
+        "NewtonSteps": 754,
+        "Projections": 1628,
+        "RootSteps": 328,
+        "SurfaceEvaluations": 8286,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "BandParts": 912,
+        "CandidatePairs": 356,
+        "Classifications": 1032,
+        "CurveEvaluations": 80667,
+        "CurveSurfaceIntersections": 160,
+        "FaceIntersections": 36,
+        "Fits": 22,
+        "IsolationParts": 12953,
+        "LeafCopies": 7,
+        "MarchingSteps": 2224,
+        "MatrixRounds": 258,
+        "NewtonSolves": 8255,
+        "NewtonSteps": 12855,
+        "Projections": 21631,
+        "QuadratureIntervals": 16,
+        "RootSteps": 2127,
+        "SubdivisionPairs": 3137,
+        "SurfaceEvaluations": 107696,
+        "SurfaceIntersections": 38
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 114,
+        "Classifications": 92,
+        "CurveEvaluations": 12189,
+        "CurveSurfaceIntersections": 94,
+        "IsolationParts": 1032,
+        "LeafCopies": 62,
+        "MarchingSteps": 176,
+        "NewtonSolves": 1115,
+        "NewtonSteps": 1213,
+        "Projections": 2459,
+        "RootSteps": 523,
+        "SurfaceEvaluations": 13254,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "BandParts": 30,
+        "BlendSections": 1841,
+        "Classifications": 40,
+        "CurveEvaluations": 43879,
+        "CurveSurfaceIntersections": 92,
+        "Fits": 8,
+        "IsolationParts": 888,
+        "LeafCopies": 72,
+        "MarchingSteps": 524,
+        "MatrixRounds": 1652,
+        "NewtonSolves": 8566,
+        "NewtonSteps": 10321,
+        "NotConverged": 188,
+        "Projections": 4893,
+        "RootSteps": 2482,
+        "SurfaceEvaluations": 72681,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "BlendSections": 821,
+        "Classifications": 138,
+        "CurveEvaluations": 32058,
+        "CurveSurfaceIntersections": 208,
+        "Fits": 94,
+        "IsolationParts": 754,
+        "LeafCopies": 97,
+        "MarchingSteps": 224,
+        "MatrixRounds": 652,
+        "NewtonSolves": 4274,
+        "NewtonSteps": 2516,
+        "Projections": 5668,
+        "QuadratureIntervals": 20,
+        "RootSteps": 1622,
+        "SurfaceEvaluations": 55665,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 2857,
+        "Fits": 8,
+        "GaussNewtonSteps": 2,
+        "LeafCopies": 7,
+        "MatrixRounds": 868,
+        "NewtonSolves": 364,
+        "NewtonSteps": 318,
+        "Projections": 548,
+        "RootSteps": 76,
+        "SurfaceEvaluations": 66022
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 90,
+        "Classifications": 68,
+        "CurveEvaluations": 24200,
+        "CurveSurfaceIntersections": 43,
+        "FaceIntersections": 21,
+        "Fits": 4,
+        "IsolationParts": 644,
+        "LeafCopies": 90,
+        "MarchingSteps": 136,
+        "MatrixRounds": 64,
+        "NewtonSolves": 1303,
+        "NewtonSteps": 1592,
+        "Projections": 2066,
+        "QuadratureIntervals": 20,
+        "RootSteps": 141,
+        "SubdivisionPairs": 994,
+        "SurfaceEvaluations": 40497,
+        "SurfaceIntersections": 21
+      }
+    },
+    {
+      "feature": "Fillet 6",
+      "counters": {
+        "BandParts": 32,
+        "BlendSections": 2069,
+        "Classifications": 106,
+        "CurveEvaluations": 156357,
+        "CurveSurfaceIntersections": 102,
+        "Fits": 68,
+        "IsolationParts": 660,
+        "LeafCopies": 38,
+        "MarchingSteps": 1984,
+        "MatrixRounds": 5132,
+        "NewtonSolves": 13995,
+        "NewtonSteps": 14918,
+        "NotConverged": 23,
+        "Projections": 10277,
+        "RootSteps": 3813,
+        "SurfaceEvaluations": 213451,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 1321,
+        "Classifications": 124,
+        "CurveEvaluations": 59501,
+        "CurveSurfaceIntersections": 223,
+        "Fits": 104,
+        "IsolationParts": 846,
+        "LeafCopies": 64,
+        "MarchingSteps": 64,
+        "MatrixRounds": 929,
+        "NewtonSolves": 6579,
+        "NewtonSteps": 5411,
+        "Projections": 6854,
+        "QuadratureIntervals": 23,
+        "RootSteps": 3557,
+        "SurfaceEvaluations": 84437,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "SurfaceSketch 2",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 12066,
+        "Fits": 20,
+        "GaussNewtonSteps": 2,
+        "LeafCopies": 9,
+        "MatrixRounds": 1525,
+        "NewtonSolves": 1848,
+        "NewtonSteps": 1299,
+        "Projections": 2420,
+        "RootSteps": 133,
+        "SurfaceEvaluations": 91649
+      }
+    }
+  ]
+}
