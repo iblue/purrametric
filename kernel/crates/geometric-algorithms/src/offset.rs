@@ -151,6 +151,27 @@ pub struct Offsets<'a> {
     ends: [Base; 2],
 }
 
+/// A cubic change of distance on the continuation from a foot to the old end of the Curve.
+/// Constructed by [`Offsets::adjustment`] only over a positive length. Its value vanishes at both ends,
+/// its derivative at the old end vanishes, and `rise` is the required slope change at the foot times the length.
+struct Adjustment {
+    foot: f64,
+    join: f64,
+    rise: f64,
+}
+
+impl Adjustment {
+    /// The signed distance to add at a sample, zero outside this continuation.
+    fn at(&self, t: f64) -> f64 {
+        let share = (t - self.foot) / (self.join - self.foot);
+        if compare_parameters(share, 0.0) == Comparison::Greater && compare_parameters(share, 1.0) == Comparison::Less {
+            self.rise * share * (1.0 - share) * (1.0 - share)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Distances from the first foot at the span boundaries of a variable offset. Construction clips the spans to the
 /// part of the measured Curve between the feet and includes the constant-speed continuations on either side.
 /// The first entry is always the first foot at length zero. The last entry is the second foot at the total length.
@@ -392,6 +413,95 @@ impl<'a> Offsets<'a> {
     /// For variable distances, O(n) measured lengths and storage for n spans, then a binary search and at most
     /// one partial span per place.
     pub fn curve(&self, from: Foot, to: Foot, closed: bool) -> Result<(PCurve, f64), OffsetError> {
+        self.between(from, to, closed, [None; 2])
+    }
+
+    /// As [`Self::curve`] for an open Curve meeting a continued side at either end. Each optional pair gives
+    /// the unit tangent of the side at the original and the new corner, both pointing back along the side.
+    /// On a continuation where the offset would leave the new corner on the wrong side, restore the original
+    /// angle with a cubic change of distance. The distance law on the original Curve stays unchanged.
+    ///
+    /// # Preconditions
+    /// As for [`Self::curve`]. The supplied directions are unit tangents, in order of increasing Curve parameter
+    /// for the two corners.
+    ///
+    /// # Errors
+    /// As for [`Self::curve`], also [`OffsetError::NotRegular`] if the angle requires running backwards.
+    ///
+    /// # Cost
+    /// That of [`Self::curve`] and at most one extra offset point per supplied side.
+    pub fn curve_with_sides(
+        &self,
+        from: Foot,
+        to: Foot,
+        sides: [Option<[Vec3; 2]>; 2],
+    ) -> Result<(PCurve, f64), OffsetError> {
+        assert!(
+            sides.iter().flatten().flatten().all(|v| v.is_unit()),
+            "side tangents must be unit vectors"
+        );
+        self.between(from, to, false, sides)
+    }
+
+    /// The change of slope at one corner, measured per unit of length of the continuation into the Curve.
+    /// A signed turn is resolved over the length on which that change can act.
+    fn adjustment(
+        &self,
+        end: usize,
+        feet: [Foot; 2],
+        side: Option<[Vec3; 2]>,
+        rate: f64,
+    ) -> Result<Option<Adjustment>, OffsetError> {
+        let Some([old, new]) = side else { return Ok(None) };
+        let base = self.ends[end];
+        let foot = feet[end];
+        let (join, into) = if end == 0 { (self.t0, 1.0) } else { (self.t1, -1.0) };
+        if compare_parameters(feet[0].t, join) != Comparison::Less
+            || compare_parameters(join, feet[1].t) != Comparison::Less
+        {
+            return Ok(None);
+        }
+        let length = (join - foot.t) * into * base.speed;
+        let original = base.tangent * into;
+        let turn = old.cross(original).dot(base.normal);
+        let before = classify(turn * length, LINEAR_RESOLUTION);
+        if before == Comparison::Within {
+            return Ok(None);
+        }
+        let at = self.point(foot.t, foot.distance)?;
+        let forward = at.along.normalized().ok_or(OffsetError::NotRegular)? * into;
+        let normal = forward.cross(at.across) * into;
+        let tangent = (forward * at.spread + at.across * (rate * into))
+            .normalized()
+            .ok_or(OffsetError::NotRegular)?;
+        if classify(new.cross(tangent).dot(normal) * length, LINEAR_RESOLUTION) == before {
+            return Ok(None);
+        }
+        // Rotate the side through the old signed angle. The longitudinal component is fixed by the
+        // spread of the geodesics. Only the component across them can change with the slope of the distance.
+        let goal = new * old.dot(original) + normal.cross(new) * turn;
+        let along = goal.dot(forward);
+        match classify(along * length, LINEAR_RESOLUTION) {
+            Comparison::Greater => {
+                let slope = at.spread * goal.dot(at.across) / along;
+                Ok(Some(Adjustment {
+                    foot: foot.t,
+                    join,
+                    rise: (slope - rate * into) * length,
+                }))
+            }
+            Comparison::Less | Comparison::Within => Err(OffsetError::NotRegular),
+        }
+    }
+
+    /// The common fit of an offset between two feet, with optional corner conditions.
+    fn between(
+        &self,
+        from: Foot,
+        to: Foot,
+        closed: bool,
+        sides: [Option<[Vec3; 2]>; 2],
+    ) -> Result<(PCurve, f64), OffsetError> {
         assert!(
             compare_exact(
                 from.t,
@@ -423,11 +533,21 @@ impl<'a> Offsets<'a> {
             to.distance.abs(),
             "the magnitudes of two distances, the larger of which is the lever",
         );
+        let rate = lengths
+            .as_ref()
+            .map_or(0.0, |l| (to.distance - from.distance) / l.total());
+        let changes = [
+            self.adjustment(0, [from, to], sides[0], rate)?,
+            self.adjustment(1, [from, to], sides[1], rate)?,
+        ];
         let point_at = |t: f64| -> Result<Vec2, OffsetError> {
-            let distance = match &lengths {
+            let mut distance = match &lengths {
                 None => from.distance,
                 Some(lengths) => from.distance + (to.distance - from.distance) * (lengths.to(t)? / lengths.total()),
             };
+            for change in changes.iter().flatten() {
+                distance += change.at(t);
+            }
             let point = self.point(t, distance)?;
             // Neighbouring points apart by no more than the linear resolution over the lever: the curve stands still
             // there or has turned back.
@@ -804,6 +924,43 @@ mod tests {
                 assert!((lengths.total() - offsets.length(&lifted, a, b).unwrap()).abs() < FIT_ACCURACY);
             }
         }
+    }
+
+    #[test]
+    fn continuation_angles_are_restored_only_where_the_side_would_cross_the_offset() {
+        let plane = Surface::Plane(Plane::new(frame()));
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1., 0.)));
+        let offsets = Offsets::new(&line, &plane, 0., 4.).unwrap();
+        let from = Foot { t: -1., distance: -1. };
+        let to = Foot { t: 5., distance: -1. };
+        let directions = |x: Vec3| {
+            [
+                (x - Vec3::Y).normalized().unwrap(),
+                (x * 3. + Vec3::Y).normalized().unwrap(),
+            ]
+        };
+        let sides = [Some(directions(Vec3::X)), Some(directions(-Vec3::X))];
+        let (adjusted, err) = offsets.curve_with_sides(from, to, sides).unwrap();
+        assert!(err <= FIT_ACCURACY);
+        // The new side has slope 1/3 and the original corner angle is 45 degrees. The tangent of
+        // their sum is 2. At the opposite end the derivative in the Curve parameter changes sign.
+        for (t, slope) in [(-1., 2.), (5., -2.)] {
+            let d = adjusted.derivative(t);
+            assert!((d.y / d.x - slope).abs() < LINEAR_RESOLUTION);
+        }
+        for t in [-1., 0., 1., 2., 3., 4., 5.] {
+            assert!(adjusted.eval(t).coincides(Vec2::new(t, -1.), FIT_ACCURACY));
+        }
+        let unchanged = sides.map(|s| s.map(|[old, _]| [old, old]));
+        assert_eq!(
+            offsets.curve_with_sides(from, to, unchanged),
+            offsets.curve(from, to, false)
+        );
+        let backwards = [Some([directions(Vec3::X)[0], Vec3::Y]), None];
+        assert_eq!(
+            offsets.curve_with_sides(from, to, backwards),
+            Err(OffsetError::NotRegular)
+        );
     }
 
     #[test]

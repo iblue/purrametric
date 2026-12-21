@@ -588,6 +588,16 @@ Order the two Surfaces so the normal cross product follows the increasing Curve 
 
 **The selected edge travels as a whole.** Its new curve runs between the places of the edge opposite which its two new vertices lie (the foot points), at the distance each has from it; in between the distance changes in proportion to the traversed length of the edge. At a boundary all distances are d, and the new curve is the offset of the edge by d, if needed beyond its ends. Only the new end of an edge in the interior has a different distance, because it grows by its own length: between it and the other end the new edge runs slightly oblique to the offset (for a straight line in the plane as a straight line). For a ring the new curve is closed.
 
+**The angle at a continued side.** At a sharp corner the new end of a shared Edge can lie opposite a continuation of the selected Edge. Its tangent can turn enough that the new boundary would immediately cross the side. Measure the signed turn from the tangent pointing back along the side to the tangent pointing into the selected Edge, using the Surface normal. Resolve that turn over the length L of the continuation. At the new corner include the slope of the distance law in the boundary tangent.
+
+| Geometry | Distance on this continuation |
+|---|---|
+| No continuation, no shared side, unresolved original angle or the same resolved turn sign | Keep the length law. |
+| Reversed or unresolved new turn, old angle attainable | Restore the old angle at the new corner with the cubic below. |
+| Restoring the angle would require travelling backwards or there is no regular tangent | Refuse the extension. |
+
+Rotate the new side through the original signed turn. Resolve the resulting vector along the offset into the Edge (a) and across it in the direction of increasing signed distance (b). For spread J the required inward slope is J b/a. With s the length back from the new foot and q the difference from the current inward slope, add q s (1 − s/L)² to the distance on this continuation alone. This preserves both positions, the derivative at the original end and the entire interior distance law. At most one extra offset point is needed at each end. Fit and check the whole boundary as usual, including intersections away from the corner.
+
 **Measuring the distance law.** When the two feet have different distances, accumulate lengths at span boundaries of the Curve between them, including the constant-speed continuations. A sample locates its span by binary search and measures only the remaining part of that span with the same length algorithm. For n spans and m samples this takes O(n) storage, O(m log n) searches and at most n + m span measurements. A constant offset needs no length table.
 
 "Smooth" means: the tangents at the vertex deviate by less than shifts a point at distance d by the linear resolution.

@@ -39,6 +39,8 @@
 //! opposite, at the distance each of them has from it; between them the distance changes in proportion to the length
 //! of the edge passed ([`Offsets::curve`]). At a boundary all distances are the one given, and the curve is the offset
 //! of the edge; an edge between two faces grows by its own length, which leaves its new end at another distance.
+//! Where the offset on a continuation would cross that side at the new corner, [`Offsets::curve_with_sides`]
+//! restores the original angle on the continuation and leaves the distance law on the old Edge unchanged.
 //!
 //! **Around a periodic surface.** A face whose boundary has sides in a periodic direction of its surface may grow
 //! there by less than what is left of a turn: after a whole turn it would lie on itself. A boundary that runs around
@@ -705,8 +707,21 @@ pub(crate) enum Lateral {
         range: (f64, f64),
         deviation: f64,
     },
-    /// The end of a shared Edge whose growth is stored in [`Growths`].
-    Along { edge: EdgeId, end: usize },
+    /// The end of a shared Edge whose growth is stored in [`Growths`]. The two tangents point back along the
+    /// Edge from the original and the new corner, respectively.
+    Along {
+        edge: EdgeId,
+        end: usize,
+        tangents: [Vec3; 2],
+    },
+}
+
+/// The distance at one end of a moved Lane, with tangents only where a shared Edge grows along itself.
+/// Collected in Lane order from the two corners by the boundary planner.
+#[derive(Clone, Copy)]
+struct EndOffset {
+    distance: f64,
+    side: Option<[Vec3; 2]>,
 }
 
 /// An edge of a new boundary before it exists.
@@ -1061,12 +1076,20 @@ fn side(
     let from = other.at(other_end);
     let which = grown(edge, from, other.beyond(other_end), distance, growths)?;
     let (along, to) = growths.extent(edge.id(), which);
+    let tangent = |curve: &Curve, t| {
+        curve
+            .derivative(t)
+            .normalized()
+            .map(|unit| unit * (-other.beyond(other_end)))
+            .ok_or(ExtendError::EdgeEnds(edge.id()))
+    };
     Ok(Corner::Joined {
         at: foot_of(chosen, end, |share| along.curve.eval(from + (to - from) * share))?,
         point: along.curve.eval(to),
         by: Lateral::Along {
             edge: edge.id(),
             end: which,
+            tangents: [tangent(edge.curve(), from)?, tangent(&along.curve, to)?],
         },
     })
 }
@@ -1207,11 +1230,16 @@ fn stretches(
             // ends, in the direction of travel.
             let mut ends: [Option<usize>; 2] = [None, None];
             let mut range = [run.entry, run.exit];
-            let mut distances = chosen.map(|chosen| [chosen.signed; 2]);
+            let mut offsets = chosen.map(|chosen| {
+                [EndOffset {
+                    distance: chosen.signed,
+                    side: None,
+                }; 2]
+            });
             let mut laterals: [Option<(&Lateral, Vec3)>; 2] = [None, None];
             for (end, corner) in [(0, entering), (1, leaving)] {
                 let corner_index = if end == 0 { (at + n - 1) % n } else { at };
-                match (corner, &mut distances) {
+                match (corner, &mut offsets) {
                     // A new edge at a vertex that stays belongs to the chosen lane beside it.
                     (Corner::Kept, _) | (Corner::Joined { .. }, None) => {
                         // A ring edge has no vertex.
@@ -1229,9 +1257,12 @@ fn stretches(
                             }
                         });
                     }
-                    (Corner::Joined { at: foot, point, by }, Some(distances)) => {
+                    (Corner::Joined { at: foot, point, by }, Some(offsets)) => {
                         range[end] = foot.t;
-                        distances[end] = foot.distance;
+                        offsets[end].distance = foot.distance;
+                        if let Lateral::Along { tangents, .. } = by {
+                            offsets[end].side = Some(*tangents);
+                        }
                         // The vertex at the moved end is made with the lateral edge below.
                         laterals[end] = Some((by, *point));
                     }
@@ -1260,7 +1291,7 @@ fn stretches(
                 ends[1] = Some(moved_end);
                 after = lateral;
             }
-            lanes.push(new_lane(run, chosen.zip(distances), range, ends, plan)?);
+            lanes.push(new_lane(run, chosen.zip(offsets), range, ends, plan)?);
             lanes.extend(after);
         }
         for lane in &lanes {
@@ -1321,7 +1352,7 @@ fn stretches(
 /// feet of that range and those distances; otherwise the lane on its own curve with a new range.
 fn new_lane(
     run: &Run<'_>,
-    chosen: Option<(&Chosen<'_>, [f64; 2])>,
+    chosen: Option<(&Chosen<'_>, [EndOffset; 2])>,
     range: [f64; 2],
     ends: [Option<usize>; 2],
     plan: &mut Plan,
@@ -1344,7 +1375,7 @@ fn new_lane(
     let (lo, hi) = ordered(range[0], range[1]);
     let name = edge.name().cloned();
     let surface = run.surface();
-    let Some((chosen, distances)) = chosen else {
+    let Some((chosen, offsets)) = chosen else {
         // The lane keeps its curve, which goes on: its new end was found on it. Its curve in the parameter plane
         // holds at a place of its old range within the new one.
         let at = clamp_exact(edge.t0(), lo, hi, "the start of an edge held to its new range");
@@ -1373,19 +1404,22 @@ fn new_lane(
         });
     };
     // The feet in the order of the curve: a lane that runs against its curve starts at the upper one.
-    let feet = [0, 1].map(|end| Foot {
-        t: range[end],
-        distance: distances[end],
-    });
-    let (from, to) = match run.lane.direction() {
-        Direction::Along => (feet[0], feet[1]),
-        Direction::Against => (feet[1], feet[0]),
+    let order = match run.lane.direction() {
+        Direction::Along => [0, 1],
+        Direction::Against => [1, 0],
     };
-    let closed = ends[0].is_none();
-    let (moved, deviation) = chosen
-        .offsets
-        .curve(from, to, closed)
-        .map_err(|error| failed(chosen.face(), error))?;
+    let [from, to] = order.map(|end| Foot {
+        t: range[end],
+        distance: offsets[end].distance,
+    });
+    let (moved, deviation) = if ends[0].is_none() {
+        chosen.offsets.curve(from, to, true)
+    } else {
+        chosen
+            .offsets
+            .curve_with_sides(from, to, order.map(|end| offsets[end].side))
+    }
+    .map_err(|error| failed(chosen.face(), error))?;
     let tol = floored_tolerance(larger_tolerance(edge.tolerance(), deviation));
     let (curve, t0, t1, along, pcurve) = edge_curve(surface, moved, (lo, hi));
     // `along`: whether the new curve runs from the lower parameter of the old one to the higher.
@@ -1511,7 +1545,7 @@ fn lateral_lanes(
                 moved,
             ))
         }
-        Lateral::Along { edge, end: which } => {
+        Lateral::Along { edge, end: which, .. } => {
             let (along, to) = growths.extent(*edge, *which);
             let on = world.edge(*edge);
             let own = on
