@@ -839,7 +839,13 @@ impl ExtrudeFeature {
             }
         };
         let space = source.space_contours(ctx.input());
-        let (frame, read_over) = self.curves_frame(ctx, &space)?;
+        let fallback = match &source {
+            CurveSource::Model { chains, curves } if chains.is_empty() && curves.len() == 1 => {
+                ctx.input().curve_at(curves[0]).projection_direction
+            }
+            _ => None,
+        };
+        let (frame, read_over) = self.curves_frame(ctx, &space, fallback)?;
         let bounds = space_box(&space, &Transform::IDENTITY);
         let (middle, normal) = (bounds.center(), frame.z());
         Ok(SheetProfile {
@@ -864,16 +870,23 @@ impl ExtrudeFeature {
     ///   contours enclose about it, each open one closed by its chord, is positive ([`enclosed_area`]): the sense of
     ///   the contours, which goes along with the curves under every rigid motion and turns over under a reflection.
     ///   The area is decided where it exceeds what the largest tolerance of the curves sweeps along their size.
+    ///   A profile in no plane with a known direction of construction uses that unit vector as its fallback,
+    ///   read over the plane across it as for a chosen direction.
     ///
     /// # Errors
     /// Those of [`ExtrudeFeature::chosen_direction`] and of [`course_plane`]; [`ParameterError::ProfileInNoPlane`]
-    /// without a direction for curves on one line, in no plane or at their tolerance from their plane;
+    /// for curves on one line or in no plane without a direction, or at their tolerance from their plane;
     /// [`ParameterError::ProfileWithoutSide`] for contours that enclose no area, or whose area does not converge.
     ///
     /// # Cost
     /// The samples and bounds of [`Plane::of_curves`]; without a direction an area per contour, with one for curves in
     /// no plane a box per piece.
-    fn curves_frame(&self, ctx: &mut Regeneration<'_>, space: &[SpaceContour]) -> Result<(Frame, bool), FeatureError> {
+    fn curves_frame(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        space: &[SpaceContour],
+        fallback: Option<Vec3>,
+    ) -> Result<(Frame, bool), FeatureError> {
         let parts: Vec<CurvePart<'_>> = space
             .iter()
             .flat_map(|c| &c.pieces)
@@ -891,24 +904,30 @@ impl ExtrudeFeature {
         let across = |origin: Vec3, normal: Vec3| {
             Frame::new(origin, normal, normal.any_perpendicular()).expect("a perpendicular is not parallel")
         };
+        let over = |given: Vec3| {
+            let ahead = if self.flip { -given } else { given };
+            let along = across(Vec3::ZERO, ahead);
+            let bounds = space_box(space, &along.to_world().inverse());
+            let middle = bounds.center();
+            let lowest = along
+                .to_world()
+                .apply_point(Vec3::new(middle.x, middle.y, bounds.min.z));
+            (across(lowest, given), true)
+        };
         if let Some(given) = self.chosen_direction(ctx)? {
             return Ok(match course_plane(&parts, given, size, tol)? {
                 CoursePlane::In(plane) => (across(plane.frame().origin(), plane.frame().z()), false),
-                CoursePlane::Off(_) => {
-                    let ahead = if self.flip { -given } else { given };
-                    let along = across(Vec3::ZERO, ahead);
-                    let bounds = space_box(space, &along.to_world().inverse());
-                    let middle = bounds.center();
-                    let lowest = along
-                        .to_world()
-                        .apply_point(Vec3::new(middle.x, middle.y, bounds.min.z));
-                    (across(lowest, given), true)
-                }
+                CoursePlane::Off(_) => over(given),
             });
         }
         let plane = match Plane::of_curves(&parts, &[]) {
             CurvesPlane::In(plane) => plane,
-            CurvesPlane::Straight { .. } | CurvesPlane::Off(_) | CurvesPlane::AtTolerance(_) => {
+            CurvesPlane::Off(_) => {
+                return fallback
+                    .map(over)
+                    .ok_or(FeatureError::Parameter(ParameterError::ProfileInNoPlane));
+            }
+            CurvesPlane::Straight { .. } | CurvesPlane::AtTolerance(_) => {
                 return Err(FeatureError::Parameter(ParameterError::ProfileInNoPlane));
             }
             CurvesPlane::Known(_) => unreachable!("no plane is offered as known"),

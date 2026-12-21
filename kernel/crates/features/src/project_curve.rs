@@ -478,7 +478,7 @@ impl ProjectCurveFeature {
         let name = self.header.name().clone();
         let evidence = evidence(ctx.input(), &projection, names, source.chain.is_closed());
         let exact = entry(ctx.input(), &name, &projection, &evidence)?;
-        let entry = match &self.rebuild {
+        let mut entry = match &self.rebuild {
             None => exact,
             Some(rebuild) => {
                 let (entry, reached) = rebuilt_entry(&name, &exact, &evidence, rebuild)?;
@@ -493,6 +493,7 @@ impl ProjectCurveFeature {
                 entry
             }
         };
+        entry.projection_direction = Some(self.signed(plane.frame().z()));
         ctx.state_mut().push_curve(entry);
         Ok(())
     }

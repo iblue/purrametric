@@ -100,6 +100,8 @@ pub struct CurveEntry {
     on: Vec<Option<PieceOnFace>>,
     fit: Option<CurveFit>,
     edit: Option<Arc<EditCurveReport>>,
+    /// The signed unit direction of a projection, established by Project Curve when generating its image.
+    pub(crate) projection_direction: Option<Vec3>,
 }
 
 impl CurveEntry {
@@ -221,6 +223,7 @@ impl CurveEntry {
             on,
             fit: None,
             edit: None,
+            projection_direction: None,
         })
     }
 

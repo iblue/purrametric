@@ -1,0 +1,19 @@
+description = "Extrude the nonplanar projection as a sheet along its projection direction without a separate axis."
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 26012.296443638017
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 4415.458570195295

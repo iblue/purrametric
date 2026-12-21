@@ -1,0 +1,120 @@
+{
+  "test": "bugs/extrude-a-curve-projected-onto-a-subdivision-surface",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Subd 1 · Body(Subd 1 / CageFace 1)",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 26012.296443638017,
+      "centroid": [
+        9.836164913978948,
+        -5.819106541851333,
+        4.854563492869856
+      ],
+      "min": [
+        -97.67394294018732,
+        -67.0953435883454,
+        -0.00001
+      ],
+      "max": [
+        117.34627276814521,
+        55.457130504642734,
+        9.709136985739711
+      ],
+      "faceNames": [
+        "Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 4415.458570195295,
+      "centroid": [
+        6.14133820628291,
+        1.1902397289986766e-8,
+        9.837188898038496
+      ],
+      "min": [
+        -80.07329120448041,
+        -42.36430546951156,
+        0.09582830346314135
+      ],
+      "max": [
+        92.35596761704623,
+        42.36430549331635,
+        19.578549492613853
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(ProjectCurve 1 ‹ProjectCurve 1: Piece, Around(Sketch 1 / Line 1, Sketch 1 / Arc 1, Sketch 1 / Arc 2, Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1))›)",
+        "Extrude 1 · Side(ProjectCurve 1 ‹ProjectCurve 1: Piece, Around(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 1, Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1))›)",
+        "Extrude 1 · Side(ProjectCurve 1 ‹ProjectCurve 1: Piece, Around(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Arc 2, Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1))›)",
+        "Extrude 1 · Side(ProjectCurve 1 ‹ProjectCurve 1: Piece, Around(Sketch 1 / Line 2, Sketch 1 / Arc 1, Sketch 1 / Arc 2, Subd 1 · Patch(Subd 1 / CageVertex 1, Subd 1 / CageFace 1))›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Subd 1",
+      "counters": {
+        "CurveEvaluations": 375,
+        "NewtonSolves": 3,
+        "Projections": 12,
+        "SurfaceEvaluations": 300
+      }
+    },
+    {
+      "feature": "ProjectCurve 1",
+      "counters": {
+        "BandParts": 80,
+        "CandidatePairs": 52,
+        "Classifications": 19,
+        "CurveEvaluations": 2543,
+        "CurveSurfaceIntersections": 28,
+        "FaceIntersections": 8,
+        "IsolationParts": 856,
+        "MarchingSteps": 160,
+        "NewtonSolves": 467,
+        "NewtonSteps": 670,
+        "NotConverged": 3,
+        "Projections": 436,
+        "QuadratureIntervals": 238,
+        "RootSteps": 542,
+        "SubdivisionPairs": 56,
+        "SurfaceEvaluations": 7164,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 4709,
+        "NewtonSolves": 31,
+        "NewtonSteps": 30,
+        "Projections": 142,
+        "QuadratureIntervals": 230,
+        "RootSteps": 2,
+        "SurfaceEvaluations": 1952
+      }
+    }
+  ]
+}
