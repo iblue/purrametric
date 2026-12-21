@@ -1,0 +1,12 @@
+description = "Turn one end of a hollow bracket through the opposite cap, keeping a chord across the cylindrical wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 47
+vertices = 30
+genus = 2
+volume = 177539.47833766867
+area = 38707.60994299258
+centroid = [-0.0000000000015752451302299546, -41.76437051535036, 12.404581943877384]

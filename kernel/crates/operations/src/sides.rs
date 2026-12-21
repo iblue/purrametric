@@ -58,6 +58,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MODEL_EXTENT, Vec3, classify,
     compare_with_tolerance, sqrt,
 };
+use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeRef, FaceId, FaceRef, Facing, VertexId, VertexRef, World};
 
@@ -537,6 +538,98 @@ fn against_sides(sides: &Sides<'_>, point: Vec3, tol: f64) -> Comparison {
         Comparison::Within
     } else {
         Comparison::Less
+    }
+}
+
+/// The image of a straight prism when just one end is tilted. The walls run along the old normal between
+/// two parallel caps. Continue them past the entire new plane and intersect with the material side of that
+/// plane, so the caps can meet across a nonconvex section or across a hole.
+///
+/// # Preconditions
+/// The images cover the solid. Their names distinguish the Body from each Face.
+///
+/// # Errors
+/// Returns None unless the solid has this form, the new cap still bounds it in the axial direction and
+/// both the extension and the cut succeed. The given solid stays in the World in either case.
+///
+/// # Cost
+/// One pass over the Faces, a parallel offset of one Face and a Boolean intersection with a plane.
+pub(crate) fn tilted_end(
+    world: &mut World,
+    body: BodyId,
+    images: &BTreeMap<FaceId, FaceImage>,
+    name: &dyn Fn(SkinCell<'_>) -> Name,
+) -> Option<Vec<BodyId>> {
+    let mut changed = images.iter().filter(|(_, image)| !image.is_identity());
+    let (&end, image) = changed.next()?;
+    if changed.next().is_some() || image.is_on_steps() {
+        return None;
+    }
+    let cap = world.face(end);
+    let axis = plane_of(cap)?.frame().z() * cap.facing().normal_sign();
+    let (surface, facing) = image.surface_of(cap)?;
+    let Surface::Plane(plane) = &surface else { return None };
+    let front = plane.frame().z() * facing.normal_sign();
+    let bounds = faces_space_box(world.body(body).faces());
+    let size = bounds.diagonal();
+    match axis.side_within(front, size, LINEAR_RESOLUTION) {
+        Comparison::Greater => {}
+        Comparison::Less | Comparison::Within => return None,
+    }
+    if axis.is_parallel_within(front, size, LINEAR_RESOLUTION) {
+        return None;
+    }
+    // Move the old cap by the greatest axial reach from the box to the plane plus a box diagonal.
+    // The excess keeps the temporary cap wholly beyond the cut even at a corner of the box.
+    let reach = (plane.frame().origin().dot(front) - bounds.extent_along(front).0) / front.dot(axis);
+    let distance = reach + size;
+    match classify(distance, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => return None,
+        Comparison::Greater => {}
+    }
+    let shift = axis * distance;
+    let cube = Cube::about(bounds.union(&Box3::new(bounds.min + shift, bounds.max + shift)))?;
+    let extent = size + distance;
+    let mut opposite = false;
+    for face in world.body(body).faces().filter(|f| f.id() != end) {
+        match face.surface() {
+            Surface::Plane(wall) => {
+                let outward = wall.frame().z() * face.facing().normal_sign();
+                if axis.is_perpendicular_within(outward, extent, LINEAR_RESOLUTION) {
+                    continue;
+                }
+                if opposite || !axis.is_same_direction_within(-outward, extent, LINEAR_RESOLUTION) {
+                    return None;
+                }
+                opposite = true;
+            }
+            Surface::Cylinder(wall) if axis.is_parallel_within(wall.frame().z(), extent, LINEAR_RESOLUTION) => {}
+            _ => return None,
+        }
+    }
+    if !opposite {
+        return None;
+    }
+    let cap_name = name(SkinCell::Face(end, cap.name()));
+    let rest = name(SkinCell::Body);
+    let extend = |id| {
+        if id == end {
+            FaceImage::offset(distance)
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let extended = crate::skin::solid_skin(world, body, extend, name).ok()??.body;
+    let Some(Side::Behind(sheet)) = side_of(world, &surface, facing, cube, &cap_name, &rest, &rest) else {
+        world.remove_body(extended);
+        return None;
+    };
+    match boolean(world, extended, &[sheet], BoolOp::Intersect) {
+        Ok(done) => Some(done.bodies),
+        Err(_) => {
+            remove_all(world, &[extended, sheet]);
+            None
+        }
     }
 }
 
@@ -1317,7 +1410,7 @@ impl UnionReading {
         name: &dyn Fn(SkinCell<'_>) -> Name,
     ) -> Option<UnionReading> {
         let solid = world.body(body);
-        let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
+        let bounds = faces_space_box(solid.faces());
         let cube = Cube::about(bounds)?;
         let faces = pieces(world, body);
         let in_its_sides = faces.iter().enumerate().all(|(k, piece)| {
@@ -1795,7 +1888,7 @@ pub(crate) fn image_less_cuts(
     extent: Extent,
 ) -> Option<Vec<BodyId>> {
     let solid = world.body(body);
-    let bounds = solid.faces().map(|face| face.space_box()).reduce(|a, b| a.union(&b))?;
+    let bounds = faces_space_box(solid.faces());
     let cube = Cube::about(bounds)?;
     let faces: Vec<FaceId> = solid.faces().map(|face| face.id()).collect();
     let (held, cuts) = held_and_cut(world, &faces)?;
@@ -2105,6 +2198,34 @@ mod tests {
             assert!((volume(&world, one) - volume(&world, body)).abs() < 1e-7 * volume(&world, body));
             assert_valid(&mut world, one);
         }
+    }
+
+    #[test]
+    fn trimming_a_prism_at_a_tilted_end_agrees_with_intersecting_its_sides() {
+        // A column five radii long keeps its full section under a shallow tilt and loses part of
+        // the opposite cap under a steep one. A turn past a right angle leaves it open.
+        const SHALLOW: f64 = 20.0;
+        const STEEP: f64 = 80.0;
+        const OPEN: f64 = 95.0;
+        // Two independent Boolean constructions must agree within a tenth of a part per million.
+        const RELATIVE_VOLUME: f64 = 1e-7;
+        let mut world = World::new();
+        let (body, end) = column(&mut world);
+        for angle in [SHALLOW, STEEP] {
+            let map = images(&world, body, &[end], &FaceImage::moved(turned(&world, end, angle)));
+            let cut = tilted_end(&mut world, body, &map, &keep).expect("one end of a straight column");
+            let sides = image_as_union(&mut world, body, &map, &keep, Extent::Bounded).expect("bounded sides");
+            let ([a], [b]) = (&cut[..], &sides[..]) else {
+                panic!("each construction gives one solid");
+            };
+            assert_eq!(counts(&world, *a), counts(&world, *b));
+            assert!((volume(&world, *a) - volume(&world, *b)).abs() < RELATIVE_VOLUME * volume(&world, *b));
+            assert_valid(&mut world, *a);
+        }
+        let open = images(&world, body, &[end], &FaceImage::moved(turned(&world, end, OPEN)));
+        assert!(tilted_end(&mut world, body, &open, &keep).is_none());
+        let parallel = images(&world, body, &[end], &FaceImage::offset(LINEAR_RESOLUTION));
+        assert!(tilted_end(&mut world, body, &parallel, &keep).is_none());
     }
 
     #[test]

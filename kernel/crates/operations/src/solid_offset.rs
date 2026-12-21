@@ -1769,7 +1769,9 @@ fn decomposed(
     // out of it.
     match by_pieces {
         Ok(Some(result)) => Ok(Some(result)),
-        none => match sides::image_less_cuts(world, body, images, name, extent) {
+        none => match sides::tilted_end(world, body, images, name)
+            .or_else(|| sides::image_less_cuts(world, body, images, name, extent))
+        {
             Some(result) => Ok(Some(result)),
             None => none,
         },

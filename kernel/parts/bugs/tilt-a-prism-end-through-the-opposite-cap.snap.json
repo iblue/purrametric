@@ -1,0 +1,145 @@
+{
+  "test": "bugs/tilt-a-prism-end-through-the-opposite-cap",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 18,
+      "edges": 47,
+      "vertices": 30,
+      "genus": 2,
+      "volume": 177539.47833766867,
+      "area": 38707.60994299258,
+      "centroid": [
+        -1.5752451302299546e-12,
+        -41.76437051535036,
+        12.404581943877384
+      ],
+      "min": [
+        -79.57476525328437,
+        -65.20068665319523,
+        -17.659722468891644
+      ],
+      "max": [
+        79.5747652532844,
+        60.18652642727665,
+        33.00000000000001
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹Mirror 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 3)))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹MoveFace 1: Piece, Around(Extrude 1 · Side(Sketch 1 / Line 1))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 1) ‹MoveFace 1: Piece, Around(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))›",
+        "Extrude 1 · Side(Sketch 1 / Circle 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 2 · Side(Sketch 2 / Line 4))›",
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹Extrude 2: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 3)))›",
+        "Extrude 2 · Side(Sketch 2 / Line 1) ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Line 2), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1)))›",
+        "Extrude 2 · Side(Sketch 2 / Line 2)",
+        "Extrude 2 · Side(Sketch 2 / Line 3)",
+        "Extrude 2 · Side(Sketch 2 / Line 4)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Circle 1)))",
+        "Fillet 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 3)), Extrude 1 · Side(Sketch 1 / Circle 1) ‹Mirror 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 3), Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 3)))›))",
+        "Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Circle 1 Left)›), Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Mirror 1 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Circle 1 Left)›)))",
+        "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Circle 1 Left)›), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Mirror 1 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Circle 1 Left)›)))",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / Line 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 114,
+        "Projections": 17
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 549,
+        "Projections": 29,
+        "SurfaceEvaluations": 524
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 134,
+        "Classifications": 243,
+        "CurveEvaluations": 6408,
+        "CurveSurfaceIntersections": 66,
+        "FaceIntersections": 22,
+        "IsolationParts": 1580,
+        "LeafCopies": 18,
+        "Projections": 3734,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 2066,
+        "SurfaceIntersections": 22
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 32,
+        "CurveEvaluations": 1516,
+        "CurveSurfaceIntersections": 44,
+        "IsolationParts": 744,
+        "LeafCopies": 47,
+        "Projections": 260,
+        "RootSteps": 28,
+        "SurfaceEvaluations": 1074,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 56,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 1,
+        "MatrixRounds": 30,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 74,
+        "Classifications": 618,
+        "CurveEvaluations": 1786,
+        "CurveSurfaceIntersections": 38,
+        "FaceIntersections": 18,
+        "LeafCopies": 47,
+        "Projections": 1019,
+        "SurfaceEvaluations": 1672,
+        "SurfaceIntersections": 18
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "CandidatePairs": 637,
+        "Classifications": 1784,
+        "CurveEvaluations": 31589,
+        "CurveSurfaceIntersections": 230,
+        "FaceIntersections": 77,
+        "IsolationParts": 13626,
+        "LeafCopies": 131,
+        "NewtonSolves": 1374,
+        "NewtonSteps": 2031,
+        "NotConverged": 8,
+        "Projections": 9070,
+        "QuadratureIntervals": 224,
+        "RootSteps": 1356,
+        "SurfaceEvaluations": 24755,
+        "SurfaceIntersections": 126
+      }
+    }
+  ]
+}

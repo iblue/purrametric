@@ -923,6 +923,20 @@ The check is what makes the reading safe: a piece read wrongly is larger than it
 | a ball and a column standing on it, whose reading by features gives no image (fuzz layout 1/105: the end of a wide column partly in the ball) | the ball; the column with its start and end | the union of the moved ball or column with the other |
 | an L-shaped block | one piece: the Faces across the concave Edge hang together over the sides that both parts share | not taken, as above |
 
+#### A straight prism with a tilted end
+
+A prism may have a nonconvex section or holes. When the tilted end cuts the opposite end, two Edges formerly on different Loops of a wall can cross. A single section of the old wall may even become two Faces. The [construction for a tilted end](../kernel/crates/operations/src/sides.rs) applies when the skin and the readings by pieces or their union have given no result.
+
+| Conditions | Action |
+|---|---|
+| Exactly one end changes, it stays planar, its new outward normal still points along the original axis with a positive component, and the tilt is resolved | Check the remaining Faces. |
+| Exactly one opposite parallel cap and only planar or cylindrical walls parallel to the axis | Extend the moving end without tilting it, then intersect with the material side of the final plane. |
+| A stepped image, another moving Face, a wall with a different direction, no room for the extension, or a failed cut | Leave the other readings and their failures available. |
+
+Let **a** be the original outward normal, **n** the new outward normal and **p** a Point of the new plane. A Point **q** of the old cap reaches the plane at axial distance (**p** − **q**) · **n** / (**a** · **n**). The lower support value of the Body box along **n** bounds this distance from above. Adding the box diagonal places the temporary cap strictly beyond the cut. Wall directions must hold over the full extended size. The temporary Body and the sheet are consumed by the Boolean or removed on failure.
+
+This takes linear work in the Lanes to bound and recognize the prism, one parallel skin and one Boolean intersection with a plane. The temporary Body has the same walls as the prism. The new Face takes the name of the moved cap, with the usual disambiguation where a Face splits.
+
 #### A piece less the pieces cut out of it
 
 Signed off on 2026-12-12 by delegation of the user (the Move Face goal); found by the fuzz of Edit Face once its solids had a piece cut out, in the family of a notch over an Edge of a block (43 of its 194 cases failed where the general case builds). A notch is a pocket open to a side: its rim runs over the top and a side of the block and is no Loop of either, so it stands on no foot and is no feature; its Faces meet those of the block along convex Edges, so no cut along concave Edges takes it apart; and the block with the notch is no union of convex pieces. No reading took it apart, and wherever its skin failed the operation failed. A step, a slot open at one end and a groove across a Face are the same.
