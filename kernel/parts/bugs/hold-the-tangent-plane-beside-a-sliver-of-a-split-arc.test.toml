@@ -1,0 +1,37 @@
+description = "The same small return lies beside a tangent support when only the lower opening is filled."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 27
+vertices = 18
+genus = 0
+area = 38067.94712516384
+
+[[bodies]]
+name = "MeowNurbs 8 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 10.120779842391082
+
+[[bodies]]
+name = "MeowNurbs 9 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 46.865557626223634
+
+[[bodies]]
+name = "MeowNurbs 10 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 16.7972320528602

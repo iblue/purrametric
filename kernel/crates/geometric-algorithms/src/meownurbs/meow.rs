@@ -143,6 +143,18 @@ struct Smooth {
 }
 
 impl Smooth {
+    /// Share of a derivative released at a corner and whether the row has
+    /// the reduced weight. The spline blends values in the unit interval.
+    fn relief(&self, t: f64) -> (f64, bool) {
+        let share = pm_numerics::clamp_exact(self.at(t), 0.0, 1.0, "restore the convex range of the spline weights");
+        let reduced = pm_numerics::compare_exact(
+            share,
+            Policy::DEFAULT.relief_from,
+            "cutoff in the dimensionless row weights",
+        ) == std::cmp::Ordering::Greater;
+        (share, reduced)
+    }
+
     fn of(spans: usize, f: &dyn Fn(f64) -> f64) -> Smooth {
         let p = 5;
         let mut knots = vec![0.0; p + 1];
@@ -164,7 +176,8 @@ impl Smooth {
 }
 
 impl Setup<'_> {
-    /// The fill on one grid. Each pass reuses its factorization for at most `position_rounds`
+    /// The fill on one grid. A height fit uses one pass for all held derivatives.
+    /// Each pass reuses its factorization for at most `position_rounds`
     /// position corrections. A singular system terminates refinement on this grid.
     pub(super) fn solve(
         &self,
@@ -182,6 +195,16 @@ impl Setup<'_> {
         let k0 = meow_energy(grid, poly, energy);
         // the samples along the chain; the first of each piece its vertex
         let (samples, ts, hs) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
+        if height && self.top > Continuity::G0 {
+            let axis = dm.e1.cross(dm.e2);
+            if samples
+                .iter()
+                .filter_map(|s| s.nb)
+                .any(|(_, _, n)| n.is_perpendicular_within(axis, self.size, self.tol))
+            {
+                return Err(MeowFailure::ContinuityNotMet);
+            }
+        }
         let f = Fit {
             src,
             samples: &samples,
@@ -204,7 +227,18 @@ impl Setup<'_> {
             rows: Rows::new(grid.p),
             p: Vec::new(),
         };
-        m.pass(0, &tg, &soft, &none, &mut x)?;
+        let mut relieved = vec![false; samples.len()];
+        let misfit = m.misfits();
+        let first = if m.gradient {
+            for j in 1..=self.top.order() {
+                let blend = m.reliefs(j, &misfit);
+                m.height_targets(j, &blend, &mut tg, &mut soft, &mut relieved);
+            }
+            self.top.order()
+        } else {
+            0
+        };
+        m.pass(first, &tg, &soft, &none, &mut x)?;
         // the guides: from the natural fill, each sample's nearest point of it
         // (first the nearest of a grid of its points), then the fill with their
         // pull, the nearest points found again
@@ -213,13 +247,11 @@ impl Setup<'_> {
         if pull.any() {
             for _ in 0..GUIDE_ROUNDS {
                 gr = pull.rows(&m, &x);
-                m.pass(0, &tg, &soft, &gr, &mut x)?;
+                m.pass(first, &tg, &soft, &gr, &mut x)?;
             }
         }
-        let misfit = m.misfits();
-        let mut z: Vec<(f64, f64)> = vec![(0.0, 0.0); samples.len()];
-        let mut relieved: Vec<bool> = vec![false; samples.len()];
-        for j in 1..=self.top.order() {
+        let mut z = vec![(0.0, 0.0); if first < self.top.order() { samples.len() } else { 0 }];
+        for j in first + 1..=self.top.order() {
             let blend = m.reliefs(j, &misfit);
             let laid = Laid {
                 over_plane: matches!(self.over, Over::Plane),
@@ -274,6 +306,8 @@ struct Meow<'a> {
     sliver: Vec<bool>,
     along: Vec<f64>,
     rows: Rows,
+    /// A height fit with a held tangent plane has a further row per sample along the rim.
+    gradient: bool,
     w: Vec<f64>,
     vertex: Vec<bool>,
     /// Per sample the orders' weights, by the span where it lies.
@@ -377,6 +411,19 @@ impl<'a> Meow<'a> {
                 },
             );
         }
+        // A height field fixes the projected tangent. The slope along the
+        // Edge completes the two derivatives of the neighbouring tangent plane.
+        let gradient = energy.height && chain.iter().any(|e| e.continuity > Continuity::G0);
+        if gradient {
+            for s in samples {
+                let along = Op::Along {
+                    d: v2(s.d.y, -s.d.x),
+                    k: 1,
+                    scale: 1.0,
+                };
+                rows.push(&f.grid.at(s.uv, 1), along, Vec3::ZERO, 0.0);
+            }
+        }
         let mu = hs
             .iter()
             .map(|&h| {
@@ -399,6 +446,7 @@ impl<'a> Meow<'a> {
             sliver,
             along,
             rows,
+            gradient,
             w,
             vertex,
             mu,
@@ -458,7 +506,8 @@ impl<'a> Meow<'a> {
     /// One pass: the energy with the rows of the orders up to `upto`
     /// (`soft`: per sample and order the share of its weight its row has:
     /// less within a relief) and the guides' pull, solved for the three
-    /// coordinates or for the height alone (into x). Add the position residuals to their targets
+    /// coordinates or for the height alone (into x). Add the position
+    /// residuals and any fully held height derivatives' residuals to their targets
     /// until they meet the goal or exhaust this fit's correction budget.
     fn pass(
         &mut self,
@@ -479,22 +528,28 @@ impl<'a> Meow<'a> {
                 };
             }
         }
+        let normal = self.energy.height.then(|| self.f.dm.e1.cross(self.f.dm.e2));
+        let gradient = self.gradient;
+        if gradient {
+            for si in 0..n {
+                self.rows.w[4 * n + si] = self.rows.w[4 * si + 1];
+            }
+        }
         let layout = Layout::Scalar { band: self.k0.band() };
         let mut k = penalty_system(&self.k0, &[&gr.rows, &self.rows], grid, layout, 1.0, 0.0);
         k.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
-        let normal = self.energy.height.then(|| self.f.dm.e1.cross(self.f.dm.e2));
         let dimensions = if normal.is_some() { 1 } else { 3 };
         let coords = |p: &Vec3| {
             let components = normal.map_or([p.x, p.y, p.z], |n| [n.dot(*p), 0.0, 0.0]);
             components.into_iter().take(dimensions)
         };
-        let mut targets = Targets::new(
-            dimensions,
-            vec![
-                gr.p.iter().flat_map(coords).collect(),
-                tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect(),
-            ],
-        );
+        let mut rim: Vec<_> = tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect();
+        if gradient && let Some(axis) = normal {
+            rim.extend(self.f.samples.iter().map(|s| {
+                s.nb.map_or(0.0, |(_, _, nn)| self.f.dm.slope(v2(s.d.y, -s.d.x), nn, axis.dot(nn)))
+            }));
+        }
+        let mut targets = Targets::new(dimensions, vec![gr.p.iter().flat_map(coords).collect(), rim]);
         let goal = tol_of(self.f.size) * POSITION_GOAL;
         let limit = self.f.position_rounds;
         let rows = &self.rows;
@@ -517,6 +572,23 @@ impl<'a> Meow<'a> {
                         for (c, target) in coords(&tg[si][0]).enumerate() {
                             delta[c] = target - rows.value(grid, layout, 4 * si, &y[c]);
                             t.mu[1][(4 * si) * dimensions + c] -= delta[c];
+                        }
+                        if gradient {
+                            let held = self.order_of(si, upto);
+                            // Only enforce derivatives held in full. Those in
+                            // a corner relief remain soft through every round.
+                            for (order, index) in [(1, 4 * si + 1), (1, 4 * n + si), (2, 4 * si + 2), (3, 4 * si + 3)] {
+                                if order <= held
+                                    && pm_numerics::equal_exact(
+                                        &soft[si][order],
+                                        &1.0,
+                                        "discrete choice of full or relieved weight",
+                                    )
+                                {
+                                    let error = t.t[1][index] - rows.value(grid, layout, index, &y[0]);
+                                    t.mu[1][index] -= error;
+                                }
+                            }
                         }
                         worst = worst.max(Vec3::new(delta[0], delta[1], delta[2]).len());
                     }
@@ -684,6 +756,50 @@ impl<'a> Meow<'a> {
             .collect()
     }
 
+    /// Hold the height gradient and the higher normal derivatives in one pass.
+    /// The transverse velocity in the tangent plane is fixed by its projection.
+    /// Every derivative of higher order points along the height axis. At a
+    /// corner the residual of a target blended towards the same unknown is
+    /// the unblended residual times the remaining share of the target.
+    fn height_targets(
+        &self,
+        j: usize,
+        blend: &[Option<Smooth>],
+        tg: &mut [[Vec3; 4]],
+        soft: &mut [[f64; 4]],
+        relieved: &mut [bool],
+    ) {
+        let dm = self.f.dm;
+        let axis = dm.e1.cross(dm.e2);
+        for (i, s) in self.f.samples.iter().enumerate() {
+            if self.order_of(i, j) < j {
+                continue;
+            }
+            let (Some((f, uv, n)), Some(bl)) = (s.nb, &blend[s.piece]) else {
+                continue;
+            };
+            let projection = axis.dot(n);
+            let slope = dm.slope(s.d, n, projection);
+            let h = if j == 1 {
+                slope
+            } else {
+                let velocity = dm.e1 * s.d.x + dm.e2 * s.d.y + axis * slope;
+                let (second, third) = height_jet(self.f.src.surface_of(f), uv, velocity, tg[i][2], n);
+                if j == 2 {
+                    second / projection
+                } else {
+                    third / projection
+                }
+            };
+            tg[i][j] = axis * h;
+            let (b, reduced) = bl.relief(self.along[i]);
+            if reduced {
+                relieved[i] = true;
+                soft[i][j] = Policy::DEFAULT.relief_weight * (1.0 - b) * (1.0 - b);
+            }
+        }
+    }
+
     /// The targets of order j from the fill before (x): the derivative
     /// across laid (j = 1, `Laid`) or its part along the face's normal the
     /// face's term (2, 3), blended into the fill before's own within the
@@ -735,8 +851,8 @@ impl<'a> Meow<'a> {
                     }
                 }
             };
-            let beta = bl.at(self.along[si]).clamp(0.0, 1.0);
-            if beta > Policy::DEFAULT.relief_from {
+            let (beta, reduced) = bl.relief(self.along[si]);
+            if reduced {
                 relieved[si] = true;
                 soft[si][j] = Policy::DEFAULT.relief_weight;
             }
@@ -987,10 +1103,10 @@ struct FairingEnergy {
 impl Setup<'_> {
     /// A corner turning away from the interior forces the Surface to leave the rim
     /// on the outer side of the two tangent rays. Check that the fill has a single
-    /// plane domain and no slope constraints before trying a tensioned height field.
+    /// plane domain without a projection kink at a held slope.
     pub(super) fn turns_outward(&self) -> bool {
         use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, compare_with_tolerance};
-        self.top == Continuity::G0
+        (self.top == Continuity::G0 || self.kinks.is_empty())
             && matches!(self.over, Over::Plane)
             && self.loops.len() == 1
             && self.chain.iter().enumerate().any(|(i, a)| {

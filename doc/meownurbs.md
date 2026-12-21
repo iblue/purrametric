@@ -49,15 +49,26 @@ The unknowns are the control points of one tensor-product B-spline of degree p o
 
 **The wedge at a corner.** At a corner of the chain the fill's tangent plane is the plane of the two pieces' tangents, and the fill lies in one of the two wedges between them: the one under the chain's turn (convex) or the rest of the plane (reflex). The plane of the domain decides which: the fill takes the wedge the projected chain shows inside the domain. **Rule: of the two wedges the fill takes the one in which it stands farthest from folding over the faces beside, the one whose smallest dihedral angle with the faces beside the two pieces is the larger; a plane keeps of a corner at most the share of that angle that the wedge it shows keeps.** A face beside both pieces, whose tangent plane they span (the apex of a V of lines on a planar face), meets the fill at 0 in one wedge and at π in the other: a plane that shows the fill folded back over that face keeps nothing of the corner. Where no piece at the corner has a face beside (curves of a sketch), both wedges are open and the plane decides by the chain alone. This is the side of the face (section 2) at a vertex, where the plane of the domain and not the solver chooses the side.
 
-#### Position fills at reflex corners
+#### Projected fills at reflex corners
 
 The plane through the two tangents at an inward turn fixes the tangent plane of the fill. Even with G0 constraints only, an untensioned patch can continue that slope across much of the opening. The turn at the point of a V on a flat cap can push the fill beyond its guide. A short return can impose a twist over the rest of the sheet.
 
-Use a height field when one chain is projected on a plane, all its constraints are G0 and at least one joint turns farther than the corner threshold in space and toward the outside of the projected polygon. Use the ordinary energy above for a rectangle, a band, multiple chains, any higher continuity or a chain without such a turn.
+A reflex joint turns farther than the corner threshold in space and toward the outside of the projected polygon. The choice of fit uses the whole boundary.
+
+| Domain and constraints | First fit |
+|---|---|
+| A rectangle, a band, multiple chains or no reflex joint | Spatial |
+| One projected chain with a reflex joint and only G0 constraints | Height |
+| A reflex joint with higher continuity and a kink in the projection | Spatial |
+| One projected chain with a reflex joint, higher continuity and no kink | Height if the normal of every held support sample has a resolved component on the height axis, otherwise spatial |
 
 For the height field let N be the nominal starting span count and h = √A / N. Use the same third derivatives, weight the squared second derivatives by c / h² and add (c / h⁴) ∫∫ |∇height|². At spatial frequency 1 / h the tension and bending costs agree. Bending has the same ratio to variation there as on the scale of the whole untensioned fill. Refining a boundary interval keeps h fixed. A uniform scaling thus preserves the shape. The two in-plane coordinates are affine, represented exactly at the Greville points. This keeps the tension from drawing the parameter grid inwards.
 
 For a guide crossing width w, compare the two energies on one half wave of wave number k = π / w. Multiply the ordinary pull by (k⁴ + c k² / h² + c / h⁴) / (k⁴ + c k² / A). The guide retains its influence as the resistance to a broad deflection grows. Apply the same ratio to the boundary penalties at k = 1 / s, the inverse of the local span s. A boundary sample then has the same weight relative to bending on its own span before and after the energy change.
+
+With fixed projected coordinates, a held tangent plane determines the slope both along and across the rim. Holding only the transverse slope leaves the patch free to tilt along a very short return, even if it stays close to the rim in position. For a direction d lifted into the projection plane, height axis N and support normal n, the slope is −(d · n) / (N · n). This gives the transverse velocity in the tangent plane. The second derivative of the patch in that direction is parallel to N, so dividing its required normal component by N · n gives the height derivative. Its tangential component also gives the acceleration for the third derivative.
+
+All these targets are known before solving for the heights. One banded factorization on each grid holds all orders together, with another factorization for each update of guide positions. A held tangent plane adds one row per sample along the rim. The corrections for positions also correct fully held derivatives. A corner that releases a fraction b of a derivative blends the target into that same unknown, multiplying the residual by 1 − b and its squared weight by (1 − b)². These rows keep their reduced weight throughout the solve.
 
 The height field fixes the projected coordinates of every point. If that constraint prevents the fit from reaching the boundary within the local tolerance or producing a regular Surface, release the projected coordinates and fit the three spatial coordinates with the ordinary energy. This gives a narrow folded rim room for parameter correction. Keep the same deviation and continuity checks for the spatial solution.
 

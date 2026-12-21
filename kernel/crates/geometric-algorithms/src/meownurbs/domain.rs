@@ -20,6 +20,12 @@ pub(super) fn greville(knots: &[f64], p: usize, i: usize) -> f64 {
 }
 
 impl Domain {
+    /// Height derivative along `d` of the plane with normal `face`. The caller
+    /// establishes a resolved projection of that normal on the height axis.
+    pub(super) fn slope(&self, d: Vec2, face: Vec3, projection: f64) -> f64 {
+        -(self.e1 * d.x + self.e2 * d.y).dot(face) / projection
+    }
+
     /// The fill in space from the heights (relative to the plane's origin): the control points at their Greville points
     /// in the plane.
     pub(super) fn lift(&self, grid: &Grid, h: &[f64]) -> Vec<f64> {

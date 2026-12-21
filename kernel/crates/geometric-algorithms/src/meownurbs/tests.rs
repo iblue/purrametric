@@ -91,6 +91,45 @@ fn the_turn_of_a_position_fill_is_relative_to_the_interior() {
     }
 }
 
+/// The first Edge lies on the x axis. The neighbouring plane rises one unit
+/// per four along y. Its slope is required in the middle, clear of the two
+/// corners where the next Edge leaves that plane.
+#[test]
+fn the_height_of_a_notched_fill_takes_both_slopes_from_the_held_plane() {
+    const WIDTH: f64 = 10.;
+    const RISE: f64 = 0.25;
+    let (mut src, mut rim) = polygon(&[
+        Vec3::ZERO,
+        Vec3::X * WIDTH,
+        Vec3::new(WIDTH, WIDTH, 0.),
+        Vec3::new(WIDTH / 2., WIDTH / 2., 0.),
+        Vec3::Y * WIDTH,
+    ]);
+    let normal = Vec3::new(0., -RISE, 1.).normalize();
+    src.edges[0].beside = Some(MeowBeside {
+        face: 0,
+        surface: Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, normal, Vec3::X).expect("orthogonal axes"),
+        )),
+        outward: true,
+        pcurve: PCurve::Line2(Line2::new(v2(0., 0.), v2(1., 0.))),
+        along: false,
+    });
+    for order in [Continuity::G1, Continuity::G2, Continuity::G3] {
+        rim[0].continuity = order;
+        let loops = [rim.clone()];
+        let setup = Setup::new(&src, &loops).expect("a projected chain");
+        assert!(setup.turns_outward());
+        let fill = refine(&setup, &Guides::NONE, POSITION_ROUNDS, true).expect("a height graph");
+        let p = Vec3::X * (WIDTH / 2.);
+        let uv = setup.dm.at(p);
+        let d = fill.surface.derivatives(uv.x, uv.y, 2);
+        assert!((d.at(0, 0) - p).length() <= fill.tolerance);
+        let n = d.at(1, 0).cross(d.at(0, 1)).normalize();
+        assert!(n.cross(normal).length() < Policy::DEFAULT.g1_tol, "{order:?}: {n:?}");
+    }
+}
+
 #[test]
 fn a_square_of_lines_held_in_position_is_filled_flat() {
     let p = [

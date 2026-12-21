@@ -1,0 +1,46 @@
+description = "Fit the tangent planes of the selected sides and keep the whole parameter rectangle regular."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 6
+edges = 28
+vertices = 23
+genus = 0
+area = 1728.653085650889
+
+[[bodies]]
+name = "Sweep 4 · Body()"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 226.36576169232495
+
+[[bodies]]
+name = "Extrude 2 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 11 / Arc 1))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 8.653109723216325
+
+[[bodies]]
+name = "Extrude 2 · Body() ‹Extrude 2: Twin, Around(Extrude 2 · Side(Sketch 11 / Arc 2))›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 8.549028318553566
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 7
+vertices = 7
+genus = 0
+area = 46.79623694093667

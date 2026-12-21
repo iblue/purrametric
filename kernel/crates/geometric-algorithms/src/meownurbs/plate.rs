@@ -552,8 +552,7 @@ impl<'a> Plate<'a> {
                 0 => (s.p - self.dm.o).dot(nrm),
                 10 => {
                     let (_, _, fnrm) = s.nb.expect("a face beside");
-                    let world = self.dm.e1 * s.d.x + self.dm.e2 * s.d.y;
-                    -world.dot(fnrm) / m.nn * hs
+                    self.dm.slope(s.d, fnrm, m.nn) * hs
                 }
                 20 => z[m.sample].0 / m.nn * hs * hs,
                 _ => z[m.sample].1 / m.nn * hs * hs * hs,

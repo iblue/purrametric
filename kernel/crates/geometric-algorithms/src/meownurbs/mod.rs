@@ -275,6 +275,7 @@ pub struct MeowFill {
 /// up to about 6000 unknowns in a band of up to about 600. A position-only fill still outside the
 /// maximum local tolerance may repeat the refinement once with twice the position corrections.
 /// A reflex corner on a single projected boundary can add a scalar height fit before the spatial fit.
+/// Its projected coordinates are fixed, so one factorization handles all orders together.
 pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> Result<MeowFill, MeowFailure> {
     assert!(
         !loops.is_empty() && loops.iter().all(|l| !l.is_empty()),
