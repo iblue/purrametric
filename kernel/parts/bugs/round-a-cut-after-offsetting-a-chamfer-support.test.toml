@@ -1,0 +1,12 @@
+description = "Offset a round on a chamfer twice, cut across it with a cylinder and fillet the intersection."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 10
+edges = 9
+vertices = 0
+genus = 0
+volume = 49265.05952708419
+area = 48972.77024322053
+centroid = [0.000000007939391722672223, -4.869183795285842, 13.02712912402454]

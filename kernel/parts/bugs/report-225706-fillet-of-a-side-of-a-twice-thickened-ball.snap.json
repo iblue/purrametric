@@ -12,12 +12,12 @@
       "edges": 5,
       "vertices": 0,
       "genus": 0,
-      "volume": 38697.765454716995,
-      "area": 38880.075301514145,
+      "volume": 38697.76545504729,
+      "area": 38880.075301418605,
       "centroid": [
-        1.0351331821797818e-8,
-        1.2175897818979635,
-        12.96317860755541
+        1.0231592333782396e-8,
+        1.217589781569039,
+        12.963178607359987
       ],
       "min": [
         -40.85770561876122,
@@ -69,7 +69,7 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 2,
-        "CurveEvaluations": 2678,
+        "CurveEvaluations": 2140,
         "CurveSurfaceIntersections": 1,
         "FaceIntersections": 2,
         "IsolationParts": 889,
@@ -89,17 +89,17 @@
       "counters": {
         "BlendSections": 227,
         "Classifications": 4,
-        "CurveEvaluations": 2762,
+        "CurveEvaluations": 2972,
         "CurveSurfaceIntersections": 1,
         "Fits": 1,
-        "LeafCopies": 9,
+        "LeafCopies": 12,
         "MatrixRounds": 110,
-        "NewtonSolves": 499,
-        "NewtonSteps": 263,
+        "NewtonSolves": 501,
+        "NewtonSteps": 267,
         "NotConverged": 1,
-        "Projections": 33,
+        "Projections": 35,
         "RootSteps": 99,
-        "SurfaceEvaluations": 5294
+        "SurfaceEvaluations": 5651
       }
     },
     {
@@ -107,36 +107,37 @@
       "counters": {
         "BlendSections": 365,
         "Classifications": 6,
-        "CurveEvaluations": 6398,
+        "CurveEvaluations": 6041,
         "Fits": 1,
-        "LeafCopies": 10,
+        "LeafCopies": 15,
         "MatrixRounds": 179,
-        "NewtonSolves": 741,
-        "NewtonSteps": 393,
-        "SurfaceEvaluations": 14546
+        "NewtonSolves": 743,
+        "NewtonSteps": 395,
+        "Projections": 2,
+        "SurfaceEvaluations": 14558
       }
     },
     {
       "feature": "DeleteFace 2",
       "counters": {
         "CurveEvaluations": 3,
-        "LeafCopies": 13,
+        "LeafCopies": 15,
         "SurfaceEvaluations": 3
       }
     },
     {
       "feature": "Thicken 2",
       "counters": {
-        "BlendSections": 2472,
-        "CurveEvaluations": 41099,
-        "Fits": 2,
+        "BlendSections": 700,
+        "CurveEvaluations": 11682,
+        "Fits": 1,
         "LeafCopies": 7,
-        "MatrixRounds": 4066,
-        "NewtonSolves": 4952,
-        "NewtonSteps": 1879,
-        "Projections": 8,
-        "QuadratureIntervals": 1247,
-        "SurfaceEvaluations": 120365
+        "MatrixRounds": 178,
+        "NewtonSolves": 1410,
+        "NewtonSteps": 663,
+        "Projections": 10,
+        "QuadratureIntervals": 345,
+        "SurfaceEvaluations": 28971
       }
     },
     {
@@ -150,32 +151,33 @@
     {
       "feature": "Thicken 3",
       "counters": {
-        "BlendSections": 4148,
-        "CurveEvaluations": 57247,
+        "BlendSections": 696,
+        "CurveEvaluations": 11678,
         "Fits": 1,
         "LeafCopies": 6,
-        "MatrixRounds": 2661,
-        "NewtonSolves": 8304,
-        "NewtonSteps": 3355,
-        "Projections": 8,
-        "QuadratureIntervals": 1191,
-        "SurfaceEvaluations": 152926
+        "MatrixRounds": 178,
+        "NewtonSolves": 1402,
+        "NewtonSteps": 665,
+        "Projections": 10,
+        "QuadratureIntervals": 345,
+        "SurfaceEvaluations": 29826
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
-        "BlendSections": 3059,
+        "BlendSections": 503,
         "Classifications": 4,
-        "CurveEvaluations": 127007,
+        "CurveEvaluations": 21664,
         "CurveSurfaceIntersections": 1,
         "Fits": 1,
-        "LeafCopies": 8,
-        "MatrixRounds": 2543,
-        "NewtonSolves": 6133,
-        "NewtonSteps": 1884,
-        "Projections": 2,
-        "SurfaceEvaluations": 190387
+        "LeafCopies": 27,
+        "MatrixRounds": 347,
+        "NewtonSolves": 1021,
+        "NewtonSteps": 309,
+        "Projections": 45,
+        "RootSteps": 103,
+        "SurfaceEvaluations": 32755
       }
     }
   ]

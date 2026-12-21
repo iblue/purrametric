@@ -179,6 +179,10 @@ pub(crate) fn offset_over(
     if compare_exact(distance, 0.0, "a distance as given: exactly zero offsets nothing") == Ordering::Equal {
         return Ok(unmoved(surface.clone()));
     }
+    let general = || match offset_surface(surface, distance, parts)? {
+        Some(exact) => Ok(unmoved(exact)),
+        None => fitted_offset(surface, distance, region).map(SurfaceOffset::from_fit),
+    };
     let found = match surface {
         Surface::Plane(plane) => {
             let by = Transform::from_translation(plane.normal(0.0, 0.0) * distance);
@@ -209,17 +213,14 @@ pub(crate) fn offset_over(
         Surface::Offset(inner) => return offset_over(inner.base(), inner.distance() + distance, parts),
         Surface::Blend(blend) => match offset_round(surface, blend, distance, region)? {
             Some(round) => round,
-            None => SurfaceOffset::from_fit(fitted_offset(surface, distance, region)?),
+            None => general()?,
         },
         Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Straight(_) => match offset_surface(surface, distance, parts)? {
-            Some(exact) => unmoved(exact),
-            None => SurfaceOffset::from_fit(fitted_offset(surface, distance, region)?),
-        },
+        | Surface::Straight(_) => general()?,
     };
     // The offset of a closed form may end where the base does not: the apex of a cone moves along its axis.
     for part in parts {
@@ -699,7 +700,8 @@ mod tests {
     use pm_geometry::{Circle, Curve, Frame};
     use pm_numerics::{FIT_ACCURACY, Vec3, part_bound};
 
-    use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, circular, seeds};
+    use pm_geometry::test_support::blend_fixtures::{box_edge_as_data, chamfer, circular, rim_parts, seeds};
+    use pm_geometry::test_support::{check_fourth_derivatives, check_surface_derivatives};
 
     use super::*;
     use crate::blend_build::tests::tubes_in_a_t;
@@ -889,6 +891,36 @@ mod tests {
                 );
             }
             assert!(offset(&surface, 100.0 * away, region()).is_ok(), "{surface}");
+        }
+    }
+
+    #[test]
+    fn a_chamfer_on_a_curved_rim_carries_its_offset_over_the_same_sections() {
+        let (mantle, top, rim) = rim_parts();
+        let start = BlendStart::Edge(seeds(&mantle, &top, &rim, 0.5));
+        let bevel = BlendSurface::new(
+            BlendSupport::Surface(mantle, NormalSide::Negative),
+            BlendSupport::Surface(top, NormalSide::Negative),
+            chamfer(1.0, 0.5),
+            rim,
+            0.5,
+            2.0,
+            start,
+        )
+        .expect("a chamfer over the arc");
+        let surface = Surface::Blend(Arc::new(bevel));
+        assert!(surface.carries_offset());
+        assert!(!rim_blend().carries_offset());
+        // Strictly inside the fit, away from the knots where the third derivative can jump.
+        let region = Box2::new(Vec2::new(0.6, -1.0), Vec2::new(1.9, 1.0));
+        check_fourth_derivatives(&surface, 0.71, 0.4);
+        for distance in [-0.25, 0.25] {
+            let found = offset(&surface, distance, region).expect("a regular offset");
+            assert!(matches!(found.surface, Surface::Offset(_)));
+            assert_eq!(found.shift, Vec2::ZERO);
+            assert_eq!(found.deviation, 0.0);
+            check(&surface, &found, distance, region, LINEAR_RESOLUTION);
+            check_surface_derivatives(&found.surface, 0.71, 0.4);
         }
     }
 

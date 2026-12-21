@@ -996,10 +996,10 @@ impl Surface {
     /// regularity come, and it has no pole, where it has no normal from its first derivatives. False for the plane,
     /// the cylinder, the cone, the sphere and the torus, whose offsets are surfaces of their own types, for an offset
     /// surface, whose offset is that of its base, for a straight surface, which has no fourth derivatives (beyond its
-    /// box they would take the fifth of its base), and for a blend surface, whose offset is the round between the
-    /// offsets of its supports or a fit. A NURBS surface bounds its fourth derivatives over one piece at a time: the
-    /// bounds of an offset surface on it hold within a pair of knot intervals, and across a knot the offset has a
-    /// joint one order below that of the surface.
+    /// box they would take the fifth of its base), and for a blend surface with a circular or conic profile. A
+    /// chamfer carries an offset over its ruled sections. A NURBS surface bounds its fourth derivatives one piece
+    /// at a time. The bounds of its offset hold within a pair of knot intervals. At a knot the offset has a joint
+    /// one order below that of the surface.
     ///
     /// # Cost
     /// O(1) for the types that carry none; otherwise what the type needs to name its poles.
@@ -1025,9 +1025,9 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Offset(_)
-            | Surface::Straight(_)
-            | Surface::Blend(_) => false,
-            Surface::Nurbs(_)
+            | Surface::Straight(_) => false,
+            Surface::Blend(_)
+            | Surface::Nurbs(_)
             | Surface::Extrusion(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)

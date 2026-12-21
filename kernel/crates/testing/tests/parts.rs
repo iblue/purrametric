@@ -534,3 +534,36 @@ fn the_regions_of_paws_on_either_side_of_a_belly_cost_alike() {
     assert!(first.evaluations() <= counter_bound(PAWS_EVALUATIONS) as u64);
     assert!(triangles(&first).max(triangles(&second)) <= counter_bound(PAWS_TRIANGLES));
 }
+
+#[test]
+fn the_cut_and_its_round_stay_compact_after_repeated_offsets_of_a_chamfer_support() {
+    use pm_geometry::{Curve, Surface};
+
+    // Both the cut and the spine of the round use 1,008 control points. Allow a factor of two for changes
+    // in the subdivision of the intersection.
+    const MAX_CONTROL_POINTS: usize = 2 * 1_008;
+    let part = built("bugs/round-a-cut-after-offsetting-a-chamfer-support.part.json");
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let check = |curve: &Curve| {
+        if let Curve::Nurbs(spline) = curve {
+            let count = spline.points().len();
+            assert!(
+                count <= MAX_CONTROL_POINTS,
+                "the intersection uses {count} control points"
+            );
+        }
+    };
+    for edge in body.edges() {
+        check(edge.curve());
+    }
+    let mut rounds = 0;
+    for face in body.faces() {
+        if let Surface::Blend(round) = face.surface() {
+            check(round.edge());
+            rounds += 1;
+        }
+    }
+    // The two skins of the original round and the round on the cut.
+    assert_eq!(rounds, 3);
+}

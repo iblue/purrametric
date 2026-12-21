@@ -301,25 +301,27 @@ impl<P: VectorSpace> Pieces<P> {
     /// A binary search and O(degree · order) operations on P, no allocation; the points are written into the result
     /// as they are computed.
     pub fn derivatives_at(&self, t: f64, order: usize) -> [P; MAX_DERIVATIVE_ORDER + 1] {
+        self.derivatives_through(t, order)
+    }
+
+    /// The derivatives through `order` in the parameter of the spline. Entries above that order are zero.
+    /// The returned array has room for all requested derivatives, up to the degree of the pieces.
+    pub(crate) fn derivatives_through<const N: usize>(&self, t: f64, order: usize) -> [P; N] {
+        assert!(
+            order < N && order <= PIECE_DEGREE,
+            "the requested derivatives fit the result and degree"
+        );
         let (i, s, l) = self.local(t);
-        let piece = &self.pieces[i];
-        // The k-th derivative by t is that by s over l^k, l divided out k times.
-        let first = 1.0 / l;
-        let second = first / l;
-        let third = second / l;
-        let by_t = |k: usize, scale: f64| {
-            if k <= order {
-                power_derivative(piece, s, k) * scale
-            } else {
-                P::ZERO
+        let mut scale = 1.0;
+        std::array::from_fn(|k| {
+            if k > order {
+                return P::ZERO;
             }
-        };
-        [
-            power_derivative(piece, s, 0),
-            by_t(1, first),
-            by_t(2, second),
-            by_t(3, third),
-        ]
+            if k > 0 {
+                scale /= l;
+            }
+            power_derivative(&self.pieces[i], s, k) * scale
+        })
     }
 
     /// The piece that holds t ([`Pieces::piece`]), the local parameter s of t in it and its length in t.

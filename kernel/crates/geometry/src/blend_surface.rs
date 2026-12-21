@@ -3885,6 +3885,27 @@ impl SurfaceEval for BlendSurface {
         })
     }
 
+    /// A chord is linear across the section and quintic along the fit.
+    fn has_fourth_derivatives(&self) -> bool {
+        matches!(self.profile(), SectionProfile::Chord)
+    }
+
+    /// For S(u,v) = M(u) + v X(u) only the fourth derivative in u and the mixed third in u and first in v remain.
+    fn fourth_derivatives(&self, u: f64, v: f64) -> Option<[Vec3; crate::FOURTH_DERIVATIVES]> {
+        if !self.has_fourth_derivatives() {
+            return None;
+        }
+        let (chunk, at) = self.located(u);
+        let [_, _, _, third, fourth] = chunk.shape.derivatives_through(at, 4);
+        Some([
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::ZERO,
+            self.placement.apply_vector(third.x),
+            self.placement.apply_vector(fourth.centre + fourth.x * v),
+        ])
+    }
+
     /// ∂uⁱ ∂vʲ S = δⱼ₀ · M⁽ⁱ⁾ + a⁽ʲ⁾(v) · X⁽ⁱ⁾ + b⁽ʲ⁾(v) · Y⁽ⁱ⁾ with the profile (a, b), at most δⱼ₀ · |M⁽ⁱ⁾| +
     /// √(a⁽ʲ⁾² + b⁽ʲ⁾²) · √(|X⁽ⁱ⁾|² + |Y⁽ⁱ⁾|²) by the inequality of Cauchy and Schwarz, the first factor bounded over the range
     /// of v of `region` ([`SectionProfile::reaches`]): 1 on a circle (cos² + sin² = 1); on a chord S = M + v · X, so
