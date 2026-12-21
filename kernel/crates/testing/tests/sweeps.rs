@@ -125,6 +125,101 @@ fn volume_accuracy(point: &SweepPoint) -> f64 {
     MASS_TARGET * diagonal * diagonal * diagonal
 }
 
+/// Sample only the trimmed part of the last sheet. Eighty intervals resolve the short
+/// return across the narrow opening and include the symmetry line of the larger fill.
+fn sampled_fill(name: &str) -> Vec<(pm_numerics::Vec3, f64)> {
+    use pm_face_algorithms::{Containment, prelude::*};
+    use pm_geometry::SurfaceEval;
+    const INTERVALS: usize = 80;
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let part = runner.regenerated(&part_test(name)).expect("the fill builds");
+    let model = part.current();
+    let sheet = model
+        .world()
+        .body(*model.bodies().last().expect("the fill adds a sheet"));
+    let face = sheet.faces().next().expect("one filled Face");
+    let Surface::Nurbs(s) = face.surface() else {
+        panic!("a NURBS fill")
+    };
+    let r = s.knot_range();
+    let mut samples = Vec::new();
+    for i in 0..=INTERVALS {
+        for j in 0..=INTERVALS {
+            let u = r.min.x + (r.max.x - r.min.x) * (i as f64 / INTERVALS as f64);
+            let v = r.min.y + (r.max.y - r.min.y) * (j as f64 / INTERVALS as f64);
+            if face.classify(Vec2::new(u, v)) == Containment::Outside {
+                continue;
+            }
+            let d = face.surface().derivatives(u, v, 2);
+            let k = d.fundamental_forms().expect("regular sheet").principal();
+            samples.push((d.at(0, 0), k.k1.abs().max(k.k2.abs())));
+        }
+    }
+    assert!(!samples.is_empty());
+    samples
+}
+
+/// The guide bows outward from the common x of the two ends of the rim.
+/// A half-strength pull should leave the middle between the chord and the guide.
+#[test]
+fn the_reflex_corner_does_not_pull_the_sheet_past_its_arc_guide() {
+    use pm_numerics::Vec3;
+    const CHORD: f64 = 81.663_874_365_782_09;
+    const CROWN: f64 = 84.143_114_645_868_7;
+    const HALF_HEIGHT: f64 = 17.5;
+    let at_middle = |name| {
+        let fill = sampled_fill(name);
+        let middle = Vec3::new(CHORD, 0., HALF_HEIGHT);
+        let mut nearest = f64::INFINITY;
+        let mut x = CHORD;
+        for (p, _) in fill {
+            assert!(p.x <= CROWN + LINEAR_RESOLUTION, "{p:?}");
+            let d = (p - middle).perpendicular_to(Vec3::X).length();
+            if d < nearest {
+                nearest = d;
+                x = p.x;
+            }
+        }
+        assert!(x > CHORD && x < CROWN, "x = {x}");
+        x
+    };
+    let half = at_middle("bugs/fill-a-symmetric-rim-with-a-reentrant-corner-and-an-arc-guide");
+    let full = at_middle("meownurbs/a-g0-fill-of-a-nose-leaves-the-apex-of-its-v-rim-outward");
+    assert!(full > half, "the middle must approach the guide as its pull increases");
+}
+
+/// The return is about 0.017 mm long. Its sharp turn must stay local. Over
+/// the patch the RMS curvature should be below that of a half-millimetre bend,
+/// the length scale of the next shortest boundary piece.
+#[test]
+fn the_short_return_does_not_twist_the_whole_fill() {
+    const BEND_RADIUS: f64 = 0.5;
+    let fill = sampled_fill("bugs/fill-a-narrow-opening-with-a-short-return-at-the-corner");
+    let mean_square = fill.iter().map(|(_, k)| k * k).sum::<f64>() / fill.len() as f64;
+    assert!(
+        sqrt(mean_square) * BEND_RADIUS < 1.,
+        "RMS curvature {}",
+        sqrt(mean_square)
+    );
+}
+
+/// The split rim and the gap beside the adjoining Edge describe the same
+/// opening. Its boundary heights lie between 60.20 and 64.77 mm. Even when
+/// the gap has to be found, the patch must stay within the enclosing whole
+/// millimetres of the boundary.
+#[test]
+fn closing_the_gap_beside_a_split_arc_keeps_the_patch_between_the_rim_heights() {
+    const RIM_HEIGHTS: std::ops::RangeInclusive<f64> = 60.0..=65.0;
+    for name in [
+        "bugs/fill-a-sliver-beside-a-split-arc",
+        "bugs/fill-to-an-interior-point-on-an-edge",
+    ] {
+        for (p, _) in sampled_fill(name) {
+            assert!(RIM_HEIGHTS.contains(&p.z), "{name} at {p:?}");
+        }
+    }
+}
+
 /// The half-turn reference selects one winding Edge after the twist changes. A round
 /// and a chamfer of this Edge each leave just two closed rims. On a notch the larger
 /// round passes the side Edge and consumes one more Face.

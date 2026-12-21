@@ -45,21 +45,21 @@
       "vertices": 6,
       "genus": 0,
       "volume": 0.0,
-      "area": 4070.3038094619305,
+      "area": 3923.3713940861458,
       "centroid": [
-        65.77644779453797,
-        7.146789506862206e-6,
-        6.514046194696032
+        71.40447701614822,
+        3.495443934298237e-10,
+        15.183163210982718
       ],
       "min": [
-        46.03017088264116,
-        -60.14105843603346,
-        -25.860801429653442
+        58.776244109591524,
+        -60.141056814538956,
+        -11.699547101264233
       ],
       "max": [
-        85.5227247064348,
-        60.141072729612475,
-        38.88889381904551
+        84.03270992270492,
+        60.141056815238045,
+        42.06587352322967
       ],
       "faceNames": [
         "MeowNurbs 1 · Face(Loft 1 · StartEdge(Sketch 1 / Arc 2), Loft 1 · EndEdge(Sketch 2 / Line 2), Mirror 1 · Copy(Loft 1 · StartEdge(Sketch 1 / Arc 2)), Mirror 1 · Copy(Loft 1 · EndEdge(Sketch 2 / Line 2)), Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)), Edge(Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / InterpolatingSpline 2)), Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))"

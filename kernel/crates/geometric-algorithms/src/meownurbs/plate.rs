@@ -28,7 +28,7 @@
     )
 )]
 
-use super::domain::{corners_of, fill_plane, four_sides, kinks_of, polys_of};
+use super::domain::{corners_of, fill_plane, four_sides, greville, kinks_of, polys_of};
 use super::dome::{dome_walls, ribbon};
 use super::spline_ls::{
     Assembler, Grid, Layout, Op, Region, Rows, Rule, Square, Squares, Sum, Targets, TensorGrid, alm, diag_mean,
@@ -599,7 +599,7 @@ impl<'a> Plate<'a> {
             k.factor().map_err(|_| MeowFailure::Singular)?;
             for round in 0..rounds {
                 if curved && round > 0 {
-                    jets.update(self.src, &samples, grid, &self.lift(grid, &h), self.size);
+                    jets.update(self.src, &samples, grid, &self.dm.lift(grid, &h), self.size);
                 }
                 let mut r = vec![0.0; n];
                 rows.add_rhs(grid, layout, wgt, &|i| target(i, &jets.z), &mut r);
@@ -648,24 +648,7 @@ impl<'a> Plate<'a> {
             },
         );
         h.clone_from(&met[0]);
-        Ok(self.finish(grid, self.lift(grid, &h), &samples, &ts))
-    }
-
-    /// The fill in space from the heights (relative to the plane's origin): the control points at their Greville points
-    /// in the plane.
-    fn lift(&self, grid: &Grid, h: &[f64]) -> Vec<f64> {
-        let nrm = self.dm.e1.cross(self.dm.e2);
-        let mut x = vec![0.0; grid.unknowns()];
-        for iu in 0..grid.cu {
-            for iv in 0..grid.cv {
-                let q = self.dm.e1 * greville(&grid.ku, grid.p, iu)
-                    + self.dm.e2 * greville(&grid.kv, grid.p, iv)
-                    + nrm * h[grid.at_scalar(iu, iv)];
-                let i = grid.idx(iu, iv, 0);
-                x[i..i + 3].copy_from_slice(&[q.x, q.y, q.z]);
-            }
-        }
-        x
+        Ok(self.finish(grid, self.dm.lift(grid, &h), &samples, &ts))
     }
 
     // ----- the dome -----
@@ -1124,11 +1107,6 @@ fn bend(piece: &pm_geometry::ChainPiece, t: f64) -> Vec3 {
         Some(tangent) => (d2 - tangent * d2.dot(tangent)) * (1.0 / speed2),
         None => Vec3::ZERO,
     }
-}
-
-/// The Greville point of control point i of a clamped knot vector of degree p: the mean of its p inner knots.
-fn greville(knots: &[f64], p: usize, i: usize) -> f64 {
-    (1..=p).map(|m| knots[i + m]).sum::<f64>() / p as f64
 }
 
 /// The control points of a grid over the domain (their Greville points inside the rim), indexed iu · cv + iv.

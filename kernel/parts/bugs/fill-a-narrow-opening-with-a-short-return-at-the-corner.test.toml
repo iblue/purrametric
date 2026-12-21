@@ -1,0 +1,19 @@
+description = "Fill the narrow opening left by four selected Edges and the short return between them. The slope forced by the return should remain local to the corner."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 31
+vertices = 19
+genus = 0
+area = 38139.61085154692
+
+[[bodies]]
+name = "MeowNurbs 12 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 2.3596088187516138

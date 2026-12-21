@@ -172,12 +172,14 @@ impl Setup<'_> {
         spans: &Spans,
         guides: &Guides,
         position_rounds: usize,
+        height: bool,
     ) -> Result<Solved, MeowFailure> {
         let (src, chain, next) = (self.src, self.chain.as_slice(), self.next.as_slice());
         let (dm, poly) = (&self.dm, &self.poly);
         let area = poly.area().abs().max(1e-300);
         // the energy: Gauss points per cell, inside the domain in full
-        let k0 = meow_energy(grid, poly, Policy::DEFAULT.plate / area);
+        let energy = FairingEnergy::new(height, area);
+        let k0 = meow_energy(grid, poly, energy);
         // the samples along the chain; the first of each piece its vertex
         let (samples, ts, hs) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
         let f = Fit {
@@ -190,7 +192,7 @@ impl Setup<'_> {
             size: self.size,
             position_rounds,
         };
-        let mut m = Meow::new(f, chain, next, poly, &ts, &self.kinks, k0);
+        let mut m = Meow::new(f, chain, next, poly, &ts, &self.kinks, k0, energy);
         // the targets per sample and order (relative to the domain's origin)
         let mut tg: Vec<[Vec3; 4]> = samples
             .iter()
@@ -279,6 +281,7 @@ struct Meow<'a> {
     /// Per piece the span at its first and at its last sample, and the shortest of its spans.
     spans: Vec<[f64; 3]>,
     k0: Banded,
+    energy: FairingEnergy,
 }
 
 impl<'a> Meow<'a> {
@@ -291,6 +294,7 @@ impl<'a> Meow<'a> {
         ts: &'a [f64],
         kinks: &[Vec2],
         k0: Banded,
+        energy: FairingEnergy,
     ) -> Meow<'a> {
         let (src, samples, hs) = (f.src, f.samples, f.hs);
         let spans: Vec<[f64; 3]> = (0..chain.len())
@@ -377,7 +381,8 @@ impl<'a> Meow<'a> {
             .iter()
             .map(|&h| {
                 std::array::from_fn(|o| {
-                    Policy::DEFAULT.weight / powi(h, 5)
+                    // The boundary penalty is set by derivatives on a span of length h.
+                    energy.stiffness_ratio(1.0 / h) * Policy::DEFAULT.weight / powi(h, 5)
                         * Policy::DEFAULT.order_weight[o]
                         * powi(Policy::DEFAULT.order_span * h, 2 * o)
                 })
@@ -399,6 +404,7 @@ impl<'a> Meow<'a> {
             mu,
             spans,
             k0,
+            energy,
         }
     }
 
@@ -452,7 +458,7 @@ impl<'a> Meow<'a> {
     /// One pass: the energy with the rows of the orders up to `upto`
     /// (`soft`: per sample and order the share of its weight its row has:
     /// less within a relief) and the guides' pull, solved for the three
-    /// coordinates (into x). Add the position residuals to their targets
+    /// coordinates or for the height alone (into x). Add the position residuals to their targets
     /// until they meet the goal or exhaust this fit's correction budget.
     fn pass(
         &mut self,
@@ -476,9 +482,14 @@ impl<'a> Meow<'a> {
         let layout = Layout::Scalar { band: self.k0.band() };
         let mut k = penalty_system(&self.k0, &[&gr.rows, &self.rows], grid, layout, 1.0, 0.0);
         k.factor().map_err(|_: SolveError| MeowFailure::Singular)?;
-        let coords = |p: &Vec3| [p.x, p.y, p.z];
+        let normal = self.energy.height.then(|| self.f.dm.e1.cross(self.f.dm.e2));
+        let dimensions = if normal.is_some() { 1 } else { 3 };
+        let coords = |p: &Vec3| {
+            let components = normal.map_or([p.x, p.y, p.z], |n| [n.dot(*p), 0.0, 0.0]);
+            components.into_iter().take(dimensions)
+        };
         let mut targets = Targets::new(
-            3,
+            dimensions,
             vec![
                 gr.p.iter().flat_map(coords).collect(),
                 tg.iter().flat_map(|t| t.iter().flat_map(coords)).collect(),
@@ -502,21 +513,21 @@ impl<'a> Meow<'a> {
                     }
                     let mut worst: f64 = 0.0;
                     for si in 0..n {
-                        let at = Vec3::new(
-                            rows.value(grid, layout, 4 * si, &y[0]),
-                            rows.value(grid, layout, 4 * si, &y[1]),
-                            rows.value(grid, layout, 4 * si, &y[2]),
-                        );
-                        let d = tg[si][0] - at;
-                        for c in 0..3 {
-                            t.mu[1][(4 * si) * 3 + c] -= d[c];
+                        let mut delta = [0.0; 3];
+                        for (c, target) in coords(&tg[si][0]).enumerate() {
+                            delta[c] = target - rows.value(grid, layout, 4 * si, &y[c]);
+                            t.mu[1][(4 * si) * dimensions + c] -= delta[c];
                         }
-                        worst = worst.max(d.len());
+                        worst = worst.max(Vec3::new(delta[0], delta[1], delta[2]).len());
                     }
                     worst > goal
                 },
             )
         };
+        if normal.is_some() {
+            self.f.dm.lift_into(grid, &y[0], x);
+            return Ok(());
+        }
         for (c, yc) in y.iter().enumerate() {
             for (i, v) in yc.iter().enumerate() {
                 x[i * 3 + c] = *v;
@@ -876,6 +887,7 @@ impl Pull {
             2.0,
             floor,
             pull,
+            m.energy,
         );
         out
     }
@@ -932,16 +944,17 @@ pub(super) fn guide_samples(guides: &Guides<'_>, o: Vec3, spacing: f64) -> Vec<(
 }
 
 /// Each guide's weight per length: `pull` over its length over the fill
-/// and the fourth power of the fill's width where it runs, both at least
+/// and the fourth power of the fill's width where it runs, scaled by the stiffness of the fill. Both are at least
 /// `floor`. `over(i)`: sample i's distance from the fill's nearer edge
 /// where it is over the fill; the width is `scale` times their largest.
-pub(super) fn guide_weights(
+fn guide_weights(
     pts: &[(Vec3, f64, usize)],
     guides: usize,
     over: &dyn Fn(usize) -> Option<f64>,
     scale: f64,
     floor: f64,
     pull: f64,
+    energy: FairingEnergy,
 ) -> Vec<f64> {
     (0..guides)
         .map(|gi| {
@@ -952,7 +965,7 @@ pub(super) fn guide_weights(
             let len: f64 = on.iter().map(|&(i, _)| pts[i].1).sum();
             let width = (scale * on.iter().map(|&(_, h)| h).fold(0.0, f64::max)).max(floor);
             if len > 0.0 {
-                pull / (len.max(floor) * powi(width, 4))
+                pull * energy.stiffness_ratio(std::f64::consts::PI / width) / (len.max(floor) * powi(width, 4))
             } else {
                 0.0
             }
@@ -960,10 +973,73 @@ pub(super) fn guide_weights(
         .collect()
 }
 
-/// meowNURBS's energy over the grid: the third derivatives and `plate` of
-/// the second, Gauss points per cell, inside the domain in full, outside at
+/// Weights of the squared derivatives of order two and one relative to order three.
+/// Only a position fill over a plane with a reflex corner has tension and solves for
+/// height alone. The projected coordinates then stay affine under the tension.
+#[derive(Clone, Copy)]
+struct FairingEnergy {
+    plate: f64,
+    tension: f64,
+    natural: f64,
+    height: bool,
+}
+
+impl Setup<'_> {
+    /// A corner turning away from the interior forces the Surface to leave the rim
+    /// on the outer side of the two tangent rays. Check that the fill has a single
+    /// plane domain and no slope constraints before trying a tensioned height field.
+    pub(super) fn turns_outward(&self) -> bool {
+        use pm_numerics::{ANGULAR_RESOLUTION, Comparison, classify, compare_with_tolerance};
+        self.top == Continuity::G0
+            && matches!(self.over, Over::Plane)
+            && self.loops.len() == 1
+            && self.chain.iter().enumerate().any(|(i, a)| {
+                let b = &self.chain[self.next[i]];
+                let incoming = a.along(self.src, range(self.src, a).1);
+                let outgoing = b.along(self.src, range(self.src, b).0);
+                let turn = incoming.angle_to(outgoing);
+                let sign = self.dm.direction(incoming).cross(self.dm.direction(outgoing));
+                compare_with_tolerance(turn, Policy::DEFAULT.corner_turn, ANGULAR_RESOLUTION) == Comparison::Greater
+                    && classify(sign, ANGULAR_RESOLUTION) == Comparison::Less
+            })
+    }
+}
+
+impl FairingEnergy {
+    /// Weights for a patch with this projected area. With tension the slope imposed
+    /// by a reflex corner decays over a base span.
+    fn new(height: bool, area: f64) -> Self {
+        let natural = Policy::DEFAULT.plate / area;
+        // At the nominal span h = sqrt(area) / SPANS_START, the ratio of bending to
+        // variation is the natural ratio at the patch scale. Tension equals bending there.
+        let spans = (SPANS_START * SPANS_START) as f64;
+        let plate = if height { natural * spans } else { natural };
+        let tension = if height { plate * spans / area } else { 0.0 };
+        Self {
+            plate,
+            tension,
+            natural,
+            height,
+        }
+    }
+
+    /// Ratio to the natural fill's stiffness at angular wavenumber `k`. Boundary
+    /// penalties follow the local inverse span, guide pulls a half wave across
+    /// the width available to the guide.
+    fn stiffness_ratio(self, k: f64) -> f64 {
+        if !self.height {
+            return 1.0;
+        }
+        let k2 = k * k;
+        (k2 * (k2 + self.plate) + self.tension) / (k2 * (k2 + self.natural))
+    }
+}
+
+/// meowNURBS's energy over the grid: the third derivatives, the plate's share of
+/// the second and the tension on the first. Gauss points per cell, inside the domain in full, outside at
 /// `Policy::outside_meow`; a trace of its scale on the diagonal.
-fn meow_energy(grid: &Grid, poly: &Loops2, plate: f64) -> Banded {
+fn meow_energy(grid: &Grid, poly: &Loops2, energy: FairingEnergy) -> Banded {
+    let plate = energy.plate;
     let tg = TensorGrid::new(grid, Rule::whole(grid.p, 3));
     let asm = Assembler::new(
         grid,
@@ -984,9 +1060,15 @@ fn meow_energy(grid: &Grid, poly: &Loops2, plate: f64) -> Banded {
         Square::of(2, 0, plate),
         Square::of(1, 1, 2.0 * plate),
         Square::of(0, 2, plate),
+        Square::of(1, 0, energy.tension),
+        Square::of(0, 1, energy.tension),
     ];
     let mut k0 = asm.energy(
-        &Squares(&squares),
+        &Squares(if energy.height {
+            &squares
+        } else {
+            &squares[..squares.len() - 2]
+        }),
         Layout::Scalar {
             band: grid.scalar_band(),
         },

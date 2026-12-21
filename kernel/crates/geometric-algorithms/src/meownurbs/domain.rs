@@ -14,6 +14,36 @@ use pm_numerics::{Comparison, acos, classify, cos, sin};
 
 use super::*;
 
+/// The Greville point of control point i of a clamped knot vector of degree p: the mean of its p inner knots.
+pub(super) fn greville(knots: &[f64], p: usize, i: usize) -> f64 {
+    (1..=p).map(|m| knots[i + m]).sum::<f64>() / p as f64
+}
+
+impl Domain {
+    /// The fill in space from the heights (relative to the plane's origin): the control points at their Greville points
+    /// in the plane.
+    pub(super) fn lift(&self, grid: &Grid, h: &[f64]) -> Vec<f64> {
+        let mut x = vec![0.0; grid.unknowns()];
+        self.lift_into(grid, h, &mut x);
+        x
+    }
+
+    /// Write a height field into the three-coordinate net of the same clamped grid.
+    /// The scalar net supplies one height per control point.
+    pub(super) fn lift_into(&self, grid: &Grid, h: &[f64], x: &mut [f64]) {
+        let nrm = self.e1.cross(self.e2);
+        for iu in 0..grid.cu {
+            for iv in 0..grid.cv {
+                let q = self.e1 * greville(&grid.ku, grid.p, iu)
+                    + self.e2 * greville(&grid.kv, grid.p, iv)
+                    + nrm * h[grid.at_scalar(iu, iv)];
+                let i = grid.idx(iu, iv, 0);
+                x[i..i + 3].copy_from_slice(&[q.x, q.y, q.z]);
+            }
+        }
+    }
+}
+
 /// Samples of a piece's length table.
 const SIDE_TABLE: usize = 256;
 
@@ -220,18 +250,25 @@ impl Wedges {
     }
 }
 
+impl FillEdge {
+    /// The tangent in the direction in which the boundary follows this piece at its parameter t.
+    pub(super) fn along(&self, src: &MeowSource, t: f64) -> Vec3 {
+        let tangent = src.tangent(self.edge, t);
+        if self.forward { tangent } else { -tangent }
+    }
+}
+
 /// Per piece, at the vertex where it starts: the [`Wedges`] of the fill there, None where neither piece has a face
 /// beside or the chain does not turn. Read only where the chain turns as a corner.
 ///
 /// # Cost
 /// Two normals and two tangents per piece.
 fn wedges_at_corners(src: &MeowSource, chain: &[FillEdge], prev: &[usize]) -> Vec<Option<Wedges>> {
-    let along = |fe: &FillEdge, t: f64| src.tangent(fe.edge, t) * if fe.forward { 1.0 } else { -1.0 };
     (0..chain.len())
         .map(|i| {
             let (a, b) = (&chain[prev[i]], &chain[i]);
             let (ta, tb) = (range(src, a).1, range(src, b).0);
-            let (t_in, t_out) = (along(a, ta).normalized()?, along(b, tb).normalized()?);
+            let (t_in, t_out) = (a.along(src, ta).normalized()?, b.along(src, tb).normalized()?);
             let m = t_in.cross(t_out).normalized()?;
             // across each piece in the convex wedge: toward the other piece
             [(a, ta, m.cross(t_in)), (b, tb, m.cross(t_out))]

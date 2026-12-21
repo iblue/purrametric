@@ -1,0 +1,19 @@
+description = "Fill the six Edges between the curved and straight ends of the shell. The middle of the fill should be drawn toward the guide and the corner must not pull the sheet past the crown of the guide."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 4
+edges = 16
+vertices = 12
+genus = 0
+area = 44014.278518773266
+
+[[bodies]]
+name = "MeowNurbs 3 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 3921.028474634023

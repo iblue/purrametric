@@ -62,6 +62,35 @@ fn net(s: &NurbsSurface, n: usize) -> Vec<Vec3> {
         .collect()
 }
 
+/// The five sides bound either a notch or a roof. Only the notch turns away
+/// from the interior. Both directions and both spatial scales give the same rule.
+#[test]
+fn the_turn_of_a_position_fill_is_relative_to_the_interior() {
+    const SCALES: [f64; 2] = [1., 100.];
+    for scale in SCALES {
+        for (height, reflex) in [(1., true), (3., false)] {
+            let mut rim = [
+                Vec3::ZERO,
+                Vec3::new(2., 0., 0.),
+                Vec3::new(2., 2., 0.),
+                Vec3::new(1., height, 0.),
+                Vec3::new(0., 2., 0.),
+            ]
+            .map(|p| p * scale);
+            for _ in 0..2 {
+                let (src, chain) = polygon(&rim);
+                let loops = [chain];
+                let s = Setup::new(&src, &loops).expect("a planar polygon");
+                assert_eq!(s.turns_outward(), reflex);
+                let fill = meow_fill(&src, &loops, &Guides::NONE).expect("planar fill");
+                assert!(fill.deviation <= fill.tolerance);
+                assert!(net(&fill.surface, 8).iter().all(|p| p.z.abs() <= LINEAR_RESOLUTION));
+                rim.reverse();
+            }
+        }
+    }
+}
+
 #[test]
 fn a_square_of_lines_held_in_position_is_filled_flat() {
     let p = [
