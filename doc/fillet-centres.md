@@ -423,3 +423,16 @@ A contact can enter a Face at a tangent runout, stay inside and still touch the 
 | A later hit, a different Edge, a resolved strip, or any other classification | Use the ordinary support transition rules. |
 
 The bound on strip width is the sum of the two contact distances to the guide at the same station. It uses the same Edge tolerance, minimum size and local tolerance limit as a terminal section. Checking the immediate neighbour needs at most one extra section sample and one Face classification per end and side, with constant extra storage.
+
+## A cliff at a shared section
+
+The two rolls at a joint must admit the same cross Curve within local tolerance. A roll constrained to run along a sharp Edge can place its contact too far from the section of its neighbour even when neither contact crosses a support boundary.
+
+| Result of the section check | Action |
+|---|---|
+| The shared section fits | Keep the rolls. |
+| A contact overflows a support | Report the crossing with the guide and the crossed Edge. |
+| The section exceeds tolerance, neither contact overflows, the guide changes over the same two supports, and exactly one of the four contacts rolls along a cliff chosen automatically | If notching is allowed, trace again with that Edge excluded from rolling. |
+| An explicit cliff, no eligible contact, multiple constrained contacts or a failed retry | Preserve the first failure. |
+
+Identifying a single constrained contact takes constant time and one optional Edge ID per builder. Each retry adds one distinct Edge to the exclusion list and costs another trace of the chains. The new trace must satisfy the same section and sewing checks.

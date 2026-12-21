@@ -1,0 +1,12 @@
+description = "Round the thickened wall where rolling along a sharp Edge separates adjacent sections."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 34
+edges = 88
+vertices = 56
+genus = 1
+volume = 30277.62150869275
+area = 15395.682601474167
+centroid = [-8.275109964951948, 33.46288008557432, -0.9136297043580861]

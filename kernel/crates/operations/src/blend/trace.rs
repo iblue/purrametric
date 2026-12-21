@@ -5009,6 +5009,15 @@ fn trace_guided(
     let (mut pieces, mut joints, cap_sections) = loop {
         let built = loop {
             match builder.loops(&traced, &ends, &sections, &spheres, &meets) {
+                Err(failure) if let Some(cliff) = builder.rejected_cliff => {
+                    if options.overflow.notch
+                        && !options.cliff_edges.contains(&cliff)
+                        && !options.no_roll_edges.contains(&cliff)
+                    {
+                        return Ok(Attempt::NoRoll(cliff, failure));
+                    }
+                    return Err(failure);
+                }
                 Err(failure @ (BlendError::NoCap(_) | BlendError::CannotExtend(..))) => {
                     let Some((i, k)) = builder.uncapped.take() else {
                         return Err(failure);
@@ -8711,6 +8720,9 @@ struct Builder<'w> {
     /// that stays on its support beyond the end of the chain and that nothing ends there. Set where the loops fail with
     /// [`BlendError::NoCap`] or [`BlendError::CannotExtend`] for that reason, taken by the fallback ([`SectionEnd`]).
     uncapped: Option<(usize, usize)>,
+    /// A single cliff used by just one of the two rolls that failed to share a section.
+    /// The caller can try a notch there if the choice of cliff was automatic.
+    rejected_cliff: Option<EdgeId>,
 }
 
 /// An interval of a cap beyond its wall, closed through material by an end Face. The segment belongs to the
@@ -8906,6 +8918,7 @@ impl<'w> Builder<'w> {
             bounded: BTreeMap::new(),
             tangent: BTreeSet::new(),
             uncapped: None,
+            rejected_cliff: None,
         }
     }
 
@@ -9188,12 +9201,11 @@ impl<'w> Builder<'w> {
                     let shared_use = piece.shared_section(u, &traced[j], t, curve, same);
                     closings[k] = vec![shared_use.clone()];
                     // Separate Edges can carry independently fitted rolls even on the same supports.
+                    let other = |side: usize| if same { side } else { 1 - side };
+                    let same_supports = (0..2).all(|side| piece.supports[side] == traced[j].supports[other(side)]);
                     let changes = piece.edge != traced[j].edge
-                        || (0..2).any(|side| {
-                            let other = if same { side } else { 1 - side };
-                            piece.supports[side] != traced[j].supports[other]
-                                || piece.rolls_on[side] != traced[j].rolls_on[other]
-                        });
+                        || !same_supports
+                        || (0..2).any(|side| piece.rolls_on[side] != traced[j].rolls_on[other(side)]);
                     // Where the curve ends at an apex, that is the end of this piece on the side of the fold too.
                     let end_at = |side: usize| match fold {
                         Some(f) if f.side == side => (f.position, piece.contact_tolerance(side)),
@@ -9220,7 +9232,18 @@ impl<'w> Builder<'w> {
                             });
                         return Err(match overflowed {
                             Some((edge, crossed)) => BlendError::Overflow(edge, crossed),
-                            None => BlendError::Unsupported(BlendUnsupported::Support(piece.edge, traced[j].edge)),
+                            None => {
+                                // When the guide changes over the same pair of supports, a single extra
+                                // constraint on one section can separate otherwise matching rolls.
+                                let mut cliffs = piece.rolls_on.into_iter().chain(traced[j].rolls_on).flatten();
+                                if piece.edge != traced[j].edge
+                                    && same_supports
+                                    && let (Some(cliff), None) = (cliffs.next(), cliffs.next())
+                                {
+                                    self.rejected_cliff = Some(cliff);
+                                }
+                                BlendError::Unsupported(BlendUnsupported::Support(piece.edge, traced[j].edge))
+                            }
                         });
                     }
                     if let Some(f) = fold {
