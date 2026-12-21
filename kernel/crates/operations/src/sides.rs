@@ -50,8 +50,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use pm_analysis::prelude::*;
-use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment, Convexity};
+use pm_geometric_algorithms::GeometricAlgorithmsSurface;
 use pm_geometry::{Circle, Coincidence, Curve, Frame, Implicit, Line, Plane, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
@@ -1702,6 +1703,68 @@ impl UnionReading {
         })
     }
 
+    /// Reattach the names of separate faces on a side taken once by [`intersection`]. An interior point of
+    /// each source face, carried by its image, identifies its piece only where the points and the output faces
+    /// correspond one to one. A split, a merger or an ambiguous point leaves the names of the construction.
+    ///
+    /// # Preconditions
+    /// `output` is the union built from this reading for `images`. The source faces still exist.
+    ///
+    /// # Cost
+    /// A comparison per pair of sides of each piece. Only a repeated side with distinct names needs a scan of
+    /// the output and a projection and a classification per pair of source and output faces on that side.
+    fn restore_side_names(&self, world: &mut World, images: &BTreeMap<FaceId, FaceImage>, output: &[BodyId]) {
+        let extent = || self.cube.diagonal();
+        let mut changes = BTreeMap::new();
+        for (faces, sides) in self.faces.iter().zip(&self.before) {
+            for (i, (surface, facing, first)) in sides.iter().enumerate() {
+                let same = |(s, f, _): &(Surface, Facing, Name)| have_one_side((surface, *facing), (s, *f), extent);
+                if sides[..i].iter().any(same) || !sides[i + 1..].iter().any(|side| same(side) && side.2 != *first) {
+                    continue;
+                }
+                let group: Vec<_> = faces.iter().zip(sides).filter(|(_, side)| same(side)).collect();
+                let Some((after, facing)) = images[&faces[i]].surface_of(world.face(faces[i])) else {
+                    continue;
+                };
+                let parts: Vec<_> = output
+                    .iter()
+                    .flat_map(|&body| world.body(body).faces())
+                    .filter(|face| {
+                        group.iter().any(|(_, side)| face.name() == &side.2)
+                            && have_one_side((&after, facing), (face.surface(), face.facing()), extent)
+                    })
+                    .collect();
+                if parts.len() != group.len() {
+                    continue;
+                }
+                let mut names = BTreeMap::new();
+                for (&id, (_, _, name)) in group {
+                    let image = &images[&id];
+                    let face = world.face(id);
+                    let Some((surface, _)) = image.surface_of(face) else {
+                        break;
+                    };
+                    let at = image.map().global(face.inner_point());
+                    let point = surface.eval(at.x, at.y);
+                    let mut owners = parts.iter().filter(|part| {
+                        let (uv, _) = part.surface().project(point, part.uv_box());
+                        point.coincides(part.point(uv), LINEAR_RESOLUTION) && part.classify(uv) == Containment::Inside
+                    });
+                    let Some(owner) = owners.next() else { break };
+                    if owners.next().is_some() || names.insert(owner.id(), name).is_some() {
+                        break;
+                    }
+                }
+                if names.len() == parts.len() {
+                    changes.extend(names);
+                }
+            }
+        }
+        for (id, name) in changes {
+            world.face_mut(id).set_name(name.clone());
+        }
+    }
+
     /// Whether the sides of the images of a piece leave a direction open ([`leave_a_direction_open`]): the image of
     /// that piece is no bounded solid, which no boolean is needed to tell.
     fn opens(&self) -> bool {
@@ -1781,10 +1844,11 @@ pub(crate) fn image_as_union(
         remove_all(world, &image);
         return None;
     }
-    if reading.after.len() < 2 || image.len() < 2 {
-        return Some(image);
+    if reading.after.len() >= 2 && image.len() >= 2 {
+        image = crate::solid_offset::combined(world, image[..1].to_vec(), image[1..].to_vec(), BoolOp::Unite).ok()?;
     }
-    crate::solid_offset::combined(world, image[..1].to_vec(), image[1..].to_vec(), BoolOp::Unite).ok()
+    reading.restore_side_names(world, images, &image);
+    Some(image)
 }
 
 /// Two faces of the solid `body` between which the solid `skin`, a skin of it under `images`, is not the image of
@@ -3687,40 +3751,73 @@ mod tests {
         }
     }
 
+    /// The lower block and a bar across its top, leaving two disjoint pieces of the top.
+    fn block_under_bar(world: &mut World, height: f64) -> BodyId {
+        let low = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, height));
+        let bar = block(world, 2, Vec3::new(-10.0, 15.0, 5.0), Vec3::new(50.0, 25.0, 20.0));
+        let [body] = united(world, &[bar], low)[..] else {
+            panic!("one solid");
+        };
+        name_all(world);
+        body
+    }
+
+    /// The two parts of the top of the lower block.
+    fn tops_under_bar(world: &World, body: BodyId, height: f64) -> Vec<FaceId> {
+        let tops: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|face| {
+                let uv = face.inner_point();
+                (face.normal(uv) - Vec3::Z).length() < 1e-9 && (face.point(uv).z - height).abs() < 1e-9
+            })
+            .map(|face| face.id())
+            .collect();
+        assert_eq!(tops.len(), 2);
+        tops
+    }
+
+    #[test]
+    fn separate_faces_of_one_side_retain_their_names_when_stationary_or_raised_together() {
+        let mut world = World::new();
+        let body = block_under_bar(&mut world, 10.0);
+        let tops = tops_under_bar(&world, body, 10.0);
+        let front = |world: &World, id| {
+            let face = world.face(id);
+            face.point(face.inner_point()).y < 15.0
+        };
+        // Name the two parts individually, as when a subsequent operation singles out one rim.
+        for &id in &tops {
+            let label = if front(&world, id) { 1 } else { 2 };
+            world.face_mut(id).set_name(Name::numbered(None, Token::Side, label));
+        }
+        for lift in [0.0, 2.0] {
+            let moving = images(&world, body, &tops, &FaceImage::offset(lift));
+            let made = image_as_union(&mut world, body, &moving, &keep, Extent::Bounded).expect("a union");
+            assert_eq!(made.len(), 1);
+            for id in tops_under_bar(&world, made[0], 10.0 + lift) {
+                let label = if front(&world, id) { 1 } else { 2 };
+                assert_eq!(world.face(id).name(), &Name::numbered(None, Token::Side, label));
+            }
+        }
+    }
+
     #[test]
     fn a_side_in_two_parts_of_which_one_moves_alone_has_no_reading_by_the_sides() {
         // The block from the origin to (40, 40, 10) with a bar across its top, from (−10, 15, 5) to (50, 25, 20): the
         // top of the block is in two parts, one side of it. Both raised by 2, the block is 12 high under the bar.
         // One raised alone, the block would have two tops: the intersection of its sides would keep the lower one and
         // lose the motion, so the solid is not read by its sides under these images.
-        let build = |world: &mut World, height: f64| {
-            let low = block(world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, height));
-            let bar = block(world, 2, Vec3::new(-10.0, 15.0, 5.0), Vec3::new(50.0, 25.0, 20.0));
-            let [body] = united(world, &[bar], low)[..] else {
-                panic!("one solid");
-            };
-            name_all(world);
-            body
-        };
         let mut world = World::new();
-        let body = build(&mut world, 10.0);
-        let tops: Vec<FaceId> = world
-            .body(body)
-            .faces()
-            .filter(|face| {
-                let uv = face.inner_point();
-                (face.normal(uv) - Vec3::Z).length() < 1e-9 && (face.point(uv).z - 10.0).abs() < 1e-9
-            })
-            .map(|face| face.id())
-            .collect();
-        assert_eq!(tops.len(), 2);
+        let body = block_under_bar(&mut world, 10.0);
+        let tops = tops_under_bar(&world, body, 10.0);
         let alone = images(&world, body, &tops[..1], &FaceImage::offset(2.0));
         assert!(UnionReading::of(&world, body, &alone, &keep).is_none());
         assert_eq!(image_as_union(&mut world, body, &alone, &keep, Extent::Bounded), None);
         let both = images(&world, body, &tops, &FaceImage::offset(2.0));
         let made = image_as_union(&mut world, body, &both, &keep, Extent::Bounded).expect("a union of pieces");
         let mut anew = World::new();
-        let general = build(&mut anew, 12.0);
+        let general = block_under_bar(&mut anew, 12.0);
         assert_same_census(&census(&world, &made), &census(&anew, &[general]));
     }
 

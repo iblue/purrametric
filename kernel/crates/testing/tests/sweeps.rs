@@ -1318,6 +1318,18 @@ fn compare_notched_bodies(pair: &mut [SweepPoint; 2]) {
 }
 
 #[test]
+fn the_rim_rounds_after_moving_the_cap_past_one_of_two_revolved_junctions() {
+    // Bracket the 3 mm rim and check both a small and a larger round on the same rebuilt solid.
+    const RADII: [f64; 5] = [0.1, 2.9, 3.0, 3.1, 4.0];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("bugs/round-one-of-two-junctions-after-moving-the-cap-of-a-revolve");
+    let rounds = runner
+        .sweep_fillet(&test, "Fillet 20", &RADII)
+        .expect("the round of the rebuilt rim");
+    assert_builds_following(&rounds, 1, Volume::Falls);
+}
+
+#[test]
 fn the_two_rounds_meet_on_the_intermediate_wall_at_the_tip_of_the_loft() {
     // At 2 mm the chains still have separate ends. Bracket the 3 mm round where they share a section.
     const RADII: [f64; 8] = [2.0, 2.5, 2.99, 3.0, 3.01, 3.5, 4.0, 5.0];

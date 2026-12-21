@@ -954,6 +954,16 @@ The check is what makes the reading safe: a piece read wrongly is larger than it
 | a ball and a column standing on it, whose reading by features gives no image (fuzz layout 1/105: the end of a wide column partly in the ball) | the ball; the column with its start and end | the union of the moved ball or column with the other |
 | an L-shaped block | one piece: the Faces across the concave Edge hang together over the sides that both parts share | not taken, as above |
 
+**Names on a shared side**
+
+An intersection uses an oriented Surface once even when several disjoint Faces lie on it. The resulting solid can still have an individual Face at each of those places. A later Fillet can refer to just one of them. After the union, carry one interior Point per original Face through its parameter map to its image Surface. Test each Point against the trimmed output Faces on the same side carrying one of the source names.
+
+| Match | Name |
+|---|---|
+| One original name on the side | Keep the name from the intersection. |
+| Equal numbers of input and output Faces, each Point strictly inside a different output Face | Restore each name to the Face containing its Point. |
+| Split, merger, lost Point, boundary contact, or ambiguous match | Keep the construction names for the entire group. |
+
 #### An inward cap that crosses the opposite rim
 
 A solid with two planar ends can have curved walls. When one end advances inward, the two rims may intersect on a wall. Continuing both complete rims would make a Loop cross itself. After the ordinary skin and the decomposition fail, use the wall whose Loop failed to distinguish the two kinds of motion.

@@ -1,0 +1,12 @@
+description = "Keep separate names on the two exposed pieces of the second Revolve. Fillet 18 rounds only the selected junction. Rebuild the tilted cap and finish both sides of the rim at 3 mm in Fillet 20."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 22
+edges = 56
+vertices = 36
+genus = 0
+volume = 9436078.11589278
+area = 365089.1596770193
+centroid = [20.369572474155582, -114.0087846314495, 54.76799081354724]
