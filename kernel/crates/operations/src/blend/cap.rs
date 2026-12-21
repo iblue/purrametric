@@ -2687,6 +2687,7 @@ impl PieceCap {
     ///
     /// # Preconditions
     /// The meetings are the unique crossings of the same two Edges in each band's own order.
+    /// Only the band at index `own` crosses both at one station.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if projection of the section fails.
@@ -2696,12 +2697,8 @@ impl PieceCap {
     pub(super) fn mitred_at_section(
         ends: [(usize, &TracedPiece, usize); 2],
         meetings: [[EdgeCrossing; 2]; 2],
+        own: usize,
     ) -> Result<Option<[PieceCap; 2]>, BlendError> {
-        let own = match meetings.map(|pair| same_parameter(pair[0].u, pair[1].u)) {
-            [true, false] => 0,
-            [false, true] => 1,
-            [true, true] | [false, false] => return Ok(None),
-        };
         let other = 1 - own;
         let section = ends[own].1;
         let mate = ends[other].1;

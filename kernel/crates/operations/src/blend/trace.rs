@@ -1905,6 +1905,16 @@ impl CreaseContacts {
         }))
     }
 
+    /// The band supplying the section, when only one crosses at a single station.
+    /// Two such bands require coincident contacts and the direct intersection.
+    fn section_owner(&self) -> Option<usize> {
+        match self.per_piece().map(|[a, b]| same_parameter(a.u, b.u)) {
+            [true, false] => Some(0),
+            [false, true] => Some(1),
+            [true, true] | [false, false] => None,
+        }
+    }
+
     /// The two crossings on each piece ordered by its own supports.
     fn per_piece(&self) -> [[EdgeCrossing; 2]; 2] {
         [self.first, self.sides.map(|s| self.second[s])]
@@ -4792,7 +4802,7 @@ fn trace_guided(
     if let Some((edge, failure)) = Trace::span(Span::BlendChangeSupports, Module::Operations, || {
         change_supports(
             world,
-            (options, chains),
+            (options, chains, &mitre_ends),
             &mut traced,
             &mut ends,
             &mut builder.crossings,
@@ -5308,7 +5318,7 @@ fn beyond_joints(
 /// those of [`walk_beyond`].
 fn change_supports(
     world: &World,
-    (options, chains): (&BlendOptions, &[Chain]),
+    (options, chains, partners): (&BlendOptions, &[Chain], &MitreEnds),
     traced: &mut Vec<TracedPiece>,
     ends: &mut Vec<[PieceEnd; 2]>,
     known: &mut BTreeMap<(usize, usize), ContactEvents>,
@@ -5369,10 +5379,24 @@ fn change_supports(
             }
         }
         let joined = joined_supports(world, traced, ends[i]);
-        let Changes { changes, crossings } = match asked.remove(&i) {
+        let mut events = match asked.remove(&i) {
             Some(known) => known,
             None => changes(world, (options, chains), (&traced[i], joined), false, along)?,
         };
+        if !events.changes.is_empty() {
+            let piece = &traced[i];
+            let chain = &chains[piece.chain];
+            for (k, end) in ends[i].iter().enumerate() {
+                if let PieceEnd::Open(v) = *end
+                    && !chain.section.is_chord()
+                    && ends_in_a_crease(world, piece.edge, v, chain.radius)
+                {
+                    let peer = partners.get(&(piece.edge, v)).copied();
+                    events.bound_at_crease(world, piece, (k, v), peer, (traced, ends))?;
+                }
+            }
+        }
+        let Changes { changes, crossings } = events;
         let Some(change) = first_change(&changes) else {
             // A piece that has yet to reach the end of its edge and leaves none of its supports before does not fit
             // there: its blend has no cross section beyond.
@@ -7823,6 +7847,20 @@ struct ContactEvents {
 }
 
 impl ContactEvents {
+    /// The unique Point crossing on an Edge of the support through `v`, in the given direction.
+    /// A hit at a Vertex has several Lanes and requires the general support walk.
+    fn crease_exit(&self, face: FaceRef<'_>, v: VertexId, direction: Transition) -> Option<f64> {
+        let mut hits = self.interior().filter(|x| {
+            x.kind == direction
+                && x.in_a_point()
+                && same_parameter(x.t0, x.t1)
+                && x.lanes.len() == 1
+                && face.lane_at(x.lanes[0].lane).edge().vertices().any(|w| w.id() == v)
+        });
+        let hit = hits.next()?;
+        hits.next().is_none().then_some(hit.t0)
+    }
+
     /// The crossings that can split the contact, in its original parameter order.
     fn interior(&self) -> impl Iterator<Item = &Crossing> {
         self.all
@@ -7839,6 +7877,64 @@ struct Changes {
     changes: Vec<Change>,
     /// The complete set of events on either side, with the ends of the piece marked.
     crossings: [ContactEvents; 2],
+}
+
+impl Changes {
+    /// Retain the rim crossings for an end section instead of walking onto the supports
+    /// beyond it. With another selected Edge across the crease a section must also be
+    /// available to both bands. A staggered pair needs the intermediate supports.
+    ///
+    /// # Preconditions
+    /// The chain ends at an open crease at `v`. The two arrays index the same pieces.
+    ///
+    /// # Errors
+    /// The crossing errors of [`CreaseContacts::between`].
+    ///
+    /// # Cost
+    /// One pass over both sets of contact events. For a paired end with a prospective
+    /// change, a scan of the pieces and the four contact crossings on the two creases.
+    fn bound_at_crease(
+        &mut self,
+        world: &World,
+        piece: &TracedPiece,
+        (k, v): (usize, VertexId),
+        peer: Option<EdgeId>,
+        (traced, ends): (&[TracedPiece], &[[PieceEnd; 2]]),
+    ) -> Result<(), BlendError> {
+        let direction = if k == 0 {
+            Transition::Entering
+        } else {
+            Transition::Leaving
+        };
+        let [Some(a), Some(b)] =
+            [0, 1].map(|s| self.crossings[s].crease_exit(world.face(piece.supports[s]), v, direction))
+        else {
+            return Ok(());
+        };
+        let exit = |c: &Change| c.is_plain() && c.kind == direction && same_parameter(c.t, [a, b][c.side]);
+        if !self.changes.iter().any(exit) {
+            return Ok(());
+        }
+        if let Some(edge) = peer {
+            let mut candidates = traced.iter().zip(ends).filter(|(other, pair)| {
+                other.edge == edge && pair.iter().any(|e| matches!(e, PieceEnd::Open(w) if *w == v))
+            });
+            let (Some((other, _)), None) = (candidates.next(), candidates.next()) else {
+                return Ok(());
+            };
+            let Some(creases) = piece.creases_to(world, other, v) else {
+                return Ok(());
+            };
+            let Some(contacts) = CreaseContacts::between(world, piece, other, creases)? else {
+                return Ok(());
+            };
+            if contacts.section_owner().is_none() && contacts.shared().is_none() {
+                return Ok(());
+            }
+        }
+        self.changes.retain(|c| !exit(c));
+        Ok(())
+    }
 }
 
 /// Where a contact curve of a piece crosses a smooth edge of its support.
@@ -9695,7 +9791,10 @@ impl<'w> Builder<'w> {
                         let pair = [(i, piece, k), (j, q, l)];
                         let caps = match contacts.shared() {
                             Some(points) => PieceCap::mitred_across(pair, points)?,
-                            None => PieceCap::mitred_at_section(pair, contacts.per_piece())?,
+                            None => match contacts.section_owner() {
+                                Some(own) => PieceCap::mitred_at_section(pair, contacts.per_piece(), own)?,
+                                None => None,
+                            },
                         };
                         let Some([at_i, at_j]) = caps else {
                             return Ok(false);

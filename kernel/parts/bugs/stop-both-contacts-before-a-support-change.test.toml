@@ -1,0 +1,12 @@
+description = "The Loft contact reaches a locally smooth part of the crease at 2 mm. Keep that crossing for the common section with the Sweep."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 45
+vertices = 25
+genus = 0
+volume = 343987.44636432605
+area = 64864.30229102421
+centroid = [0.06896947530576784, -61.97858448915872, -0.520529229453226]
