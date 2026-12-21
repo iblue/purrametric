@@ -124,8 +124,8 @@ pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, Se
 use definition::Chain;
 use pm_trace::{Counter, Module, Span, Trace};
 pub(crate) use reblend::{
-    BandChain, Joint, JointNames, LeftLane, SHARP_EDGE_REACH, Spine, Unblended, left_lanes, paths_of, unblend,
-    unblend_beside,
+    BandChain, Joint, JointNames, LeftLane, SHARP_EDGE_REACH, Spine, Unblended, left_lanes, paths_of, readable_at_ends,
+    unblend, unblend_beside,
 };
 pub(crate) use sheet::centre_side;
 use stitch::Sewn;

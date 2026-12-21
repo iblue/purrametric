@@ -1,0 +1,15 @@
+description = "Tilt the end of a rounded Loft by nine degrees and verify both layers of retained rounds from their ends."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 364274.73291552806
+area = 33577.87448172798
+centroid = [3.733435660761642, -0.00000000004959257630330811, 17.500120557671636]
+
+[budget.time_ms]
+"MoveFace 1" = 100

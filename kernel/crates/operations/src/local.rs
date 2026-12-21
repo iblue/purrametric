@@ -578,8 +578,8 @@ impl BlendsLeft {
     /// read ([`can_be_taken_out`]).
     ///
     /// # Cost
-    /// Nothing where no blend left met a moved face or lost a name. Otherwise a copy of the world and what taking
-    /// those blends out costs.
+    /// Nothing where no blend left met a moved face or lost a name. Otherwise one working copy for
+    /// the check through the band ends. If that is inconclusive, another copy for complete removal.
     fn read(&self, world: &World, result: &[BodyId]) -> bool {
         let blends = |body: BodyId| world.body(body).faces().filter(|face| face.blend().is_some());
         // A name beside the blend of a name is lost where no face of that name in the result has it beside it.
@@ -621,6 +621,9 @@ impl BlendsLeft {
             let Ok(layers) = layers(world, &taken) else {
                 return false;
             };
+            if crate::blend::readable_at_ends(world, &layers) {
+                return true;
+            }
             let mut copy = world.clone();
             let mut place = Place::of(body);
             layers

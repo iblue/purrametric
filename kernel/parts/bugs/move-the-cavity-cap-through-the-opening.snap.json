@@ -167,11 +167,11 @@
         "MatrixRounds": 340,
         "NewtonSolves": 20630,
         "NewtonSteps": 44621,
-        "NotConverged": 257,
+        "NotConverged": 18,
         "Projections": 6575,
         "QuadratureIntervals": 1004,
         "RootSteps": 1580,
-        "SubdivisionPairs": 128922,
+        "SubdivisionPairs": 1455,
         "SurfaceEvaluations": 1093496,
         "SurfaceIntersections": 71,
         "UncertainRegions": 2

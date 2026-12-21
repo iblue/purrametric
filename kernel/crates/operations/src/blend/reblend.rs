@@ -1752,6 +1752,25 @@ impl SharpRun {
     }
 }
 
+/// Scope of a sharp reconstruction. Only the complete search may supply geometry to an edit.
+/// The check through both ends is a sufficient condition for a band to remain readable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SharpSearch {
+    Complete,
+    ThroughEnds,
+}
+
+impl SharpSearch {
+    /// The full reach covers sharp wedges. A diameter suffices for a local check
+    /// when the ends and the path fit inside it.
+    fn reach(self, round: &Round) -> f64 {
+        match self {
+            Self::Complete => SHARP_EDGE_REACH * round.size,
+            Self::ThroughEnds => 2.0 * round.size,
+        }
+    }
+}
+
 /// The sharp edges under the blend `round` between its sharp vertices `ends`, none for a ring: the path of branches of
 /// the intersection of the surfaces of its supports from the first of those vertices to the second that runs the way
 /// the band does, one closed branch for a ring. The intersection comes in branches that end where a curve on one of the
@@ -1772,15 +1791,28 @@ impl SharpRun {
 /// # Cost
 /// One intersection of the two surfaces within the reach of the blend; the paths between the two vertices through
 /// its branches, per path two derivatives and per branch one projection of a point onto it.
-fn sharp_run(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> Option<SharpRun> {
-    sharp_run_in(world, round, ends, SHARP_EDGE_REACH * round.size)
-        .or_else(|| sharp_run_in(world, round, ends, 2.0 * round.size))
+fn sharp_run(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>, scope: SharpSearch) -> Option<SharpRun> {
+    if scope == SharpSearch::ThroughEnds && ends.is_none() {
+        return None;
+    }
+    let local = SharpSearch::ThroughEnds.reach(round);
+    match scope {
+        SharpSearch::ThroughEnds => sharp_run_in(world, round, ends, local, scope),
+        SharpSearch::Complete => sharp_run_in(world, round, ends, scope.reach(round), scope)
+            .or_else(|| sharp_run_in(world, round, ends, local, scope)),
+    }
 }
 
 /// Search the supports up to `reach` past their bounds. A failed search leaves the World unchanged.
 /// The local reach spans a diameter of the largest section, excluding distant continuations
 /// of the supports. The recovered path still has to meet both ends and run with the band.
-fn sharp_run_in(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>, reach: f64) -> Option<SharpRun> {
+fn sharp_run_in(
+    world: &mut World,
+    round: &Round,
+    ends: Option<[VertexId; 2]>,
+    reach: f64,
+    scope: SharpSearch,
+) -> Option<SharpRun> {
     let [a, b] = round.supports.map(|s| world.face(s));
     let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance());
     let search = SearchRegion {
@@ -1795,7 +1827,11 @@ fn sharp_run_in(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>, r
         touching: Vec::new(),
         ..Hints::default()
     };
-    let x = a.surface().intersect(b.surface(), &search, &hints, tol).ok()?;
+    let x = match scope {
+        SharpSearch::Complete => a.surface().intersect(b.surface(), &search, &hints, tol),
+        SharpSearch::ThroughEnds => a.surface().intersect_through(b.surface(), &search, &hints, tol),
+    }
+    .ok()?;
     let (within, _) = round.faces[round.faces.len() / 2];
     let contact = world
         .face(within)
@@ -2668,6 +2704,31 @@ fn read_beside(
 /// # Cost
 /// Per round its lanes, two intersections of an edge with a surface and one of two surfaces; per support its lanes.
 pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, FaceId> {
+    unblend_with(world, faces, SharpSearch::Complete)
+}
+
+/// Whether all layers can be taken out using just the branches through their sharp ends.
+/// A false result leaves the question open for a complete search.
+///
+/// # Preconditions
+/// Each layer contains blend Faces of one Body ordered from supporting layers to supported ones.
+///
+/// # Errors
+/// None. The original World is unchanged, including on an inconclusive search.
+///
+/// # Cost
+/// One temporary copy of the World and one removal per layer until a layer fails.
+/// Endpoints use the full search. The path between them is traced within one section diameter.
+pub(crate) fn readable_at_ends(world: &World, layers: &[Vec<FaceId>]) -> bool {
+    let mut copy = world.clone();
+    layers
+        .iter()
+        .rev()
+        .all(|layer| unblend_with(&mut copy, layer, SharpSearch::ThroughEnds).is_ok())
+}
+
+/// Remove the bands in one layer on the caller's working copy with the given search scope.
+fn unblend_with(world: &mut World, faces: &[FaceId], scope: SharpSearch) -> Result<Unblended, FaceId> {
     let out: BTreeSet<FaceId> = faces.iter().copied().collect();
     let ReadBlends { joints, rounds, chains } = read_bands(world, faces)?;
     let band_of: BTreeMap<FaceId, FaceId> = rounds
@@ -2684,7 +2745,7 @@ pub(crate) fn unblend(world: &mut World, faces: &[FaceId]) -> Result<Unblended, 
     let mut sharp = BTreeMap::new();
     for round in rounds.values() {
         let ends = sharp_ends.get(&round.face).copied();
-        sharp.insert(round.face, sharp_run(world, round, ends).ok_or(round.face)?);
+        sharp.insert(round.face, sharp_run(world, round, ends, scope).ok_or(round.face)?);
     }
     // The round at a support or a vertex, for a failure there: the first of `faces` it borders.
     let bordering = |world: &World, face: FaceId| -> FaceId {
@@ -2935,7 +2996,15 @@ mod tests {
             .filter(|f| f.blend().is_some())
             .map(|f| f.id())
             .collect();
+        assert!(readable_at_ends(&world, std::slice::from_ref(&rounds)));
+        let mut local = world.clone();
+        let checked = unblend_with(&mut local, &rounds, SharpSearch::ThroughEnds).expect("both ends are known");
         let unblended = unblend(&mut world, &rounds).expect("a band between two supports");
+        assert_eq!(checked.spines.len(), unblended.spines.len());
+        assert_eq!(local.body(body).edges().count(), world.body(body).edges().count());
+        assert_eq!(local.body(body).faces().count(), world.body(body).faces().count());
+        assert!(local.check_topology(pm_topology::CheckScope::Operation).is_empty());
+        assert!((volume(&local, body) - volume(&world, body)).abs() < VOLUME_TARGET);
         assert_eq!(unblended.spines.len(), 1);
         assert!(world.check_topology(pm_topology::CheckScope::Operation).is_empty());
         assert_eq!(world.body(body).faces().count(), 6);
@@ -3189,6 +3258,10 @@ mod tests {
         let rounded = volume(&world, body);
         let ring = blends(&world, body);
         assert_eq!(world.face(ring[0]).loops().count(), 2, "a ring band");
+        assert!(
+            !readable_at_ends(&world, std::slice::from_ref(&ring)),
+            "a ring has no ends"
+        );
         let unblended = unblend(&mut world, &ring).expect("a ring between two supports");
         name_all(&mut world);
         assert!(world.deep_check(None).is_empty());

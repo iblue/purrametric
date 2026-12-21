@@ -152,27 +152,27 @@
     {
       "feature": "MoveFace 4",
       "counters": {
-        "BandParts": 371,
+        "BandParts": 0,
         "BlendSections": 22,
         "Classifications": 70,
-        "CurveEvaluations": 2067442,
+        "CurveEvaluations": 685062,
         "CurveSurfaceIntersections": 98,
         "FaceIntersections": 3,
         "Fits": 1,
         "IsolationParts": 4750,
         "LeafCopies": 156,
         "MarchingSteps": 3130,
-        "MatrixRounds": 2619,
-        "NewtonSolves": 85215,
-        "NewtonSteps": 198164,
-        "NotConverged": 1028,
+        "MatrixRounds": 0,
+        "NewtonSolves": 15486,
+        "NewtonSteps": 25973,
+        "NotConverged": 15,
         "Projections": 5938,
         "QuadratureIntervals": 1151,
         "RootSteps": 2973,
-        "SubdivisionPairs": 280348,
-        "SurfaceEvaluations": 2151149,
+        "SubdivisionPairs": 0,
+        "SurfaceEvaluations": 676734,
         "SurfaceIntersections": 21,
-        "UncertainRegions": 24
+        "UncertainRegions": 0
       }
     }
   ]
