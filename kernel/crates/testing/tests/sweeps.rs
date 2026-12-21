@@ -1442,7 +1442,11 @@ fn the_end_planes_touch_the_boss_as_it_rises_past_the_square_sections() {
     // These are the two axis heights after the rotation and before the downward shift, in sweep order.
     const HEIGHTS: [f64; 2] = [15.02201164007824, 15.022119980728183];
     // The cylinder no longer reaches the top contact at 12.55 mm. The square end clears it below the base.
-    const SHIFTS: [f64; 9] = [12.55, 12.99, 13.0, 13.01, 14.0, 14.9, 15.0, 15.02, 15.03];
+    // At 28 through 30 mm, extending the bands through the boss would pick up the opposite end of the block.
+    // The boss still cuts the guide at 30.5 mm and detaches before the shift reaches 31 mm.
+    const SHIFTS: [f64; 15] = [
+        12.55, 12.99, 13.0, 13.01, 14.0, 14.9, 15.0, 15.02, 15.03, 27.0, 27.99, 28.0, 29.0, 30.0, 30.5,
+    ];
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test("bugs/shift-a-cylindrical-boss-through-a-rounded-block");
     for pair in shifts_in_both_orders(&runner, &test, &SHIFTS) {

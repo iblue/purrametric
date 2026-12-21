@@ -111,6 +111,10 @@ Where one contact ends on a generator of an outward cylindrical wall and the oth
 
 The rim must lie in the plane over its full retained length. A competing cap, a shared section, and a mitre keep their own boundaries.
 
+### How far the search may cross a boss
+
+A straight guide between planar supports ends at a cylindrical boss. Suppose one straight contact reaches the same generator as the guide end and the other line misses the whole cylinder by more than the joint tolerance. No cylinder section can connect those contacts. Bound the extension at the guide Point nearest the axis, the midpoint of the chord inside the cylinder. The search can reach the generator but cannot run out the far side of the boss and take a distant wall as its cap. If the opposite contact meets the cylinder or its clearance is unresolved, keep the full search for a cap.
+
 ## A convex rim interrupted by a cut
 
 Two disjoint Edges of the same two Faces can end at opposite tips of a single cut. Each tip then has its own end section, and the original solid between the end sections limits the reach of each round. At larger radii those end sections can cross the cut or the two bands can meet past it. The material of the continuous round inside the original Body gives the common boundary even when part of the cut survives as a hole in the band.

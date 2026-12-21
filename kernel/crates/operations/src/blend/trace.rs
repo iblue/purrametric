@@ -867,6 +867,72 @@ pub(super) enum PiecePlace {
 }
 
 impl TracedPiece {
+    /// Limit an open end at a cylindrical boss to the near half of the chord cut out of its guide.
+    /// One straight contact meets the boss along the generator through the Vertex and the other misses
+    /// the entire cylinder. Extending beyond the axis can pick up the far wall of the same support or
+    /// the round on the other side. Neither can cap this end.
+    ///
+    /// # Preconditions
+    /// `v` is the Vertex at end `k` of the original guide. The piece has its initial contact Curves.
+    ///
+    /// # Cost
+    /// One pass over the incident Faces and constant work on lines.
+    fn limit_at_boss(&mut self, world: &World, k: usize, v: VertexId) {
+        if !self.convex
+            || self
+                .supports
+                .iter()
+                .any(|&id| !matches!(world.face(id).surface(), Surface::Plane(_)))
+        {
+            return;
+        }
+        let edge = world.edge(self.edge);
+        let Curve::Line(guide) = edge.curve() else { return };
+        let vertex = world.vertex(v);
+        let mut walls = vertex.faces().filter(|f| !self.supports.contains(&f.id()));
+        let Some(wall) = walls.next() else { return };
+        if walls.next().is_some() || wall.facing() != Facing::Outward {
+            return;
+        }
+        let Surface::Cylinder(boss) = wall.surface() else {
+            return;
+        };
+        let axis = Line::new(boss.frame().origin(), boss.frame().z());
+        let Some((middle, _)) = guide.closest_parameters(&axis) else {
+            return;
+        };
+        let (u, extension) = if k == 0 {
+            (edge.t0(), (self.range.0, edge.t0()))
+        } else {
+            (edge.t1(), (edge.t1(), self.range.1))
+        };
+        if !inside(extension.0, extension.1, middle) {
+            return;
+        }
+        let (mut meets, mut clears) = (false, false);
+        for contact in self.contacts.iter().flatten() {
+            let Curve::Line(line) = &contact.curve else { return };
+            let point = line.eval(u);
+            let tol = contact.tolerance() + vertex.tolerance();
+            if point.coincides(point.nearest_on_line(vertex.point(), axis.direction()), tol) {
+                meets = true;
+            } else if let Some((s, t)) = line.closest_parameters(&axis) {
+                let distance = (line.eval(s) - axis.eval(t)).length();
+                match compare_with_tolerance(distance, boss.radius(), tol) {
+                    Comparison::Greater => clears = true,
+                    Comparison::Less | Comparison::Within => return,
+                }
+            }
+        }
+        if meets && clears {
+            if k == 0 {
+                self.range.0 = middle;
+            } else {
+                self.range.1 = middle;
+            }
+        }
+    }
+
     /// The two distinct Edges separating the supports at the Vertex, ordered by side of this piece.
     /// No such pair exists when the pieces already share a support.
     fn creases_to(&self, world: &World, other: &Self, v: VertexId) -> Option<[EdgeId; 2]> {
@@ -4935,10 +5001,16 @@ fn trace_guided(
                 )?);
             }
         }
-        traced.push(Trace::span(Span::BlendPiece, Module::Operations, || {
+        let mut piece = Trace::span(Span::BlendPiece, Module::Operations, || {
             builder.piece(edge, c, &blends[i], ends[i], widths[i], extensions, cut)
-        })?);
-        step_blend_surface(world, edge, &traced[traced.len() - 1]);
+        })?;
+        for (k, end) in ends[i].into_iter().enumerate() {
+            if let PieceEnd::Open(v) = end {
+                piece.limit_at_boss(world, k, v);
+            }
+        }
+        step_blend_surface(world, edge, &piece);
+        traced.push(piece);
     }
     step_extended(world, &traced);
     if let Some((edge, failure)) = Trace::span(Span::BlendChangeSupports, Module::Operations, || {
