@@ -127,7 +127,15 @@ The rim must lie in the plane over its full retained length. A competing cap, a 
 
 ### How far the search may cross a boss
 
-A straight guide between planar supports ends at a cylindrical boss. Suppose one straight contact reaches the same generator as the guide end and the other line misses the whole cylinder by more than the joint tolerance. No cylinder section can connect those contacts. Bound the extension at the guide Point nearest the axis, the midpoint of the chord inside the cylinder. The search can reach the generator but cannot run out the far side of the boss and take a distant wall as its cap. If the opposite contact meets the cylinder or its clearance is unresolved, keep the full search for a cap.
+A straight guide between planar supports ends at a cylindrical boss. One straight contact reaches the same generator as the guide end. For both convex and concave rounds, measure the clearance of the other line from the cylinder.
+
+| Clearance at the nearest station | Bound on the extension |
+| --- | --- |
+| The line crosses the cylinder | Keep the full search for a cap. |
+| Within the joint tolerance and nearest the axis at the same station as the guide | Keep the station of tangency as a possible end. |
+| The line clears the cylinder | Stop at the station of the guide nearest the axis. |
+
+If the nearest stations differ in the tolerance case, keep the full search. The guide Point nearest the axis is the midpoint of the chord inside the cylinder. Searching through this Point includes the near side and excludes the far wall of the boss. The [inside corner of a rib](../kernel/parts/bugs/round-an-inside-corner-up-to-a-cylindrical-boss.test.toml) reaches tangency at a radius of 0.625 mm. At 1 mm the end Face closes against the generator before the opposite wall can intervene.
 
 ## A convex rim interrupted by a cut
 

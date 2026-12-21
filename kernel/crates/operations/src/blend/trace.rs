@@ -868,8 +868,9 @@ pub(super) enum PiecePlace {
 
 impl TracedPiece {
     /// Limit an open end at a cylindrical boss to the near half of the chord cut out of its guide.
-    /// One straight contact meets the boss along the generator through the Vertex and the other misses
-    /// the entire cylinder. Extending beyond the axis can pick up the far wall of the same support or
+    /// One straight contact meets the boss along the generator through the Vertex. The other
+    /// misses the cylinder or touches it at the limit. For either turn of the guide, a search
+    /// beyond the nearest station to the axis can pick up the far wall of the same support or
     /// the round on the other side. Neither can cap this end.
     ///
     /// # Preconditions
@@ -878,11 +879,10 @@ impl TracedPiece {
     /// # Cost
     /// One pass over the incident Faces and constant work on lines.
     fn limit_at_boss(&mut self, world: &World, k: usize, v: VertexId) {
-        if !self.convex
-            || self
-                .supports
-                .iter()
-                .any(|&id| !matches!(world.face(id).surface(), Surface::Plane(_)))
+        if self
+            .supports
+            .iter()
+            .any(|&id| !matches!(world.face(id).surface(), Surface::Plane(_)))
         {
             return;
         }
@@ -909,7 +909,7 @@ impl TracedPiece {
         if !inside(extension.0, extension.1, middle) {
             return;
         }
-        let (mut meets, mut clears) = (false, false);
+        let (mut meets, mut bounded) = (false, false);
         for contact in self.contacts.iter().flatten() {
             let Curve::Line(line) = &contact.curve else { return };
             let point = line.eval(u);
@@ -919,12 +919,19 @@ impl TracedPiece {
             } else if let Some((s, t)) = line.closest_parameters(&axis) {
                 let distance = (line.eval(s) - axis.eval(t)).length();
                 match compare_with_tolerance(distance, boss.radius(), tol) {
-                    Comparison::Greater => clears = true,
-                    Comparison::Less | Comparison::Within => return,
+                    Comparison::Less => return,
+                    // A tangent contact still has the nearest station available as its end.
+                    Comparison::Within => {
+                        if !guide.eval(s).coincides(guide.eval(middle), tol) {
+                            return;
+                        }
+                        bounded = true;
+                    }
+                    Comparison::Greater => bounded = true,
                 }
             }
         }
-        if meets && clears {
+        if meets && bounded {
             if k == 0 {
                 self.range.0 = middle;
             } else {

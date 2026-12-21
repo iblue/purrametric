@@ -1,0 +1,12 @@
+description = "Round the inner corner along an arc and its tangent sides. The end beside the cylindrical boss closes at the generator when its other contact clears the cylinder."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 43
+edges = 105
+vertices = 61
+genus = 3
+volume = 67.38778177099479
+area = 236.35596348905187
+centroid = [-0.021433376843167935, 0.232458907341206, 0.031189011958928647]

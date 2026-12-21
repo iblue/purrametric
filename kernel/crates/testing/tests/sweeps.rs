@@ -1042,6 +1042,31 @@ fn the_contact_of_a_round_follows_the_split_lower_rim_at_the_height_of_the_extru
 }
 
 #[test]
+fn the_inside_round_stops_at_the_near_side_of_the_boss_when_the_far_contact_clears_it() {
+    // The guide lies half a millimetre from the axis of the boss. The contact is
+    // tangent when the radius equals the remaining distance to its silhouette.
+    const BOSS_RADIUS: f64 = 1.125;
+    const GUIDE_OFFSET: f64 = 0.5;
+    const TANGENT: f64 = BOSS_RADIUS - GUIDE_OFFSET;
+    const STEP: f64 = 0.01;
+    const LARGE: f64 = 1.0;
+    const RADII: [f64; 7] = [
+        TANGENT - STEP,
+        TANGENT,
+        TANGENT + STEP,
+        LARGE - STEP,
+        LARGE,
+        LARGE + STEP,
+        BOSS_RADIUS,
+    ];
+    let test = part_test("bugs/round-an-inside-corner-up-to-a-cylindrical-boss");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 1", &RADII)
+        .expect("the part has the round at the rib");
+    assert_builds_following(&points, 1, Volume::Rises);
+}
+
+#[test]
 fn a_round_crosses_the_inner_wall_of_a_loft_on_the_trimmed_offset_faces() {
     // At the small end the wall is 8 mm thick. As the radius grows, the round
     // reaches the four inner Faces at different stations along the circular guide.
