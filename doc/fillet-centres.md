@@ -303,3 +303,15 @@ The section needs a PCurve on the opposite Surface. Its fit and measured deviati
 A crease can be locally smooth for the ball where one contact reaches it. The support walk checks whether that crossing is an exit of a section before changing Face. Both contacts must cross their incident rims once in the direction out of the piece, each in the interior of a Lane. A single round keeps those exits for the end plane. For two selected rounds the pair must supply a section or meet on both creases. Two staggered bands still need the support walk. This decision removes only the matching plain changes. The crossing data stay available for the cut and all cap checks. Testing a candidate costs a pass over the contact events plus, for a paired end, a scan for its partner and the crossings of the two bands on the creases.
 
 A unique meeting and the whole cut have to fit on the participating pieces. An unresolved crossing or a cut spanning a change of support cannot close a piece by itself. Only after every cap passes validation can the [tracer](../kernel/crates/operations/src/blend/trace.rs) discard the parts beyond a mitre. Otherwise the complete extensions remain available for the sheet intersection.
+
+## Closing a round at a tangent end
+
+When the supports become tangent at an Edge end, the section solve loses rank. The arc on their tangent planes measures the opening as the radius times the angle. Locate the station where that arc reaches the Edge tolerance by bisection from the neighbouring open section.
+
+| Section at that station | Contact test |
+|---|---|
+| Solved | Use both signed distances from the shoulder of the ball |
+| Unresolved solve | Locate the arc of one minimum feature width using the same Edge tolerance. Use this section only if the sum of the two absolute distances fits in a single Vertex by the local width and maximum tolerance tests |
+| Geometric limit, no bracket, or no usable second section | Report that the runout cannot be constructed |
+
+An offset past the Edge by more than its tolerance still requires locating the crossing of that contact. The wider probe changes neither the end Vertex nor its tolerance. It costs at most one more bisection on the arc and one section solve per unresolved end.

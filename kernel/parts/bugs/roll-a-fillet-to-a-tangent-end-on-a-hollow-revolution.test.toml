@@ -1,0 +1,12 @@
+description = "Fillet the inner intersection of two hollow revolutions with a 15 mm ball up to the tangent end."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 26
+vertices = 17
+genus = 0
+volume = 76553.50190537564
+area = 76828.49236529098
+centroid = [-21.546418578236818, 2.462183836506054, 20.500000000000043]

@@ -1441,7 +1441,9 @@ enum Meeting {
 ///
 /// The ball is asked at the last place towards the end where the faces open ([`opening`]): the end itself where they
 /// open there; where they are tangent at the end, the place before it where the band of the opening closes, its width
-/// equal to the tolerance of the edge, found by bisection on the opening. Where the faces open to the other side at
+/// equal to the tolerance of the Edge, found by bisection on the opening. If this section is unresolved, try
+/// the minimum feature width on the tangent planes, accepting only a span that fits in one Vertex.
+/// Where the faces open to the other side at
 /// the end, they are tangent between both samples instead, and both contact curves meet the edge where the signed
 /// angle of the opening ([`Convexity::signed_angle`]) changes its sign, found by bisection ([`Meeting::Turns`]).
 ///
@@ -1462,7 +1464,8 @@ enum Meeting {
 ///
 /// # Cost
 /// A cross section at the place asked, and where the faces are tangent at the end before it a bisection on the
-/// opening, about 50 openings; a bisection down to the parameter resolution on the cross sections per contact curve
+/// opening, about 50 openings, repeated once if the section is unresolved. A bisection down to the
+/// parameter resolution on the cross sections per contact curve
 /// that crosses the edge, about 50; where the faces open to the other side at the end, instead a bisection on the
 /// opening, about 50 openings.
 fn meeting_near_end(
@@ -1477,21 +1480,19 @@ fn meeting_near_end(
         Ordering::Less => (end, next),
         Ordering::Greater | Ordering::Equal => (next, end),
     };
-    let (asked, tangent) = match opening(e, end, ball.lever) {
-        None => {
-            // The band of the opening against the tolerance of the edge, the arc of the ball by which the faces open
-            // ([`Ball::arc`]). A ball that shrinks with the opening closes it between `next` and the end; one that
-            // keeps its band (a width), or one whose size there leaves it open at both, does not: no place there
-            // where the ball runs out.
-            let band = |t: f64| (ball.arc(e, t) - tol, 0.0);
-            let (at_lo, at_hi) = (band(lo), band(hi));
-            let closes = match (Roots::sign(at_lo.0), Roots::sign(at_hi.0)) {
-                (Ordering::Greater, Ordering::Greater) | (Ordering::Less, Ordering::Less) => return Err(unsupported()),
-                _ => Roots::find_in_from(band, (lo, at_lo), (hi, at_hi), 0.0)
-                    .expect("the opening between two faces is finite"),
-            };
-            (closes, true)
+    // The arc between contacts on the tangent planes must close between the samples. A width
+    // stays open even when the supports are tangent.
+    let closes_at = |width: f64| {
+        let band = |t: f64| (ball.arc(e, t) - width, 0.0);
+        let (at_lo, at_hi) = (band(lo), band(hi));
+        match (Roots::sign(at_lo.0), Roots::sign(at_hi.0)) {
+            (Ordering::Greater, Ordering::Greater) | (Ordering::Less, Ordering::Less) => Err(unsupported()),
+            _ => Ok(Roots::find_in_from(band, (lo, at_lo), (hi, at_hi), 0.0)
+                .expect("the opening between two faces is finite")),
         }
+    };
+    let (asked, tangent) = match opening(e, end, ball.lever) {
+        None => (closes_at(tol)?, true),
         Some((side, _)) if side != convex => {
             let signed = |t: f64| (e.convexity(t).signed_angle(), 0.0);
             let t = Roots::find_in(signed, lo, hi, 0.0).expect("the opening between two faces is finite");
@@ -1499,7 +1500,20 @@ fn meeting_near_end(
         }
         Some(_) => (end, false),
     };
-    let at_asked = clearances(e, asked, ball.at(asked), convex).map_err(|_| unsupported())?;
+    let (asked, at_asked) = match clearances(e, asked, ball.at(asked), convex) {
+        Ok(offsets) => (asked, offsets),
+        Err(BlendSurfaceError::NoSection(stop)) if tangent && stop.rejection.is_some() => {
+            // A singular solve inside the unresolved end can leave the side of each contact unknown.
+            // Sample at the minimum width of a distinct section and verify its actual span.
+            let station = closes_at(MIN_FEATURE_FACTOR * tol)?;
+            let offsets = clearances(e, station, ball.at(station), convex).map_err(|_| unsupported())?;
+            if !is_point(e, offsets[0].abs() + offsets[1].abs()) {
+                return Err(unsupported());
+            }
+            (station, offsets)
+        }
+        Err(_) => return Err(unsupported()),
+    };
     let crossing: Vec<usize> = (0..2)
         .filter(|&side| classify(at_asked[side], tol) == Comparison::Less)
         .collect();

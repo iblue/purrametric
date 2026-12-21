@@ -115,6 +115,7 @@
     {
       "feature": "Fillet 3",
       "counters": {
+        "BlendSections": 32,
         "Classifications": 778,
         "CurveEvaluations": 112392,
         "CurveSurfaceIntersections": 680,

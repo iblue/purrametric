@@ -1,0 +1,152 @@
+{
+  "test": "bugs/roll-a-fillet-to-a-tangent-end-on-a-hollow-revolution",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 26,
+      "vertices": 17,
+      "genus": 0,
+      "volume": 76553.50190537564,
+      "area": 76828.49236529098,
+      "centroid": [
+        -21.546418578236818,
+        2.462183836506054,
+        20.500000000000043
+      ],
+      "min": [
+        -76.01476155523885,
+        -33.65827591674866,
+        -54.566422071844016
+      ],
+      "max": [
+        33.118082588449184,
+        33.784228790244676,
+        95.56642207184402
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 1›)",
+        "Fillet 2 · Blend(Edge(Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2))), Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))) ‹Hollow 1: Twin, Rank 2›)",
+        "Fillet 3 · Blend(Edge(Revolve 1 · Side(Sketch 2 / Arc 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))) ‹Boolean 1: Twin, Rank 1›)",
+        "Hollow 1 · Offset(Merged(Revolve 1 · Side(Sketch 2 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 2))))",
+        "Hollow 1 · Offset(Revolve 1 · Side(Sketch 2 / Arc 2))",
+        "Hollow 1 · Offset(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2)))",
+        "Hollow 1 · Side(Edge(Revolve 1 · Side(Sketch 2 / Line 1), Revolve 1 · Side(Sketch 2 / Arc 2)))",
+        "Hollow 1 · Side(Edge(Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 1)), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))))",
+        "Merged(Revolve 1 · Side(Sketch 2 / Line 2), Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Line 2)))",
+        "Revolve 1 · Side(Sketch 2 / Arc 2)",
+        "Transform 1 · Copy(Revolve 1 · Side(Sketch 2 / Arc 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 70
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 181,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 72,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 112,
+        "CurveEvaluations": 4908,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 5,
+        "IsolationParts": 1880,
+        "LeafCopies": 21,
+        "MarchingSteps": 208,
+        "NewtonSolves": 519,
+        "NewtonSteps": 754,
+        "Projections": 1628,
+        "RootSteps": 328,
+        "SurfaceEvaluations": 8286,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "BandParts": 912,
+        "CandidatePairs": 356,
+        "Classifications": 1032,
+        "CurveEvaluations": 80667,
+        "CurveSurfaceIntersections": 160,
+        "FaceIntersections": 36,
+        "Fits": 22,
+        "IsolationParts": 12953,
+        "LeafCopies": 7,
+        "MarchingSteps": 2224,
+        "MatrixRounds": 258,
+        "NewtonSolves": 8255,
+        "NewtonSteps": 12855,
+        "Projections": 21631,
+        "QuadratureIntervals": 16,
+        "RootSteps": 2127,
+        "SubdivisionPairs": 3137,
+        "SurfaceEvaluations": 107696,
+        "SurfaceIntersections": 38
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 174,
+        "Classifications": 100,
+        "CurveEvaluations": 13124,
+        "CurveSurfaceIntersections": 94,
+        "IsolationParts": 914,
+        "LeafCopies": 62,
+        "MarchingSteps": 320,
+        "NewtonSolves": 1157,
+        "NewtonSteps": 1141,
+        "Projections": 3131,
+        "RootSteps": 1371,
+        "SurfaceEvaluations": 14525,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BandParts": 15,
+        "BlendSections": 492,
+        "Classifications": 10,
+        "CurveEvaluations": 13003,
+        "CurveSurfaceIntersections": 31,
+        "Fits": 2,
+        "IsolationParts": 258,
+        "LeafCopies": 40,
+        "MarchingSteps": 158,
+        "MatrixRounds": 506,
+        "NewtonSolves": 3035,
+        "NewtonSteps": 4069,
+        "NotConverged": 36,
+        "Projections": 1627,
+        "RootSteps": 1188,
+        "SurfaceEvaluations": 22591,
+        "SurfaceIntersections": 2
+      }
+    }
+  ]
+}
