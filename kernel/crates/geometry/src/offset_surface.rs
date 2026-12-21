@@ -672,6 +672,17 @@ impl OffsetSurface {
         self.derivatives_from::<N>(&base, fourth)
     }
 
+    /// The offset and its first derivatives from the base through second order. Empty at a singular
+    /// point of the base. The normal and its derivatives have the orientation of the base.
+    pub(crate) fn first_from(&self, base: &SurfaceDerivatives) -> Option<SurfaceDerivatives> {
+        let n = base.oriented_normal_by(1.0)?;
+        let mut d = SurfaceDerivatives::new(1);
+        d.set(0, 0, base.at(0, 0) + n.n * self.distance);
+        d.set(1, 0, base.at(1, 0) + n.nu * self.distance);
+        d.set(0, 1, base.at(0, 1) + n.nv * self.distance);
+        Some(d)
+    }
+
     /// The derivatives of [`OffsetSurface::derivatives_to`] from those of the base at the point: `base` up to the order
     /// N or the third, whichever is lower (higher orders unread), and `fourth`, its fourth ones, read where N = 4.
     ///

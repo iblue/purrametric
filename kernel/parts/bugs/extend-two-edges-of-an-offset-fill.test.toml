@@ -1,0 +1,24 @@
+description = "Extend two Edges of a 15 mm offset of a fill by 24 mm on its Surface."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 22
+vertices = 15
+genus = 0
+volume = 656674.8228545078
+area = 52130.50734353806
+centroid = [-2.895873267420737, 0.563860792782028, 20.43746289542883]
+
+[[bodies]]
+name = "OffsetSurface 2 · Body()"
+shells = 1
+faces = 1
+edges = 8
+vertices = 8
+genus = 0
+area = 23135.242074142592
+
+[budget.time_ms]
+"ExtendSurface 2" = 100

@@ -181,6 +181,14 @@ The exact offset requires higher derivatives on every section and every piece of
 
 The second row is what the subdivision of a loft against its offset needs: the joints of the sections of a loft are dense in u (the union of the knots of all sections), and without a patch across them the tree of the offset splits along every joint into slivers. The bounds of n are those the lengths give over the region (the row `derivative_bounds` above), the second derivatives of the approximation those of O over the region.
 
+### Paths on an offset
+
+For the offset O = S + d n the basis of the tangent plane can be taken from S everywhere the offset is regular. Integrate the coordinates a of the tangent T = S′ a in this basis. The parameter velocity δ solves O′ δ = T. Differentiating T along the path gives S′ a′ + S″(a, δ). Its tangential component must be k n × T, where k is the prescribed geodesic curvature. Subtract the tangent part of the mixed derivative and solve in the basis of S to get a′. The Gaussian curvature driving the spread is K(S) / ((1 − d κ₁)(1 − d κ₂)). Verify that the offset clears both focal distances before applying this formula.
+
+For a Surface carrying its own basis, a = δ and these are the ordinary equations. An offset needs derivatives of S only through second order. Each step takes the same six new evaluations as the ordinary calculation. The position error is measured using O′ and the tangent error using S′. The slope holds one additional table of first derivatives, with no allocation. Compare endpoints, directions and spread with direct integration on O for both signs of the displacement and curvature.
+
+At a jump in O′ the velocity δ can change by a finite amount. A trial crossing the jump can have an error proportional to its length even as it shrinks. Use such a trial to bound the cell of the next attempt on its starting side. Only an accepted step can reach the jump and transfer the direction across it. The corner of the step and the direction on the far side still use the same one-sided evaluations as an ordinary path.
+
 ### Kinks
 
 Where the base is only C1 (at the line where a loft passes into its straight ray, at the joint of two sections of a loft), its curvature jumps and with it the first derivatives of the offset: O is only G1 there, a kink in the parameters, none in space (`singularities` reports the line as a joint of order 1). Surface and normal are continuous, the velocity S_u and with it every quantity from first derivatives jumps.

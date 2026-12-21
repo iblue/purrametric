@@ -10,6 +10,11 @@
 //! ([`SurfaceDerivatives::parameters_of`]). On a plane and on every surface whose first fundamental form is constant
 //! (a cylinder) the rate of a geodesic is constant and the path a line in the parameter plane.
 //!
+//! **On an offset O = S + d n** the tangent plane is shared with the base S. Carry the tangent in the basis
+//! of S, with coordinates a, and solve O′ δ = S′ a for the rate in the parameter plane. The derivative of the
+//! tangent is S′ a′ + S″(a, δ). Its tangential component determines a′ using only second derivatives of S.
+//! The Gaussian curvature is that of S divided by the area factor (1 − d κ₁)(1 − d κ₂).
+//!
 //! **The spread** of a path is how far beside it a neighbouring path of the same curvature runs that started beside
 //! it: the distance across the path per unit of the distance at the start. It follows J″ = −(K + k²) · J along the
 //! path, K the Gaussian curvature of the surface, from J = 1 and the rate its caller gives, by which the neighbours
@@ -34,6 +39,7 @@ use pm_numerics::{
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{DomainLimit, SurfaceSide};
 use crate::eval::SurfaceEval;
+use crate::offset_surface::OffsetSurface;
 use crate::singularity::Singularity;
 use crate::surface::Surface;
 
@@ -127,17 +133,26 @@ pub struct PathEnd {
     pub spread: f64,
 }
 
-/// A point of a path in the parameter plane with its rate there and its spread.
+/// The Surface of a path and the basis used to carry its tangent. On a regular offset the base supplies
+/// a smooth tangent basis even at a jump of the second derivatives of the offset. Otherwise the Surface
+/// supplies its own basis. Established by [`Surface::path`].
+struct Path<'a> {
+    surface: &'a Surface,
+    basis: &'a Surface,
+    offset: Option<&'a OffsetSurface>,
+}
+
+/// A point of a path with the coordinates of its tangent and its spread.
 #[derive(Clone, Copy, Debug)]
 struct Station {
     uv: Vec2,
-    /// The change of the parameters per unit of arc length.
+    /// The tangent in the basis of the path, equal to the parameter rate on an unshifted Surface.
     rate: Vec2,
     /// The spread and its rate along the path.
     spread: Vec2,
 }
 
-/// The slope of a path at a station ([`Surface::path_slope`]), with the derivatives of the surface it was taken from:
+/// The slope of a path at a station ([`Path::path_slope`]), with the derivatives of the surface it was taken from:
 /// those up to the second order at the place of the station on the cell of its step. The derivatives serve the step
 /// from there and, at the end of a step, bring the station back to unit speed and give it its next slope, without
 /// evaluating the surface again at the same place.
@@ -145,8 +160,10 @@ struct Station {
 struct Slope {
     /// The rate of change of the station per unit of arc length.
     of: Station,
-    /// The derivatives of the surface at the place the slope was taken.
-    surface: SurfaceDerivatives,
+    /// Derivatives through second order of the Surface carrying the tangent basis.
+    basis: SurfaceDerivatives,
+    /// The first derivatives of the offset for measuring position errors, if different from the basis.
+    shifted: Option<SurfaceDerivatives>,
 }
 
 /// A line across which the first derivatives of a surface jump, as a path crosses it.
@@ -198,31 +215,52 @@ impl Kink {
 }
 
 impl Slope {
-    /// The slope of [`Surface::path_slope`] at a station from `d`, the derivatives of the surface up to the second order
+    /// The slope of [`Path::path_slope`] at a station from `d`, the derivatives of the surface up to the second order
     /// at its place, which lies in the domain.
     ///
     /// # Errors
-    /// As for [`Surface::path_step`].
-    fn new(at: Station, curvature: f64, d: SurfaceDerivatives) -> Result<Slope, DomainLimit> {
+    /// As for [`Path::path_step`].
+    fn new(
+        at: Station,
+        curvature: f64,
+        d: SurfaceDerivatives,
+        offset: Option<&OffsetSurface>,
+    ) -> Result<Slope, DomainLimit> {
         if !at.is_finite() {
             return Err(DomainLimit::Singular);
         }
         let normal = d.normal().ok_or(DomainLimit::Pole)?;
         let forms = d.fundamental_forms().ok_or(DomainLimit::Pole)?;
         let (du, dv) = (at.rate.x, at.rate.y);
-        let bend = d.at(2, 0) * (du * du) + d.at(1, 1) * (2.0 * du * dv) + d.at(0, 2) * (dv * dv);
+        let mut gaussian = forms.gaussian_curvature();
+        let (shifted, velocity) = if let Some(offset) = offset {
+            let distance = offset.distance();
+            let principal = forms.principal();
+            if !principal.clears(distance) {
+                return Err(DomainLimit::Folds);
+            }
+            let first = offset.first_from(&d).ok_or(DomainLimit::Pole)?;
+            let velocity = first.parameters_of(d.image(at.rate)).ok_or(DomainLimit::Singular)?;
+            gaussian /= (1.0 - distance * principal.k1) * (1.0 - distance * principal.k2);
+            (Some(first), velocity)
+        } else {
+            (None, at.rate)
+        };
+        let (u, v) = (velocity.x, velocity.y);
+        let bend = d.at(2, 0) * (du * u) + d.at(1, 1) * (du * v + dv * u) + d.at(0, 2) * (dv * v);
         let sideways = normal.cross(d.image(at.rate)) * curvature;
         let turn = d
             .parameters_of(sideways - (bend - normal * normal.dot(bend)))
             .ok_or(DomainLimit::Singular)?;
-        let stiffness = forms.gaussian_curvature() + curvature * curvature;
+        let stiffness = gaussian + curvature * curvature;
         Ok(Slope {
             of: Station {
-                uv: at.rate,
+                uv: velocity,
                 rate: turn,
                 spread: Vec2::new(at.spread.y, -stiffness * at.spread.x),
             },
-            surface: d,
+            basis: d,
+            shifted,
         })
     }
 }
@@ -313,12 +351,14 @@ impl Surface {
     ///
     /// # Errors
     /// The reason why the surface ends on the way ([`SurfaceEval::domain`]); [`DomainLimit::Pole`] where the path
-    /// reaches a point without a normal; [`DomainLimit::Singular`] where a direction has no change of the parameters
+    /// reaches a point without a normal; [`DomainLimit::Folds`] where an offset reaches a centre of curvature;
+    /// [`DomainLimit::Singular`] where a direction has no change of the parameters
     /// (S_u and S_v parallel) or the path has not arrived after [`MAX_STEPS`] steps. A step that would leave the
     /// surface, or run beyond every number, is shortened first; the path ends where a step shorter than [`CORRECTOR_TARGET`] still leaves it.
     ///
     /// # Cost
-    /// Six second derivatives of the surface per step, one more at the start and after each kink (the last slope of
+    /// Six evaluations through second order per step, on the base in the case of an offset.
+    /// One more at the start and after each kink (the last slope of
     /// a step, at its end, is the first of the next); one step where the rate is constant (a geodesic of a plane or a
     /// cylinder), otherwise as many as the turning of the rate needs, a few tens across a blend.
     ///
@@ -355,8 +395,41 @@ impl Surface {
             curvature.is_finite() && fan.is_finite(),
             "a path has a finite curvature and fan, got {curvature} and {fan}"
         );
-        self.within_domain(from)?;
-        let (uv, rate) = self.set_out(from, direction)?;
+        let path = match self {
+            Surface::Offset(offset) => Path {
+                surface: self,
+                basis: offset.base(),
+                offset: Some(offset),
+            },
+            _ => Path {
+                surface: self,
+                basis: self,
+                offset: None,
+            },
+        };
+        path.integrate(from, direction, curvature, length, fan)
+    }
+}
+
+impl Path<'_> {
+    /// Integrate the position, tangent and spread in a common parameter plane.
+    fn integrate(
+        &self,
+        from: Vec2,
+        direction: Vec3,
+        curvature: f64,
+        length: f64,
+        fan: f64,
+    ) -> Result<PathEnd, DomainLimit> {
+        self.surface.within_domain(from)?;
+        let (uv, mut rate) = self.surface.set_out(from, direction)?;
+        if self.offset.is_some() {
+            rate = self
+                .basis
+                .derivatives(uv.x, uv.y, 1)
+                .parameters_of(direction)
+                .ok_or(DomainLimit::Singular)?;
+        }
         let mut at = Station {
             uv,
             rate,
@@ -407,14 +480,17 @@ impl Surface {
                 allowed,
                 "the estimate of the error of a step against its share of the target, which is the decision",
             ) != Ordering::Greater;
-            // A step ends at a line across which the first derivatives of the surface jump: beyond it the path goes on
-            // in the same direction in space, with another rate of the parameters. Asked of an accurate step only, whose
-            // end is a place the path may reach; one that crosses a kink unknown to its cell is less accurate and
-            // shorter until it is.
-            let kink = if taken { self.kink_between(at.uv, end.uv) } else { None };
+            // On an offset the parameter velocity itself can jump. A trial crossing such a jump has an
+            // error proportional to its length, so shortening it need never meet the proportional target.
+            // A rejected trial can bound the cell for a new attempt. Only an accepted one can cross.
+            let kink = if taken || self.offset.is_some() {
+                self.surface.kink_between(at.uv, end.uv)
+            } else {
+                None
+            };
             if let Some(kink) = kink {
-                if self.lies_at(kink, at.uv) {
-                    at = self.refracted(at, kink)?;
+                if taken && self.surface.lies_at(kink, at.uv) {
+                    at = self.basis.refracted(at, kink)?;
                     cell = Box2::unbounded();
                     h = longer(full, h);
                     slope = self.path_slope(at, curvature, &cell)?;
@@ -429,7 +505,7 @@ impl Surface {
             // An accurate step that runs beyond the line is shortened to end at it.
             if taken
                 && let Some(kink) = kink
-                && !self.lies_at(kink, end.uv)
+                && !self.surface.lies_at(kink, end.uv)
             {
                 full = longer(full, h);
                 h *= kink.share(at.uv, end.uv);
@@ -438,21 +514,21 @@ impl Surface {
             if taken {
                 // Back to unit speed: the step keeps it only to its own order. Its last slope was taken at its end, on
                 // the same cell.
-                let speed = last_slope.surface.image(end.rate).length();
+                let speed = last_slope.basis.image(end.rate).length();
                 at = Station {
                     rate: end.rate * (1.0 / speed),
                     ..end
                 };
                 left = if last { 0.0 } else { left - h };
                 if let Some(kink) = kink {
-                    at = self.refracted(at, kink)?;
+                    at = self.basis.refracted(at, kink)?;
                     cell = Box2::unbounded();
                     h = longer(full, h);
                     slope = self.path_slope(at, curvature, &cell)?;
                     continue;
                 }
                 full = 0.0;
-                slope = Slope::new(at, curvature, last_slope.surface)?;
+                slope = Slope::new(at, curvature, last_slope.basis, self.offset)?;
             }
             let exact =
                 compare_exact(miss, 0.0, "an estimate of an error, zero where the step is exact") == Ordering::Equal;
@@ -468,7 +544,7 @@ impl Surface {
             );
         }
         // The slope is always that of the station reached, with the derivatives of the surface there.
-        let direction = slope.surface.image(at.rate).normalized().ok_or(DomainLimit::Singular)?;
+        let direction = slope.basis.image(at.rate).normalized().ok_or(DomainLimit::Singular)?;
         Ok(PathEnd {
             uv: at.uv,
             direction,
@@ -480,7 +556,7 @@ impl Surface {
     /// space, from the difference between the end and that of the embedded step: that of its point and that of its
     /// direction over the step; the error of the spread counts as that of a point one unit of length beside the path,
     /// its rate over the step. With the slope at the end, the last of the step (the method takes it there). Its slopes
-    /// are those of the surface on `cell` ([`Surface::path_slope`]).
+    /// are those of the surface on `cell` ([`Path::path_slope`]).
     ///
     /// # Errors
     /// The reason why the surface ends on the way; [`DomainLimit::Singular`] where the step runs beyond every number: a
@@ -509,10 +585,10 @@ impl Surface {
             spread: Vec2::ZERO,
         };
         let error = nothing.moved(&slopes, &ERROR_WEIGHTS, 0.0, h);
-        let d = first.surface;
+        let surface = first.shifted.as_ref().unwrap_or(&first.basis);
         let parts = [
-            d.image(error.uv).length(),
-            d.image(error.rate).length() * h,
+            surface.image(error.uv).length(),
+            first.basis.image(error.rate).length() * h,
             error.spread.x.abs(),
             error.spread.y.abs() * h,
         ];
@@ -529,21 +605,23 @@ impl Surface {
         Ok((end, miss, last))
     }
 
-    /// The slope of a path of the geodesic curvature `curvature` at a station: the rate of its parameters, the rate of
-    /// that rate, which turns the path so that its acceleration is the curvature times n × T and a part normal to the
+    /// The slope of a path of curvature `curvature` at a station: the parameter rate, the change in the tangent
+    /// coordinates that gives an acceleration of the curvature times n × T and a part normal to the
     /// surface, and the rate of its spread; with the derivatives of the surface at the place of `cell` nearest to it.
     ///
     /// # Errors
-    /// As for [`Surface::path_step`].
+    /// As for [`Path::path_step`].
     fn path_slope(&self, at: Station, curvature: f64, cell: &Box2) -> Result<Slope, DomainLimit> {
         if !at.is_finite() {
             return Err(DomainLimit::Singular);
         }
         let place = cell.held(at.uv);
-        self.within_domain(place)?;
-        Slope::new(at, curvature, self.derivatives(place.x, place.y, 2))
+        self.surface.within_domain(place)?;
+        Slope::new(at, curvature, self.basis.derivatives(place.x, place.y, 2), self.offset)
     }
+}
 
+impl Surface {
     /// Where a path from `from` along `direction` sets out, and its rate there: from a place on a kink, beside it on the
     /// side the path runs to.
     ///
@@ -714,6 +792,61 @@ mod tests {
             }
         }
         length
+    }
+
+    #[test]
+    fn the_offset_frame_matches_direct_derivatives_and_stops_before_a_focal_point() {
+        let cylinder = Surface::Extrusion(Arc::new(crate::ExtrusionSurface::new(
+            Curve::Circle(Circle::new(frame(), 2.0)),
+            Vec3::Z,
+        )));
+        let uv = Vec2::new(0.3, 1.0);
+        let d = cylinder.derivatives(uv.x, uv.y, 2);
+        for distance in [-1.0, 1.0] {
+            let offset = OffsetSurface::on(cylinder.clone(), distance).unwrap();
+            let first = offset.first_from(&d).unwrap();
+            let direct = offset.derivatives(uv.x, uv.y, 2);
+            for (i, j) in [(0, 0), (0, 1), (1, 0)] {
+                assert!(first.at(i, j).coincides(direct.at(i, j), CORRECTOR_TARGET));
+            }
+        }
+        let offset = OffsetSurface::on(cylinder, -2.0).unwrap();
+        let start = Station {
+            uv,
+            rate: Vec2::new(0.0, 1.0),
+            spread: Vec2::new(1.0, 0.0),
+        };
+        assert!(matches!(
+            Slope::new(start, 0.0, d, Some(&offset)),
+            Err(DomainLimit::Folds)
+        ));
+    }
+
+    #[test]
+    fn transporting_the_tangent_in_the_base_agrees_with_the_full_offset_equations() {
+        let axis = vec![-2., 0., 2.];
+        let (fit, _) = crate::NurbsSurface::fit(axis.clone(), axis, [false; 2], |u, v| {
+            Ok(Vec3::new(u, v, 0.2 * u * v + 0.1 * v * v))
+        })
+        .unwrap();
+        let base = Surface::Nurbs(Arc::new(fit));
+        let from = Vec2::new(-0.6, 0.3);
+        for distance in [-0.5, 0.5] {
+            let surface = Surface::Offset(Arc::new(OffsetSurface::on(base.clone(), distance).unwrap()));
+            let reference = Path {
+                surface: &surface,
+                basis: &surface,
+                offset: None,
+            };
+            let direction = tangent(&surface, from, Vec2::new(1., 0.4));
+            for curvature in [-0.2, 0., 0.3] {
+                let actual = surface.path(from, direction, curvature, 1.5, 0.1).unwrap();
+                let full = reference.integrate(from, direction, curvature, 1.5, 0.1).unwrap();
+                assert!(actual.uv.coincides(full.uv, CORRECTOR_TARGET));
+                assert!(actual.direction.coincides(full.direction, CORRECTOR_TARGET));
+                assert!((actual.spread - full.spread).abs() < CORRECTOR_TARGET);
+            }
+        }
     }
 
     #[test]
