@@ -1,0 +1,94 @@
+{
+  "test": "bugs/match-the-twist-across-a-shared-sweep-side",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body() ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›, Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›)›",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 26269.617517134506,
+      "area": 5830.576476350527,
+      "centroid": [
+        0.12880919838975147,
+        2.73744612537948,
+        34.54709432680096
+      ],
+      "min": [
+        -14.738086880915235,
+        -16.01437059110643,
+        -1.4994717146887574e-10
+      ],
+      "max": [
+        14.738086880914137,
+        32.77463194242988,
+        77.79473578946359
+      ],
+      "faceNames": [
+        "Merged(Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›), Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))",
+        "Merged(Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›), Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›))",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›))›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Circle 1 Left)›))›",
+        "Sweep 2 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Arc 1)",
+        "Sweep 2 · Side(Sketch 1 / Line 4, Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 150,
+        "Projections": 26
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 5
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 2972,
+        "NewtonSolves": 118,
+        "NewtonSteps": 196,
+        "Projections": 446,
+        "SurfaceEvaluations": 1942
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CandidatePairs": 634,
+        "Classifications": 100,
+        "CurveEvaluations": 110177,
+        "CurveSurfaceIntersections": 312,
+        "FaceIntersections": 44,
+        "Fits": 15,
+        "IsolationParts": 21111,
+        "LeafCopies": 27,
+        "MarchingSteps": 128,
+        "MatrixRounds": 72,
+        "NewtonSolves": 6298,
+        "NewtonSteps": 5927,
+        "NotConverged": 4,
+        "Projections": 8132,
+        "RootSteps": 360,
+        "SubdivisionPairs": 361,
+        "SurfaceEvaluations": 70138,
+        "SurfaceIntersections": 44
+      }
+    }
+  ]
+}
