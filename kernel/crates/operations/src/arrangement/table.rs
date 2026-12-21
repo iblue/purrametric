@@ -106,6 +106,39 @@ pub(crate) struct Event {
     pub(crate) of: [ParticipantId; 2],
 }
 
+impl Event {
+    /// Reconcile the start or end of a Face intersection with this boundary crossing.
+    /// The search tolerance of the Face pair can exceed the sum of the local tolerances.
+    /// Return a new parameter only if the existing end misses the crossing, the foot agrees
+    /// with it, and trimming to the foot discards no interval resolved by the search.
+    ///
+    /// # Preconditions
+    /// The intersection used this event as a hint at the given end. `search` returns the tolerance
+    /// of that intersection.
+    ///
+    /// # Cost
+    /// One evaluation. An end outside its local tolerance also needs one projection on the piece
+    /// and, for a close foot, the largest Edge tolerance of each Face.
+    fn trim_parameter(
+        &self,
+        piece: &pm_face_algorithms::FacePiece,
+        start: bool,
+        search: impl FnOnce() -> f64,
+    ) -> Option<f64> {
+        let local = self.tol + piece.tolerance();
+        let limit = if start { piece.t0 } else { piece.t1 };
+        if piece.curve.eval(limit).coincides(self.position, local) {
+            return None;
+        }
+        let (foot, distance) = piece.curve.project(self.position, piece.t0, piece.t1);
+        let (lo, hi) = if start { (limit, foot) } else { (foot, limit) };
+        match classify(distance, local) {
+            Comparison::Within => (!piece.curve.is_longer_than(lo, hi, search())).then_some(foot),
+            Comparison::Less | Comparison::Greater => None,
+        }
+    }
+}
+
 /// What a section lies on in the other participant.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SectionPartner {
@@ -1192,7 +1225,31 @@ impl Table {
                             ev
                         }
                     };
-                    Some((end_event(s, &mut t0, -1.0), end_event(e, &mut t1, 1.0)))
+                    let start = end_event(s, &mut t0, -1.0);
+                    let end = end_event(e, &mut t1, 1.0);
+                    let search = || {
+                        pm_face_algorithms::pair_tolerance(
+                            world.face(a).largest_edge_tolerance(),
+                            world.face(b).largest_edge_tolerance(),
+                        )
+                    };
+                    let from = x.points[s]
+                        .hint
+                        .and_then(|_| self.events[start].trim_parameter(piece, true, search));
+                    let to = x.points[e]
+                        .hint
+                        .and_then(|_| self.events[end].trim_parameter(piece, false, search));
+                    if from.is_some() || to.is_some() {
+                        t0 = from.unwrap_or(t0);
+                        t1 = to.unwrap_or(t1);
+                        match compare_parameters(t0, t1) {
+                            Comparison::Less => {}
+                            Comparison::Within | Comparison::Greater => {
+                                return Err(IntersectionError::NotConverged(self.events[start].position));
+                            }
+                        }
+                    }
+                    Some((start, end))
                 }
             };
             self.pieces.push(CutPiece {

@@ -1,0 +1,10 @@
+description = "Trim the knitted sheet at the Right plane. A remote Edge broadens the intersection search beyond the tolerances of the two boundary crossings."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 5
+edges = 14
+vertices = 10
+genus = 0
+area = 25726.722466533054
