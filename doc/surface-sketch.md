@@ -231,6 +231,20 @@ A flat that is not one-to-one would make every rule that reads a place from a po
 
 **What proves it:** the determinant of Φ is positive in every chart, and the images of the boundary of the main turn and of its copies within the reach (the boundary curves of section 9), oriented as boundaries of the Faces, wind at most once around every point of the plane. With a positive determinant, the number of places of the Faces over a point of the plane is that winding number. The message of `FlatteningOverlaps` says that the Faces wind over themselves when laid flat, and that fewer Faces, winding less than once, can be laid flat. The message of `FlatteningFolds` says that the Faces are curved too strongly to be laid flat together, and that fewer Faces can be.
 
+#### Inverting a grid at a pole
+
+At a collapsed rim the image moves negligibly along one axis of the grid. A rounding error in the corresponding derivative can turn a step of Newton into millions of turns. Use the same error budget for a step as for reaching the requested point, one tenth of the fitting accuracy.
+
+For Jacobian columns a and b, grid spans U and V, and positional target ε, the inverse maps a displacement of size ε into at most ε |b| / |det| along u and ε |a| / |det| along v. A step is unresolved if the sum of those bounds in units of their grid spans reaches one. Compare the determinant before division.
+
+| At a trial point | Action |
+|---|---|
+| The image reaches the target | Return its parameters, including at a pole. |
+| The inverse step is unresolved | End this attempt. After the first attempt restart at the nearest node. |
+| Both coordinates are resolved | Take the Newton step and project it onto the nonperiodic bounds. |
+
+The image and both columns share the cell evaluation and the motion across periods. This takes constant storage and one evaluation per iteration. The second start costs a linear scan of the grid nodes.
+
 ### 5. The sketch measures lengths on its Faces
 
 **Rule: what holds a length holds the length on the Faces, and a dimension shows that length.** A length is measured along the segment or the curve that a planar sketch measures, in the **metric of the sketch**: on the Faces their own, so that the length there is the length of the image; beyond them (outside the Faces, over a hole, beyond the cut, between the two sides of a sharp Edge) the flat's own, reached continuously. Every other relation is a condition in the flat:

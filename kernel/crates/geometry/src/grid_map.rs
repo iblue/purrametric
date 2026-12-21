@@ -312,24 +312,25 @@ impl GridMap {
 
     /// The point at `uv`, continued across the period by the motion once around.
     pub fn point(&self, uv: Vec2) -> Vec2 {
-        let (reduced, k) = self.reduced(uv);
-        let p = self.derivatives(reduced)[0];
-        match self.period {
-            Some((_, _, t)) => t.power(k).apply(p),
-            None => p,
-        }
+        self.value_and_jacobian(uv).0
     }
 
     /// The derivatives by u and v at `uv`, continued across the period.
     pub fn jacobian(&self, uv: Vec2) -> [Vec2; 2] {
+        self.value_and_jacobian(uv).1
+    }
+
+    /// The image and both columns from one cell evaluation and one continuation.
+    #[inline]
+    fn value_and_jacobian(&self, uv: Vec2) -> (Vec2, [Vec2; 2]) {
         let (reduced, k) = self.reduced(uv);
-        let [_, du, dv, _] = self.derivatives(reduced);
+        let [point, du, dv, _] = self.derivatives(reduced);
         match self.period {
             Some((_, _, t)) => {
                 let turn = t.power(k);
-                [turn.apply_vector(du), turn.apply_vector(dv)]
+                (turn.apply(point), [turn.apply_vector(du), turn.apply_vector(dv)])
             }
-            None => [du, dv],
+            None => (point, [du, dv]),
         }
     }
 
@@ -337,21 +338,31 @@ impl GridMap {
     /// where Newton does not reach `p` within a tenth of [`FIT_ACCURACY`] on the grid. A step that would leave the grid
     /// stops at its edge in a direction in which the grid does not close (Newton projected onto the grid), so that a
     /// start near the edge of a map much narrower one way than the other reaches a point inside.
+    /// A step whose uncertainty spans the grid ends the attempt. The nearest node
+    /// starts a fresh attempt if the first one did not converge.
     ///
     /// # Cost
-    /// Up to [`NEWTON_MAX_STEPS`] evaluations twice, and O(nodes) to find the nearest node.
+    /// One evaluation of the point and both derivatives per iteration. At most
+    /// [`NEWTON_MAX_STEPS`] iterations per start and O(nodes) to find the second start.
     pub fn parameters(&self, p: Vec2, near: Vec2) -> Option<Vec2> {
+        let du = self.us[self.us.len() - 1] - self.us[0];
+        let dv = self.vs[self.vs.len() - 1] - self.vs[0];
+        let target = FIT_ACCURACY / TENTH;
         let newton = |start: Vec2| -> Option<Vec2> {
             let mut uv = start;
             for _ in 0..NEWTON_MAX_STEPS {
-                let residual = p - self.point(uv);
-                if compare_with_tolerance(residual.length(), 0.0, FIT_ACCURACY / TENTH) != Comparison::Greater {
+                let (point, [ju, jv]) = self.value_and_jacobian(uv);
+                let residual = p - point;
+                if compare_with_tolerance(residual.length(), 0.0, target) != Comparison::Greater {
                     return Some(uv);
                 }
-                let [ju, jv] = self.jacobian(uv);
                 let det = ju.cross(jv);
-                if compare_exact(det, 0.0, "a determinant, zero only where the map is singular") == Ordering::Equal {
-                    return None;
+                // The inverse maps an error of target to at most target · |jv| / |det| in u and
+                // target · |ju| / |det| in v. Stop where the sum in units of grid spans reaches one.
+                let uncertainty = target * (jv.length() / du + ju.length() / dv);
+                match pm_numerics::classify(det, uncertainty) {
+                    Comparison::Within => return None,
+                    Comparison::Less | Comparison::Greater => {}
                 }
                 let step = Vec2::new(residual.cross(jv) / det, ju.cross(residual) / det);
                 if !step.is_finite() {
@@ -589,6 +600,34 @@ mod tests {
             None,
         );
         assert!((other.turning(0, 0.5) + 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn inverse_at_a_collapsed_rim_does_not_jump_to_a_remote_turn() {
+        // Four quarter turns. At the inner rim the angular derivative is
+        // below the inverse resolution. Dividing by it for the point on +y
+        // would step a whole number of periods plus one quarter turn.
+        const TURNS: f64 = 1.0 / (FIT_ACCURACY / TENTH) * TENTH;
+        const INNER: f64 = 1.0 / (4.0 * TURNS + 1.0);
+        let mut nodes = Vec::new();
+        for radial in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y, Vec2::X] {
+            let tangent = radial.perpendicular();
+            for radius in [INNER, 1.0] {
+                nodes.push(GridNode::of([radial * radius, tangent * radius, radial, tangent]));
+            }
+        }
+        let map = GridMap::new(
+            vec![0.0, 1.0, 2.0, 3.0, 4.0],
+            vec![INNER, 1.0],
+            nodes,
+            Some((0, 4.0, Motion2::IDENTITY)),
+        );
+        let at = map
+            .parameters(Vec2::Y, Vec2::new(0.0, INNER))
+            .expect("a regular outer node");
+        assert!(at.coincides(Vec2::new(1.0, 1.0), FIT_ACCURACY), "{at:?}");
+        let inner = Vec2::new(0.0, INNER);
+        assert_eq!(map.parameters(map.point(inner), inner), Some(inner));
     }
 
     #[test]
