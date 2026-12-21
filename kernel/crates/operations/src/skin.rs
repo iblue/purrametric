@@ -1607,15 +1607,15 @@ impl PlaceImages {
         self.points[0].coincides(self.points[1], LINEAR_RESOLUTION)
     }
 
-    /// Whether the two image surfaces touch at the place, whose images agree ([`PlaceImages::agree`]), rather than
-    /// cross there: the normals of the image surfaces of the faces `moving` of the lanes of `edge` point the same way
+    /// Whether the two image surfaces touch at a place whose images agree within `tol`, or
+    /// cross there. The normals at a touch point the same way within `tol`
     /// over `room`, the longest distance by which an image moves a place of the edge ([`PlaceImages::along`]).
     /// Where no image moves a place of the edge (`room` 0), the images are the faces themselves, which touch where
     /// the solid records the edge smooth: over no room the normals tell nothing.
     ///
     /// # Cost
     /// The normals of both image surfaces where `room` is not 0; O(1) otherwise.
-    fn touch(&self, edge: EdgeRef<'_>, [a, b]: [&Moving; 2], room: f64) -> bool {
+    fn touch(&self, edge: EdgeRef<'_>, [a, b]: [&Moving; 2], room: f64, tol: f64) -> bool {
         match compare_exact(
             room,
             0.0,
@@ -1624,7 +1624,7 @@ impl PlaceImages {
             Ordering::Equal => edge.is_smooth(),
             Ordering::Less | Ordering::Greater => {
                 a.normal_of(self.uv[0])
-                    .is_same_direction_within(b.normal_of(self.uv[1]), room, LINEAR_RESOLUTION)
+                    .is_same_direction_within(b.normal_of(self.uv[1]), room, tol)
             }
         }
     }
@@ -1779,7 +1779,11 @@ fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movi
     }
     let (places, lever) = PlaceImages::along(edge, [*first, *second], [a, b]);
     if places.iter().all(PlaceImages::agree) {
-        return agreeing(places.iter().all(|place| place.touch(edge, [a, b], lever)));
+        return agreeing(
+            places
+                .iter()
+                .all(|place| place.touch(edge, [a, b], lever, LINEAR_RESOLUTION)),
+        );
     }
     if is_crease(edge, [a, b]) {
         return crease_kind(edge, [*first, *second], [a, b], &places);
@@ -2110,7 +2114,9 @@ impl Carried {
 /// one face against the other (the walls of a slot turned in its plate) moves the edge with it, by any angle and
 /// distance, and the plane across the old edge may run along the new curve or miss it.
 ///
-/// At a place whose images under the two faces agree, the point is that image and nothing is sought there; it is a
+/// At an end that both Faces offset by the same distance, test the displacement and the normals
+/// over that displacement within the Edge tolerance to recognize a shared tangent end. Every
+/// other place uses the linear resolution. A place whose images agree needs no solve. It is a
 /// touch ([`Beside::tangent`]) where the normals of the two image surfaces agree there as well, over the room of the
 /// edge (where no image moves a place of the edge, the ring of a met pair between faces that keep their place, where
 /// the solid records the edge smooth), and otherwise an ordinary point of the branch, which may leave the image
@@ -2131,13 +2137,22 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
     let points = images
         .iter()
         .zip(&carried)
-        .map(|(images, carried)| {
+        .enumerate()
+        .map(|(k, (images, carried))| {
             let uv = images.uv;
-            if images.agree() {
+            // Where both Faces take the same offset, an end shared up to the tolerance of
+            // the Edge remains a contact if the two normals also agree over the displacement.
+            let common_end = (k == 0 || k == EDGE_PLACES)
+                && a.on_own
+                && b.on_own
+                && a.image.is_same_as(&b.image)
+                && images.points[0].coincides(images.points[1], edge.tolerance())
+                && images.touch(edge, [a, b], room, edge.tolerance());
+            if common_end || images.agree() {
                 return Some(Beside {
                     position: images.points[0],
                     uv: [a.carry.point(uv[0]), b.carry.point(uv[1])],
-                    tangent: images.touch(edge, [a, b], room),
+                    tangent: common_end || images.touch(edge, [a, b], room, LINEAR_RESOLUTION),
                 });
             }
             let across = plane_across(

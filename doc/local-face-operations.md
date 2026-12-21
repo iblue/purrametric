@@ -106,6 +106,16 @@ Whether the image Surfaces cross or touch is read as for the points beside a sha
 | cross | a NURBS or a Curve on a Surface | every end keeps its place in its connected group of corners | its image |
 | cross | a NURBS or a Curve on a Surface | any end lacks one image in its group | sharp, the branch through the images of its places |
 
+**A sharp Edge that ends in a touch.** A constant offset can take the two sides of an Edge to the same Point at an end even where the normals diverge along the rest of the Edge. The intersection near such an end has two possible continuations. A small uncertainty in a fitted boundary can exchange them.
+
+| Place on a sharp Edge | Rule for the continuation |
+|---|---|
+| Both original Faces take the same offset and their displacements and normals agree at an end within the Edge tolerance | Pass the displaced endpoint to the intersection as a known touch. Match the normals over the largest displacement along the Edge. Follow the opposite half at the touch. |
+| Another place with matching displacement | Use the common Point and compare the normals at linear resolution. A regular interior Point can start a trace. |
+| The displacements disagree | Solve for the intersection in the plane across the transported Edge. |
+
+The endpoint check reads two displacements and normals already available in the placement pass. It adds no samples. The final Curve and both PCurves must still meet the tolerance on the retained interval.
+
 **Tolerance after trimming an intersection.** The search rectangle can extend well beyond both ends of a sharp Edge. Its intersection Curve and both PCurves measure their initial deviation over that whole rectangle. If it exceeds the local storage limit, place the ends using only the tolerances of the old Edge and the two displaced Surfaces. An inaccurate continuation must never enlarge the search at a Vertex. Once both ends are fixed, prove the deviation on each Lane over the retained interval. Keep the larger bound and the input tolerance. Refuse an Edge if either proof fails or the resulting tolerance exceeds the storage limit. An intersection already within budget keeps its measured tolerance, with an interval check only on a Lane whose trimmed samples exceed it.
 
 **Free rims at a sharp join.** At the end of an open fan the rim of a Face meets the branch of intersection with the next Face. The signed distance to the next Surface locates the end before the branch is available. Where the Surfaces meet at a small angle, the distance can be within tolerance along a stretch of the rim even though the branch crosses the rim at a single point.

@@ -1,0 +1,12 @@
+description = "Hollow the knitted sheet solid by 2 mm where the two fill Faces meet sharply between tangent ends."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 13
+edges = 30
+vertices = 20
+genus = 0
+volume = 16741.262435837583
+area = 16938.800063747032
+centroid = [-33.05087489298941, 45.37702896892832, 38.90319955944808]
