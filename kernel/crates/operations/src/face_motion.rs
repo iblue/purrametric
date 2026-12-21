@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use pm_face_algorithms::prelude::*;
+use pm_geometry::SurfaceEval;
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, classify, compare_exact};
 use pm_oriented_geometry::prelude::*;
@@ -81,6 +82,28 @@ pub(crate) fn move_faces(
         .copied()
         .filter(|id| images.contains_key(id) || binds(world.face(*id)))
         .collect();
+    // At a smooth join two Surfaces have a common tangent plane. Sliding their parameters
+    // independently can separate the two images of the Edge even though the Surfaces still touch.
+    // Carry both sides by the same rigid motion when both Faces actually move.
+    if motion.is_rigid() && images.len() > 1 {
+        for &id in &chosen {
+            let moves = |face: FaceId| images.get(&face).and_then(FaceImage::base).is_some();
+            if !moves(id) {
+                continue;
+            }
+            let face = world.face(id);
+            if face.lanes().any(|lane| {
+                lane.edge().is_smooth()
+                    && lane.partner().is_some_and(|other| {
+                        let adjacent = other.face().id();
+                        adjacent != id && moves(adjacent)
+                    })
+            }) {
+                let carried = FaceImage::moved(face.surface().transformed(motion));
+                images.insert(id, carried.at_distance(distance));
+            }
+        }
+    }
     let image = |face: FaceId| images.get(&face).cloned().unwrap_or_else(FaceImage::identity);
     world
         .local_operation(body, &chosen, image, name)

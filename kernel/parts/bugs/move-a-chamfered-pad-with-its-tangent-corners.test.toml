@@ -1,0 +1,12 @@
+description = "Move a flat pad and its chamfer by four millimetres. Keep the joins between the straight and conical chamfers smooth."
+
+[[bodies]]
+name = "Import 1 · Body(Import 1 / Body 1)"
+shells = 1
+faces = 182
+edges = 412
+vertices = 232
+genus = 0
+volume = 52853.8934773314
+area = 34475.506871210695
+centroid = [-2.1816600083340454, 2.1266464248735195, 5.535966034394718]

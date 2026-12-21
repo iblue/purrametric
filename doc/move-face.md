@@ -161,6 +161,18 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 
 **Tolerances.** The distance is a parameter as given: finite and at least 0 (`DistanceNegative`, as the distance of a Transform along a direction); exactly 0 offsets nothing. Whether the image of a Surface is the Surface itself is measured against the linear resolution over the box of the Face (`Surface::set_image`). Everything else is the shared rule ([local-face-operations.md](local-face-operations.md#tolerances)) and the skin.
 
+### A shared smooth Edge under a rigid motion
+
+Taking the image of a Surface as a set removes motion along that Surface. For example, a translation of a conical corner along its axis carries the corner by the full translation, while an adjoining plane needs only its component normal to the plane. The two sets still touch. Applying these different maps to the shared Edge would place its two images at different Points.
+
+| Condition | Image used for the Face |
+|---|---|
+| The Surface stays in place as a set | Keep the original parameters and apply only the requested normal offset. |
+| A rigid motion changes both this Surface and a selected neighbour across a smooth Edge | Carry the parameters of both Faces by the common rigid motion before offsetting. Equal displacements at the join and equal normals keep the images together. |
+| Other selection, joint or similarity | Use the individual set image and the usual local operation. |
+
+The choice depends on which Surfaces move, independent of the order of selection. The extra pass visits at most the Lanes of the selected Faces and looks up each neighbour in the existing ordered map. For *n* selected Faces and *l* Lanes this costs O((*n* + *l*) log *n*) time and constant extra storage besides the carried Surface.
+
 ## Contracts
 
 | Error | Data | When |
