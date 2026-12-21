@@ -1852,14 +1852,13 @@ pub trait GeometricAlgorithmsSurface {
     /// | cone | the cone of the same axis and half angle through the moved points | (u, v) moved along v |
     /// | an offset surface | the offset of its base by both distances | (u, v) |
     /// | a surface that carries one ([`Surface::carries_offset`]) | the offset surface on it | (u, v) |
-    /// | a round: a blend surface whose cross section is a circle of one radius between two surfaces | the round of the radius changed by the distance between the offsets of its supports, along the same edge | (u, v) |
+    /// | round of fixed radius | round between the offset supports or a fit along the original radii | (u, v) |
     /// | every other | a fit of S + distance · n over `region` | (u, v) |
     ///
-    /// The forms above the last two are exact and special cases of the fit, which every surface has. The round is
-    /// built as a blend surface is, not fitted to the moved points: it touches the offsets of its supports exactly, and
-    /// lies off the points of its base moved along the radii of its exact cross sections by what the fits of both
-    /// rounds deviate, measured and within the linear resolution; no fit stands in for a round that cannot be built
-    /// or lies further off, the offset fails. Where the distance reaches a centre of curvature of the surface on the
+    /// For a round, the normal is the radius of its exact cross section. The round between the moved supports
+    /// must cover the region and agree with the points displaced on those radii within the linear resolution.
+    /// If solving the sections is inconclusive, extension lacks a section or the round lies further off, fit the
+    /// displaced points using the original sections. Where the distance reaches a centre of curvature on the
     /// side it moves to, the offset is no surface: its points run together there and it is turned inside out beyond.
     ///
     /// A round is compared with the distance by the radius of its balls and by the offsets of its supports. Its band
@@ -1881,14 +1880,13 @@ pub trait GeometricAlgorithmsSurface {
     /// [`SurfaceOffsetError::Focal`] where the distance reaches a centre of curvature within the linear resolution, for
     /// a round the centres of its balls;
     /// [`SurfaceOffsetError::SurfaceEnds`] where the surface or its offset is not defined over the whole region;
-    /// [`SurfaceOffsetError::NotConverged`] where the fit does not reach its accuracy or the round between the
-    /// offsets of the supports does not lie on the moved points of its base. For a round also the error of the
-    /// offset of a support over where its cross sections touch it.
+    /// [`SurfaceOffsetError::NotConverged`] where the displaced points cannot be fitted to the required accuracy.
+    /// For a round also the error of either support offset over the contacts of its cross sections.
     ///
     /// # Cost
     /// O(1) for a closed form; for a round the offsets of its two supports and the build of a blend surface along its
-    /// edge; for a fit that of [`pm_geometry::NurbsSurface::fit`] with the second derivatives of the surface per
-    /// place.
+    /// edge. A fit costs [`pm_geometry::NurbsSurface::fit`] with second derivatives per sample and, for a round,
+    /// one section solve per row of new samples.
     ///
     /// # Examples
     /// ```

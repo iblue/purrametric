@@ -1,0 +1,12 @@
+description = "Hollow a solid with a constant radius Fillet whose support is another rounded Face. Keep the offset on the radii of the original sections."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 81
+edges = 186
+vertices = 108
+genus = 0
+volume = 5117.63552745066
+area = 102402.65305004752
+centroid = [-0.000000009095141009007785, -48.810800555511854, 0.689445608607577]
