@@ -334,12 +334,12 @@ impl GridMap {
         }
     }
 
-    /// The parameters of `p` near `near` by Newton on the grid, from `near` and then from the node nearest `p`; none
+    /// The parameters of `p` by Newton on the grid, starting at `near`, then at
+    /// the nearest node that reaches `p` or has a resolved inverse. Returns none
     /// where Newton does not reach `p` within a tenth of [`FIT_ACCURACY`] on the grid. A step that would leave the grid
     /// stops at its edge in a direction in which the grid does not close (Newton projected onto the grid), so that a
     /// start near the edge of a map much narrower one way than the other reaches a point inside.
-    /// A step whose uncertainty spans the grid ends the attempt. The nearest node
-    /// starts a fresh attempt if the first one did not converge.
+    /// A step whose uncertainty spans the grid ends the attempt.
     ///
     /// # Cost
     /// One evaluation of the point and both derivatives per iteration. At most
@@ -348,6 +348,16 @@ impl GridMap {
         let du = self.us[self.us.len() - 1] - self.us[0];
         let dv = self.vs[self.vs.len() - 1] - self.vs[0];
         let target = FIT_ACCURACY / TENTH;
+        let resolved = |ju: Vec2, jv: Vec2| {
+            let det = ju.cross(jv);
+            // The inverse maps an error of target to at most target · |jv| / |det| in u and
+            // target · |ju| / |det| in v. Stop where the sum in units of grid spans reaches one.
+            let uncertainty = target * (jv.length() / du + ju.length() / dv);
+            match pm_numerics::classify(det, uncertainty) {
+                Comparison::Within => None,
+                Comparison::Less | Comparison::Greater => Some(det),
+            }
+        };
         let newton = |start: Vec2| -> Option<Vec2> {
             let mut uv = start;
             for _ in 0..NEWTON_MAX_STEPS {
@@ -356,14 +366,7 @@ impl GridMap {
                 if compare_with_tolerance(residual.length(), 0.0, target) != Comparison::Greater {
                     return Some(uv);
                 }
-                let det = ju.cross(jv);
-                // The inverse maps an error of target to at most target · |jv| / |det| in u and
-                // target · |ju| / |det| in v. Stop where the sum in units of grid spans reaches one.
-                let uncertainty = target * (jv.length() / du + ju.length() / dv);
-                match pm_numerics::classify(det, uncertainty) {
-                    Comparison::Within => return None,
-                    Comparison::Less | Comparison::Greater => {}
-                }
+                let det = resolved(ju, jv)?;
                 let step = Vec2::new(residual.cross(jv) / det, ju.cross(residual) / det);
                 if !step.is_finite() {
                     return None;
@@ -385,7 +388,16 @@ impl GridMap {
                     {
                         best
                     }
-                    _ => Some((k, d)),
+                    _ => {
+                        let node = &self.nodes[k];
+                        if pm_numerics::classify(d, target) == Comparison::Within
+                            || resolved(node.du, node.dv).is_some()
+                        {
+                            Some((k, d))
+                        } else {
+                            best
+                        }
+                    }
                 })?
                 .0;
             let start = Vec2::new(self.us[nearest / self.vs.len()], self.vs[nearest % self.vs.len()]);
@@ -628,6 +640,30 @@ mod tests {
         assert!(at.coincides(Vec2::new(1.0, 1.0), FIT_ACCURACY), "{at:?}");
         let inner = Vec2::new(0.0, INNER);
         assert_eq!(map.parameters(map.point(inner), inner), Some(inner));
+    }
+
+    #[test]
+    fn a_collapsed_node_nearest_the_target_cannot_start_the_inverse() {
+        // (u,v) maps to (uv,v). Every node along the bottom has the same
+        // image and neither can start Newton for a point just above it.
+        let mut nodes = Vec::new();
+        for u in [0.0, 1.0] {
+            for v in [0.0, 1.0] {
+                nodes.push(GridNode::of([
+                    Vec2::new(u * v, v),
+                    Vec2::X * v,
+                    Vec2::new(u, 1.0),
+                    Vec2::X,
+                ]));
+            }
+        }
+        let map = GridMap::new(vec![0.0, 1.0], vec![0.0, 1.0], nodes, None);
+        let target = Vec2::new(0.5, 0.25);
+        let uv = map
+            .parameters(map.point(target), Vec2::ZERO)
+            .expect("a regular point near the collapsed rim");
+        assert!(uv.coincides(target, FIT_ACCURACY));
+        assert_eq!(map.parameters(Vec2::ZERO, Vec2::ZERO), Some(Vec2::ZERO));
     }
 
     #[test]

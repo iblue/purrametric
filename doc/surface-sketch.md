@@ -240,7 +240,7 @@ For Jacobian columns a and b, grid spans U and V, and positional target ε, the 
 | At a trial point | Action |
 |---|---|
 | The image reaches the target | Return its parameters, including at a pole. |
-| The inverse step is unresolved | End this attempt. After the first attempt restart at the nearest node. |
+| The inverse step is unresolved | End this attempt. After the first attempt restart at the nearest node that reaches the target or has a resolved inverse. A whole row can collapse at a pole, so the closest node in space may be unable to take even one step. |
 | Both coordinates are resolved | Take the Newton step and project it onto the nonperiodic bounds. |
 
 The image and both columns share the cell evaluation and the motion across periods. This takes constant storage and one evaluation per iteration. The second start costs a linear scan of the grid nodes.
