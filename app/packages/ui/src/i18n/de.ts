@@ -2395,7 +2395,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Freeform.NoChart.Tube':
     '{o0} ist ein Rohr zwischen zwei Schleifen; eine solche Fläche lässt sich noch nicht neu aufbauen.',
   'error.Operation.Freeform.NoChart.BoxMap':
-    '{o0} hat nicht vier Seiten; eine solche Fläche lässt sich noch nicht neu aufbauen.',
+    'Die Ränder von {o0} lassen sich mit diesen Kantenbedingungen nicht auf ein rechteckiges Netz abbilden.',
   'error.Operation.Freeform.DirectionNotOnFace': 'Die Richtung {o0} ist keine Kante der Fläche.',
   'error.Operation.Freeform.DirectionAmbiguous':
     'Entlang welcher Seite von {o0} U läuft, ist nicht entschieden. Eine Kante als Richtung wählen.',

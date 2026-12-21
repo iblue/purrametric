@@ -34,11 +34,11 @@
 use std::sync::Arc;
 
 use pm_geometry::{
-    Basis, Curve, CurveEval, KnotVector, NurbsError, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidesMap,
+    Basis, Curve, CurveEval, Frame2, KnotVector, NurbsError, NurbsSurface, PCurve, PCurveEval, SQUARE_SIDES, SidesMap,
     SquareMapError, Surface, SurfaceDerivatives, SurfaceEval,
 };
 use pm_numerics::{
-    Comparison, SolveError, SymmetricEnvelope, Vec3, classify, compare_parameters, part_bound, part_bounds,
+    Box2, Comparison, SolveError, SymmetricEnvelope, Vec2, Vec3, classify, compare_parameters, part_bound, part_bounds,
 };
 
 use crate::rebuild::REBUILD_PLACES_PER_POINT;
@@ -542,15 +542,55 @@ pub fn freeform_base(input: &FreeformInput<'_>) -> Result<FreeformBase, Freeform
         }
         places.fit_free(&mut net, &kept)?;
     }
-    let [u, v] = knots;
-    let surface = NurbsSurface::new(u, v, net, Vec::new()).map_err(|error| match error {
-        NurbsError::Singular(_) => FreeformFitError::Folds,
-        other => panic!("a net of a valid space with a point per basis function, refused: {other:?}"),
-    })?;
-    Ok(FreeformBase {
-        surface,
-        bound: bound.iter().map(Option::is_some).collect(),
-    })
+    FreeformBase::from_net(knots, net, bound.iter().map(Option::is_some).collect())
+}
+
+impl FreeformBase {
+    /// Fit a free net to the rectangle `bounds` in the parameter frame `frame` of `surface`.
+    /// The two unit intervals of the net run along the two sides from the low corner.
+    ///
+    /// # Preconditions
+    /// The rectangle is finite with positive width and height.
+    ///
+    /// # Errors
+    /// [`FreeformFitError::Space`] for an invalid net, [`FreeformFitError::Map`] outside the Surface domain,
+    /// [`FreeformFitError::Singular`] for a failed solve and [`FreeformFitError::Folds`] for a singular result.
+    ///
+    /// # Cost
+    /// A Surface evaluation per fit place and the unbound solve of [`freeform_base`].
+    pub fn in_box(surface: &Surface, frame: Frame2, bounds: Box2, space: NetSpace) -> Result<Self, FreeformFitError> {
+        let span = bounds.max - bounds.min;
+        assert!(
+            bounds.is_finite()
+                && compare_parameters(span.x, 0.0) == Comparison::Greater
+                && compare_parameters(span.y, 0.0) == Comparison::Greater,
+            "a Freeform rectangle has finite positive extents"
+        );
+        let domain = Box2::from_points(bounds.corners().map(|p| frame.global(p)));
+        if !surface.domain(domain).is_whole(domain) {
+            return Err(FreeformFitError::Map(SquareMapError::OutsideSurface));
+        }
+        let knots = space.knots().map_err(FreeformFitError::Space)?;
+        let places = Places::with_values(knots.clone(), Places::of(&knots), |s, t| {
+            let uv = frame.global(bounds.min + Vec2::new(span.x * s, span.y * t));
+            surface.eval(uv.x, uv.y)
+        });
+        let [nu, nv] = places.counts;
+        let mut net = vec![Vec3::ZERO; nu * nv];
+        let bound = vec![false; net.len()];
+        places.fit_free(&mut net, &bound)?;
+        Self::from_net(knots, net, bound)
+    }
+
+    /// Check the regularity of the solved net, with one binding flag per control point.
+    fn from_net(knots: [Arc<KnotVector>; 2], net: Vec<Vec3>, bound: Vec<bool>) -> Result<Self, FreeformFitError> {
+        let [u, v] = knots;
+        let surface = NurbsSurface::new(u, v, net, Vec::new()).map_err(|error| match error {
+            NurbsError::Singular(_) => FreeformFitError::Folds,
+            other => panic!("a net of a valid space with a point per basis function, refused: {other:?}"),
+        })?;
+        Ok(FreeformBase { surface, bound })
+    }
 }
 
 /// Pass `m`: row m of every side that holds an order m or more, fitted to its targets in one least squares; the

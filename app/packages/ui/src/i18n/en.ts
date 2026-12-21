@@ -2276,7 +2276,8 @@ export const en = {
   'error.Operation.Freeform.NoChart.OutsideSurface':
     '{o0} cannot be rebuilt as one net: it reaches beyond its surface.',
   'error.Operation.Freeform.NoChart.Tube': '{o0} is a tube between two loops; such a face cannot be rebuilt yet.',
-  'error.Operation.Freeform.NoChart.BoxMap': '{o0} does not have four sides; such a face cannot be rebuilt yet.',
+  'error.Operation.Freeform.NoChart.BoxMap':
+    'The boundaries of {o0} cannot be mapped to a rectangular net with these edge conditions.',
   'error.Operation.Freeform.DirectionNotOnFace': 'The direction {o0} is not an edge of the face.',
   'error.Operation.Freeform.DirectionAmbiguous':
     'Along which side of {o0} U runs is not decided. Pick an edge as the direction.',

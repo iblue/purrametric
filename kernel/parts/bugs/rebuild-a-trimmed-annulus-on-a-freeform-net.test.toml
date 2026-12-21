@@ -1,0 +1,10 @@
+description = "Rebuild a trimmed sheet with a hole on a quintic Freeform net. Both rims have eight smooth Edges and must remain separate."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 16
+vertices = 16
+genus = 0
+area = 6086.79775017719

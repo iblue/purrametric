@@ -365,11 +365,30 @@ fn equal_pairs_of_sides_need_a_direction_or_the_same_space_both_ways() {
 }
 
 #[test]
-fn a_face_without_four_sides_has_no_square_map_in_this_stage() {
+fn a_free_triangle_uses_a_box_but_a_held_trim_and_a_winding_tube_need_other_maps() {
     let mut world = World::new();
     let (_, triangle) = flat(&mut world, &[(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)]);
+    let mut request = spec(vec![triangle], [3, 3], [1, 1]);
+    let edges: Vec<_> = world.face(triangle).lanes().map(|l| l.edge().id()).collect();
+    for direction in std::iter::once(None).chain(edges.iter().copied().map(Some)) {
+        let mut rebuilt = world.clone();
+        request.direction = direction;
+        let result = rebuilt.freeform(&request).expect("three trims in a box");
+        assert!(result.faces[0].bound.iter().all(|&b| !b));
+        assert_eq!(result.faces[0].direction, direction.unwrap_or(edges[0]));
+        for &id in &edges {
+            let e = world.edge(id);
+            let image = rebuilt.edge(id);
+            for t in [e.t0(), (e.t0() + e.t1()) / 2.0, e.t1()] {
+                assert!(e.curve().eval(t).dist(image.curve().eval(t)) < 1e-12);
+            }
+        }
+        assert!(rebuilt.check_topology(CheckScope::Operation).is_empty());
+    }
+    request.direction = None;
+    request.conditions.insert(edges[0], Some(Continuity::G0));
     assert_eq!(
-        world.freeform(&spec(vec![triangle], [3, 3], [1, 1])).map(|_| ()),
+        world.freeform(&request).map(|_| ()),
         Err(FreeformError::NoChart {
             face: triangle,
             reason: NoChartReason::BoxMap

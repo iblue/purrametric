@@ -538,10 +538,23 @@ Built in the first stage, on the sides map:
 | UI | `features/freeform-feature.tsx` (the module with the commands Freeform and Rebuild Face, the page, the tags of the Edges in the view, the numbers of the entries), `modes/freeform-nets.ts` (the nets, the picking, the manipulator on the picked nodes), `modes/offset-drag.ts` (the drag of an offset by the manipulator, shared with `modes/control-points.ts`), the icons `freeform` and `rebuildFace`, i18n in English and German |
 | translator | `kernel/crates/fwpart/src/freeform.rs` by section [Translation of old files](#translation-of-old-files): the old default of every Edge written out, the `direction` and the reversal of u from the corners of the old net, the offsets re-expressed in the new axes, tested on small old parts written in the tests |
 
+### Rectangular nets on trimmed sheets
+
+The default orientation follows the parameter u of the original Surface. An explicit direction follows the chord of that Edge in the parameter plane, in Lane order. The other axis keeps the facing of the original Face. The rectangle encloses the boxes of every PCurve in that frame. Sampling the full rectangle keeps the same space of basis functions under holes and outside the trims.
+
+| Boundary and fit | Result |
+| --- | --- |
+| A regular four-sided map | Keep the side fit and its continuity conditions. |
+| No four sides or a folded sides map, with free non-winding trims | Fit an unbound rectangular net and carry each PCurve into the square using the inverse affine map. |
+| A held or shared trim requiring a box, or an image that changes the Edge parameter | Refuse with `BoxMap`. |
+| A winding boundary or a box outside the Surface | Refuse without extending the Surface. |
+
+The rectangular fit uses the existing unconstrained least-squares solve. Computing bounds and transforming the trims costs two affine images per Lane, linear in the number of control points of its PCurve. Both Loops of a trimmed annulus survive, with their original Edges, Vertices and names. The geometry on these free trims follows the fitted net and its edits.
+
 Not built in this stage, each a point of its own:
 
 - **The deviation of B and the mode `Tolerance`.** The kernel has no largest distance between two Surfaces (section 1, "Deviation"); it belongs in `pm-geometric-algorithms` beside `curve_distance.rs`, over `surface_distance.rs`. Until it exists the spans are only `Fixed`, and the view carries no deviation.
-- **The box map** (a Face without four sides, or whose sides map folds or degenerates: `NoChart { reason: BoxMap }`), and with it `extend` and `shrink` off, which only a box map uses. The feature has neither field yet.
+- **Held trims on a box map**, images requiring a change of Edge parameter, `extend` and `shrink` off.
 - **The tube map** (`NoChart { reason: Tube }`, open point 4).
 - **Edges held through spans** (open point 1): on the sides map every held Edge lies on a side.
 - **The reliefs at Vertices** where two held Edges ask incompatible derivatives (meowNURBS's Vertex rule): the acceptance fails there instead with `ContinuityMissed` or `EdgeOff`.

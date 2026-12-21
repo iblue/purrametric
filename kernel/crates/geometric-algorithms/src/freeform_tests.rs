@@ -129,6 +129,42 @@ fn grid(n: usize) -> impl Iterator<Item = (f64, f64)> {
 }
 
 #[test]
+fn a_box_fit_maps_the_unit_square_in_the_selected_frame_without_binding_its_rows() {
+    use pm_geometry::Frame2;
+    use pm_numerics::Box2;
+
+    let face = Face::rectangle();
+    let frame = Frame2::new(Vec2::new(-1.0, 2.0), Vec2::Y, Vec2::X);
+    let bounds = Box2::new(Vec2::new(1.0, 2.0), Vec2::new(3.0, 5.0));
+    let space = NetSpace {
+        degree: [3, 3],
+        spans: [1, 2],
+    };
+    let base = FreeformBase::in_box(&face.surface, frame, bounds, space).expect("a finite rectangle");
+    assert!(base.bound.iter().all(|&b| !b));
+    for (s, t) in grid(8) {
+        let expected = face.surface.eval(1.0 + 3.0 * t, 3.0 + 2.0 * s);
+        assert!(base.surface.eval(s, t).dist(expected) < 1e-12);
+    }
+    let invalid = NetSpace {
+        degree: [0, 3],
+        ..space
+    };
+    assert!(matches!(
+        FreeformBase::in_box(&face.surface, frame, bounds, invalid),
+        Err(FreeformFitError::Space(_))
+    ));
+    // The fitted plane extends regularly beyond its knot square. A sphere ends at its poles.
+    let extended = Surface::Nurbs(std::sync::Arc::new(base.surface));
+    assert!(FreeformBase::in_box(&extended, frame, bounds, space).is_ok());
+    let limited = Surface::Sphere(pm_geometry::Sphere::new(Frame::WORLD, 1.0));
+    assert!(matches!(
+        FreeformBase::in_box(&limited, frame, bounds, space),
+        Err(FreeformFitError::Map(_))
+    ));
+}
+
+#[test]
 fn a_plane_is_fitted_exactly_free_or_held() {
     let face = Face::rectangle();
     let map = face.map();
