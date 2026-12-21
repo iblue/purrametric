@@ -406,7 +406,7 @@ impl SurfaceDerivatives {
             + self.at(1, 2) * (2.0 * du * dv * mv + dv * dv * mu)
             + self.at(0, 3) * (dv * dv * mv);
         let b = second(delta, turn);
-        let dn = oriented.nu * mu + oriented.nv * mv;
+        let dn = oriented.rate(motion);
         let curvature = self.fundamental_forms()?.normal_curvature(delta) * oriented.sign;
         Some((curvature, dn.dot(a) + n.dot(third + b * 2.0)))
     }
@@ -895,6 +895,17 @@ pub struct OrientedNormal {
     pub sign: f64,
     /// |S_u × S_v|.
     pub length: f64,
+}
+
+impl OrientedNormal {
+    /// Velocity of the oriented unit normal for the given velocity in the parameter plane.
+    /// It is perpendicular to the normal, and changes sign with the orientation.
+    ///
+    /// # Preconditions
+    /// The velocity is finite and expressed in the parameters used for the partial derivatives.
+    pub fn rate(&self, velocity: Vec2) -> Vec3 {
+        self.nu * velocity.x + self.nv * velocity.y
+    }
 }
 
 /// The first fundamental form (e, f, g) and the second (l, m, n) of a surface at a point.
@@ -1716,6 +1727,21 @@ mod tests {
         let saddle = saddle.fundamental_forms().expect("regular");
         assert_eq!(saddle.mean_curvature(), 0.0);
         assert_eq!(saddle.gaussian_curvature(), -1.0);
+    }
+
+    #[test]
+    fn the_normal_of_a_saddle_turns_across_the_motion_on_either_axis() {
+        // At the origin of z = x y the upward normal has partials -Y and -X.
+        let mut saddle = SurfaceDerivatives::new(2);
+        saddle.set(1, 0, Vec3::X);
+        saddle.set(0, 1, Vec3::Y);
+        saddle.set(1, 1, Vec3::Z);
+        let up = saddle.oriented_normal(Vec3::Z).expect("regular saddle");
+        let down = saddle.oriented_normal(-Vec3::Z).expect("regular saddle");
+        let motion = Vec2::new(2., -1.);
+        assert_eq!(up.rate(motion), Vec3::new(1., -2., 0.));
+        assert_eq!(down.rate(motion), -up.rate(motion));
+        assert_eq!(up.rate(Vec2::ZERO), Vec3::ZERO);
     }
 
     #[test]

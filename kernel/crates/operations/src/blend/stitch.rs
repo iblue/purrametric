@@ -5407,9 +5407,8 @@ fn trace_section(
             BlendError::Unclosed(c, Some(Box::new(ends)))
         })?
     };
-    // When the wall goes on across a joint of the band, both cuts must
-    // have an established side there. An isolated tangency cannot prove
-    // which of the outgoing branches continues the wall.
+    // Across a joint the side must be established on both incident cuts.
+    // At a tangency only the branch inside each bounded interval applies.
     let count = if start == end || kind != Gap::Anchored {
         path.len()
     } else {
@@ -5418,7 +5417,7 @@ fn trace_section(
     for (&(a, forward), &(b, next)) in path.iter().zip(path.iter().cycle().skip(1)).take(count) {
         if a < n && b < n && cuts[a].piece != cuts[b].piece {
             for (cut, j) in [(&cuts[a], usize::from(forward)), (&cuts[b], usize::from(!next))] {
-                if cut.incidence(world, traced, c, j).is_none() {
+                if cut.incidence(world, traced, c, j).is_none() && !cut.resolves_touch(world, traced, c, j) {
                     return Err(cut.unclosed(c, j));
                 }
             }
@@ -5835,6 +5834,61 @@ impl SewCut {
             Comparison::Greater => Some(false),
             Comparison::Within => None,
         }
+    }
+
+    /// Whether a cut on an established wall path keeps its side right up to a tangent joint.
+    /// At the joint the wedge normal and wall normal are parallel. The rate at which they
+    /// separate across the cut must resolve the same side as the interior of this interval.
+    ///
+    /// # Preconditions
+    /// The cut joins this wall to its band, and `j` is 0 for the start or 1 for the end.
+    ///
+    /// # Cost
+    /// Two second derivatives, two tangent rates and one side test inside the cut.
+    fn resolves_touch(&self, world: &World, traced: &Traced, face: FaceId, j: usize) -> bool {
+        let t = [self.t0, self.t1][j];
+        let Some(tangent) = self.curve.derivative(t).normalized() else {
+            return false;
+        };
+        let piece = &traced.pieces[self.piece];
+        let wall = world.face(face);
+        let sign = traced.sheet.pieces[self.piece].facing.normal_sign();
+        let along = |surface: &Surface, uv: Vec2, sign: f64| {
+            let d = surface.derivatives(uv.x, uv.y, 2);
+            let shape = d.oriented_normal_by(sign)?;
+            let velocity = d.resolved_parameters_of(tangent)?;
+            Some((shape.n, shape.rate(velocity)))
+        };
+        let Some((side, ds)) = along(
+            &piece.blended.surface,
+            self.on_piece.eval(t),
+            if piece.convex { sign } else { -sign },
+        ) else {
+            return false;
+        };
+        let Some((normal, dn)) = along(wall.surface(), self.on_other.eval(t), wall.facing().normal_sign()) else {
+            return false;
+        };
+        let tol = self.deviation + LINEAR_RESOLUTION;
+        if !side.is_parallel_within(normal, piece.radius, tol) {
+            return false;
+        }
+        // Differentiate side · (normal × tangent). The term containing the turn of the cut
+        // vanishes at parallel normals. Approach the end from inside the interval.
+        let change = ds - dn * normal.dot(side);
+        let departure = change.dot(normal.cross(tangent)) * if j == 0 { 1.0 } else { -1.0 };
+        let chord = self.curve.eval(self.t0).dist(self.curve.eval(self.t1));
+        let reach = pm_numerics::smaller_exact(
+            chord,
+            piece.radius,
+            "both the cut chord and the ball radius bound the lever",
+        );
+        let left = match pm_numerics::classify(departure * reach * reach, tol) {
+            Comparison::Less => true,
+            Comparison::Greater => false,
+            Comparison::Within => return false,
+        };
+        self.keeps_left(world, traced, face) == Some(left)
     }
 
     /// The incidence of the retained Lane at a transverse end, positive at

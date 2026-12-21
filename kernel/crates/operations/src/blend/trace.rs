@@ -1692,22 +1692,22 @@ impl TracedPiece {
             .map_or(LINEAR_RESOLUTION, ContactCurve::tolerance)
     }
 
-    /// The rim crossed on this side of a joint and the ridge between two walls that ends at
-    /// the opposite contact. The two supports beside the walls meet only at the guide Vertex.
-    /// Both walls must continue together to the same contact on the common support.
+    /// The rim crossed beside a joint and the ridge to continue, if any. The two supports
+    /// beside the wall meet only at the guide Vertex. Both pieces must reach the same
+    /// opposite contact, either on one tangent wall or on a ridge between two walls.
     ///
     /// # Preconditions
     /// The pieces meet at ends `k` and `h`, each 0 at the start or 1 at the end.
     ///
     /// # Cost
     /// A walk over the Edges at the guide Vertex and one projection on a continuation.
-    fn wall_ridge(
+    fn wall_at_joint(
         &self,
         world: &World,
         k: usize,
         (peer, h): (&Self, usize),
         along: &Continuations,
-    ) -> Option<(EdgeId, Pierced)> {
+    ) -> Option<(EdgeId, Option<Pierced>)> {
         if self.edge == peer.edge
             || self.apex.is_some()
             || peer.apex.is_some()
@@ -1751,8 +1751,33 @@ impl TracedPiece {
         };
         let (crossed, a) = rim(sides[0])?;
         let (other, b) = rim(sides[1])?;
-        if crossed == other || a == b || [a, b].iter().any(|f| sides.contains(f) || *f == self.supports[common]) {
+        if crossed == other || [a, b].iter().any(|f| sides.contains(f) || *f == self.supports[common]) {
             return None;
+        }
+        let p = self.contact_point(common, t);
+        let q = peer.contact_point(peer_side(common), u);
+        let target = (p + q) * 0.5;
+        let reach = vertex.point().dist(target);
+        let meets = |position, tol: f64| {
+            p.coincides(position, tol + self.contact_tolerance(common))
+                && q.coincides(position, tol + peer.contact_tolerance(peer_side(common)))
+        };
+        if a == b {
+            let face = world.face(a);
+            let surface = face.surface();
+            let uv = surface.project(target, surface.grown_range(face.uv_box(), reach)).0;
+            let tol = face.largest_edge_tolerance();
+            if !meets(face.point(uv), tol)
+                || target.coincides(vertex.point(), vertex.tolerance() + tol)
+                || face.try_classify(uv) != Some(Containment::Outside)
+            {
+                return None;
+            }
+            let support = world.face(self.supports[common]);
+            let normal = support.normal(self.contact_at_end(common, k).1);
+            return normal
+                .is_same_direction_within(face.normal(uv), reach, tol)
+                .then_some((crossed, None));
         }
         let mut ridges = vertex
             .edges()
@@ -1761,12 +1786,10 @@ impl TracedPiece {
         if ridges.next().is_some() || x.is_ring() {
             return None;
         }
-        let p = self.contact_point(common, t);
-        let q = peer.contact_point(peer_side(common), u);
+
         let at_start = x.start()?.id() == v;
         let s_v = if at_start { x.t0() } else { x.t1() };
-        let target = (p + q) * 0.5;
-        let length = BLEND_EXTENSION_LIMIT * vertex.point().dist(target);
+        let length = BLEND_EXTENSION_LIMIT * reach;
         if target.coincides(vertex.point(), vertex.tolerance() + x.tolerance()) {
             return None;
         }
@@ -1774,15 +1797,12 @@ impl TracedPiece {
         let (s, _) = beyond.curve.project(target, beyond.range.0, beyond.range.1);
         let position = beyond.curve.eval(s);
         let tol = floored_tolerance(x.tolerance());
-        if !p.coincides(position, tol + self.contact_tolerance(common))
-            || !q.coincides(position, tol + peer.contact_tolerance(peer_side(common)))
-            || position.coincides(vertex.point(), tol + vertex.tolerance())
-        {
+        if !meets(position, tol) || position.coincides(vertex.point(), tol + vertex.tolerance()) {
             return None;
         }
         Some((
             crossed,
-            Pierced {
+            Some(Pierced {
                 edge: x.id(),
                 s_v,
                 s,
@@ -1791,7 +1811,7 @@ impl TracedPiece {
                 position,
                 tol,
                 on: CornerOn::Nothing,
-            },
+            }),
         ))
     }
 
@@ -5726,13 +5746,21 @@ fn change_supports(
                 if let PieceEnd::Joint(j, h) = *end
                     && !options.overflow.keep
                     && options.overflow.notch
-                    && let Some((rim, _)) = piece.wall_ridge(world, k, (&traced[j], h), along)
+                    && let Some((rim, ridge)) = piece.wall_at_joint(world, k, (&traced[j], h), along)
                     && !options.cliff_edges.contains(&rim)
                 {
                     let exit = [Transition::Entering, Transition::Leaving][k];
-                    events
-                        .changes
-                        .retain(|c| c.kind != exit || c.rolls_on != Some(rim) || c.comes_back.is_some());
+                    let wall = ridge
+                        .is_none()
+                        .then(|| events.turn_on_wall(world, piece, k, rim))
+                        .flatten();
+                    events.changes.retain(|c| {
+                        c.kind != exit
+                            || c.comes_back.is_some()
+                            || c.rolls_on.is_none_or(|edge| {
+                                edge != rim && (Some(edge) != wall || options.cliff_edges.contains(&edge))
+                            })
+                    });
                 }
                 let PieceEnd::Open(v) = *end else { continue };
                 if let Some((at, cap)) = caps.get(&(piece.edge, v))
@@ -8264,6 +8292,50 @@ struct Changes {
 }
 
 impl Changes {
+    /// The first point where the contact crosses the rim from end `k`, when the
+    /// wall reaches it across smooth seams. An excursion farther along the contact
+    /// is independent of the joint.
+    ///
+    /// # Cost
+    /// One scan of the contact events and at most one walk of the support Loop.
+    fn turn_on_wall(&self, world: &World, piece: &TracedPiece, k: usize, rim: EdgeId) -> Option<EdgeId> {
+        let edge = world.edge(rim);
+        let side = piece.supports.iter().position(|&s| edge.lane_in(s).is_some())?;
+        let support = piece.supports[side];
+        let mut events = self.crossings[side].interior();
+        let hit = if k == 0 { events.next() } else { events.last() }?;
+        let [span] = &hit.lanes[..] else {
+            return None;
+        };
+        let goal = world.face(support).lane_at(span.lane).edge().id();
+        let mut lane = edge.lane_in(support)?;
+        let guide = world.edge(piece.edge);
+        let vertex = if k == 0 { guide.start() } else { guide.end() }?.id();
+        let forward = lane.start_vertex()?.id() == vertex;
+        while lane.edge().id() != goal {
+            let next = if forward { lane.next() } else { lane.previous() };
+            if next.edge().id() == rim || next.edge().id() == piece.edge {
+                return None;
+            }
+            let a = lane.partner()?.face().id();
+            let b = next.partner()?.face().id();
+            let joint = if forward {
+                lane.end_vertex()
+            } else {
+                lane.start_vertex()
+            }?;
+            if a != b
+                && !joint
+                    .edges()
+                    .any(|e| e.lane_in(a).is_some() && e.lane_in(b).is_some() && e.is_smooth())
+            {
+                return None;
+            }
+            lane = next;
+        }
+        Some(goal)
+    }
+
     /// Keep a terminal crossing on a continuous wall as the end of the contact. A seam in the
     /// wall can put the cap point on a different Edge from the one incident to the guide end.
     /// Both contact points must be on the actual rim. An excursion that returns to the support
@@ -9629,7 +9701,7 @@ impl<'w> Builder<'w> {
                     *corner = self.corners.add(at, bound, on);
                 }
                 if let PieceEnd::Joint(j, h) = ends[i][k]
-                    && let Some((_, ridge)) = piece.wall_ridge(self.world, k, (&traced[j], h), self.along)
+                    && let Some((_, Some(ridge))) = piece.wall_at_joint(self.world, k, (&traced[j], h), self.along)
                 {
                     let corner = self.add_extension(ridge);
                     self.inner.insert((i, corner));

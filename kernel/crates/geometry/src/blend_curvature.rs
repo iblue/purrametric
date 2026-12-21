@@ -438,7 +438,7 @@ impl CurvatureStation {
                 Comparison::Greater => 1.0,
             };
             let n = support.n * sign;
-            let dn = (support.nu * motion.x + support.nv * motion.y) * sign;
+            let dn = support.rate(motion) * sign;
             // n points inward. At A it is −x on an exact solution, so n × z points toward B.
             let line = n.cross(z);
             let tangent = line.normalized().ok_or(LayoutError::Unresolved)?;

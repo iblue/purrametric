@@ -430,7 +430,7 @@ impl LiftedCurve<'_> {
         let at = self.carrier.surface.derivatives(uv.x, uv.y, 2);
         let normal = at.oriented_normal(at.normal()?)?;
         let position = at.at(0, 0) + normal.n * self.lift;
-        let velocity = at.image(rate) + (normal.nu * rate.x + normal.nv * rate.y) * self.lift;
+        let velocity = at.image(rate) + normal.rate(rate) * self.lift;
         Some((position, velocity))
     }
 

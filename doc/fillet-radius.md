@@ -82,6 +82,30 @@ An earlier round can be split into several Faces with overlapping Surface extens
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
 
+## A wall tangent to a Fillet at a joint
+
+At the foot of a post tangent to the side wall of a plate, the two guide Edges share the cylindrical support. The top of the plate consists of separate Faces on opposite sides of the tangency. Both pieces of the round meet the continuation of the same wall at their common contact on the post.
+
+For a joint between two unrolled pieces, follow the two rim Edges incident to the guide Vertex. When both border the same wall, require the projected contact on its extension to agree with both contacts within their individual tolerances. The wall normal there must agree with the common support. Under the default policy, the outward crossing of that rim bounds the contact. The nearest crossing can also lie beyond smooth wall seams, as on a plate with an older corner Fillet. The walk visits at most one support Loop and stops at a sharp seam or the guide. Explicit requests to roll take precedence.
+
+### Which side a tangent cut keeps
+
+At a wall Vertex shared by two cuts on different bands, both cuts must establish the side of the wall they retain. Let `w` point into the wedge of a band, `n` be the wall normal and `t` the unit tangent of the cut with increasing parameter. The sign of `w · (n × t)` gives the side at an ordinary crossing. At parallel normals the value vanishes. Differentiate along the cut. The term in the derivative of `t` vanishes because `w` and `n` are parallel. The rate is
+
+```
+(w′ − (w · n) n′) · (n × t).
+```
+
+The two normal velocities come from the second derivatives of the Surfaces. Reverse the sign at the upper end of the interval to measure departure into the retained span. The shorter of the chord and the radius bounds the lever. Multiply the rate by its square for a length and compare with the cut deviation plus linear resolution.
+
+| At a joint on the selected wall path | Decision |
+| --- | --- |
+| Transverse end | Use the side given by the end itself. |
+| Parallel normals, resolved departure, same side at the middle of the cut | Accept the side on this bounded branch. |
+| Unresolved velocity, higher order contact or conflicting sides | Refuse the wall path. |
+
+This test concerns an already selected path. It cannot choose between competing branches or provide incidence to construct a new seam between walls. Its cost is constant per end.
+
 ## A ridge at a joint between guide Edges
 
 Two continuing guide Edges can share one support while a wedge separates the other two supports at their common Vertex. The wedge has two walls. Each wall has a rim against one of the separate supports, and the walls share a ridge. The continuation of the ridge can meet the contact on the common support exactly at the joint. This is a tangency on the boundary of the band. An intersection search for a point strictly inside the band will miss it.

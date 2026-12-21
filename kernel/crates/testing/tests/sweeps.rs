@@ -125,6 +125,32 @@ fn volume_accuracy(point: &SweepPoint) -> f64 {
     MASS_TARGET * diagonal * diagonal * diagonal
 }
 
+/// The post touches the two straight sides of the plate. The contact on the plate
+/// first crosses the curved rim and then clears it altogether as the radius grows.
+#[test]
+fn the_rounded_foot_of_a_post_keeps_both_tangent_walls() {
+    const RADII: [f64; 7] = [0.25, 0.5, 1., 3., 6., 7., 8.];
+    const FOOT: usize = 30;
+    let test = part_test("bugs/round-the-foot-of-a-post-tangent-to-a-rounded-plate");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 12", &RADII)
+        .expect("round on the post");
+    let surface = runner
+        .sweep_file(&test, &RADII, |file, radius| {
+            let foot = &mut file["features"][FOOT];
+            foot["overflow"] = serde_json::json!("KeepSurface");
+            foot["sets"][0]["radius"] = serde_json::json!(radius);
+        })
+        .expect("round on the extended plate");
+    for series in [&sweep, &surface] {
+        assert_builds_following(series, 1, Volume::Rises);
+    }
+    for (a, b) in sweep.iter().zip(surface) {
+        assert_eq!(a.bodies, b.bodies, "radius {}", a.value);
+    }
+}
+
 /// The raised wedge fills a fraction d / h of the span at depth d from the crest.
 /// Only the remainder loses the area between the original corner and the circular arc.
 #[test]

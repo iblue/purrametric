@@ -1,0 +1,12 @@
+description = "Round the foot of the cylindrical post where it touches two side walls of the plate. The 7 mm Fillet must meet each wall from both sides of the tangency."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 87
+edges = 225
+vertices = 137
+genus = 3
+volume = 632299.8489427257
+area = 90681.46842568145
+centroid = [-3.636450374061876, -2.010798639524825, 0.011715863294344684]
