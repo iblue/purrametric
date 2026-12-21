@@ -1,0 +1,12 @@
+description = "Thicken a Loft and its return bend by 2 mm. The seam between the offset Loft and the cylinder passes through a crossing near each free end."
+
+[[bodies]]
+name = "Loft 1 · Body() ‹DeleteFace 1: Piece, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))›"
+shells = 1
+faces = 24
+edges = 56
+vertices = 34
+genus = 0
+volume = 51332.04605127781
+area = 52906.8406762608
+centroid = [-0.0000000004301659539161271, -72.05873427736371, -4.505776233720862]

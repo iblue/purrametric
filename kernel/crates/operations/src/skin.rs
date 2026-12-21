@@ -56,7 +56,7 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     AtDistance, BranchEnds, BranchGuess, Contact, Hints, LiftedCurve, MeetingPoint, Orientation, PROJECTION_TARGET,
-    SearchRegion, SurfaceOffset,
+    PointKind, SearchRegion, SurfaceOffset,
 };
 use pm_geometry::{
     Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
@@ -3307,7 +3307,7 @@ fn edge_plan(
     // Where the offsets are tangent at an end of the edge they cross in two branches: the new edge runs straight
     // through the image of that end.
     let at_end = |end: usize| places.get(end * EDGE_PLACES).copied().flatten();
-    let through: Vec<Vec3> = if closes {
+    let mut through: Vec<Vec3> = if closes {
         Vec::new()
     } else {
         [0, 1]
@@ -3317,15 +3317,56 @@ fn edge_plan(
             .map(|place| place.position)
             .collect()
     };
-    let found = match a
-        .surface
-        .branch_near(&b.surface, &region, &guess, &through, tol)
-        .map_err(|_| lost)?
-    {
+    let trace = |hints: &[Vec3]| a.surface.branch_near(&b.surface, &region, &guess, hints, tol);
+    let mut found = match trace(&through).map_err(|_| lost)? {
         Some(found) => found,
         None if ring => return Ok(Vec::new()),
         None => return Err(lost),
     };
+    // A transverse branch can end at an interior crossing of the two offsets. Ask for the
+    // opposite half only if the projection of an expected end stops at that crossing.
+    let unmarked_crossing = |end: usize| {
+        let p = &found.points[end];
+        p.hint.is_none() && p.kind == PointKind::Junction
+    };
+    if !closes
+        && let BranchEnds::Open(start, stop) = found.branch.ends
+        && (unmarked_crossing(start) || unmarked_crossing(stop))
+    {
+        let branch = &found.branch;
+        let mut missed = Vec::new();
+        let mut last = None;
+        for place in [0, 1].into_iter().filter_map(at_end).filter(|p| !p.tangent) {
+            let (t, off) = branch.curve.project(place.position, branch.t0, branch.t1);
+            let end = if same_parameter(t, branch.t0) {
+                start
+            } else if same_parameter(t, branch.t1) {
+                stop
+            } else {
+                continue;
+            };
+            let point = &found.points[end];
+            if unmarked_crossing(end) && classify(off, tol + branch.tolerance()) == Comparison::Greater {
+                if last != Some(end) {
+                    through.push(point.position);
+                    last = Some(end);
+                }
+                missed.push(place.position);
+            }
+        }
+        if !missed.is_empty()
+            && let Ok(Some(mut longer)) = trace(&through)
+        {
+            let next = &longer.branch;
+            if missed.iter().all(|&p| {
+                let (_, off) = next.curve.project(p, next.t0, next.t1);
+                classify(off, tol + next.tolerance()) == Comparison::Within
+            }) {
+                longer.at = next.curve.project(from.position, next.t0, next.t1).0;
+                found = longer;
+            }
+        }
+    }
     let (branch, at_start) = (&found.branch, found.at);
     // The branch runs through the place it was followed from, within the zone of the crossing of the offsets there:
     // the place lies at the distances of the faces and the branch on the offsets, each offset within the tolerance of

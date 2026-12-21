@@ -1065,6 +1065,18 @@ The tolerance of an intersection branch measures the fit to its guide. Once the 
 
 A fitted Lane costs one distance measurement per sample of each span. Two Lanes with identical span boundaries share the evaluation of the spatial Curve at each sample. Different boundaries keep their own sample positions. Only a measured excess needs adaptive subdivision. Closed forms keep their existing bounds.
 
+## Following a sharp Edge through an interior crossing
+
+Two offset Surfaces can meet in two Curves that cross between the expected ends of a sharp Edge. Each of the four branches stops at the crossing. The Curve needed for the Edge may continue on the opposite branch.
+
+| Projection of the expected end | Action |
+| --- | --- |
+| The branch reaches it within the combined tolerances | Keep the branch. |
+| The nearest Point is a boundary, a known tangency or an interior station | Leave the branch to the ordinary corner and trim checks. |
+| The nearest Point is a previously unmarked junction and the end lies beyond tolerance | Ask the intersection for a continuation through that junction. Use it only if it reaches every missing end within tolerance. |
+
+The continuation uses the opposite directions of the crossing determined by the two Surfaces. It cannot continue through a fold or a junction with no unique opposite half. The skin still checks the branch against the original interior station and checks the end positions at the Vertices. Only an open branch ending at an unmarked junction needs the additional projections. At most one extra intersection is required per Edge.
+
 ## Contracts
 
 `OperationsWorld::local_operation` fails with `LocalOperationError`: `OnlyBlends` where every Face chosen is a blend built for an Edge, `Offset` with the error of `offset_solid` on the solid without T (its objects are those of the given solid, or a sharp Edge brought back under a blend, which the World does not hold and the feature leaves out), and `Rebuild` with the blend Face: `InTheWay` (not taken out at this step, its supports share another Edge, it stands on blends that stand on it in a ring, or its chain of several bands has no one path in the result), `Fails` (the error of the blend on the result; its objects are those of the dropped working copy and say only the kind). The features report them as `Parameter.OnlyBlends`, `Operation.Offset.*` as below, and `Operation.Offset.BlendInTheWay` and `Operation.Offset.Blend` with the name of the blend (`OperationError::Rebuild`). A failure at readings is no failure yet: the operation runs again with them read as ordinary Faces (Readings), and fails with its first failure only where it has no result then either. The World is unchanged after a failure.
