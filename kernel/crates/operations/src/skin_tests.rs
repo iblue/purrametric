@@ -271,7 +271,8 @@ fn a_crease_whose_faces_part_at_its_ends_is_where_their_offsets_cross() {
     // part at the ends of the crease as in its middle, so that the images of a vertex there lie 4 · sin(α / 2) apart:
     // the vertex is no image, and neither is the edge. It is the line in which the offsets cross, through
     // (2 · tan(α / 2), −2), 0.003 from either image at α = 0.003.
-    for angle in [0.003, 0.05] {
+    // At 0.0003 the end separation fits in one Vertex tolerance, but the interior is transverse too.
+    for angle in [0.0003, 0.003, 0.05] {
         let mut world = World::new();
         let body = creased_walls(&mut world, angle);
         let skin = skin_of(&mut world, body, 2.0);

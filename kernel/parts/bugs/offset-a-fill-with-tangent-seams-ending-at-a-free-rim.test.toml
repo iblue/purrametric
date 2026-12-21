@@ -1,0 +1,19 @@
+description = "Offset a filled strip, a Loft and a cylinder together by 5 mm. The seams are tangent in their interiors. Both reach the free rim at slightly different positions on their two offset Faces."
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 5
+edges = 20
+vertices = 16
+genus = 0
+area = 25611.94848046479
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 3
+edges = 12
+vertices = 10
+genus = 0
+area = 21477.18883353402

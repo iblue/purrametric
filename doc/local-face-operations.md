@@ -1065,6 +1065,21 @@ The tolerance of an intersection branch measures the fit to its guide. Once the 
 
 A fitted Lane costs one distance measurement per sample of each span. Two Lanes with identical span boundaries share the evaluation of the spatial Curve at each sample. Different boundaries keep their own sample positions. Only a measured excess needs adaptive subdivision. Closed forms keep their existing bounds.
 
+## Tangent seams at a free rim
+
+A fitted Face can meet its neighbour tangentially along a shared Edge and have slightly different normals at the free ends. Offsetting each Face by the same distance then separates the endpoint images. There may be no transverse intersection through the interior of the Edge.
+
+| Geometry | Construction |
+|---|---|
+| The images agree at both ends | Apply the usual tests for carrying a crease. |
+| An interior sample has distinct images or transverse normals and the ends separate | Intersect the offsets. |
+| The interior images and normals agree at every sample, but the ends separate | Test each end for a shared Vertex, then test the image Curve against both offset Faces. |
+| A separated end lies at a gap, meets more than two Faces or has no free rim on either side | Intersect the offsets. |
+
+An eligible end has two corners with one common Edge and one free Edge each. Put the Vertex halfway between its two displaced positions and add half their separation to the old Vertex tolerance. This is the smallest ball containing both displaced tolerance balls of equal radius. The usual maximum local tolerance still applies. The Edge retains its parameter and the PCurve on the other Face follows its projected feet. Both PCurves must hold the full Curve within the stored Edge tolerance. A failed fit or excessive tolerance requires a transverse intersection.
+
+The extra work is one pass over the existing interior samples and a bounded number of Face lookups at a two-corner Vertex. The normal fit and verification costs for a carried crease are unchanged.
+
 ## Following a sharp Edge through an interior crossing
 
 Two offset Surfaces can meet in two Curves that cross between the expected ends of a sharp Edge. Each of the four branches stops at the crossing. The Curve needed for the Edge may continue on the opposite branch.

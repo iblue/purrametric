@@ -1779,10 +1779,54 @@ fn keeps_end(
     let group = groups.find(at[&end]);
     let images = corner_images(&corners, index, moving);
     let connected = images
-        .into_iter()
+        .iter()
+        .copied()
         .enumerate()
         .filter_map(|(k, (point, _))| (groups.find(k) == group).then_some(point));
     one_image(node, connected).is_some()
+        || free_crease_end(node, &corners, &images, index, moving).is_some_and(|(id, _)| id == end.0.edge())
+}
+
+/// A single crease reaching the free rim at a Vertex between two Faces, with its offset
+/// Point and tolerance. Both rim Edges keep their images. Their ends can share a Vertex
+/// at the midpoint if its tolerance holds both displacements and the old Vertex tolerance.
+/// The crease must also qualify as an image along the Edge and its PCurves must fit.
+///
+/// # Preconditions
+/// `images` holds the image of each corner in order.
+///
+/// # Cost
+/// Constant space and a bounded number of Face lookups.
+fn free_crease_end(
+    node: &Node<'_>,
+    corners: &[Corner<'_>],
+    images: &[(Vec3, f64)],
+    index: &BTreeMap<FaceId, usize>,
+    moving: &[Moving],
+) -> Option<(EdgeId, (Vec3, f64))> {
+    let ([first, second], [(a, _), (b, _)]) = (corners, images) else {
+        return None;
+    };
+    if node.is_drawn() || first.face == second.face {
+        return None;
+    }
+    let across = |corner: &Corner<'_>| {
+        let paired = |lane: LaneRef<'_>| {
+            lane.partner()
+                .is_some_and(|other| index.contains_key(&other.face().id()))
+        };
+        match (paired(corner.into), paired(corner.out)) {
+            (true, false) => Some(corner.into.edge().id()),
+            (false, true) => Some(corner.out.edge().id()),
+            _ => None,
+        }
+    };
+    let id = across(first)?;
+    if across(second)? != id || !is_crease_in(node.vertices()[0].world().edge(id), index, moving) {
+        return None;
+    }
+    let tol = node.tolerance() + a.dist(*b) * 0.5;
+    storable(tol).then_some((id, ((*a + *b) * 0.5, tol)))
 }
 
 /// The kind of `edge` where its places determine it, or none where [`edge_kinds`] must check its ends.
@@ -1794,7 +1838,7 @@ fn keeps_end(
 /// | one face at rest (the identity), the other moved on steps ([`FaceImage::on_steps`]), the step standing at a place ([`PlaceImages::step_stands`]) | – | [`EdgeKind::Step`] |
 /// | agree at every place | the image surfaces touch at every place ([`PlaceImages::touch`]) | [`EdgeKind::Image`] |
 /// | agree at every place | the image surfaces cross at a place | [`EdgeKind::Sharp`]; [`EdgeKind::Image`] where the stored curves hold the new edge (below) |
-/// | differ at a place, across a crease ([`is_crease`]) | – | none where they agree at both ends of the edge, which decide; [`EdgeKind::Sharp`] where they part at an end, around a ring, or where no plan holds the image ([`crease_kind`]) |
+/// | differ at a crease | – | the ends decide for a closing crease or one touching throughout its interior; otherwise [`EdgeKind::Sharp`] ([`crease_kind`]) |
 /// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
 /// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
 ///
@@ -1925,9 +1969,10 @@ fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2
 }
 
 /// The kind of the crease `edge` ([`is_crease`]) between the faces of `lanes` under `moving`, with the images of its
-/// places `places` ([`PlaceImages::along`]): none where the two images agree at both its ends, where the ends decide
-/// ([`edge_kinds`]); a sharp edge where they part at an end, or around a ring, an edge without ends, or where no plan
-/// can hold the image (below). Across a crease at the angle α the images of a place under the two
+/// places `places` ([`PlaceImages::along`]). The ends decide where both agree or where every
+/// interior place agrees and the offsets touch ([`edge_kinds`]). A ring, a crease with a
+/// transverse interior and separated ends, or one whose plan cannot hold its image is sharp.
+/// Across a crease at the angle α the images of a place under the two
 /// faces part by d · sin α, but the image under either face lies on the offset of the other within d · (1 − cos α) and
 /// the bend of that offset over the parting: second order. So the image is the new edge where the crease closes at
 /// its ends: where they keep one image of their vertices ([`keeps_end`]), as between the pieces of a round, which are
@@ -1944,7 +1989,7 @@ fn crease_places(edge: EdgeRef<'_>, lanes: [LaneRef<'_>; 2], [a, b]: [&Moving; 2
 /// crossing is determined to 0.005 only by offsets within 2·10⁻⁵.
 ///
 /// # Cost
-/// O(1) where it does not close; otherwise that of [`crease_places`] either way.
+/// One pass over the places and, for a candidate image, [`crease_places`] either way.
 fn crease_kind(
     edge: EdgeRef<'_>,
     lanes: [LaneRef<'_>; 2],
@@ -1960,7 +2005,13 @@ fn crease_kind(
         crease_places(edge, lanes, moving)
             .is_some_and(|places| places.iter().any(|place| !storable(place.off / CREASE_PLAN_TERMS)))
     };
-    (!closes || (unheld(lanes, [a, b]) && unheld([lanes[1], lanes[0]], [b, a]))).then_some(EdgeKind::Sharp)
+    let touches_inside = !closes
+        && edge.start().is_some()
+        && places[1..EDGE_PLACES]
+            .iter()
+            .all(|p| p.agree() && p.touch(edge, [a, b], p.lever, LINEAR_RESOLUTION));
+    ((!closes && !touches_inside) || (unheld(lanes, [a, b]) && unheld([lanes[1], lanes[0]], [b, a])))
+        .then_some(EdgeKind::Sharp)
 }
 
 /// Whether `edge` is a crease ([`is_crease`]) between two faces of the skin (`index` by their IDs) under `moving`.
@@ -3673,9 +3724,9 @@ fn passes(plan: &EdgePlan, off: f64, tol: f64) -> bool {
 
 /// The corners of the faces of a skin at a vertex with the points they end at, found before any new edge.
 struct VertexPoints<'w> {
-    /// The image of the vertex, where every face at it moves by one distance and their images of it agree: every new
-    /// edge runs through it, and no corner needs a point of its own.
-    image: Option<Vec3>,
+    /// The common image of the Vertex and its tolerance, where every new Edge runs
+    /// through it and no corner needs a Point of its own.
+    image: Option<(Vec3, f64)>,
     /// The corners, in the order of [`corners_at`].
     corners: Vec<Corner<'w>>,
     /// The faces around the vertex as its split reads them: a fan or an annulus; none where they are neither.
@@ -3784,7 +3835,8 @@ fn one_image(node: &Node<'_>, mut images: impl Iterator<Item = Vec3>) -> Option<
 }
 
 /// The points of the new vertex of `node` ([`VertexPoints`]), from the old geometry alone: the image of a vertex where
-/// the images of it under all faces of the skin at it agree within the linear resolution ([`one_image`]); otherwise,
+/// the images under its Faces agree within the linear resolution or share a free crease end
+/// ([`one_image`], [`free_crease_end`]); otherwise,
 /// and at a node of several vertices, per corner of a face the point it ends at ([`corner_point`], with the points of
 /// the sharp edges beside their ends, `places`). Where the corners end at different points around a closed fan without
 /// a step, or one of them has no point, also the points every three faces of the fan meet in; around an annulus
@@ -3808,7 +3860,12 @@ fn vertex_points<'w>(
     let corners = corners_at(node, index, gaps);
     let images = corner_images(&corners, index, moving);
     let reach = images.iter().fold(0.0, |most, (_, moves)| lever(most, *moves));
-    if let Some(image) = one_image(node, images.iter().map(|&(point, _)| point)) {
+    let common = one_image(node, images.iter().map(|&(point, _)| point)).map(|p| (p, node.tolerance()));
+    let free = || {
+        let (id, point) = free_crease_end(node, &corners, &images, index, moving)?;
+        (kinds.get(&id) == Some(&EdgeKind::Image)).then_some(point)
+    };
+    if let Some(image) = common.or_else(free) {
         return VertexPoints {
             image: Some(image),
             points: corners.iter().map(|_| None).collect(),
@@ -4375,7 +4432,7 @@ fn vertex_plan(
     }) {
         return step_vertex_plan(vertex, at, index, faces, edges, steps, gaps);
     }
-    if let Some(image) = at.image {
+    if let Some((image, tol)) = at.image {
         // Every curve at the vertex is an image, with the parameter of the old one, or a branch, which has to run
         // through the image: there the foot of the image, within the tolerances of both.
         let mut on = BTreeMap::new();
@@ -4400,7 +4457,7 @@ fn vertex_plan(
             }
         }
         return Ok(VertexPlan {
-            points: vec![(image, vertex.tolerance())],
+            points: vec![(image, tol)],
             on,
             corners: Vec::new(),
         });
