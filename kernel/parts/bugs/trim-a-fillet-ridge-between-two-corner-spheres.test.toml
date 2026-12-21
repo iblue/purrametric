@@ -1,0 +1,23 @@
+description = "Round four Edges against a helical Sweep. Bound each end of the ridge by the contacts at that end."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 32
+edges = 72
+vertices = 40
+genus = 2
+volume = 342139.608093851
+area = 65926.36417265327
+centroid = [-0.030415819443865046, -62.390660392562445, -0.49583609758206926]
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 3633.7239165857513
+area = 1807.5243033916709
+centroid = [-31.111175611821405, -1.383792781491544, 14.642770304112883]

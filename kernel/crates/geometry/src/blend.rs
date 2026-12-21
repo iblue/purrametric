@@ -1573,8 +1573,8 @@ pub struct BandApex {
 pub struct ContactCurve {
     /// The contact Curve in space at the same parameter as both PCurves.
     pub curve: Curve,
-    /// On the surface of the blend: a line of constant place on the cross section, except along a circle of a ball
-    /// that stands still off a common axis, where the place moves with u ([`Blended::contact_places_at`]).
+    /// On the Surface of the blend. The place across a procedural band can vary along the contact.
+    /// [`Blended::place_of`] converts these parameters to the coordinates of the cross section.
     pub on_blend: PCurve,
     /// The corresponding PCurve in the original frame of the support.
     pub on_support: PCurve,
@@ -3952,10 +3952,10 @@ impl Blended {
         (self.contact_ref[0].v, self.contact_ref[1].v)
     }
 
-    /// The places on the cross section at u of the contact points left and right, v_left < 0 < v_right: those at the
-    /// reference ([`Blended::contact_places`]), except on a ball that stands still off a common axis, whose cross
-    /// section at u, the half plane about the axis of its sphere, crosses a circle it touches at the place of that
-    /// crossing.
+    /// The left and right places of a folded band at u. They equal the reference places except on a ball
+    /// that stands still off a common axis. There the half plane of the cross section cuts each contact
+    /// circle at its own place. A procedural band returns the reference places here. Its actual contacts
+    /// at u come from [`ContactCurve::on_blend`] and [`Blended::place_of`].
     ///
     /// # Cost
     /// O(1); on a ball off a common axis an inversion of its sphere per touch in a circle.

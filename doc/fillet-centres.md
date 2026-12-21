@@ -23,6 +23,10 @@ A station is a centre, the parameters of both support contacts, the oriented tan
 
 The distinction between ordered and independent coordinates concerns evaluating the same connected set. Matching endpoints alone is insufficient. Verify the differential of the ordered parameterization along its usable intervals and the actual contacts at either end. A failed fit alone grants no permission to change the section, the policy at a wall or a variable law. Keep numerical failures distinct from capability, tolerance and geometric size failures. Reuse the current guide, continuation, framing and fitting implementations. A change of guide does not authorise a second section solver.
 
+### A ridge between corner spheres
+
+A ridge joins two stations that share two supports. At each end its cross section belongs to the sphere at that station. Bound the cross section by the two contact PCurves evaluated at that end, expressed in the coordinates of the band. The two supports can have a different angle at each station. Even at constant radius the contact parameters from the first station need not describe the second. This takes two PCurve evaluations and two parameter conversions per end with no additional storage.
+
 ## Verification and cost
 
 Begin with constant circular sections. For the oblique cylinder use both sides of r = R(1 − sin α), including R = 20 mm, α = 60°, r = 3 mm. At each section recover φ from the radial coordinates of the centre. Compare its position and both contacts with the analytic ellipse, then invert its section, check the sign of the motion, both sides of the seam, Face tangencies and the retained material. Repeat with the seam moved, the selection reversed and a split at the high tip. Exercise a regular correspondence and the independent march on the same input. Preserve the five-piece F43 run, the eight-piece ring, the tangent run-out and the existing variable controls.

@@ -371,7 +371,7 @@ impl Builder<'_> {
         let tol = larger_tolerance(contacts[0].tolerance(), contacts[1].tolerance());
         let [start, end] = [0, 1].map(|k| {
             let u = [range.0, range.1][k];
-            let (lo, hi) = band.contact_places_at(u);
+            let [lo, hi] = contacts.each_ref().map(|c| band.place_of(c.on_blend.eval(u), u).y);
             let curve = self.curves.len();
             self.curves.push(SheetCurve::between(
                 band.cross_curve(u),
