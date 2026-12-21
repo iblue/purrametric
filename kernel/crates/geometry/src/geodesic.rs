@@ -353,7 +353,8 @@ impl Surface {
     /// The reason why the surface ends on the way ([`SurfaceEval::domain`]); [`DomainLimit::Pole`] where the path
     /// reaches a point without a normal; [`DomainLimit::Folds`] where an offset reaches a centre of curvature;
     /// [`DomainLimit::Singular`] where a direction has no change of the parameters
-    /// (S_u and S_v parallel) or the path has not arrived after [`MAX_STEPS`] steps. A step that would leave the
+    /// (S_u and S_v parallel), the step can no longer reduce the remaining length within one smooth cell,
+    /// or the path has not arrived after [`MAX_STEPS`] steps. A step that would leave the
     /// surface, or run beyond every number, is shortened first; the path ends where a step shorter than [`CORRECTOR_TARGET`] still leaves it.
     ///
     /// # Cost
@@ -519,7 +520,19 @@ impl Path<'_> {
                     rate: end.rate * (1.0 / speed),
                     ..end
                 };
-                left = if last { 0.0 } else { left - h };
+                let remaining = if last { 0.0 } else { left - h };
+                // A step to a kink can still enter the next cell. Elsewhere the integrator must
+                // account for a positive part of the remaining length at every accepted step.
+                if kink.is_none()
+                    && compare_exact(
+                        remaining,
+                        left,
+                        "an accepted path step must reduce the stored remainder of the length",
+                    ) == Ordering::Equal
+                {
+                    return Err(DomainLimit::Singular);
+                }
+                left = remaining;
                 if let Some(kink) = kink {
                     at = self.basis.refracted(at, kink)?;
                     cell = Box2::unbounded();
@@ -1031,6 +1044,46 @@ mod tests {
             .expect("the cylinder goes on");
         assert!((up.spread - 1.0).abs() < 1e-12);
         assert!(up.direction.dist(ruling) < 1e-12);
+    }
+
+    #[test]
+    fn a_geodesic_stops_when_a_fold_leaves_no_representable_step() {
+        use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+
+        // x = (u + a)² on the Loft of two parallel parabolically parametrized lines.
+        // Its continuation has S_u = 0 at u = −a, a distance a² from the end u = 0.
+        const A: f64 = 1.0 / 32.0;
+        let section = |y: f64| {
+            let positions = [A * A, A * (A + 1.0), (A + 1.0) * (A + 1.0)];
+            let curve = crate::NurbsCurve::bezier(positions.map(|x| Vec3::new(x, y, 0.0)).to_vec()).unwrap();
+            LoftSection::new(
+                Curve::Nurbs(Arc::new(curve)),
+                SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: 1.0,
+                },
+            )
+        };
+        let loft = LoftSurface::new(vec![section(0.0), section(1.0)], LoftBlend::new(&[0.0, 1.0]));
+        let wall = Surface::Loft(Arc::new(loft));
+        let path = |length| wall.geodesic(Vec2::new(0.0, 0.5), -Vec3::X, length);
+        let before = path(A * A / 2.0).expect("a path stopping before the fold is regular");
+        assert!((wall.eval(before.x, before.y).x - A * A / 2.0).abs() < CORRECTOR_TARGET);
+        let (end, record) = Trace::record(TraceLevel::Spans, "Fold".to_string(), monotonic_clock, || {
+            path(2.0 * A * A)
+        });
+        let evaluations = record
+            .expect("a path recorded its cost")
+            .counters
+            .get(Counter::SurfaceEvaluations);
+
+        assert!(matches!(end, Err(DomainLimit::Singular)));
+        // Each attempted step evaluates the Surface. Stopping at the numerical limit avoids
+        // exhausting the step budget even when the path cannot continue.
+        assert!(
+            evaluations < MAX_STEPS as u64,
+            "{evaluations} Surface evaluations at a fold"
+        );
     }
 
     #[test]
