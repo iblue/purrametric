@@ -1,0 +1,12 @@
+description = "Fillet the upper Edge of a sloping rib on both sides of a triangular wedge. Its ridge runs into the top Face at the joint of the two guide Edges."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 34
+vertices = 22
+genus = 0
+volume = 489146.27409505186
+area = 61520.64612318319
+centroid = [30.648100709100078, 0.0000000000000020571209480242494, 23.522968290476896]

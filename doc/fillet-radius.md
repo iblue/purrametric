@@ -82,6 +82,20 @@ An earlier round can be split into several Faces with overlapping Surface extens
 
 Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
 
+## A ridge at a joint between guide Edges
+
+Two continuing guide Edges can share one support while a wedge separates the other two supports at their common Vertex. The wedge has two walls. Each wall has a rim against one of the separate supports, and the walls share a ridge. The continuation of the ridge can meet the contact on the common support exactly at the joint. This is a tangency on the boundary of the band. An intersection search for a point strictly inside the band will miss it.
+
+| At the joint | Wall treatment |
+| --- | --- |
+| The guide ends do not share the original Vertex, a piece has an apex or already rolls on a rim | Use the ordinary support changes. |
+| Either rim or the common ridge is ambiguous, or the continued ridge misses either contact | Use the ordinary support changes. |
+| The ridge reaches both contacts | Keep the crossing of the rim as a cut of the wall. In the default overflow policy, omit the outward roll there unless explicitly requested. Retain the continuation once as a link of both wall boundaries. |
+
+Project the midpoint of the two contacts on the continuation and check against each contact with its own tolerance. The search walks only the Edges at the guide Vertex and uses one continuation. Sewing uses the same curves and PCurves as for a ridge that reaches the interior of a band.
+
+For the sloping rib in the regression, a triangular wedge occupies a fraction `d / h` of the width at depth `d` from its crest of height `h`. If the full width is `w`, the removed volume is `w (r² A − r³ M / h)`, where `A` and `M` are the area and first moment about the top of the removed corner at unit radius. The test checks both starting Edges up to the loss of the top Face.
+
 ## Which contact ends on a wall
 
 For the default overflow policy a wall can cap a chain across smooth seams. A contact can meet the rim one or more Faces beyond the guide Vertex, inside the length of the guide. The Edge there plays the same role as a terminal Edge incident to that Vertex. Decide from the cap walk before splitting the band for a change of support.

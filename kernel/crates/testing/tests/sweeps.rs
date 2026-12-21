@@ -125,6 +125,52 @@ fn volume_accuracy(point: &SweepPoint) -> f64 {
     MASS_TARGET * diagonal * diagonal * diagonal
 }
 
+/// The raised wedge fills a fraction d / h of the span at depth d from the crest.
+/// Only the remainder loses the area between the original corner and the circular arc.
+#[test]
+fn the_ridge_of_a_wedge_reaches_the_opposite_contact_at_a_joint() {
+    use pm_numerics::acos;
+    const RADII: [f64; 7] = [0.1, 0.5, 1.0, 2.0, 3.0, 5.0, 6.4];
+    // Half spans of the base, its thickness, rib height, rib width and outer top coordinate, in mm.
+    let (x, y, base) = (88.17264747917488, 51.65014906981514, 10.);
+    let (h, width, top) = (70., 11.928164798007234, 57.444916186619295);
+    let offset = top - width;
+    let original = 2. * y * (2. * x * base + h * (width + (x - top) / 2. + offset / 3.));
+    // Unit radius. For a face retreating at slope m, the two contacts are separated
+    // in depth by 1 + sin(angle). Integrate the removed width and its first moment.
+    let m = offset / h;
+    let normal = sqrt(1. + m * m);
+    let (sine, cosine) = (m / normal, 1. / normal);
+    let (d, a) = (1. + sine, m + normal);
+    let segment = (sine * cosine + acos(-sine)) / 2.;
+    let area = a * d - m * d * d / 2. - segment;
+    let moment = a * d * d / 2. - m * d * d * d / 3. - segment + cosine * cosine * cosine / 3.;
+
+    let test = part_test("bugs/round-a-top-edge-across-the-ridge-of-a-wedge");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let first = runner.sweep_fillet(&test, "Fillet 3", &RADII).expect("first guide");
+    // Select the other member of the split Edge group on the opposite side of the ridge.
+    const GUIDE: usize = 83;
+    const GROUP: usize = 4;
+    let other = runner
+        .sweep_file(&test, &RADII, |file, r| {
+            file["names"][GUIDE]["link"]["key"] = file["groups"][GROUP]["keys"][1].clone();
+            file["features"][6]["sets"][0]["radius"] = serde_json::json!(r);
+        })
+        .expect("second guide");
+    for series in [&first, &other] {
+        assert_builds_following(series, 1, Volume::Falls);
+        for p in series {
+            let r = p.value;
+            let expected = original - 2. * y * r * r * (area - r * moment / h);
+            let body = &p.bodies[0];
+            assert_eq!(body.faces, 14);
+            assert!(body.solid && body.shells == 1 && body.genus == 0);
+            assert!((body.volume - expected).abs() <= volume_accuracy(p), "r = {r}");
+        }
+    }
+}
+
 /// Two triangular prisms cross at their crests. At depth d the original
 /// arms have half widths ud and vd. The perpendicular crest stays sharp,
 /// so only the width outside |x| <= ud contributes to the removed volume.

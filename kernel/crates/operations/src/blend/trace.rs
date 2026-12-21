@@ -1692,6 +1692,109 @@ impl TracedPiece {
             .map_or(LINEAR_RESOLUTION, ContactCurve::tolerance)
     }
 
+    /// The rim crossed on this side of a joint and the ridge between two walls that ends at
+    /// the opposite contact. The two supports beside the walls meet only at the guide Vertex.
+    /// Both walls must continue together to the same contact on the common support.
+    ///
+    /// # Preconditions
+    /// The pieces meet at ends `k` and `h`, each 0 at the start or 1 at the end.
+    ///
+    /// # Cost
+    /// A walk over the Edges at the guide Vertex and one projection on a continuation.
+    fn wall_ridge(
+        &self,
+        world: &World,
+        k: usize,
+        (peer, h): (&Self, usize),
+        along: &Continuations,
+    ) -> Option<(EdgeId, Pierced)> {
+        if self.edge == peer.edge
+            || self.apex.is_some()
+            || peer.apex.is_some()
+            || self.rolls_on != [None; 2]
+            || peer.rolls_on != [None; 2]
+        {
+            return None;
+        }
+        let peer_side = |s: usize| if h == k { 1 - s } else { s };
+        let common = (0..2).find(|&s| self.supports[s] == peer.supports[peer_side(s)])?;
+        let sides = [self.supports[1 - common], peer.supports[peer_side(1 - common)]];
+        if sides[0] == sides[1] {
+            return None;
+        }
+        let end = |piece: &Self, index: usize| {
+            let guide = world.edge(piece.edge);
+            let u = [piece.range.0, piece.range.1][index];
+            let (station, vertex) = if index == 0 {
+                (guide.t0(), guide.start())
+            } else {
+                (guide.t1(), guide.end())
+            };
+            same_parameter(u, station).then_some((vertex?.id(), u))
+        };
+        let (v, t) = end(self, k)?;
+        let (w, u) = end(peer, h)?;
+        if v != w {
+            return None;
+        }
+        let vertex = world.vertex(v);
+        let rim = |f| {
+            let mut candidates = vertex
+                .edges()
+                .filter(|e| e.id() != self.edge && e.id() != peer.edge && e.lane_in(f).is_some());
+            let e = candidates.next()?;
+            if candidates.next().is_some() {
+                return None;
+            }
+            let wall = e.faces().find(|g| g.id() != f)?.id();
+            Some((e.id(), wall))
+        };
+        let (crossed, a) = rim(sides[0])?;
+        let (other, b) = rim(sides[1])?;
+        if crossed == other || a == b || [a, b].iter().any(|f| sides.contains(f) || *f == self.supports[common]) {
+            return None;
+        }
+        let mut ridges = vertex
+            .edges()
+            .filter(|e| e.lane_in(a).is_some() && e.lane_in(b).is_some());
+        let x = ridges.next()?;
+        if ridges.next().is_some() || x.is_ring() {
+            return None;
+        }
+        let p = self.contact_point(common, t);
+        let q = peer.contact_point(peer_side(common), u);
+        let at_start = x.start()?.id() == v;
+        let s_v = if at_start { x.t0() } else { x.t1() };
+        let target = (p + q) * 0.5;
+        let length = BLEND_EXTENSION_LIMIT * vertex.point().dist(target);
+        if target.coincides(vertex.point(), vertex.tolerance() + x.tolerance()) {
+            return None;
+        }
+        let beyond = beyond_vertex(x, s_v, length, at_start, along)?;
+        let (s, _) = beyond.curve.project(target, beyond.range.0, beyond.range.1);
+        let position = beyond.curve.eval(s);
+        let tol = floored_tolerance(x.tolerance());
+        if !p.coincides(position, tol + self.contact_tolerance(common))
+            || !q.coincides(position, tol + peer.contact_tolerance(peer_side(common)))
+            || position.coincides(vertex.point(), tol + vertex.tolerance())
+        {
+            return None;
+        }
+        Some((
+            crossed,
+            Pierced {
+                edge: x.id(),
+                s_v,
+                s,
+                curve: beyond.curve,
+                beyond_data: beyond.across,
+                position,
+                tol,
+                on: CornerOn::Nothing,
+            },
+        ))
+    }
+
     /// The support `side` and the place of the contact point on it at the end `k` (0 the start, 1 the end) of the
     /// range: where the piece meets the next of its chain at a joint ([`support_change`]).
     ///
@@ -5620,6 +5723,17 @@ fn change_supports(
             let piece = &traced[i];
             let chain = &chains[piece.chain];
             for (k, end) in ends[i].iter().enumerate() {
+                if let PieceEnd::Joint(j, h) = *end
+                    && !options.overflow.keep
+                    && options.overflow.notch
+                    && let Some((rim, _)) = piece.wall_ridge(world, k, (&traced[j], h), along)
+                    && !options.cliff_edges.contains(&rim)
+                {
+                    let exit = [Transition::Entering, Transition::Leaving][k];
+                    events
+                        .changes
+                        .retain(|c| c.kind != exit || c.rolls_on != Some(rim) || c.comes_back.is_some());
+                }
                 let PieceEnd::Open(v) = *end else { continue };
                 if let Some((at, cap)) = caps.get(&(piece.edge, v))
                     && *at == k
@@ -9513,6 +9627,13 @@ impl<'w> Builder<'w> {
                         _ => tol + at.dist(p),
                     };
                     *corner = self.corners.add(at, bound, on);
+                }
+                if let PieceEnd::Joint(j, h) = ends[i][k]
+                    && let Some((_, ridge)) = piece.wall_ridge(self.world, k, (&traced[j], h), self.along)
+                {
+                    let corner = self.add_extension(ridge);
+                    self.inner.insert((i, corner));
+                    self.inner.insert((j, corner));
                 }
                 let kind = match ends[i][k] {
                     PieceEnd::Joint(..) | PieceEnd::Corner(_) => SheetCurveKind::Cross,
