@@ -1,0 +1,295 @@
+{
+  "test": "bugs/end-a-fillet-where-a-thickened-loft-stops",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 24,
+      "edges": 59,
+      "vertices": 36,
+      "genus": 2,
+      "volume": 757313.9388748353,
+      "area": 146015.20948491443,
+      "centroid": [
+        0.08713204281989695,
+        -17.19450587497875,
+        55.892619084639826
+      ],
+      "min": [
+        -389.7673829523604,
+        -233.9120433830238,
+        -95.99457921063146
+      ],
+      "max": [
+        386.48075333211295,
+        203.5032168630335,
+        185.99915708976044
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›)))",
+        "Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›)))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›))), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›))))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›))), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›))))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›) ‹Fillet 2: Twin, Around(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›))), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›))))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›) ‹Fillet 2: Twin, Around(Fillet 2 · End(Vertex(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›) ‹Fillet 2: Twin, Around(Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›))), Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›))))))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›) ‹Fillet 2: Twin, Around(Fillet 2 · End(Vertex(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›)))))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Fillet 1 · Blend(Edge(Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›), Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›)))))",
+        "Fillet 2 · End(Vertex(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›)",
+        "Fillet 2 · End(Vertex(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›), Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›)",
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)",
+        "Thicken 2 · Front(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1))",
+        "Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 1›)",
+        "Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 2›)",
+        "Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 3›)",
+        "Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)) ‹TrimSurface 2: Twin, Rank 5›)",
+        "Thicken 2 · Side(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)))",
+        "Thicken 2 · Side(Loft 1 · EndEdge(Sketch 2 / InterpolatingSpline 1))",
+        "Thicken 2 · Side(Loft 1 · SideEdge(Sketch 1 / SketchPoint 1, Sketch 2 / SketchPoint 1))",
+        "Thicken 2 · Side(Loft 1 · SideEdge(Sketch 1 / SketchPoint 2, Sketch 2 / SketchPoint 3))",
+        "Thicken 2 · Side(Loft 1 · StartEdge(Sketch 1 / Arc 1))"
+      ]
+    },
+    {
+      "name": "MeowNurbs 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 1,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 940.9201336967885,
+      "centroid": [
+        -0.015921463342497333,
+        26.779724416206353,
+        42.856509449347925
+      ],
+      "min": [
+        -16.733145018626498,
+        22.14727300124425,
+        26.155866131373525
+      ],
+      "max": [
+        16.701302091941503,
+        31.412175831168454,
+        59.55715276732233
+      ],
+      "faceNames": [
+        "MeowNurbs 1 · Face(Edge(Loft 1 · Side(Sketch 1 / Arc 1, Sketch 2 / InterpolatingSpline 1)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "LeafCopies": 1,
+        "MatrixRounds": 1
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 431,
+        "MatrixRounds": 4,
+        "QuadratureIntervals": 20,
+        "SurfaceEvaluations": 60
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 82,
+        "SurfaceEvaluations": 66
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 2,
+        "Classifications": 3,
+        "CurveEvaluations": 5090,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 1,
+        "LeafCopies": 1,
+        "MarchingSteps": 128,
+        "NewtonSolves": 211,
+        "NewtonSteps": 224,
+        "Projections": 64,
+        "RootSteps": 207,
+        "SubdivisionPairs": 33,
+        "SurfaceEvaluations": 2272,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "LeafCopies": 6
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "BandParts": 25,
+        "CurveEvaluations": 38,
+        "CurveSurfaceIntersections": 1,
+        "LeafCopies": 1,
+        "Projections": 2,
+        "RootSteps": 16
+      }
+    },
+    {
+      "feature": "MeowNurbs 1",
+      "counters": {
+        "CurveEvaluations": 7585,
+        "Fits": 1,
+        "MatrixRounds": 332,
+        "NewtonSolves": 1364,
+        "NewtonSteps": 1724,
+        "Projections": 5,
+        "QuadratureIntervals": 264,
+        "SurfaceEvaluations": 11451
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "CurveEvaluations": 3603556,
+        "Fits": 4,
+        "LeafCopies": 18,
+        "MatrixRounds": 5414,
+        "NewtonSolves": 22,
+        "NewtonSteps": 43,
+        "Projections": 142,
+        "RootSteps": 18,
+        "SurfaceEvaluations": 1799646
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 288,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 46,
+        "LeafCopies": 9,
+        "SurfaceEvaluations": 26
+      }
+    },
+    {
+      "feature": "TrimSurface 2",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 14,
+        "CurveEvaluations": 16274,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 3,
+        "IsolationParts": 612,
+        "LeafCopies": 9,
+        "MarchingSteps": 144,
+        "NewtonSolves": 464,
+        "NewtonSteps": 751,
+        "Projections": 438,
+        "RootSteps": 147,
+        "SubdivisionPairs": 33,
+        "SurfaceEvaluations": 6993,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteFace 3",
+      "counters": {
+        "LeafCopies": 10
+      }
+    },
+    {
+      "feature": "Thicken 2",
+      "counters": {
+        "Classifications": 28,
+        "CurveEvaluations": 175088,
+        "LeafCopies": 15,
+        "NewtonSolves": 752,
+        "NewtonSteps": 807,
+        "Projections": 1371,
+        "QuadratureIntervals": 1082,
+        "RootSteps": 171,
+        "SurfaceEvaluations": 110361
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 739,
+        "Classifications": 36,
+        "CurveEvaluations": 160810,
+        "CurveSurfaceIntersections": 44,
+        "Fits": 18,
+        "IsolationParts": 366,
+        "LeafCopies": 36,
+        "MarchingSteps": 352,
+        "MatrixRounds": 2681,
+        "NewtonSolves": 5351,
+        "NewtonSteps": 5411,
+        "Projections": 3572,
+        "RootSteps": 2438,
+        "SurfaceEvaluations": 99989,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 984,
+        "Classifications": 112,
+        "CurveEvaluations": 162763,
+        "CurveSurfaceIntersections": 151,
+        "Fits": 63,
+        "IsolationParts": 1262,
+        "LeafCopies": 54,
+        "MarchingSteps": 184,
+        "MatrixRounds": 1452,
+        "NewtonSolves": 5243,
+        "NewtonSteps": 4797,
+        "NotConverged": 2,
+        "Projections": 3692,
+        "QuadratureIntervals": 51,
+        "RootSteps": 1641,
+        "SubdivisionPairs": 112,
+        "SurfaceEvaluations": 106641,
+        "SurfaceIntersections": 12
+      }
+    }
+  ]
+}

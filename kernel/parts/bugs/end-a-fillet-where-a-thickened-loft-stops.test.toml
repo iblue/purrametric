@@ -1,0 +1,21 @@
+description = "Round the trimmed rim of a thickened Loft. At each end the natural section through the Vertex would leave the traced band. Close it with a plane cut within the available Surface."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 24
+edges = 59
+vertices = 36
+genus = 2
+volume = 757313.9388748353
+area = 146015.20948491443
+centroid = [0.08713204281989695, -17.19450587497875, 55.892619084639826]
+
+[[bodies]]
+name = "MeowNurbs 1 · Body()"
+shells = 1
+faces = 1
+edges = 1
+vertices = 0
+genus = 0
+area = 940.9201336967885

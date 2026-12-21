@@ -1294,8 +1294,13 @@ impl TracedPiece {
     /// its range ([`band_region`]); on a side whose contact point is a pole, or that ends at an apex, the line of that
     /// point on the blend instead.
     pub fn band(&self) -> Box2 {
+        self.band_over(self.range)
+    }
+
+    /// The band over a subrange of the traced contacts, including any part under an oblique end.
+    fn band_over(&self, range: (f64, f64)) -> Box2 {
         let [left, right] = self.rims_on_blend();
-        band_region(&self.blended, [&left, &right], self.range)
+        band_region(&self.blended, [&left, &right], range)
     }
 
     /// The smallest range in the parameters of its surface that holds the band of the piece, without the margin of
@@ -2060,7 +2065,7 @@ fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 
 enum SectionSearch {
     /// A closing contact can trim the original interval only.
     RunOut,
-    /// Two free contacts can reach the Vertex on the traced extension of the Edge.
+    /// Two free contacts can reach the Vertex on the trace or close by an oblique cut at a data limit.
     Free { range: (f64, f64), tolerance: f64 },
 }
 
@@ -2116,6 +2121,16 @@ fn closing_place(
                 Comparison::Less => false,
                 Comparison::Greater => true,
             };
+            if !forward && same_parameter([range.0, range.1][k], end) {
+                // With no trace beyond the Vertex, set the contacts back by the missed
+                // plane distance. The oblique cut may bow back towards the original station.
+                let step = e.curve().parameter_reach(end, at_end.abs());
+                let station = end + inwards * step;
+                if compare_parameters(step, half) == Comparison::Less && inside(range.0, range.1, station) {
+                    return Ok(station);
+                }
+                return Err(unsupported());
+            }
             let span = if (k == 0) == forward {
                 range.1 - end
             } else {
@@ -3919,6 +3934,8 @@ pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) 
 /// a bounding rim the search for a cap runs first.
 #[derive(Clone, Debug)]
 struct SectionEnd {
+    /// The available band before the contact Curves are trimmed to this section.
+    trace_range: (f64, f64),
     /// Station of the end on a free section or at a rim.
     station: f64,
     /// The two measured contact parameters where the section follows two rims at a crease.
@@ -4002,7 +4019,7 @@ impl SectionEnd {
         let cut = section_rim(
             &self.plane,
             &piece.blended.surface,
-            piece.band(),
+            piece.band_over(self.trace_range),
             None,
             piece.contact_point(0, places[0]),
             piece.contact_point(1, places[1]),
@@ -12696,9 +12713,12 @@ impl<'w> Builder<'w> {
         }
         let edge = self.world.edge(piece.edge);
         let u = if k == 0 { edge.t0() } else { edge.t1() };
-        if !inside(piece.range.0, piece.range.1, u) {
-            // The piece at this end lies beyond a change of support at or past the end of the chain: the cross
-            // section at the vertex is no cross section of it.
+        // An end of the data at the Vertex still supplies the last complete section.
+        // A piece beyond a support change need not contain that section.
+        let at_limit = matches!(asked, SectionAsked::Fallback { can_move: true })
+            && matches!(self.bounded.get(&(piece.edge, k)), Some(DomainLimit::EndOfData))
+            && same_parameter([piece.range.0, piece.range.1][k], u);
+        if !at_limit && !inside(piece.range.0, piece.range.1, u) {
             return Ok(None);
         }
         let mut crossings: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
@@ -12769,6 +12789,9 @@ impl<'w> Builder<'w> {
             }
             stays[side] = true;
         }
+        if at_limit && stays != [true, true] {
+            return Ok(None);
+        }
         let asked_for = match asked {
             SectionAsked::Fallback { .. } => stays.contains(&true),
             SectionAsked::AtRim | SectionAsked::AtCrease => stays.contains(&false),
@@ -12823,10 +12846,9 @@ impl<'w> Builder<'w> {
         } else {
             (u, p)
         };
-        // A rim on an Edge fixes the plane through the Vertex and the opposite contact.
-        // With both contacts free the end is the natural section of the roll. It closes the
-        // wedge only if the Vertex lies in that section.
-        let origin = if stays.contains(&false) {
+        // A rim or an end of the data fixes the plane through the Vertex and both contacts.
+        // Elsewhere two free contacts close in the natural section of the roll.
+        let origin = if stays.contains(&false) || at_limit {
             vertex.point()
         } else {
             piece.blended.centre_at(station)
@@ -12933,6 +12955,7 @@ impl<'w> Builder<'w> {
             }
         }
         Ok(Some(SectionEnd {
+            trace_range: piece.range,
             station,
             places: (asked == SectionAsked::AtCrease).then_some(places),
             vertex: v,

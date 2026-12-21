@@ -391,3 +391,17 @@ Let **a** be the unit tangent of the chain and **b** the unit tangent of the sea
 | Ahead and the opening times the radius exceeds the limit | Separate the rolls and seek a mitre |
 
 The estimate uses the speed at the Vertex and stops at the opposite end of the Edge. It costs one Curve evaluation at the seam endpoint and constant storage per seam. The completed shared Curve still requires verification over both Lanes.
+
+## A free section at the end of the Surface data
+
+The last available section of a roll can coincide with the guide endpoint. The [end search](../kernel/crates/operations/src/blend/trace.rs) admits that section when the data ends there and both contacts can move freely. A support change or a return of the guide still needs the ordinary cap search.
+
+| Vertex relative to the terminal section | Construction |
+|---|---|
+| In the section within tolerance | Keep the contacts at the end |
+| Towards the retained roll | Locate the natural section through the Vertex inside the trace |
+| Beyond the available roll | Move the contacts inward by the missed plane distance at the terminal speed and cut through both contacts and the Vertex |
+
+The last construction reflects the first-order estimate of the missing station into the available interval. The displacement must fit inside the retained trace and the nearer half of the Edge. It provides room for the planar cut to curve back towards the terminal station between the contacts. Both contact paths must stay inside their supports without crossing a rim. The cut must connect the two contacts on the original band, and the two rims from the Vertex must lie on their respective supports. The measured Curve and Lane tolerances apply throughout.
+
+Each candidate stores the two original trace parameters, 16 bytes. An oblique section adds one intersection of the band with a plane. The rims use the same two support intersections as a natural free section.
