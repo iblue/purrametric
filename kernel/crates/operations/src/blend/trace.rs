@@ -2055,33 +2055,38 @@ fn end_widths(world: &World, edge: EdgeId, blend: &EdgeBlended) -> Result<[f64; 
     Ok([width_at(t0)?, width_at(t1)?])
 }
 
-/// The place u on the blend `blended` of the edge `e` where its piece ends at the end `k` of the edge (0 at its start,
-/// 1 at its end), where a contact curve meets the edge while the supports still open ([`RunOut::Point`],
-/// [`RunOut::Section`]): the cross section through `vertex`, the vertex there. Its circle lies in the plane
-/// perpendicular to the motion of the ball. Where the edge leaves the intersection of its faces within its tolerance,
-/// the ball moves along that intersection rather than along the edge, and that plane holds the vertex at another
-/// parameter than the vertex has on the edge: the contact points of the cross section at the end of the edge lie off
-/// the vertex along the edge, by up to the radius times the angle between the motion of the ball and the edge. The
-/// place is the zero of the distance of the vertex from the plane of the circle, signed along the motion of the ball,
-/// found from the end of the edge inwards: the bracket doubles from the minimum size
-/// ([`MIN_FEATURE_FACTOR`] times the tolerance of the edge) up to half the edge, then a bisection down to the parameter
-/// resolution on the circles of the fit. The end of the edge itself where its plane holds the vertex within the
-/// tolerance of the edge.
+/// How far the section through the terminal Vertex may move from the Edge end.
+/// The contact walk supplies the retained range and the plane tolerance of a free end.
+enum SectionSearch {
+    /// A closing contact can trim the original interval only.
+    RunOut,
+    /// Two free contacts can reach the Vertex on the traced extension of the Edge.
+    Free { range: (f64, f64), tolerance: f64 },
+}
+
+/// The station of the cross section through `vertex` near end `k` of the Edge (0 at its start,
+/// 1 at its end). The plane of the ball is perpendicular to its motion. Where the ball follows
+/// the intersection of the supports at an angle to the Edge, this plane can miss the Vertex
+/// at the parameter of the Edge end. Search along the motion towards the Vertex within the
+/// nearer half of the Edge and any permitted continuation. Bisect its signed plane distance.
 ///
 /// # Errors
-/// [`BlendUnsupported::RunOut`] where the blend is folded, where the plane at the end of the edge has passed the
-/// vertex already (the cross section through it lies beyond the edge), and where no plane within half the edge holds
-/// it.
+/// [`BlendUnsupported::RunOut`] for a folded blend, an unresolved plane or a missing bracket.
 ///
 /// # Cost
-/// An evaluation of the fit per step: about 15 doublings and 50 halvings.
-fn closing_place(e: EdgeRef<'_>, blended: &Blended, k: usize, vertex: Vec3) -> Result<f64, BlendError> {
+/// One evaluation per step. The search doubles the minimum feature length to find a bracket,
+/// then bisects to parameter resolution.
+fn closing_place(
+    e: EdgeRef<'_>,
+    blended: &Blended,
+    k: usize,
+    vertex: Vec3,
+    search: SectionSearch,
+) -> Result<f64, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
     let surface = blended.procedural().ok_or_else(unsupported)?;
-    // Inwards from the end: towards t1 from the start, towards t0 from the end.
     let (end, inwards) = if k == 0 { (e.t0(), 1.0) } else { (e.t1(), -1.0) };
-    // The distance of the vertex ahead of the plane of the circle at u, inwards positive. On a circle x × y = −ρ²·a,
-    // with a the motion of the ball along u.
+    // On a circle x × y = −ρ²·a, with a the direction of motion along increasing u.
     let ahead = |u: f64| {
         let c = surface.circle(u);
         let motion = (c.y.cross(c.x) * inwards).normalized();
@@ -2089,30 +2094,57 @@ fn closing_place(e: EdgeRef<'_>, blended: &Blended, k: usize, vertex: Vec3) -> R
     };
     let tol = e.tolerance();
     let at_end = ahead(end).0;
-    // A place not surely farther than the minimum size from the vertex lies in the vertex: the piece ends at the end
-    // of the edge.
-    let largest = e.largest_tolerance();
-    match compare_with_tolerance(at_end.abs(), MIN_FEATURE_FACTOR * largest, largest) {
-        Comparison::Less | Comparison::Within => return Ok(end),
-        Comparison::Greater => {}
-    }
-    match classify(at_end, tol) {
-        Comparison::Greater => {}
-        Comparison::Less | Comparison::Within => {
-            // The plane at the end lies beyond the vertex: the cross section through it lies beyond the edge.
-            return Err(unsupported());
-        }
+    if !at_end.is_finite() {
+        return Err(unsupported());
     }
     let half = (e.t1() - e.t0()) / 2.0;
+    let (forward, reach) = match search {
+        SectionSearch::RunOut => {
+            let largest = e.largest_tolerance();
+            match compare_with_tolerance(at_end.abs(), MIN_FEATURE_FACTOR * largest, largest) {
+                Comparison::Less | Comparison::Within => return Ok(end),
+                Comparison::Greater => {}
+            }
+            match classify(at_end, tol) {
+                Comparison::Greater => (true, half),
+                Comparison::Less | Comparison::Within => return Err(unsupported()),
+            }
+        }
+        SectionSearch::Free { range, tolerance } => {
+            let forward = match classify(at_end, tolerance) {
+                Comparison::Within => return Ok(end),
+                Comparison::Less => false,
+                Comparison::Greater => true,
+            };
+            let span = if (k == 0) == forward {
+                range.1 - end
+            } else {
+                end - range.0
+            };
+            (
+                forward,
+                smaller_exact(span, half, "the search is limited by the trace and half the Edge range"),
+            )
+        }
+    };
+    let direction = if forward { inwards } else { -inwards };
     let mut length = MIN_FEATURE_FACTOR * tol;
     loop {
         let step = e.curve().parameter_reach(end, length);
-        let reached = compare_exact(step, half, "a parameter step against half the edge, both constructed");
-        let inner = end + inwards * smaller_exact(step, half, "a parameter step held to half the edge");
-        let at_inner = ahead(inner).0;
-        if classify(at_inner, tol) == Comparison::Less {
-            let (a, b) = ((end, (at_end, 0.0)), (inner, (at_inner, 0.0)));
-            let found = if k == 0 {
+        let reached = compare_exact(step, reach, "a constructed parameter step against the remaining range");
+        let u = end + direction * smaller_exact(step, reach, "the step is limited by the search range");
+        let at_u = ahead(u).0;
+        if !at_u.is_finite() {
+            return Err(unsupported());
+        }
+        let bracket = match classify(at_u, tol) {
+            Comparison::Less => forward,
+            Comparison::Greater => !forward,
+            Comparison::Within => false,
+        };
+        if bracket {
+            let (a, b) = ((end, (at_end, 0.0)), (u, (at_u, 0.0)));
+            let found = if (k == 0) == forward {
                 Roots::find_in_from(ahead, a, b, 0.0)
             } else {
                 Roots::find_in_from(ahead, b, a, 0.0)
@@ -3887,6 +3919,8 @@ pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) 
 /// a bounding rim the search for a cap runs first.
 #[derive(Clone, Debug)]
 struct SectionEnd {
+    /// Station of the end on a free section or at a rim.
+    station: f64,
     /// The two measured contact parameters where the section follows two rims at a crease.
     /// Otherwise both contacts use the terminal station of the Edge.
     places: Option<[f64; 2]>,
@@ -3909,6 +3943,16 @@ struct SectionEnd {
 }
 
 impl SectionEnd {
+    /// End the retained strip at the chosen station of this section.
+    fn close(&self, piece: &mut TracedPiece, end: &mut PieceEnd, k: usize) {
+        if k == 0 {
+            piece.range.0 = self.station;
+        } else {
+            piece.range.1 = self.station;
+        }
+        *end = PieceEnd::Section;
+    }
+
     /// The cut of the band by this plane in order from the left contact to the right.
     ///
     /// # Errors
@@ -4087,7 +4131,10 @@ fn rims_passing_each_other(world: &World, sections: &BTreeMap<(usize, usize), Se
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SectionAsked {
     /// After the search for a cap found none: a contact curve stays on its support up to the end of the sheet.
-    Fallback,
+    Fallback {
+        /// The Vertex has no competing end.
+        can_move: bool,
+    },
     /// A contact reaches a rim at the terminal station, independently of any later crossing.
     AtRim,
     /// Both contacts leave across rims through the Vertex, each at its own station.
@@ -4790,6 +4837,7 @@ fn trace_guided(
                     &blends[i].blended,
                     k,
                     world.vertex(v).point(),
+                    SectionSearch::RunOut,
                 )?);
             }
         }
@@ -4877,7 +4925,7 @@ fn trace_guided(
             section.cap_at_crease(&mut traced[i], k, places, ends[i][1 - k])?;
             ends[i][k] = PieceEnd::Section;
         } else {
-            end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+            section.close(&mut traced[i], &mut ends[i][k], k);
         }
     }
     // A ball that reaches over a crease needs a transition there unless a rim closed the band.
@@ -4920,7 +4968,7 @@ fn trace_guided(
                         None if tangent => BlendError::NoCap(v),
                         None => uncapped_failure(failure, traced[i].edge, traced[i].range, k),
                     };
-                    let section = match builder.section_end((i, &traced[i]), k, v, &meets) {
+                    let section = match builder.section_end(&traced, &ends, &sections, (i, k), v, &meets) {
                         Ok(Some(section)) => section,
                         // The end face cannot close the blend either. Where the contact curve stays on its support up
                         // to the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to
@@ -4945,7 +4993,7 @@ fn trace_guided(
                         }
                         Err(other) => return Err(other),
                     };
-                    end_at_section(world, &mut traced[i], &mut ends[i][k], k);
+                    section.close(&mut traced[i], &mut ends[i][k], k);
                     sections.insert((i, k), section);
                     (builder.corners.corners, builder.curves, builder.inner) = before.clone();
                 }
@@ -12436,15 +12484,23 @@ impl<'w> Builder<'w> {
     ///
     /// # Cost
     /// Per side the crossings of its contact curve (kept for the segments) and at most one intersection with the
-    /// continuation of an edge.
+    /// continuation of an edge. Scan the ends once for another roll at the Vertex.
     fn section_end(
         &mut self,
-        (index, piece): (usize, &TracedPiece),
-        k: usize,
+        pieces: &[TracedPiece],
+        ends: &[[PieceEnd; 2]],
+        sections: &BTreeMap<(usize, usize), SectionEnd>,
+        (i, k): (usize, usize),
         v: VertexId,
         meets: &Meets,
     ) -> Result<Option<SectionEnd>, BlendError> {
-        self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Fallback)
+        let shared = ends.iter().enumerate().any(|(j, pair)| {
+            pair.iter()
+                .enumerate()
+                .any(|(l, end)| (j, l) != (i, k) && matches!(end, PieceEnd::Open(w) if *w == v))
+        }) || sections.values().any(|s| s.vertex == v);
+        let asked = SectionAsked::Fallback { can_move: !shared };
+        self.end_at_cross_section((i, &pieces[i]), k, v, meets, asked)
     }
 
     /// A wall flush with a rim or a crease across the guide bounds the section at that rim.
@@ -12621,7 +12677,7 @@ impl<'w> Builder<'w> {
             stays[side] = true;
         }
         let asked_for = match asked {
-            SectionAsked::Fallback => stays.contains(&true),
+            SectionAsked::Fallback { .. } => stays.contains(&true),
             SectionAsked::AtRim | SectionAsked::AtCrease => stays.contains(&false),
         };
         if !asked_for || (stays.contains(&true) && self.wall_turned_away(piece, k, v)) {
@@ -12639,19 +12695,48 @@ impl<'w> Builder<'w> {
                 {
                     return match asked {
                         SectionAsked::AtRim | SectionAsked::AtCrease => Ok(None),
-                        SectionAsked::Fallback => Err(BlendError::NoCap(v)),
+                        SectionAsked::Fallback { .. } => Err(BlendError::NoCap(v)),
                     };
                 }
                 stays[side] = true;
             }
         }
+        let (station, p) = if stays == [true, true] && matches!(asked, SectionAsked::Fallback { can_move: true }) {
+            let search = SectionSearch::Free {
+                range: piece.range,
+                tolerance: tol,
+            };
+            let station = closing_place(edge, &piece.blended, k, vertex.point(), search).unwrap_or(u);
+
+            if !same_parameter(station, u) {
+                let (lo, hi) = if compare_parameters(station, u) == Comparison::Less {
+                    (station, u)
+                } else {
+                    (u, station)
+                };
+                for (side, hits) in crossings.iter().enumerate() {
+                    let at = piece.contact(side).on_support.eval(station);
+                    if self.world.face(piece.supports[side]).classify(at) != Containment::Inside
+                        || hits.iter().any(|hit| {
+                            compare_parameters(hit.t1, lo) != Comparison::Less
+                                && compare_parameters(hit.t0, hi) != Comparison::Greater
+                        })
+                    {
+                        return Err(BlendError::NoCap(v));
+                    }
+                }
+            }
+            (station, [0, 1].map(|side| piece.contact_point(side, station)))
+        } else {
+            (u, p)
+        };
         // A rim on an Edge fixes the plane through the Vertex and the opposite contact.
         // With both contacts free the end is the natural section of the roll. It closes the
         // wedge only if the Vertex lies in that section.
         let origin = if stays.contains(&false) {
             vertex.point()
         } else {
-            piece.blended.centre_at(u)
+            piece.blended.centre_at(station)
         };
         let Some(normal) = (p[0] - origin).cross(p[1] - origin).normalized() else {
             return Err(BlendError::NoCap(v));
@@ -12755,6 +12840,7 @@ impl<'w> Builder<'w> {
             }
         }
         Ok(Some(SectionEnd {
+            station,
             places: (asked == SectionAsked::AtCrease).then_some(places),
             vertex: v,
             on,
@@ -14701,19 +14787,6 @@ fn end_range(range: (f64, f64), crossings: &[Crossing], meets: &[Meeting], k: us
             })
             .map_or((a, b, false), |p| (p.1, b, p.2))
     }
-}
-
-/// Ends the piece at its end `k` (0 at the start of its range, 1 at its end) at the cross section at the vertex where
-/// its chain ends ([`SectionEnd`]): its range is cut back to the end of its edge there, and `end` becomes
-/// [`PieceEnd::Section`].
-fn end_at_section(world: &World, piece: &mut TracedPiece, end: &mut PieceEnd, k: usize) {
-    let e = world.edge(piece.edge);
-    if k == 0 {
-        piece.range.0 = e.t0();
-    } else {
-        piece.range.1 = e.t1();
-    }
-    *end = PieceEnd::Section;
 }
 
 /// Whether a contact curve, by its `segments`, lies on its support somewhere within `range` of its parameter: a segment

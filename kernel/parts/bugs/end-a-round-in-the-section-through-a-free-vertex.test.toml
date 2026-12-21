@@ -1,0 +1,12 @@
+description = "Roll a Fillet to both free ends of a curved Sweep. The section through each Vertex lies just beyond the corresponding Edge end on the traced extension."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 39
+edges = 95
+vertices = 58
+genus = 0
+volume = 9385.264597690431
+area = 7547.245361146777
+centroid = [61.19774205887931, 0.00000000005668483585586143, 1.8663019515049895]

@@ -2099,11 +2099,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_round_with_free_sections_after_the_start_moves_matches_a_fresh_build() {
+        let layout = layouts()
+            .into_iter()
+            .find(|(name, _)| *name == "wide")
+            .expect("the layout of a wide column")
+            .1;
+        assert_layout_as_built_anew(layout, &[[Part::Sphere, Part::Side]], Part::Start, -19.0);
+    }
+
+    #[test]
     fn a_failure_is_that_of_the_reach_that_got_furthest() {
-        // A wide column in the ball, the edge between the sphere and the side rounded, the start moved into the
-        // column by 19. The start caps the round: with the round left in the solid the solid has no image, and with
-        // the round taken out the sharp solid has one, on which the round finds no cap. The failure names the
-        // round, not the skin.
+        // A round twice the usual radius reaches the cap of the wide column when its end
+        // moves in by 42. The skin fails with the round in place. The sharp solid takes
+        // its image, but the round finds no cap there. The latter failure takes precedence.
+        const DISTANCE: f64 = -42.0;
+        const RADIUS: f64 = 2.0 * ROUND_RADIUS;
         let layout = layouts()
             .into_iter()
             .find(|(name, _)| *name == "wide")
@@ -2112,11 +2123,11 @@ pub(crate) mod tests {
         let mut world = World::new();
         let bodies = layout.united(&mut world).expect("the union");
         let body = bodies[0];
-        assert!(rounded(&mut world, layout, &bodies, &[[Part::Sphere, Part::Side]], ROUND_RADIUS).expect("the round"));
-        let start = layout.faces(&world, body, Part::Start);
+        assert!(rounded(&mut world, layout, &bodies, &[[Part::Sphere, Part::Side]], RADIUS).expect("the round"));
+        let end = layout.faces(&world, body, Part::End);
         let image_of = |f: FaceId| {
-            if start.contains(&f) {
-                FaceImage::offset(-19.0)
+            if end.contains(&f) {
+                FaceImage::offset(DISTANCE)
             } else {
                 FaceImage::identity()
             }
@@ -2130,7 +2141,7 @@ pub(crate) mod tests {
             "{left_in:?}"
         );
         let error = world
-            .local_operation(body, &start, |_| FaceImage::offset(-19.0), keep)
+            .local_operation(body, &end, |_| FaceImage::offset(DISTANCE), keep)
             .expect_err("the round does not fit");
         assert!(
             matches!(error, LocalOperationError::Rebuild(RebuildError::Fails(..))),
@@ -2592,15 +2603,20 @@ pub(crate) mod tests {
             .flat_map(|&f| world.face(f).edges().map(|e| e.id()).collect::<Vec<_>>())
             .collect();
         let fillet = spine(&world, [Part::Sphere, Part::Side], 2);
-        // Along its own edges only, the fillet finds no cap at the round of the rim.
-        let alone = blend_again(
-            &mut world.clone(),
+        // With only its own Edges the Fillet stops at free sections through their end Vertices.
+        let mut stopped = world.clone();
+        blend_again(
+            &mut stopped,
             body,
             std::slice::from_ref(&fillet),
             &JointNames::default(),
             &none,
-        );
-        assert!(matches!(alone, Err(BlendError::NoCap(_))), "{alone:?}");
+        )
+        .expect("free sections through the two terminal Vertices");
+        name_all(&mut stopped);
+        let found = stopped.deep_check(Some(body));
+        assert!(found.is_empty(), "{found:?}");
+        assert!(stopped.body(body).crossing_faces().is_none());
         // With the edges the round created, it runs on between the sphere and that round, under its own name.
         let fillet_name = fillet.name.clone().expect("named above");
         let sphere = fillet.supports[0];

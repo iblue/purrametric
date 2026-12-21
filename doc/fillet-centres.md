@@ -344,3 +344,18 @@ A round can consume a wall exactly when its radius reaches the height of the wal
 | Gap, overlap, distinct Vertices or missing map | Refuse that boundary |
 
 Each split must lie strictly inside the retained contact. The two measured parameters agree at parameter resolution, the Lane ends identify the same Vertex and the contact reaches it within the sum of tolerances. The Vertex encloses both its original tolerance and the contact with its deviation. The [sheet builder](../kernel/crates/operations/src/blend/trace.rs) walks the spans once with constant auxiliary storage. Each additional Edge contributes one segment and one parameter map to check.
+
+## Locating the end section through a Vertex
+
+The section plane is perpendicular to the motion of the ball. A curved guide can carry both contacts beyond the Edge end while the plane there misses the Vertex. The [section search](../kernel/crates/operations/src/blend/trace.rs) measures the signed distance from the Vertex to the section plane, positive in the direction of motion into the Edge. The following limits apply.
+
+| End condition | Search |
+|---|---|
+| A rim fixes a contact | Keep the station prescribed by the rim |
+| A contact runs out | Keep the end within the minimum feature length. Otherwise search toward the interior only |
+| Both contacts are free at an isolated end | Keep the end within the plane tolerance. Search inward for positive distance or on the traced extension for negative distance |
+| An end where several bands need a common closure | Do not move an end independently |
+
+The plane tolerance sums the Vertex tolerance and the larger contact tolerance. The search doubles its physical reach from the minimum feature length, stopping within half the Edge parameter range and within the available trace. A sign change brackets the station for bisection. The two free contacts must stay inside their respective Faces without crossing a boundary up to that station, and the plane through the centre and the two contacts must contain the Vertex within tolerance. The retained strip ends at that same station.
+
+Each step costs one fitted circle evaluation. Finding and refining the bracket takes logarithmic time in the ratio of the search span to the resolved span and constant additional space. The end check scans the cached contact crossings and incident ends.
