@@ -33,6 +33,8 @@ The pole check examines the bounded sides of two parameter rectangles without al
 
 ## Branches beside a crest
 
+A stretch of contact may end just where its foot reaches the limit of the other Surface. The measured nodes of the crest supply the minimum, its slope across the parameter plane and the rim constraint at those parameters. When forming the PCurve, an exact match in the ordered nodes reuses those data. A second projection at the limit could round outside the search rectangle. A cut between nodes still requires a solve across the crest, even when it lies within parameter resolution of a node. Each lookup costs one binary search with no extra storage.
+
 A transverse branch beside the crest of the gap can be much longer than the stretch that identifies it. The guide bends toward the prescribed end of the touch. A second seed near that end can miss the bent guide, even though its own trace follows the same branch. Check the first start against the new trace as well. A foot within the pair tolerance plus the Curve deviation must also match both Surface parameters up to spatial resolution. Otherwise retain the test for passage through the same side of the explained stretch. This costs up to one projection per previously traced start beside a crest and requires no new index.
 
 ## Rebuilding and imprinting

@@ -1568,6 +1568,21 @@ struct Node {
     held: Held,
 }
 
+impl Node {
+    /// The place and differential data of a measured minimum along the crest at `s`.
+    fn at(s: f64, v: &Valley) -> Self {
+        Self {
+            s,
+            t: v.t,
+            turn: v.turn,
+            across: v.across,
+            gap: v.gap,
+            foot: v.foot,
+            held: v.held,
+        }
+    }
+}
+
 /// The curve of a stretch of a crest within the range across ([`Crest::curve_over`]).
 #[derive(Clone, Debug)]
 pub(crate) enum CrestCurve {
@@ -1854,15 +1869,6 @@ impl<'s> Crest<'s> {
         let limits = (range.min.component(across.index()), range.max.component(across.index()));
         let (lo, hi) = (range.min.component(along.index()), range.max.component(along.index()));
         let period = periods[along.index()];
-        let node = |s: f64, v: &Valley| Node {
-            s,
-            t: v.t,
-            turn: v.turn,
-            across: v.across,
-            gap: v.gap,
-            foot: v.foot,
-            held: v.held,
-        };
         let s0 = start.component(along.index());
         let dip = held_dip(tol);
         let first = gap.valley(across, s0, start.component(across.index()), limits, dip, gap.near)?;
@@ -1913,7 +1919,7 @@ impl<'s> Crest<'s> {
             ) == Ordering::Greater
                 && sign(v.gap * v.slope * direction) == Ordering::Greater
         };
-        let mut nodes = vec![node(s0, &first)];
+        let mut nodes = vec![Node::at(s0, &first)];
         // The points of the crest at which the cubics between the nodes were measured.
         let mut between: Vec<Node> = Vec::new();
         let mut steps = 0;
@@ -1927,7 +1933,7 @@ impl<'s> Crest<'s> {
                 (None, true) => hi,
                 (None, false) => lo,
             };
-            let mut from = node(s0, &first);
+            let mut from = Node::at(s0, &first);
             let mut ended = far(&first, direction);
             let mut h = period.unwrap_or(hi - lo) * CREST_FIRST_STEP;
             while !ended && steps < CREST_MAX_STEPS {
@@ -2001,10 +2007,10 @@ impl<'s> Crest<'s> {
                 // The point at the middle of the step becomes a node, and the cubics the crest keeps are those of
                 // the two halves: each is measured at its own middle, as the invariant of the crest says, so that a
                 // crest that leaves a rim between two places where it lies on it is not taken for the rim.
-                let taken = off(&from, &node(s1, &to)).and_then(|(at, middle, error)| {
-                    let between = node(middle, &at);
+                let taken = off(&from, &Node::at(s1, &to)).and_then(|(at, middle, error)| {
+                    let between = Node::at(middle, &at);
                     let first = off(&from, &between)?;
-                    let second = off(&between, &node(s1, &to))?;
+                    let second = off(&between, &Node::at(s1, &to))?;
                     let error = largest_exact(
                         [error, first.2, second.2],
                         0.0,
@@ -2015,7 +2021,7 @@ impl<'s> Crest<'s> {
                         at,
                         middle,
                         error,
-                        [node(first.1, &first.0), node(second.1, &second.0)],
+                        [Node::at(first.1, &first.0), Node::at(second.1, &second.0)],
                     ))
                 });
                 let Some((to, at, middle, error, measured)) = taken else {
@@ -2042,8 +2048,8 @@ impl<'s> Crest<'s> {
                 }
                 steps += 1;
                 // The point at the middle is on the crest too: a node of its own.
-                nodes.push(node(middle, &at));
-                nodes.push(node(s1, &to));
+                nodes.push(Node::at(middle, &at));
+                nodes.push(Node::at(s1, &to));
                 between.extend(measured);
                 least = smaller_exact(
                     least,
@@ -2055,7 +2061,7 @@ impl<'s> Crest<'s> {
                     s1,
                     "the ends a crest has reached, the largest of which is its end",
                 );
-                from = node(s1, &to);
+                from = Node::at(s1, &to);
                 ended = far(&to, direction);
                 if compare_exact(
                     error,
@@ -2681,6 +2687,24 @@ impl<'s> Crest<'s> {
         Some(PCurve::Nurbs2(Arc::new(curve)))
     }
 
+    /// The measured node at this parameter, or a new minimum between nodes. At the limit of
+    /// the other Surface a new projection can round beyond its range even from the measured foot.
+    ///
+    /// # Preconditions
+    /// `s` is in the range of the crest.
+    ///
+    /// # Cost
+    /// One binary search and, between nodes, a solve across the crest.
+    fn node_at(&self, s: f64) -> Option<Node> {
+        match self
+            .nodes
+            .binary_search_by(|n| compare_exact(n.s, s, "only the stored parameter identifies its node"))
+        {
+            Ok(i) => Some(self.nodes[i]),
+            Err(_) => self.valley(s).map(|v| Node::at(s, &v)),
+        }
+    }
+
     /// The curve of the crest along the stretch [s0, s1] of it, within the range across the crest was followed in.
     /// The crest is asked at both ends of the stretch, at its nodes between them and at the points between those
     /// nodes at which it was measured ([`Crest::between`]):
@@ -2704,7 +2728,7 @@ impl<'s> Crest<'s> {
             compare_exact(n.s, s0, "a point of a crest against the start of a stretch") == Ordering::Greater
                 && compare_exact(n.s, s1, "a point of a crest against the end of a stretch") == Ordering::Less
         };
-        let ends = [s0, s1].map(|s| self.valley(s).map(|v| (v.t, v.across, v.held)));
+        let ends = [s0, s1].map(|s| self.node_at(s).map(|n| (n.t, n.across, n.held)));
         let [Some(first), Some(last)] = ends else {
             return None;
         };
@@ -2770,17 +2794,7 @@ impl<'s> Crest<'s> {
         if let Some(curve) = self.curve_over(s0, s1) {
             return vec![(s0, s1, curve)];
         }
-        let at = |s: f64| {
-            self.valley(s).map(|v| Node {
-                s,
-                t: v.t,
-                turn: v.turn,
-                across: v.across,
-                gap: v.gap,
-                foot: v.foot,
-                held: v.held,
-            })
-        };
+        let at = |s| self.node_at(s);
         let (Some(first), Some(last)) = (at(s0), at(s1)) else {
             return Vec::new();
         };
@@ -4383,7 +4397,19 @@ mod tests {
         assert!(crest.nodes.len() < 24, "{} nodes", crest.nodes.len());
         let parts = crest.decided().expect("decided");
         assert!(matches!(parts.as_slice(), [CrestPart::Along { .. }]), "{parts:?}");
-        assert!(crest.spline().is_some());
+        let last = *crest.nodes.last().expect("the end at the limit of the feet");
+        let end = crest.node_at(hi).expect("the measured node");
+        assert_eq!((end.s, end.t, end.foot), (last.s, last.t, last.foot));
+        let span = crest.nodes[1].s - lo;
+        for start in [lo, lo + span / 2.0] {
+            let pieces = crest.curves_over(start, hi);
+            let [(a, b, CrestCurve::Spline(curve))] = &pieces[..] else {
+                panic!("one free stretch up to the limit of the feet, got {pieces:?}");
+            };
+            assert_eq!((*a, *b), (start, hi));
+            let uv = crest.uv(last.s, last.t);
+            assert!(curve.eval_on(&surface, hi).coincides(surface.eval(uv.x, uv.y), TOL));
+        }
         assert!(crest.covers(Box2::new(Vec2::new(-0.001, 0.0), Vec2::new(0.001, 1.9))));
     }
 
