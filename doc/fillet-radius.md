@@ -99,6 +99,18 @@ Walk inwards to the original pair of supports. A change can lie before the origi
 
 A guide ends at a Vertex. A contact Curve can exit its support at a separate Point on a rim Edge incident to that Vertex. The exit and the guide end are determined independently. If a point crossing near the station bounds the outside interval, compare the entire intervening contact segment with the sum of the contact and Edge tolerances. The diagonal of its box bounds its extent. Within that tolerance, use the measured crossing for the Lane and retain the terminal station for the section. A return to the same Point after a longer excursion, a crossing of a remote Edge and a run along the rim do not qualify.
 
+## A straight rim along a cylindrical boss
+
+Where one contact ends on a generator of an outward cylindrical wall and the other runs across its support, a convex round can need an oblique end Face. The tangent plane at the generator puts the whole cylinder on the material side. The free contact is straight, so when it approaches the exterior it crosses this plane once. Intersect the actual band with that plane, retaining each contact up to its own station. This uses the same bounded cut as an end across a crease.
+
+| Free contact at the square section | End |
+|---|---|
+| Outside the tangent plane or within tolerance | Keep the square section. |
+| On the material side, with a unique intersection on the retained contact inside its support | Cut the band with the tangent plane. |
+| On the material side without such an intersection, or separated from it by another trim | No end Face by this construction. |
+
+The rim must lie in the plane over its full retained length. A competing cap, a shared section, and a mitre keep their own boundaries.
+
 ## A convex rim interrupted by a cut
 
 Two disjoint Edges of the same two Faces can end at opposite tips of a single cut. Each tip then has its own end section, and the original solid between the end sections limits the reach of each round. At larger radii those end sections can cross the cut or the two bands can meet past it. The material of the continuous round inside the original Body gives the common boundary even when part of the cut survives as a hole in the band.

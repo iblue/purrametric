@@ -3967,8 +3967,8 @@ struct SectionEnd {
     trace_range: (f64, f64),
     /// Station of the end on a free section or at a rim.
     station: f64,
-    /// The two measured contact parameters where the section follows two rims at a crease.
-    /// Otherwise both contacts use the terminal station of the Edge.
+    /// Distinct contact parameters where the section follows a crease or a tangent plane.
+    /// Otherwise both contacts use the same station.
     places: Option<[f64; 2]>,
     /// The vertex where the chain ends.
     vertex: VertexId,
@@ -4030,14 +4030,20 @@ impl SectionEnd {
         })
     }
 
-    /// End the retained strip at the chosen station of this section.
-    fn close(&self, piece: &mut TracedPiece, end: &mut PieceEnd, k: usize) {
-        if k == 0 {
+    /// End the retained strip at the chosen station or cut it by its oblique end plane.
+    ///
+    /// # Errors
+    /// Those of [`Self::cap_in_plane`] where the contacts have distinct stations.
+    fn close(&self, piece: &mut TracedPiece, ends: &mut [PieceEnd; 2], k: usize) -> Result<(), BlendError> {
+        if let Some(places) = self.places {
+            self.cap_in_plane(piece, k, places, ends[1 - k])?;
+        } else if k == 0 {
             piece.range.0 = self.station;
         } else {
             piece.range.1 = self.station;
         }
-        *end = PieceEnd::Section;
+        ends[k] = PieceEnd::Section;
+        Ok(())
     }
 
     /// The cut of the band by this plane in order from the left contact to the right.
@@ -4078,17 +4084,16 @@ impl SectionEnd {
         })
     }
 
-    /// Bound the piece by the plane through the Vertex and its two measured rim crossings.
-    /// The ends of the contact Curves keep the crossing parameters. The cut between them can
-    /// reach farther along the band than either one.
+    /// Bound the piece by the plane through the Vertex and the two contacts at their individual stations.
+    /// The cut between them can reach farther along the band than either one.
     ///
     /// # Preconditions
-    /// Both rims have been verified in this plane. The other end has its current cap or station.
+    /// Both contacts lie in the plane. The other end has its current cap or station.
     ///
     /// # Errors
     /// [`BlendError::NoCap`] if the cut runs along a contact or leaves no room at the opposite end,
     /// the errors of [`Self::cut`] and [`TracedPiece::end_at`] otherwise.
-    fn cap_at_crease(
+    fn cap_in_plane(
         &self,
         piece: &mut TracedPiece,
         k: usize,
@@ -4101,7 +4106,7 @@ impl SectionEnd {
             on: match self.on[side] {
                 CornerOn::Edge(edge, t) => CapPointOn::Edge(edge, t),
                 CornerOn::Vertex(v) => CapPointOn::Vertex(v),
-                CornerOn::Nothing => unreachable!("both rim crossings lie on Edges of the crease"),
+                CornerOn::Nothing => CapPointOn::Interior,
             },
             position: piece.contact_point(side, places[side]),
             tol,
@@ -5011,12 +5016,7 @@ fn trace_guided(
         !passing.contains(&(i, k)) && !section.stands_beside_a_blend(world, chains, i, &traced[i], &overlapping)
     });
     for (&(i, k), section) in &sections {
-        if let Some(places) = section.places {
-            section.cap_at_crease(&mut traced[i], k, places, ends[i][1 - k])?;
-            ends[i][k] = PieceEnd::Section;
-        } else {
-            section.close(&mut traced[i], &mut ends[i][k], k);
-        }
+        section.close(&mut traced[i], &mut ends[i], k)?;
     }
     // A ball that reaches over a crease needs a transition there unless a rim closed the band.
     for (end, v) in creases {
@@ -5093,9 +5093,9 @@ fn trace_guided(
                             }
                             Err(other) => return Err(other),
                         };
-                    section.close(&mut traced[i], &mut ends[i][k], k);
+                    section.close(&mut traced[i], &mut ends[i], k)?;
                     if let Some((j, l, other)) = mate {
-                        other.close(&mut traced[j], &mut ends[j][l], l);
+                        other.close(&mut traced[j], &mut ends[j], l)?;
                         ends[i][k] = PieceEnd::Joint(j, l);
                         ends[j][l] = PieceEnd::Joint(i, k);
                     } else {
@@ -10283,7 +10283,7 @@ impl<'w> Builder<'w> {
             CapPointOn::Vertex(w) => self.corners.add(point.position, tol, CornerOn::Vertex(*w)),
             // Outside the support and outside the body, where the cap meets the contact curve beyond its exit.
             CapPointOn::Joint(_) => unreachable!("a shared section supplies its own corner"),
-            CapPointOn::Over(..) | CapPointOn::Mitre => self.corners.add(point.position, tol, CornerOn::Nothing),
+            CapPointOn::Over(..) | CapPointOn::Interior => self.corners.add(point.position, tol, CornerOn::Nothing),
         }
     }
 
@@ -12858,6 +12858,66 @@ impl<'w> Builder<'w> {
         })
     }
 
+    /// The free contact of a convex end where a cylindrical boss rises past its square section.
+    /// A straight rim on the cylinder lies along a generator. Its tangent plane contains the rim and
+    /// keeps the whole cylinder on the material side. A straight contact can reach that plane just once.
+    ///
+    /// # Preconditions
+    /// The other contact lies on the rim through `v` at this end. Its plane is checked against the entire rim
+    /// by the caller.
+    ///
+    /// # Errors
+    /// [`BlendError::NoCap`] where the plane cannot be reached inside the retained contact interval.
+    fn tangent_end(
+        &self,
+        piece: &TracedPiece,
+        (k, v, rim): (usize, VertexId, EdgeId),
+        free: usize,
+        hits: &[Crossing],
+        tol: f64,
+    ) -> Result<Option<f64>, BlendError> {
+        let edge = self.world.edge(rim);
+        let Some(boss) = edge.faces().find(|f| !piece.supports.contains(&f.id())) else {
+            return Ok(None);
+        };
+        let contact = piece.contact(free);
+        let Curve::Line(line) = &contact.curve else {
+            return Ok(None);
+        };
+        if !matches!(boss.surface(), Surface::Cylinder(_)) || boss.facing() != Facing::Outward {
+            return Ok(None);
+        }
+        let vertex = self.world.vertex(v).point();
+        let (at, _) = boss.surface().project(vertex, boss.uv_box());
+        let normal = boss.normal(at);
+        let guide = self.world.edge(piece.edge);
+        let u = if k == 0 { guide.t0() } else { guide.t1() };
+        let square = line.eval(u);
+        match classify((square - vertex).dot(normal), tol) {
+            Comparison::Greater | Comparison::Within => return Ok(None),
+            Comparison::Less => {}
+        }
+        let into = if k == 0 { line.direction() } else { -line.direction() };
+        match normal.side_within(into, piece.width, tol) {
+            Comparison::Less | Comparison::Within => return Err(BlendError::NoCap(v)),
+            Comparison::Greater => {}
+        }
+        let plane = Plane::new(Frame::new(vertex, normal, edge.leaving(v).1).ok_or(BlendError::NoCap(v))?);
+        let t = plane.distance_along(line.origin(), line.direction());
+        let span = if k == 0 { (u, t) } else { (t, u) };
+        if !inside(piece.range.0, piece.range.1, t)
+            || hits.iter().any(|hit| crosses_within(hit, span))
+            || self
+                .world
+                .face(piece.supports[free])
+                .classify(contact.on_support.eval(t))
+                != Containment::Inside
+        {
+            return Err(BlendError::NoCap(v));
+        }
+        Ok(Some(t))
+    }
+
     /// Locate both contacts at the terminal station or at the two exits across a crease.
     /// The Vertex and both contacts determine the plane when at least one rim bounds the end.
     /// The extended contact ranges matter only when no rim has already bounded the end there.
@@ -13030,20 +13090,6 @@ impl<'w> Builder<'w> {
         } else {
             (u, p)
         };
-        // A rim or an end of the data fixes the plane through the Vertex and both contacts.
-        // Elsewhere two free contacts close in the natural section of the roll.
-        let origin = if stays.contains(&false) || at_limit {
-            vertex.point()
-        } else {
-            piece.blended.centre_at(station)
-        };
-        let Some(normal) = (p[0] - origin).cross(p[1] - origin).normalized() else {
-            return Err(BlendError::NoCap(v));
-        };
-        match classify((vertex.point() - origin).dot(normal), tol) {
-            Comparison::Within => {}
-            Comparison::Less | Comparison::Greater => return Err(BlendError::NoCap(v)),
-        }
         let mut on = [CornerOn::Nothing; 2];
         let mut along = [None; 2];
         for side in (0..2).filter(|&side| !stays[side]) {
@@ -13073,6 +13119,34 @@ impl<'w> Builder<'w> {
                 None => CornerOn::Edge(x.id(), span.lane_t0),
             };
             along[side] = Some(x.id());
+        }
+        let mut p = p;
+        let mut oblique = asked == SectionAsked::AtCrease;
+        if let SectionAsked::Fallback { can_move: true } = asked
+            && piece.convex
+            && stays[0] != stays[1]
+        {
+            let free = usize::from(stays[1]);
+            let rim = along[1 - free].expect("the other contact lies on a rim");
+            if let Some(t) = self.tangent_end(piece, (k, v, rim), free, &crossings[free], tol)? {
+                places[free] = t;
+                p[free] = piece.contact_point(free, t);
+                oblique = true;
+            }
+        }
+        // A rim or an end of the data fixes the plane through the Vertex and both contacts.
+        // Elsewhere two free contacts close in the natural section of the roll.
+        let origin = if stays.contains(&false) || at_limit {
+            vertex.point()
+        } else {
+            piece.blended.centre_at(station)
+        };
+        let Some(normal) = (p[0] - origin).cross(p[1] - origin).normalized() else {
+            return Err(BlendError::NoCap(v));
+        };
+        match classify((vertex.point() - origin).dot(normal), tol) {
+            Comparison::Within => {}
+            Comparison::Less | Comparison::Greater => return Err(BlendError::NoCap(v)),
         }
         // Out of the material: towards the chain where the blend takes material away, beyond the end where it adds.
         // The plane of the cross section crosses the edge; where its normal is perpendicular to the edge within the
@@ -13141,7 +13215,7 @@ impl<'w> Builder<'w> {
         Ok(Some(SectionEnd {
             trace_range: piece.range,
             station,
-            places: (asked == SectionAsked::AtCrease).then_some(places),
+            places: oblique.then_some(places),
             vertex: v,
             on,
             along,

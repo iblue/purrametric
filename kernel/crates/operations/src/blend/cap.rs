@@ -115,7 +115,7 @@ impl CapPoint {
     pub fn edge(&self) -> Option<EdgeId> {
         match &self.on {
             CapPointOn::Edge(edge, _) | CapPointOn::Continued(edge, _, _) | CapPointOn::Over(edge) => Some(*edge),
-            CapPointOn::Vertex(_) | CapPointOn::Mitre | CapPointOn::Joint(_) => None,
+            CapPointOn::Vertex(_) | CapPointOn::Interior | CapPointOn::Joint(_) => None,
         }
     }
 }
@@ -134,9 +134,8 @@ pub(super) enum CapPointOn {
     /// On the continuation of an Edge inside the support at the given parameter. The foot of the wall behind the
     /// chain Vertex bounds growth of the wall. Beyond an exit the same foot bounds an end Face.
     Continued(EdgeId, f64, Box<CapContinued>),
-    /// Inside the support, where the contact curve meets the blend of another piece whose chain ends at the same
-    /// vertex: the contact curve of that blend on the common support, or the cut of that blend with the support.
-    Mitre,
+    /// Inside the support, on a cut of the band by another blend at a mitre or by an end plane.
+    Interior,
     /// Outside the support, on the continuation of the edge walked last beyond its far vertex: the support is
     /// narrower than the ball, the contact curve has left it over the
     /// next edge, and the cap reaches it outside the body beyond its exit from the last face of the way
@@ -2564,7 +2563,7 @@ impl PieceCap {
             let on_mitre = |position: Vec3, tol: f64| CapPoint {
                 position,
                 tol,
-                on: CapPointOn::Mitre,
+                on: CapPointOn::Interior,
             };
             // The way from X to the cap point of the other side, each segment running that way where `forward`.
             let mut segments = vec![mitre.segment(n, q.index)];
@@ -3069,7 +3068,7 @@ mod tests {
         let mut point = super::CapPoint {
             position: Vec3::ZERO,
             tol,
-            on: super::CapPointOn::Mitre,
+            on: super::CapPointOn::Interior,
         };
         let distant = (Vec3::X * (4.0 * tol), tol);
         let wide = (Vec3::Y * tol, 3.0 * tol);

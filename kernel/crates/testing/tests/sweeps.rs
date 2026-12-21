@@ -1427,6 +1427,50 @@ fn shifts_in_both_orders(
 }
 
 #[test]
+fn the_end_planes_touch_the_boss_as_it_rises_past_the_square_sections() {
+    use pm_numerics::acos;
+    use std::f64::consts::PI;
+
+    // Dimensions in mm of the block, the cylindrical extrusion and the two rim rounds.
+    const WIDTH: f64 = 79.79730142129434;
+    const HEIGHT: f64 = 69.17229214230099;
+    const DEPTH: f64 = 42.0;
+    const LENGTH: f64 = 74.0;
+    const RADIUS: f64 = 15.51904391043376;
+    const ROUND: f64 = 18.0;
+    // The local pivot follows the Face. Its position differs between the sharp and rounded blocks.
+    // These are the two axis heights after the rotation and before the downward shift, in sweep order.
+    const HEIGHTS: [f64; 2] = [15.02201164007824, 15.022119980728183];
+    // The cylinder no longer reaches the top contact at 12.55 mm. The square end clears it below the base.
+    const SHIFTS: [f64; 9] = [12.55, 12.99, 13.0, 13.01, 14.0, 14.9, 15.0, 15.02, 15.03];
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let test = part_test("bugs/shift-a-cylindrical-boss-through-a-rounded-block");
+    for pair in shifts_in_both_orders(&runner, &test, &SHIFTS) {
+        assert_material_within_resolution(&pair, 0);
+        for (result, axis) in pair.into_iter().zip(HEIGHTS) {
+            let z = axis - result.value;
+            let half = sqrt(RADIUS * RADIUS - z * z);
+            let overlap = RADIUS * RADIUS * acos(-z / RADIUS) + z * half;
+            let sharp = WIDTH * HEIGHT * DEPTH + PI * RADIUS * RADIUS * LENGTH - overlap * DEPTH;
+            // The missing corner has the area of a square less a quadrant. Its first moment about the base is
+            // the integral of half the squared height of the arc. Each tangent plane shortens the cut at height h
+            // by h times its slope, so the two ends restore twice that moment times the slope.
+            let corner = (1.0 - PI / 4.0) * ROUND * ROUND;
+            let moment = (5.0 / 6.0 - PI / 4.0) * ROUND * ROUND * ROUND;
+            let slope = if z > 0.0 { z / half } else { 0.0 };
+            let expected = sharp - (WIDTH - 2.0 * half) * corner + 2.0 * slope * moment;
+            let body = &result.bodies[0];
+            assert!(
+                (body.volume - expected).abs() <= body.area * LINEAR_RESOLUTION,
+                "shift {}: expected {expected}, got {}",
+                result.value,
+                body.volume
+            );
+        }
+    }
+}
+
+#[test]
 fn the_two_rounds_keep_their_incident_rims_as_the_boss_moves_down_the_block() {
     // At 17 and 22 mm the rim intersections fall just beyond the stations of the guide ends.
     // Moving first at 15.022 mm puts the crossings just short of them.
