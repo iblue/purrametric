@@ -1706,6 +1706,47 @@ fn a_round_and_a_chamfer_follow_the_same_intermediate_wall_across_the_vertex() {
     }
 }
 
+/// The helical cut separates the two bands at 1 mm, cuts into their common
+/// band at 2 mm, leaves a hole at 3 mm and disappears by 4 mm. Extending
+/// the same supports must remove material continuously across these changes.
+#[test]
+fn keep_surface_continues_the_round_across_a_helical_cut_before_the_ends_cross() {
+    const RADII: [f64; 9] = [1., 1.8, 1.9, 2., 2.5, 3., 3.5, 4., 6.];
+    const SEPARATE: f64 = 1.8;
+    const GONE: f64 = 4.;
+    let test = part_test("bugs/round-to-the-section-before-a-late-crossing");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |reverse: bool| {
+        runner
+            .sweep_file(&test, &RADII, |file, radius| {
+                let end = file["rollback"].as_u64().expect("rollback follows the rim Fillet") as usize;
+                let fillet = &mut file["features"][end - 1];
+                fillet["overflow"] = serde_json::json!("KeepSurface");
+                let set = &mut fillet["sets"][0];
+                set["size"] = radius.into();
+                if reverse {
+                    set["targets"].as_array_mut().expect("both arcs").reverse();
+                }
+            })
+            .expect("both arcs on one cylindrical rim")
+    };
+    let forward = sweep(false);
+    assert_builds_following(&forward, 2, Volume::Falls);
+    for (a, b) in forward.into_iter().zip(sweep(true)) {
+        let mut pair = [a, b];
+        compare_notched_bodies(&mut pair);
+        assert_faces(&pair, |radius| {
+            if radius <= SEPARATE {
+                23
+            } else if radius < GONE {
+                22
+            } else {
+                21
+            }
+        });
+    }
+}
+
 #[test]
 fn rounding_both_sides_of_a_helical_notch_leaves_one_band_in_either_order() {
     // At 10 mm the cut trims a hole in the band. At 12 mm the round removes the last of the cut.

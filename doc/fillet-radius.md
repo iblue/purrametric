@@ -207,9 +207,12 @@ Two disjoint Edges of the same two Faces can end at opposite tips of a single cu
 
 | Condition | Construction |
 |---|---|
-| The separate bands close and the support Loops stay clear | Keep both bands and any end Faces. Later features can refer to those ends. |
+| Keep Surface on two equal rounds, the restored band stays connected across the cut | Continue along the common supports. The cut may leave an indentation or a hole, or disappear entirely. |
+| Keep Surface with the band still split, or the default treatment, and the separate bands close with clear support Loops | Keep both bands and any end Faces. Later features can refer to those ends. |
 | An open boundary or a crossing on a support, two separate single-Edge convex chains, one equal constant circular section, a solid and one intervening two-Lane Face | Restore the rim beside the original Body, round the complete Edge and intersect the two solids. |
 | Ambiguous cut, different sections, explicit overflow Edges, a protrusion, an ambiguous restored path, a further corner, multiple result Bodies or an invalid boundary | Keep the failure of the separate construction. |
+
+A helical cut through a circular rim illustrates the distinction. When both contact Curves clear the cut, the default can still close the two rounds on cross sections through the tips. To continue the same torus across the opening, select both arcs in one Fillet and choose Keep Surface. A later Fillet on the separate cross sections depends on the default construction.
 
 The cut's two Lanes must face the two different supports. The recovered Edge must join the unchanged outer Vertices, pass through both tips within their local tolerances and run outside the solid between them. The band takes the name of the selected Edge with the smaller ID, independent of selection order. The intersection must retain one band and a single solid with clear Loops and no transverse Face crossings. A successful construction replaces the original Body atomically. It costs a copy of the World, a local patch, one single-chain Fillet and one solid intersection.
 

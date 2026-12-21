@@ -1,5 +1,5 @@
-//! A round along a convex rim interrupted by a cut. When separate ends cannot be sewn, the round of the restored
-//! rim, restricted to the original material, carries the cut through its interior.
+//! A round along a convex rim interrupted by a cut. The round of the restored rim, restricted to the original
+//! material, carries the cut through its interior when the supports must continue or separate ends cannot be sewn.
 
 use std::sync::Arc;
 

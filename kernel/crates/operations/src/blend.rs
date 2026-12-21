@@ -982,6 +982,18 @@ fn plain_blend(
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     met: &Met,
 ) -> Result<BlendResult, BlendError> {
+    let interrupted = interrupted::Interrupted::find(input, body, chains, options);
+    // With only surface continuation requested, use the common band as soon
+    // as it spans the cut. Where the cut still separates the two rounds,
+    // each has its own end on the cutting Face.
+    let continue_surface = options.overflow.notch && !options.overflow.cliff && !options.overflow.keep;
+    if continue_surface
+        && let Some(rim) = &interrupted
+        && let Some((trial, result)) = rim.rounded(input, body, options, name)
+    {
+        *world = trial;
+        return Ok(result);
+    }
     let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
     let rounds = definition::rounds(world, chains.to_vec(), options.order);
     let single = rounds.len() == 1;
@@ -998,7 +1010,6 @@ fn plain_blend(
         &mut on_common_surface,
         met,
     );
-    let interrupted = interrupted::Interrupted::find(input, body, chains, options);
     let error = match first {
         Ok(result) => {
             let Some(crossing) = interrupted.as_ref().and_then(|rim| rim.crossed(input, world, body)) else {
@@ -1008,7 +1019,8 @@ fn plain_blend(
         }
         Err(error) => error,
     };
-    if error.is_unsewn()
+    if !continue_surface
+        && error.is_unsewn()
         && let Some(rim) = interrupted
         && let Some((trial, result)) = rim.rounded(input, body, options, name)
     {
