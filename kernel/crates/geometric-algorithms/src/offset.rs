@@ -388,7 +388,7 @@ impl<'a> Offsets<'a> {
         let held = |t: f64| pm_numerics::clamp_exact(t, self.t0, self.t1, "a parameter held to the range of its curve");
         let mut breaks = match compare_parameters(held(from.t), held(to.t)) {
             Comparison::Less => self.pcurve.spans(held(from.t), held(to.t)),
-            Comparison::Within | Comparison::Greater => vec![held(from.t)],
+            Comparison::Within | Comparison::Greater => vec![from.t, to.t],
         };
         if compare_parameters(from.t, breaks[0]) == Comparison::Less {
             breaks.insert(0, from.t);
@@ -653,6 +653,27 @@ mod tests {
         let (offset, deviation) = offset_on(&ruling, &cone, 1.0, 6.0, 1.5).expect("away from the apex");
         assert!(matches!(offset, PCurve::Nurbs2(_)) && deviation <= FIT_ACCURACY);
         assert!(miss(&cone, &ruling, &offset, (1.0, 6.0), 1.5) < 2.0 * FIT_ACCURACY);
+    }
+
+    #[test]
+    fn a_fit_wholly_on_one_continuation_covers_only_the_requested_interval() {
+        let cone = Surface::Cone(Cone::new(frame(), 5.0, 0.4));
+        let ruling = PCurve::Line2(Line2::new(Vec2::new(0.2, 0.0), Vec2::new(0.0, 1.0)));
+        let offsets = Offsets::new(&ruling, &cone, 1., 6.).unwrap();
+        for (a, b) in [(-2., -1.), (7., 8.)] {
+            let from = Foot { t: a, distance: 1.5 };
+            let to = Foot { t: b, distance: 1. };
+            let (curve, err) = offsets.curve(from, to, false).unwrap();
+            let PCurve::Nurbs2(spline) = &curve else {
+                panic!("the offset is curved on the cone")
+            };
+            assert_eq!(spline.knots().range(), (a, b));
+            assert!(err <= FIT_ACCURACY);
+            for foot in [from, to] {
+                let exact = offsets.point(foot.t, foot.distance).unwrap().uv;
+                assert!((curve.eval(foot.t) - exact).length() < FIT_ACCURACY);
+            }
+        }
     }
 
     #[test]
