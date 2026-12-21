@@ -3746,7 +3746,7 @@ impl<'s> Search<'s> {
             // surfaces stay together: no branch starts there.
             if on_known(&seed, &branches)
                 || !self.within_ranges(&seed)
-                || self.on_touch(seed.position, self.reaches(&seed).1, &touches, hints)
+                || self.on_touch(&seed, self.reaches(&seed).1, &touches, hints)
             {
                 continue;
             }
@@ -4966,12 +4966,12 @@ impl<'s> Search<'s> {
             return Ok(());
         }
         let w2 = self.widths(l1, l2).1;
-        if self.on_touch(c.position, w2, touches, hints) {
+        if self.on_touch(c, w2, touches, hints) {
             return Ok(());
         }
         if !found.searched {
             self.search_known_touches(touches, found)?;
-            if self.on_touch(c.position, w2, touches, hints) {
+            if self.on_touch(c, w2, touches, hints) {
                 return Ok(());
             }
         }
@@ -7521,13 +7521,13 @@ impl<'s> Search<'s> {
             // A singular point in the zone of a touch belongs to it, whatever its second order says: beside the curve
             // along which the surfaces touch they lie within the tolerance, and Q there is that of the touch, nearly
             // singular, its small eigenvalue of either sign.
-            let mut on_touch = self.on_touch(p.position, w2, touches, hints);
+            let mut on_touch = self.on_touch(&p, w2, touches, hints);
             if flat1 && !on_touch && !rims_searched {
                 rims_searched = true;
                 let before = touches.len();
                 self.region_touches(touches)?;
                 self.touch_branches(&touches[before..], branches)?;
-                on_touch = self.on_touch(p.position, w2, touches, hints);
+                on_touch = self.on_touch(&p, w2, touches, hints);
             }
             if flat1 && !on_touch {
                 self.step_classify(
@@ -7711,7 +7711,12 @@ impl<'s> Search<'s> {
         Ok(points)
     }
 
-    /// True if a curve along which the surfaces are known to touch passes within `reach` of `p` (the distance across
+    /// Whether a known branch accounts for this candidate. Outside the search ranges,
+    /// even a transverse branch accounts for a point within the combined tolerances
+    /// at the same places on both Surfaces. A projected foot within both ranges
+    /// can still be a separate crossing.
+    ///
+    /// A curve along which the surfaces are known to touch counts within `reach` of `p` (the distance across
     /// which they stay within the tolerance of each other around `p`), or within the tolerance and its deviation: a
     /// tangential branch of the hints `known` over its range, or a touch along a rim, beyond each end at which the
     /// range of its surface ends along the line over the extent of that line in the region (a whole period, or the
@@ -7722,38 +7727,49 @@ impl<'s> Search<'s> {
     /// minimum size beyond that end. The grown range stays within the domain of the curve: the contact curve of a
     /// blend surface ends where the blend has no cross section. A touch is not continued beyond an end inside the range
     /// of its line: there the touch itself ends.
-    fn on_touch(&self, p: Vec3, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
+    fn on_touch(&self, candidate: &GuidePoint, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
+        let p = candidate.position;
         let grow = self.region.space.diagonal();
         // Within the reach (a bound of the zone) or within the tolerance and the deviation of the curve (the sum of
         // the tolerances of both).
         let near = |distance: f64, deviation: f64| {
             within_bound(distance, reach) || classify(distance, self.tol + deviation) == Comparison::Within
         };
-        hints
-            .known
-            .iter()
-            .filter(|k| self.touches_along(k))
-            .any(|k| near(project(&k.curve, p, k.t0, k.t1).1, k.tolerance()))
-            || touches.iter().any(|r| {
-                let ends = self.ends_with_its_range(r);
-                let (t0, t1) = match r.curve.period() {
-                    Some(period) if ends[0] && ends[1] => (r.t0, r.t0 + period),
-                    Some(_) => (r.t0, r.t1),
-                    None => {
-                        let along = grow / r.curve.derivative(r.t0).length();
-                        let grown = r
-                            .curve
-                            .domain(
-                                if ends[0] { r.t0 - along } else { r.t0 },
-                                if ends[1] { r.t1 + along } else { r.t1 },
-                            )
-                            .range
-                            .expect("the range of the touch lies in the domain of its curve");
-                        (grown.lo(), grown.hi())
-                    }
-                };
-                near(project(&r.curve, p, t0, t1).1, r.deviation)
-            })
+        hints.known.iter().any(|k| {
+            let (t, distance) = project(&k.curve, p, k.t0, k.t1);
+            if self.touches_along(k) {
+                return near(distance, k.tolerance());
+            }
+            match classify(distance, self.tol + k.tolerance()) {
+                Comparison::Less | Comparison::Within => {
+                    let beyond =
+                        !self.region.uv_a.contains(candidate.uv_a) || !self.region.uv_b.contains(candidate.uv_b);
+                    beyond
+                        && self.at_places(candidate, k.pcurve_a.eval(t), k.pcurve_b.eval(t))
+                        && !self.within_ranges(candidate)
+                }
+                Comparison::Greater => false,
+            }
+        }) || touches.iter().any(|r| {
+            let ends = self.ends_with_its_range(r);
+            let (t0, t1) = match r.curve.period() {
+                Some(period) if ends[0] && ends[1] => (r.t0, r.t0 + period),
+                Some(_) => (r.t0, r.t1),
+                None => {
+                    let along = grow / r.curve.derivative(r.t0).length();
+                    let grown = r
+                        .curve
+                        .domain(
+                            if ends[0] { r.t0 - along } else { r.t0 },
+                            if ends[1] { r.t1 + along } else { r.t1 },
+                        )
+                        .range
+                        .expect("the range of the touch lies in the domain of its curve");
+                    (grown.lo(), grown.hi())
+                }
+            };
+            near(project(&r.curve, p, t0, t1).1, r.deviation)
+        })
     }
 
     /// Per end of the touch `r` (its start, its end): whether the range of the surface it is a parameter line of ends
@@ -10472,6 +10488,53 @@ mod tests {
             touching: Vec::new(),
             ..Hints::default()
         }
+    }
+
+    #[test]
+    fn a_transverse_rim_accounts_only_for_candidates_beyond_the_ranges_within_its_tolerance() {
+        // The two unit squares share the x axis. A slight tilt keeps a nearby point
+        // close to both planes even when it is beyond the two squares.
+        const TILT: f64 = 0.1;
+        const PAIR: f64 = 2.0 * LINEAR_RESOLUTION;
+        let plane = |n| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, n, Vec3::X).expect("a frame")));
+        let a = plane(Vec3::Z);
+        let b = plane((Vec3::Z + Vec3::Y * TILT).normalized().expect("nonzero"));
+        let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let region = SearchRegion {
+            uv_a: square,
+            uv_b: square,
+            space: Box3::new(-Vec3::Z, Vec3::new(1.0, 1.0, 1.0)),
+        };
+        let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        let hints = Hints {
+            through: vec![Vec3::ZERO, Vec3::X],
+            known: vec![crate::IntersectionBranch {
+                curve: Curve::Line(pm_geometry::Line::new(Vec3::ZERO, Vec3::X)),
+                pcurve_a: line.clone(),
+                pcurve_b: line,
+                t0: 0.0,
+                t1: 1.0,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Transversal,
+                deviation: LINEAR_RESOLUTION,
+            }],
+            ..Hints::default()
+        };
+        let search = Search::new(&a, &b, &region, &hints, PAIR).expect("two patches");
+        let accounted_for = |y| {
+            let uv = Vec2::new(0.5, y);
+            let point = GuidePoint {
+                position: a.eval(uv.x, uv.y),
+                uv_a: uv,
+                uv_b: uv,
+            };
+            search.on_touch(&point, 1.0, &[], &hints)
+        };
+        let gap = PAIR + LINEAR_RESOLUTION / 2.0;
+        assert!(accounted_for(-gap));
+        assert!(!accounted_for(gap));
+        assert!(!accounted_for(-LINEAR_RESOLUTION));
+        assert!(!accounted_for(-2.0 * gap));
     }
 
     #[test]

@@ -137,6 +137,18 @@ A closed path brings the profile back turned about the tangent at its start by t
 | path of edges of a body | open | not translated in the translator |
 | `keepProfileOrientation` (the profile keeps its direction in space) | open | not translated in the translator |
 
+### A transverse rim at the join of two swept Faces
+
+Two segments of a twisted Sweep can meet on a straight rim. A search on their extended Surfaces can also find a nearly tangential point just beyond that rim. The rule for a known intersection branch applies to all Surfaces.
+
+| Branch and candidate | Does the branch account for the point? |
+|---|---|
+| Tangential along the branch | Yes within the second-order reach or the sum of the search and branch tolerances. |
+| Transverse, and the point projects within tolerance onto both restricted Surfaces | No. Keep the point for classification as a possible crossing. |
+| Transverse, beyond at least one range | Only if the point is within the sum of the tolerances of the branch and the search, and its parameters represent the same place on both Surfaces as the foot on the branch. |
+
+For a transverse branch the check costs a projection onto its Curve. Only a nearby candidate beyond a parameter box needs the check of the two places and up to two restricted Surface projections. No additional data is stored per Face.
+
 ## Naming
 
 The cells stay what they are (`SweepCell`): the copy of an edge at a mitre is `EdgeCopy(edge, joint)` and gets its name at the end of the feature from the two side faces around it, like every copy at an inner joint. CADFS calls it `MID_CAP_EDGE` with the edge of the profile and the vertex of the path at the corner; the translator translates that into the edge between the side faces of the edge along the two curves of the path that end at this vertex.

@@ -1,0 +1,12 @@
+description = "Cut a plate with a twisted Sweep. The common rim between a straight portion and a bend bounds the cut."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 59
+vertices = 36
+genus = 0
+volume = 204716.46321492063
+area = 52907.415367343245
+centroid = [0.015251000802906065, -4.829205627192309, -0.898700062748858]
