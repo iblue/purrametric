@@ -9,7 +9,7 @@
 //! |---|---|
 //! | 1 Pieces | every edge with its curve, range, ends and its lane where it bounds one face; every curve with its ends |
 //! | 2 Slivers | gaps between the chosen edges along the boundary of their body, too short to pick, are taken in |
-//! | 3 Chains | the pieces joined at their ends (a common vertex, or points within their tolerances) |
+//! | 3 Chains | the pieces joined at their ends, with an overhanging Edge trimmed at a unique terminal of another chain |
 //! | 4 Closing | one open chain is closed by a line between its ends; one or two closed chains are filled |
 //! | 5 Direction | every chain runs against the lane of its first edge that bounds one face (the fill continues it) |
 //! | 6 Plane | a planar chain whose faces beside the plane keeps the continuity of, without guides, is a planar face |
@@ -38,7 +38,7 @@ use pm_geometry::Continuity;
 use pm_geometry::{Curve, CurveEval, Line, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
-    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec3, compare_exact, exceeds_local_tolerance, larger_tolerance,
+    LINEAR_RESOLUTION, MAX_LOCAL_TOL, Range, Vec3, compare_exact, exceeds_local_tolerance, is_sliver, larger_tolerance,
 };
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
@@ -447,6 +447,72 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
     }
 }
 
+/// Trim a terminal Edge to a loose end of a different chain. Its attached end fixes which portion to keep.
+/// A terminal that could take part in two joins makes the selection ambiguous. Collect all cuts before
+/// applying any, so the order of selection cannot choose between them.
+///
+/// For m loose ends of n pieces, O(m²) projections and O(n) corner comparisons per projection, O(m) space.
+fn trim_overhangs(parts: &mut [Part], chains: &[Chained], corners: &Corners) -> bool {
+    let loose: Vec<_> = chains
+        .iter()
+        .enumerate()
+        .filter(|(_, chain)| !chain.closed)
+        .flat_map(|(i, chain)| chain.terminals().map(|(piece, end)| (i, piece, end)))
+        .collect();
+    let mut used = vec![false; loose.len()];
+    let mut cuts = Vec::new();
+    for (a, &(chain, i, at_end)) in loose.iter().enumerate() {
+        let part = &parts[i];
+        if part.edge.is_none() || chains[chain].steps.len() == 1 {
+            continue;
+        }
+        for (b, &(other, j, side)) in loose.iter().enumerate() {
+            if other == chain {
+                continue;
+            }
+            let point = parts[j].ends[usize::from(side)].point;
+            let (t, _) = part.curve.project(point, part.t0, part.t1);
+            if is_sliver(part.t0, t) || is_sliver(t, part.t1) {
+                continue;
+            }
+            let foot = End {
+                point: part.curve.eval(t),
+                vertex: None,
+                tol: part.tol,
+            };
+            if corners.unique(foot.piece_end()) != Some(corners.at(j, side)) {
+                continue;
+            }
+            if used[a] || used[b] {
+                return false;
+            }
+            used[a] = true;
+            used[b] = true;
+            cuts.push((i, at_end, t, foot));
+        }
+    }
+    for &(i, at_end, t, foot) in &cuts {
+        let part = &mut parts[i];
+        if at_end {
+            part.t1 = t;
+        } else {
+            part.t0 = t;
+        }
+        part.ends[usize::from(at_end)] = foot;
+    }
+    !cuts.is_empty()
+}
+
+/// Join the current ends and report all pieces of a branch in stable name order.
+fn joined(parts: &[Part], corners: &Corners) -> Result<Vec<Chained>, MeowError> {
+    corners.chains().map_err(|meeting| {
+        let mut names: Vec<_> = meeting.into_iter().map(|i| parts[i].source.clone()).collect();
+        names.sort();
+        names.dedup();
+        MeowError::NotAChain(names)
+    })
+}
+
 /// The parts joined into chains at their ends ([`Corners::chains`]); an open chain is closed by a line between its ends
 /// (a part of its own, in position only).
 ///
@@ -454,20 +520,18 @@ fn with_slivers(world: &World, parts: &mut Vec<Part>) {
 /// [`MeowError::NotAChain`] where more than two ends meet; [`MeowError::NotClosed`] where a chain stays open (two
 /// chains of which one is open).
 fn chains_of(parts: &mut Vec<Part>) -> Result<Vec<Chain>, MeowError> {
-    let chained = corners_of(parts).chains().map_err(|meeting| {
-        let mut names: Vec<Name> = meeting.into_iter().map(|i| parts[i].source.clone()).collect();
-        names.sort();
-        names.dedup();
-        MeowError::NotAChain(names)
-    })?;
+    let corners = corners_of(parts);
+    let mut chained = joined(parts, &corners)?;
+    if chained.iter().filter(|c| !c.closed).nth(1).is_some() && trim_overhangs(parts, &chained, &corners) {
+        chained = joined(parts, &corners_of(parts))?;
+    }
     let chain = |c: &Chained| -> Chain { c.steps.iter().map(|&(part, back)| (part, !back)).collect() };
     match chained.iter().position(|c| !c.closed) {
         None => Ok(chained.iter().map(chain).collect()),
         Some(0) if chained.len() == 1 => {
             let open = &chained[0];
-            let (&(a, back_a), &(b, back_b)) =
-                (open.steps.last().expect("a part"), open.steps.first().expect("a part"));
-            let (p, q) = (parts[a].ends[usize::from(!back_a)], parts[b].ends[usize::from(back_b)]);
+            let [(b, at_b), (a, at_a)] = open.terminals();
+            let (p, q) = (parts[a].ends[usize::from(at_a)], parts[b].ends[usize::from(at_b)]);
             let len = p.point.dist(q.point);
             if len <= LINEAR_RESOLUTION || len.is_nan() {
                 return Err(MeowError::NotClosed(parts[a].source.clone()));

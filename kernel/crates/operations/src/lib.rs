@@ -269,7 +269,9 @@ pub trait OperationsWorld {
     /// `pieces` (one closed chain, or two for the ring between them), meeting the face beside each boundary edge of a
     /// sheet with the continuity asked for, drawn toward `guides` by `strength` (0 to 1); returns the sheet.
     ///
-    /// The edges of the fill keep the curves of the pieces, so Knit joins the fill with the sheets beside it.
+    /// The Edges of the fill keep the Curves of the pieces, so Knit joins the fill with the sheets beside it.
+    /// Between open chains a terminal Edge can be shortened to the unique loose end on its interior when its
+    /// other end is attached. The source Edge stays whole. A single open chain closes by a straight segment.
     ///
     /// # Parameters
     /// - `pieces`: the boundary, edges of bodies and curves, in any order and direction.

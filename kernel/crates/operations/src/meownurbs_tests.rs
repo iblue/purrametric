@@ -177,15 +177,20 @@ fn a_piece_of_an_edge_bounds_a_fill_as_its_curve_over_the_range_does() {
     );
 }
 
-#[test]
-fn a_planar_boundary_held_in_position_is_a_planar_face() {
-    let mut world = World::new();
+/// The planar square of side ten in the first quadrant at height five, filled in position.
+fn square_sheet(world: &mut World) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, 5.0);
     let corners = [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
     let pieces: Vec<MeowPiece> = (0..4)
         .map(|k| line(corners[k], corners[(k + 1) % 4], k as u32 + 1))
         .collect();
-    let sheet = world.meow_fill(&pieces, &[], 0.0, named).expect("a face");
+    world.meow_fill(&pieces, &[], 0.0, named).expect("a face")
+}
+
+#[test]
+fn a_planar_boundary_held_in_position_is_a_planar_face() {
+    let mut world = World::new();
+    let sheet = square_sheet(&mut world);
     let face = world.body(sheet).faces().next().expect("a face");
     assert!(matches!(face.surface(), Surface::Plane(_)));
     assert_eq!(world.body(sheet).edges().count(), 4);
@@ -241,6 +246,55 @@ fn three_lines_at_one_point_are_no_chain() {
         world.meow_fill(&pieces, &[], 0.0, named),
         Err(MeowError::NotAChain(_))
     ));
+}
+
+#[test]
+fn a_loose_end_on_an_edge_keeps_the_side_that_is_attached_in_either_direction() {
+    let mut world = World::new();
+    let sheet = square_sheet(&mut world);
+    let at = |x, y| Vec3::new(x, y, 5.0);
+    let edge = edge_near(&world, sheet, at(5.0, 0.0));
+    // Two verticals and the lower Edge of the square. A line closes the gap below the square.
+    for x in [0.0, 10.0] {
+        let mut pieces = [
+            line(at(x, 0.0), at(x, -2.0), 1),
+            whole(&world, edge, Continuity::G0),
+            line(at(3.0, -2.0), at(3.0, 0.0), 2),
+        ];
+        for _ in 0..pieces.len() {
+            let fill = world.meow_fill(&pieces, &[], 0.0, named).expect("one rectangle");
+            let body = world.body(fill);
+            assert_eq!(body.edges().count(), 4);
+            let area = body.faces().next().expect("a Face").area().expect("a planar area");
+            assert!((area - 2.0 * (x - 3.0).abs()).abs() < 1e-9);
+            pieces.rotate_left(1);
+        }
+    }
+    assert_eq!(world.body(sheet).edges().count(), 4);
+    assert!(world.edge(edge).middle().coincides(at(5.0, 0.0), LINEAR_RESOLUTION));
+}
+
+#[test]
+fn a_gap_does_not_choose_between_cuts_or_extend_an_end() {
+    let mut world = World::new();
+    let sheet = square_sheet(&mut world);
+    let at = |x, y| Vec3::new(x, y, 5.0);
+    let edge = edge_near(&world, sheet, at(5.0, 0.0));
+    let side = |x, y, id| line(at(x, -2.0), at(x, y), id);
+    let rim = whole(&world, edge, Continuity::G0);
+    for mut parts in [
+        vec![rim.clone(), side(3.0, 0.0, 1)],
+        vec![rim.clone(), side(0.0, 0.0, 1), side(3.0, -0.01, 2)],
+        vec![rim, side(0.0, 0.0, 1), side(3.0, 0.0, 2), side(7.0, 0.0, 3)],
+    ] {
+        for _ in 0..parts.len() {
+            assert!(matches!(
+                world.meow_fill(&parts, &[], 0.0, named),
+                Err(MeowError::NotClosed(_))
+            ));
+            parts.rotate_left(1);
+        }
+    }
 }
 
 #[test]

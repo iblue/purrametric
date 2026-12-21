@@ -20,6 +20,20 @@ Typical uses: close the hole that Delete Face leaves in a sheet; cap the open en
 
 ## Principle
 
+### Joining the selected boundary
+
+Use the selected ranges and join their endpoints within the sum of endpoint tolerances capped at the maximum local tolerance. A Vertex or the endpoint of a split on one sheet can lie in the interior of a boundary Edge on another sheet. Only a chain already attached to one end of that Edge determines which side belongs to the fill.
+
+| After including short boundary gaps | Action |
+|---|---|
+| All chains closed | Keep the selected ranges. |
+| One open chain and no others | Join the loose ends by a straight segment with G0 continuity. |
+| Several open chains and a loose end projects inside the terminal Edge of another chain | Keep the interval from the attached end to the projection when both terminals have a unique match. |
+| Both ends of the candidate Edge loose, or projection outside tolerance or at an endpoint | Keep the selected range. |
+| A terminal participates in competing joins | Leave the chains open and report the gap. |
+
+Compute the matches on the original ranges before trimming any of them, then join the ends again. Only the fill uses the reduced intervals, with the original Curve, PCurve and continuity. The source Body and references to its Edges stay unchanged. A remaining open chain can close by a segment only if it is now the sole chain. For m loose ends on n pieces the extra work is at most m² Curve projections, each followed by at most n pairs of corner tests. The match list takes O(m) space. A closed contour needs no projections.
+
 ### 1. One energy over one space
 
 **Rule: the fill is the B-spline surface S that minimizes the energy**

@@ -68,6 +68,14 @@ pub(crate) struct Chained {
     pub(crate) closed: bool,
 }
 
+impl Chained {
+    /// The two terminals in travel order, as the piece index and whether the terminal is at its upper parameter.
+    pub(crate) fn terminals(&self) -> [(usize, bool); 2] {
+        let &(last, back) = self.steps.last().expect("a chain has at least one piece");
+        [self.steps[0], (last, !back)]
+    }
+}
+
 impl Corners {
     /// The corners of the pieces with the ends `ends` (start and end per piece): each end belongs to the corner of
     /// the first end before it within reach, the sum of the two tolerances, at most [`MAX_LOCAL_TOL`] and at least
@@ -108,7 +116,19 @@ impl Corners {
     /// # Cost
     /// O(c) comparisons of points for c corners.
     pub(crate) fn near(&self, end: PieceEnd) -> Option<usize> {
-        (0..self.corners.len()).find(|&c| meets(&self.corners[c], self.first[c], end))
+        self.matching(end).next()
+    }
+
+    /// The corner that `end` meets if exactly one is within reach. Scans at most all corners.
+    pub(crate) fn unique(&self, end: PieceEnd) -> Option<usize> {
+        let mut matches = self.matching(end);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+
+    /// Every corner within reach of this end, by the rule for joining pieces.
+    fn matching(&self, end: PieceEnd) -> impl Iterator<Item = usize> + '_ {
+        (0..self.corners.len()).filter(move |&c| meets(&self.corners[c], self.first[c], end))
     }
 
     /// How many ends meet at the corner `corner`.
@@ -403,6 +423,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_needs_one_corner_within_reach() {
+        let tol = LINEAR_RESOLUTION;
+        let corners = Corners::of(&[piece(p(0.0, 0.0), p(3.0 * tol, 0.0), tol)]);
+        let at = |x| {
+            corners.unique(PieceEnd {
+                point: p(x * tol, 0.0),
+                tol,
+            })
+        };
+        assert_eq!(at(0.0), Some(corners.at(0, false)));
+        assert_eq!(at(1.5), None);
+        assert_eq!(at(6.0), None);
+    }
+
+    #[test]
     fn ends_never_meet_farther_than_a_vertex_holds() {
         let tol = MAX_LOCAL_TOL;
         let ends = [
@@ -425,6 +460,7 @@ mod tests {
         assert_eq!(chains.len(), 1);
         assert!(!chains[0].closed);
         assert_eq!(chains[0].steps, vec![(1, true), (0, false), (2, false)]);
+        assert_eq!(chains[0].terminals(), [(1, true), (2, true)]);
         let points: Vec<Vec3> = chains[0].corners.iter().map(|c| c.point).collect();
         assert_eq!(points, vec![p(0.0, 0.0), p(1.0, 0.0), p(2.0, 0.0), p(3.0, 0.0)]);
     }
