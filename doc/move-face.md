@@ -175,13 +175,19 @@ The choice depends on which Surfaces move, independent of the order of selection
 
 ### Advancing a planar end into another wall
 
-When moving a single planar Face makes its boundary pass through a wall, the original Loops may no longer bound the exposed end. The [end construction](../kernel/crates/operations/src/sides.rs) measures the advance from an interior point of the Face to the target plane along the outward normal. The plane must keep its orientation. Each neighboring Face must carry straight generators along the advance, either a plane parallel to the motion or a cylinder with a parallel axis.
+When moving a single planar Face makes its boundary pass through a wall, the original Loops may no longer bound the exposed end. The [end construction](../kernel/crates/operations/src/sides.rs) measures the advance from an interior point of the Face to the target plane along the common direction of its walls. The plane must keep its orientation. Each neighboring Face must carry straight generators along the advance, either a plane parallel to the motion or a cylinder with a parallel axis.
 
 | Condition | Result |
 | --- | --- |
 | The local edit already builds | Keep its result. |
+| A cylinder borders the end | Use the axis of the cylinder with the least Face ID and choose the outward direction. |
+| All bordering Faces are planar | Take the wall of least Face ID and the wall most transverse to it, breaking ties by least Face ID. Take the intersection direction pointing out of the solid. Reject parallel walls or a direction tangent to the end. |
 | A simple planar end advances outwards along straight walls | Extrude the Face over the advance, unite the prism with the solid and merge the continued walls along affected Edges. |
 | The end retreats, tilts or has a different support, or the union cannot give one solid without crossing Faces | Keep the local failure. |
+
+Check every wall over the full length of the advance and the span of the end. A plane must be parallel to the proposed direction and a cylinder must have a parallel axis. The choice and verification each take linear time in the number of Lanes. Try the ordinary edit with all applicable reaches and readings of imported blends first. The prism continues only the exposed boundary, which may omit part of a component hidden by another. Only if the ordinary edit fails, remove the rounds standing on the moving Face and try the prism on the resulting solid. If it succeeds the operation must still rebuild them and check the rounds left in place.
+
+On the [diagonal partition](../kernel/parts/bugs/translate-a-face-of-a-knitted-bin.test.toml) a 6 mm normal advance moves the wall intersections by 6√2 mm. The new partition reaches a round in the imported compartment and keeps the modeled round along the top.
 
 The cap keeps the name of the end. Each strip takes the name of its neighbor, even when the end disappears inside a wall. The [partition across a stepped compartment](../kernel/parts/bugs/grow-a-partition-into-the-opposite-wall.test.toml) reaches the far wall at three different depths along its height.
 

@@ -109,32 +109,30 @@ pub(crate) fn move_faces(
     world
         .local_operation(body, &chosen, image, &name)
         .or_else(|failure| {
-            let single = faces.len() == 1;
-            let turn = !offset && faces.len() == Partition::FACE_COUNT;
-            if blends || !motion.is_rigid() || !(single || turn) {
+            if blends || !motion.is_rigid() {
                 return Err(failure);
             }
-            // Work on a named copy. A growing end may disappear into the wall it reaches.
-            // A turning partition can leave its original walls. Its stationary top still bounds it.
+            if let [end] = faces {
+                return crate::local::advance_end(world, body, *end, &image(*end), &name)
+                    .map(|result| vec![result])
+                    .ok_or(failure);
+            }
+            if offset || faces.len() != Partition::FACE_COUNT {
+                return Err(failure);
+            }
+            // A partition can leave its original walls. Keep its stationary end in the selection,
+            // since it bounds the prism even when the motion slides it along its own plane.
             let mut work = World::new();
             let copy = work.copy_body_from(world, body);
             crate::solid_offset::name_copy(&mut work, &copy, &name);
-            let result = if let [end] = faces {
-                let (_, cap) = copy
-                    .faces
-                    .iter()
-                    .find(|&&(old, _)| old == *end)
-                    .expect("a copied solid includes its end");
-                crate::sides::grow_end(&mut work, *cap, &image(*end))
-            } else {
-                let selected = copy
-                    .faces
-                    .iter()
-                    .filter_map(|&(old, new)| faces.contains(&old).then_some(new))
-                    .collect();
-                Partition::of(&work, &selected).and_then(|p| p.moved(&mut work, motion))
-            }
-            .ok_or(failure)?;
+            let selected = copy
+                .faces
+                .iter()
+                .filter_map(|&(old, new)| faces.contains(&old).then_some(new))
+                .collect();
+            let result = Partition::of(&work, &selected)
+                .and_then(|p| p.moved(&mut work, motion))
+                .ok_or(failure)?;
             Ok(vec![world.copy_body_from(&work, result).body])
         })
         .map(Some)

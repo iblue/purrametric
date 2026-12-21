@@ -344,6 +344,68 @@ fn as_recorded(
     Err(failure)
 }
 
+/// Advance the end of one component along its straight walls, on the solid without the
+/// rounds standing on it. Rebuild the rounds and reconsider only the inferred blends cut
+/// by the new boundary. The original solid and its records are unchanged.
+///
+/// # Preconditions
+/// The named solid owns the one chosen Face. The ordinary local edit failed.
+///
+/// # Errors
+/// Returns None unless the end bounds a prism and the resulting solid admits the rebuild.
+///
+/// # Cost
+/// One working copy. One layer removal, prism, union, merge, crossing check and rebuild
+/// per attempt. Each retry discards a distinct inferred blend in the working copy.
+pub(crate) fn advance_end(
+    world: &mut World,
+    body: BodyId,
+    end: FaceId,
+    image: &FaceImage,
+    name: &impl Fn(SkinCell<'_>) -> Name,
+) -> Option<BodyId> {
+    if !matches!(world.face(end).surface(), pm_geometry::Surface::Plane(_)) || image.is_on_steps() {
+        return None;
+    }
+    let image_of = |face| {
+        if face == end {
+            image.clone()
+        } else {
+            FaceImage::identity()
+        }
+    };
+    let grow = |work: &mut World, place: &Place| {
+        let at = place.now(end);
+        let mut scratch = World::new();
+        let copy = scratch.copy_body_from(work, place.body);
+        let Some(&(_, cap)) = copy.faces.iter().find(|&&(old, _)| old == at) else {
+            return Ok(None);
+        };
+        solid_offset::name_copy(&mut scratch, &copy, &|cell| name(place.given_cell(cell)));
+        Ok(crate::sides::grow_end(&mut scratch, cap, image).map(|body| vec![work.copy_body_from(&scratch, body).body]))
+    };
+    let mut work = world.clone();
+    read_as_faces(&mut work, &[end]);
+    loop {
+        let standing = taken_out(&work, body, &|f| f == end, Touched::Standing);
+        let levels = layers(&work, &standing).ok()?;
+        match on_sharp(&mut work, body, &levels, &image_of, name, grow) {
+            Ok(Some(result)) => {
+                let [one] = result[..] else {
+                    return None;
+                };
+                return Some(world.copy_body_from(&work, one).body);
+            }
+            Err((Stage::Image, LocalOperationError::Rebuild(RebuildError::InTheWay(face))))
+                if is_reading(work.face(face)) =>
+            {
+                read_as_faces(&mut work, &[face]);
+            }
+            Ok(None) | Err(_) => return None,
+        }
+    }
+}
+
 /// What the blends left in the solid of a local operation have around them before it ([`blends_left`]): what its
 /// result is held against, since a blend left in the solid is a face like any other for the skin and stays the blend
 /// of its edge only while what bounds it stays what it was.
@@ -457,17 +519,53 @@ impl BlendsLeft {
     fn hold(&self, world: &World, result: &[BodyId]) -> bool {
         // A cap can cut a section free of a support. Its Face still has the original name even
         // after losing the blend record. A new neighbour there still calls for rebuilding.
-        self.beside.is_empty()
-            || result.iter().all(|&body| {
-                world.body(body).faces().all(|face| {
-                    let Some(before) = self.beside.get(face.name()) else {
-                        return true;
-                    };
-                    face.edges()
-                        .flat_map(|e| e.faces().collect::<Vec<_>>())
-                        .all(|other| before.iter().any(|source| source.held_by(other.name())))
-                })
+        self.cut(world, result).is_none()
+    }
+
+    /// The name of a surviving blend that has acquired a new neighbour.
+    fn cut<'a>(&'a self, world: &World, result: &[BodyId]) -> Option<&'a Name> {
+        if self.beside.is_empty() {
+            return None;
+        }
+        result
+            .iter()
+            .flat_map(|&body| world.body(body).faces())
+            .filter_map(|face| {
+                let (own, before) = self.beside.get_key_value(face.name())?;
+                face.edges()
+                    .any(|e| {
+                        e.faces()
+                            .any(|other| !before.iter().any(|source| source.held_by(other.name())))
+                    })
+                    .then_some(own)
             })
+            .min()
+    }
+
+    /// A newly adjacent Face requires a wider reach. For an inferred blend identify the
+    /// reading that reached the obstruction, so a failed wider rebuild can reconsider that
+    /// reading before unrelated ones. IDs in the error belong to the original solid.
+    fn image_holds(
+        &self,
+        world: &World,
+        result: &[BodyId],
+        original: &World,
+        body: BodyId,
+        name: &impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<bool, (Stage, LocalOperationError)> {
+        let Some(own) = self.cut(world, result) else {
+            return Ok(self.read(world, result));
+        };
+        let reading = original
+            .body(body)
+            .faces()
+            .filter(|&f| is_reading(f) && name(SkinCell::Face(f.id(), f.name())) == *own)
+            .map(|f| f.id())
+            .min();
+        if let Some(face) = reading {
+            return Err((Stage::Image, LocalOperationError::Rebuild(RebuildError::InTheWay(face))));
+        }
+        Ok(false)
     }
 
     /// Whether the blends left in the solid whose bounds the operation changed are, in its `result`, blends of
@@ -715,18 +813,42 @@ fn without_blends(
             |cell| name(place.given_cell(cell)),
             Reading::Pieces,
         )
+        .map(Some)
     };
+    // The ordinary construction can take out a wider set of blends. Any new neighbor
+    // calls for that wider reach, whether or not its blend was inferred.
+    match on_sharp(world, body, layers, image_of, name, image) {
+        Err((Stage::Image, LocalOperationError::Rebuild(RebuildError::InTheWay(_)))) => Ok(None),
+        result => result,
+    }
+}
+
+/// Take out the given layers, apply the construction on their sharp solid and rebuild
+/// the layers. A missing image or changed neighbors leave this construction inapplicable.
+/// The original Body is retained. Only the result of a successful rebuild is copied out.
+fn on_sharp(
+    world: &mut World,
+    body: BodyId,
+    layers: &[Vec<FaceId>],
+    image_of: &impl Fn(FaceId) -> FaceImage,
+    name: &impl Fn(SkinCell<'_>) -> Name,
+    image: impl FnOnce(&mut World, &Place) -> Result<Option<Vec<BodyId>>, SolidOffsetError>,
+) -> Result<Option<Vec<BodyId>>, (Stage, LocalOperationError)> {
     let left = blends_left(world, body, layers, image_of, name);
     if layers.is_empty() {
-        let result =
-            image(world, &Place::of(body)).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?;
-        if left.hold(world, &result) && left.read(world, &result) {
+        let Some(result) =
+            image(world, &Place::of(body)).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?
+        else {
+            return Ok(None);
+        };
+        let holds = left.image_holds(world, &result, world, body, name);
+        if matches!(holds, Ok(true)) {
             return Ok(Some(result));
         }
         for &made in &result {
             world.remove_body(made);
         }
-        return Ok(None);
+        return holds.map(|_| None);
     }
     if let Some(&blocked) = layers
         .iter()
@@ -794,7 +916,8 @@ fn without_blends(
     });
     // A failure names objects of the solid given: for one that only the working copy holds, the blends it lies under.
     let offset = match image(&mut work, &place) {
-        Ok(offset) => offset,
+        Ok(Some(offset)) => offset,
+        Ok(None) => return Ok(None),
         Err(error) => {
             let unblended: Vec<&Unblended> = out.iter().map(|(unblended, _)| unblended).collect();
             let blends = blends_over(world, &work, &place, &unblended, &error);
@@ -808,7 +931,7 @@ fn without_blends(
     // What has come to lie beside a blend left in the solid has cut the edge of that blend, and the blends built
     // again would end at a blend that is not what it was; nor at one that is no longer the blend of an edge.
     let before = before_image.as_ref().unwrap_or(&left);
-    if !(before.hold(&work, &offset) && before.read(&work, &offset)) {
+    if !before.image_holds(&work, &offset, world, body, name)? {
         for &made in &offset {
             work.remove_body(made);
         }
@@ -2059,6 +2182,24 @@ pub(crate) mod tests {
             .collect();
         assert!(beside_the_round.contains(&name_of(&world, Part::Sphere)));
         assert!(!left.hold(&world, &cut));
+        // The same cut on a recognized round identifies the reading on the original solid.
+        let mut recognized = world.clone();
+        let id = recognized
+            .body(body)
+            .faces()
+            .find(|f| *f.name() == round)
+            .expect("the round")
+            .id();
+        let Some(BlendKind::Section(section, _)) = recognized.face(id).blend().cloned() else {
+            panic!("a round section")
+        };
+        recognized
+            .face_mut(id)
+            .set_blend(Some(BlendKind::Section(section, None)));
+        assert_eq!(
+            left.image_holds(&world, &cut, &recognized, body, &keep),
+            Err((Stage::Image, LocalOperationError::Rebuild(RebuildError::InTheWay(id))))
+        );
         // The run with the round left in gives no result, and leaves the world as it was.
         let bodies = world.bodies().iter().count();
         assert_eq!(without_blends(&mut world, body, &[], &image_of, &keep), Ok(None));

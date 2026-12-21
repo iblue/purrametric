@@ -550,6 +550,39 @@ fn axial_wall(surface: &Surface, axis: Vec3, reach: f64) -> bool {
     }
 }
 
+/// Outward direction common to the straight walls of an end. A cylinder fixes it directly.
+/// For planes take the wall of least ID and the most transverse remaining wall. This only
+/// proposes a direction. Every wall must still admit it over the full length of the sweep.
+fn wall_direction(face: FaceRef<'_>, normal: Vec3, size: f64) -> Option<Vec3> {
+    let walls = || face.lanes().filter_map(|lane| lane.partner().map(|other| other.face()));
+    let cylinder = walls()
+        .filter_map(|wall| match wall.surface() {
+            Surface::Cylinder(c) => Some((wall.id(), c.frame().z())),
+            _ => None,
+        })
+        .min_by_key(|&(id, _)| id);
+    let direction = if let Some((_, axis)) = cylinder {
+        axis
+    } else {
+        let first = plane_of(walls().min_by_key(|wall| wall.id())?)?.frame().z();
+        let other = walls()
+            .filter_map(|wall| {
+                let beside = plane_of(wall)?.frame().z();
+                Some((first.cross(beside), wall.id(), beside))
+            })
+            .max_by_key(|&(cross, id, _)| (pm_numerics::total_order_key(cross.length()), std::cmp::Reverse(id)))?;
+        if first.is_parallel_within(other.2, size, LINEAR_RESOLUTION) {
+            return None;
+        }
+        other.0.normalized()?
+    };
+    match direction.side_within(normal, size, LINEAR_RESOLUTION) {
+        Comparison::Greater => Some(direction),
+        Comparison::Less => Some(-direction),
+        Comparison::Within => None,
+    }
+}
+
 /// Grow a planar end along straight walls, trimming the swept material against the rest of the
 /// solid. Surviving strips carry the names of the walls they continue.
 ///
@@ -559,7 +592,7 @@ fn axial_wall(surface: &Surface, axis: Vec3, reach: f64) -> bool {
 /// # Errors
 /// None unless the end moves outwards parallel to itself, the adjacent walls can continue
 /// unchanged and the union gives one solid without crossing Faces. Consumes the temporary
-/// solid on a successful Boolean.
+/// World’s input solid on a successful Boolean.
 ///
 /// # Cost
 /// One pass over the Lanes, a prism, a union, a merge along affected Edges and a crossing check.
@@ -569,15 +602,16 @@ pub(crate) fn grow_end(world: &mut World, end: FaceId, image: &FaceImage) -> Opt
         return None;
     }
     let body = face.body().id();
-    let axis = plane_of(face)?.frame().z() * face.facing().normal_sign();
+    let normal = plane_of(face)?.frame().z() * face.facing().normal_sign();
     let (Surface::Plane(target), facing) = image.surface_of(face)? else {
         return None;
     };
     let front = target.frame().z() * facing.normal_sign();
     let size = face.space_box().diagonal();
-    if !axis.is_same_direction_within(front, size, LINEAR_RESOLUTION) {
+    if !normal.is_same_direction_within(front, size, LINEAR_RESOLUTION) {
         return None;
     }
+    let axis = wall_direction(face, normal, size)?;
     let uv = face.inner_point();
     let distance = target.distance_along(face.surface().eval(uv.x, uv.y), axis);
     match classify(distance, LINEAR_RESOLUTION) {

@@ -1751,8 +1751,8 @@ struct Sweep {
 /// is removed even when extrusion fails.
 ///
 /// # Preconditions
-/// The Face has a simple boundary. Each Lane has one strip name. The vector is normal to
-/// the Face and longer than the linear resolution.
+/// The Face has a simple boundary. Each Lane has one strip name. The vector crosses
+/// the plane of the Face and is longer than the linear resolution.
 ///
 /// # Errors
 /// Returns None when the profile cannot be extruded into a single regular prism.

@@ -1,16 +1,12 @@
-description = "Translating the selected Face of the knitted bin by 6 mm along its local z axis stops at a collapse. Keep the input solid."
-
-[fails]
-feature = "MoveFace 8"
-error = "Operation.Offset.Collapses"
+description = "Advance a diagonal partition by 6 mm, carrying the round on its top Edge along the wall."
 
 [[bodies]]
 name = "Import 1 · Body(Import 1 / Body 1)"
 shells = 1
-faces = 182
-edges = 412
-vertices = 232
+faces = 181
+edges = 409
+vertices = 230
 genus = 0
-volume = 47633.06251662279
-area = 33855.09510342767
-centroid = [0.023713295490273237, 0.06573540368377002, 6.445935093642718]
+volume = 54955.43559837218
+area = 33578.80836775647
+centroid = [-0.5751987497966681, -1.4874088475510554, 7.379936799409513]
