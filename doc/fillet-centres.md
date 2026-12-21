@@ -266,6 +266,8 @@ At the end of one selected Edge the ball can reach two rims at different station
 
 The two-exit case uses the outermost crossing on each extended contact in the direction of the end. Each must be an exit in a Point, and the cut must leave positive length on both sides without intersecting the opposite cap. Selecting the exits takes one pass over the contact events. A plane intersection supplies one cap segment shared by the end Face and the band. Its samples bound the search for cuts on the band just as for caps against existing Faces.
 
+The initial search for cuts with a nearby Face extends a little beyond its boundary. Before growing the search farther, apply the same interior test used for a cut. A tangential branch with its middle on the rim of the band or outside it cannot supply a cut to extend. A transverse branch can enter the band farther along. This check costs one Curve evaluation, one PCurve evaluation and a location on the band per tangential branch reaching the search boundary.
+
 | Boundary in the end plane | Construction |
 |---|---|
 | The entire prescribed Curve lies in the plane | Keep it with its PCurve. This includes a chamfer chord and a circular section whose centre lies in the plane. |

@@ -1,0 +1,12 @@
+description = "At 1 mm the Fillet touches the previous segment in the plane of the crease. The continuation of that Face lies beyond its rim."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 16
+edges = 33
+vertices = 19
+genus = 0
+volume = 268167.2893786123
+area = 39031.60663933027
+centroid = [6.054988444353354, -72.84006622317847, 37.92855708076131]

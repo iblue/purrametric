@@ -1051,7 +1051,7 @@ pub(super) fn boundary<'a>(
                 }
                 if within_reach
                     || !beside
-                    || !leaves_its_range(face, &x).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
+                    || !leaves_its_range(piece, face, &x).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
                 {
                     break (x, through);
                 }
@@ -1076,11 +1076,10 @@ pub(super) fn boundary<'a>(
             for (index, branch) in x.branches.iter().cloned().enumerate() {
                 // A branch whose middle lies on the rim of the piece runs along that curve of the sheet within the
                 // tolerances: it is that curve, no cut.
-                let m = (branch.t0 + branch.t1) / 2.0;
-                let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
-                if piece.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside {
+                let Some((m, middle)) = cut_inside(&branch, piece) else {
                     continue;
-                }
+                };
+                let tol = branch.tolerance();
                 // So is a branch that meets a cap edge of this face and lies beside the face wherever it is not that
                 // cap edge: the surface of the face continued past the turn of the cap.
                 let on_wall = piece.caps.iter().flatten().any(|cap| cap.wall.contains(&f));
@@ -1104,7 +1103,7 @@ pub(super) fn boundary<'a>(
                     return Err(failed(
                         piece.edge,
                         SewPartner::Face(f),
-                        IntersectionError::NotConverged(branch.curve.eval((branch.t0 + branch.t1) / 2.0)),
+                        IntersectionError::NotConverged(middle),
                     ));
                 }
                 let ends = match branch.ends {
@@ -3661,16 +3660,22 @@ fn cut_of_two_pieces(
     Ok(Some(x))
 }
 
+/// The middle of a branch, in its parameter and in space, if it cuts the interior of the
+/// piece on the first Surface. A branch along its rim within tolerance shares the rim Curve.
+fn cut_inside(branch: &IntersectionBranch, piece: &TracedPiece) -> Option<(f64, Vec3)> {
+    let m = (branch.t0 + branch.t1) / 2.0;
+    let middle = branch.curve.eval(m);
+    (piece.locate(branch.pcurve_a.eval(m), middle, branch.tolerance()) == PiecePlace::Inside).then_some((m, middle))
+}
+
 /// Whether the branch `branch` of a cut of the pieces `a` and `b` ([`cut_of_two_pieces`], a on the first surface)
 /// lies inside both: its middle, within its tolerance ([`TracedPiece::locate`]).
 ///
 /// # Cost
 /// One evaluation of the branch and of its curves on both surfaces; two places on a piece.
 fn lies_inside_both(branch: &IntersectionBranch, a: &TracedPiece, b: &TracedPiece) -> bool {
-    let m = (branch.t0 + branch.t1) / 2.0;
-    let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
-    a.locate(branch.pcurve_a.eval(m), middle, tol) == PiecePlace::Inside
-        && b.locate(branch.pcurve_b.eval(m), middle, tol) == PiecePlace::Inside
+    cut_inside(branch, a)
+        .is_some_and(|(m, middle)| b.locate(branch.pcurve_b.eval(m), middle, branch.tolerance()) == PiecePlace::Inside)
 }
 
 #[cfg(test)]
@@ -4806,14 +4811,19 @@ fn lies_beyond_its_face(
 /// largest local tolerance (the narrow search of C2), meets the face ([`FaceAlgorithmsFaceRef::meets`]) and ends at
 /// the rim of that range: at a point where only the search region ends (a `Boundary` without a reason), off the range
 /// of the face grown by one such tolerance. Its cut with the face runs on beyond the rim, and the judgment keeps it
-/// whole ([`lies_beyond_its_face`]).
+/// whole ([`lies_beyond_its_face`]). A touch that lies outside the piece or on its rim supplies
+/// no cut to extend. A transverse branch can enter the piece farther along the extension.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if the crossings of a branch with the boundary of the face fail.
 ///
 /// # Cost
 /// Per branch with such an end a classification and, off the face, its crossings with the boundary of the face.
-fn leaves_its_range(face: FaceRef<'_>, x: &SurfaceIntersection) -> Result<bool, IntersectionError> {
+fn leaves_its_range(
+    piece: &TracedPiece,
+    face: FaceRef<'_>,
+    x: &SurfaceIntersection,
+) -> Result<bool, IntersectionError> {
     let face_range = face.surface().grown_range(face.uv_box(), MAX_LOCAL_TOL);
     for branch in &x.branches {
         let BranchEnds::Open(start, end) = branch.ends else {
@@ -4824,7 +4834,10 @@ fn leaves_its_range(face: FaceRef<'_>, x: &SurfaceIntersection) -> Result<bool, 
             matches!(p.kind, PointKind::Boundary(None)) && !face_range.contains(p.uv_b)
         });
         let tol = floored_tolerance(branch.tolerance());
-        if at_rim && face.meets(&branch.curve, &branch.pcurve_b, branch.t0, branch.t1, tol)? {
+        if !at_rim || (branch.contact == Contact::Tangential && cut_inside(branch, piece).is_none()) {
+            continue;
+        }
+        if face.meets(&branch.curve, &branch.pcurve_b, branch.t0, branch.t1, tol)? {
             return Ok(true);
         }
     }
