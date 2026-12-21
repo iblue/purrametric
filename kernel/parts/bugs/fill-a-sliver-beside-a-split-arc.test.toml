@@ -1,0 +1,19 @@
+description = "Fill a chain whose split arc turns sharply back onto a short piece of the adjoining Sweep."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 27
+vertices = 18
+genus = 0
+area = 38067.94712516384
+
+[[bodies]]
+name = "MeowNurbs 7 · Body()"
+shells = 1
+faces = 1
+edges = 12
+vertices = 12
+genus = 0
+area = 92.5778504615134

@@ -163,99 +163,96 @@ impl Smooth {
     }
 }
 
-/// The fill on `grid`, its spans as long as `spans` tells place by place.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn solve_meow(
-    src: &MeowSource,
-    chain: &[FillEdge],
-    next: &[usize],
-    dm: &Domain,
-    uv_at: &dyn Fn(usize, f64) -> Vec2,
-    grid: &Grid,
-    poly: &Loops2,
-    kinks: &[Vec2],
-    guides: &Guides<'_>,
-    spans: &Spans,
-    size: f64,
-    over_plane: bool,
-) -> Result<Solved, MeowFailure> {
-    let area = poly.area().abs().max(1e-300);
-    // the energy: Gauss points per cell, inside the domain in full
-    let k0 = meow_energy(grid, poly, Policy::DEFAULT.plate / area);
-    // the samples along the chain; the first of each piece its vertex
-    let (samples, ts, hs) = samples_of(src, chain, uv_at, spans);
-    let f = Fit {
-        src,
-        samples: &samples,
-        grid,
-        dm,
-        spans,
-        hs: &hs,
-        size,
-    };
-    let mut m = Meow::new(f, chain, next, poly, &ts, kinks, k0);
-    // the targets per sample and order (relative to the domain's origin)
-    let mut tg: Vec<[Vec3; 4]> = samples
-        .iter()
-        .map(|s| [s.p - dm.o, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO])
-        .collect();
-    let mut soft = vec![[1.0f64; 4]; samples.len()];
-    let mut x = vec![0.0; grid.unknowns()];
-    let none = GuideRows {
-        rows: Rows::new(grid.p),
-        p: Vec::new(),
-    };
-    m.pass(0, &tg, &soft, &none, &mut x)?;
-    // the guides: from the natural fill, each sample's nearest point of it
-    // (first the nearest of a grid of its points), then the fill with their
-    // pull, the nearest points found again
-    let mut pull = Pull::new(&m, guides, area, &x);
-    let mut gr = none;
-    if pull.any() {
-        for _ in 0..GUIDE_ROUNDS {
-            gr = pull.rows(&m, &x);
-            m.pass(0, &tg, &soft, &gr, &mut x)?;
-        }
-    }
-    let misfit = m.misfits();
-    let mut z: Vec<(f64, f64)> = vec![(0.0, 0.0); samples.len()];
-    let mut relieved: Vec<bool> = vec![false; samples.len()];
-    let top = chain.iter().map(|fe| fe.continuity).max().unwrap_or(Continuity::G0);
-    for j in 1..=top.order() {
-        let blend = m.reliefs(j, &misfit);
-        let laid = Laid {
-            over_plane,
-            over: if j == 1 {
-                m.lying_over(&x)
-            } else {
-                vec![false; chain.len()]
-            },
+impl Setup<'_> {
+    /// The fill on one grid. Each pass reuses its factorization for at most `position_rounds`
+    /// position corrections. A singular system terminates refinement on this grid.
+    pub(super) fn solve(
+        &self,
+        grid: &Grid,
+        spans: &Spans,
+        guides: &Guides,
+        position_rounds: usize,
+    ) -> Result<Solved, MeowFailure> {
+        let (src, chain, next) = (self.src, self.chain.as_slice(), self.next.as_slice());
+        let (dm, poly) = (&self.dm, &self.poly);
+        let area = poly.area().abs().max(1e-300);
+        // the energy: Gauss points per cell, inside the domain in full
+        let k0 = meow_energy(grid, poly, Policy::DEFAULT.plate / area);
+        // the samples along the chain; the first of each piece its vertex
+        let (samples, ts, hs) = samples_of(src, chain, &|pi, t| self.uv_at(pi, t), spans);
+        let f = Fit {
+            src,
+            samples: &samples,
+            grid,
+            dm,
+            spans,
+            hs: &hs,
+            size: self.size,
+            position_rounds,
         };
-        m.targets(j, &x, &blend, &laid, &mut tg, &mut soft, &mut z, &mut relieved);
+        let mut m = Meow::new(f, chain, next, poly, &ts, &self.kinks, k0);
+        // the targets per sample and order (relative to the domain's origin)
+        let mut tg: Vec<[Vec3; 4]> = samples
+            .iter()
+            .map(|s| [s.p - dm.o, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO])
+            .collect();
+        let mut soft = vec![[1.0f64; 4]; samples.len()];
+        let mut x = vec![0.0; grid.unknowns()];
+        let none = GuideRows {
+            rows: Rows::new(grid.p),
+            p: Vec::new(),
+        };
+        m.pass(0, &tg, &soft, &none, &mut x)?;
+        // the guides: from the natural fill, each sample's nearest point of it
+        // (first the nearest of a grid of its points), then the fill with their
+        // pull, the nearest points found again
+        let mut pull = Pull::new(&m, guides, area, &x);
+        let mut gr = none;
         if pull.any() {
-            gr = pull.rows(&m, &x);
-        }
-        m.pass(j, &tg, &soft, &gr, &mut x)?;
-    }
-    // what it reaches is measured where the continuity is asked in full:
-    // the samples within a relief count as position only
-    let measured: Vec<Sample> = samples
-        .iter()
-        .enumerate()
-        .map(|(si, s)| {
-            let free = relieved[si] || m.vertex[si] || m.sliver[s.piece];
-            Sample {
-                uv: s.uv,
-                p: s.p,
-                d: s.d,
-                g: if free { Continuity::G0 } else { s.g },
-                nb: if free { None } else { s.nb },
-                sigma: s.sigma,
-                piece: s.piece,
+            for _ in 0..GUIDE_ROUNDS {
+                gr = pull.rows(&m, &x);
+                m.pass(0, &tg, &soft, &gr, &mut x)?;
             }
-        })
-        .collect();
-    Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, tol_of(size)))
+        }
+        let misfit = m.misfits();
+        let mut z: Vec<(f64, f64)> = vec![(0.0, 0.0); samples.len()];
+        let mut relieved: Vec<bool> = vec![false; samples.len()];
+        for j in 1..=self.top.order() {
+            let blend = m.reliefs(j, &misfit);
+            let laid = Laid {
+                over_plane: matches!(self.over, Over::Plane),
+                over: if j == 1 {
+                    m.lying_over(&x)
+                } else {
+                    vec![false; chain.len()]
+                },
+            };
+            m.targets(j, &x, &blend, &laid, &mut tg, &mut soft, &mut z, &mut relieved);
+            if pull.any() {
+                gr = pull.rows(&m, &x);
+            }
+            m.pass(j, &tg, &soft, &gr, &mut x)?;
+        }
+        // what it reaches is measured where the continuity is asked in full:
+        // the samples within a relief count as position only
+        let measured: Vec<Sample> = samples
+            .iter()
+            .enumerate()
+            .map(|(si, s)| {
+                let free = relieved[si] || m.vertex[si] || m.sliver[s.piece];
+                Sample {
+                    uv: s.uv,
+                    p: s.p,
+                    d: s.d,
+                    g: if free { Continuity::G0 } else { s.g },
+                    nb: if free { None } else { s.nb },
+                    sigma: s.sigma,
+                    piece: s.piece,
+                }
+            })
+            .collect();
+        Ok(finish(src, chain, next, dm, grid, x, &measured, &ts, self.tol))
+    }
 }
 
 /// A meowNURBS fill in the making: its chain and samples, per sample its
@@ -455,9 +452,8 @@ impl<'a> Meow<'a> {
     /// One pass: the energy with the rows of the orders up to `upto`
     /// (`soft`: per sample and order the share of its weight its row has:
     /// less within a relief) and the guides' pull, solved for the three
-    /// coordinates (into x); the positions' residuals added to their targets
-    /// (the multipliers) for up to `POSITION_ROUNDS` rounds, not about a
-    /// joint, where the positions are not to be met.
+    /// coordinates (into x). Add the position residuals to their targets
+    /// until they meet the goal or exhaust this fit's correction budget.
     fn pass(
         &mut self,
         upto: usize,
@@ -489,6 +485,7 @@ impl<'a> Meow<'a> {
             ],
         );
         let goal = tol_of(self.f.size) * POSITION_GOAL;
+        let limit = self.f.position_rounds;
         let rows = &self.rows;
         let y = {
             alm(
@@ -497,10 +494,10 @@ impl<'a> Meow<'a> {
                 grid,
                 layout,
                 1.0,
-                POSITION_ROUNDS + 1,
+                limit + 1,
                 &mut targets,
                 &mut |round, y, t| {
-                    if round == POSITION_ROUNDS {
+                    if round == limit {
                         return false;
                     }
                     let mut worst: f64 = 0.0;

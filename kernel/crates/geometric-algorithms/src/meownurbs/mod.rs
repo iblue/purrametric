@@ -50,7 +50,7 @@ use pm_geometry::{
     ChainPiece, Continuity, Curve, CurveEval, JointKind, KnotVector, NurbsSurface, PCurve, PCurveEval, Surface,
     SurfaceEval,
 };
-use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, asin, compare_exact};
+use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3, asin, compare_exact, exceeds_local_tolerance};
 
 use band::Band;
 use domain::{chain_order, fill_plane, four_sides, kinks_of, polys_of, ring_steepness, ring_width, table_at};
@@ -270,14 +270,25 @@ pub struct MeowFill {
 ///
 /// # Cost
 /// Per grid the refinement tries, one banded factorization per order of continuity and per round of the guides, of
-/// up to about 6000 unknowns in a band of up to about 600.
+/// up to about 6000 unknowns in a band of up to about 600. A position-only fill still outside the
+/// maximum local tolerance may repeat the refinement once with twice the position corrections.
 pub fn meow_fill(src: &MeowSource, loops: &[Vec<FillEdge>], guides: &Guides) -> Result<MeowFill, MeowFailure> {
     assert!(
         !loops.is_empty() && loops.iter().all(|l| !l.is_empty()),
         "a fill is bounded by chains of at least one piece each"
     );
     let s = Setup::new(src, loops)?;
-    refine(&s, guides)
+    let fill = refine(&s, guides, POSITION_ROUNDS)?;
+    if s.top == Continuity::G0 && exceeds_local_tolerance(fill.deviation) {
+        // Position residuals determine which spans to halve. Correct them further before marking
+        // on every grid, including the first one, and keep only a fit inside the model limit.
+        if let Ok(corrected) = refine(&s, guides, POSITION_ROUNDS + POSITION_ROUNDS)
+            && !exceeds_local_tolerance(corrected.deviation)
+        {
+            return Ok(corrected);
+        }
+    }
+    Ok(fill)
 }
 
 /// What a fill is faired by.
@@ -484,9 +495,8 @@ fn height_jet(s: &Surface, uv: Vec2, w: Vec3, a: Vec3, n: Vec3) -> (f64, f64) {
     (z2, (third + mixed).dot(n))
 }
 
-/// Rounds of the multipliers by which a fill meets the positions of its boundary at most, whatever its fairing: each
-/// round adds the positions' residuals to their targets, and a fill that does not settle in these is the best its grid
-/// gives (a finer one then follows).
+/// Position corrections per block. Ten corrections settle ordinary positions before refinement.
+/// The meowNURBS pass can spend a second block where the first still exceeds the model limit.
 const POSITION_ROUNDS: usize = 10;
 
 /// The share of its tolerance ([`tol_of`]) to which the multipliers meet a fill's positions: far enough below it that
@@ -799,25 +809,6 @@ impl<'a> Setup<'a> {
         grid.with_lines(us, vs, self.p - 2)
     }
 
-    /// The fill on one grid of the spans `spans`.
-    fn solve(&self, grid: &Grid, spans: &Spans, guides: &Guides) -> Result<Solved, MeowFailure> {
-        let uv_at = |pi: usize, t: f64| self.uv_at(pi, t);
-        meow::solve_meow(
-            self.src,
-            &self.chain,
-            &self.next,
-            &self.dm,
-            &uv_at,
-            grid,
-            &self.poly,
-            &self.kinks,
-            guides,
-            spans,
-            self.size,
-            matches!(self.over, Over::Plane),
-        )
-    }
-
     /// Between walls standing round the gap, all of them leaving it the plane's way: whether the fill runs back
     /// between them, past the plane (each wall's round, tangent to it, turns over within the wall's own size, and the
     /// fill, which changes its curvature as little as it can, goes on turning).
@@ -878,7 +869,7 @@ fn diagonal(pts: &[Vec3]) -> f64 {
 /// knot interval that holds a point of an edge farther from the fill than the tolerance, or a sample where the fill is
 /// not tangent as asked ([`finish`]), is halved along the axis the edge mainly runs along there ([`axis_of`]), where
 /// it may be ([`Setup::halves`]).
-fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
+fn refine(s: &Setup, guides: &Guides, position_rounds: usize) -> Result<MeowFill, MeowFailure> {
     let (nu, nv) = s.dims(s.first_spans());
     let (w, h) = (s.hi.x - s.lo.x, s.hi.y - s.lo.y);
     let base = (w / nu as f64).max(h / nv as f64);
@@ -894,7 +885,7 @@ fn refine(s: &Setup, guides: &Guides) -> Result<MeowFill, MeowFailure> {
     let mut grid = first();
     let mut best: Option<(f64, Grid, Solved)> = None;
     loop {
-        let out = match s.solve(&grid, &spans, guides) {
+        let out = match s.solve(&grid, &spans, guides, position_rounds) {
             Ok(out) => out,
             // a finer grid whose system cannot be solved ends the refinement; the first one is the fill's failure
             Err(MeowFailure::Singular) if best.is_some() => break,
@@ -1028,6 +1019,8 @@ struct Fit<'a> {
     /// Per sample the span where it lies.
     hs: &'a [f64],
     size: f64,
+    /// Maximum number of position corrections with the same factorization.
+    position_rounds: usize,
 }
 
 /// Whether the fill folds over itself inside the domain: its normals at neighbouring points of a grid
