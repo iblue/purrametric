@@ -834,6 +834,28 @@ struct EdgePlan {
 }
 
 impl EdgePlan {
+    /// The interval between the proposed parameters of the old start and end, in Curve order.
+    /// A closed intersection branch can wrap through one period. An unresolved or reversed
+    /// interval leaves no Edge.
+    fn ordered_range(&self, ends: (f64, f64)) -> Option<(f64, f64)> {
+        let (lo, hi) = if self.reversed { (ends.1, ends.0) } else { ends };
+        // On a branch that closes while the edge does not, the edge runs less than one turn. The turns of its ends are
+        // those in which the old edge reaches them from the known point it was followed from ([`EdgePlan::in_turn`]);
+        // where the new edge no longer runs through that point (it keeps a short part of the old one, beside the point),
+        // its ends lie whole turns too far apart, and its end is taken back by those turns.
+        let hi = match (self.span, self.around) {
+            (Some((t0, t1)), Some(_)) if compare_parameters(lo, hi) == Comparison::Less => {
+                let period = t1 - t0;
+                hi - period * ((hi - lo) / period).floor()
+            }
+            _ => hi,
+        };
+        match compare_parameters(lo, hi) {
+            Comparison::Less => Some((lo, hi)),
+            Comparison::Within | Comparison::Greater => None,
+        }
+    }
+
     /// The tolerance of the intersection between its final ends. The error of a fitted branch is
     /// measured against its guide. On a trimmed span the distance between its Curve and a PCurve
     /// lifted onto the Face can exceed that estimate. In that case bound the distance over the
@@ -3468,6 +3490,52 @@ struct VertexPoints<'w> {
 }
 
 impl VertexPoints<'_> {
+    /// At a failed open fan, a free rim can already have passed its far end. One corner
+    /// fixes the near parameter on the rim image and the common image at the other Vertex
+    /// keeps the original parameter. A missing meeting at another corner does not affect
+    /// that interval. Report the lowest Edge ID among such collapses.
+    ///
+    /// # Cost
+    /// A pass over the incident Lanes with map lookups and one Curve evaluation per candidate.
+    fn collapsed_rim(
+        &self,
+        world: &World,
+        tol: f64,
+        gaps: &Gaps,
+        steps: &BTreeSet<EdgeId>,
+        edges: &BTreeMap<Image, &EdgePlan>,
+        nodes: &BTreeMap<VertexId, &VertexPoints<'_>>,
+    ) -> Option<EdgeId> {
+        if !matches!(self.around, Some(split::Around::Fan(_, false))) {
+            return None;
+        }
+        let mut collapsed = None;
+        for (corner, point) in self.corners.iter().zip(&self.points) {
+            let Some(point) = point else { continue };
+            for (i, (image, end)) in corner.ends(steps, gaps).into_iter().enumerate() {
+                let plan = edges[&image];
+                if plan.lanes.len() != 1 || plan.span.is_some() || steps.contains(&image.edge()) {
+                    continue;
+                }
+                let Some(far) = gaps.ends(world.edge(image.edge()))[1 - end] else {
+                    continue;
+                };
+                if nodes[&gaps.node_of(far.id())].image.is_none() {
+                    continue;
+                }
+                let Some((t, off)) = at_point(plan, end, point.position, point.at[i]) else {
+                    continue;
+                };
+                let mut ends = plan.at;
+                ends[end] = t;
+                if passes(plan, off, tol) && plan.ordered_range((ends[0], ends[1])).is_none() {
+                    collapsed = Some(collapsed.map_or(image.edge(), |id: EdgeId| id.min(image.edge())));
+                }
+            }
+        }
+        collapsed
+    }
+
     /// The point the corner whose lane `into` arrives at the vertex ends at.
     fn of_corner(&self, into: LaneId) -> Option<&CornerPoint> {
         let at = self.corners.iter().position(|corner| corner.into.id() == into)?;
@@ -4923,8 +4991,15 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
             let mut vertex_plans = Vec::with_capacity(vertex_ids.len());
             for (id, at) in &vertex_points_of {
                 let node = gaps.node(world, *id);
-                let plan = vertex_plan(&node, gaps, at, &index, &face_plans, &by_edge, &steps)
-                    .map_err(|error| Stop::Fails(at_node(*id, error)))?;
+                let plan = vertex_plan(&node, gaps, at, &index, &face_plans, &by_edge, &steps).map_err(|error| {
+                    let cause = match error {
+                        SkinError::VertexSplits(_) => at
+                            .collapsed_rim(world, node.tolerance(), gaps, &steps, &by_edge, &by_node)
+                            .map_or(error, SkinError::Collapses),
+                        _ => error,
+                    };
+                    Stop::Fails(at_node(*id, cause))
+                })?;
                 vertex_plans.push((*id, plan));
             }
             let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
@@ -5679,22 +5754,7 @@ fn new_range(
     if closed {
         ends.1 = ends.0 + (plan.at[1] - plan.at[0]);
     }
-    let (lo, hi) = if plan.reversed { (ends.1, ends.0) } else { ends };
-    // On a branch that closes while the edge does not, the edge runs less than one turn. The turns of its ends are
-    // those in which the old edge reaches them from the known point it was followed from ([`EdgePlan::in_turn`]);
-    // where the new edge no longer runs through that point (it keeps a short part of the old one, beside the point),
-    // its ends lie whole turns too far apart, and its end is taken back by those turns.
-    let hi = match (plan.span, plan.around) {
-        (Some((t0, t1)), Some(_)) if compare_parameters(lo, hi) == Comparison::Less => {
-            let period = t1 - t0;
-            hi - period * ((hi - lo) / period).floor()
-        }
-        _ => hi,
-    };
-    match compare_parameters(lo, hi) {
-        Comparison::Less => {}
-        Comparison::Within | Comparison::Greater => return Err(SkinError::Collapses(edge.id())),
-    }
+    let (lo, hi) = plan.ordered_range(ends).ok_or(SkinError::Collapses(edge.id()))?;
     let defined = |range: Option<Range>| {
         range.is_some_and(|r| {
             compare_parameters(r.lo(), lo) != Comparison::Greater && compare_parameters(r.hi(), hi) != Comparison::Less

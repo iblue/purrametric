@@ -1,0 +1,14 @@
+description = "A 3 mm offset takes the rim past the far end of a narrow tab. Preserve the sheet and identify the collapsed Edge."
+
+[fails]
+feature = "Thicken 1"
+error = "Operation.Thicken.Collapses"
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Hollow 2: Twin, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 1)), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 2)), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 3)), Hollow 1 · Offset(Extrude 1 · Side(Sketch 1 / Line 4)), Hollow 1 · Offset(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)), Hollow 1 · Offset(Fillet 1 · Corner(Vertex(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)))))›"
+shells = 1
+faces = 21
+edges = 59
+vertices = 38
+genus = 0
+area = 24387.961244972772

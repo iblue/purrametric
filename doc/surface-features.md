@@ -900,6 +900,8 @@ Where the free rim meets a circular round whose offset shrinks to a Point, [the 
 | vertex of the boundary | an edge between its two images: the segment between them. It lies on both adjacent side faces, otherwise the thicken fails (`SidesDoNotClose`) |
 | edge in the interior, vertex in the interior | nothing of their own: they occur in both skins |
 
+When a Vertex on the sheet boundary cannot close, a free rim can already have collapsed. At a known corner, take the parameter of its meeting on the free Edge only if the image reaches that Point within the two tolerances. The other end must have one common image at the original parameter. A reversed or unresolved interval in Curve order then identifies the lost Edge, even if a different corner has no meeting. If several such Edges collapse at this Vertex, report the lowest Edge ID. Without this evidence retain the failure at the Vertex. The extra pass visits the Lanes of a failed open fan and needs no additional storage.
+
 The complete boundary is checked before the sheet is consumed. A helical strip can have regular layers throughout and still meet another turn. For the same strip at smaller thickness the sides can cross while the layers are disjoint.
 
 | Pair on the assembled boundary | Result |
