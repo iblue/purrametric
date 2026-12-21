@@ -86,6 +86,12 @@ Only the second case adds a point classification and, for an outside midpoint, o
 
 At the foot of a post tangent to the side wall of a plate, the two guide Edges share the cylindrical support. The top of the plate consists of separate Faces on opposite sides of the tangency. Both pieces of the round meet the continuation of the same wall at their common contact on the post.
 
+A further Fillet along the plate can taper to a single Vertex on the post. At that tip a search against the post can follow the continuation of its Surface below the rim. A tangency alone cannot rule out a cut.
+
+* Keep every branch and every region on a Face that may grow subject to the usual intersection checks.
+* For a stationary Face with only touches, require the two rims of the procedural band to coincide at the shared Vertex. Take the inward direction of the incident Lane as a candidate plane normal. The projection of the entire Face parameter box must put the Face on the inward side of that plane.
+* Across the band use a fixed fraction between the two rims. Its rate in the transverse parameter is bounded by the larger of the two rim rates. Bound the longitudinal derivative about the middle of the band box by the two second partials and add the transverse contribution. Only if the outward component stays strictly positive over the whole interval and gives more than the linear tolerance of separation at the far end is the contact confined to the tip. Missing bounds leave the region unresolved.
+
 For a joint between two unrolled pieces, follow the two rim Edges incident to the guide Vertex. When both border the same wall, require the projected contact on its extension to agree with both contacts within their individual tolerances. The wall normal there must agree with the common support. Under the default policy, the outward crossing of that rim bounds the contact. The nearest crossing can also lie beyond smooth wall seams, as on a plate with an older corner Fillet. The walk visits at most one support Loop and stops at a sharp seam or the guide. Explicit requests to roll take precedence.
 
 ### Which side a tangent cut keeps

@@ -1168,8 +1168,14 @@ pub(super) fn boundary<'a>(
             }
             // The search reaches beyond the face (its box, grown up to the sheet): a region the intersection left
             // undecided beside the face, at which no cut ends on the face, concerns nothing of it.
-            settle_uncertain(&x, [None, Some(face)], tol, |k| used[k])
-                .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+            if let Err(why) = settle_uncertain(&x, [None, Some(face)], tol, |k| used[k])
+                && (grows
+                    || !x.branches.is_empty()
+                    || x.points.iter().any(|p| !matches!(p.kind, PointKind::Touching))
+                    || !x.uncertain.iter().all(|r| piece.leaves_face(face, r.uv_a, tol)))
+            {
+                return Err(failed(piece.edge, SewPartner::Face(f), why));
+            }
         }
     }
     let mut places = contact_crossings_of_cuts(traced, &cuts, &curve_edges, &mut points)?;

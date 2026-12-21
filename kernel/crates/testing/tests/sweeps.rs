@@ -151,6 +151,28 @@ fn the_rounded_foot_of_a_post_keeps_both_tangent_walls() {
     }
 }
 
+/// The round on the plate runs out where the post touches its side. At the nominal
+/// radius its five patches meet the rim in a single Vertex and leave the holes open.
+#[test]
+fn the_round_on_the_plate_runs_out_below_the_foot_of_the_post() {
+    const RADII: [f64; 8] = [0.1, 0.5, 0.99, 1., 1.01, 2., 3., 5.];
+    const RIM: usize = 31;
+    const NOMINAL_VOLUME: f64 = 632_268.235_167_264;
+    let test = part_test("bugs/round-the-foot-of-a-post-tangent-to-a-rounded-plate");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_file(&test, &RADII, |file, radius| {
+            file["rollback"] = serde_json::json!(RIM + 1);
+            file["features"][RIM]["sets"][0]["radius"] = serde_json::json!(radius);
+        })
+        .expect("round on the rim");
+    assert_builds_following(&sweep, 1, Volume::Falls);
+    let nominal = sweep.iter().find(|p| p.value == 1.).expect("nominal radius");
+    let body = &nominal.bodies[0];
+    assert_eq!((body.faces, body.edges, body.vertices, body.genus), (92, 236, 143, 3));
+    assert!((body.volume - NOMINAL_VOLUME).abs() <= volume_accuracy(nominal));
+}
+
 /// The raised wedge fills a fraction d / h of the span at depth d from the crest.
 /// Only the remainder loses the area between the original corner and the circular arc.
 #[test]

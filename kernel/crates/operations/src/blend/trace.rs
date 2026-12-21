@@ -1514,6 +1514,71 @@ impl TracedPiece {
         })
     }
 
+    /// Whether the band in `box_on_band` leaves a common Vertex strictly away from the entire Face.
+    /// Only a procedural band uses the guide parameter and the place across the section directly. Both
+    /// rims must close at the same place there. An inward direction of the Face supplies a separating
+    /// plane only if the whole trimmed Surface lies on its inward side.
+    pub(super) fn leaves_face(&self, face: FaceRef<'_>, box_on_band: Box2, tol: f64) -> bool {
+        if self.blended.procedural().is_none() {
+            return false;
+        }
+        let edge = face.world().edge(self.edge);
+        let (a, b) = (box_on_band.min.x, box_on_band.max.x);
+        let (tip, vertex, sign) = if same_parameter(a, self.range.0) && same_parameter(a, edge.t0()) {
+            (self.range.0, edge.start(), 1.0)
+        } else if same_parameter(b, self.range.1) && same_parameter(b, edge.t1()) {
+            (self.range.1, edge.end(), -1.0)
+        } else {
+            return false;
+        };
+        let Some(vertex) = vertex else { return false };
+        if compare_parameters(a, self.range.0) == Comparison::Less
+            || compare_parameters(b, self.range.1) == Comparison::Greater
+        {
+            return false;
+        }
+        let [left, right] = self.rims_on_blend();
+        if !same_parameter(left.eval(tip).y, right.eval(tip).y)
+            || !self.contact_point(0, tip).coincides(vertex.point(), tol)
+        {
+            return false;
+        }
+        let region = tight_band_region(&self.blended, [&left, &right], (a, b));
+        let surface = &self.blended.surface;
+        let (Some(slope), Some([uu, uv, _]), Some(l), Some(r)) = (
+            surface.derivative_bounds(region),
+            surface.second_partial_bounds(region, None),
+            left.derivative_bound(a, b),
+            right.derivative_bound(a, b),
+        ) else {
+            return false;
+        };
+        // At each fixed fraction across a section, v' is a convex combination of the rim rates.
+        // Bound S_u about the centre by S_uu and S_uv, then add the bound of S_v v'.
+        let radius = (region.max - region.min) * 0.5;
+        let variation = uu.value() * radius.x + uv.value() * radius.y;
+        let rate = larger_exact(
+            l.y,
+            r.y,
+            "the larger bound covers both rims and every fraction between them",
+        );
+        let center = region.center();
+        let along = surface.derivatives(center.x, center.y, 1).at(1, 0) * sign;
+        face.lanes().any(|lane| {
+            if lane.start_vertex().is_none_or(|v| v.id() != vertex.id()) {
+                return false;
+            }
+            let edge = lane.edge();
+            let start = lane.direction().ordered(edge.t0(), edge.t1()).0;
+            let Some(n) = lane.inward(start).normalized() else {
+                return false;
+            };
+            let distance = face.surface().extent_along(face.uv_box(), n).0 - n.dot(vertex.point());
+            classify(distance, tol) == Comparison::Within
+                && classify((along.dot(n) + variation + slope.y * rate) * (b - a), tol) == Comparison::Less
+        })
+    }
+
     /// The range of u over which the piece lies beside its blended edge, as far as it reaches: that of the edge, or
     /// the range of the piece itself on a ring edge, which closes over a period from any parameter and has no end (a
     /// piece of an opened ring reaches past the end of the range of the edge, [`open_ring`]).
