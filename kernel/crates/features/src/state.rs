@@ -235,6 +235,32 @@ impl<'a> SketchPlace<'a> {
         })
     }
 
+    /// The whole image of an entity interval in the direction in which a path or contour traverses it.
+    /// Both the order of the pieces and the travel along each piece follow `reversed`.
+    ///
+    /// # Preconditions
+    /// The interval belongs to the entity `name` of `sketch` in this place.
+    ///
+    /// # Errors
+    /// Those of [`SketchPlace::whole_image`].
+    pub(crate) fn directed_image(
+        self,
+        sketch: &Sketch,
+        name: &Name,
+        curve: &Curve,
+        t0: f64,
+        t1: f64,
+        reversed: bool,
+    ) -> Result<impl Iterator<Item = ChainPiece>, FeatureError> {
+        let mut image = self.whole_image(curve, sketch.curve_on_faces(name), t0, t1, name)?;
+        if reversed {
+            image.reverse();
+        }
+        Ok(image
+            .into_iter()
+            .map(move |(curve, a, b)| ChainPiece::new(curve, a, b, reversed)))
+    }
+
     /// The path `path` of the sketch `sketch` in space, for a sweep and the guide of a loft: moved by the frame of a
     /// sketch in a plane or in space; on the Faces of a Surface Sketch the image of each of its pieces taken whole
     /// ([`SketchPlace::whole_image`], with the Curve on the Faces its entity was converted from) in the direction of
@@ -256,14 +282,10 @@ impl<'a> SketchPlace<'a> {
         }
         let (mut pieces, mut entities) = (Vec::new(), Vec::new());
         for (piece, name) in path.chain.pieces().iter().zip(&path.entities) {
-            let on_faces = sketch.curve_on_faces(name);
-            let mut image = self.whole_image(&piece.curve, on_faces, piece.t0, piece.t1, name)?;
-            if piece.reversed {
-                image.reverse();
-            }
-            for (curve, t0, t1) in image {
+            let image = self.directed_image(sketch, name, &piece.curve, piece.t0, piece.t1, piece.reversed)?;
+            for part in image {
                 entities.push(name.clone());
-                pieces.push(ChainPiece::new(curve, t0, t1, piece.reversed));
+                pieces.push(part);
             }
         }
         Ok(SketchPath::in_space(

@@ -1559,21 +1559,37 @@ fn what_needs_a_plane_or_a_frame_refuses_a_surface_sketch() {
 }
 
 #[test]
-fn a_profile_of_a_surface_sketch_is_refused_and_so_is_a_copy_of_a_feature_that_uses_one() {
+fn a_surface_sketch_circle_extrudes_along_the_normal_at_the_sketch_origin() {
     let (mut part, sketch, names) = sketch_on_cylinder();
-    // The circle as the profile of a sheet, which no Extrude takes: it has no plane.
+    // The image of the circle wraps around the cylinder and lies in no plane.
     let state = part.state_after(sketch).expect("computed");
     let circle_ref = Reference::new(state, names[1][0].clone()).expect("the circle");
     let name = part.new_feature_name(Token::Extrude);
     let extent = ExtrudeExtent::OneSide(EndCondition::Blind(1.0));
     let extrude = ExtrudeFeature::new(name, vec![circle_ref], extent, false, ProfileResult::Surface);
     let at = part.insert(Feature::Extrude(extrude));
-    let error = part.regenerate(at).expect_err("a profile on Faces").error;
-    assert!(
-        matches!(error, FeatureError::Reference(0, ReferenceError::WrongKind)),
-        "{error:?}"
-    );
-    part.remove(at);
+    part.regenerate(at).expect("a sheet through the lifted circle");
+    let state = part.state_after(at).expect("computed");
+    let normal = state
+        .sketch(part.features()[sketch].name())
+        .expect("the sketch")
+        .faces()
+        .expect("on Faces")
+        .frame()
+        .z();
+    let sheet = state.world().body(*state.bodies().last().expect("the new sheet"));
+    assert_eq!(sheet.kind(), pm_topology::BodyKind::Sheet);
+    assert_eq!(sheet.faces().count(), 1);
+    let face = sheet.faces().next().expect("the extruded circle");
+    let pm_geometry::Surface::Extrusion(surface) = face.surface() else {
+        panic!("the spatial Curve sweeps an extrusion");
+    };
+    assert!(surface.direction().coincides(normal, pm_numerics::ANGULAR_RESOLUTION));
+}
+
+#[test]
+fn copying_a_feature_that_needs_a_surface_sketch_is_refused() {
+    let (mut part, sketch, names) = sketch_on_cylinder();
     // A boss beside the cylinder up to the height of the centre of the circle, which lies on the mantle: it builds,
     // and a copy of it, which would need the sketch on the images of the Faces, is refused.
     let boss = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(10.0, 0.0, 1.0));

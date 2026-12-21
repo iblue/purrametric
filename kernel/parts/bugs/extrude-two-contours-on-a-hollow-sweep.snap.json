@@ -1,0 +1,242 @@
+{
+  "test": "bugs/extrude-two-contours-on-a-hollow-sweep",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 32,
+      "edges": 70,
+      "vertices": 40,
+      "genus": 1,
+      "volume": 99297.79406555527,
+      "area": 67207.64504234577,
+      "centroid": [
+        6.417022104091845,
+        -73.43774288112532,
+        37.62857138753459
+      ],
+      "min": [
+        -35.57290979136785,
+        -110.0,
+        -10.000000003227619
+      ],
+      "max": [
+        45.00000000000001,
+        7.620914553582682e-10,
+        119.99999999366908
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)))",
+        "Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)))",
+        "Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)))",
+        "Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))))",
+        "Hollow 1 · Offset(Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2))",
+        "Sweep 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Left, Sketch 2 / Arc 1 Right)›)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Arc 1), Extrude 1 · Side(SurfaceSketch 1 / Arc 2))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1066.1652330252787,
+      "centroid": [
+        30.188236580607708,
+        -67.61440400696571,
+        31.46907781418767
+      ],
+      "min": [
+        28.639385230849257,
+        -89.85147482154485,
+        10.126543272701973
+      ],
+      "max": [
+        31.737087930366158,
+        -45.37733319238656,
+        52.81161235567337
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(SurfaceSketch 1 / Arc 1)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Arc 2)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 1)",
+        "Extrude 1 · Side(SurfaceSketch 1 / Line 2)"
+      ]
+    },
+    {
+      "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)))), Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)))), Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1)))), Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)))))))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 2359.4191194444134,
+      "centroid": [
+        4.129180143455576,
+        -66.09905588330288,
+        33.12772041275667
+      ],
+      "min": [
+        -26.741639713088855,
+        -90.00000000000246,
+        9.999999996772381
+      ],
+      "max": [
+        35.00000000000001,
+        -42.1981117666033,
+        56.255440828740966
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))))))",
+        "Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1))))",
+        "Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1))))",
+        "Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 14,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 56,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 1267,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 3,
+        "Projections": 50,
+        "RootSteps": 34,
+        "SurfaceEvaluations": 812,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 34,
+        "CurveEvaluations": 2484,
+        "CurveSurfaceIntersections": 56,
+        "IsolationParts": 364,
+        "LeafCopies": 46,
+        "Projections": 514,
+        "RootSteps": 232,
+        "SurfaceEvaluations": 1176,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 251,
+        "Classifications": 70,
+        "CurveEvaluations": 12093,
+        "CurveSurfaceIntersections": 77,
+        "Fits": 26,
+        "IsolationParts": 200,
+        "LeafCopies": 62,
+        "MarchingSteps": 64,
+        "MatrixRounds": 179,
+        "NewtonSolves": 1387,
+        "NewtonSteps": 291,
+        "Projections": 2391,
+        "RootSteps": 615,
+        "SurfaceEvaluations": 13659,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "BlendSections": 233,
+        "Classifications": 4,
+        "CurveEvaluations": 11024,
+        "CurveSurfaceIntersections": 84,
+        "FaceIntersections": 72,
+        "Fits": 7,
+        "IsolationParts": 2426,
+        "LeafCopies": 17,
+        "MarchingSteps": 112,
+        "MatrixRounds": 104,
+        "NewtonSolves": 1081,
+        "NewtonSteps": 144,
+        "Projections": 1472,
+        "QuadratureIntervals": 105,
+        "RootSteps": 306,
+        "SubdivisionPairs": 274,
+        "SurfaceEvaluations": 14033,
+        "SurfaceIntersections": 82
+      }
+    },
+    {
+      "feature": "SurfaceSketch 1",
+      "counters": {
+        "Classifications": 2,
+        "CurveEvaluations": 569,
+        "LeafCopies": 9,
+        "NewtonSolves": 2,
+        "Projections": 127,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 136
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 5127,
+        "Fits": 4,
+        "MatrixRounds": 178,
+        "NewtonSolves": 250,
+        "NewtonSteps": 180,
+        "Projections": 545,
+        "QuadratureIntervals": 80,
+        "SurfaceEvaluations": 3904
+      }
+    }
+  ]
+}

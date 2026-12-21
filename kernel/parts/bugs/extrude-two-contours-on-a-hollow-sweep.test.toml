@@ -1,0 +1,30 @@
+description = "Extrude both closed contours of a Surface Sketch as sheets, using all eight Curves on the Face."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 32
+edges = 70
+vertices = 40
+genus = 1
+volume = 99297.79406555527
+area = 67207.64504234577
+centroid = [6.417022104091845, -73.43774288112532, 37.62857138753459]
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Line 1), Extrude 1 · Side(SurfaceSketch 1 / Line 2), Extrude 1 · Side(SurfaceSketch 1 / Arc 1), Extrude 1 · Side(SurfaceSketch 1 / Arc 2))›"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 1066.1652330252787
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)))), Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)))), Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Arc 1)))), Extrude 1 · Side(SurfaceSketch 1 / Boundary 1 · Projected(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)))))))›"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 2359.4191194444134

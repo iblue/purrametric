@@ -1,0 +1,19 @@
+description = "Regenerate a 10 mm sheet Extrude of six Surface Sketch Curves on an extended Face."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 16
+vertices = 16
+genus = 0
+area = 6081.3223990904235
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 19
+vertices = 14
+genus = 0
+area = 1649.9647381569644

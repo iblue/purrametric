@@ -791,18 +791,19 @@ impl ExtrudeFeature {
     /// [`ExtrudeFeature::regenerate`] for a surface): every reference resolved to regions and entities of a sketch,
     /// Edges or construction curves ([`resolve_surface_profile`] with the kinds of [`ProfileResult::section_kinds`] and
     /// construction curves); a planar sketch gives its plane and its normal, curves without a plane of a sketch (a
-    /// spatial sketch, Edges, construction curves) the plane and the side of [`ExtrudeFeature::curves_frame`].
+    /// spatial sketch, lifted Surface Sketch entities, Edges, construction curves) the plane and the side of
+    /// [`ExtrudeFeature::curves_frame`]. A nonplanar Surface Sketch contour defaults to the normal at the origin.
     ///
     /// # Errors
     /// Those of [`resolve_surface_profile`] and of [`ExtrudeFeature::curves_frame`]; [`FeatureError::Sketch`] if the
-    /// entities form no contour.
+    /// entities form no contour or the image of an entity leaves the Faces.
     ///
     /// # Cost
     /// The resolution and the contours; for curves without a plane of a sketch a clone of every curve and their plane.
     fn sheet_profile(&self, ctx: &mut Regeneration<'_>) -> Result<SheetProfile, FeatureError> {
         let mut kinds = self.result.section_kinds().to_vec();
         kinds.push(EntityKind::Curve);
-        let (source, names) = match resolve_surface_profile(ctx, &self.profile, &kinds)? {
+        let (source, names) = match resolve_surface_profile(ctx, &self.profile, &kinds, OnFaces::Curves)? {
             SurfaceProfile::Sketch(profile) => {
                 let input = ctx.input();
                 let entry = input.sketch_at(profile.sketch);
@@ -812,11 +813,8 @@ impl ExtrudeFeature {
                     .map_err(FeatureError::Sketch)?;
                 let frame = *entry.sketch.frame();
                 let names = profile.all();
-                let source = CurveSource::Sketch {
-                    contours,
-                    to_world: frame.to_world(),
-                };
-                if entry.sketch.space() == SketchSpace::Planar {
+                let source = CurveSource::of_sketch(entry, contours)?;
+                if entry.plane().is_some() {
                     let size = profile_box(input, &names, &Transform::IDENTITY).diagonal();
                     let center = profile_center(input, &frame, &names);
                     return Ok(SheetProfile {
@@ -840,6 +838,7 @@ impl ExtrudeFeature {
         };
         let space = source.space_contours(ctx.input());
         let fallback = match &source {
+            CurveSource::OnFaces { normal, .. } => Some(*normal),
             CurveSource::Model { chains, curves } if chains.is_empty() && curves.len() == 1 => {
                 ctx.input().curve_at(curves[0]).projection_direction
             }

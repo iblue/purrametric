@@ -29,8 +29,8 @@ use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, Paramete
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
 use crate::tool::{
-    CoursePlane, CurveSource, ProfileResult, SideFaces, SurfaceProfile, Tool, ToolMotion, course_plane, marker,
-    path_failure, resolve_surface_profile, swept_tool,
+    CoursePlane, CurveSource, OnFaces, ProfileResult, SideFaces, SurfaceProfile, Tool, ToolMotion, course_plane,
+    marker, path_failure, resolve_surface_profile, swept_tool,
 };
 
 /// The profile of a planar sketch swept along a chain of Curves and Edges, carried in the
@@ -441,7 +441,7 @@ impl SweepFeature {
     /// # Cost
     /// The resolutions and the chains of the edges.
     fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<SurfaceProfile, FeatureError> {
-        resolve_surface_profile(ctx, &self.profile, self.result.section_kinds())
+        resolve_surface_profile(ctx, &self.profile, self.result.section_kinds(), OnFaces::Refused)
     }
 
     /// The index of the first reference of the path in the order of [`SweepFeature::references`].
