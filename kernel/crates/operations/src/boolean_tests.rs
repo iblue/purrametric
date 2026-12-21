@@ -1716,6 +1716,30 @@ pub(crate) fn ball(world: &mut World, n: u32, centre: Vec3, r: f64) -> BodyId {
 }
 
 #[test]
+fn a_section_that_ends_short_of_a_polar_junction_is_not_imprinted() {
+    // The cutter passes through the centre and misses internal tangency by a tenth of the resolution.
+    // Both loops meet in one touch zone, but the traced ends are too far apart to share a Vertex.
+    let mut world = World::new();
+    let radius = 50.0;
+    let cutter = (radius + LINEAR_RESOLUTION / 10.0) / 2.0;
+    let sphere = Frame::new(Vec3::ZERO, Vec3::Z, -Vec3::Y).expect("perpendicular axes");
+    let a = ball_in(&mut world, 1, sphere, radius);
+    let extent = 3.0 * radius;
+    let axis = Frame::new(Vec3::new(-extent, 0.0, -cutter), Vec3::X, Vec3::Y).expect("perpendicular axes");
+    let b = column_on(&mut world, 2, axis, cutter, 2.0 * extent);
+    let error = world
+        .boolean(a, &[b], BoolOp::Subtract)
+        .expect_err("the crossing is unresolved");
+    assert!(
+        matches!(
+            error,
+            BooleanError::IntersectionFailed(_, pm_geometric_algorithms::IntersectionError::NotConverged(_))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn two_balls_on_one_sphere_lie_on_each_other_whatever_their_frames() {
     // Two faces without loops on one sphere, the second in a turned frame: each is the whole sphere, and the two lie
     // on each other with the same orientation. The one less the other leaves nothing; united or intersected they are

@@ -1249,6 +1249,16 @@ impl Table {
                             }
                         }
                     }
+                    // A trace can stop in the zone of a junction. Its index identifies the crossing, but imprinting
+                    // needs an Edge that reaches the Vertex within the sum of their local tolerances.
+                    for (point, event, t) in [(s, start, t0), (e, end, t1)] {
+                        if x.points[point].kind == PointKind::Junction {
+                            let at = &self.events[event];
+                            if !piece.curve.eval(t).coincides(at.position, at.tol + piece.tolerance()) {
+                                return Err(IntersectionError::NotConverged(at.position));
+                            }
+                        }
+                    }
                     Some((start, end))
                 }
             };
