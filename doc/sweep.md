@@ -16,6 +16,8 @@ The kernel deduplicates resolved Edges and joins them at their local tolerances,
 
 ### 1. A frame carries the profile
 
+For a turning or rotation-minimizing frame, a derivative of order k of a carried point uses angular velocity and its derivatives through order k − 1. A normal for tessellation needs only the velocity itself. The evaluator selects a Taylor expansion of one, two or three terms according to the requested order. Products of two expansions take k(k + 1)/2 scalar products of coefficients, with fixed space on the stack. All three orders use the same formula for the frame.
+
 The profile is rigidly bound to a frame that runs along the path from the start of the path and does not turn about the tangent while doing so. On a planar piece that is the frame (N = B × T, B, T) with T the tangent and B the normal of the plane of the piece; a straight piece has no plane, every normal gives the same motion, a translation. Each piece moves what lies at its start onward with its own frame: M(v) = F(v) · F(v₀)⁻¹.
 
 The profile keeps the position relative to the frame in which it is drawn. It need neither touch the path nor be perpendicular to it. The twist additionally turns it about the tangent, proportionally to the arc length. The profile may also be the wall of contours of a thin sweep: a profile like a region, swept by every rule here as one ([thin-features.md](thin-features.md), section 5).

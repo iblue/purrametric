@@ -1,0 +1,23 @@
+description = "Carry a circular Sketch along a Helix of three turns as a separate solid. Computing the normals of its Sweep needs only the angular velocity."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 36
+vertices = 20
+genus = 0
+volume = 344566.44844718865
+area = 65457.503640811396
+centroid = [-0.00000000005878686521040955, -62.007303751860825, -0.49858562295038666]
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 47659.091836699154
+area = 22283.724123849635
+centroid = [0.7843492112988744, 26.520556310220012, -12.13000924673728]

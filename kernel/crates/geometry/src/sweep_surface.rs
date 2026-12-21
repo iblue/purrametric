@@ -1726,6 +1726,22 @@ impl SweepMotion {
         at(to) - at(from)
     }
 
+    /// Writes N terms of the angular velocity from spine derivatives through order N + 1.
+    /// The spine and frame are regular at the evaluation point and 1 ≤ N ≤ MAX_DERIVATIVE_ORDER.
+    fn fill_velocity<const N: usize>(
+        &self,
+        p: &[Vec3; NEXT_DERIVATIVE_ORDER + 1],
+        rate: f64,
+        omega: &mut [Vec3; MAX_DERIVATIVE_ORDER],
+    ) {
+        let p1 = Jet3::<f64, N>::of(std::array::from_fn(|k| p[k + 1]));
+        let p2 = Jet3::<f64, N>::of(std::array::from_fn(|k| p[k + 2]));
+        let w = angular_velocity(p1, p2, self.direction, self.binormal, rate);
+        for (k, slot) in omega[..N].iter_mut().enumerate() {
+            *slot = w.at(k);
+        }
+    }
+
     /// The frame of the motion at v with the derivatives up to `order` (see [`Moving`]): the axes N and B from the
     /// tangent ([`SweepMotion::axes`]), turned by the twist θ = rate · s, and the angular velocity with its derivatives
     /// up to the order `order` − 1. Along a spine across the direction in closed form by the signed turn of the tangent
@@ -1784,19 +1800,19 @@ impl SweepMotion {
                 }
             }
             Binormal::Turning | Binormal::Minimizing if order >= 1 => {
-                // P′ … P⁽ᵒʳᵈᵉʳ⁺¹⁾ in places 1 … order + 1; the fourth beyond the derivatives of the curve.
-                let mut p = [Vec3::ZERO; NEXT_DERIVATIVE_ORDER + 2];
+                // The k-th derivative of a carried point uses ω through order k − 1.
+                let mut p = [Vec3::ZERO; NEXT_DERIVATIVE_ORDER + 1];
                 for (k, slot) in p.iter_mut().enumerate().take(known + 1) {
                     *slot = d.at(k);
                 }
-                if order >= MAX_DERIVATIVE_ORDER {
+                if order == MAX_DERIVATIVE_ORDER {
                     p[NEXT_DERIVATIVE_ORDER] = fourth();
                 }
-                let p1 = Jet3::of([p[1], p[2], p[3], p[4]]);
-                let p2 = Jet3::of([p[2], p[3], p[4], p[5]]);
-                let w = angular_velocity(p1, p2, self.direction, self.binormal, rate);
-                for (k, slot) in omega.iter_mut().enumerate().take(order) {
-                    *slot = w.at(k);
+                match order {
+                    1 => self.fill_velocity::<1>(&p, rate, &mut omega),
+                    2 => self.fill_velocity::<2>(&p, rate, &mut omega),
+                    MAX_DERIVATIVE_ORDER => self.fill_velocity::<MAX_DERIVATIVE_ORDER>(&p, rate, &mut omega),
+                    _ => unreachable!("velocity is needed for derivatives of orders one through three"),
                 }
             }
             Binormal::Fixed | Binormal::Turning | Binormal::Minimizing => {}

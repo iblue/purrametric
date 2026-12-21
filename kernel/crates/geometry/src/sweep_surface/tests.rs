@@ -1699,3 +1699,25 @@ fn a_sweep_runs_forward_only_with_a_profile_in_a_plane_the_spine_crosses() {
     let twisted = SweepSurface::new(spatial, spine, Vec3::Z, 0.0, Twist::Rate(0.0));
     assert!(!twisted.runs_forward_over(region_of((0.0, 1.0), (-1.0, 3.0))));
 }
+
+#[test]
+fn short_derivative_rows_match_the_full_motion() {
+    for (surface, at) in sweeps()
+        .into_iter()
+        .chain(space_sweeps())
+        .chain(helix_sweeps())
+        .chain(minimizing_sweeps())
+    {
+        for (u, v) in [(0.25, at), (0.75, at + 0.125)] {
+            let full = surface.derivatives(u, v, MAX_DERIVATIVE_ORDER);
+            for order in 1..MAX_DERIVATIVE_ORDER {
+                let short = surface.derivatives(u, v, order);
+                for i in 0..=order {
+                    for j in 0..=order - i {
+                        assert_eq!(short.at(i, j), full.at(i, j));
+                    }
+                }
+            }
+        }
+    }
+}
