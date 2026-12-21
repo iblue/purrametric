@@ -1,0 +1,12 @@
+description = "Round the junction of a Sweep and a freeform fill with a 1 mm ball over the resolved parts of the crease."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 37
+vertices = 25
+genus = 0
+volume = 397001.2332763477
+area = 39035.690873738866
+centroid = [-0.00927109150900773, -14.997171942317427, -0.3274897072775621]
