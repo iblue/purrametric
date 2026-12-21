@@ -235,6 +235,41 @@ fn an_arc_keeps_its_points_on_its_circle() {
 }
 
 #[test]
+fn an_arc_cannot_be_smaller_than_half_the_distance_between_its_fixed_ends() {
+    for diameter in [false, true] {
+        let mut s = empty();
+        let c = point(&mut s, 0.0, 0.0);
+        let a = point(&mut s, 2.0, 0.0);
+        let m = point(&mut s, 0.0, 2.0);
+        let b = point(&mut s, -2.0, 0.0);
+        let circle = arc(&mut s, c, a, m, b);
+        constrain(&mut s, Constraint::Geometric(G::Fix { point: a }));
+        let size = |radius| {
+            Constraint::Value(if diameter {
+                V::Diameter {
+                    circle,
+                    value: 2.0 * radius,
+                }
+            } else {
+                V::Radius { circle, value: radius }
+            })
+        };
+        let mut free = s.clone();
+        constrain(&mut free, size(1.0));
+        free.edit(&[]).expect("a free end can move closer");
+        constrain(&mut s, Constraint::Geometric(G::Fix { point: b }));
+        let mut fits = s.clone();
+        constrain(&mut fits, size(2.0));
+        fits.edit(&[]).expect("a semicircle spans the chord");
+        constrain(&mut s, size(1.0));
+        assert_eq!(
+            s.edit(&[]).err(),
+            Some(SketchError::ArcDiameterTooSmall(s.entity(circle).name.clone()))
+        );
+    }
+}
+
+#[test]
 fn the_jacobian_matches_central_differences() {
     let mut s = empty();
     let p: Vec<SketchPointId> = [

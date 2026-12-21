@@ -2339,6 +2339,8 @@ export const en = {
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'The axis of a hole cannot be intersected with {o0} yet.',
   'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.ArcDiameterTooSmall':
+    'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',
   'error.Sketch.Unknown': 'An object of the sketch does not exist (an error of the application).',
   'error.Sketch.WrongEntityKind': '{o0} is of the wrong kind for this.',

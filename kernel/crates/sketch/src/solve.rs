@@ -170,6 +170,9 @@ pub(crate) fn solve(
             Err(_) => {
                 let (_, residuals, jacobian) = best.expect("the solver evaluates the start before it can fail");
                 if diagnosis == Diagnosis::Conflicts {
+                    if let Some(arc) = system.arc_beyond_diameter(sketch) {
+                        return Err(SketchError::ArcDiameterTooSmall(sketch.entity(arc).name.clone()));
+                    }
                     let conflicting = conflicts(sketch, &system, &residuals, &jacobian);
                     if !conflicting.is_empty() {
                         return Err(SketchError::Overconstrained(conflicting));

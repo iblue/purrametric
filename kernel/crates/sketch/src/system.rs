@@ -1016,6 +1016,45 @@ pub(crate) struct System {
 }
 
 impl System {
+    /// The first arc in constraint order whose prescribed diameter cannot span its two held ends.
+    /// Use the targets of the actual equations, including implicit fixes of derived points. For a Surface
+    /// Sketch with its own metric a distance in the plane cannot establish this contradiction.
+    ///
+    /// # Cost
+    /// On a failed solve only, O(e log e) time and O(e) space for e equations.
+    pub(crate) fn arc_beyond_diameter(&self, sketch: &Sketch) -> Option<EntityId> {
+        use pm_numerics::{Comparison, compare_with_tolerance};
+
+        if self.metric.is_some() {
+            return None;
+        }
+        let fixed: BTreeMap<_, _> = self
+            .equations
+            .iter()
+            .filter_map(|equation| match *equation {
+                Equation::Fix { point, at } => Some((point, at)),
+                _ => None,
+            })
+            .collect();
+        sketch.constraints().find_map(|(_, condition)| {
+            let (id, diameter) = match condition.constraint {
+                Constraint::Value(ValueConstraint::Radius { circle, value }) => (circle, 2.0 * value),
+                Constraint::Value(ValueConstraint::Diameter { circle, value }) => (circle, value),
+                _ => return None,
+            };
+            let EntityGeometry::Arc(arc) = &sketch.entity(id).geometry else {
+                return None;
+            };
+            let start = fixed.get(&self.point_column(arc.start))?;
+            let end = fixed.get(&self.point_column(arc.end))?;
+            let endpoint_tolerance = 2.0 * LINEAR_RESOLUTION;
+            match compare_with_tolerance(start.dist(*end), diameter, endpoint_tolerance) {
+                Comparison::Greater => Some(id),
+                Comparison::Less | Comparison::Within => None,
+            }
+        })
+    }
+
     /// The system of `sketch`, its stored state as the start. A fixed point stays at its position in `before`, the
     /// sketch before the change being solved (edits, or derivations brought up to date), so that the change cannot
     /// move it; a point new in `sketch` stays where it was created. Signs are taken from `before` as well, where the

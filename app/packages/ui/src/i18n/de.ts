@@ -2463,6 +2463,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'Die Achse einer Bohrung lässt sich noch nicht mit {o0} schneiden.',
   'error.Sketch.Overconstrained': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
+  'error.Sketch.ArcDiameterTooSmall':
+    'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Vergrößere den Radius oder löse einen Endpunkt.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',
   'error.Sketch.Unknown': 'Ein Objekt der Skizze gibt es nicht (ein Fehler der Anwendung).',
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
