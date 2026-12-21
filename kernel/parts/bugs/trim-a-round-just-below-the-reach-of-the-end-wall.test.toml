@@ -1,0 +1,12 @@
+description = "The inner circle of the toroidal round still reaches the top wall. Trim to the wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 17
+vertices = 11
+genus = 0
+volume = 276404.3878082727
+area = 25989.10585194437
+centroid = [24.889936761758925, -4.669071843681505, 0.06932816328156867]

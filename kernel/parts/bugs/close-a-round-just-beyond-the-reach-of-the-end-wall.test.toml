@@ -1,0 +1,12 @@
+description = "The inner circle of the toroidal round falls short of the wall. Close its end at the last section."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 276380.8996886678
+area = 26002.172306478653
+centroid = [24.88806864895146, -4.66930086463063, 0.07315383991051383]

@@ -1,0 +1,12 @@
+description = "Round the arc and the adjoining straight Edge by 13 mm. Only the outer contact reaches the top wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 19
+vertices = 12
+genus = 0
+volume = 272244.27403165464
+area = 25525.731584645335
+centroid = [24.5589556145113, -4.447354509908482, 0.29447699196077076]

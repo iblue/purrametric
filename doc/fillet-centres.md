@@ -23,6 +23,14 @@ A station is a centre, the parameters of both support contacts, the oriented tan
 
 The distinction between ordered and independent coordinates concerns evaluating the same connected set. Matching endpoints alone is insufficient. Verify the differential of the ordered parameterization along its usable intervals and the actual contacts at either end. A failed fit alone grants no permission to change the section, the policy at a wall or a variable law. Keep numerical failures distinct from capability, tolerance and geometric size failures. Reuse the current guide, continuation, framing and fitting implementations. A change of guide does not authorise a second section solver.
 
+### Where a round on a circular Edge meets a flat wall
+
+Consider a convex circular rim of radius R on the end of an extrusion, rounded at radius r. The outer contact follows the cylinder. On the flat end the inner contact follows a circle of radius R − r about the same axis. Let h be the distance from that axis to the plane of the adjoining wall.
+
+If R − r exceeds h the inner circle can reach that plane. Trimming to the wall still requires a connected intersection through the band. At equality the intersection touches the inner circle. Below h no continuation of the inner contact around the circle can reach the plane. Ending at the original Vertex then leaves a gap between the last section, the wall and the flat end. A planar end Face closes that gap.
+
+In the [round on a circular rim](../kernel/parts/bugs/close-a-round-whose-inner-circle-misses-the-wall.test.toml), R is 32.4442 mm and h is 26.2401 mm. The wall trims both contacts at [6.2 mm](../kernel/parts/bugs/trim-a-round-just-below-the-reach-of-the-end-wall.test.toml). The end Face is already necessary at [6.3 mm](../kernel/parts/bugs/close-a-round-just-beyond-the-reach-of-the-end-wall.test.toml) and persists at 13 mm.
+
 ### A ridge between corner spheres
 
 A ridge joins two stations that share two supports. At each end its cross section belongs to the sphere at that station. Bound the cross section by the two contact PCurves evaluated at that end, expressed in the coordinates of the band. The two supports can have a different angle at each station. Even at constant radius the contact parameters from the first station need not describe the second. This takes two PCurve evaluations and two parameter conversions per end with no additional storage.
