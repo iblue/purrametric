@@ -3537,8 +3537,8 @@ mod tests {
         (Surface::Nurbs(Arc::new(nurbs)), cylinder, ellipse)
     }
 
-    #[test]
-    fn a_foot_on_a_loft_section_follows_the_line_through_a_change_of_speed() {
+    /// A plane with nonuniform section parameters and a point near the start of its first section.
+    fn nonuniform_section() -> (Surface, Vec3) {
         // The section has x(u) = u + 7u². Its stationary continuation at u = −1/14
         // attracts the distance solve from u = 0 for x = 1/8.
         const LENGTH: f64 = 8.0;
@@ -3548,9 +3548,30 @@ mod tests {
             cubic_piece(line, 0.0, LENGTH, (1.0 / LENGTH, END_SPEED / LENGTH))
         };
         let loft = LoftSurface::new(vec![section(0.0), section(1.0)], LoftBlend::new(&[0.0, 1.0]));
-        let surface = Surface::Loft(Arc::new(loft));
+        (Surface::Loft(Arc::new(loft)), Vec3::X * LENGTH.recip())
+    }
+
+    #[test]
+    fn the_foot_on_a_shifted_section_accounts_for_the_normal_displacement() {
+        let (surface, point) = nonuniform_section();
+        let plane = |normal| Surface::Plane(Plane::new(Frame::new(point, normal, Vec3::Y).expect("a frame")));
+        let (wall, floor) = (plane(Vec3::X), plane(Vec3::Z));
+        let side = |surface, distance| crate::AtDistance {
+            surface,
+            distance,
+            near: Vec2::ZERO,
+        };
+        let found = crate::MeetingPoint::beside_feet([side(&surface, 1.0), side(&wall, 0.0), side(&floor, 0.0)])
+            .expect("the three shifted tangent planes are perpendicular");
+        assert!(found.position.coincides(point - Vec3::Y, PROJECTION_TARGET));
+        let uv = found.feet[0];
+        assert!(surface.eval(uv.x, uv.y).coincides(point, PROJECTION_TARGET));
+    }
+
+    #[test]
+    fn a_foot_on_a_loft_section_follows_the_line_through_a_change_of_speed() {
+        let (surface, point) = nonuniform_section();
         let inverse = Inverse::new(&surface);
-        let point = Vec3::X * LENGTH.recip();
         let uv = inverse.foot_from(point, Vec2::ZERO);
         assert!(surface.eval(uv.x, uv.y).coincides(point, PROJECTION_TARGET), "{uv:?}");
         let continued = Vec2::new(1.0, 2.0);

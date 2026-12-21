@@ -250,7 +250,7 @@ impl MeetingPoint {
         }
         let mut predicted = sides;
         for (side, at) in predicted.iter_mut().zip(&tangents) {
-            if let Some(step) = at.resolved_parameters_of(start - at.at(0, 0)) {
+            if let Some(step) = at.tangent_step_to(start) {
                 side.near = side.region().held(side.near + step);
             }
         }
