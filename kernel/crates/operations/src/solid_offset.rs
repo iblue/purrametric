@@ -150,9 +150,9 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 ///    encloses ([`FaceAlgorithmsShellRef::points_outward`]).
 ///
 /// Then B = B₀ ∪ M for a protrusion and B = B₀ − M for a depression as sets of points, and both are solids. Each
-/// holds fewer faces that are no caps than `body`: the face of a foot is no cap (a cap has the one loop it was cut
-/// at) and no face of the feature, so M lacks it, and B₀ lacks the faces of the feature. So taking every piece by the
-/// same rule ends.
+/// has fewer non-cap Faces than `body`. Every Loop of every cap is already excluded from the cuts.
+/// Thus the Face of a foot is a non-cap Face outside the feature, absent from M. B₀ lacks the
+/// non-cap Faces of the feature. Recursing over the pieces terminates.
 ///
 /// # Cost
 /// Per face the loops that bound discs, with the sign of the area of every loop that does not wind; per such loop the
@@ -645,19 +645,14 @@ pub(crate) fn close_feet(
         .into_iter()
         .map(|(face, closed)| (face, image[&face], closed))
         .collect();
-    let mut sets = DisjointSets::new(grown.len());
-    for a in 0..grown.len() {
-        for b in a + 1..grown.len() {
-            let holds = |k: usize, m: usize| grown_holds(world, grown[k].1, &grown[k].2, grown[m].1);
-            if holds(a, b) && holds(b, a) {
-                sets.union(a, b);
-            }
-        }
-    }
+    let parts: Vec<_> = grown
+        .iter()
+        .map(|(_, face, closed)| (*face, closed.as_slice()))
+        .collect();
     let mut rebuilt: Vec<(FaceId, FaceId)> = Vec::with_capacity(grown.len());
-    for together in sets.groups() {
-        let parts: Vec<(FaceId, &[usize])> = together.iter().map(|&k| (grown[k].1, &grown[k].2[..])).collect();
-        let new = rebuilt_without(world, &parts);
+    for together in grown_together(world, &parts) {
+        let joined: Vec<_> = together.iter().map(|&k| parts[k]).collect();
+        let new = rebuilt_without(world, &joined);
         rebuilt.extend(together.iter().map(|&k| (grown[k].0, new)));
     }
     rebuilt.sort_unstable();
@@ -665,6 +660,23 @@ pub(crate) fn close_feet(
         world.remove_face(image[face]);
     }
     rebuilt
+}
+
+/// Groups the indices of different Faces on the same oriented Surface that grow over each other
+/// when the given Loops close. Two feet on the same Face bound separate discs.
+///
+/// # Cost
+/// One pair of containment queries per pair on a common Surface, with O(parts) storage.
+fn grown_together(world: &World, parts: &[(FaceId, &[usize])]) -> Vec<Vec<usize>> {
+    let mut sets = DisjointSets::new(parts.len());
+    for (a, &(first, loops)) in parts.iter().enumerate() {
+        for (b, &(second, other)) in parts.iter().enumerate().skip(a + 1) {
+            if first != second && grown_holds(world, first, loops, second) && grown_holds(world, second, other, first) {
+                sets.union(a, b);
+            }
+        }
+    }
+    sets.groups()
 }
 
 /// Whether `face`, grown over the discs of its loops at the places `closed` (the face without those loops), holds
@@ -791,21 +803,36 @@ fn feet_by_face(feet: &[(FaceId, usize)]) -> BTreeMap<FaceId, Vec<usize>> {
     by_face
 }
 
-/// The solid of `feature` of `body`: a copy of its faces, closed by a cap on the surface of every foot ([`caps_on`]),
-/// and turned around for a depression, so that its normals point out of the space the feature is.
+/// The solid of `feature` of `body`: a copy of its Faces closed on the Surfaces of its feet and turned
+/// around for a depression. Where two feet grow over each other on a common Surface, their rims bound
+/// one cap with both Loops. Its source is the first of those feet in Face order.
 ///
 /// # Cost
-/// A copy of the body, of which all faces but those of the feature and the caps are removed.
+/// A copy of the Body, the caps of its feet and their grouping ([`grown_together`]).
 fn feature_solid(world: &mut World, body: BodyId, feature: &Feature) -> Piece {
     let copy = world.copy_body_mapped(body);
     let image: BTreeMap<FaceId, FaceId> = copy.faces.iter().copied().collect();
     let turned = feature.kind == FeatureKind::Depression;
     let mut sources = BTreeMap::new();
+    let mut caps = Vec::with_capacity(feature.feet.len());
     for (face, loops) in feet_by_face(&feature.feet) {
-        for cap in caps_on(world, image[&face], &loops) {
-            // The cap faces against its face; a depression turns it back.
-            sources.insert(cap, (face, !turned));
-        }
+        caps.extend(caps_on(world, image[&face], &loops));
+    }
+    let feet: Vec<_> = feature
+        .feet
+        .iter()
+        .map(|(f, k)| (*f, std::slice::from_ref(k)))
+        .collect();
+    for group in grown_together(world, &feet) {
+        let first = group[0];
+        let cap = if group.len() == 1 {
+            caps[first]
+        } else {
+            let parts: Vec<_> = group.iter().map(|&k| (caps[k], &[][..])).collect();
+            rebuilt_without(world, &parts)
+        };
+        // The cap faces against its Face. A depression turns it back.
+        sources.insert(cap, (feet[first].0, !turned));
     }
     for &(old, new) in &copy.faces {
         if feature.faces.binary_search(&old).is_ok() {
@@ -2265,11 +2292,16 @@ mod tests {
         assert_eq!(world.body(one).faces().count(), anew.body(general).faces().count());
     }
 
+    /// The ball crosses the side and the end of the column with a separate cap at each.
+    const CAP_RADIUS: f64 = 10.0;
+    /// The two caps and the part of the ball inside the column together.
+    const BALL_VOLUME: f64 = 4.0 / 3.0 * PI * CAP_RADIUS * CAP_RADIUS * CAP_RADIUS;
+
     /// The column of radius 12 along the z axis from −20 to 10 united with the ball of radius 10 about (4, 0, 3): the
     /// ball leaves the column through its side and, apart from that, through its end, as two caps of one sphere.
     fn ball_out_of_the_side_and_the_end(world: &mut World) -> BodyId {
         let tool = column(world, 1, 0.0, 0.0, 12.0, -20.0, 30.0);
-        let sphere = ball(world, 2, Vec3::new(4.0, 0.0, 3.0), 10.0);
+        let sphere = ball(world, 2, Vec3::new(4.0, 0.0, 3.0), CAP_RADIUS);
         world
             .boolean(tool, &[sphere], BoolOp::Unite)
             .expect("the ball in the column")
@@ -2290,7 +2322,7 @@ mod tests {
             .map(|f| f.id())
             .collect();
         assert_eq!(caps.len(), 2, "the two caps of the sphere");
-        let whole = 4.0 / 3.0 * PI * 1000.0;
+        let whole = BALL_VOLUME;
         let found = features(&mut world, body, &BTreeSet::new(), &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {
             panic!("one feature, got {}", found.len());
@@ -2311,6 +2343,41 @@ mod tests {
             let volume = made.mass_properties(1e-6).expect("converges").volume;
             assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
         }
+    }
+
+    #[test]
+    fn the_material_outside_two_caps_of_a_ball_closes_over_one_spherical_band() {
+        let mut world = World::new();
+        let body = ball_out_of_the_side_and_the_end(&mut world);
+        let faces: BTreeSet<_> = world
+            .body(body)
+            .faces()
+            .filter(|f| !matches!(f.surface(), Surface::Sphere(_)))
+            .map(|f| f.id())
+            .collect();
+        let feet = feet_of(&world, &faces).expect("the column stands on the two caps");
+        assert_eq!(feet.len(), 2);
+        let feature = Feature {
+            faces: faces.into_iter().collect(),
+            feet,
+            kind: FeatureKind::Protrusion,
+        };
+        let piece = feature_solid(&mut world, body, &feature);
+        let made = world.body(piece.body);
+        let bands: Vec<_> = made
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+            .collect();
+        assert_eq!(bands.len(), 1);
+        assert_eq!(bands[0].loops().count(), 2);
+        // Relative tolerance of the volume integration in the two solids.
+        const ACCURACY: f64 = 1e-6;
+        let outside = made
+            .mass_properties(ACCURACY)
+            .expect("a closed column with a spherical recess")
+            .volume;
+        let whole = world.body(body).mass_properties(ACCURACY).expect("the union").volume;
+        assert!((outside + BALL_VOLUME - whole).abs() < ACCURACY * whole);
     }
 
     #[test]
@@ -2336,10 +2403,7 @@ mod tests {
         assert_eq!(one, other, "one face");
         let made = world.body(copy.body);
         assert_eq!(made.faces().count(), 1);
-        let (volume, whole) = (
-            made.mass_properties(1e-6).expect("converges").volume,
-            4.0 / 3.0 * PI * 1000.0,
-        );
+        let (volume, whole) = (made.mass_properties(1e-6).expect("converges").volume, BALL_VOLUME);
         assert!((volume - whole).abs() < 1e-6 * whole, "{volume} against {whole}");
         // The caps as what stands on the column: the side and the end, on two surfaces, each alone.
         let copy = world.copy_body_mapped(body);
