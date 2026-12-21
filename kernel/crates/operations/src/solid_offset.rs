@@ -18,7 +18,7 @@
 //!
 //!    The solid is cut by discs. A foot is a loop of a face that bounds a disc of its surface on the side away from the
 //!    face ([`OrientedFaceRef::disc_loops`]) and whose disc lies inside the solid at concave edges, outside it at
-//!    convex ones ([`is_cut`]); the discs of one decomposition lie apart from each other ([`discs_apart`]). A feature
+//!    convex ones ([`cut_bounds`]); the discs of one decomposition lie apart from each other ([`discs_apart`]). A feature
 //!    is the part of the solid (protrusion) or of the space outside it (depression) its discs cut off, so that
 //!    B = B₀ ∪ M or B₀ − M holds as sets of points and both pieces are solids. B₀ is B without the features, every face
 //!    with a foot grown over its disc. A feature is closed by its own faces where they close it within the solid
@@ -41,7 +41,7 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
 use pm_naming::Name;
-use pm_numerics::{Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
+use pm_numerics::{Box3, Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -87,7 +87,7 @@ impl FeatureKind {
 /// A feature of a solid standing on its feet ([`features`]).
 ///
 /// Invariant: `faces` and the faces of `feet` are disjoint faces of one solid; every edge of a face of `faces` lies
-/// between two faces of `faces` or on a loop of `feet`; each foot is a cut of the solid ([`is_cut`]): a loop of its face
+/// between two faces of `faces` or on a loop of `feet`; each foot is a cut of the solid ([`cut_bounds`]): a loop of its face
 /// that bounds a disc of the surface of the face on the side away from it ([`OrientedFaceRef::disc_loops`]), which lies
 /// inside the solid for a protrusion and outside it for a depression. `faces` and `feet` are sets, each ascending
 /// without repeats: a feature reached from two of its cuts, or joined of candidates that share a foot, is one value.
@@ -133,7 +133,7 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 /// The features of `body` with their pieces: the parts of the solid (protrusions) or of the space outside it
 /// (depressions) that discs cut off. A cut is a loop of a face that bounds a disc of the surface of the face on the side
 /// away from it, which lies inside the solid where the edges of the loop are concave and outside it where they are
-/// convex ([`is_cut`]). The candidates are the walks from the cuts in the order of the faces and their loops
+/// convex ([`cut_bounds`]). The candidates are the walks from the cuts in the order of the faces and their loops
 /// ([`walked`]), with those continued into each other through the solid made one candidate, closed together, where
 /// that closes ([`joined`]; `same_image` tells whether two faces have one image). A candidate is a feature where:
 ///
@@ -157,8 +157,9 @@ fn ring_of(world: &World, face: FaceId, index: usize) -> Vec<EdgeId> {
 /// # Cost
 /// Per face the loops that bound discs, with the sign of the area of every loop that does not wind; per such loop the
 /// convexity of its edges and, where they are of one kind, a copy of the body for its disc, one for the solid and one
-/// boolean; per candidate a walk over its faces, per pair of its discs with those after it and those taken a copy of
-/// the body each and, where their boxes meet, two booleans, and its piece; the candidates joined ([`joined`]). Only
+/// boolean. Keep one box per cut. Per candidate a walk over its Faces and its piece. Per pair of its discs
+/// with those after it and those taken, two box lookups and, only where the boxes meet, two copies of the
+/// Body and two booleans. The candidates are joined ([`joined`]). Only
 /// where the skin of the solid fails.
 fn features(
     world: &mut World,
@@ -172,21 +173,23 @@ fn features(
         .flat_map(|&cap| (0..world.face(cap).loops().count()).map(move |index| (cap, index)))
         .map(|(cap, index)| ring_of(world, cap, index))
         .collect();
-    let mut cuts: BTreeMap<FaceId, Vec<usize>> = BTreeMap::new();
+    let mut cuts = BTreeMap::new();
     for &face in &faces_of_body {
-        let mut kept = Vec::new();
+        let mut kept = BTreeMap::new();
         for index in world.face(face).disc_loops() {
-            if !cut_already.contains(&ring_of(world, face, index)) && is_cut(world, body, (face, index)) {
-                kept.push(index);
+            if !cut_already.contains(&ring_of(world, face, index))
+                && let Some(bounds) = cut_bounds(world, body, (face, index))
+            {
+                kept.insert(index, bounds);
             }
         }
         cuts.insert(face, kept);
     }
-    let is_foot = |face: FaceId, index: usize| cuts[&face].contains(&index);
+    let is_foot = |face: FaceId, index: usize| cuts[&face].contains_key(&index);
     // The candidates in the order of the cuts they start from, each once.
     let mut walks: Vec<Feature> = Vec::new();
     for &face in &faces_of_body {
-        for &index in &cuts[&face] {
+        for &index in cuts[&face].keys() {
             if let Some(feature) = walked(world, face, index, &is_foot)
                 && !walks.contains(&feature)
             {
@@ -210,10 +213,13 @@ fn features(
             continue;
         }
         // Each disc of the candidate against those after it and those of the features taken.
-        let taken: Vec<(FaceId, usize)> = found.iter().flat_map(|(other, _)| other.feet.clone()).collect();
         let crossing = feature.feet.iter().enumerate().any(|(k, &foot)| {
-            let others: Vec<_> = feature.feet[k + 1..].iter().chain(&taken).copied().collect();
-            others.into_iter().any(|other| !discs_apart(world, body, foot, other))
+            let bounds = cuts[&foot.0][&foot.1].expanded(MAX_LOCAL_TOL);
+            let taken = found.iter().flat_map(|(other, _)| &other.feet);
+            feature.feet[k + 1..]
+                .iter()
+                .chain(taken)
+                .any(|&other| bounds.intersects(&cuts[&other.0][&other.1]) && !discs_apart(world, body, foot, other))
         });
         if crossing {
             discard(world, closed);
@@ -879,27 +885,26 @@ fn disc_sheet(world: &mut World, body: BodyId, feet: &[(FaceId, usize)]) -> (Bod
     (copy.body, caps)
 }
 
-/// Whether the disc of the foot `foot` of `body` is a cut of the solid: it lies inside the solid where the edges of the
+/// The box of the disc of `foot` when it cuts `body`. It lies inside the solid where the Edges of the
 /// foot are concave (a protrusion stands on it), outside where they are convex (a depression opens there), apart from
 /// its rim, which lies on edges of the solid. Decided by the boolean of the disc as a sheet of one face
 /// ([`disc_sheet`]) with a copy of the solid: the pieces of the disc outside the solid (subtract) for a protrusion,
 /// inside it (intersect) for a depression, of which there must be none. None where the edges of the foot are smooth or
-/// of both kinds ([`kind_of`]); false where the boolean fails: that the disc lies so is not known.
+/// of both kinds ([`kind_of`]), or where the boolean fails to establish the cut.
 ///
 /// # Cost
 /// The convexity of every edge of the foot at one place; a copy of the body for the sheet and one for the boolean,
 /// and one boolean.
-fn is_cut(world: &mut World, body: BodyId, foot: (FaceId, usize)) -> bool {
-    let Some(kind) = kind_of(world, &[foot], no_kind) else {
-        return false;
-    };
-    let (sheet, _) = disc_sheet(world, body, &[foot]);
+fn cut_bounds(world: &mut World, body: BodyId, foot: (FaceId, usize)) -> Option<Box3> {
+    let kind = kind_of(world, &[foot], no_kind)?;
+    let (sheet, discs) = disc_sheet(world, body, &[foot]);
+    let bounds = world.face(discs[0]).space_box();
     let solid = world.copy_body(body);
-    leaves_nothing(world, sheet, &[solid], kind.misplaced()) == Some(true)
+    leaves_nothing(world, sheet, &[solid], kind.misplaced())?.then_some(bounds)
 }
 
 /// Whether the discs of the feet `a` and `b` of `body` lie apart: neither cuts through the other, so that each lies on
-/// one side of the other, apart from points where they touch. Discs whose boxes do not meet lie apart; otherwise
+/// one side of the other, apart from points where they touch. For discs whose boxes meet, this is
 /// decided by two booleans of the discs as sheets ([`disc_sheet`]): `a` lies on one side of `b` where nothing of it
 /// lies in front of `b` (subtract) or nothing behind it (intersect). False where a boolean fails: that they lie apart is
 /// not known.
@@ -908,17 +913,11 @@ fn is_cut(world: &mut World, body: BodyId, foot: (FaceId, usize)) -> bool {
 /// `a` and `b` run along different rings of edges ([`ring_of`]).
 ///
 /// # Cost
-/// A copy of the body per disc and the boxes of their faces; where the boxes meet a copy of each disc per boolean, and
-/// two booleans.
+/// A copy of the Body per disc, two booleans and one copy of each disc per boolean.
 fn discs_apart(world: &mut World, body: BodyId, a: (FaceId, usize), b: (FaceId, usize)) -> bool {
-    let (sheet_a, caps_a) = disc_sheet(world, body, &[a]);
-    let (sheet_b, caps_b) = disc_sheet(world, body, &[b]);
-    let meet = world
-        .face(caps_a[0])
-        .space_box()
-        .expanded(MAX_LOCAL_TOL)
-        .intersects(&world.face(caps_b[0]).space_box());
-    let apart = !meet || {
+    let (sheet_a, _) = disc_sheet(world, body, &[a]);
+    let (sheet_b, _) = disc_sheet(world, body, &[b]);
+    let apart = {
         let sides = [BoolOp::Subtract, BoolOp::Intersect].map(|op| {
             let (target, tool) = (world.copy_body(sheet_a), world.copy_body(sheet_b));
             leaves_nothing(world, target, &[tool], op)
@@ -2789,6 +2788,21 @@ mod tests {
             )
         };
         let before = counts(&world);
+        let planar: Vec<_> = feet
+            .iter()
+            .copied()
+            .filter(|&(face, _)| matches!(world.face(face).surface(), Surface::Plane(_)))
+            .collect();
+        let [a, b] = planar[..] else {
+            panic!("each dimple has a planar opening")
+        };
+        let box_a = cut_bounds(&mut world, body, a).expect("the top and side are cut");
+        let box_b = cut_bounds(&mut world, body, b).expect("the top and side are cut");
+        assert!(!box_a.expanded(MAX_LOCAL_TOL).intersects(&box_b));
+        assert!(
+            discs_apart(&mut world, body, a, b),
+            "the full Boolean agrees with the boxes"
+        );
         let (sheet, discs) = disc_sheet(&mut world, body, &feet);
         assert_eq!(discs.len(), feet.len());
         world.remove_body(sheet);
@@ -2830,7 +2844,11 @@ mod tests {
             let body = dome_on_plate(&mut world, thickness, false, false);
             let sphere = sphere_of(&world, body);
             assert_eq!(world.face(sphere).disc_loops(), vec![0]);
-            assert_eq!(is_cut(&mut world, body, (sphere, 0)), on_sphere, "{thickness}");
+            assert_eq!(
+                cut_bounds(&mut world, body, (sphere, 0)).is_some(),
+                on_sphere,
+                "{thickness}"
+            );
             let top = world
                 .body(body)
                 .faces()
@@ -2839,14 +2857,14 @@ mod tests {
                 .id();
             let around = world.face(top).disc_loops();
             assert_eq!(around.len(), 1);
-            assert!(is_cut(&mut world, body, (top, around[0])), "{thickness}");
+            assert!(cut_bounds(&mut world, body, (top, around[0])).is_some(), "{thickness}");
         }
         // The dimple: the disc of its sphere, the upper half of the sphere, lies above the block, outside it, at convex
         // edges.
         let mut world = World::new();
         let body = dimpled_block(&mut world, false);
         let sphere = sphere_of(&world, body);
-        assert!(is_cut(&mut world, body, (sphere, 0)));
+        assert!(cut_bounds(&mut world, body, (sphere, 0)).is_some());
     }
 
     #[test]
@@ -2858,7 +2876,7 @@ mod tests {
         let mut world = World::new();
         let half = half_ball(&mut world, Vec3::ZERO, 10.0);
         let sphere = sphere_of(&world, half);
-        assert!(is_cut(&mut world, half, (sphere, 0)));
+        assert!(cut_bounds(&mut world, half, (sphere, 0)).is_some());
         let bodies = world.bodies().iter().count();
         let found = features(&mut world, half, &BTreeSet::new(), &|_, _| true);
         let [(feature, piece)] = found.as_slice() else {

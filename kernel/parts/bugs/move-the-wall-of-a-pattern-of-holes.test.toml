@@ -1,0 +1,19 @@
+description = "Move the wall of a hollow patterned part until its Loops cross. Test disjoint openings without rebuilding either disc for each pair."
+
+[fails]
+feature = "MoveFace 4"
+error = "Operation.Offset.LoopsPass"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 221
+edges = 234
+vertices = 16
+genus = 0
+volume = 27519.18560879846
+area = 28318.636941039276
+centroid = [1.4400659534500957, 1.9503403616891706, 29.826448299927197]
+
+[budget.time_ms]
+"MoveFace 4" = 500.0
