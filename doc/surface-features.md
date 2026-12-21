@@ -533,11 +533,11 @@ A cut shows in the faces of the result: a solid that is cut holds a face it did 
 
 A feature of its own, only on the tab "Surfaces": it extends a sheet at boundary edges. Its shape says how the sheet runs on: on the surfaces of its faces (Same surface, the rule below, by a distance d), or by new faces beside the edges (Linear and Soft, [Shapes and ends](#shapes-and-ends)).
 
-**Rule: what moves is the boundary of the sheet. The selected edge travels; everything that is already there grows according to its own definition.**
+**Rule.** The selected Edge travels along its Surface. An adjacent Edge grows by its own definition wherever that definition continues. A free boundary with no data beyond its Vertex can be continued by a new Edge on the same Face.
 
 1. **Each face grows on its own surface.** Each surface is defined on its whole natural domain (`domain`); no face arises.
-2. **Each edge that ends at an end of the selected edge grows along its own curve.** Its new end is the new vertex. The curve is its definition, not a continuation of its data; nothing is extrapolated.
-3. **The selected edge is the only new curve.** It connects the new vertices of its two ends.
+2. **Keep the definition of every adjacent Curve.** Never evaluate fitted data outside their domain.
+3. **Connect the two new Vertices by the moved Edge.** A Vertex retained at the start of a new path remains on the boundary.
 
 Where an edge gets its further piece from:
 
@@ -547,7 +547,8 @@ Where an edge gets its further piece from:
 | curve on a surface with a line or a circle in the parameter plane | itself | likewise |
 | intersection curve of an edge between two faces | the intersection of their two surfaces | the intersection is traced further from the end of the data and joined to the curve (`FaceAlgorithmsEdgeRef::continuation`, `extended_beyond`), as the blend does at an edge |
 | contact curve of a blend | the blend: support surfaces, radius, edge | the blend surface is extended to a larger window (`BlendSurface::extended`), and the contact curve gets the pieces over the new data, joined C2 to the existing ones |
-| boundary edge from an intersection on a curved surface, spline | none that reaches beyond its data | error `EdgeEnds` |
+| Free boundary whose Curve ends at the Vertex with `EndOfData` | The Curve ends there | Keep that Edge and continue its tangent and geodesic curvature on the Face with a separate Edge |
+| Curve ending at a geometric limit or with only part of the required interval available | No continuation across that limit | Report `EdgeEnds` |
 
 In this kernel the data of every non-analytic curve and surface are a fit of their definition over a window. "Grow according to its definition" therefore means: compute data from the same definition, never evaluate or extend the existing data beyond their end. The edge stays the same edge with its name; its data are afterwards those of the curve over the longer range, the new pieces joined C2 to the existing ones.
 
@@ -569,7 +570,8 @@ The new vertices follow per end from what connects there. None is searched: each
 | What connects at the end of the selected edge | How it grows | New vertex |
 |---|---|---|
 | an edge in the interior of the sheet (between two faces) | by the length d along its curve, regardless of whether one of its faces grows or both | its new end |
-| a boundary edge, not selected, at an angle | along its curve until it has the distance d from the selected edge | its new end |
+| A free boundary at an angle, with a Curve reaching the distance | Along that Curve | Its new end |
+| A free boundary at an angle, with data ending at the Vertex | Follow its terminal geodesic curvature on the Face | Intersection of that path with the moved Edge |
 | a boundary edge, also selected, in the same face, at an angle | not at all; both travel | the point that has distance d from both (in the plane the mitre) |
 | a boundary edge, also selected, connecting smoothly | not at all; both travel | the end of the geodesic from the old vertex perpendicular to the edge, length d |
 | an edge, not selected, that connects smoothly | not at all: it cannot grow sideways | the end of this geodesic; it is a new edge, the old vertex stays |
@@ -577,7 +579,7 @@ The new vertices follow per end from what connects there. None is searched: each
 
 **The edge in the interior stays shared.** If both faces grow, its new piece is the edge between them. If only one grows, it is its boundary edge; if the other grows later, it is sewn to this piece as far as it reaches, instead of getting a second edge on the same curve. Whether two faces are extended in one feature or one after the other gives the same sewn sheet for the same distance.
 
-**The distance from the selected edge** counts along the geodesics that leave it perpendicularly. Beyond an end of the edge it counts from the path that continues it there with its direction and its geodesic curvature: a straight line runs on straight, a circle as the same circle, and every other curve as the circle of the surface that fits its end. This path is only the measure for the new edge where a neighbor runs away from the edge; no edge grows along it.
+**The distance from the selected edge** counts along the geodesics that leave it perpendicularly. Beyond an end of the edge it counts from the path that continues it there with its direction and its geodesic curvature: a straight line runs on straight, a circle as the same circle, and every other curve as the circle of the surface that fits its end. For the selected Edge this path defines the distance beyond its ends. The same construction on an unselected free boundary with exhausted data gives the new lateral Edge.
 
 **The selected edge travels as a whole.** Its new curve runs between the places of the edge opposite which its two new vertices lie (the foot points), at the distance each has from it; in between the distance changes in proportion to the traversed length of the edge. At a boundary all distances are d, and the new curve is the offset of the edge by d, if needed beyond its ends. Only the new end of an edge in the interior has a different distance, because it grows by its own length: between it and the other end the new edge runs slightly oblique to the offset (for a straight line in the plane as a straight line). For a ring the new curve is closed.
 
@@ -588,7 +590,7 @@ Failure, always as an error of the feature, never as a half result:
 | Situation | Error |
 |---|---|
 | the edge lies between two faces | `NotBoundary` |
-| an edge that would have to grow has no definition beyond its end: the boundary from an intersection on a curved surface, a spline | `EdgeEnds` with the edge |
+| An Edge ends at a geometric limit or a proposed continuation would skip existing data | `EdgeEnds` with the Edge |
 | a boundary edge does not reach the distance (it runs alongside the selected edge), or the new vertices of an edge overtake each other (the sides meet before the distance) | `SidesDoNotMeet` |
 | the surface ends before the distance: a pole, the fold of a NURBS beyond its knots | `SurfaceEnds` |
 | the new edge crosses itself (the distance is larger than the radius of curvature of an edge hollow toward the outside), or the face would lie on itself (once around a periodic surface) | `CrossesItself` |
@@ -619,7 +621,7 @@ If one of the four fails, the World has the state from before the operation. Not
   | contact curve of a blend (curve on the blend surface that lies at both ends of its data in the contact point with a support surface, the surface of the other face) | the blend | the blend surface is extended to the larger window; over the longer range the contact curve has the pieces it had and those over the new data, joined C2 (`ContactContinuation`) |
 
 - The edge, its new piece and a boundary that a previously extended face already has there all get this one curve (`EdgeMut::set_curve`): the pieces of a grown edge carry one curve and merge again into one edge. If an edge grows at both ends, it is extended at the second end from the curve it got at the first; all new boundaries are planned only when every growth is known.
-- A boundary edge without a definition beyond its data fails cleanly with `EdgeEnds`.
+- For an unselected free boundary, first intersect the original Curve with the moved Edge. If that requires data beyond the Vertex, use the same path of constant geodesic curvature that defines the extension of a selected Edge. Solve the corner with distance zero on the free side. The solution must continue outward from a data endpoint. A geometric limit, including a fold or pole, stops growth. The fit covers only the new interval and runs from the old Vertex to the intersection in either parameter direction. This costs a second corner solve and one PCurve fit per such end, with storage proportional to its spans. On a plane the continuation is the osculating circle, or a straight line at zero curvature.
 
 **The data of a contact curve end where its fit ends.** The fits of the contact curves (on the blend and on the support surface) are bounded with `EndOfData`, like the data of an intersection: beyond that the curve exists only from its definition. So every question that follows a curve beyond its end needs the definition instead of the data:
 

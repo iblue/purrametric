@@ -2,14 +2,14 @@
 //! up to them ([`crate::OperationsWorld::extend_edges`]). No face is created: every surface is defined on its whole
 //! natural range, so a face that grows only gets a new boundary.
 //!
-//! **The rule.** What moves is the boundary of the sheet. A chosen edge is the only new curve; every edge that ends at
-//! an end of it grows along its own curve, and its new end is the new vertex there. The new vertices follow from what
-//! joins the chosen edge at that end, each from a length along a curve or from equations solved at the old vertex:
+//! **The rule.** What moves is the boundary of the sheet. The new Vertices follow from what joins the chosen
+//! Edge at each end, each from a length along a Curve or from equations solved at the old Vertex.
 //!
 //! | What joins a chosen edge at an end | How it grows | The new vertex |
 //! |---|---|---|
 //! | an edge between two faces of the sheet | by the distance along its curve, whether one of its faces grows or both | its new end |
 //! | a boundary edge that is not chosen, at an angle | along its curve until it lies at the distance from the chosen edge | its new end |
+//! | a free boundary whose data end at the vertex | a new path with the same geodesic curvature | its new end |
 //! | a chosen boundary edge of the same face, at an angle | not at all: both move | the point at the distance from both |
 //! | a chosen boundary edge that continues it smoothly | not at all: both move | the end of the geodesic that leaves the old vertex perpendicularly, after the distance |
 //! | an edge that continues it smoothly and is not chosen | not at all: it cannot grow sideways | the end of that geodesic, which is a new edge; the old vertex stays |
@@ -31,8 +31,8 @@
 //! curve of a blend along the contact curve of the blend over the longer range. The edge, its new part and a
 //! boundary of a face extended before that lies on that curve all take the extended curve ([`Regrown`]): the pieces
 //! of one edge carry one curve, so that they merge into one edge again, also where the edge grows at both ends
-//! ([`Growths`]). Any other curve ends with its data, and the edge with it. Data are never evaluated beyond their
-//! end.
+//! ([`Growths`]). A free boundary whose data end at the vertex stays in place. A new edge on the face continues
+//! it at its terminal geodesic curvature up to the moved boundary. No curve is evaluated beyond its data.
 //!
 //! **A chosen edge moves as a whole.** Its new curve runs between the places of the edge its two new vertices lie
 //! opposite, at the distance each of them has from it; between them the distance changes in proportion to the length
@@ -245,10 +245,10 @@ pub(crate) fn lifted(surface: &Surface, pcurve: &PCurve) -> Curve {
     }
 }
 
-/// The curve of an edge along the curve `pcurve` of the parameter plane of `surface` over [lo, hi]: a line of the
+/// The curve of an edge along `pcurve` on `surface` from `from` to `to` in either direction. A line of the
 /// parameter plane becomes the parameter line or the line it is ([`Side::between`]), every other curve keeps its
 /// parameter and lies on the surface ([`lifted`]). With the range of the edge on its curve, whether that curve runs
-/// from the point at `lo` to the point at `hi` ([`Direction::Along`]) or back, and the curve of the edge in the
+/// from the point at `from` to the point at `to` ([`Direction::Along`]) or back, and the curve of the edge in the
 /// parameter plane in the parameter of its curve.
 ///
 /// # Cost
@@ -256,14 +256,22 @@ pub(crate) fn lifted(surface: &Surface, pcurve: &PCurve) -> Curve {
 pub(crate) fn edge_curve(
     surface: &Surface,
     pcurve: PCurve,
-    (lo, hi): (f64, f64),
+    (from, to): (f64, f64),
 ) -> (Curve, f64, f64, Direction, PCurve) {
     match &pcurve {
         PCurve::Line2(_) => {
-            let side = Side::between(surface, pcurve.eval(lo), pcurve.eval(hi));
+            let side = Side::between(surface, pcurve.eval(from), pcurve.eval(to));
             (side.curve, side.t0, side.t1, side.direction, side.pcurve)
         }
-        _ => (lifted(surface, &pcurve), lo, hi, Direction::Along, pcurve),
+        _ => {
+            let direction = match compare_exact(from, to, "the directed range of the path as given") {
+                Ordering::Less => Direction::Along,
+                Ordering::Greater => Direction::Against,
+                Ordering::Equal => unreachable!("a path has distinct ends"),
+            };
+            let (lo, hi) = ordered(from, to);
+            (lifted(surface, &pcurve), lo, hi, direction, pcurve)
+        }
     }
 }
 
@@ -658,9 +666,12 @@ pub(crate) enum Corner {
 
 /// The new edge between a vertex that stays and the moved end of a chosen lane.
 pub(crate) enum Lateral {
-    /// The geodesic the end of the chosen lane takes: its curve in the parameter plane over [0, |distance|] from the
-    /// vertex, and its deviation.
-    Path(PCurve, f64),
+    /// The path on the face from the kept vertex to the moved end, its directed range and the deviation of the fit.
+    Path {
+        path: PCurve,
+        range: (f64, f64),
+        deviation: f64,
+    },
     /// The edge between two faces that ends at the vertex, grown to the parameter `to` of the curve it grows along
     /// ([`Growths::along`]).
     Along { edge: EdgeId, to: f64 },
@@ -849,7 +860,7 @@ fn planned(world: &World, edges: &[EdgeId], distance: f64) -> Result<Plan, Exten
     // Every growth is known now: the new boundaries take the curve each edge grows along as it is in the end,
     // extended across both ends where the edge grows at both.
     for (runs, picked, corners) in &cornered {
-        stretches(world, runs, picked, corners, distance, &growths, &mut plan)?;
+        stretches(world, runs, picked, corners, &growths, &mut plan)?;
     }
     Ok(plan)
 }
@@ -888,6 +899,7 @@ fn corners(
 /// | a lane that is not chosen either | [`Corner::Kept`] |
 /// | a chosen lane, at an angle | [`Corner::Moved`] to the point at the distance from both: a mitre |
 /// | a chosen lane that continues it smoothly | [`Corner::Moved`] to the end of the geodesic that leaves the vertex perpendicularly, after the distance |
+/// | a free Lane with no data beyond its Vertex | [`Corner::Joined`] by a path of constant geodesic curvature |
 /// | a lane that is not chosen and continues it smoothly | [`Corner::Joined`] by that geodesic ([`Lateral::Path`]): the vertex stays |
 /// | a lane that is not chosen, at an angle, whose edge grows along itself (`grows`) | [`Corner::Joined`] along its curve grown by the distance ([`Lateral::Along`]) |
 /// | any other lane that is not chosen, at an angle | [`Corner::Moved`] to the point of its curve at the distance from the chosen lane, on the edge or beyond its vertex |
@@ -984,12 +996,24 @@ fn side(
                 distance: chosen.signed,
             },
             point: run.surface().eval(reached.x, reached.y),
-            by: Lateral::Path(path, deviation),
+            by: Lateral::Path {
+                path,
+                range: (0.0, length),
+                deviation,
+            },
         });
     }
     let edge = other.lane.edge();
     if !grows(edge) {
-        let (place, parameter, point) = meets_neighbour(chosen, end, other, other_end)?;
+        let (place, parameter, point) = match meets_neighbour(chosen, end, other, other_end) {
+            Err(ExtendError::EdgeEnds(_))
+                if compare_exact(distance, 0.0, "a signed distance as given, positive for growth")
+                    == Ordering::Greater =>
+            {
+                return continued_corner(chosen, end, other, other_end);
+            }
+            result => result?,
+        };
         let (exit, entry) = if end == 1 {
             (place, parameter)
         } else {
@@ -1008,6 +1032,66 @@ fn side(
     })
 }
 
+/// The corner where a free boundary runs out of data at its vertex. The original boundary stays in place.
+/// On its continuation, the parameter speed and geodesic curvature are those at the vertex. The intersection
+/// with the moved edge and the new lateral path use this same continuation.
+///
+/// # Errors
+/// [`ExtendError::EdgeEnds`] if the path would turn back, bypass existing data or cross a geometric limit.
+/// Otherwise the failures of [`meets_chosen`] and fitting the path.
+fn continued_corner(chosen: &Chosen<'_>, end: usize, other: &Run<'_>, other_end: usize) -> Result<Corner, ExtendError> {
+    let side = Chosen::new(*other, 0.0)?;
+    let (t, to, point) = if end == 1 {
+        meets_chosen(chosen, &side)?
+    } else {
+        let (s, t, point) = meets_chosen(&side, chosen)?;
+        (t, s, point)
+    };
+    let from = other.at(other_end);
+    let edge = other.lane.edge();
+    let (lo, hi) = ordered(from, to);
+    // Include the original edge so the domain has positive width even when it ends exactly at the vertex.
+    let fixed = other.at(1 - other_end);
+    let ends_here = match compare_parameters(to, from) {
+        Comparison::Within => false,
+        Comparison::Less if compare_parameters(fixed, from) == Comparison::Greater => {
+            let domain = edge.curve().domain(to, fixed);
+            domain.start == Some(DomainLimit::EndOfData)
+                && domain
+                    .range
+                    .is_some_and(|r| compare_parameters(r.lo(), from) == Comparison::Within)
+        }
+        Comparison::Greater if compare_parameters(fixed, from) == Comparison::Less => {
+            let domain = edge.curve().domain(fixed, to);
+            domain.end == Some(DomainLimit::EndOfData)
+                && domain
+                    .range
+                    .is_some_and(|r| compare_parameters(r.hi(), from) == Comparison::Within)
+        }
+        Comparison::Less | Comparison::Greater => false,
+    };
+    if !ends_here {
+        return Err(ExtendError::EdgeEnds(edge.id()));
+    }
+    let foot = |t| Foot { t, distance: 0.0 };
+    let (path, deviation) = side
+        .offsets
+        .curve(foot(lo), foot(hi), false)
+        .map_err(|error| failed(chosen.face(), error))?;
+    Ok(Corner::Joined {
+        at: Foot {
+            t,
+            distance: chosen.signed,
+        },
+        point,
+        by: Lateral::Path {
+            path,
+            range: (from, to),
+            deviation,
+        },
+    })
+}
+
 /// Plans the stretches of a loop: every run of lanes that change (chosen ones, and boundary lanes that grow at an
 /// end) is replaced by its new lanes.
 fn stretches(
@@ -1015,7 +1099,6 @@ fn stretches(
     runs: &[Run<'_>],
     picked: &[Option<Chosen<'_>>],
     corners: &[Corner],
-    distance: f64,
     growths: &Growths,
     plan: &mut Plan,
 ) -> Result<(), ExtendError> {
@@ -1125,16 +1208,16 @@ fn stretches(
                     Comparison::Greater => return Err(ExtendError::CrossesItself(face)),
                 }
             }
-            if let Some((by, point)) = laterals[0] {
+            if let Some(path) = laterals[0] {
                 let vertex = kept(0).expect("a lateral edge starts at a vertex");
-                let (lateral, moved_end) = lateral_lanes(world, run, 0, by, point, vertex, distance, growths, plan)?;
+                let (lateral, moved_end) = lateral_lanes(world, run, 0, path, vertex, growths, plan)?;
                 ends[0] = Some(moved_end);
                 lanes.extend(lateral);
             }
             let mut after = Vec::new();
-            if let Some((by, point)) = laterals[1] {
+            if let Some(path) = laterals[1] {
                 let vertex = kept(1).expect("a lateral edge ends at a vertex");
-                let (lateral, moved_end) = lateral_lanes(world, run, 1, by, point, vertex, distance, growths, plan)?;
+                let (lateral, moved_end) = lateral_lanes(world, run, 1, path, vertex, growths, plan)?;
                 ends[1] = Some(moved_end);
                 after = lateral;
             }
@@ -1343,18 +1426,12 @@ fn rim_along<'w>(
 
 /// The lanes of the lateral edge at the end `end` of the chosen lane `run`, in the direction of travel, and the
 /// planned vertex at the moved end of the chosen lane, which lies at `point`. `vertex` is the vertex that stays.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the corner, its lane and its vertex, with the distance and the plan all loops share"
-)]
 fn lateral_lanes(
     world: &World,
     run: &Run<'_>,
     end: usize,
-    by: &Lateral,
-    point: Vec3,
+    (by, point): (&Lateral, Vec3),
     vertex: VertexId,
-    distance: f64,
     growths: &Growths,
     plan: &mut Plan,
 ) -> Result<(Vec<PlannedLane>, usize), ExtendError> {
@@ -1363,10 +1440,10 @@ fn lateral_lanes(
     // Away from the vertex that stays: with the travel before the start of the chosen lane, against it after its end.
     let away = if end == 0 { Direction::Along } else { Direction::Against };
     match by {
-        Lateral::Path(path, deviation) => {
+        Lateral::Path { path, range, deviation } => {
             let kept = plan.vertex(PlannedVertex::Kept(vertex));
             let moved = plan.vertex(PlannedVertex::At(point, None));
-            let (curve, t0, t1, along, pcurve) = edge_curve(surface, path.clone(), (0.0, distance));
+            let (curve, t0, t1, along, pcurve) = edge_curve(surface, path.clone(), *range);
             let ends = match along {
                 Direction::Along => [Some(kept), Some(moved)],
                 Direction::Against => [Some(moved), Some(kept)],

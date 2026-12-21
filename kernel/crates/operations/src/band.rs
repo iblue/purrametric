@@ -527,12 +527,12 @@ fn planned(world: &World, faces: &[FaceId], edges: &[EdgeId], propagate: bool, w
                     [None, None] => unreachable!("a corner of a chain has a chain lane"),
                 },
                 Corner::Joined { point, by, .. } => {
-                    let Lateral::Path(path, deviation) = by else {
+                    let Lateral::Path { path, range, deviation } = by else {
                         unreachable!("no edge grows along itself at a band");
                     };
                     let beside = if picked[0].is_some() { after } else { before };
                     let surface = at_chain.surface();
-                    let (curve, t0, t1, along, pcurve) = edge_curve(surface, path.clone(), (0.0, width));
+                    let (curve, t0, t1, along, pcurve) = edge_curve(surface, path.clone(), *range);
                     points.push(PlannedPoint::At {
                         point: *point,
                         on: None,

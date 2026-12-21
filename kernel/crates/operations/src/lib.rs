@@ -2688,14 +2688,14 @@ pub trait OperationsWorld {
     /// `distance`, and its face grows up to it. No face is created, since every surface is defined on its whole
     /// natural range.
     ///
-    /// What moves is the boundary of the sheet. A chosen edge is the only new curve; every edge that ends at an end of
-    /// it grows along its own curve, and its new end is the new vertex there. The distance is measured across the
-    /// surface, along the geodesics that leave the chosen edge perpendicularly:
+    /// What moves is the boundary of the sheet. The distance is measured across the Surface along the geodesics
+    /// that leave the chosen Edge perpendicularly. The two incident Edges determine each new Vertex.
     ///
     /// | What joins a chosen edge at an end | How it grows | The new vertex |
     /// |---|---|---|
     /// | an edge between two faces of the sheet | by the distance along its curve, whether one of its faces grows or both | its new end |
     /// | a boundary edge that is not chosen, at an angle | along its curve until it lies at the distance from the chosen edge | its new end |
+    /// | a free boundary whose data end at the Vertex | a new path with the same geodesic curvature | its new end |
     /// | a chosen boundary edge of the same face, at an angle | not at all: both move | the point at the distance from both |
     /// | a chosen boundary edge that continues it smoothly | not at all: both move | the end of the geodesic that leaves the old vertex perpendicularly |
     /// | an edge that continues it smoothly and is not chosen | not at all | the end of that geodesic, which is a new edge; the old vertex stays |
@@ -2715,7 +2715,8 @@ pub trait OperationsWorld {
     /// (the curve of an intersection) is joined with more of the intersection of the surfaces of its faces, traced on
     /// from the end of the data ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]); the edge, its new
     /// part and a boundary that already lies on that curve then all take the joined curve, so that they are pieces of
-    /// one curve. Any other curve ends with its data, and so does the edge.
+    /// one curve. If an unselected free boundary runs out of data at its Vertex, a new Edge continues it on
+    /// the Face with the geodesic curvature at that end. The free boundary and its Vertex stay in place.
     ///
     /// The surfaces grow before the curves on them. A face whose surface has data over a window only (a blend
     /// surface) gets the same surface with more of its data from its definition, as far as the growth needs them
@@ -2741,7 +2742,7 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// [`ExtendError::NotBoundary`] for an edge that has not exactly one face; [`ExtendError::EdgeEnds`] where an edge
-    /// would have to grow beyond the end of its curve and nothing continues it there (a boundary edge with data only,
+    /// would have to grow beyond the end of its curve and nothing continues it there (a geometric limit,
     /// or an intersection that ends before); [`ExtendError::SurfaceEnds`] where the surface of a face ends
     /// before the distance (a pole, the fold of a NURBS beyond its knots, a blend surface without a cross section);
     /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it, or two sides

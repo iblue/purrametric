@@ -1,0 +1,10 @@
+description = "Extend three Edges of a fill by 5 mm, retaining the free spline and continuing both ends on the Surface."
+
+[[bodies]]
+name = "MeowNurbs 3 · Body()"
+shells = 1
+faces = 1
+edges = 6
+vertices = 6
+genus = 0
+area = 1822.9987859978146

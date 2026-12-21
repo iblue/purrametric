@@ -1,0 +1,192 @@
+{
+  "test": "bugs/extend-a-fill-past-both-ends-of-a-free-spline",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "MeowNurbs 3 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 6,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1822.9987859978146,
+      "centroid": [
+        -0.14513822088769146,
+        -32.16862724973525,
+        99.26065208060302
+      ],
+      "min": [
+        -36.95556974587532,
+        -42.32652361894841,
+        92.51883771886109
+      ],
+      "max": [
+        36.66529330409994,
+        -22.01073088052209,
+        106.00246644234494
+      ],
+      "faceNames": [
+        "MeowNurbs 3 · Face(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 671,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 3123,
+        "Classifications": 464,
+        "CurveEvaluations": 235790,
+        "CurveSurfaceIntersections": 452,
+        "Fits": 62,
+        "IsolationParts": 4222,
+        "LeafCopies": 43,
+        "MarchingSteps": 4019,
+        "MatrixRounds": 4114,
+        "NewtonSolves": 47882,
+        "NewtonSteps": 48122,
+        "NotConverged": 92,
+        "Projections": 26183,
+        "RootSteps": 59813,
+        "SurfaceEvaluations": 291850,
+        "SurfaceIntersections": 38
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 72,
+        "LeafCopies": 3,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 4,
+        "CurveEvaluations": 11355,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 2,
+        "LeafCopies": 24,
+        "MarchingSteps": 126,
+        "NewtonSolves": 633,
+        "NewtonSteps": 746,
+        "Projections": 1216,
+        "RootSteps": 191,
+        "SubdivisionPairs": 111,
+        "SurfaceEvaluations": 8229,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 1461,
+        "Classifications": 39,
+        "CurveEvaluations": 61118,
+        "CurveSurfaceIntersections": 80,
+        "Fits": 35,
+        "IsolationParts": 339,
+        "LeafCopies": 47,
+        "MarchingSteps": 144,
+        "MatrixRounds": 1027,
+        "NewtonSolves": 4763,
+        "NewtonSteps": 3976,
+        "NotConverged": 2,
+        "Projections": 12861,
+        "RootSteps": 2110,
+        "SurfaceEvaluations": 44616,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "CurveEvaluations": 2185,
+        "LeafCopies": 11,
+        "NewtonSolves": 92,
+        "NewtonSteps": 141,
+        "Projections": 271,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 2647
+      }
+    },
+    {
+      "feature": "MeowNurbs 3",
+      "counters": {
+        "CurveEvaluations": 7014,
+        "Fits": 4,
+        "MatrixRounds": 164,
+        "NewtonSolves": 1082,
+        "NewtonSteps": 1315,
+        "Projections": 112,
+        "QuadratureIntervals": 136,
+        "SurfaceEvaluations": 16229
+      }
+    },
+    {
+      "feature": "DeleteBody 1",
+      "counters": {
+        "LeafCopies": 79
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "CurveEvaluations": 2916,
+        "Fits": 5,
+        "LeafCopies": 33,
+        "MatrixRounds": 1423,
+        "NewtonSolves": 144,
+        "NewtonSteps": 113,
+        "NotConverged": 14,
+        "Projections": 220,
+        "RootSteps": 42,
+        "SurfaceEvaluations": 425158
+      }
+    }
+  ]
+}

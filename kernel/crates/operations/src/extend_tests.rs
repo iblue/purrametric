@@ -455,6 +455,57 @@ fn sides_that_spread_grow_to_a_moved_edge_longer_than_the_old_one() {
     assert!(world.body(body).edges().all(|e| matches!(e.curve(), Curve::Line(_))));
 }
 
+/// A planar sheet capped by y = 20 − x²/20, with the spline bounded at x = ±5.
+fn capped_sheet(world: &mut World, limit: DomainLimit) -> BodyId {
+    let top = |x: f64| at(x, 20.0 - x * x / 20.0);
+    let (cap, _) = NurbsCurve::fit(vec![-5.0, 5.0], |x| Ok(top(x)), |_, a, b| a.dist(b)).expect("parabola");
+    let corners = vec![at(-5.0, 0.0), at(5.0, 0.0), top(5.0), top(-5.0)];
+    let segments = vec![
+        segment(corners[0], corners[1], 1),
+        segment(corners[1], corners[2], 2),
+        ProfileSegment {
+            curve: Curve::Nurbs(std::sync::Arc::new(cap.bounded([limit; 2]))),
+            t0: -5.0,
+            t1: 5.0,
+            direction: Direction::Against,
+            name: name(Token::Line, 3),
+        },
+        segment(corners[3], corners[0], 4),
+    ];
+    sheet(world, &[ProfileLoop { segments, corners }])
+}
+
+#[test]
+fn the_two_ends_of_a_free_spline_continue_along_their_osculating_circles() {
+    let mut world = World::new();
+    let body = capped_sheet(&mut world, DomainLimit::EndOfData);
+    let cap = edge_near(&world, body, at(0.0, 20.0));
+    let moved = extended(&mut world, body, &[at(-5.0, 10.0), at(5.0, 10.0)], 1.0);
+    // At x = 5 the centre is (5, 18.75) + (0.5, 1) (1 + 0.5²) / (−0.1) = (−1.25, 6.25).
+    let radius_squared = 6.25 * 6.25 + 12.5 * 12.5;
+    let height = 6.25 + sqrt(radius_squared - 7.25 * 7.25);
+    for (edge, x) in moved.into_iter().zip([-6.0, 6.0]) {
+        assert!(
+            world
+                .edge(edge)
+                .vertices()
+                .any(|v| v.point().coincides(at(x, height), LINEAR_RESOLUTION))
+        );
+    }
+    assert!(world.body(body).edges().any(|edge| edge.id() == cap));
+    assert_eq!(world.body(body).edges().count(), 6);
+}
+
+#[test]
+fn a_geometric_limit_of_a_free_spline_still_stops_the_extension() {
+    let mut world = World::new();
+    let body = capped_sheet(&mut world, DomainLimit::Folds);
+    let cap = edge_near(&world, body, at(0.0, 20.0));
+    let side = edge_near(&world, body, at(5.0, 10.0));
+    assert!(matches!(world.extend_edges(&[side], 1.0), Err(ExtendError::EdgeEnds(edge)) if edge == cap));
+    assert_eq!(world.body(body).edges().count(), 4);
+}
+
 #[test]
 fn an_edge_without_a_closed_form_moves_to_a_fit_at_its_distance_and_goes_on_beyond_its_ends() {
     // A wave from (40, 20) to (0, 20) between sides that spread. Within its range every point of the moved edge lies

@@ -354,10 +354,10 @@ impl<'a> Offsets<'a> {
             !closed || (one && whole),
             "a closed curve is offset whole, by one distance"
         );
-        if one
-            && whole
-            && compare_exact(from.distance, 0.0, "a distance as given: exactly zero offsets nothing") == Ordering::Equal
-        {
+        let unshifted = one
+            && compare_exact(from.distance, 0.0, "a distance as given: exactly zero offsets nothing")
+                == Ordering::Equal;
+        if unshifted && whole {
             return Ok((self.pcurve.clone(), 0.0));
         }
         let total = if one { 0.0 } else { self.length(from.t, to.t)? };
@@ -375,6 +375,10 @@ impl<'a> Offsets<'a> {
             let point = self.point(t, distance)?;
             // Neighbouring points apart by no more than the linear resolution over the lever: the curve stands still
             // there or has turned back.
+            // At zero distance the path has unit spread. There is no offset whose neighbours could coalesce.
+            if unshifted {
+                return Ok(point.uv);
+            }
             match classify(point.spread * lever, LINEAR_RESOLUTION) {
                 Comparison::Greater => Ok(point.uv),
                 Comparison::Within | Comparison::Less => Err(OffsetError::NotRegular),
@@ -682,6 +686,21 @@ mod tests {
             (beyond - ellipse.eval(FRAC_PI_2 + 0.2)).length() > 1e-3,
             "off the ellipse"
         );
+    }
+
+    #[test]
+    fn an_unshifted_interval_can_lie_on_either_continuation_of_the_base() {
+        let plane = Surface::Plane(Plane::new(frame()));
+        let ellipse = PCurve::Ellipse2(Ellipse2::new(axes(Vec2::ZERO), 5.0, 3.0));
+        let offsets = Offsets::new(&ellipse, &plane, 0.0, FRAC_PI_2).expect("regular");
+        let foot = |t| Foot { t, distance: 0.0 };
+        for (start, end) in [(-0.2, 0.0), (0.0, FRAC_PI_2), (FRAC_PI_2, FRAC_PI_2 + 0.2)] {
+            let (path, _) = offsets.curve(foot(start), foot(end), false).expect("regular arc");
+            for t in part_bounds(start, end, PLACES_PER_SPAN) {
+                let on = offsets.point(t, 0.0).expect("the plane goes on");
+                assert!((path.eval(t) - on.uv).length() <= FIT_ACCURACY);
+            }
+        }
     }
 
     #[test]
