@@ -757,6 +757,26 @@ struct CurvePiece {
 }
 
 impl LoftSection {
+    /// Enclose C″ through C⁽⁴⁾ about the middle of u. The two lower rows stay unbounded until filled
+    /// by the caller. Requires u in the section domain. Empty where the section has no derivative bounds.
+    fn higher_terms(&self, u: Range) -> Option<SectionTerms> {
+        let bounds = self.derivative_bounds_to_fourth(u.lo(), u.hi())?;
+        let [_, b2, b3, b4] = bounds;
+        let um = u.middle();
+        let hu = u.reach_from(um);
+        let at = self.derivatives(um, MAX_DERIVATIVE_ORDER);
+        Some(SectionTerms {
+            bounds,
+            rows: [
+                [Range::ALL; 3],
+                [Range::ALL; 3],
+                Range::centred_coordinates(Some(at[2]), b2, b3, hu),
+                Range::centred_coordinates(Some(at[3]), b3, b4, hu),
+                Range::centred_coordinates(None, b4, UpperBound::INFINITY, hu),
+            ],
+        })
+    }
+
     /// The piece of `curve` that `map` runs through.
     ///
     /// # Parameters
@@ -2096,6 +2116,19 @@ pub(crate) struct WeightTerms {
 }
 
 impl WeightTerms {
+    /// Whether the bounds themselves certify affine weights throughout the interval.
+    fn affine(&self) -> bool {
+        self.bounds.iter().all(|w| {
+            w[2..].iter().all(|b| {
+                compare_exact(
+                    b.value(),
+                    0.0,
+                    "only a zero upper bound proves a derivative vanishes everywhere",
+                ) == Ordering::Equal
+            })
+        })
+    }
+
     /// Combine the two axes as in [`LoftSurface::relative_derivative_bounds`].
     ///
     /// # Preconditions
@@ -2104,24 +2137,39 @@ impl WeightTerms {
     /// # Cost
     /// O(25 · sections) operations on ranges per piece, without allocation.
     pub(crate) fn relative_bounds(&self, sections: &[SectionTerms]) -> [[UpperBound; 5]; 5] {
+        self.bound_rows::<0>(sections)
+    }
+
+    /// The rows starting with FIRST derivatives in u. Skipped rows are zero except at the pure fourth
+    /// derivative in v across spans. Requires the inputs of [`Self::relative_bounds`] from row FIRST on.
+    fn bound_rows<const FIRST: usize>(&self, sections: &[SectionTerms]) -> [[UpperBound; 5]; 5] {
         // Any point serves as the reference; the middle of the box of section 0 keeps the spread small.
         let first = sections[0].rows[0];
-        let reference = Vec3::new(first[0].middle(), first[1].middle(), first[2].middle());
+        let reference = if FIRST == 0 {
+            Vec3::new(first[0].middle(), first[1].middle(), first[2].middle())
+        } else {
+            Vec3::ZERO
+        };
         let mut bounds = [[UpperBound::ZERO; 5]; 5];
         for (section, weight) in sections.iter().zip(&self.bounds) {
-            let spread = section.rows[0];
-            let reach = UpperBound::length_over::<3>(std::array::from_fn(|k| {
-                spread[k].minus(Range::point(reference.component(k)))
-            }));
+            let reach = if FIRST == 0 {
+                UpperBound::length_over::<3>(std::array::from_fn(|k| {
+                    section.rows[0][k].minus(Range::point(reference.component(k)))
+                }))
+            } else {
+                UpperBound::ZERO
+            };
             let [p1, p2, p3, p4] = section.bounds;
             let piece = [reach, p1, p2, p3, p4];
-            for (i, row) in bounds.iter_mut().enumerate() {
+            for (i, row) in bounds.iter_mut().enumerate().skip(FIRST) {
                 for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
                     *slot = *slot + weight[m] * piece[i];
                 }
             }
         }
-        bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
+        if FIRST == 0 {
+            bounds[0][0] = bounds[0][0] + UpperBound::length(reference);
+        }
         // The separate polynomials bound the weights through order
         // three across their structural joins. Only a single weight
         // span supplies the pure fourth order term in v.
@@ -2130,14 +2178,14 @@ impl WeightTerms {
         }
         let mut ranged = [[UpperBound::ZERO; 5]; 5];
         for weights in &self.pieces {
-            let x = summed_ranges(sections, weights);
-            for (i, row) in ranged.iter_mut().enumerate() {
+            let x = summed_ranges::<FIRST>(sections, weights);
+            for (i, row) in ranged.iter_mut().enumerate().skip(FIRST) {
                 for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
                     *slot = slot.larger(UpperBound::length_over(x[i][m]));
                 }
             }
         }
-        for (i, row) in bounds.iter_mut().enumerate() {
+        for (i, row) in bounds.iter_mut().enumerate().skip(FIRST) {
             for (m, slot) in row.iter_mut().enumerate().take(5 - i) {
                 if i + m < NEXT_DERIVATIVE_ORDER || self.pieces.len() == 1 {
                     *slot = slot.smaller(ranged[i][m]);
@@ -2174,9 +2222,12 @@ pub(crate) struct SectionTerms {
 ///
 /// # Cost
 /// O(25 · sections) operations on ranges; no allocation.
-fn summed_ranges(sections: &[SectionTerms], weights: &[[Range; 5]]) -> [[[Range; 3]; 5]; 5] {
+fn summed_ranges<const FIRST: usize>(sections: &[SectionTerms], weights: &[[Range; 5]]) -> [[[Range; 3]; 5]; 5] {
     let bounded = |r: Range| r.lo().is_finite() && r.hi().is_finite();
     std::array::from_fn(|i| {
+        if i < FIRST {
+            return [[Range::ALL; 3]; 5];
+        }
         let reference: [f64; 3] = std::array::from_fn(|c| {
             let r = sections[0].rows[i][c];
             if bounded(r) { r.middle() } else { 0.0 }
@@ -2629,7 +2680,7 @@ impl LoftSurface {
     ) -> Option<[[[Range; 3]; 5]; 5]> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let sections = self.section_terms(u0, u1, about)?;
-        Some(summed_ranges(&sections, &self.blend.weight_ranges(v0, v1)))
+        Some(summed_ranges::<0>(&sections, &self.blend.weight_ranges(v0, v1)))
     }
 
     /// The ranges of [`LoftSurface::relative_derivative_ranges`] where none of the fourth order is unbounded, so that
@@ -2667,30 +2718,16 @@ impl LoftSurface {
     /// # Cost
     /// Per section its bounds, its derivatives up to the third order at the middle and its box; one allocation.
     pub(crate) fn section_terms(&self, u0: f64, u1: f64, about: impl Fn(usize) -> Vec3) -> Option<Vec<SectionTerms>> {
-        let um = Range::new(u0, u1).middle();
-        let hu = Range::new(u0, u1).reach_from(um);
+        let u = Range::new(u0, u1);
         let mut sections = Vec::with_capacity(self.sections.len());
         for (j, section) in self.sections.iter().enumerate() {
-            let bounds = section.derivative_bounds_to_fourth(u0, u1)?;
-            let [_, b2, b3, b4] = bounds;
-            let at = section.derivatives(um, MAX_DERIVATIVE_ORDER);
-            let centred = |value: Option<Vec3>, own: UpperBound, next: UpperBound| {
-                Range::centred_coordinates(value, own, next, hu)
-            };
+            let mut terms = section.higher_terms(u)?;
             let (b, a) = (section.bounding_box(u0, u1), about(j));
-            let value: [Range; 3] = std::array::from_fn(|k| {
+            terms.rows[0] = std::array::from_fn(|k| {
                 Range::new(b.min.component(k), b.max.component(k)).minus(Range::point(a.component(k)))
             });
-            sections.push(SectionTerms {
-                bounds,
-                rows: [
-                    value,
-                    section.derivative_ranges(u0, u1),
-                    centred(Some(at[2]), b2, b3),
-                    centred(Some(at[3]), b3, b4),
-                    centred(None, b4, UpperBound::INFINITY),
-                ],
-            });
+            terms.rows[1] = section.derivative_ranges(u0, u1);
+            sections.push(terms);
         }
         Some(sections)
     }
@@ -3282,7 +3319,18 @@ impl SurfaceEval for LoftSurface {
     /// their fourth derivative vanishes there. Its bound from the separate spans is infinite across spans.
     /// Empty where a Curve has no bounds.
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
-        let b = self.relative_derivative_bounds(region, |_| Vec3::ZERO)?;
+        let u = Range::new(region.min.x, region.max.x);
+        let weights = self.blend.weight_terms(region.min.y, region.max.y);
+        let b = if let [a, b] = self.sections.as_slice()
+            && weights.affine()
+        {
+            // With affine weights every nonzero term of total order ≥ 3 has at least two derivatives in u.
+            // A continuation can carry nonzero bounds on the higher derivatives of the weights.
+            let terms = [a.higher_terms(u)?, b.higher_terms(u)?];
+            weights.bound_rows::<2>(&terms)
+        } else {
+            weights.relative_bounds(&self.section_terms(u.lo(), u.hi(), |_| Vec3::ZERO)?)
+        };
         Some(HigherDerivativeBounds {
             third: std::array::from_fn(|i| b[i][3 - i]),
             fourth: std::array::from_fn(|i| b[i][4 - i]),

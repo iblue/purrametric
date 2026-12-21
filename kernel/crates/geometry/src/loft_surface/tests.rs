@@ -1539,3 +1539,32 @@ fn across_a_node_the_ranges_hold_up_to_the_third_order_and_the_smooth_ones_are_n
     assert!(s.smooth_derivative_ranges(within, |_| Vec3::ZERO).is_some());
     assert_eq!(s.blend().spans(0.8, 1.4), vec![0.8, 1.1, 1.4]);
 }
+
+#[test]
+fn higher_rows_of_a_ruled_loft_match_the_full_calculation_on_both_continuations() {
+    for s in [
+        two(),
+        LoftSurface::new(vec![arc(), elliptic()], LoftBlend::new(&[-0.2, 2.4])),
+    ] {
+        assert!(s.blend.weight_terms(0.6, 0.7).affine());
+        for (u0, u1) in [(0.0, 1.0), (0.37, 0.38)] {
+            for (v0, v1) in [(-0.9, -0.5), (-0.3, 2.8), (0.6, 0.7), (1.2, 1.2), (2.6, 3.0)] {
+                let region = Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+                check_partial_bounds(&s, region);
+                if v0 < v1 {
+                    check_higher_derivative_bounds(&s, region);
+                }
+                let general = s
+                    .relative_derivative_bounds(region, |_| Vec3::ZERO)
+                    .expect("bounded sections");
+                let fast = s.higher_derivative_bounds(region).expect("bounded sections");
+                for row in [fast.third.as_slice(), fast.fourth.as_slice()] {
+                    for (i, bound) in row.iter().enumerate() {
+                        let j = row.len() - 1 - i;
+                        assert_eq!(*bound, general[i][j], "{region:?}, ({i},{j})");
+                    }
+                }
+            }
+        }
+    }
+}

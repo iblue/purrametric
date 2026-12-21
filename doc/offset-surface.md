@@ -95,6 +95,8 @@ The enclosures converge with the region: the box of O is that of S plus d times 
 
 For a Curve carried by an offset Surface, the chain rule gives the speed bound and the bound on acceleration over the same reached rectangle. A box for the derivative intersects the speed cube with the cube about the middle derivative whose radius is half the parameter span times the acceleration bound. The two bounds share one subdivision of the underlying Surface. If the acceleration or the composed speed is unbounded, the independent speed estimate over the PCurve box remains available. This also applies to Curves on other Surfaces.
 
+A Loft of two sections interpolates linearly in v. Among the third and fourth partials, the only nonzero terms have at least two derivatives in u. The bounds for these rows use the same section derivatives, weight ranges and outward rounding as the full table. They keep the same unbounded pure fourth derivative in v across structural spans. They need no boxes of the section Curves or their first derivatives, and the two section rows fit on the stack. Use the full table for more sections and wherever the weight bounds do not certify zero higher derivatives, including on continuations affected by rounding.
+
 ### Reusing the geometry of an offset family
 
 **Goal.** Reduce first construction and preview time for Shell without changing the model, its tolerances or the meaning of an unresolved proof.

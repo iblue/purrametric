@@ -1,0 +1,15 @@
+description = "Rebuild a trimmed Loft after rounding, thickening, patching and extending the remaining sheet."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 25
+edges = 66
+vertices = 42
+genus = 0
+area = 88570.54462713751
+
+[budget.time_ms]
+"Chamfer 2" = 300
+"DeleteFace 4" = 120
+"ExtendSurface 1" = 200
