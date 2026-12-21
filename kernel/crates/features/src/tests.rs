@@ -2557,6 +2557,21 @@ fn a_sketch_offers_its_drawn_curves_to_snap_to_in_another_plane() {
 }
 
 #[test]
+fn the_middle_of_a_circle_seen_edge_on_is_offered_at_the_middle_of_the_image() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &circle(0.0, 0.0, 55.0));
+    let curves = part.current().snap_curves(&BasePlane::Front.frame(false), &[]);
+    let points = pm_sketch::snap_points(&[], &curves, None, pm_geometric_algorithms::Turns::None, 0..=0)
+        .expect("one projected circle");
+    let [middle] = points.as_slice() else {
+        panic!("only the middle of the projected diameter is offered")
+    };
+    assert!(matches!(middle.kind, pm_sketch::SnapKind::Midpoint { .. }));
+    assert!(middle.position.length() <= LINEAR_RESOLUTION);
+    assert_eq!(middle.seen, middle.position);
+}
+
+#[test]
 fn a_hidden_sketch_offers_nothing_to_snap_to() {
     let mut part = lines_on_right();
     part.hide(0, true);

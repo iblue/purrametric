@@ -24,6 +24,8 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | text | none (`ProjectionUnsupported`) | none on the projection; its points count according to the first row |
 | face | its edges | none, derivable only as a whole |
 
+A pointer finds the midpoint of a projected line at the midpoint of its source line, even with the sketch plane tilted in the view. When a curved source projects to a segment, its midpoint belongs to the segment between projected extrema. Offer it at that location in the sketch plane. Halfway around a circle seen edge-on can project onto the rim, where drawing should snap to the Curve itself.
+
 The points of the shown earlier sketches can be selected, including those of construction geometry, just as in every feature that takes a point of a sketch; for this they appear as points in the view. A point of the sketch itself takes precedence, then come the points of the model, then the curves.
 
 If an end lies in the plane of the sketch (the plane is perpendicular to the curve at the end), its image is the place where the curve pierces the plane; a test checks this against the derivation `Intersection`. If it lies beside it, it is the projection.

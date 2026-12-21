@@ -31,9 +31,9 @@ use crate::sketch::{Sketch, SketchSpace};
 
 /// A curve to offer points of, placed in the plane of the sketch.
 ///
-/// Invariant: the positions of `geometry` lie in the plane z = 0 of the sketch; `source` is the place of the curve it is
-/// the image of, if that lies off the plane. Established by whoever makes it: the sketch from its solved points (no
-/// source), the state from the projection of an edge or of a curve of another sketch.
+/// Invariant: the positions of `geometry` lie in the plane z = 0 of the sketch. The sketch supplies its solved
+/// points directly. For a projection of an Edge or an earlier sketch the state supplies `source` only when
+/// the corresponding points on the original Curve project to the points offered by the image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SnapCurve {
     /// The entity of the sketch, or the object outside it.
@@ -41,7 +41,7 @@ pub struct SnapCurve {
     /// Its kind at its positions.
     pub geometry: EntityGeometry<Vec3>,
     /// For the image of a curve outside the plane, where that curve has the points the image offers of it; none for a
-    /// curve in the plane, whose points lie where its geometry has them.
+    /// curve in the plane or a segment between projected extrema, whose points lie where its geometry has them.
     pub source: Option<SourcePoints>,
 }
 

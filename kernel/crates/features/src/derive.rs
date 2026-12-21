@@ -1009,6 +1009,7 @@ impl State {
             };
             let name = curve.name.clone();
             let points = curve.source_points(frame);
+            let straight = matches!(curve.curve, Curve::Line(_));
             let Ok(derived) = projection(vec![source], frame) else {
                 continue;
             };
@@ -1020,7 +1021,9 @@ impl State {
                     .map(|entity| SnapCurve {
                         name: name.clone(),
                         geometry: entity.geometry.map(|&point| derived.points[point].position),
-                        source: Some(points),
+                        // A segment spanning the extrema of a projected Curve has its own midpoint.
+                        // Halfway around the source can project onto either end of that segment.
+                        source: (straight || !matches!(entity.geometry, EntityGeometry::Line(_))).then_some(points),
                     }),
             );
         }
