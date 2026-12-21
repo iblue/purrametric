@@ -23,9 +23,9 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BallCurve, BallSize, BlendSection, BlendSurfaceError, Coincidence, Curve, CurveEval, Law, Surface};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3, classify, compare_exact,
-    compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact, part_bounds,
-    same_parameter, second_order_reach, smaller_exact,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3, classify,
+    compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact,
+    part_bounds, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
@@ -271,14 +271,13 @@ struct Place {
     t: f64,
     /// The point of the curve there.
     point: Vec3,
-    /// The width of the cross section that the vertex at the place holds where the band closes there in a point
-    /// ([`is_point`]), which its tolerance encloses; 0 where both contact curves meet the edge there or the band
-    /// closes in an end edge.
+    /// The tolerance needed to hold a collapsed section at this place. Zero where both contact curves
+    /// meet the Edge there or where the band closes in an end Edge.
     held: f64,
 }
 
 impl Place {
-    /// The place at t on the curve of the edge `e`, whose vertex holds a cross section `held` wide ([`Place::held`]).
+    /// The place at t on the curve of the edge `e`, with allowance `held` for the section at its Vertex ([`Place::held`]).
     ///
     /// # Cost
     /// An evaluation of the curve.
@@ -291,12 +290,22 @@ impl Place {
     }
 
     /// The place at t on the edge `e` where a contact curve alone meets the edge, with the cross section `width` wide
-    /// there: its vertex holds that cross section where the band closes there in a point ([`is_point`]).
+    /// there. Where the section closes in one Vertex ([`is_point`]), the sheet bounds its far contact
+    /// by the distance from that Vertex plus the tolerance of the contact Curve. Allow for at least the
+    /// linear resolution of that Curve in addition to the span when deciding whether to split.
     ///
     /// # Cost
     /// An evaluation of the curve.
     fn where_one_meets(e: EdgeRef<'_>, t: f64, width: f64) -> Place {
-        Place::on(e, t, if is_point(e, width) { width } else { 0.0 })
+        Place::on(
+            e,
+            t,
+            if is_point(e, width) {
+                width + LINEAR_RESOLUTION
+            } else {
+                0.0
+            },
+        )
     }
 
     /// Whether this place and `other` lie surely farther apart than the minimum size of the largest tolerance there,

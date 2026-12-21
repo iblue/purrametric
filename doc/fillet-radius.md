@@ -86,6 +86,8 @@ Only the second case adds a point classification and, for an outside midpoint, o
 
 At the foot of a post tangent to the side wall of a plate, the two guide Edges share the cylindrical support. The top of the plate consists of separate Faces on opposite sides of the tangency. Both pieces of the round meet the continuation of the same wall at their common contact on the post.
 
+Where one contact crosses the guide Edge near a tangent end, the section may be too small to form an Edge of its own. In that case the new Vertex must hold both contacts. Its required tolerance includes the section width and at least the linear resolution of the far contact Curve. Compare the distance to the existing end against the minimum feature size at that tolerance before splitting the guide. A crossing farther away still gets a separate Vertex.
+
 A further Fillet along the plate can taper to a single Vertex on the post. At that tip a search against the post can follow the continuation of its Surface below the rim. A tangency alone cannot rule out a cut.
 
 * Keep every branch and every region on a Face that may grow subject to the usual intersection checks.

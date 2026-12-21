@@ -155,7 +155,7 @@ fn the_rounded_foot_of_a_post_keeps_both_tangent_walls() {
 /// radius its five patches meet the rim in a single Vertex and leave the holes open.
 #[test]
 fn the_round_on_the_plate_runs_out_below_the_foot_of_the_post() {
-    const RADII: [f64; 8] = [0.1, 0.5, 0.99, 1., 1.01, 2., 3., 5.];
+    const RADII: [f64; 11] = [0.1, 0.5, 0.69, 0.75, 0.81, 0.99, 1., 1.01, 2., 3., 5.];
     const RIM: usize = 31;
     const NOMINAL_VOLUME: f64 = 632_268.235_167_264;
     let test = part_test("bugs/round-the-foot-of-a-post-tangent-to-a-rounded-plate");
