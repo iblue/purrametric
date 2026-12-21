@@ -14,7 +14,7 @@ import { hoveredRows } from '@purrametric/store';
 import { Fragment, type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { SEPARATOR } from '../commands/command';
-import { featureMenu, PLANE_MENU } from '../commands/registry';
+import { BODY_MENU, featureMenu, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
@@ -303,6 +303,13 @@ export function FeatureTree() {
                 text={nameLabel(body.name)}
                 depth={2}
                 selected={selection.includes(body.name)}
+                onClick={(multiple) => select(body.name, multiple)}
+                onMenu={(at) => {
+                  if (modeKind === 'model') {
+                    if (!selection.includes(body.name)) select(body.name, false);
+                    ui.setState({ menu: { at, commands: BODY_MENU, target: null, occurrence: null } });
+                  }
+                }}
                 {...hoverRow(body.name)}
               />
             ))}

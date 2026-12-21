@@ -1308,6 +1308,9 @@ export function featureMenu(kind: FeatureKind): readonly string[] {
  */
 export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
+/** The commands for selected Bodies in the feature tree. */
+export const BODY_MENU: readonly string[] = ['deleteBody'];
+
 /** The commands that act on an edge or a curve of a sketch in a context menu. */
 export const CURVE_MENU: readonly string[] = ['selectTangentChain'];
 

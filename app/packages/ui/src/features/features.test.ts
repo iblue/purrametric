@@ -1756,6 +1756,11 @@ describe('startingChoice', () => {
 });
 
 describe('the delete features', () => {
+  it('accepts Bodies directly and deduplicates their Faces in selection order', () => {
+    const state = stateWithFaces([11, 6, 1, 9, 3], true);
+    expect(newDeleteBody(state)).toEqual({ type: 'deleteBody', bodies: [11, 9] });
+  });
+
   it('start from the selected faces, and from the bodies of the selected faces, each once', () => {
     // 1 and 2 are faces of the body 9, 6 is a region of a sketch.
     const state = stateWithFaces([1, 6, 2]);

@@ -1,7 +1,6 @@
 // The delete body feature: bodies removed from the part, solids or sheets, e.g. a sheet that only ended an extrusion.
-// Bodies are picked by one of their faces.
-import type { NameId } from '@purrametric/protocol';
-import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
+// Select Bodies in the tree or by their Faces.
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
@@ -14,6 +13,7 @@ import {
   ON_BOTH_TABS,
   openPage,
   pickedBody,
+  selectedBodies,
   type SpecOf,
 } from './feature-module';
 
@@ -33,15 +33,13 @@ export function complete(spec: DeleteBodySpec): boolean {
 }
 
 /**
- * The parameters of a new delete body feature: the bodies of the selected faces, each once.
+ * The parameters of a new delete body feature: the selected Bodies and those of selected Faces, each once.
  *
  * # Preconditions
  * None.
  */
 export function newDeleteBody(state: AppState): DeleteBodySpec {
-  const view = inputView(state);
-  const bodies = state.selection.map((name) => bodyOfFace(view, name)).filter((body): body is NameId => body !== null);
-  return { type: 'deleteBody', bodies: [...new Set(bodies)] };
+  return { type: 'deleteBody', bodies: selectedBodies(state) };
 }
 
 function DeleteBodyPage({ spec, change }: FeaturePageProps<'deleteBody'>) {

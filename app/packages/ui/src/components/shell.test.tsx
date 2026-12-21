@@ -380,6 +380,18 @@ describe('Shell', () => {
     expect(await row(t('name.owned', { part: t('token.Body'), whole: feature('Extrude', 1) }))).toBeDefined();
   });
 
+  it('starts Delete Body from a Body row without picking a Face', async () => {
+    const { app } = renderShell();
+    fireEvent.click(await row(t('tree.bodies', { count: 1 })));
+    const body = await row(t('name.owned', { part: t('token.Body'), whole: feature('Extrude', 1) }));
+    fireEvent.click(body);
+    expect(app.store.getState().selection).toEqual([14]);
+    fireEvent.contextMenu(body);
+    fireEvent.click(menuItem('token.DeleteBody'));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toEqual({ type: 'deleteBody', bodies: [14] });
+  });
+
   it('lists the objects of a selection field by their short labels', async () => {
     renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
