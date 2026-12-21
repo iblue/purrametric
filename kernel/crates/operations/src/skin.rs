@@ -589,10 +589,10 @@ pub struct Skin {
 }
 
 impl Skin {
-    /// A face given whose image in the skin has loops that lie on each other or lanes that cross
-    /// ([`AnalysisFaceRef::loop_crossings`]); none where the loops of every face bound a region. The plan of the skin
-    /// compares the loops of a face at places along them and does not see a crossing between two places (an edge that
-    /// has come to run across another over less than the distance of the places). Asked of the faces whose image
+    /// A face given whose image in the skin has no finite region or has overlapping loops or crossing lanes.
+    /// A face can lose its last loop where rings close together. Only a surface with a bounded principal region can
+    /// stand on its own. The plan compares the loops at places along them and can miss a crossing between places
+    /// (an edge runs across another between samples). Asked of the faces whose image
     /// differs from the face as a point set ([`Skin::changed`]): a face that moved, a face with an edge or a vertex at
     /// one, and a face that met new neighbours over a face that vanished; any other face has the loops it had.
     ///
@@ -600,10 +600,13 @@ impl Skin {
     /// `world` holds the skin as it was built.
     ///
     /// # Cost
-    /// Per such face [`AnalysisFaceRef::loop_crossings`].
-    pub(crate) fn crossed(&self, world: &World) -> Option<FaceId> {
+    /// Per such face [`OrientedFaceRef::uv_box`] and [`AnalysisFaceRef::loop_crossings`].
+    pub(crate) fn invalid_region(&self, world: &World) -> Option<FaceId> {
         self.changed_images()
-            .find(|&&(_, new)| !world.face(new).loop_crossings().is_empty())
+            .find(|&&(_, new)| {
+                let face = world.face(new);
+                !face.uv_box().is_finite() || !face.loop_crossings().is_empty()
+            })
             .map(|&(old, _)| old)
     }
 
@@ -617,7 +620,7 @@ impl Skin {
     /// ([`Skin::foldable_images`]); the first of them in the order of [`Skin::faces`].
     ///
     /// # Preconditions
-    /// `world` holds the skin as it was built, and the loops of those faces bound a region ([`Skin::crossed`]).
+    /// `world` holds the skin as it was built, and the loops of those faces bound a region ([`Skin::invalid_region`]).
     ///
     /// # Cost
     /// [`AnalysisWorld::fold_check_faces`] for those faces, in one call.
@@ -6135,7 +6138,7 @@ fn first_folded(world: &World, images: &[(FaceId, FaceId)]) -> Option<FaceId> {
 /// only loops that bound a region have, so the loops of the faces it asks are asked first
 /// ([`AnalysisFaceRef::loop_crossings`]): those whose image may fold ([`Skin::foldable_images`]). The loops of the
 /// other faces are those of the plan, which the full check of the feature asks; the skin of a solid asks them all
-/// ([`Skin::crossed`]).
+/// ([`Skin::invalid_region`]).
 ///
 /// # Errors
 /// [`SkinError::LoopsPass`] with the first face given whose image may fold and has loops that cross, else
@@ -6205,7 +6208,7 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
 ///
 /// # Errors
 /// Those of [`planned`]; [`SkinError::LoopsPass`] with a face that changed whose loops cross or lie on each other in
-/// the new solid ([`Skin::crossed`]), before any other question of the new solid, each of which takes points in its
+/// the new solid ([`Skin::invalid_region`]), before any other question of the new solid, each of which takes points in its
 /// faces; [`SkinError::SurfaceEnds`] with the first face whose image folds over itself inside its loops
 /// ([`Skin::folded`]: a round whose band folds between its supports); [`SkinError::Crosses`] where two faces of the new
 /// solid that share no edge and no vertex cut each other;
@@ -6214,7 +6217,7 @@ fn connected(world: &World, faces: &[FaceId]) -> Vec<Vec<FaceId>> {
 /// world is unchanged then.
 ///
 /// # Cost
-/// That of the plan for all faces of the solid, the loops of the faces that changed ([`Skin::crossed`]; for the offset
+/// That of the plan for all faces of the solid, the loops of the faces that changed ([`Skin::invalid_region`]; for the offset
 /// of a whole solid, where every face changes, the loop part of the full check over the new solid once more), the fold
 /// check of those whose image may fold ([`Skin::folded`]), the check of the changed faces of the new solid against
 /// every face of it
@@ -6249,7 +6252,7 @@ pub(crate) fn solid_skin(
         .chain(skin.steps.iter().map(|&(_, step)| step))
         .collect();
     // Every question below takes points in the faces of the skin, and a face whose loops cross has no inside.
-    if let Some(face) = skin.crossed(world) {
+    if let Some(face) = skin.invalid_region(world) {
         world.remove_body(skin.body);
         return Err(SkinError::LoopsPass(face));
     }
@@ -7000,6 +7003,28 @@ mod tests {
     use pm_numerics::{sin_cos, sqrt};
 
     use super::*;
+
+    #[test]
+    fn a_skin_may_keep_a_whole_sphere_but_must_drop_a_plane_that_lost_its_last_loop() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let skin = solid_skin(
+            &mut world,
+            body,
+            |_| FaceImage::offset(1.0),
+            |_| Name::numbered(None, pm_naming::Token::Body, 2),
+        )
+        .expect("an offset of the ball")
+        .expect("the larger ball");
+        let (source, image) = skin.faces[0];
+        assert_eq!(world.face(image).loops().count(), 0);
+        assert_eq!(skin.invalid_region(&world), None);
+
+        // A cap whose last ring closed has the same empty boundary, but no finite interior.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
+        world.face_mut(image).set_surface(Surface::Plane(Plane::new(frame)));
+        assert_eq!(skin.invalid_region(&world), Some(source));
+    }
 
     #[test]
     fn a_crease_cut_before_its_plan_is_one_its_plan_does_not_hold() {

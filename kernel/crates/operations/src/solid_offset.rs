@@ -1420,7 +1420,7 @@ fn uncovered(
 /// piece every face of which keeps its place is its own result ([`unchanged`]). Empty where the skin leaves nothing
 /// of it ([`skin::solid_skin`]). `caps` are the faces of `body` that closed it where it was cut off as a piece, none
 /// for a solid that is no piece. Either way the skin holds only where the loops of every face that changed bound a
-/// region ([`skin::Skin::crossed`]), the first question of the skin.
+/// region ([`skin::Skin::invalid_region`]), the first question of the skin.
 ///
 /// # Errors
 /// [`SolidOffsetError::Skin`] with the failure of the skin of `body` where it has no pieces or a piece fails in turn,
