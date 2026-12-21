@@ -82,6 +82,18 @@ When the ball clears a narrow support along the entire Edge, it can stand on the
 
 The trace records a transfer only after both contacts stand on their Faces. This reuses the single retry for whole supports, which costs at most one more construction and a copy of the input World. The regression sweeps the four end rounds of a Loft and its returning Sweep over the transition from a straight wall to a cone.
 
+## A convex rim interrupted by a cut
+
+Two disjoint Edges of the same two Faces can end at opposite tips of a single cut. Each tip then has its own end section, and the original solid between the end sections limits the reach of each round. At larger radii those end sections can cross the cut or the two bands can meet past it. The material of the continuous round inside the original Body gives the common boundary even when part of the cut survives as a hole in the band.
+
+| Condition | Construction |
+|---|---|
+| The separate bands close and the support Loops stay clear | Keep both bands and any end Faces. Later features can refer to those ends. |
+| An open boundary or a crossing on a support, two separate single-Edge convex chains, one equal constant circular section, a solid and one intervening two-Lane Face | Restore the rim beside the original Body, round the complete Edge and intersect the two solids. |
+| Ambiguous cut, different sections, explicit overflow Edges, a protrusion, an ambiguous restored path, a further corner, multiple result Bodies or an invalid boundary | Keep the failure of the separate construction. |
+
+The cut's two Lanes must face the two different supports. The recovered Edge must join the unchanged outer Vertices, pass through both tips within their local tolerances and run outside the solid between them. The band takes the name of the selected Edge with the smaller ID, independent of selection order. The intersection must retain one band and a single solid with clear Loops and no transverse Face crossings. A successful construction replaces the original Body atomically. It costs a copy of the World, a local patch, one single-chain Fillet and one solid intersection.
+
 ## Contracts through sewing
 
 **Sections.** At every parameter t, compare C(t) with S(P(t)), where P is the returned PCurve. On a generator the displacement is affine and its norm is largest at an endpoint. A projection to a point cannot define a Line2. On a parallel of a Surface of revolution the displacement is a + b cos t + d sin t. Its squared length is the sum of two sinusoids, one at t and one at 2t, including the constant term. Adding their range bounds covers the whole arc. If the proposed section cannot meet the tolerance, the existing intersection algorithms decide. The same distance at equal parameters measures the second Lane of a cross Curve on either a blend or a spherical corner.

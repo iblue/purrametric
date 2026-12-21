@@ -1,0 +1,23 @@
+description = "Round both arcs of a circular rim interrupted by a helical notch. The 10 mm round spans the notch and retains the cut in the interior of its band."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 22
+edges = 46
+vertices = 24
+genus = 2
+volume = 341157.97203537833
+area = 65766.06958336769
+centroid = [-0.0347882828712675, -62.57777917902022, -0.3882612942789869]
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 3633.7239165857513
+area = 1807.5243033916709
+centroid = [-31.111175611821405, -1.383792781491544, 14.642770304112883]

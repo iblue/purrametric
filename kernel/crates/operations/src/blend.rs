@@ -96,6 +96,7 @@ mod cap;
 mod chamfer_corner;
 mod course;
 mod definition;
+mod interrupted;
 mod reblend;
 mod sheet;
 mod sheet_body;
@@ -997,10 +998,23 @@ fn plain_blend(
         &mut on_common_surface,
         met,
     );
+    let interrupted = interrupted::Interrupted::find(input, body, chains, options);
     let error = match first {
-        Ok(result) => return Ok(result),
+        Ok(result) => {
+            let Some(crossing) = interrupted.as_ref().and_then(|rim| rim.crossed(input, world, body)) else {
+                return Ok(result);
+            };
+            BlendError::Unclosed(crossing, None)
+        }
         Err(error) => error,
     };
+    if error.is_unsewn()
+        && let Some(rim) = interrupted
+        && let Some((trial, result)) = rim.rounded(input, body, options, name)
+    {
+        *world = trial;
+        return Ok(result);
+    }
     let mut retry = |rounds| {
         *world = input.clone();
         run_rounds(

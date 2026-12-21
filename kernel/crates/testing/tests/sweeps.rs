@@ -1301,6 +1301,53 @@ fn attaching_the_bands_of_a_bore_is_independent_of_the_order_of_its_edges() {
     }
 }
 
+/// Compares the material of two variants of the notched solid and checks that their retained cutting tools agree.
+fn compare_notched_bodies(pair: &mut [SweepPoint; 2]) {
+    let [first, second] = pair;
+    let tool = |p: &mut SweepPoint| {
+        assert_eq!(p.bodies.len(), 2, "value {}: {:?}", p.value, p.failures);
+        let i = p
+            .bodies
+            .iter()
+            .position(|b| b.name == "Sweep 2 · Body()")
+            .expect("the retained cutting tool");
+        p.bodies.remove(i)
+    };
+    assert_eq!(tool(first), tool(second));
+    assert_material_within_resolution(pair, 2);
+}
+
+#[test]
+fn rounding_both_sides_of_a_helical_notch_leaves_one_band_in_either_order() {
+    // At 10 mm the cut trims a hole in the band. At 12 mm the round removes the last of the cut.
+    const RADII: [f64; 6] = [9.0, 9.99, 10.0, 10.01, 11.0, 12.0];
+    let test = part_test("bugs/round-both-arcs-of-a-notched-rim");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |reverse: bool| {
+        runner
+            .sweep_file(&test, &RADII, |file, radius| {
+                let last = file["features"]
+                    .as_array_mut()
+                    .expect("features in order")
+                    .last_mut()
+                    .expect("final Fillet");
+                let set = &mut last["sets"][0];
+                set["size"] = radius.into();
+                if reverse {
+                    set["targets"].as_array_mut().expect("the two arcs").reverse();
+                }
+            })
+            .expect("both arcs bound the same pair of Faces")
+    };
+    let forward = sweep(false);
+    assert_builds_following(&forward, 2, Volume::Falls);
+    for (a, b) in forward.into_iter().zip(sweep(true)) {
+        let mut pair = [a, b];
+        compare_notched_bodies(&mut pair);
+        assert_faces(&pair, |radius| if radius < 12.0 { 22 } else { 21 });
+    }
+}
+
 #[test]
 fn moving_the_end_wall_before_or_after_chamfering_the_notch_leaves_the_same_material() {
     // The short arc on the far side of the notch stays sharp. Move the opposite
@@ -1322,18 +1369,7 @@ fn moving_the_end_wall_before_or_after_chamfering_the_notch_leaves_the_same_mate
     };
     for (a, b) in sweep(false).into_iter().zip(sweep(true)) {
         let mut pair = [a, b];
-        let [first, second] = &mut pair;
-        let tool = |p: &mut SweepPoint| {
-            assert_eq!(p.bodies.len(), 2, "shift {}: {:?}", p.value, p.failures);
-            let i = p
-                .bodies
-                .iter()
-                .position(|b| b.name == "Sweep 2 · Body()")
-                .expect("the retained cutting tool");
-            p.bodies.remove(i)
-        };
-        assert_eq!(tool(first), tool(second));
-        assert_material_within_resolution(&pair, 2);
+        compare_notched_bodies(&mut pair);
         assert_faces(&pair, |_| 26);
     }
 }
