@@ -1,0 +1,145 @@
+{
+  "test": "bugs/hollow-a-tilted-freeform-side-by-two",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 24,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 51642.152893259525,
+      "area": 53015.27684429523,
+      "centroid": [
+        -8.071320562337753,
+        -3.539656453286792,
+        4.68456226540486
+      ],
+      "min": [
+        -781.4000447380989,
+        -191.3758924703676,
+        -247.11466416480187
+      ],
+      "max": [
+        750.8892285657557,
+        250.13904962102697,
+        179.3541967154739
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)))",
+        "Hollow 1 · Offset(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1)))",
+        "Hollow 1 · Offset(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2)))",
+        "Hollow 1 · Offset(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3)))",
+        "Hollow 1 · Offset(Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4)))",
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)",
+        "Thicken 1 · Front(PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 1))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 2))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 3))",
+        "Thicken 1 · Side(PlanarSurface 1 · Copy(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 132,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Freeform 1",
+      "counters": {
+        "CurveEvaluations": 317,
+        "LeafCopies": 4,
+        "MatrixRounds": 36,
+        "NewtonSolves": 25,
+        "Projections": 66,
+        "SurfaceEvaluations": 885
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "CurveEvaluations": 2204,
+        "LeafCopies": 7,
+        "NewtonSolves": 142,
+        "NewtonSteps": 12,
+        "Projections": 334,
+        "QuadratureIntervals": 28,
+        "SurfaceEvaluations": 3954
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 13,
+        "CurveEvaluations": 44692,
+        "IsolationParts": 3038,
+        "LeafCopies": 46,
+        "MarchingSteps": 286,
+        "NewtonSolves": 3168,
+        "NewtonSteps": 5707,
+        "NotConverged": 342,
+        "Projections": 405,
+        "QuadratureIntervals": 222,
+        "RootSteps": 266,
+        "SurfaceEvaluations": 127229,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "MoveFace 3",
+      "counters": {
+        "Classifications": 23,
+        "CurveEvaluations": 103700,
+        "IsolationParts": 2834,
+        "LeafCopies": 46,
+        "MarchingSteps": 386,
+        "NewtonSolves": 3834,
+        "NewtonSteps": 6015,
+        "NotConverged": 239,
+        "Projections": 2270,
+        "QuadratureIntervals": 501,
+        "RootSteps": 456,
+        "SurfaceEvaluations": 213172,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 721,
+        "CurveEvaluations": 111742,
+        "CurveSurfaceIntersections": 8,
+        "FaceIntersections": 5,
+        "Fits": 4,
+        "IsolationParts": 1574,
+        "LeafCopies": 16,
+        "MarchingSteps": 3645,
+        "MatrixRounds": 7696,
+        "NewtonSolves": 14311,
+        "NewtonSteps": 10918,
+        "NotConverged": 7,
+        "Projections": 10509,
+        "QuadratureIntervals": 2255,
+        "RootSteps": 9350,
+        "SubdivisionPairs": 2133,
+        "SurfaceEvaluations": 319995,
+        "SurfaceIntersections": 17,
+        "UncertainRegions": 1
+      }
+    }
+  ]
+}

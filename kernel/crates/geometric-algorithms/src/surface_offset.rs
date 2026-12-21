@@ -731,10 +731,12 @@ fn fit_displaced(
 
 /// Breaks along one direction of a displaced Surface and the omitted breaks. At the ends of the requested
 /// range a span narrower than the linear resolution in space joins its neighbour. An interior join of the
-/// original Surface stays a break. A failed sample retains its row for the fit to report the error.
+/// original Surface stays a break. A change of slope there can need two nearby knots
+/// ([`transition_width`]). A failed sample retains the original break.
 ///
 /// # Cost
-/// Linear in the span count. At most three chords per terminal interval, two lists of break parameters.
+/// Linear in the span count. At most three chords per terminal interval and fifteen samples
+/// per interior break, two lists of break parameters.
 fn displaced_breaks(
     spans: &[f64],
     lo: f64,
@@ -756,7 +758,69 @@ fn displaced_breaks(
         .windows(2)
         .flat_map(|w| spans[w[0] + 1..w[1]].iter().copied())
         .collect();
-    (ids.into_iter().map(|i| spans[i]).collect(), omitted)
+    let mut breaks = Vec::with_capacity(ids.len());
+    breaks.push(spans[0]);
+    for window in ids.windows(3) {
+        let (a, t, b) = (spans[window[0]], spans[window[1]], spans[window[2]]);
+        if let Some(width) = transition_width(a, t, b, lo, hi, &exact) {
+            breaks.extend([t - width, t, t + width]);
+        } else {
+            breaks.push(t);
+        }
+    }
+    breaks.push(spans[spans.len() - 1]);
+    (breaks, omitted)
+}
+
+/// The half width of a pair of flanking spans for a change of slope at t. Across a C1 join
+/// the normal is continuous but its rate can jump. The symmetric second difference D(h)
+/// then has a linear term h times the jump and a quadratic term from the two curvatures.
+/// 4 D(h/2) − D(h) keeps the former and cancels the latter. Space the knots so the two
+/// extrapolated tangents separate by the accuracy of the fit. This only seeds refinement.
+/// The fit still checks the displacement over every new span. No extra knots where the
+/// probe fails, the change is unresolved or the grid cannot separate the samples.
+///
+/// # Preconditions
+/// a, t and b are successive breaks in ascending order. The other parameter spans lo to hi.
+///
+/// # Cost
+/// Five evaluations at each end and at the middle of the transverse range. No allocation.
+fn transition_width(
+    a: f64,
+    t: f64,
+    b: f64,
+    lo: f64,
+    hi: f64,
+    exact: &impl Fn(f64, f64) -> Result<Vec3, SolveError>,
+) -> Option<f64> {
+    use pm_numerics::{FIT_ACCURACY, parameter_resolution_at, parameter_step, sqrt};
+    let span = smaller_exact(t - a, b - t, "the probe must fit in both adjacent spans");
+    // The inner probe is the geometric mean of the span and the parameter resolution.
+    let h = 2.0 * sqrt(span * parameter_resolution_at(t));
+    if compare_parameters(h * 2.0, span) != Comparison::Less {
+        return None;
+    }
+    let mut largest = 0.0;
+    for v in [lo, (lo + hi) / 2.0, hi] {
+        let middle = exact(t, v).ok()?;
+        let second = |s| -> Option<Vec3> { Some((exact(t - s, v).ok()? - middle) + (exact(t + s, v).ok()? - middle)) };
+        let departure = (second(h / 2.0)? * 4.0 - second(h)?).length();
+        largest = larger_exact(
+            largest,
+            departure,
+            "the largest sampled slope jump sets the refinement width",
+        );
+    }
+    match classify(largest, FIT_ACCURACY) {
+        Comparison::Less | Comparison::Within => None,
+        Comparison::Greater => {
+            let width = parameter_step(FIT_ACCURACY, largest / h)?;
+            let step = width / (2 * pm_geometry::FIT_SAMPLES_PER_SPAN) as f64;
+            // Each sample and the check between two samples need distinct parameters.
+            (compare_parameters(t - step, t) == Comparison::Less && compare_parameters(t, t + step) == Comparison::Less)
+                .then_some(width)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -891,6 +955,37 @@ mod tests {
         // Over less than a period the fit is open, as before.
         let (open, _) = fitted_offset(&cylinder, 2.0, region()).expect("fits");
         assert_eq!(open.periods(), (None, None));
+    }
+
+    #[test]
+    fn a_slope_change_gets_room_on_both_sides_without_splitting_a_smooth_quadratic() {
+        let spans = [-1., 0., 1.];
+        let smooth = |u: f64, v| Ok(Vec3::new(u, v, u * u));
+        assert_eq!(displaced_breaks(&spans, -1., 1., smooth).0, spans);
+        // The middle row carries the largest jump in the first derivative, twice the amplitude.
+        let amplitude = 5.;
+        let bent = |u: f64, v: f64| Ok(Vec3::new(u, v, u * u + amplitude * (1. - v * v) * u.abs()));
+        let (breaks, omitted) = displaced_breaks(&spans, -1., 1., bent);
+        assert!(omitted.is_empty());
+        let width = FIT_ACCURACY / (2. * amplitude);
+        assert_eq!(breaks.len(), 5);
+        for (&t, wanted) in breaks.iter().zip([-1., -width, 0., width, 1.]) {
+            assert!(pm_numerics::same_parameter(t, wanted), "{breaks:?}");
+        }
+        let (fit, error) = NurbsSurface::fit(breaks, vec![-1., 1.], [false; 2], bent).expect("a regular graph");
+        assert!(error <= FIT_ACCURACY);
+        for u in [-width, 0., width] {
+            assert!(fit.eval(u, 0.).coincides(bent(u, 0.).unwrap(), FIT_ACCURACY));
+        }
+    }
+
+    #[test]
+    fn the_fit_keeps_the_original_break_when_the_probe_or_the_new_spans_are_unresolved() {
+        let spans = [-1., 0., 1.];
+        let failed = |_: f64, _: f64| Err(SolveError::Singular);
+        assert_eq!(displaced_breaks(&spans, 0., 1., failed).0, spans);
+        let steep = |u: f64, v| Ok(Vec3::new(u, v, u.abs() / pm_numerics::PARAMETER_RESOLUTION));
+        assert_eq!(displaced_breaks(&spans, 0., 1., steep).0, spans);
     }
 
     #[test]

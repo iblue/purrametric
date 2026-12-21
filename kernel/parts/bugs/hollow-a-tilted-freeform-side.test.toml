@@ -1,0 +1,12 @@
+description = "Hollow the thickened sheet to 1 mm after tilting both end Faces."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 26575.224674755293
+area = 53835.30465911793
+centroid = [-8.174904382329009, -3.589286029053387, 4.927085469214042]

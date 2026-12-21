@@ -1,0 +1,12 @@
+description = "Hollow the same tilted end Faces to 2 mm. All four side walls must close."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 51642.152893259525
+area = 53015.27684429523
+centroid = [-8.071320562337753, -3.539656453286792, 4.68456226540486]
