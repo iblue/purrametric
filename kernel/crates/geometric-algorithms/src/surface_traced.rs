@@ -1078,14 +1078,16 @@ enum Meets {
 
 /// A crossing being resolved (see [`Search::crossing`]): its point, its four half directions with their zones s₀,
 /// the radius within which candidates are one with it, and its reach w₁, within which a branch passes it.
-struct CrossingAt {
+struct CrossingAt<'a> {
+    /// Ends already traced to this crossing before splitting any passing branches.
+    stopped: &'a [(usize, usize)],
     point: GuidePoint,
     halves: Vec<(Vec3, f64)>,
     radius: f64,
     reach: f64,
 }
 
-impl CrossingAt {
+impl CrossingAt<'_> {
     /// Per half direction, whether an end at the crossing runs along it, the ends leaving it along `leaving`: each end
     /// along a half of its own, the ends matched to the halves one to one with the least sum of the angles between
     /// them (the first such matching in the order of the halves); every half where there are as many ends as halves.
@@ -8054,6 +8056,7 @@ impl<'s> Search<'s> {
             return Err(IntersectionError::NotConverged(p.position));
         }
         let at = CrossingAt {
+            stopped: &c.ends,
             point: p,
             halves,
             radius,
@@ -8117,6 +8120,15 @@ impl<'s> Search<'s> {
                 _ => continue,
             };
             for (x, end) in pieces {
+                if split
+                    && !r.closed
+                    && c.ends
+                        .iter()
+                        .any(|&(i, e)| self.same_half(&branches[x], end, &branches[i], e))
+                {
+                    out.dropped.push(x);
+                    continue;
+                }
                 if let Some(d) = self.away(&branches[x], end, p.position) {
                     leaving.push(d);
                 }
@@ -8244,7 +8256,7 @@ impl<'s> Search<'s> {
         b: usize,
         meets: Meets,
         zones: [Option<TouchZone>; 2],
-        at: &CrossingAt,
+        at: &CrossingAt<'_>,
         out: &mut Resolved,
     ) -> Result<Vec<(usize, usize)>, IntersectionError> {
         let r = branches[b].clone();
@@ -8294,6 +8306,15 @@ impl<'s> Search<'s> {
             // is the foot of the guide on a, within the tolerance of b and no point of both surfaces: the seed is that
             // foot pulled onto both, as the seed of every start point is, and none where they do not cut across there.
             let end = usize::from(!at_crossing[0]);
+            if matches!(meets, Meets::Passes(_))
+                && !at_crossing[1 - end]
+                && at
+                    .stopped
+                    .iter()
+                    .any(|&(i, e)| self.same_half(&part, end, &branches[i], e))
+            {
+                continue;
+            }
             let seed = match self.node_away(&part, end, p.position, at.radius) {
                 Some(node) => node.point(),
                 None => {
@@ -8404,7 +8425,7 @@ impl<'s> Search<'s> {
     ///
     /// # Cost
     /// One projection per stretch: two more than places.
-    fn passes(&self, r: &Raw, t: f64, at: &CrossingAt) -> Vec<f64> {
+    fn passes(&self, r: &Raw, t: f64, at: &CrossingAt<'_>) -> Vec<f64> {
         let (lo, hi) = if r.closed { (t, t + (r.t1 - r.t0)) } else { (r.t0, r.t1) };
         let mut found = vec![t];
         let mut stretches = vec![(lo, t), (t, hi)];
@@ -8453,6 +8474,42 @@ impl<'s> Search<'s> {
         self.pair
             .correct(near, d, uv_a, uv_b)
             .map_err(|_| IntersectionError::NotConverged(near))
+    }
+
+    /// Whether a half of a trace passing a crossing covers a branch that stopped there. Their other
+    /// ends must agree in space and on both Surfaces, with the same end conditions. A regular seed
+    /// inside the half must lie on the stopped branch at the same places on both Surfaces.
+    ///
+    /// # Cost
+    /// Two end evaluations, then a correction and a projection only for matching ends.
+    fn same_half(&self, half: &Raw, end: usize, stopped: &Raw, at: usize) -> bool {
+        let (far, other) = (1 - end, 1 - at);
+        if half.traced.is_none()
+            || stopped.traced.is_none()
+            || half.contact != Contact::Transversal
+            || stopped.contact != Contact::Transversal
+            || half.ends[far] != stopped.ends[other]
+            || half.limits[far] != stopped.limits[other]
+            || half.uncertain[far] != stopped.uncertain[other]
+        {
+            return false;
+        }
+        let (p, q) = (end_point(half, far), end_point(stopped, other));
+        if !p.position.coincides(q.position, half.deviation + stopped.deviation) || !self.at_places(&p, q.uv_a, q.uv_b)
+        {
+            return false;
+        }
+        let t = (half.t0 + half.t1) / 2.0;
+        let middle = GuidePoint {
+            position: half.curve.eval(t),
+            uv_a: half.pcurve_a.eval(t),
+            uv_b: half.pcurve_b.eval(t),
+        };
+        let Some(seed) = self.seed(&middle) else {
+            return false;
+        };
+        self.at_places(&middle, seed.uv_a, seed.uv_b)
+            && foot_on_raw(stopped, seed.position, self.tol).is_some_and(|s| self.at_places_of(&seed, stopped, s))
     }
 
     /// The unit direction in which the piece `r` leaves the point `p` at its end `end` (0 its start, 1 its end):
@@ -10069,6 +10126,7 @@ mod tests {
             (Vec3::new(-c, s, 0.0), 1.0),
         ];
         let at = CrossingAt {
+            stopped: &[],
             point: GuidePoint {
                 position: Vec3::ZERO,
                 uv_a: Vec2::ZERO,
@@ -14015,6 +14073,23 @@ mod tests {
         );
         let steps = record.expect("recorded").counters.get(pm_trace::Counter::MarchingSteps);
         (value, steps)
+    }
+
+    #[test]
+    fn two_arcs_from_a_crossing_to_the_same_point_can_be_different_halves() {
+        let (cylinder, torus, region) = figure_eight();
+        let search = Search::new(&cylinder, &torus, &region, &Hints::default(), TOL).expect("a search");
+        let (lobe, _) = lobe_into_its_crossing();
+        let mid = (lobe.t0 + lobe.t1) / 2.0;
+        let mut arcs = vec![lobe];
+        split_at(&mut arcs, 0, mid, LOBE_JUNCTION, &mut Vec::new());
+        assert!(search.same_half(&arcs[0], 0, &arcs[0], 0));
+        assert!(search.same_half(&arcs[1], 1, &arcs[1], 1));
+        assert!(!search.same_half(&arcs[0], 0, &arcs[1], 1));
+        assert!(!search.same_half(&arcs[1], 1, &arcs[0], 0));
+        let mut separate = arcs[0].clone();
+        separate.ends[1] = None;
+        assert!(!search.same_half(&arcs[0], 0, &separate, 0));
     }
 
     #[test]

@@ -1,0 +1,12 @@
+description = "Unite a filleted quarter-twist Sweep with its mirror where some traces pass a crossing and others stop."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 48
+edges = 108
+vertices = 60
+genus = 1
+volume = 7093275.656299726
+area = 328614.9435630123
+centroid = [0.0000000021411085985467593, -177.7000089619527, 0.00000000011852918427713823]

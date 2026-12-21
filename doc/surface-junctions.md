@@ -21,6 +21,17 @@ A transverse branch beside the crest of the gap can be much longer than the stre
 
 ## Rebuilding and imprinting
 
+A trace from one side may stop at the crossing while a trace from the opposite side passes it. The two traces then share an arm. Count each arm once before assigning outgoing directions, both when splitting an exact passage and when rebuilding one inside the touch zone. A stopped branch retains its original seed and takes precedence over the same arm recovered by splitting a longer trace.
+
+| Evidence for a half of a passing trace | Action |
+|---|---|
+| Both ends run into the crossing, or either trace lacks a transverse guide | Keep the piece |
+| The far ends have different junctions, limits, uncertain regions, positions or places on either Surface | Keep the piece |
+| The middle cannot be corrected to a regular seed at the same places, or that seed does not lie on the stopped branch on both Surfaces | Keep the piece |
+| All tests agree | Omit the repeated arm |
+
+Each comparison uses two endpoint evaluations after checking the end conditions. Matching ends require one correction and at most one projection. The comparison borrows the existing list of ends at the crossing.
+
 A branch can leave the junction and return to it. When one end is rebuilt, the other may still need a new trace. A trace from a seed already covered by a different rebuilt branch duplicates it. The same branch at its other end stays eligible for rebuilding. The search stores one index per rebuilt branch and compares each candidate seed with at most that many Curves.
 
 A trace can stop short inside a zone of tangency. The branch then identifies the junction it approaches. Before creating an Edge for imprinting, test the endpoint against the actual event. A distance beyond the sum of the local Curve and event tolerances gives a convergence error. This requires at most two additional Curve evaluations per open branch.
