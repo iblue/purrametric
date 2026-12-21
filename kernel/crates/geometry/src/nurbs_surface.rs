@@ -309,6 +309,9 @@ pub struct NurbsSurface {
     points: Vec<Vec3>,
     weights: Vec<f64>,
     core: Domain,
+    /// Polynomial sides where the first two control rows each reduce to a point. The normal
+    /// numerator has a second factor of the distance from that side, verified at construction.
+    second_order_poles: [bool; 4],
     transitions: [[Option<f64>; 2]; 2],
     regular: Cache<RegularRange>,
     /// Per pair of knot intervals what the bounds over a region take from it, its piece in Bernstein form, the values
@@ -555,6 +558,19 @@ impl NurbsSurface {
             poles[SurfaceSide::VMin.index()] = one_point(&points, (0..nu).map(|i| i * nv));
             poles[SurfaceSide::VMax.index()] = one_point(&points, (0..nu).map(|i| i * nv + nv - 1));
         }
+        // A constant inner row makes the transverse derivative constant along a collapsed side.
+        // With weights the quotient can still vary along that side.
+        let mut second_order_poles = [false; 4];
+        if weights.is_empty() {
+            if u_knots.degree() >= 2 {
+                second_order_poles[0] = poles[0] && one_point(&points, nv..2 * nv);
+                second_order_poles[1] = poles[1] && one_point(&points, (nu - 2) * nv..(nu - 1) * nv);
+            }
+            if v_knots.degree() >= 2 {
+                second_order_poles[2] = poles[2] && one_point(&points, (0..nu).map(|i| i * nv + 1));
+                second_order_poles[3] = poles[3] && one_point(&points, (0..nu).map(|i| i * nv + nv - 2));
+            }
+        }
         let transitions = [
             transitions(&u_knots, [poles[0], poles[1]]),
             transitions(&v_knots, [poles[2], poles[3]]),
@@ -569,6 +585,7 @@ impl NurbsSurface {
             points,
             weights,
             core,
+            second_order_poles,
             transitions,
             regular: Cache::new(),
             spans: Cache::new(),
@@ -1728,7 +1745,14 @@ impl NurbsSurface {
 
     /// The coefficients of the numerator of the normal over the pieces.
     fn normals(&self, patch: &Patch) -> NormalBuffer {
-        patch.normal_coefficients(self.touched_poles(patch))
+        let poles = self.touched_poles(patch);
+        let mut normals = patch.normal_coefficients(poles);
+        for side in SurfaceSide::ALL {
+            if poles[side.index()] && self.second_order_poles[side.index()] {
+                normals.divide_pole(side);
+            }
+        }
+        normals
     }
 
     /// The coefficients of the numerator of the normal over the parts of the pieces `pu` × `pv`: those over the whole
@@ -1763,6 +1787,7 @@ impl NurbsSurface {
             self.u_knots == known.u_knots
                 && self.v_knots == known.v_knots
                 && (0..4).all(|side| self.pole(side) == known.pole(side))
+                && self.second_order_poles == known.second_order_poles
                 && self.weights.is_empty() == known.weights.is_empty()
         });
         let (p, q) = (self.u_knots.degree(), self.v_knots.degree());
@@ -2399,7 +2424,9 @@ impl SurfaceEval for NurbsSurface {
 
     /// S_u × S_v normalized; on a side with a pole, where it vanishes (up to the rounding of the sum of the basis
     /// functions, so decided by the parameter, not by the length), the limit along the parameter line into the pole:
-    /// VMin S_uv × S_v, VMax −(S_uv × S_v), UMin S_u × S_uv, UMax −(S_u × S_uv).
+    /// VMin S_uv × S_v, VMax −(S_uv × S_v), UMin S_u × S_uv, UMax −(S_u × S_uv). Where the first
+    /// two rows collapse, S_uv vanishes too. The squared distance has the same sign at either end,
+    /// giving S_uvv × S_v on a v side and S_u × S_uuv on a u side.
     fn normal(&self, u: f64, v: f64) -> Vec3 {
         let (ulo, uhi) = self.u_knots.range();
         let (vlo, vhi) = self.v_knots.range();
@@ -2425,8 +2452,15 @@ impl SurfaceEval for NurbsSurface {
                 .normal()
                 .expect("a NURBS surface is regular off its poles");
         }
-        let d = self.derivatives(u, v, 2);
-        let limit = if on_pole[2] {
+        let second_order = (0..4).find(|&side| on_pole[side] && self.second_order_poles[side]);
+        let d = self.derivatives(u, v, if second_order.is_some() { 3 } else { 2 });
+        let limit = if let Some(side) = second_order {
+            if side == SurfaceSide::VMin.index() || side == SurfaceSide::VMax.index() {
+                d.at(1, 2).cross(d.at(0, 1))
+            } else {
+                d.at(1, 0).cross(d.at(2, 1))
+            }
+        } else if on_pole[2] {
             d.at(1, 1).cross(d.at(0, 1))
         } else if on_pole[3] {
             d.at(0, 1).cross(d.at(1, 1))
@@ -2876,6 +2910,7 @@ impl SurfaceEval for NurbsSurface {
             points: self.points.iter().map(|&p| t.apply_point(p)).collect(),
             weights: self.weights.clone(),
             core: self.core,
+            second_order_poles: self.second_order_poles,
             transitions: self.transitions,
             regular: match self.regular.get() {
                 Some(&r) => Cache::with_value(r),

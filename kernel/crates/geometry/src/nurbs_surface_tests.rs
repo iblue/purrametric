@@ -1738,3 +1738,46 @@ fn the_controls_of_a_row_are_those_its_pieces_are_made_of() {
     assert_eq!(row(&moved(2)), row(&tube));
     assert_ne!(row(&moved(4)), row(&tube));
 }
+
+/// S(s,t) = (s, t s², s²), with the pole placed on each of the four sides in turn.
+#[test]
+fn the_normal_at_a_second_order_pole_follows_the_first_varying_row() {
+    for swap in [false, true] {
+        for reverse in [false, true] {
+            let mut rows = [
+                [Vec3::ZERO; 2],
+                [Vec3::X * 0.5; 2],
+                [Vec3::X + Vec3::Z, Vec3::new(1.0, 1.0, 1.0)],
+            ];
+            if reverse {
+                rows.reverse();
+            }
+            let surface = if swap {
+                let net = [0, 1].into_iter().flat_map(|j| rows.map(|row| row[j])).collect();
+                NurbsSurface::new(clamped(1, &[]), clamped(2, &[]), net, vec![])
+            } else {
+                NurbsSurface::new(
+                    clamped(2, &[]),
+                    clamped(1, &[]),
+                    rows.into_iter().flatten().collect(),
+                    vec![],
+                )
+            }
+            .expect("a regular surface up to the collapsed side");
+            for s in [0.0, 0.125, 1.0] {
+                let a = if reverse { 1.0 - s } else { s };
+                let (u, v) = if swap { (0.5, a) } else { (a, 0.5) };
+                let normal = Vec3::new(-2.0 * s, 0.0, 1.0).normalized().expect("unit z component");
+                let expected = if swap == reverse { normal } else { -normal };
+                assert!((surface.normal(u, v) - expected).length() < 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pole_with_both_derivatives_zero_still_fails_the_regularity_proof() {
+    let points = vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::X, Vec3::Y];
+    let surface = NurbsSurface::new(clamped(2, &[]), clamped(1, &[]), points, vec![]);
+    assert!(matches!(surface, Err(NurbsError::Singular(_))));
+}

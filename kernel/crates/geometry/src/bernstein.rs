@@ -2708,7 +2708,7 @@ impl NormalBuffer {
     /// Divides the factor of a pole out: at VMin, with n the degree in v, m_{k, l−1} = n / l · c_{k, l} for l = 1 … n,
     /// because b_l^n(t) = n / l · t · b_{l−1}^{n−1}(t); at VMax m_{k, l} = n / (n − l) · c_{k, l} for l = 0 … n − 1,
     /// because b_l^n(t) = n / (n − l) · (1 − t) · b_l^{n−1}(t); in u likewise.
-    fn divide_pole(&mut self, side: SurfaceSide) {
+    pub(crate) fn divide_pole(&mut self, side: SurfaceSide) {
         let (nu, nv) = (self.degree_u, self.degree_v);
         match side {
             SurfaceSide::VMin | SurfaceSide::VMax => {
