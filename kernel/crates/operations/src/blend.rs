@@ -21,8 +21,12 @@
 //! arc in which the floor caps a convex round at the foot of a web) and, where the options ask for the body as the
 //! rounds leave it ([`Propagation`]), over every edge that continues them tangentially now. A single round whose sewing finds no closed faces
 //! may be run again in rounds of its own: chains of different convexity, or a chain on a surface it shares with another
-//! ([`plain_blend`]). Where it still fails on an older round in the way of its ball, that round is taken out and built
+//! ([`arranged`]). Where it still fails on an older round in the way of its ball, that round is taken out and built
 //! again after the new one, as one more round ([`reblend`]).
+//!
+//! The faces of a blend record the call that built them ([`BlendCall`]): its number among those of the body, how its
+//! corners were to be, what was to happen at an overflow, and which convexity went first. A blend taken out of a body
+//! is built again by the same procedure as that same call ([`blend_again`]), so that it decides what it decided.
 //!
 //! The Body keeps its ID and name. The operation retains the input World until the final round succeeds.
 //! Every failed attempt leaves the caller with that same version, including after partial writes in sewing.
@@ -118,15 +122,16 @@ use pm_geometry::{CurveEval, SectionStop};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
 use pm_oriented_geometry::OrientedFaceRef;
-use pm_topology::{BodyId, CheckScope, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, World};
+use pm_topology::{BlendCall, BodyId, CheckScope, EdgeId, EdgeRef, FaceId, LaneRef, VertexId, World};
+pub use pm_topology::{CornerStyle, MixedOrder, OverflowPolicy};
 
 use crate::EdgePieces;
 pub use course::{Control, ControlPlace, ControlRef, CourseKind, CourseMarker, SectionCourses, Transition};
 use definition::Chain;
 use pm_trace::{Counter, Module, Span, Trace};
 pub(crate) use reblend::{
-    BandChain, Joint, JointNames, LeftLane, SHARP_EDGE_REACH, Spine, Unblended, left_lanes, paths_of, readable_at_ends,
-    unblend, unblend_beside,
+    BandChain, Joint, JointNames, LeftLane, SHARP_EDGE_REACH, Spine, Unblended, calls, left_lanes, paths_of,
+    readable_at_ends, unblend, unblend_beside,
 };
 pub(crate) use sheet::centre_side;
 use stitch::Sewn;
@@ -252,6 +257,34 @@ pub struct BlendOptions {
     pub notch_beyond: bool,
     /// What happens to older rounds in the way of the ball ([`reblend`]).
     pub older_rounds: OlderRounds,
+    /// The number the faces of the blend record as that of their call ([`BlendCall::number`]): 0 for a new call, which
+    /// gets the number after the highest in the body; for a call made again the number it had, which it keeps.
+    pub call: u32,
+}
+
+impl BlendOptions {
+    /// What the faces of a blend with these options record of its call.
+    fn recorded(&self) -> BlendCall {
+        BlendCall {
+            number: self.call,
+            corner: self.corner,
+            overflow: self.overflow,
+            order: self.order,
+        }
+    }
+
+    /// The options that build the blends of `call` again on their edges: its own, along the edges given and those the
+    /// blends built with them create.
+    fn again(call: BlendCall) -> BlendOptions {
+        BlendOptions {
+            propagation: Propagation::None,
+            corner: call.corner,
+            order: call.order,
+            overflow: call.overflow,
+            call: call.number,
+            ..BlendOptions::default()
+        }
+    }
 }
 
 /// What a blend does with an older round in the way of its ball.
@@ -285,68 +318,7 @@ impl Default for BlendOptions {
             no_roll_edges: Vec::new(),
             notch_beyond: false,
             older_rounds: OlderRounds::RebuildOnFailure,
-        }
-    }
-}
-
-/// The treatment of a corner at which all edges are blended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CornerStyle {
-    /// A corner face, G1 to all neighbours: a sphere where one fits.
-    Smooth,
-    /// The blends cut each other pairwise, the corner stays sharp.
-    Mitre,
-}
-
-/// The order of the two rounds where chains of different convexity meet at a vertex or their strips overlap: a corner
-/// of mixed convexity has no unique result, and the order decides it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum MixedOrder {
-    /// At a vertex with three blended edges first the one of the deviating convexity (the single concave edge at the
-    /// corner of a box, the single convex edge at the foot of a web); where vertices disagree or none has a
-    /// minority, as [`MixedOrder::ConvexFirst`]. A missing closure or an unresolved section at a
-    /// mixed corner allows the other order on the same sharp Edges. A proven size limit stands.
-    #[default]
-    MinorityFirst,
-    /// The convex chains first.
-    ConvexFirst,
-    /// The concave chains first.
-    ConcaveFirst,
-}
-
-impl MixedOrder {
-    /// Whether the convex chains go first where no vertex has a minority: for every order but
-    /// [`MixedOrder::ConcaveFirst`].
-    pub fn convex_first(self) -> bool {
-        self != MixedOrder::ConcaveFirst
-    }
-}
-
-/// The allowed resolutions of an overflow of a contact curve over an edge of its support.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OverflowPolicy {
-    /// Cliff edge allowed: the ball rolls along the overflowed edge, which stays.
-    pub cliff: bool,
-    /// Notch allowed: the blend runs on along the continuation of its support, and the face behind the edge grows or
-    /// shrinks up to it.
-    pub notch: bool,
-    /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch. Where none can be
-    /// built the blend notches if `notch` allows it, and fails with [`BlendError::Overflow`] otherwise. The end of a
-    /// chain is no overflowed edge: the faces there end the blend, as without this option.
-    pub keep: bool,
-    /// Also a smooth edge to an older round of the opposite convexity stays, onto which the ball could roll on. For the
-    /// caller whose blend does not close with the ball on that round.
-    pub keep_before_rounds: bool,
-}
-
-impl Default for OverflowPolicy {
-    /// Both allowed, as in the documentation.
-    fn default() -> OverflowPolicy {
-        OverflowPolicy {
-            cliff: true,
-            notch: true,
-            keep: false,
-            keep_before_rounds: false,
+            call: BlendCall::UNKNOWN.number,
         }
     }
 }
@@ -839,6 +811,14 @@ fn blend_rounds(
         if options.older_rounds == OlderRounds::Rebuild && !world.body(body).faces().any(|f| f.blend().is_some()) {
             return Err(BlendFailure::unexplained(no_older_round(world, specs)));
         }
+        let options = BlendOptions {
+            call: if options.call == BlendCall::UNKNOWN.number {
+                next_call(world, body)
+            } else {
+                options.call
+            },
+            ..options
+        };
         // Phase A splits the edges where the blend runs out inside them: from here on the body is that of `defined`,
         // whose pieces keep the names of their edges, and a failure names the edges of the input again.
         let mut splits = Vec::new();
@@ -903,8 +883,8 @@ fn blend_rounds(
         // Chains of different convexity that neither share a vertex nor overlap in their strips go in one round; their
         // sheets may still meet where the wedge of one holds an edge of the other. Where the sewing of that round finds
         // no closed faces (`BlendError::is_unsewn`), the two rounds decide as they do for a corner of mixed convexity,
-        // the given order first ([`plain_blend`]).
-        let error = match plain_blend(world, body, &pieces, &options, &chains, &defined, &mut name, met) {
+        // the given order first ([`arranged`]).
+        let error = match arranged(world, body, &pieces, &options, (&chains, &[]), &defined, &mut name, met) {
             Ok(result) => return Ok(result),
             Err(error) => error,
         };
@@ -919,6 +899,21 @@ fn blend_rounds(
         }
         Err(failure(error, &rounds))
     })
+}
+
+/// The number of a new call on `body` ([`BlendCall::number`]): the one after the highest its blends record, so that a
+/// blend has a number at least as high as those it stands on.
+///
+/// # Cost
+/// O(faces of the body).
+fn next_call(world: &World, body: BodyId) -> u32 {
+    let highest = world
+        .body(body)
+        .faces()
+        .filter_map(|f| f.blend()?.call())
+        .map(|call| call.number)
+        .max();
+    highest.unwrap_or(BlendCall::UNKNOWN.number) + 1
 }
 
 /// The chains of `specs` with every edge replaced by the pieces that `splits` split it into, in the direction of its
@@ -963,26 +958,45 @@ fn no_older_round(world: &World, specs: &[BlendChainSpec]) -> BlendError {
     ))
 }
 
-/// The rounds of the blend on the body as it is, in the arrangements that may close it; `met` notes what the passes of
-/// phase B met ([`phase_b`]).
+/// Builds the blends of a call, the only place that decides which of its chains are built together and in which order:
+/// for a new blend, for the blends of a call built again on another solid ([`blend_again`]), and with older rounds
+/// built again after the call ([`re_blend`]).
+///
+/// The first arrangement is the one the chains ask for ([`definition::rounds`]). Where it fails, the arrangements of
+/// the same chains that may close it follow, each from the same sharp edges: the other order of the convexities, chains
+/// of both convexities apart, chains on a common surface apart, one of two chamfers at a crease before the other. The
+/// first failure stands where none closes.
+///
+/// # Parameters
+/// - `specs`: the edges the call must keep, on `input` ([`second_round`]).
+/// - `chains`: the chains of the call on `input`, and the rounds built after them in every arrangement.
+/// - `input`: `world` as it is on the way in, whose cells `name` is asked for.
+/// - `met`: notes what the passes of phase B met ([`phase_b`]).
 ///
 /// # Errors
-/// Those of [`blend`].
+/// Those of [`blend`]. The world is a working copy then, in no meaningful state.
+///
+/// # Cost
+/// One run of the rounds, and one per further arrangement after a failure: at most two.
 #[allow(
     clippy::too_many_arguments,
     reason = "the inputs of the blend, and what its passes met"
 )]
-fn plain_blend(
+fn arranged<N: FnMut(&World, BlendCell) -> Option<Name>>(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
     options: &BlendOptions,
-    chains: &[Chain],
+    (chains, after): (&[Chain], &[Round]),
     input: &World,
-    name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+    name: &mut N,
     met: &Met,
 ) -> Result<BlendResult, BlendError> {
-    let interrupted = interrupted::Interrupted::find(input, body, chains, options);
+    // A rim restored beside a cut takes the place of the whole call, with nothing built after it.
+    let interrupted = match after {
+        [] => interrupted::Interrupted::find(input, body, chains, options),
+        [_, ..] => None,
+    };
     // With only surface continuation requested, use the common band as soon
     // as it spans the cut. Where the cut still separates the two rounds,
     // each has its own end on the cutting Face.
@@ -995,21 +1009,15 @@ fn plain_blend(
         return Ok(result);
     }
     let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
-    let rounds = definition::rounds(world, chains.to_vec(), options.order);
-    let single = rounds.len() == 1;
-    let reverse = (!single && options.order == MixedOrder::MinorityFirst).then(|| !rounds[0][0].convex);
+    let own = definition::rounds(world, chains.to_vec(), options.order);
+    let single = own.len() == 1;
+    let reverse = (!single && options.order == MixedOrder::MinorityFirst).then(|| !own[0][0].convex);
     let mut on_common_surface = None;
-    let first = run_rounds(
-        world,
-        body,
-        specs,
-        options,
-        Rounds::of_the_call(rounds),
-        input,
-        name,
-        &mut on_common_surface,
-        met,
-    );
+    let build = |world: &mut World, own: Vec<Vec<Chain>>, name: &mut N, common: &mut Option<BTreeSet<usize>>| {
+        let rounds = Round::of_call(own, options).into_iter().chain(after.iter().cloned());
+        run_rounds(world, body, specs, rounds.collect(), input, name, common, met)
+    };
+    let first = build(world, own, name, &mut on_common_surface);
     let error = match first {
         Ok(result) => {
             let Some(crossing) = interrupted.as_ref().and_then(|rim| rim.crossed(input, world, body)) else {
@@ -1027,38 +1035,24 @@ fn plain_blend(
         *world = trial;
         return Ok(result);
     }
-    let mut retry = |rounds| {
-        *world = input.clone();
-        run_rounds(
-            world,
-            body,
-            specs,
-            options,
-            Rounds::of_the_call(rounds),
-            input,
-            name,
-            &mut None,
-            met,
-        )
-    };
+    let mut arrangements: Vec<Vec<Vec<Chain>>> = Vec::new();
     if (reverse.is_some() && error.missing_join()) || (mixed && single && error.is_unsewn()) {
         // A joint missed in one order can lie on the band cut by the other. Only a single simultaneous
         // round leaves both orders untried.
         let preferred = options.order.convex_first();
-        let attempts = if single {
-            &[preferred, !preferred][..]
-        } else {
-            reverse.as_slice()
+        let orders = match reverse {
+            Some(convex_first) => vec![convex_first],
+            None => vec![preferred, !preferred],
         };
-        for &first_convex in attempts {
-            if let Ok(result) = retry(definition::split_rounds(chains.to_vec(), first_convex)) {
-                return Ok(result);
-            }
-        }
+        arrangements.extend(
+            orders
+                .into_iter()
+                .map(|convex_first| definition::split_rounds(chains.to_vec(), convex_first)),
+        );
     } else if single {
         // Separate overlapping components on a common Surface, or let each side of a missing
         // Chamfer mitre in turn supply the end Face for the other side.
-        let attempts: Vec<BTreeSet<usize>> = match error {
+        let alone: Vec<BTreeSet<usize>> = match error {
             BlendError::Unsupported(BlendUnsupported::Crease(v)) => definition::chamfer_pair(input, chains, v)
                 .into_iter()
                 .flatten()
@@ -1067,25 +1061,19 @@ fn plain_blend(
             _ if error.is_unsewn() => on_common_surface.into_iter().collect(),
             _ => Vec::new(),
         };
-        if attempts.is_empty() {
-            return Err(error);
+        arrangements.extend(alone.into_iter().map(|alone| {
+            let (first, rest): (Vec<_>, Vec<_>) = chains.iter().enumerate().partition(|(i, _)| alone.contains(i));
+            [first, rest]
+                .into_iter()
+                .map(|round| round.into_iter().map(|(_, chain)| chain.clone()).collect())
+                .collect()
+        }));
+    }
+    for arrangement in arrangements {
+        *world = input.clone();
+        if let Ok(result) = build(world, arrangement, name, &mut None) {
+            return Ok(result);
         }
-        for alone in attempts {
-            let mut first = Vec::new();
-            let mut rest = Vec::new();
-            for (i, chain) in chains.iter().enumerate() {
-                if alone.contains(&i) {
-                    first.push(chain.clone());
-                } else {
-                    rest.push(chain.clone());
-                }
-            }
-            if let Ok(result) = retry(vec![first, rest]) {
-                return Ok(result);
-            }
-        }
-    } else {
-        return Err(error);
     }
     *world = input.clone();
     Err(error)
@@ -1147,27 +1135,27 @@ fn re_blend(
         return None;
     }
     let alive = as_pieces(&alive, &splits);
-    let mut order = definition::rounds(world, new, options.order);
-    let own = order.len();
-    let spine_of = spine_rounds(
-        world,
-        body,
-        &unblended.spines,
-        // The rounds of the call come first here: an older round follows what they created by its lineage.
-        (&BTreeSet::new(), options.propagation.kink()),
-        &mut splits,
-        &mut order,
-    )
-    .ok()?;
+    // The older calls follow the new one, in their order, and their numbers with them.
+    let mut after = Vec::new();
+    let mut spine_of = BTreeMap::new();
+    let spines: Vec<&reblend::Spine> = unblended.spines.iter().collect();
+    // Rounds taken out at once stand on none of each other.
+    for (number, call) in (options.call + 1..).zip(reblend::calls(&spines, |_| Vec::new())) {
+        let again = BlendOptions {
+            notch_beyond: options.notch_beyond,
+            call: number,
+            ..BlendOptions::again(call[0].call)
+        };
+        let along = (&BTreeSet::new(), again.propagation.kink());
+        let chains = spine_chains(world, body, &call, along, &mut splits, &mut spine_of).ok()?;
+        after.extend(Round::of_call(definition::rounds(world, chains, again.order), &again));
+    }
     let bare = world.clone();
     // A corner face or an end face in the place of one taken out keeps its name.
     let joints = unblended.joint_names();
     let mut named = |at: &World, cell: BlendCell| match cell {
         BlendCell::Blend(e) => match spine_of.get(&e) {
-            Some(&k) => {
-                let spine = &unblended.spines[k];
-                spine.name_of_piece(&bare, &sharp, e).or_else(|| spine.name.clone())
-            }
+            Some(&spine) => spine.name_of_piece(&bare, &sharp, e).or_else(|| spine.name.clone()),
             None => name(at, cell),
         },
         BlendCell::Corner(v) => match (joints.corners.get(&v), unblended.vertices.get(&v)) {
@@ -1176,9 +1164,7 @@ fn re_blend(
             (None, None) => name(at, cell),
         },
         BlendCell::End(e, v) => {
-            let kept = spine_of
-                .get(&e)
-                .and_then(|&k| joints.ends.get(&(v, unblended.spines[k].round)));
+            let kept = spine_of.get(&e).and_then(|spine| joints.ends.get(&(v, spine.round)));
             match (kept, end_in_input(input, &unblended.vertices, e, v)) {
                 (Some(kept), _) => Some(kept.clone()),
                 (None, Some(end)) => name(input, end),
@@ -1186,35 +1172,21 @@ fn re_blend(
             }
         }
     };
-    let result = run_rounds(
-        world,
-        body,
-        &alive,
-        options,
-        Rounds { rounds: order, own },
-        &bare,
-        &mut named,
-        &mut None,
-        met,
-    )
-    .ok()?;
+    let result = arranged(world, body, &alive, options, (&new, &after), &bare, &mut named, met).ok()?;
     reblend::name_parts(world, input, &result.faces, &unblended.spines);
     merge_passed_vertices(world, body, input);
     Some(result)
 }
 
-/// The rounds that build the blends of `spines` again, appended to `order` after the rounds already there: one round
-/// per cross section, in the order in which `spines` first name it (the larger first, as [`reblend::unblend`] sorts
-/// them), every spine a chain of its own along its edges and, beyond them, along the edges of `created` that
-/// continue it tangentially (over kinks up to `kink`, which also holds for the joints of its own edges), with its
-/// section as that chain takes it ([`reblend::Spine::section_along_edges`]). The closed edge of a closed run
-/// becomes a ring again first where it can ([`reblend::Spine::close_into_ring`]).
-/// The order of the rounds of a body is not recorded in it, and a ball rolls on over a larger round where it cannot
-/// over a smaller one. Phase A splits an edge where a blend runs out inside it; the splits are appended to `splits`.
+/// The chains of the blends `call`, spines of one call ([`reblend::calls`]), on their edges: every spine a chain of its
+/// own along its edges and, beyond them, along the edges of `created` that continue it tangentially (over kinks up to
+/// `kink`, which also holds for the joints of its own edges), with its section as that chain takes it
+/// ([`reblend::Spine::section_along_edges`]). The closed edge of a closed run becomes a ring again first where it can
+/// ([`reblend::Spine::close_into_ring`]). Phase A splits an edge where a blend runs out inside it; the splits are
+/// appended to `splits`.
 ///
-/// # Returns
-/// Per edge of the chains (the edges of the spines, or their pieces after the splits, and the edges of `created` a
-/// chain goes on along) the index of its spine in `spines`: what names a face of the blend of that edge. An edge of
+/// `spine_of` receives per edge of the chains (the edges of the spines, or their pieces after the splits, and the
+/// edges of `created` a chain goes on along) its spine: what names a face of the blend of that edge. An edge of
 /// `created` has the spine of the edge of its chain nearest before it in the order of the chain, or else after it.
 ///
 /// # Errors
@@ -1222,71 +1194,50 @@ fn re_blend(
 /// supports meet smoothly.
 ///
 /// # Cost
-/// Phase A for the edges of the spines, one call per cross section.
-fn spine_rounds(
+/// Phase A for the edges of the spines.
+fn spine_chains<'s>(
     world: &mut World,
     body: BodyId,
-    spines: &[reblend::Spine],
+    call: &[&'s reblend::Spine],
     (created, kink): (&BTreeSet<EdgeId>, f64),
     splits: &mut Vec<EdgePieces>,
-    order: &mut Vec<Vec<Chain>>,
-) -> Result<BTreeMap<EdgeId, usize>, BlendError> {
-    for spine in spines {
+    spine_of: &mut BTreeMap<EdgeId, &'s reblend::Spine>,
+) -> Result<Vec<Chain>, BlendError> {
+    for spine in call {
         spine.close_into_ring(world);
     }
-    let along: Vec<Arc<BlendSection>> = spines.iter().map(|s| s.section_along_edges(world)).collect();
-    let mut sections: Vec<Arc<BlendSection>> = Vec::new();
-    for section in &along {
-        if !sections.contains(section) {
-            sections.push(section.clone());
+    let mut specs = Vec::with_capacity(call.len());
+    for &spine in call {
+        spine_of.extend(spine.edges.iter().map(|&e| (e, spine)));
+        specs.push(BlendChainSpec {
+            edges: spine.edges.clone(),
+            section: spine.section_along_edges(world),
+            skip_unblendable: false,
+            courses: spine.section_courses(world),
+        });
+    }
+    let before = splits.len();
+    let chains = definition::chains(world, body, &specs, (|e: EdgeId| created.contains(&e), kink), splits)?;
+    for split in &splits[before..] {
+        if let Some(&spine) = spine_of.get(&split.edge) {
+            spine_of.extend(split.pieces.iter().map(|&piece| (piece, spine)));
         }
     }
-    let mut spine_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
-    for (k, spine) in spines.iter().enumerate() {
-        for &e in &spine.edges {
-            spine_of.insert(e, k);
-        }
-    }
-    for section in sections {
-        let spec: Vec<BlendChainSpec> = spines
+    for chain in &chains {
+        let known = |e: &EdgeId| spine_of.get(e).copied();
+        let continued: Vec<(EdgeId, &reblend::Spine)> = chain
+            .edges
             .iter()
-            .zip(&along)
-            .filter(|(_, s)| **s == section)
-            .map(|(s, _)| BlendChainSpec {
-                edges: s.edges.clone(),
-                section: section.clone(),
-                skip_unblendable: false,
-                courses: s.section_courses(world),
+            .enumerate()
+            .filter(|(_, e)| !spine_of.contains_key(e))
+            .filter_map(|(at, &e)| {
+                let before = chain.edges[..at].iter().rev().find_map(known);
+                Some((e, before.or_else(|| chain.edges[at..].iter().find_map(known))?))
             })
             .collect();
-        let along_created = (|e: EdgeId| created.contains(&e), kink);
-        let before = splits.len();
-        let chains = definition::chains(world, body, &spec, along_created, splits)?;
-        for split in &splits[before..] {
-            if let Some(&k) = spine_of.get(&split.edge) {
-                for &piece in &split.pieces {
-                    spine_of.insert(piece, k);
-                }
-            }
-        }
-        for chain in &chains {
-            let known = |e: &EdgeId| spine_of.get(e).copied();
-            let continued: Vec<(EdgeId, usize)> = chain
-                .edges
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| !spine_of.contains_key(e))
-                .filter_map(|(at, &e)| {
-                    let before = chain.edges[..at].iter().rev().find_map(known);
-                    let k = before.or_else(|| chain.edges[at..].iter().find_map(known))?;
-                    Some((e, k))
-                })
-                .collect();
-            spine_of.extend(continued);
-        }
-        order.push(chains);
+        spine_of.extend(continued);
     }
-    Ok(spine_of)
+    Ok(chains)
 }
 
 /// Merges the edges at every vertex of `body` that `input` does not have and that lies between two pieces of one
@@ -1304,36 +1255,37 @@ fn merge_passed_vertices(world: &mut World, body: BodyId, input: &World) {
     }
 }
 
-/// Builds the blends `spines` again on `body`, which no longer has them: the blends a local operation took out
-/// ([`reblend::unblend`]) on the sharp edges between their supports in its result. One round per cross section, in the
-/// order of `spines` ([`spine_rounds`]), each blend along its own edges and, like a later round of one blend, on
-/// along the tangential edges that the blends built before it for the same solid created (`created`), with the
-/// corners and ends the features build: where the blends of one round meet at a vertex whose edges they all are, the
-/// corner face the blend makes
-/// there, and an end face where nothing caps a blend. Every face of the blend of a spine carries the name of the
-/// spine: the face along its edges, and a corner face or an end face where none was taken out; a face of the run of a
-/// course the name of the face of the old run at its place ([`reblend::name_parts`]); a corner face or an end face in
-/// the place of one taken out its name (`joints`). The namer at the end of the feature tells apart faces of one name.
+/// Builds the blends `spines` of one call again on `body`, which no longer has them: blends a local operation took out
+/// ([`reblend::unblend`]), on the sharp edges between their supports in its result. They are built as the call that
+/// built them was ([`arranged`]), with what they record of it ([`BlendCall`]): the same corners, the same policy of
+/// overflows and the same order at the corners of both convexities, each blend along its own edges and, like a later
+/// round of one blend, on along the tangential edges that the calls before it created (`created`). Where the recorded
+/// order fails on this body, the call is arranged anew, as a new blend of its edges. Every face of the blend of a spine
+/// carries the name of the spine: the face along its edges, and a corner face or an end face where none was taken out;
+/// a face of the run of a course the name of the face of the old run at its place ([`reblend::name_parts`]); a corner
+/// face or an end face in the place of one taken out its name (`joints`). The namer at the end of the feature tells
+/// apart faces of one name.
 ///
 /// # Parameters
 /// - `world`: the world of `body`, changed in place.
 /// - `body`: the solid.
-/// - `spines`: the blends to build, each on its edges of `body`, the larger first.
+/// - `spines`: the blends to build, each on its edges of `body`.
 /// - `joints`: the names of the corner faces and end faces taken out, at the vertices of `body` where they were.
-/// - `created`: the edges of the faces that earlier calls built on `body` for the same blends taken out, those of the
-///   layers below: the edges those rounds created, which no spine could name.
+/// - `created`: the edges of the faces that earlier calls built on `body` for the same blends taken out: the edges
+///   those calls created, which no spine could name.
 ///
 /// # Returns
 /// The new faces of the blend ([`BlendResult`]).
 ///
 /// # Preconditions
-/// The edges of every spine are edges of `body`; no edge is in two spines; every spine has a name.
+/// `spines` is not empty and its spines record one call ([`reblend::calls`]); their edges are edges of `body`; no edge
+/// is in two spines; every spine has a name.
 ///
 /// # Errors
 /// Those of [`crate::OperationsWorld::blend`]. The world is a working copy then, in no meaningful state.
 ///
 /// # Cost
-/// That of a blend of the edges of the spines, in one round per cross section.
+/// That of a blend of the edges of the spines; twice where the recorded order fails.
 pub(crate) fn blend_again(
     world: &mut World,
     body: BodyId,
@@ -1341,99 +1293,61 @@ pub(crate) fn blend_again(
     joints: &JointNames,
     created: &BTreeSet<EdgeId>,
 ) -> Result<BlendResult, BlendError> {
-    rebuild_spines(world, body, spines, joints, Some(created))
-}
-
-/// Restore a single round of constant radius from its sharp Edges, choosing its mixed corner order anew.
-///
-/// # Preconditions
-/// As for [`blend_again`]. At least one spine, all with one common circular section and covering every
-/// Edge on their supports.
-///
-/// # Errors
-/// Those of [`blend_again`]. A failure leaves the working copy in no meaningful state.
-pub(crate) fn blend_reordered(
-    world: &mut World,
-    body: BodyId,
-    spines: &[reblend::Spine],
-    joints: &JointNames,
-) -> Result<BlendResult, BlendError> {
-    rebuild_spines(world, body, spines, joints, None)
-}
-
-/// Build the spines in their recorded layers when `created` holds the Edges of earlier layers.
-/// Without that order, start one mixed blend with all surviving sharp Edges.
-fn rebuild_spines(
-    world: &mut World,
-    body: BodyId,
-    spines: &[reblend::Spine],
-    joints: &JointNames,
-    created: Option<&BTreeSet<EdgeId>>,
-) -> Result<BlendResult, BlendError> {
-    let options = BlendOptions {
-        propagation: Propagation::None,
-        ..BlendOptions::default()
-    };
+    let options = BlendOptions::again(spines[0].call);
     Trace::span(Span::Blend, Module::Operations, || {
         flag_smooth_edges(world, body);
         let input = world.clone();
         let mut splits = Vec::new();
-        let mut order = Vec::new();
-        let empty = BTreeSet::new();
-        let along = (created.unwrap_or(&empty), options.propagation.kink());
-        let spine_of = spine_rounds(world, body, spines, along, &mut splits, &mut order)?;
+        let mut spine_of = BTreeMap::new();
+        let call: Vec<&reblend::Spine> = spines.iter().collect();
+        let along = (created, options.propagation.kink());
+        let chains = spine_chains(world, body, &call, along, &mut splits, &mut spine_of)?;
+        // The edges of the spines, which every arrangement must blend.
+        let all = BlendChainSpec {
+            edges: spines.iter().flat_map(|s| s.edges.iter().copied()).collect(),
+            section: spines[0].section.clone(),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        };
+        let all = as_pieces(&[all], &splits);
         let bare = world.clone();
         // A corner lies among blended edges only, each of a spine or a piece of one.
         let mut named = |at: &World, cell: BlendCell| match cell {
             BlendCell::Blend(e) => {
-                let spine = &spines[*spine_of.get(&e)?];
+                let spine = spine_of.get(&e)?;
                 spine.name_of_piece(&bare, &input, e).or_else(|| spine.name.clone())
             }
             BlendCell::End(e, v) => {
-                let spine = &spines[*spine_of.get(&e)?];
+                let spine = spine_of.get(&e)?;
                 joints.ends.get(&(v, spine.round)).or(spine.name.as_ref()).cloned()
             }
             BlendCell::Corner(v) => match joints.corners.get(&v) {
                 Some(name) => Some(name.clone()),
                 None => {
                     at.vertices().try_get(v)?;
-                    let k = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()).copied())?;
-                    spines[k].name.clone()
+                    let spine = at.vertex(v).edges().find_map(|e| spine_of.get(&e.id()))?;
+                    spine.name.clone()
                 }
             },
         };
         let met = Met::default();
         let result = notching_beyond_where_kept_fails(world, options, &met, |world, options| {
-            if created.is_none() {
-                let [chains] = order.as_slice() else {
-                    unreachable!("a single constant cross section has one group of chains");
-                };
-                // These sharp Edges are the recovered selection. A round consuming any one of them
-                // cannot restore that selection.
-                let required = BlendChainSpec {
-                    edges: spine_of.keys().copied().collect(),
-                    section: spines[0].section.clone(),
-                    skip_unblendable: false,
-                    courses: SectionCourses::default(),
-                };
-                return plain_blend(world, body, &[required], &options, chains, &bare, &mut named, &met)
-                    .map_err(BlendFailure::unexplained);
-            }
-            run_rounds(
-                world,
-                body,
-                &[],
-                &options,
-                Rounds {
-                    rounds: order.clone(),
-                    own: 0,
-                },
-                &bare,
-                &mut named,
-                &mut None,
-                &met,
-            )
-            .map_err(BlendFailure::unexplained)
+            let mut build = |world: &mut World, options: &BlendOptions| {
+                arranged(world, body, &all, options, (&chains, &[]), &bare, &mut named, &met)
+            };
+            let anew = BlendOptions {
+                order: MixedOrder::default(),
+                ..options.clone()
+            };
+            build(world, &options)
+                .or_else(|failure| {
+                    if anew.order == options.order {
+                        return Err(failure);
+                    }
+                    *world = bare.clone();
+                    build(world, &anew).map_err(|_| failure)
+                })
+                .map_err(BlendFailure::unexplained)
         })
         .map_err(|failure| failure.error)?;
         reblend::name_parts(world, &input, &result.faces, spines);
@@ -1510,22 +1424,47 @@ fn on_one_surface(a: &trace::TracedPiece, b: &trace::TracedPiece) -> bool {
         })
 }
 
-/// The rounds of a blend in their order: those of the chains of the call first, `own` of them, then the older rounds
-/// that a rebuild takes out and builds again ([`re_blend`]).
+/// One round of a blend: the chains built in one pass of the phases B to D, with the options of the call they belong
+/// to.
 ///
-/// Invariant: at least one round, and `own` is at most their number. Established by whoever arranges the rounds.
-struct Rounds {
-    /// The chains of every round.
-    rounds: Vec<Vec<Chain>>,
-    /// How many of them are rounds of the chains of the call.
-    own: usize,
+/// Invariant: at least one chain. Established by whoever arranges the rounds.
+#[derive(Clone, Debug)]
+struct Round {
+    /// The chains.
+    chains: Vec<Chain>,
+    /// The options of their call, with the order in which its rounds were arranged ([`BlendCall::order`]).
+    options: BlendOptions,
 }
 
-impl Rounds {
-    /// Rounds that are all rounds of the chains of the call.
-    fn of_the_call(rounds: Vec<Vec<Chain>>) -> Rounds {
-        let own = rounds.len();
-        Rounds { rounds, own }
+impl Round {
+    /// The rounds `rounds` of the call with `options`. Where two of them divide the chains by their convexity, the
+    /// options of each name that order, which the faces record.
+    ///
+    /// # Cost
+    /// O(chains).
+    fn of_call(rounds: Vec<Vec<Chain>>, options: &BlendOptions) -> Vec<Round> {
+        let order = match &rounds[..] {
+            [first, second]
+                if first.iter().all(|c| c.convex == first[0].convex)
+                    && second.iter().all(|c| c.convex != first[0].convex) =>
+            {
+                match first[0].convex {
+                    true => MixedOrder::ConvexFirst,
+                    false => MixedOrder::ConcaveFirst,
+                }
+            }
+            _ => options.order,
+        };
+        rounds
+            .into_iter()
+            .map(|chains| Round {
+                chains,
+                options: BlendOptions {
+                    order,
+                    ..options.clone()
+                },
+            })
+            .collect()
     }
 }
 
@@ -1543,25 +1482,29 @@ fn run_rounds(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
-    options: &BlendOptions,
-    Rounds { mut rounds, own }: Rounds,
+    mut rounds: Vec<Round>,
     input: &World,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     on_common_surface: &mut Option<BTreeSet<usize>>,
     met: &Met,
 ) -> Result<BlendResult, BlendError> {
     // The closed corners of chamfers, of every round and of either convexity, are closed once every round is built.
-    let chamfer_corners = chamfer_corner::chamfer_corners(world, &rounds, options)?;
-    let traced = match phase_b(world, &rounds[0], &later_edges(&rounds[1..]), options, met)? {
+    let chamfer_corners = chamfer_corner::chamfer_corners(world, &rounds)?;
+    let first_round = |world: &World, rounds: &[Round]| {
+        let (round, later) = (&rounds[0], later_edges(&rounds[1..]));
+        phase_b(world, &round.chains, &later, &round.options, met)
+    };
+    let traced = match first_round(world, &rounds)? {
         trace::Tracing::Traced(traced) => *traced,
         trace::Tracing::Overlap(..) => {
             assert!(
-                rounds[0].iter().any(|c| c.convex) && rounds[0].iter().any(|c| !c.convex),
+                rounds[0].chains.iter().any(|c| c.convex) && rounds[0].chains.iter().any(|c| !c.convex),
                 "the chains of a round of one convexity: their strips cannot overlap with another"
             );
-            let split = definition::split_rounds(rounds.remove(0), options.order.convex_first());
-            rounds.splice(0..0, split);
-            let tracing = phase_b(world, &rounds[0], &later_edges(&rounds[1..]), options, met)?;
+            let Round { chains, options } = rounds.remove(0);
+            let split = definition::split_rounds(chains, options.order.convex_first());
+            rounds.splice(0..0, Round::of_call(split, &options));
+            let tracing = first_round(world, &rounds)?;
             single_convexity(world, tracing)?
         }
     };
@@ -1585,19 +1528,7 @@ fn run_rounds(
             .into_iter()
             .flat_map(|e| lineage.pieces(world, e))
             .collect();
-        // An older round built again follows the edges it stood on and those the rounds before it created, whatever
-        // the call asks for its own chains.
-        let along_the_result = i < own && options.propagation.follows_tangents_of_the_result();
-        let sewn = second_round(
-            world,
-            body,
-            specs,
-            options,
-            (round, &later, along_the_result),
-            &lineage,
-            name,
-            met,
-        )?;
+        let sewn = second_round(world, body, specs, (round, &later), &lineage, name, met)?;
         let mut kept = Vec::with_capacity(faces.len() + sewn.faces.len());
         for f in faces {
             let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
@@ -1614,12 +1545,13 @@ fn run_rounds(
     })?;
     if !corner_faces.is_empty() {
         faces.extend(corner_faces);
+        faces.retain(|&f| world.faces().try_get(f).is_some());
         check(world, body);
     }
     // A face of the blend whose sharp rims cross bounds no region: two faces of the body reach each other in its band
     // without an edge between them. A property of the result once every round is sewn: a round may leave a rim
     // that the next one takes away.
-    let first = rounds[0][0].edges[0];
+    let first = rounds[0].chains[0].edges[0];
     match crossed_rims(world, &faces) {
         Ok(None) => Ok(BlendResult { faces }),
         Ok(Some(crossing)) => Err(BlendError::Unclosed(crossing, None)),
@@ -1685,8 +1617,12 @@ fn crossed_rims(world: &World, faces: &[FaceId]) -> Result<Option<FaceId>, (Face
 ///
 /// # Cost
 /// O(edges of the rounds), one allocation.
-fn later_edges(rounds: &[Vec<Chain>]) -> Vec<EdgeId> {
-    rounds.iter().flatten().flat_map(|c| c.edges.iter().copied()).collect()
+fn later_edges(rounds: &[Round]) -> Vec<EdgeId> {
+    rounds
+        .iter()
+        .flat_map(|r| &r.chains)
+        .flat_map(|c| c.edges.iter().copied())
+        .collect()
 }
 
 /// Phase B of a round; `later` are the edges of the rounds after it on the body as it is ([`later_edges`]). Each fact
@@ -1859,11 +1795,10 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 }
 
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and
-/// propagated over the tangential edges the first round created, which the caller could not name, and with
-/// `along_the_result` over every tangential edge of the body as the first round left it
-/// ([`Propagation::BodyAsRounded`] for the chains of the call; never for an older round built again); then B, C and
-/// D, with `later` the pieces of the edges of the rounds after it ([`phase_b`]). Its errors name the objects of the
-/// call where the lineage knows them.
+/// propagated over the tangential edges the first round created, which the caller could not name, and where its options
+/// ask for it over every tangential edge of the body as the first round left it ([`Propagation::BodyAsRounded`]; never
+/// for blends built again, [`BlendOptions::again`]); then B, C and D, with `later` the pieces of the edges of the
+/// rounds after it ([`phase_b`]). Its errors name the objects of the call where the lineage knows them.
 ///
 /// A piece of an edge of a chain whose courses vary keeps the part of the own section of the edge over it
 /// ([`Chain::section_of_piece`]); the propagation does not go on from a piece whose section varies, and an edge it adds
@@ -1882,8 +1817,7 @@ fn second_round(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
-    options: &BlendOptions,
-    (chains, later, along_the_result): (&[Chain], &[EdgeId], bool),
+    (Round { chains, options }, later): (&Round, &[EdgeId]),
     lineage: &Lineage,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     met: &Met,
@@ -1925,7 +1859,7 @@ fn second_round(
     }
     let mut defined = Vec::new();
     let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
-        let follows = |e| along_the_result || lineage.is_new(e);
+        let follows = |e| options.propagation.follows_tangents_of_the_result() || lineage.is_new(e);
         definition::chains_with(
             world,
             body,

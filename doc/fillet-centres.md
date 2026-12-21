@@ -15,7 +15,7 @@ Where concave and convex chains end at a common Vertex, one set of bands changes
 | Mixed chains without a common Vertex | Build together, separating overlapping strips | If sewing cannot close the result or gives a nonmanifold result, try separate rounds in the preferred order and then the other order |
 | All chains of one convexity | One round | No change of order |
 
-Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
+A call made again by a local operation starts with the order it was built in, which its blends record, and takes this table where that order fails ([The calls built again](local-face-operations.md#the-calls-built-again)). Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
 
 ## Centre travel and controls
 

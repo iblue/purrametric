@@ -2,7 +2,8 @@
 //! and into it, a side beside a round that follows it, a side tangent to a curved side with the step faces it gets,
 //! faces of two solids, a solid of which nothing is left, the failures a user can cause, the distance as a number of
 //! the feature that an expression can drive, and where it lies for a mark to drag; the motion of the faces (a shift, a
-//! turn, a scaling in the frame of the first face or of the world), its numbers, and where its manipulator stands.
+//! turn, a scaling in the frame of the first face or of the world), its numbers, and where its manipulator stands; the
+//! corners of blends beside a moved face, which stay what the features that built them made of them.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit, SketchRef};
 use pm_topology::{BlendKind, BodyKind};
 
+use crate::chamfer_tests::{block_on_a_plate, edges_between, notched_block};
 use crate::planar_tests::{box_walls, last};
 use crate::tests::{
     Collect, block, body_reference, circle, created, extrude, extrude_into, extrude_with, face_reference, locations_at,
@@ -24,9 +26,9 @@ use crate::tests::{
 };
 use crate::tool_tests::reference;
 use crate::{
-    BasePlane, Coordinate, EndCondition, ExtrudeExtent, FaceMotion, Feature, FeatureError, FeatureParameter,
-    FilletFeature, FilletSet, MotionSpace, MoveFaceFeature, ParameterError, ParameterGeometry, Part, PlaneChoice,
-    State, ToolOperation,
+    BasePlane, ChamferCorner, ChamferFeature, ChamferMeasure, ChamferSet, Coordinate, EndCondition, ExtrudeExtent,
+    FaceMotion, Feature, FeatureError, FeatureParameter, FilletFeature, FilletSet, MotionSpace, MoveFaceFeature,
+    ParameterError, ParameterGeometry, Part, PlaneChoice, State, ToolOperation,
 };
 
 /// Inserts a move face feature moving the faces named `faces` by `distance` (into the material with `flip`) and
@@ -826,4 +828,163 @@ fn the_distance_lies_on_the_normal_of_the_moved_face() {
     assert_eq!(locations[0].parameter, FeatureParameter::Distance);
     assert!((locations[0].geometry.point(0.0).z - 7.0).abs() < 1e-9);
     assert!((locations[0].geometry.point(1.0).z - 8.0).abs() < 1e-9);
+}
+
+/// A blend feature at a corner of three edges, by their indices: a chamfer with its corner style, or a fillet, with the
+/// width or the radius of each set of edges.
+#[derive(Clone, Copy, Debug)]
+enum AtCorner {
+    Chamfer(ChamferCorner, &'static [(&'static [usize], f64)]),
+    Fillet(&'static [(&'static [usize], f64)]),
+}
+
+/// How far a face is moved to see whether the blends beside it stay what they are, in mm: next to nothing beside the
+/// blends, ten times the linear resolution.
+const NUDGE: f64 = 1e-4;
+
+/// How far the volume may be from that of the solid with the volume a [`NUDGE`] of the face adds, in mm³: well above
+/// what the edges of the face change on the way, well below the twelfth of a mm³ by which a flat corner of chamfers of
+/// 1 mm differs from their mitres, the smallest difference of two arrangements.
+const STEADY: f64 = 0.01;
+
+/// `part` with the features `blends` on the edges `edges`, and what moving a face by [`NUDGE`] makes of it, the one
+/// with the normal `normal` at the height `height` along it: the volume and the number of the faces before, with the
+/// volume the move adds, and after.
+fn nudged(
+    (mut part, edges): (Part, Vec<Reference>),
+    blends: &[AtCorner],
+    (normal, height): (Vec3, f64),
+) -> [(f64, usize); 2] {
+    for blend in blends {
+        let of = |indices: &[usize]| indices.iter().map(|&k| edges[k].clone()).collect::<Vec<_>>();
+        let feature = match blend {
+            AtCorner::Chamfer(corner, sets) => {
+                let sets = sets.iter().map(|&(indices, width)| ChamferSet {
+                    targets: of(indices),
+                    measure: ChamferMeasure::Equal { width },
+                });
+                let name = part.new_feature_name(Token::Chamfer);
+                Feature::Chamfer(ChamferFeature::new(name, sets.collect(), true).with_corner(*corner))
+            }
+            AtCorner::Fillet(sets) => {
+                let sets = sets.iter().map(|&(indices, size)| FilletSet {
+                    targets: of(indices),
+                    size,
+                    controls: Vec::new(),
+                });
+                let name = part.new_feature_name(Token::Fillet);
+                Feature::Fillet(FilletFeature::new(name, sets.collect(), true))
+            }
+        };
+        let at = part.insert(feature);
+        part.regenerate(at)
+            .unwrap_or_else(|f| panic!("{blends:?}: {:?}", f.error));
+    }
+    let measured = |part: &Part| {
+        let state = part.current();
+        (volume(state, 0), state.world().body(state.bodies()[0]).faces().count())
+    };
+    let before = measured(&part);
+    let state = part.current();
+    let at_height = |f: &pm_topology::FaceRef<'_>| {
+        let vertex = f.lanes().find_map(|l| l.start_vertex()).expect("a face with corners");
+        f.normal(f.inner_point()).coincides(normal, 1e-9) && (vertex.point().dot(normal) - height).abs() < 1e-9
+    };
+    let body = state.world().body(state.bodies()[0]);
+    let face = body.faces().find(at_height).expect("the face");
+    let added = face.area().expect("converges") * NUDGE;
+    let moved = face.name().clone();
+    move_faces(&mut part, &[moved], NUDGE, false).unwrap_or_else(|e| panic!("{blends:?}: {e:?}"));
+    [(before.0 + added, before.1), measured(&part)]
+}
+
+/// Asserts that a [`NUDGE`] of a face leaves the blends beside it as they were ([`nudged`]).
+fn assert_steady(solid: (Part, Vec<Reference>), blends: &[AtCorner], face: (Vec3, f64)) {
+    let [expected, after] = nudged(solid, blends, face);
+    assert_eq!(expected.1, after.1, "{blends:?}: another number of faces");
+    assert!(
+        (expected.0 - after.0).abs() < STEADY,
+        "{blends:?}: {expected:?} {after:?}"
+    );
+}
+
+/// The block 20 · 10 · 5 of the tests and its three edges at the corner (20, 10, 5), the upright one first.
+fn block_corner() -> (Part, Vec<Reference>) {
+    let part = block().part;
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let corner = at(20.0, 10.0, 5.0);
+    let edges = edges_between(
+        &part,
+        &[
+            (at(20.0, 10.0, 0.0), corner),
+            (corner, at(0.0, 10.0, 5.0)),
+            (corner, at(20.0, 0.0, 5.0)),
+        ],
+    );
+    (part, edges)
+}
+
+#[test]
+fn the_corner_of_three_blends_stays_what_the_features_that_built_it_made_of_it() {
+    // Three blends at a corner of the lid, the first of them on the upright edge, and the lid moved by next to nothing.
+    // Every arrangement of the three makes another solid: with a flat corner or mitres, the upright edge first or last,
+    // in one feature or in two that know nothing of each other. The body has to tell them apart, where all edges have
+    // one convexity and where the upright one is concave between convex ones or convex between concave ones.
+    use AtCorner::{Chamfer, Fillet};
+    use ChamferCorner::{Face, Mitre};
+    let all: &[&[AtCorner]] = &[
+        &[Chamfer(Face, &[(&[0, 1, 2], 1.0)])],
+        &[Chamfer(Mitre, &[(&[0, 1, 2], 1.0)])],
+        &[Chamfer(Face, &[(&[0], 1.0)]), Chamfer(Face, &[(&[1, 2], 1.0)])],
+        &[Chamfer(Face, &[(&[1, 2], 1.0)]), Chamfer(Face, &[(&[0], 1.0)])],
+        &[Chamfer(Face, &[(&[0], 2.0), (&[1, 2], 1.0)])],
+        &[Chamfer(Mitre, &[(&[0], 2.0), (&[1, 2], 1.0)])],
+        &[Chamfer(Face, &[(&[0], 1.0), (&[1, 2], 2.0)])],
+        &[Chamfer(Mitre, &[(&[0], 1.0), (&[1, 2], 2.0)])],
+        &[Fillet(&[(&[0, 1, 2], 1.0)])],
+        &[Fillet(&[(&[1, 2], 1.0)]), Fillet(&[(&[0], 1.0)])],
+        &[Fillet(&[(&[0], 2.0)]), Chamfer(Face, &[(&[1, 2], 1.0)])],
+        &[Chamfer(Face, &[(&[0], 1.0)]), Fillet(&[(&[1, 2], 1.0)])],
+    ];
+    for blends in all {
+        assert_steady(block_corner(), blends, (Vec3::Z, 5.0));
+        assert_steady(notched_block(), blends, (Vec3::Z, 5.0));
+        assert_steady(block_on_a_plate(), blends, (Vec3::Z, 3.0));
+    }
+}
+
+#[test]
+fn the_order_of_a_chamfer_at_one_corner_stays_where_another_corner_decided_it() {
+    // One chamfer with mitres at two corners of both convexities: in the notch of the L the concave edge stands alone,
+    // at the foot of a block on its lid the convex one. The corners disagree on which goes first, and the convex edges
+    // do at both. Moving a wall of the notch takes out the blends at that corner alone, where the concave edge would go
+    // first; the order is that of the chamfer all the same.
+    let (mut part, mut edges) = notched_block();
+    let sketch = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(1.0, 1.0, 5.0, 5.0),
+    );
+    let scope = vec![body_reference(&part, 1)];
+    extrude_into(
+        &mut part,
+        sketch,
+        &[0],
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+        ToolOperation::Add(scope),
+    )
+    .expect("the block stands on the lid");
+    let at = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    let foot = at(6.0, 6.0, 5.0);
+    edges.extend(edges_between(
+        &part,
+        &[
+            (foot, at(6.0, 6.0, 10.0)),
+            (at(6.0, 1.0, 5.0), foot),
+            (at(1.0, 6.0, 5.0), foot),
+        ],
+    ));
+    let chamfer = AtCorner::Chamfer(ChamferCorner::Mitre, &[(&[0, 1, 2, 3, 4, 5], 1.0)]);
+    assert_steady((part, edges), &[chamfer], (Vec3::Y, 10.0));
 }

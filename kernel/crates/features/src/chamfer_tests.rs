@@ -575,7 +575,7 @@ fn where_only_two_chamfers_meet_the_corner_changes_nothing() {
 }
 
 /// The references to the edges of the only body of the current state of `part` that run between the given points.
-fn edges_between(part: &Part, ends: &[(Vec3, Vec3)]) -> Vec<Reference> {
+pub(crate) fn edges_between(part: &Part, ends: &[(Vec3, Vec3)]) -> Vec<Reference> {
     use pm_geometry::CurveEval;
 
     let state = part.current();
@@ -613,7 +613,7 @@ fn cut_with(mut part: Part, edges: Vec<Reference>, width: f64, corner: ChamferCo
 
 /// An L of 20 · 20 with the notch of 10 · 10 cut from its corner at (20, 20), on Top, extruded by 5; the edges at the
 /// corner of the lid in the notch: the concave edge up the notch and the two convex edges of the lid beside it.
-fn notched_block() -> (Part, Vec<Reference>) {
+pub(crate) fn notched_block() -> (Part, Vec<Reference>) {
     use crate::tests::{extrude_into, sketch_on};
     use crate::thin_tests::polygon;
     use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
@@ -651,7 +651,7 @@ fn notched_block() -> (Part, Vec<Reference>) {
 
 /// A plate of 40 · 30 · 3 with a block of 10 · 10 standing on it from (15, 10) to (25, 20) up to 10; the edges at the
 /// foot of the block at (25, 20): the convex edge up the block and the two concave edges around its foot beside it.
-fn block_on_a_plate() -> (Part, Vec<Reference>) {
+pub(crate) fn block_on_a_plate() -> (Part, Vec<Reference>) {
     use crate::tests::{extrude, extrude_into, rectangle, region_reference, sketch_feature, sketch_on};
     use crate::{EndCondition, ExtrudeExtent, PlaneChoice, ToolOperation};
 

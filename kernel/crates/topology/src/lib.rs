@@ -60,8 +60,8 @@ pub use handles::{
 };
 pub use ids::{BodyId, EdgeId, FaceId, LaneId, LoopId, ShellId, VertexId};
 pub use objects::{
-    BlendEdge, BlendKind, BlendSide, Body, BodyKind, Closedness, Direction, Edge, Face, Facing, Lane, Loop, Shell,
-    Vertex,
+    BlendCall, BlendEdge, BlendKind, BlendSide, Body, BodyKind, Closedness, CornerStyle, Direction, Edge, Face, Facing,
+    Lane, Loop, MixedOrder, OverflowPolicy, Shell, Vertex,
 };
 pub use spec::{LanePos, LaneSpec, LoopSpec};
 pub use split::{LoopReroute, OccupiedLane};

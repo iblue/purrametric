@@ -25,9 +25,8 @@ use pm_topology::{
     ShellId, VertexId, World,
 };
 
-use super::definition::Chain;
 use super::trace::all_sharp_blended;
-use super::{BlendCell, BlendError, BlendOptions, BlendUnsupported, CornerStyle};
+use super::{BlendCell, BlendError, BlendUnsupported, CornerStyle, Round};
 
 /// The chains that make a corner face: three, one between each two of the three faces at the vertex. Four or more
 /// have no plane through the points where their contact curves meet, except by chance, and it is not measured what a
@@ -52,49 +51,48 @@ pub(super) struct ChamferCorner {
     faces: [FaceId; CORNER_CHAINS],
 }
 
-/// The corners of the chains of a blend whose section is a chord, of all its `rounds`: the vertices where three of them
-/// end and every sharp edge is one of them.
+/// The corners of the chains of `rounds` whose section is a chord: the vertices where three of them that one call
+/// builds end and every sharp edge is one of them, where the options of that call ask for no mitre. Chamfers of
+/// different calls end at each other in what the later one finds, as they did when they were first built.
 ///
 /// # Errors
 /// [`BlendUnsupported::Vertex`] where more than three such chains end at a vertex that is all theirs, or three end at
 /// one with other than three faces.
 ///
 /// # Cost
-/// O(edges of the chains · edges at their vertices).
-pub(super) fn chamfer_corners(
-    world: &World,
-    rounds: &[Vec<Chain>],
-    options: &BlendOptions,
-) -> Result<Vec<ChamferCorner>, BlendError> {
-    if options.corner == Some(CornerStyle::Mitre) {
-        return Ok(Vec::new());
-    }
-    let chords = || rounds.iter().flatten().filter(|c| c.section.is_chord());
-    let mut ends: BTreeMap<VertexId, usize> = BTreeMap::new();
-    for chain in chords() {
-        for v in chain.end_vertices(world) {
-            *ends.entry(v).or_default() += 1;
-        }
-    }
-    let blended: Vec<EdgeId> = chords().flat_map(|c| c.edges.iter().copied()).collect();
+/// O(edges of the chains · edges at their vertices) per call.
+pub(super) fn chamfer_corners(world: &World, rounds: &[Round]) -> Result<Vec<ChamferCorner>, BlendError> {
     let mut corners = Vec::new();
-    for (v, count) in ends {
-        if count < CORNER_CHAINS || !all_sharp_blended(world, v, &blended) {
+    for call in rounds.chunk_by(|a, b| a.options.call == b.options.call) {
+        if call[0].options.corner == Some(CornerStyle::Mitre) {
             continue;
         }
-        let refused = BlendError::Unsupported(BlendUnsupported::Vertex(v));
-        if count > CORNER_CHAINS {
-            return Err(refused);
+        let chords = || call.iter().flat_map(|r| &r.chains).filter(|c| c.section.is_chord());
+        let mut ends: BTreeMap<VertexId, usize> = BTreeMap::new();
+        for chain in chords() {
+            for v in chain.end_vertices(world) {
+                *ends.entry(v).or_default() += 1;
+            }
         }
-        let mut faces: Vec<FaceId> = world.vertex(v).faces().map(|f| f.id()).collect();
-        faces.sort_unstable();
-        faces.dedup();
-        let faces: [FaceId; CORNER_CHAINS] = faces.try_into().map_err(|_| refused)?;
-        corners.push(ChamferCorner {
-            vertex: v,
-            point: world.vertex(v).point(),
-            faces,
-        });
+        let blended: Vec<EdgeId> = chords().flat_map(|c| c.edges.iter().copied()).collect();
+        for (v, count) in ends {
+            if count < CORNER_CHAINS || !all_sharp_blended(world, v, &blended) {
+                continue;
+            }
+            let refused = BlendError::Unsupported(BlendUnsupported::Vertex(v));
+            if count > CORNER_CHAINS {
+                return Err(refused);
+            }
+            let mut faces: Vec<FaceId> = world.vertex(v).faces().map(|f| f.id()).collect();
+            faces.sort_unstable();
+            faces.dedup();
+            let faces: [FaceId; CORNER_CHAINS] = faces.try_into().map_err(|_| refused)?;
+            corners.push(ChamferCorner {
+                vertex: v,
+                point: world.vertex(v).point(),
+                faces,
+            });
+        }
     }
     Ok(corners)
 }

@@ -4275,7 +4275,7 @@ fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_the_faces_of_its_edge_and
     let round = Arc::new(BlendSection::circular(Law::Constant(3.0)));
     world.face_mut(faces[0]).set_blend(Some(BlendKind::Section(
         chamfer.clone(),
-        Some(Arc::new(BlendEdge::new(name(1), name(2)))),
+        Some(Arc::new(BlendEdge::new(name(1), name(2), BlendCall::UNKNOWN))),
     )));
     world
         .face_mut(faces[1])
@@ -4761,18 +4761,24 @@ fn a_turned_face_and_a_moved_vertex_are_what_was_set_and_change_their_body_only(
 
 #[test]
 fn the_faces_of_the_edge_of_a_blend_are_renamed_with_the_faces_or_dropped() {
-    let edge = BlendEdge::new(name(1), name(2));
-    assert_eq!(edge.swapped(), BlendEdge::new(name(2), name(1)));
+    // The call stays the same whatever becomes of the faces.
+    let call = BlendCall {
+        number: 3,
+        corner: Some(CornerStyle::Mitre),
+        ..BlendCall::UNKNOWN
+    };
+    let edge = BlendEdge::new(name(1), name(2), call);
+    assert_eq!(edge.swapped(), BlendEdge::new(name(2), name(1), call));
     assert_eq!(edge.swapped().swapped(), edge);
     // Every name renamed: the record follows.
     let renamed = edge.renamed(|old| Some(if old == &name(1) { name(11) } else { name(12) }));
-    assert_eq!(renamed, Some(BlendEdge::new(name(11), name(12))));
+    assert_eq!(renamed, Some(BlendEdge::new(name(11), name(12), call)));
     // A face without one new name: the record cannot follow, the general case of a renaming per face.
     let pairs = [(name(1), name(11)), (name(2), name(12)), (name(2), name(13))];
     assert_eq!(edge.renamed(BlendEdge::renaming(&pairs)), None);
     assert_eq!(
         edge.renamed(BlendEdge::renaming(&pairs[..2])),
-        Some(BlendEdge::new(name(11), name(12)))
+        Some(BlendEdge::new(name(11), name(12), call))
     );
 }
 

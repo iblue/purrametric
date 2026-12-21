@@ -1,0 +1,13 @@
+# Checked: the volume against the integral in closed form (652917.2717151996), the counts are those before the tilt.
+description = "The part of report 221902 with chamfers of 1 and the wall tilted by 35 degrees the other way: the flat corner of three convex chamfers and that of one concave and two convex ones are both there after the tilt. The volume is the exact integral of the depths of the chamfers over the profile, 652917.2717151996."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 41
+vertices = 25
+genus = 0
+volume = 652917.2717151997
+area = 61302.67339018043
+centroid = [62.99281703581999, -21.905301971865068, 28.827551593480912]

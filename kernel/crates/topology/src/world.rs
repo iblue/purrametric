@@ -609,7 +609,7 @@ impl World {
     ///
     /// use pm_geometry::{BlendSection, Frame, Law, Plane, Surface};
     /// use pm_naming::{Name, Token};
-    /// use pm_topology::{BlendEdge, BlendKind, BlendSide, BodyKind, Facing, World};
+    /// use pm_topology::{BlendCall, BlendEdge, BlendKind, BlendSide, BodyKind, Facing, World};
     /// use pm_numerics::Vec3;
     ///
     /// let mut world = World::new();
@@ -617,7 +617,7 @@ impl World {
     /// let shell = world.add_shell(body);
     /// let named = |n| Name::numbered(None, Token::Side, n);
     /// let section = Arc::new(BlendSection::circular(Law::Constant(1.0)));
-    /// let record = Arc::new(BlendEdge::new(named(1), named(2)));
+    /// let record = Arc::new(BlendEdge::new(named(1), named(2), BlendCall::UNKNOWN));
     /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
     /// let blend = Some(BlendKind::Section(section, Some(record)));
     /// let face = world.add_face(shell, plane, Facing::Outward, named(3), blend, vec![]);

@@ -33,6 +33,7 @@ For one concave and two convex chamfers of width w on three faces at right angle
 | two chamfers that share a face, another sharp edge at the vertex not cut | the mitre of the two | the same |
 | three chamfers of one convexity, every sharp edge at the vertex cut (a closed corner) | the triangle through the three meetings of the contact lines | the three mitres, meeting in the point of the three planes |
 | three chamfers of both convexities, every sharp edge at the vertex cut (a closed corner) | the triangle through the three meetings of the contact lines, after both rounds | the two rounds in the order of the blend (`MixedOrder`): the band of the minority runs through to the third face |
+| three such chamfers of different calls (two Chamfer features) | each ends at what the earlier ones left, no triangle | the same |
 | four or more chamfers, every sharp edge cut | refused, `Unsupported.Vertex` | the mitres of every two neighbours |
 | three or more chamfers, another sharp edge at the vertex not cut | the mitres of every two neighbours | the same |
 | chamfers of both convexities, no closed corner | the two convexities in two rounds, in the order of the blend (`MixedOrder`) | the same |

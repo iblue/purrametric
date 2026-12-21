@@ -40,7 +40,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopReroute, VertexId, World,
+    BlendCall, BlendKind, BlendSide, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopReroute, VertexId, World,
 };
 
 use super::course::{Control, ControlPlace, SectionCourses};
@@ -76,8 +76,10 @@ pub(crate) type Part = ([f64; 2], FaceId, Option<Name>);
 /// them in that order.
 #[derive(Clone, Debug)]
 pub(crate) struct Spine {
-    /// The face of the blend in the body it was taken out of.
+    /// The face of the blend in the body it was taken out of, the first of `faces`.
     pub round: FaceId,
+    /// The faces of the band there, in the order of its run.
+    pub faces: Vec<FaceId>,
     /// The sharp edges under the blend.
     pub edges: Vec<EdgeId>,
     /// The cross section of the blend as its face recorded it: read in a direction that has `supports[0]` on its left,
@@ -85,6 +87,8 @@ pub(crate) struct Spine {
     pub section: Arc<BlendSection>,
     /// The faces the blend stands on, on its left and on its right.
     pub supports: [FaceId; 2],
+    /// The call that built the blend, as its face records it ([`BlendKind::call`]).
+    pub call: BlendCall,
     /// The name of the blend, which its new faces keep.
     pub name: Option<Name>,
     /// The courses of the run of the blend as its faces recorded them ([`pm_geometry::Law::Stretch`]): that of the size
@@ -341,11 +345,52 @@ impl Spine {
     }
 }
 
+/// The calls that built the blends `spines`, in the order in which they are built again: the blends that record one
+/// call together ([`BlendCall`]), and those whose call is not known as one call per cross section. A call follows every
+/// call it stands on. Of several that could come next it is the one of the lowest number, before them those not known
+/// in the order of `spines`.
+///
+/// # Parameters
+/// - `spines`: the blends, those not known the largest first where nothing else orders them: a ball rolls on over a
+///   larger round where it cannot over a smaller one.
+/// - `stands_on`: per blend the faces among those taken out that are supports of it.
+///
+/// # Cost
+/// O(spines²) comparisons to group them, O(calls² · spines) lookups to order them.
+pub(crate) fn calls<'s>(spines: &[&'s Spine], stands_on: impl Fn(&Spine) -> Vec<FaceId>) -> Vec<Vec<&'s Spine>> {
+    let mut waiting: Vec<Vec<&Spine>> = Vec::new();
+    for &spine in spines {
+        let of_one_call = |other: &Spine| {
+            other.call == spine.call && (spine.call != BlendCall::UNKNOWN || other.section == spine.section)
+        };
+        match waiting.iter_mut().find(|call| of_one_call(call[0])) {
+            Some(call) => call.push(spine),
+            None => waiting.push(vec![spine]),
+        }
+    }
+    waiting.sort_by_key(|call| call[0].call);
+    let mut ordered = Vec::with_capacity(waiting.len());
+    while !waiting.is_empty() {
+        let stands_on_a_waiting_call = |k: usize| {
+            waiting[k].iter().flat_map(|spine| stands_on(spine)).any(|face| {
+                let others = waiting.iter().enumerate().filter(|&(other, _)| other != k);
+                others
+                    .flat_map(|(_, call)| call)
+                    .any(|other| other.faces.contains(&face))
+            })
+        };
+        // Calls that stand on each other have no order; the lowest number goes first then.
+        let next = (0..waiting.len()).find(|&k| !stands_on_a_waiting_call(k)).unwrap_or(0);
+        ordered.push(waiting.remove(next));
+    }
+    ordered
+}
+
 /// What [`unblend`] did to the body.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Unblended {
-    /// The sharp edges, one per blend, the largest size first. The order of the rounds is not recorded in the body,
-    /// and a ball rolls on over a larger round where it cannot over a smaller one: the smaller round goes last.
+    /// The sharp edges, one per blend, the largest size first; the order in which they are built again is that of
+    /// their calls ([`calls`]).
     pub spines: Vec<Spine>,
     /// Per sharp vertex the vertex at the end of the contact curve that it stands for.
     pub vertices: BTreeMap<VertexId, VertexId>,
@@ -366,6 +411,9 @@ impl Unblended {
     pub(crate) fn with_faces_as(mut self, given: impl Fn(FaceId) -> FaceId) -> Unblended {
         for spine in &mut self.spines {
             spine.round = given(spine.round);
+            for face in &mut spine.faces {
+                *face = given(*face);
+            }
             for part in &mut spine.parts {
                 part.1 = given(part.1);
             }
@@ -565,8 +613,8 @@ pub(super) fn older_rounds(world: &World, chains: &[Chain]) -> Vec<FaceId> {
 /// for a band of a run of its run. `ends` holds the start of the band and its end, each with its contact curve's vertex
 /// on each support, in the order of `supports`; empty for a ring between two closed contact curves, which a band of a
 /// closed run is as well, its lower shares then in [0, 1) and its higher ones up to a run further. `size` is the
-/// largest size of the sections of its faces. `run` is what the faces record of the course of their run; for a band
-/// of a run its shares are 0 and 1.
+/// largest size of the sections of its faces, `call` the call the first of them records. `run` is what the faces record
+/// of the course of their run; for a band of a run its shares are 0 and 1.
 #[derive(Clone, Debug)]
 struct Round {
     face: FaceId,
@@ -576,6 +624,7 @@ struct Round {
     supports: [FaceId; 2],
     ends: Option<[[VertexId; 2]; 2]>,
     run: Option<RunPart>,
+    call: BlendCall,
 }
 
 /// What the face of a blend records of the course of its run ([`pm_geometry::Law::Stretch`]).
@@ -640,7 +689,7 @@ fn slot(side: BlendSide) -> usize {
 /// O(lanes of the face).
 fn read_round(world: &World, out: &BTreeSet<FaceId>, f: FaceId) -> Option<Round> {
     let face = world.face(f);
-    let Some(BlendKind::Section(section, _)) = face.blend() else {
+    let Some(blend @ BlendKind::Section(section, _)) = face.blend() else {
         return None;
     };
     let mut across: [Option<FaceId>; 2] = [None, None];
@@ -707,6 +756,7 @@ fn read_round(world: &World, out: &BTreeSet<FaceId>, f: FaceId) -> Option<Round>
         supports,
         ends,
         run: run_part(section)?,
+        call: blend.call()?,
     })
 }
 
@@ -869,7 +919,7 @@ fn band(mut members: Vec<Round>) -> Result<Round, FaceId> {
         }
         false => at(head.0, 0.0) && at(tail.1, 1.0),
     };
-    let supports = pieces[0].2.supports;
+    let (supports, call) = (pieces[0].2.supports, pieces[0].2.call);
     let follow = pieces.windows(2).all(|w| {
         let (before, after) = (&w[0].2, &w[1].2);
         same_share(&course, w[0].1, w[1].0) && before.ends.zip(after.ends).is_some_and(|(b, a)| b[1] == a[0])
@@ -904,6 +954,7 @@ fn band(mut members: Vec<Round>) -> Result<Round, FaceId> {
             courses: run.courses,
             shares: [0.0, 1.0],
         }),
+        call,
     })
 }
 
@@ -2452,12 +2503,14 @@ fn spines(
             let (edges, supports) = sharp(r);
             Spine {
                 round: r.face,
+                faces: r.faces.iter().map(|&(f, _)| f).collect(),
                 edges,
                 section: match &r.run {
                     Some(_) => Arc::new(r.section.with_runs_held()),
                     None => r.section.clone(),
                 },
                 supports,
+                call: r.call,
                 name: world.face_name(r.face),
                 courses: r.run.as_ref().map(|p| p.courses.clone()).unwrap_or_default(),
                 parts: match r.run {
@@ -3783,6 +3836,58 @@ mod tests {
     }
 
     #[test]
+    fn the_calls_of_blends_come_back_together_and_after_those_they_stand_on() {
+        // Blends by the face of each: two of call 2 in different sizes, one of call 1, and four whose call is not
+        // known, two of one size. The faces are those of two blocks, by their place.
+        let mut world = World::new();
+        let blocks = [1, 2].map(|n| block(&mut world, n, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)));
+        let faces: Vec<FaceId> = blocks
+            .iter()
+            .flat_map(|&b| world.body(b).faces().map(|f| f.id()).collect::<Vec<_>>())
+            .collect();
+        let blend = |face: usize, number: u32, size: f64| Spine {
+            round: faces[face],
+            faces: vec![faces[face]],
+            edges: Vec::new(),
+            section: Arc::new(BlendSection::circular(Law::Constant(size))),
+            supports: [faces[10], faces[11]],
+            call: BlendCall {
+                number,
+                ..BlendCall::UNKNOWN
+            },
+            name: None,
+            courses: [None, None],
+            parts: Vec::new(),
+        };
+        let blends = [
+            blend(1, 2, 5.0),
+            blend(2, 0, 4.0),
+            blend(3, 1, 3.0),
+            blend(4, 0, 2.0),
+            blend(5, 0, 4.0),
+            blend(6, 2, 1.0),
+        ];
+        let spines: Vec<&Spine> = blends.iter().collect();
+        let order = |stands_on: &[(usize, usize)]| -> Vec<Vec<usize>> {
+            let of = |spine: &Spine| -> Vec<FaceId> {
+                let own = stands_on.iter().filter(|(on, _)| faces[*on] == spine.round);
+                own.map(|&(_, below)| faces[below]).collect()
+            };
+            let place = |spine: &&Spine| faces.iter().position(|&f| f == spine.round).expect("a face of a block");
+            calls(&spines, of)
+                .iter()
+                .map(|call| call.iter().map(place).collect())
+                .collect()
+        };
+        // Those not known first, by their sizes; the others by their numbers, the sizes of one call together.
+        assert_eq!(order(&[]), [vec![2, 5], vec![4], vec![3], vec![1, 6]]);
+        // A blend not known that stands on a later one waits for it, and one on a blend of its own call waits for none.
+        assert_eq!(order(&[(4, 3), (6, 1)]), [vec![2, 5], vec![3], vec![4], vec![1, 6]]);
+        // Calls that stand on each other are built all the same, the lowest number first.
+        assert_eq!(order(&[(3, 1), (1, 3)]), [vec![2, 5], vec![4], vec![3], vec![1, 6]]);
+    }
+
+    #[test]
     fn the_places_of_a_course_around_a_closed_edge_are_mirrored_where_the_left_support_runs_against_it() {
         // The top rim of the column split at the start of its range into a closed edge. A course of 2 at the share 0,
         // 1 at 0.25 and 3 at 0.5, straight, read with the face whose lane runs along the edge on its left, has its
@@ -3810,6 +3915,8 @@ mod tests {
         );
         let spine = |supports: [FaceId; 2], samples: &[(f64, f64)]| Spine {
             round: left,
+            faces: vec![left],
+            call: BlendCall::UNKNOWN,
             edges: vec![rim],
             section: Arc::new(BlendSection::circular(Law::Constant(3.0))),
             supports,

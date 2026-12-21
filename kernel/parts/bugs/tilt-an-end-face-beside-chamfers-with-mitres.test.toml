@@ -1,0 +1,13 @@
+# Checked: the counts are those before the tilt, 17 faces, 43 edges and 28 vertices.
+description = "The part of report 222650 with chamfers of 5 whose corners are mitres, tilted by 21 degrees: they stay mitres, where flat corners would add a face at each of the two corners of both convexities."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 43
+vertices = 28
+genus = 0
+volume = 634167.3280300804
+area = 63199.798009897124
+centroid = [63.24459664919556, -22.152526208829062, 29.319332493753173]

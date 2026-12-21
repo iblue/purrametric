@@ -27,6 +27,17 @@ use pm_trace::{Module, Span, Trace};
 
 use crate::imprint::align_loops;
 
+/// See [`crate::OperationsWorld::merge_blended`].
+pub(crate) fn merge_blended(world: &mut World, faces: &[FaceId]) {
+    let mut edges: Vec<EdgeId> = faces
+        .iter()
+        .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    merge_faces_along(world, &edges);
+}
+
 /// See [`crate::OperationsWorld::merge_faces_along`].
 pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
     Trace::span(Span::MergeFaces, Module::Operations, || {

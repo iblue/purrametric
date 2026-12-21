@@ -1,0 +1,13 @@
+# Checked: every value is that of a new chamfer of the same edges on the sharp block with the end face tilted twice.
+description = "Report 2026-12-21-222650: two posts on a block whose end face is tilted by -12 degrees, chamfered by 13 at seven edges with two corners of one concave and two convex edges, then the end face tilted by 21 degrees. The chamfers are built again with the concave edges first, as they were built, and close both flat corners: the same solid as the sharp block tilted twice and then chamfered, 629289.7282607864."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 19
+edges = 43
+vertices = 26
+genus = 0
+volume = 629289.7282607864
+area = 60938.59170471398
+centroid = [62.802242116685925, -22.107750554589984, 28.204833858557702]
