@@ -15,6 +15,10 @@ The search clusters candidates within the crossing radius derived from relative 
 
 The pole check examines the bounded sides of two parameter rectangles without allocation. Each qualifying pole needs projection onto both patches and a test of the two normals. An apex with a normal that depends on the approach direction cannot supply this evidence.
 
+## Branches beside a crest
+
+A transverse branch beside the crest of the gap can be much longer than the stretch that identifies it. The guide bends toward the prescribed end of the touch. A second seed near that end can miss the bent guide, even though its own trace follows the same branch. Check the first start against the new trace as well. A foot within the pair tolerance plus the Curve deviation must also match both Surface parameters up to spatial resolution. Otherwise retain the test for passage through the same side of the explained stretch. This costs up to one projection per previously traced start beside a crest and requires no new index.
+
 ## Rebuilding and imprinting
 
 A branch can leave the junction and return to it. When one end is rebuilt, the other may still need a new trace. A trace from a seed already covered by a different rebuilt branch duplicates it. The same branch at its other end stays eligible for rebuilding. The search stores one index per rebuilt branch and compares each candidate seed with at most that many Curves.

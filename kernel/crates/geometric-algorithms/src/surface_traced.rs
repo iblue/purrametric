@@ -2378,19 +2378,26 @@ impl<'s> Search<'s> {
         Ok(geometry)
     }
 
-    /// True if the branch `raw` runs, at one of [`CREST_BRANCH_SAMPLES`] places along it (its ends among them), in the
-    /// part of a ribbon a crest explains, over a stretch below the band and on a side of the crest where the branch
-    /// beside the crest was traced ([`BesideCrest`]): it is that branch.
+    /// Whether this branch covers a start already traced beside a crest, or runs on the same side of the
+    /// same explained stretch at one of [`CREST_BRANCH_SAMPLES`] samples. A short stretch near a touch
+    /// can lie entirely between samples. Its start must match on both Surfaces as well as in space.
     ///
     /// # Cost
-    /// Nothing where no branch beside a crest was traced; per sample three evaluations and the place against each
-    /// crest.
+    /// Nothing without a traced start beside a crest. Otherwise one projection per such start, then
+    /// two PCurve evaluations per sample and a location test per traced stretch.
     fn runs_beside_crest(&self, raw: &Raw) -> bool {
         let beside = self.beside_crests.borrow();
         if !beside.iter().any(|b| b.traced) {
             return false;
         }
         let crests = self.crests.borrow();
+        if beside
+            .iter()
+            .filter(|b| b.traced)
+            .any(|b| foot_on_raw(raw, b.start.position, self.tol).is_some_and(|t| self.at_places_of(&b.start, raw, t)))
+        {
+            return true;
+        }
         (0..=CREST_BRANCH_SAMPLES).any(|k| {
             let t = raw.t0 + (raw.t1 - raw.t0) * (k as f64 / CREST_BRANCH_SAMPLES as f64);
             let (uv_a, uv_b) = (raw.pcurve_a.eval(t), raw.pcurve_b.eval(t));

@@ -1,0 +1,231 @@
+{
+  "test": "bugs/unite-oppositely-twisted-sweeps-at-a-common-end",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 7,
+    "name": "Boolean 1",
+    "error": "Operation.Boolean.NotManifold"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 15008.405325904127,
+      "area": 5478.908854076881,
+      "centroid": [
+        5.0,
+        55.124043601938006,
+        6.173925931717827e-20
+      ],
+      "min": [
+        0.0,
+        -2.749528735402134e-16,
+        -6.806651120463377
+      ],
+      "max": [
+        10.0,
+        110.24808720387601,
+        6.806651120463377
+      ],
+      "faceNames": [
+        "Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right)›)",
+        "Extrude 2 · Side(Sketch 1 / Line 7)",
+        "Extrude 2 · Side(Sketch 1 / Line 8)",
+        "Extrude 2 · Side(Sketch 1 / Line 9)",
+        "Extrude 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right)›)",
+        "Merged(Extrude 2 · Side(Sketch 1 / Line 2), Extrude 2 · Side(Sketch 1 / Line 10))"
+      ]
+    },
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 15008.405325904132,
+      "area": 5478.908854076879,
+      "centroid": [
+        5.0,
+        -55.124043601938,
+        0.0
+      ],
+      "min": [
+        0.0,
+        -110.24808720387601,
+        -6.806651120463377
+      ],
+      "max": [
+        10.0,
+        0.0,
+        6.806651120463377
+      ],
+      "faceNames": [
+        "Extrude 3 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 10 Left)›)",
+        "Extrude 3 · Side(Sketch 1 / Line 1)",
+        "Extrude 3 · Side(Sketch 1 / Line 3)",
+        "Extrude 3 · Side(Sketch 1 / Line 4)",
+        "Extrude 3 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 10 Left)›)",
+        "Merged(Extrude 3 · Side(Sketch 1 / Line 2), Extrude 3 · Side(Sketch 1 / Line 10))"
+      ]
+    },
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 363159.1834266677,
+      "area": 67208.32343869405,
+      "centroid": [
+        -120.98526643595643,
+        55.124043601938006,
+        -3.8094262435677835e-16
+      ],
+      "min": [
+        -241.97053287246834,
+        -0.41864882923666613,
+        -55.54269243117467
+      ],
+      "max": [
+        5.554269243117468e-10,
+        110.66673603311268,
+        55.54269243117467
+      ],
+      "faceNames": [
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 4 / Line 1), Sweep 1 · Side(Sketch 1 / Line 10, Sketch 4 / Line 1))",
+        "Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right)›)",
+        "Sweep 1 · Side(Sketch 1 / Line 7, Sketch 4 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 8, Sketch 4 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 9, Sketch 4 / Line 1)",
+        "Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 2 Right, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right)›)"
+      ]
+    },
+    {
+      "name": "Sweep 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 363159.1834266677,
+      "area": 67208.32343869403,
+      "centroid": [
+        -120.98526643595639,
+        -55.124043601938,
+        -1.3643567001460976e-15
+      ],
+      "min": [
+        -241.97053287246834,
+        -110.66673603311267,
+        -55.542692431174665
+      ],
+      "max": [
+        5.554269243117468e-10,
+        0.41864882923667324,
+        55.54269243117467
+      ],
+      "faceNames": [
+        "Merged(Sweep 2 · Side(Sketch 1 / Line 2, Sketch 4 / Line 2), Sweep 2 · Side(Sketch 1 / Line 10, Sketch 4 / Line 2))",
+        "Sweep 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 10 Left)›)",
+        "Sweep 2 · Side(Sketch 1 / Line 1, Sketch 4 / Line 2)",
+        "Sweep 2 · Side(Sketch 1 / Line 3, Sketch 4 / Line 2)",
+        "Sweep 2 · Side(Sketch 1 / Line 4, Sketch 4 / Line 2)",
+        "Sweep 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 10 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 169,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 2,
+        "MatrixRounds": 40,
+        "Projections": 27
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CurveEvaluations": 401,
+        "Projections": 27,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 401,
+        "Projections": 27,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 5,
+        "MatrixRounds": 68
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 2843,
+        "NewtonSolves": 164,
+        "NewtonSteps": 308,
+        "Projections": 327,
+        "SurfaceEvaluations": 1940
+      }
+    },
+    {
+      "feature": "Sweep 2",
+      "counters": {
+        "CurveEvaluations": 2849,
+        "NewtonSolves": 170,
+        "NewtonSteps": 308,
+        "Projections": 327,
+        "SurfaceEvaluations": 1946
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "BandParts": 20,
+        "CandidatePairs": 312,
+        "Classifications": 98,
+        "CurveEvaluations": 259831,
+        "CurveSurfaceIntersections": 164,
+        "FaceIntersections": 34,
+        "Fits": 12,
+        "IsolationParts": 7836,
+        "LeafCopies": 23,
+        "MarchingSteps": 279,
+        "MatrixRounds": 78,
+        "NewtonSolves": 16652,
+        "NewtonSteps": 36261,
+        "NotConverged": 121,
+        "Projections": 5108,
+        "RootSteps": 526,
+        "SubdivisionPairs": 1004,
+        "SurfaceEvaluations": 119336,
+        "SurfaceIntersections": 34
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+description = "Two opposite half turns overlap near their caps but meet only along part of each end Edge."
+
+[fails]
+feature = "Boolean 1"
+error = "Operation.Boolean.NotManifold"
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 15008.405325904127
+area = 5478.908854076881
+centroid = [5.0, 55.124043601938006, 0.00000000000000000006173925931717827]
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 15008.405325904132
+area = 5478.908854076879
+centroid = [5.0, -55.124043601938, 0.0]
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 363159.1834266677
+area = 67208.32343869405
+centroid = [-120.98526643595643, 55.124043601938006, -0.00000000000000038094262435677835]
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 363159.1834266677
+area = 67208.32343869403
+centroid = [-120.98526643595639, -55.124043601938, -0.0000000000000013643567001460976]
