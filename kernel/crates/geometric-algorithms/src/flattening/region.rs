@@ -30,6 +30,82 @@ const INTEGRAL_STEP: f64 = std::f64::consts::PI / 16.0;
 /// part of the width of [`INTEGRAL_STEP`] is integrated within the rounding. Depends on nothing else.
 const INTEGRAL_POINTS: usize = 4;
 
+/// A maximal run of successive segments monotone across the ray of the
+/// winding test. The first and last vertex are inclusive. Adjacent runs
+/// share a vertex and partition the segments. Established by `RayRun::of`.
+#[derive(Clone, Debug, PartialEq)]
+struct RayRun {
+    polyline: usize,
+    first: usize,
+    last: usize,
+    rising: bool,
+}
+
+/// The half open crossing rule includes a vertex exactly on the ray
+/// on the same side as the lesser coordinates.
+fn before_ray(vertex: f64, ray: f64) -> bool {
+    compare_exact(
+        vertex,
+        ray,
+        "stored polyline and query coordinates in the half open crossing rule",
+    ) != Ordering::Greater
+}
+
+impl RayRun {
+    /// Split each polyline where its direction across the ray changes.
+    /// A constant coordinate extends the current run.
+    fn of(loops: &[Vec<Vec2>], axis: usize) -> Vec<Self> {
+        let mut runs = Vec::new();
+        for (polyline, points) in loops.iter().enumerate() {
+            let mut first = 0;
+            let mut direction = Ordering::Equal;
+            for (i, pair) in points.windows(2).enumerate() {
+                let step = compare_exact(
+                    pair[1].component(axis),
+                    pair[0].component(axis),
+                    "order of stored polyline coordinates for a monotone search",
+                );
+                if step == Ordering::Equal {
+                    continue;
+                }
+                if direction != Ordering::Equal && step != direction {
+                    runs.push(Self {
+                        polyline,
+                        first,
+                        last: i,
+                        rising: direction == Ordering::Greater,
+                    });
+                    first = i;
+                }
+                direction = step;
+            }
+            if points.len() > 1 {
+                runs.push(Self {
+                    polyline,
+                    first,
+                    last: points.len() - 1,
+                    rising: direction != Ordering::Less,
+                });
+            }
+        }
+        runs
+    }
+
+    /// The one segment that can cross the ray, counted with the same half
+    /// open convention as the crossing itself. A plateau counts at its exit
+    /// on a rising run and at its entrance on a falling one.
+    fn crossing(&self, loops: &[Vec<Vec2>], q: Vec2, turned: bool) -> i32 {
+        let points = &loops[self.polyline][self.first..=self.last];
+        let axis = usize::from(turned);
+        let before = |p: &Vec2| before_ray(p.component(axis), q.component(axis)) == self.rising;
+        if !before(&points[0]) || before(&points[points.len() - 1]) {
+            return 0;
+        }
+        let i = points.partition_point(before);
+        crossings(&points[i - 1..=i], q, turned)
+    }
+}
+
 /// The region of a patch in its parameter plane.
 ///
 /// Invariant: one closed polyline per loop, in the direction of travel, within [`LINEAR_RESOLUTION`] of the loop on the
@@ -38,10 +114,12 @@ const INTEGRAL_POINTS: usize = 4;
 /// around the period, its last point the first moved by the period. Established by [`PatchRegion::new`].
 ///
 /// # Cost
-/// 16 bytes per point of the polylines.
+/// 16 bytes per vertex and 32 per run monotone across the winding ray.
+/// One vector of runs per patch, constructed in linear time.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PatchRegion {
     loops: Vec<Vec<Vec2>>,
+    runs: Vec<RayRun>,
     /// The period of the surface in u and in v that the loops wind around, none in the other direction: the region
     /// repeats only along the period it winds around; elsewhere a point a period away is another point of the flat.
     periods: (Option<f64>, Option<f64>),
@@ -136,13 +214,15 @@ impl PatchRegion {
             }
         }
         let bounds = Box2::from_points(loops.iter().flatten().copied());
+        let periods = match patch.winds {
+            Some(0) => (patch.surface.periods().0, None),
+            Some(_) => (None, patch.surface.periods().1),
+            None => (None, None),
+        };
         PatchRegion {
+            runs: RayRun::of(&loops, usize::from(periods.1.is_some())),
             loops,
-            periods: match patch.winds {
-                Some(0) => (patch.surface.periods().0, None),
-                Some(_) => (None, patch.surface.periods().1),
-                None => (None, None),
-            },
+            periods,
             inside: if patch.against { -1 } else { 1 },
             bounds,
         }
@@ -217,14 +297,10 @@ impl PatchRegion {
     /// towards +v.
     ///
     /// # Cost
-    /// O(points of the polylines), times three for a patch that winds.
+    /// One interval check per monotone run and a binary search per run
+    /// meeting the ray coordinate. Linear in the worst case, with no allocation.
+    /// A patch that winds checks three copies.
     pub(super) fn holds(&self, uv: Vec2) -> bool {
-        let shifts = |period: Option<f64>| -> Vec<f64> {
-            match period {
-                Some(p) => vec![-p, 0.0, p],
-                None => vec![0.0],
-            }
-        };
         // The point is brought next to the box of the loops in every periodic direction first, so that the three
         // copies about it cover the loops.
         let near = |t: f64, lo: f64, hi: f64, period: Option<f64>| match period {
@@ -236,15 +312,17 @@ impl PatchRegion {
             near(uv.y, self.bounds.min.y, self.bounds.max.y, self.periods.1),
         );
         // Loops that wind around v run along the ray towards +v: they are crossed by the ray towards −u instead.
-        let turned = matches!(self.periods, (None, Some(_)));
-        let mut count = 0;
-        for du in shifts(self.periods.0) {
-            for dv in shifts(self.periods.1) {
-                let shift = Vec2::new(du, dv);
-                for polyline in &self.loops {
-                    count += crossings(polyline, q - shift, turned);
-                }
-            }
+        let turned = self.periods.1.is_some();
+        let count_at = |point| {
+            self.runs
+                .iter()
+                .map(|run| run.crossing(&self.loops, point, turned))
+                .sum::<i32>()
+        };
+        let mut count = count_at(q);
+        if let Some((axis, period)) = self.winding() {
+            let shift = Vec2::ZERO.with_component(axis, period);
+            count += count_at(q + shift) + count_at(q - shift);
         }
         count == self.inside
     }
@@ -512,16 +590,8 @@ fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {
     let mut count = 0;
     for pair in polyline.windows(2) {
         let (a, b) = (turn(pair[0]), turn(pair[1]));
-        let a_before = compare_exact(
-            a.x,
-            q.x,
-            "parameters of a polyline against the parameter of the point, decided half open at the vertices",
-        ) != Ordering::Greater;
-        let b_before = compare_exact(
-            b.x,
-            q.x,
-            "parameters of a polyline against the parameter of the point, decided half open at the vertices",
-        ) != Ordering::Greater;
+        let a_before = before_ray(a.x, q.x);
+        let b_before = before_ray(b.x, q.x);
         if a_before == b_before {
             continue;
         }
@@ -546,4 +616,31 @@ fn crossings(polyline: &[Vec2], q: Vec2, turned: bool) -> i32 {
         }
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monotone_runs_count_the_same_crossings_at_vertices_and_along_plateaus() {
+        let o = Vec2::ZERO;
+        let x = Vec2::X;
+        let y = Vec2::Y;
+        let loops = vec![
+            vec![o, x, x + y, y, -x + y, -x, o],
+            vec![y, y, o, -y, x - y, x, y],
+            vec![-y, o, y],
+        ];
+        for turned in [false, true] {
+            let runs = RayRun::of(&loops, usize::from(turned));
+            for &p in loops.iter().flatten() {
+                for q in [p, p * 0.5, p + x, p - y] {
+                    let direct: i32 = loops.iter().map(|line| crossings(line, q, turned)).sum();
+                    let indexed: i32 = runs.iter().map(|run| run.crossing(&loops, q, turned)).sum();
+                    assert_eq!(indexed, direct, "ray at {q:?}, turned {turned}");
+                }
+            }
+        }
+    }
 }
