@@ -49,33 +49,38 @@ void main() {
 }
 `;
 
-/** A 4×4 blur of the occlusion that weights neighbours by how near their depth is. */
+/** A depth-weighted box blur. Depth and occlusion come from the same texel, including the centre at full weight. */
 export const BLUR_FRAGMENT = `${HEADER}
 uniform sampler2D uOcclusion;
 uniform sampler2D uDepth;
 uniform vec2 uSize;
 uniform float uReach;
 out vec4 outColor;
-// The half width of the blur in texels, and how sharply a difference of depth (relative to a hundredth of the reach)
-// cuts a neighbour off.
+// A box four texels wide centred on a texel covers half of each outermost texel along either axis.
 const int BLUR_HALF = 2;
+const float BORDER_COVERAGE = 0.5;
+// How sharply a difference of depth relative to a hundredth of the reach cuts a neighbour off.
 const float DEPTH_SHARPNESS = 40.0;
 const float DEPTH_UNIT_SHARE = 0.01;
-const float MIN_WEIGHT = 1e-5;
 const float MIN_DEPTH_UNIT = 1e-6;
 void main() {
-  vec2 texel = 1.0 / uSize, uv = gl_FragCoord.xy * texel;
-  float center = texture(uDepth, uv).r * uReach;
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  ivec2 last = ivec2(uSize) - 1;
+  float center = texelFetch(uDepth, pixel, 0).r * uReach;
   float unit = max(uReach * DEPTH_UNIT_SHARE, MIN_DEPTH_UNIT);
   float sum = 0.0, weight = 0.0;
-  for (int y = -BLUR_HALF; y < BLUR_HALF; y++) {
-    for (int x = -BLUR_HALF; x < BLUR_HALF; x++) {
-      vec2 q = uv + (vec2(x, y) + 0.5) * texel;
-      float k = exp(-abs(texture(uDepth, q).r * uReach - center) * DEPTH_SHARPNESS / unit);
-      sum += texture(uOcclusion, q).r * k;
+  for (int y = -BLUR_HALF; y <= BLUR_HALF; y++) {
+    float row = abs(y) == BLUR_HALF ? BORDER_COVERAGE : 1.0;
+    for (int x = -BLUR_HALF; x <= BLUR_HALF; x++) {
+      ivec2 q = clamp(pixel + ivec2(x, y), ivec2(0), last);
+      float coverage = row * (abs(x) == BLUR_HALF ? BORDER_COVERAGE : 1.0);
+      float gap = abs(texelFetch(uDepth, q, 0).r * uReach - center);
+      float k = coverage * exp(-gap * DEPTH_SHARPNESS / unit);
+      sum += texelFetch(uOcclusion, q, 0).r * k;
       weight += k;
     }
   }
-  outColor = vec4(vec3(sum / max(weight, MIN_WEIGHT)), 1.0);
+  // The centre contributes one even when all other depths are outside the blur.
+  outColor = vec4(vec3(sum / weight), 1.0);
 }
 `;
