@@ -735,6 +735,17 @@ For each accepted rectangle of the departure check, intersect the height enclosu
 
 The height used for the material proof and the spatial budget for searching are independent. If the query exceeds the spatial budget, the bound uses the whole transverse travel. The additional work is constant per accepted rectangle, one derivative enclosure per row and one over the whole strip. The fit, exit test and chart orientation are unchanged. The control on a plane checks the physical reach against the exact result for both signs of the slope. The oblique control checks the scaling by the reciprocal normal component of the projection direction.
 
+#### Two springs on a single Face
+
+A closed Sweep can carry both sides of the same Edge on one Face. The two springs of its Fillet then touch the same wall by construction. The signed height and slope proof against each local graph still covers every row over the full width. For the spatial search outside the local graph, [the strip verifier](../kernel/crates/geometric-algorithms/src/blend_build/curvature_fit.rs) assigns each contact to the corresponding half of the section.
+
+| Supports | Width searched from the left spring | Width searched from the right spring |
+| --- | --- | --- |
+| Different Faces, solver Surfaces or coordinate maps | Entire section | Entire section |
+| Same Face, solver Surface and coordinate map | Through v = 0, inclusive | From v = 0, inclusive |
+
+The shared searches use the same wall rectangle, station interval and distance, taking the larger contact tolerance. Their union covers the strip, including its center. Both must succeed. Each row still needs two spatial searches with no extra net or subdivision table. The [quarter-turn square Sweep](../kernel/parts/bugs/curvature-fillet-on-a-quarter-turn-square-sweep.test.toml) exercises this case with an 11 mm G2 Fillet.
+
 #### The eight loft picks on the stored geometry
 
 On each of the two F37 files, select one of the four original Edges at a time in a diagnostic build. Use the actual spring radius 9.913750485973079 mm for the requested 7 mm radius at shape 0.5. Fit between 0 and 80 without inserting either of the two divisions at the section nodes. Each of the eight fits has 18 rows. Each passes the two contact checks and the inverse check. The moving proof takes 806 accepted intervals per pick with an upper bound below 9.954 × 10⁻⁷ mm and normalized reach above 0.33333319 on either side. The [earlier measurements](#moving-sections-on-the-guided-lofts) used 20 rows with explicit divisions and manually combined one-sided enclosures.

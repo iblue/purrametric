@@ -1,0 +1,75 @@
+{
+  "test": "bugs/curvature-fillet-on-a-quarter-turn-square-sweep",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 6765756.802337025,
+      "area": 327989.29113267304,
+      "centroid": [
+        2.5635136870197667e-13,
+        -177.70000730935627,
+        6.86152220517383e-14
+      ],
+      "min": [
+        -50.665935690404076,
+        -406.06845459504996,
+        -225.4249376805113
+      ],
+      "max": [
+        50.665935690361835,
+        45.94342087655423,
+        225.42493768241857
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 806,
+        "Projections": 2,
+        "SurfaceEvaluations": 390
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 2935,
+        "Classifications": 2,
+        "CurveEvaluations": 6386071,
+        "LeafCopies": 17,
+        "MatrixRounds": 2790,
+        "NewtonSolves": 211228,
+        "NewtonSteps": 599210,
+        "Projections": 683,
+        "SurfaceEvaluations": 3074240
+      }
+    }
+  ]
+}

@@ -61,7 +61,7 @@ pub use blended::GeometricAlgorithmsBlended;
 pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
 pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
-pub use curvature_fit::GeometricAlgorithmsCurvatureStrip;
+pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
 pub use system::BLEND_MARCH_HALVINGS;
 
 #[cfg(test)]

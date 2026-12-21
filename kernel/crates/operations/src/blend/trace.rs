@@ -69,7 +69,7 @@ use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition,
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BLEND_MARCH_HALVINGS, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError,
-    PreparedCurve, SearchRegion, SurfaceIntersection,
+    PreparedCurve, SearchRegion, SupportSearch, SurfaceIntersection,
 };
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
@@ -970,8 +970,16 @@ impl TracedPiece {
         } else {
             support.domain(wall.uv_box()).range
         };
-        let contact = self.contact(i);
-        let distance = LINEAR_RESOLUTION + wall.largest_edge_tolerance() + contact.tolerance();
+        let shared = self.supports[0] == self.supports[1]
+            && definition.reframes(0) == definition.reframes(1)
+            && support == definition.support_at(1 - i).surface();
+        let (search, tolerance) = if shared {
+            let both = larger_tolerance(self.contact(0).tolerance(), self.contact(1).tolerance());
+            (SupportSearch::Shared(search), both)
+        } else {
+            (SupportSearch::Separate(search), self.contact(i).tolerance())
+        };
+        let distance = LINEAR_RESOLUTION + wall.largest_edge_tolerance() + tolerance;
         let zone = strip
             .verified_support_side(
                 definition,

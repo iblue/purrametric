@@ -19,6 +19,24 @@ use pm_numerics::{
 };
 use pm_trace::Module;
 
+/// The part of a support against which a fitted strip needs a clearance proof.
+/// The caller supplies the finite search rectangle in solver coordinates. A shared
+/// wall requires complementary checks on the two sides over exactly the same stations.
+#[derive(Clone, Copy, Debug)]
+pub enum SupportSearch {
+    /// Only this spring belongs to the wall. Check the entire width against its other sheets.
+    Separate(Box2),
+    /// Both springs belong to this wall. Each side checks its closed half against other sheets.
+    Shared(Box2),
+}
+
+impl From<Box2> for SupportSearch {
+    /// A search rectangle alone asks for separation over the entire strip.
+    fn from(bounds: Box2) -> Self {
+        Self::Separate(bounds)
+    }
+}
+
 /// Contact data delivered by an interpolated curvature strip.
 pub trait GeometricAlgorithmsCurvatureStrip {
     /// Verify that both parts of each transverse Curve leave the
@@ -28,7 +46,9 @@ pub trait GeometricAlgorithmsCurvatureStrip {
     /// # Parameters
     /// - `definition` supplies the oriented solver supports.
     /// - `side` chooses the spring at v = −1 or +1.
-    /// - `search` covers the support in use, in solver coordinates.
+    /// - `search` covers the support in use, in solver coordinates. A rectangle requests
+    ///   the entire width. For [`SupportSearch::Shared`], the reach and separation
+    ///   apply on the closed half adjacent to the given spring, split at v = 0.
     /// - `retained` spans the entire band between both end cuts.
     /// - `tolerance` measures height along the oriented chart direction.
     /// - `distance` is the spatial search budget for the zone and
@@ -38,11 +58,14 @@ pub trait GeometricAlgorithmsCurvatureStrip {
     /// Search limits including both continuations. The reach bounds the
     /// distance to the spring for every retained station of the strip lying within
     /// `distance` of the support in the search rectangle.
-    /// On each row, all meetings with the support in `search` lie on
-    /// a single graph containing the spring. The rest of the support
-    /// in this rectangle is farther away than the given tolerance.
+    /// On each row, all meetings with the support in the checked width lie on
+    /// a single graph containing this spring. The remaining support is farther
+    /// away than the search distance there. The graph height proof spans the
+    /// entire transverse Curve for either kind of search.
     ///
     /// # Preconditions
+    /// A shared search requires the same solver Surface for both supports. Verify both
+    /// sides over the same rectangle and interval with the same distance before using either result.
     /// Use the net from the same regular definition, covering the
     /// nonempty finite retained range and extending beyond both springs. A limited transverse
     /// domain restricts the check to its verified continuation. The search rectangle is finite, nonempty
@@ -76,7 +99,7 @@ pub trait GeometricAlgorithmsCurvatureStrip {
         &self,
         definition: &BlendDefinition,
         side: SupportSide,
-        search: Box2,
+        search: impl Into<SupportSearch>,
         retained: Range,
         tolerance: f64,
         distance: f64,
@@ -179,7 +202,7 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
         &self,
         definition: &BlendDefinition,
         side: SupportSide,
-        search: Box2,
+        search: impl Into<SupportSearch>,
         retained: Range,
         tolerance: f64,
         distance: f64,
@@ -189,12 +212,27 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
         let BlendSupport::Surface(wall, centre) = definition.support_at(i) else {
             panic!("a regular curvature strip has two Surface supports")
         };
+        let (search, shared) = match search.into() {
+            SupportSearch::Separate(bounds) => (bounds, false),
+            SupportSearch::Shared(bounds) => {
+                assert!(
+                    wall == definition.support_at(1 - i).surface(),
+                    "a shared wall has one solver Surface"
+                );
+                (bounds, true)
+            }
+        };
         assert!(
             search.is_finite() && !search.is_empty() && wall.domain(search).is_whole(search),
             "a finite part of the solver support"
         );
         let band = Surface::Nurbs(self.net.clone());
         let domain = self.net.domain(self.net.knot_range()).range;
+        let (low, high) = match (shared, side) {
+            (false, _) => (domain.min.y, domain.max.y),
+            (true, SupportSide::Left) => (domain.min.y, 0.0),
+            (true, SupportSide::Right) => (0.0, domain.max.y),
+        };
         let on = &self.springs[i];
         let rows: Vec<Range> = self.retained_rows(retained).map(|(_, part)| part).collect();
         crate::departure::check_rows(&self.net, &rows, side, tolerance, distance, |row| {
@@ -229,7 +267,9 @@ impl GeometricAlgorithmsCurvatureStrip for CurvatureStrip {
             let step = (spring.max - spring.min) + Vec2::new(travel[0].value(), travel[1].value());
             let bounds = wall.domain(Box2::new(spring.min - step, spring.max + step)).range;
             let graph = SurfaceGraph::new(wall, bounds, e)?;
-            let rect = Box2::new(Vec2::new(row.lo(), domain.min.y), Vec2::new(row.hi(), domain.max.y));
+            // The local graph proves departure over the whole section. Only the exclusion
+            // of other sheets is split when the opposite spring also touches this wall.
+            let rect = Box2::new(Vec2::new(row.lo(), low), Vec2::new(row.hi(), high));
             let mut strip = crate::EnclosedSurface::new(&band, rect);
             let mut support = crate::EnclosedSurface::new(wall, search);
             support

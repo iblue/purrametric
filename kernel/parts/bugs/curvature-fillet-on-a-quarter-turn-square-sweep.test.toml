@@ -1,0 +1,12 @@
+description = "Round all four corners of a twisted square with one curvature-continuous Fillet. Both contacts lie on a single swept Face."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 6765756.802337025
+area = 327989.29113267304
+centroid = [0.00000000000025635136870197667, -177.70000730935627, 0.0000000000000686152220517383]
