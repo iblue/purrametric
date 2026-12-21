@@ -2224,6 +2224,9 @@ pub trait OperationsWorld {
     /// larger first.
     /// A blend that stands on another blend taken out is taken out before it and built again after it, in layers; the
     /// edges of a chain of blends in the result are its one path, band after band, from an end of the chain.
+    /// For a single Face clear of all the lower layers, the operation first rebuilds only the top layer.
+    /// The sharp image must respect the neighbours exposed by its removal and the final solid must respect
+    /// the original neighbours of each retained blend. A failed trial leaves the full group to be rebuilt.
     /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and
     /// the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow, Thicken) is
     /// [`OperationsWorld::offset_solid`], in which a round is offset like every face. The solid given stays as it is.
@@ -2272,7 +2275,8 @@ pub trait OperationsWorld {
     /// That of [`OperationsWorld::offset_solid`], and where blends are touched: per blend taken out its lanes and three
     /// intersections ([`OperationsWorld::blend`] takes one round out by the same means), the search of the edges of
     /// each result for the names of the supports (O(edges)), one blend of those edges per layer, and a copy of each
-    /// result from the working copy of the world. All of it once more per time the operation fails at readings: at
+    /// result from the working copy of the world. A trial confined to the top layer can add one such pass
+    /// for that layer. All of it once more per time the operation fails at readings: at
     /// most once per reading of the solid and once without any. An independently recovered pocket adds a blend
     /// of the cavity, the extension of the rim and one Boolean arrangement.
     ///

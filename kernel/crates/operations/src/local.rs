@@ -300,7 +300,16 @@ fn as_recorded(
         if tried.as_ref() == Some(&taken) {
             continue;
         }
-        match without_blends(world, body, &taken, &image_of, name) {
+        let result = layers(world, &taken).map_err(in_the_way).and_then(|levels| {
+            if reach == Touched::Standing
+                && let Some(top) = above_stationary_supports(world, &levels, chosen)
+                && let Ok(Some(result)) = without_blends(world, body, top, &image_of, name)
+            {
+                return Ok(Some(result));
+            }
+            without_blends(world, body, &levels, &image_of, name)
+        });
+        match result {
             Ok(Some(result)) => return Ok(result),
             // A blend left in the solid is no longer the blend of its edge: more blends are taken out.
             Ok(None) => {}
@@ -344,6 +353,8 @@ struct BlendsLeft {
     beside: BTreeMap<Name, Vec<Descent>>,
     /// The names of blends for which the move changes an incident Edge or Vertex.
     met: Vec<Name>,
+    /// A removed blend met a retained blend. Unblending changes the latter's neighbours.
+    beside_removed: bool,
 }
 
 /// What the blend faces of `body` outside `taken` have around them ([`BlendsLeft`]), by the names the faces have in
@@ -351,14 +362,18 @@ struct BlendsLeft {
 /// expected neighbour is the step itself and the moved cap no longer bounds the blend. At a Vertex
 /// every incident Lane of a moved Face must leave its Edge in place to keep the same bound.
 ///
+/// # Preconditions
+/// Each layer in `taken` is sorted by Face ID as returned by [`layers`].
+///
 /// # Cost
 /// O(Edges and Vertices of the blend Faces left · Lanes at each), and a comparison of names per name found.
 /// For n incident Lanes moved on steps, O(n) storage and O(log n) per visit, measuring each Lane once.
+/// For each Face and incident Lane, one binary search in each layer until the Face is found.
 /// One pass over the Faces to find prior merges, then one pass over those merges per neighbour.
 fn blends_left(
     world: &World,
     body: BodyId,
-    taken: &[FaceId],
+    taken: &[Vec<FaceId>],
     image: &impl Fn(FaceId) -> FaceImage,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> BlendsLeft {
@@ -368,7 +383,9 @@ fn blends_left(
         .faces()
         .filter(|f| f.name().parts().len() > 1)
         .collect();
+    let removed = |id| taken.iter().any(|layer| layer.binary_search(&id).is_ok());
     let mut left = BlendsLeft {
+        beside_removed: false,
         beside: BTreeMap::new(),
         met: Vec::new(),
     };
@@ -382,13 +399,14 @@ fn blends_left(
             })
     };
     for face in world.body(body).faces() {
-        if face.blend().is_none() || taken.contains(&face.id()) {
+        if face.blend().is_none() || removed(face.id()) {
             continue;
         }
         let own = named(face);
         let neighbours = left.beside.entry(own.clone()).or_default();
         for lane in face.lanes() {
             for other in lane.edge().lanes() {
+                left.beside_removed |= removed(other.face().id());
                 let neighbour = if stands(other, &image(other.face().id())) {
                     Descent {
                         name: name(SkinCell::Step(lane.edge().id(), lane.edge().name())),
@@ -626,7 +644,43 @@ fn blends_over(
     over.into_iter().collect()
 }
 
-/// The local operation on `body` with the blends `taken` taken out and built again ([`local_operation`]): the faces of
+/// Report a blend that cannot be separated from its supports.
+fn in_the_way(face: FaceId) -> (Stage, LocalOperationError) {
+    (
+        Stage::TakenOut,
+        LocalOperationError::Rebuild(RebuildError::InTheWay(face)),
+    )
+}
+
+/// The outermost layer alone for a single Face clear of every lower layer.
+/// A recorded support can still own the blend even where its contact was trimmed away.
+///
+/// # Preconditions
+/// `levels` comes from [`layers`] for the blends standing on the chosen Faces.
+///
+/// # Cost
+/// One index of the Faces by name and a pass over the supports and incident Lanes of the lower layers.
+fn above_stationary_supports<'a>(
+    world: &World,
+    levels: &'a [Vec<FaceId>],
+    chosen: &[FaceId],
+) -> Option<&'a [Vec<FaceId>]> {
+    let &[moved] = chosen else {
+        return None;
+    };
+    let (top, lower) = levels.split_last()?;
+    let &f = lower.first()?.first()?;
+    let named = world.face(f).shell().body().faces_by_name();
+    for &id in lower.iter().flatten() {
+        let face = world.face(id);
+        if id == moved || meets(face, |lane| lane.face().id() == moved) || supports(face, &named).contains(&moved) {
+            return None;
+        }
+    }
+    Some(std::slice::from_ref(top))
+}
+
+/// The local operation on `body` with the given layers taken out and built again ([`local_operation`]): the faces of
 /// the solid without them under their images (`image_of`), named by `name`.
 ///
 /// # Returns
@@ -636,7 +690,8 @@ fn blends_over(
 /// these blends taken out is not that of the solid without its blends. The world is as it was then.
 ///
 /// # Preconditions
-/// `taken` are blend faces of `body`, closed under sharing an edge ([`taken_out`]); `image_of` gives an image other
+/// `layers` holds the layers of [`taken_out`] in support order, or just the top one where
+/// [`above_stationary_supports`] permits it. `image_of` gives an image other
 /// than the identity for a face that is no blend.
 ///
 /// # Errors
@@ -648,7 +703,7 @@ fn blends_over(
 fn without_blends(
     world: &mut World,
     body: BodyId,
-    taken: &[FaceId],
+    layers: &[Vec<FaceId>],
     image_of: &impl Fn(FaceId) -> FaceImage,
     name: &impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Option<Vec<BodyId>>, (Stage, LocalOperationError)> {
@@ -661,8 +716,8 @@ fn without_blends(
             Reading::Pieces,
         )
     };
-    let left = blends_left(world, body, taken, image_of, name);
-    if taken.is_empty() {
+    let left = blends_left(world, body, layers, image_of, name);
+    if layers.is_empty() {
         let result =
             image(world, &Place::of(body)).map_err(|error| (Stage::Image, LocalOperationError::Offset(error)))?;
         if left.hold(world, &result) && left.read(world, &result) {
@@ -673,11 +728,14 @@ fn without_blends(
         }
         return Ok(None);
     }
-    let in_the_way = |f: FaceId| (Stage::TakenOut, LocalOperationError::Rebuild(RebuildError::InTheWay(f)));
-    if let Some(&blocked) = taken.iter().find(|&&f| !can_be_taken_out(world.face(f))) {
+    if let Some(&blocked) = layers
+        .iter()
+        .flatten()
+        .filter(|&&f| !can_be_taken_out(world.face(f)))
+        .min()
+    {
         return Err(in_the_way(blocked));
     }
-    let layers = layers(world, taken).map_err(in_the_way)?;
     // Everything happens in a working copy of the world, so that the IDs of the solid given stay those of the errors,
     // and only the solids of the result are taken over. The layers are taken out from the highest down, each on the
     // solid the layers above it have left, with the names of the supports of each blend in the result.
@@ -728,6 +786,12 @@ fn without_blends(
         }
         out.push((unblended, bands));
     }
+    // On a stationary support of a removed blend the sharp Edge and the other support are temporary neighbours.
+    let before_image = left.beside_removed.then(|| {
+        blends_left(&work, place.body, &[], &|f| image_of(place.given_face(f)), &|cell| {
+            name(place.given_cell(cell))
+        })
+    });
     // A failure names objects of the solid given: for one that only the working copy holds, the blends it lies under.
     let offset = match image(&mut work, &place) {
         Ok(offset) => offset,
@@ -743,7 +807,8 @@ fn without_blends(
     };
     // What has come to lie beside a blend left in the solid has cut the edge of that blend, and the blends built
     // again would end at a blend that is not what it was; nor at one that is no longer the blend of an edge.
-    if !(left.hold(&work, &offset) && left.read(&work, &offset)) {
+    let before = before_image.as_ref().unwrap_or(&left);
+    if !(before.hold(&work, &offset) && before.read(&work, &offset)) {
         for &made in &offset {
             work.remove_body(made);
         }
@@ -755,7 +820,7 @@ fn without_blends(
         built_again(world, &mut work, &offset, unblended, bands, &mut created, name)
             .map_err(|error| (Stage::BuiltAgain, error))?;
     }
-    if !left.hold(&work, &offset) {
+    if !left.hold(&work, &offset) || (left.beside_removed && !left.read(&work, &offset)) {
         return Ok(None);
     }
     Ok(Some(
@@ -1902,6 +1967,7 @@ pub(crate) mod tests {
         assert!(left.hold(&world, &[body]));
         assert!(left.met.is_empty(), "the round is away from the ball");
         let mut fewer = BlendsLeft {
+            beside_removed: left.beside_removed,
             beside: left.beside.clone(),
             met: Vec::new(),
         };
@@ -3742,6 +3808,42 @@ pub(crate) mod tests {
             .collect();
         names.sort_by(|a, b| a.0.cmp(&b.0));
         names
+    }
+
+    #[test]
+    fn moving_the_top_preserves_the_vertical_round_beneath_its_rim() {
+        let mut world = World::new();
+        let (body, lower, mut upper) = rounded_twice(&mut world, 40.0);
+        let top = facing(&world, body, Vec3::Z);
+        let only_top = |f| f == top;
+
+        let connected = taken_out(&world, body, &only_top, Touched::Standing);
+        upper.sort_unstable();
+        let levels = layers(&world, &connected).unwrap();
+        let direct = above_stationary_supports(&world, &levels, &[top]).unwrap();
+        assert!(above_stationary_supports(&world, &levels, &[top, lower]).is_none());
+        assert!(above_stationary_supports(&world, &levels, &[lower]).is_none());
+        assert_eq!(direct, [upper]);
+        assert!(connected.contains(&lower));
+        let shift = |f| {
+            if only_top(f) {
+                FaceImage::offset(1.0)
+            } else {
+                FaceImage::identity()
+            }
+        };
+        let build = |taken: &[Vec<FaceId>]| {
+            let mut work = world.clone();
+            let result = without_blends(&mut work, body, taken, &shift, &keep)
+                .expect("the top moves along the sides")
+                .expect("the rebuilt rim has the same neighbours");
+            let volume = volume_of_one(&mut work, &result);
+            (volume, blend_names(&work, result[0]))
+        };
+        let (volume, names) = build(direct);
+        let (expected, all) = build(&levels);
+        assert_eq!(names, all);
+        assert!((volume - expected).abs() < 1e-6);
     }
 
     #[test]

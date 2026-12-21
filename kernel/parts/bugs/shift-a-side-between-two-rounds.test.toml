@@ -1,0 +1,15 @@
+description = "Rebuild the rounds on a plate after shifting one side by 9 mm."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 42
+vertices = 26
+genus = 0
+volume = 263370.8991360762
+area = 26687.189227860606
+centroid = [24.354799442067133, -39.405455370305226, 30.948563365480403]
+
+[budget.time_ms]
+"MoveFace 9" = 33.0
