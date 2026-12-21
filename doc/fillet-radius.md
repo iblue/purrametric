@@ -44,6 +44,18 @@ The distance trimmed off the guide creates no new Edge. The closing Edge itself 
 
 When two events on a spring belong to one corner, removing the intervening Curve requires a separate check. An interval whose arc length plus the smaller endpoint distance fits in the corner is contained in its tolerance ball. An unresolved length or a longer interval keeps the Curve. This costs a length measurement only for a return to the same corner. The [drafted rib](../kernel/parts/bugs/close-a-rib-fillet-at-the-end-of-two-earlier-rounds.test.toml) has two short closing Edges between earlier rounds.
 
+## A cap on the continuation of an earlier Fillet
+
+An earlier round can be split into several Faces with overlapping Surface extensions. The [sewing search](../kernel/crates/operations/src/blend/stitch.rs) can find a complete cap Curve on the extension of a neighbour even when the cap only trims the round on its own Face.
+
+| Intersection of a rim with a blend Surface | Treatment |
+| --- | --- |
+| A partial section, or one known by construction | Process the ordinary intersection results. |
+| A single complete section within tolerance on a cap belonging to another Face | Place the section PCurve in the period of the trimmed Face. Test the midpoint and every boundary crossing, including touches. A disjoint cap supplies no extra hint. |
+| A complete section that meets the trimmed Face or lacks an unambiguous cap carrier | Refuse the unresolved overlap. |
+
+Only the second case adds a point classification and, for an outside midpoint, one boundary search. Isolated intersection points still supply their own hints. The [Fillet on a cut wall](../kernel/parts/bugs/cap-a-fillet-outside-the-trim-of-a-neighbouring-round.test.toml) exercises the search across the periodic coordinate.
+
 ## Contracts through sewing
 
 **Sections.** At every parameter t, compare C(t) with S(P(t)), where P is the returned PCurve. On a generator the displacement is affine and its norm is largest at an endpoint. A projection to a point cannot define a Line2. On a parallel of a Surface of revolution the displacement is a + b cos t + d sin t. Its squared length is the sum of two sinusoids, one at t and one at 2t, including the constant term. Adding their range bounds covers the whole arc. If the proposed section cannot meet the tolerance, the existing intersection algorithms decide. The same distance at equal parameters measures the second Lane of a cross Curve on either a blend or a spherical corner.

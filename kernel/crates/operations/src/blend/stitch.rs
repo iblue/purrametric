@@ -76,8 +76,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, FaceExtent, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, Hints, IntersectionBranch,
-    IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
+    BranchEnds, BranchGuess, Contact, CurveSurfaceIntersection, CurveSurfacePoint, CurveSurfaceSection, Hints,
+    IntersectionBranch, IntersectionError, Origin, PointKind, SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{
     Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval, unroll,
@@ -193,21 +193,22 @@ struct SewCut {
     own: Option<EdgeId>,
 }
 
-/// True if the intersection `x` of a curve over `range` with `surface`, a blend surface, measured the curve lying on it
-/// over the whole range: a section from its start to its end within the parameter resolution, decided against the
-/// tolerance ([`Origin::Within`]), not known from the carriers of the curve ([`Origin::Constructed`], which the sewing
-/// takes as any result). That was the failure `Unsupported` before the intersection fitted curves in the parameter
-/// plane of a blend surface; the sewing reads it as it read that failure, until it takes the sections of its curves
-/// on its pieces as results. A piece whose surface is analytic (a round that is a cylinder or a torus) always had its
-/// sections, which the sewing takes as any result.
+/// The section covering the whole Curve on a blend Surface within tolerance. A section known
+/// by construction or on an analytic Surface needs no special handling in the sewing.
 ///
 /// # Cost
 /// O(sections).
-fn lies_wholly_within(x: &CurveSurfaceIntersection, (t0, t1): (f64, f64), surface: &Surface) -> bool {
-    matches!(surface, Surface::Blend(_))
-        && x.sections
-            .iter()
-            .any(|s| matches!(s.origin, Origin::Within(_)) && same_parameter(s.t0, t0) && same_parameter(s.t1, t1))
+fn whole_section_within<'a>(
+    x: &'a CurveSurfaceIntersection,
+    (t0, t1): (f64, f64),
+    surface: &Surface,
+) -> Option<&'a CurveSurfaceSection> {
+    if !matches!(surface, Surface::Blend(_)) {
+        return None;
+    }
+    x.sections
+        .iter()
+        .find(|s| matches!(s.origin, Origin::Within(_)) && same_parameter(s.t0, t0) && same_parameter(s.t1, t1))
 }
 
 /// Verify both incident PCurves over one complete boundary interval. The bound carried
@@ -270,12 +271,12 @@ impl SewCut {
     }
 
     /// True if the intersection `x` of the cut with `surface` measured the cut lying on it over its whole range
-    /// ([`lies_wholly_within`]).
+    /// ([`whole_section_within`]).
     ///
     /// # Cost
     /// O(sections).
     fn lies_wholly_within(&self, x: &CurveSurfaceIntersection, surface: &Surface) -> bool {
-        lies_wholly_within(x, (self.t0, self.t1), surface)
+        whole_section_within(x, (self.t0, self.t1), surface).is_some()
     }
 
     /// The surfaces the cut lies on by its construction, the piece and the other, with its curves in their parameter
@@ -958,10 +959,24 @@ pub(super) fn boundary<'a>(
                         .curve
                         .intersect_surface(face.surface(), c.t0, c.t1, face_region, c.tol)
                         .map_err(fail)?;
-                    // A rim lying on a face of a blend over its whole range fails as it failed when the intersection
-                    // gave no section on a blend surface: the sewing has no hints for it yet.
-                    if lies_wholly_within(&x, (c.t0, c.t1), face.surface()) {
-                        return Err(fail(IntersectionError::Unsupported(c.curve.eval((c.t0 + c.t1) / 2.0))));
+                    if let Some(section) = whole_section_within(&x, (c.t0, c.t1), face.surface()) {
+                        // A cap on a neighbouring Face can lie entirely on the continuation of an
+                        // earlier blend. A disjoint cap supplies no hint on this Face. Check it in
+                        // the period of the trimmed Face, including meetings with its boundary.
+                        let middle = (c.t0 + c.t1) / 2.0;
+                        let separate_cap =
+                            if matches!(c.kind, SheetCurveKind::Cap(g, _) if g != f) && x.sections.len() == 1 {
+                                let pc =
+                                    face.surface()
+                                        .unrolled_pcurve(&section.pcurve, middle, face.uv_box().center());
+                                let tolerance = larger_tolerance(c.tol, section.tolerance());
+                                !face.meets(&c.curve, &pc, c.t0, c.t1, tolerance).map_err(fail)?
+                            } else {
+                                false
+                            };
+                        if !separate_cap {
+                            return Err(fail(IntersectionError::Unsupported(c.curve.eval(middle))));
+                        }
                     }
                     for p in x.points.into_iter().filter(|p| away(p.position, &[p.uv], c.tol)) {
                         // A hit at a corner of the curve that is a hint of this cut already (within the tolerances of
@@ -2931,7 +2946,7 @@ fn rim_events(
         |&(i, k)| {
             let (surface, c) = (&traced.pieces[i].blended.surface, &sheet.curves[k]);
             let x = c.curve.intersect_surface(surface, c.t0, c.t1, bands[i].region, c.tol)?;
-            if !lies_wholly_within(&x, (c.t0, c.t1), surface) {
+            if whole_section_within(&x, (c.t0, c.t1), surface).is_none() {
                 return Ok(Some(x));
             }
             let middle = c.curve.eval((c.t0 + c.t1) / 2.0);

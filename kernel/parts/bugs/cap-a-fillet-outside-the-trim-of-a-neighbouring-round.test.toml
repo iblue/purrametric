@@ -1,0 +1,12 @@
+description = "Cap the Fillet on the cut wall next to two earlier rounds. Only the extension of the neighbouring Surface contains the cap."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 132
+edges = 323
+vertices = 194
+genus = 5
+volume = 59025.282929492845
+area = 58944.929311311986
+centroid = [0.22727339003604285, -22.29878204451078, 19.04408241028595]
