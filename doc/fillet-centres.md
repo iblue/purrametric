@@ -377,3 +377,17 @@ This requires two distance evaluations and constant storage per such corner. A V
 A change of guide Edge can separate two fits even when the supports are identical on both sides of the section. The [roll trace](../kernel/crates/operations/src/blend/trace.rs) treats this like a change of support or of rolling constraint. Measure the shared Curve on the second blend, bound its deviation over the full interval and enclose both ends of the Lane and both contact ends in the corner tolerances. An unverified interval or a required tolerance above the local limit prevents the join.
 
 The proof travels with the Lane to the sheet check. The cost is one adaptive interval verification per shared section and constant work at the corners. A split of the same roll on the same supports with unchanged constraints keeps its original tolerance.
+
+## Where a contact passes over a seam
+
+Two rolls through a Vertex can share a section if their supports meet smoothly where the contacts pass. A seam can be tangent at the Vertex and open farther away. The [chain search](../kernel/crates/operations/src/blend/definition.rs) uses the positions of both contacts from one ball solve at the Vertex. In a right angle each contact lies a radius from the Edge on its support, while the arc from the shoulder to that contact on the ball measures only π/4 times the radius.
+
+Let **a** be the unit tangent of the chain and **b** the unit tangent of the seam pointing away from the Vertex. Removing the component of **b** along **a** gives **q**. For a contact displacement **d** from the seam endpoint, the estimated travel along the seam is (**d** · **q**) / (**q** · **q**). This is the closest approach to the line through the contact parallel to **a**.
+
+| Projected displacement | Section choice |
+|---|---|
+| Behind the Vertex or unresolved within the two Edge tolerances | The seam gives no separate crossing |
+| Ahead and the opening times the radius fits the local tolerance limit | The seam permits a joint |
+| Ahead and the opening times the radius exceeds the limit | Separate the rolls and seek a mitre |
+
+The estimate uses the speed at the Vertex and stops at the opposite end of the Edge. It costs one Curve evaluation at the seam endpoint and constant storage per seam. The completed shared Curve still requires verification over both Lanes.

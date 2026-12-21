@@ -1,0 +1,12 @@
+description = "Round a rim across a seam which opens away from its Vertex. At the physical reach of the two contacts the bands need a mitre, even at a radius of half a millimetre."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 29
+edges = 55
+vertices = 28
+genus = 0
+volume = 48205.67175294582
+area = 9719.25524207067
+centroid = [-32.56983082011346, 44.81445499395266, 40.21040002152633]

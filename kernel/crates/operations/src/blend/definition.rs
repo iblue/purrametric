@@ -1825,9 +1825,9 @@ fn one_support(world: &World, a: FaceId, b: FaceId, v: VertexId, radius: f64) ->
 /// Per side of `e`: a face of `f` that is one support with that of `e` ([`one_support`]) carries both balls, whatever
 /// else ends at `v` between them. Otherwise the edges at `v` between the support of `e` and the face of `f` lie under
 /// the band, where the contacts pass. One that carries the smooth flag joins its faces along its whole
-/// length, and the support changes across it. One without the flag may open away from `v`; it is asked where the
-/// contact curve of the side crosses it, as far from `v` as the contact point lies from `e` there ([`clearances`])
-/// over the sine of the angle between both edges, at most at its far end. The two balls touch its two faces there,
+/// length, and the support changes across it. For one that may open away from `v`, estimate the crossing
+/// by projecting the contact Point along the tangent of `e` onto the tangent of the crossing Edge.
+/// Use the speed at the Vertex to step along that Edge, at most to its far end. The two balls touch its faces there,
 /// and their contact points lie apart by its opening times the radius: they meet where that stays within the largest
 /// local tolerance, which is what a cross curve shared by both blends may carry.
 ///
@@ -1875,7 +1875,7 @@ fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, radi
         }
         edges
     };
-    let mut clearance: Option<[f64; 2]> = None;
+    let mut contacts: Option<[Vec3; 2]> = None;
     for (side, &support) in supports.iter().enumerate() {
         if other.iter().any(|&g| one_support(world, support, g, v, radius)) {
             continue;
@@ -1884,22 +1884,23 @@ fn meet_at_the_cross_section(world: &World, a: End, f: EdgeId, v: VertexId, radi
             if x.is_smooth() || x.lanes().count() != 2 || x.is_slit() {
                 continue;
             }
-            let reach = match clearance {
+            let contact = match contacts {
                 Some(found) => found,
                 // Without a ball at the vertex the blend runs out there, and no cross section is shared.
-                None => match clearances(ea, te, radius, convex) {
-                    Ok(found) => *clearance.insert(found),
+                None => match contact_points_at(ea, te, radius, convex) {
+                    Ok(found) => *contacts.insert(found),
                     Err(_) => return true,
                 },
             }[side];
             let (tx, Some(across)) = x.direction_at(v) else {
                 continue;
             };
-            // An edge along the chain crosses no contact curve, and neither does one the contact point does not
-            // reach.
-            let sine = along.cross(across).length();
-            let length = match classify(reach * sine, x.tolerance()) {
-                Comparison::Greater => reach / sine,
+            // Project the contact onto the crossing Edge along the chain tangent.
+            // A direction along the chain or a contact behind the Vertex gives no crossing.
+            let transverse = across.perpendicular_to(along);
+            let projected = (contact - x.curve().eval(tx)).dot(transverse);
+            let length = match classify(projected, ea.tolerance() + x.tolerance()) {
+                Comparison::Greater => projected / transverse.dot(transverse),
                 Comparison::Less | Comparison::Within => continue,
             };
             let step = x.curve().parameter_reach(tx, length);
@@ -3053,6 +3054,12 @@ mod tests {
         let clearance = clearances(e, 5.0, r, true).expect("a ball in the corner");
         for c in clearance {
             assert!((c - std::f64::consts::FRAC_PI_4 * r).abs() < 1e-9, "{clearance:?}");
+        }
+        // Each contact is a full radius from the Edge in the plane of its support.
+        let at = e.curve().eval(5.0);
+        let tangent = e.curve().derivative(5.0).normalized().expect("straight Edge");
+        for point in contact_points_at(e, 5.0, r, true).expect("a ball in the corner") {
+            assert!(((point - at).perpendicular_to(tangent).length() - r).abs() <= LINEAR_RESOLUTION);
         }
         // The band of a right angle is far wider than the zone where a contact curve could meet the edge: the opening
         // tells the side without a cross section, as the cross section does.
