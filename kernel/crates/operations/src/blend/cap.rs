@@ -2573,8 +2573,25 @@ impl PieceCap {
             let (band, width) = (p.piece.band(), p.piece.width);
             let outer = match smaller {
                 Some(s) if s == n => on_mitre(y, y_tol),
-                // Y on the rim of both: the cap point of the other side, where the walk along that side found it.
-                None if p.outer.point.position.coincides(y, p.outer.point.tol + y_tol) => p.outer.point.clone(),
+                // Both walks can locate the same end at slightly different places on one Edge.
+                // Keep one centre for the two uses of the mitre, enclosing both measured ends.
+                None if p.outer.point.position.coincides(y, p.outer.point.tol + y_tol) => {
+                    let (a, b) = (&p.outer.point, &q.outer.point);
+                    match (&a.on, &b.on, y_edge) {
+                        (CapPointOn::Edge(first, _), CapPointOn::Edge(second, _), Some(hit))
+                            if *first == hit.edge && *second == hit.edge =>
+                        {
+                            let mut point = CapPoint {
+                                on: CapPointOn::Edge(hit.edge, hit.t),
+                                position: hit.position,
+                                tol: hit.tol,
+                            };
+                            point.tol = point.corner_tolerance((a.position, a.tol), (b.position, b.tol));
+                            point
+                        }
+                        _ => a.clone(),
+                    }
+                }
                 None => {
                     return Ok(None);
                 }

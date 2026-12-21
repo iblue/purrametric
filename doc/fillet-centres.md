@@ -365,3 +365,9 @@ Each step costs one fitted circle evaluation. Finding and refining the bracket t
 Two free ends at the same Vertex can be consecutive pieces of one roll when the guide splits there. Once the cap search has found no wall and a section must move, the builder looks for exactly one other open end there. It rejects a further incident section. Both bands must have the same convexity and the same two supports in travel order. Their outward section normals must oppose within the angular tolerance over the larger width. Each pair of contacts must coincide within the sum of its tolerances.
 
 When both sections pass these checks, the builder closes them together at their respective stations. The bands share one Curve with a Lane on each Surface. The ordinary joint checks still apply to that Curve. Mismatched sections leave the original cap failure in place. The second section uses the same bounded search and requires no additional search over pairs of bands.
+
+## A mitre ending on the common rim
+
+When the two bands meet at the rim of both supports, each contact walk locates its own end. The [mitre construction](../kernel/crates/operations/src/blend/cap.rs) uses one Edge crossing for the shared Curve. When both walks end on that same Edge, the two uses of the Curve take the crossing as their common centre and parameter. Its tolerance must contain the crossing and the two walk results, each with its own uncertainty. The join to the shared Curve then measures the displacement from that same centre on both sides. A difference between walks enters the bound only once.
+
+This requires two distance evaluations and constant storage per such corner. A Vertex, a continuation beyond the rim or a cap walking over another Face keeps its own location. The usual local tolerance limit applies to every resulting corner.

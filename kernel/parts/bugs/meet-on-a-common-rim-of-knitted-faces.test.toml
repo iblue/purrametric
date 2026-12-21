@@ -1,0 +1,12 @@
+description = "Round the rim of a solid bounded by two knitted freeform Faces. Both ends of the mitre must share one Point on the Edge where the Faces meet."
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 29
+edges = 56
+vertices = 29
+genus = 0
+volume = 48121.508860767346
+area = 9604.072408617854
+centroid = [-32.57667954834419, 44.82756091633132, 40.21509315018305]
