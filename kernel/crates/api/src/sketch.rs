@@ -28,7 +28,7 @@ use pm_protocol::NameId;
 use pm_protocol::feature::BasePlane;
 use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDisplayPoint, SketchPieceView};
 use pm_protocol::sketch::{
-    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate,
+    BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurvePoint, DerivationKindSpec, DimensionCandidate,
     DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
     LaidRegionView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp,
     SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView,
@@ -36,11 +36,12 @@ use pm_protocol::sketch::{
     UnwrapStageView,
 };
 use pm_sketch::{
-    ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CurveOnFaces, Derivation,
-    DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve,
-    EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G, InterpolatingSplineEntity,
-    LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef,
-    SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity, ValueConstraint as V, snap_points,
+    ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss, CurveOnFaces,
+    Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity,
+    EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
+    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
+    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
+    ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -780,6 +781,37 @@ fn kernel_kind(kind: DerivationKindSpec) -> Result<DerivationKind, Refusal> {
             ));
         }
     })
+}
+
+/// The wire form of what a copy of a sketch does not keep of its source, by the names of the source.
+pub(crate) fn copy_loss_view(loss: &CopyLoss, names: &mut NameTable) -> CopyLossView {
+    match loss {
+        CopyLoss::Held {
+            derivation,
+            kind,
+            sources,
+        } => CopyLossView::Held {
+            derivation: names.id(derivation),
+            kind: kind_spec(*kind),
+            sources: sources.iter().map(|r| names.id(r.name())).collect(),
+        },
+        CopyLoss::Boundary {
+            derivation,
+            constraints,
+        } => CopyLossView::Boundary {
+            derivation: names.id(derivation),
+            constraints: names.ids(constraints),
+        },
+        CopyLoss::Turns {
+            points,
+            entities,
+            constraints,
+        } => CopyLossView::Turns {
+            points: names.ids(points),
+            entities: names.ids(entities),
+            constraints: names.ids(constraints),
+        },
+    }
 }
 
 /// The wire form of a kind of derivation.
@@ -1791,6 +1823,7 @@ pub fn sketch_view(
                 kind: kind_spec(d.kind),
                 sources: d.sources.iter().map(|r| names.id(r.name())).collect(),
                 construction: d.construction,
+                held: d.held,
             })
             .collect(),
         can_undo: parts.can_undo,

@@ -26,6 +26,7 @@ import {
   type BomStructureView,
   type CapturedName,
   type CapturedObject,
+  type CopyLossView,
   type DebugInspection,
   type DimensionCandidate,
   type DimensionPick,
@@ -200,6 +201,13 @@ export interface AppState {
   readonly unopened: string | null;
   /** The user's document, a part or an assembly: its name, and whether the library holds it. */
   readonly document: PartDocument;
+  /**
+   * The number of the part the session holds: it counts up whenever another part takes its place (a new or an opened
+   * part, an empty one instead of a kept part that did not open, a part of the assembly edited in context, or the
+   * assembly again when that ends), so that a name kept beside the number (a sketch on the clipboard) belongs to the
+   * part as long as the number stays.
+   */
+  readonly partNumber: number;
   /**
    * The assembly the session holds, none while it holds a part. While a part of it is edited in context, `part` and
    * the views are that part's, in the frame of the occurrence it is edited from, the frame the assembly's poses are in.
@@ -678,6 +686,12 @@ export interface AppActions {
    */
   smoothNeighbours(feature: NameId | null, faces: readonly NameId[]): Promise<SmoothNeighbours | null>;
   /**
+   * What a copy of the sketch `source` would not keep of it as it is, linked (`link`) or not, as the kernel finds it
+   * where a new feature goes (at the rollback marker): the list the user confirms before the copy is made, empty if a
+   * copy keeps everything. None if the kernel refused (e.g. the source is not there) or did not answer.
+   */
+  copyLosses(source: NameId, link: boolean): Promise<readonly Revived<CopyLossView>[] | null>;
+  /**
    * The Faces of the open Surface Sketch at the stage `stage` (from 0 on the Faces to 1 in the flat) of the movement
    * Unwrap and Wrap show, as the kernel bends them. None if the kernel refused, did not answer, or a later stage asked
    * replaced the question before it was sent.
@@ -848,6 +862,7 @@ const INITIAL_STATE: AppState = {
   evaluations: NO_EVALUATIONS,
   unopened: null,
   document: UNNAMED,
+  partNumber: 0,
   assembly: null,
   fonts: [],
 };
@@ -936,6 +951,8 @@ export function createApp(dependencies: AppDependencies): App {
    * of the library that awaited does not give its document to a part that replaced the one it worked on.
    */
   let replacements = 0;
+  /** Counts the part as another one in `AppState.partNumber`. */
+  const nextPart = () => store.setState({ partNumber: store.getState().partNumber + 1 });
   /** The flows of the library that change the document, one after the other, each on the document the last left. */
   let libraryTurn: Promise<unknown> = Promise.resolve();
 
@@ -1026,6 +1043,7 @@ export function createApp(dependencies: AppDependencies): App {
       store.setState({ part: body.part });
     }
     if (edited !== (change.view.editing !== null)) {
+      nextPart();
       toModel();
     }
   };
@@ -1086,6 +1104,7 @@ export function createApp(dependencies: AppDependencies): App {
         // The kept part opened again is the part it was; an empty part instead of a kept one that did not open is not.
         if (event.unopened !== null) {
           replacements += 1;
+          nextPart();
         }
         store.setState({ unopened: event.unopened, document: labelledDocument(event.label) });
         if (event.unopened !== null) {
@@ -1311,6 +1330,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (await sendPartChange(body, { label: documentLabel(document) })) {
       shown = quality;
       replacements += 1;
+      nextPart();
       store.setState({ document, hiddenBodies: new Set() });
       toModel();
       notify('info', { kind: 'opened' });
@@ -1718,6 +1738,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (await sendPartChange({ type: 'newPart', quality }, { label: documentLabel(UNNAMED) })) {
         shown = quality;
         replacements += 1;
+        nextPart();
         store.setState({ document: UNNAMED, hiddenBodies: new Set() });
         toModel();
       }
@@ -1729,6 +1750,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (await sendPartChange(body, { label: documentLabel(UNNAMED) })) {
         shown = quality;
         replacements += 1;
+        nextPart();
         store.setState({ document: UNNAMED, hiddenBodies: new Set() });
         toModel();
       }
@@ -2305,6 +2327,11 @@ export function createApp(dependencies: AppDependencies): App {
       return outcome.kind === 'ok' && outcome.body.type === 'smoothNeighbours'
         ? { adjacent: outcome.body.adjacent, reachable: outcome.body.reachable }
         : null;
+    },
+
+    async copyLosses(source, link) {
+      const outcome = await send({ type: 'sketchCopyLosses', source, link });
+      return outcome.kind === 'ok' && outcome.body.type === 'sketchCopyLosses' ? outcome.body.losses : null;
     },
 
     async unwrapStage(stage) {

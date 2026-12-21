@@ -23,7 +23,7 @@ export const PLANAR_REGION = 32;
 export const FACE = 1;
 
 /** A computed feature of the tree named `name` with `spec`. */
-function featureRow(name: number, spec: Revived<FeatureSpec>) {
+export function featureRow(name: number, spec: Revived<FeatureSpec>) {
   return {
     name,
     spec,

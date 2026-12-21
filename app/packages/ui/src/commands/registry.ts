@@ -47,6 +47,7 @@ import {
   changeEvaluateSettings,
   type CommandTab,
   type EvaluateTool,
+  pageConfirmed,
   type UiState,
   VIEW_SELECTOR_SHOWN,
 } from '../ui-store';
@@ -613,7 +614,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
 
 /**
  * The commands of an open feature page: apply the draft and close the page, or close it without applying. OK needs a
- * complete draft (see `draftComplete`).
+ * complete draft (see `draftComplete`) and the confirmation the page asks for, if it asks one (see `pageConfirmed`).
  */
 const PAGE_COMMANDS: readonly Command[] = [
   command({
@@ -621,7 +622,8 @@ const PAGE_COMMANDS: readonly Command[] = [
     icon: 'ok',
     label: 'common.ok',
     tip: 'tip.commitFeature',
-    enabled: ({ state }) => state.mode.kind === 'editFeature' && draftComplete(state.mode.draft),
+    enabled: ({ state, uiState }) =>
+      state.mode.kind === 'editFeature' && draftComplete(state.mode.draft) && pageConfirmed(uiState),
     run: ({ app }) => void app.actions.commitFeature(),
   }),
   command({

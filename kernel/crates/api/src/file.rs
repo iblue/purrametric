@@ -41,13 +41,14 @@ use pm_features::{
     FreeformFeature, FreeformFrame, HelixFeature, HelixSize, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart,
     HollowFeature, HollowSide, ImportFeature, KnitFeature, KnitResult, LinearDirection, LipFeature, LipKind,
     LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MeowBoundary, MeowNurbsFeature, MirrorFeature,
-    ModifiedInstance, Motion, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature, Overflow, Part,
-    PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult, ProjectCurveFeature,
-    ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature, SketchPlacement,
-    SplitLineFeature, SubdFeature, SubdMatch, SweepFeature, ThickenFeature, ThickenSide, ThinWall, Thread,
-    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, Transition, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFaceFeature, MoveFrame, OfTwo, OffsetSurfaceFeature,
+    Overflow, Part, PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition,
+    PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint, ProfileResult,
+    ProjectCurveFeature, ProjectionSense, RevolveExtent, RevolveFeature, RibFeature, Seed, SizeKind, SketchFeature,
+    SketchMotion, SketchPlacement, SketchResult, SplitLineFeature, SubdFeature, SubdMatch, SweepFeature,
+    ThickenFeature, ThickenSide, ThinWall, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformFeature, TransformPlacement, TransformSketchFeature, Transition, TrimKeep, TrimSurfaceFeature, TrimTool,
+    UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometric_algorithms::{NetSpace, Rebuild, RebuildMethod};
@@ -384,12 +385,14 @@ struct GroupFile {
 }
 
 /// What a sketch read from a file belongs to: a sketch in a plane, in space or on Faces, which decides its space and
-/// whether it has a boundary.
+/// whether it has a boundary; or the copy of a Transform Sketch, planar or spatial as its source, with the boundary of
+/// its Faces where it was edited on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SketchKindFile {
     Plane,
     Space,
     Faces,
+    Copy,
 }
 
 /// A feature.
@@ -438,6 +441,25 @@ enum FeatureFile {
         faces: Vec<ReferenceFile>,
         origin: SurfacePlaceFile,
         sketch: SketchFile,
+    },
+    /// A sketch moved, copied or linked by a rigid motion (Transform Sketch).
+    TransformSketch {
+        name: NameIndex,
+        suppressed: bool,
+        /// The expressions its numbers follow, not written where the feature has none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        drivers: Vec<DriverFile>,
+        /// Whether its copy is hidden; not written where it is shown or where the feature moves its source.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
+        source: ReferenceFile,
+        result: SketchResultFile,
+        placement: TransformPlacementFile,
+        /// The origin of the motion frame; not written where it is the origin of the sketch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<PointChoiceFile>,
+        axes: MotionAxesFile,
+        motion: SketchMotionFile,
     },
     Extrude {
         name: NameIndex,
@@ -2234,6 +2256,59 @@ impl CoordinateFile {
     }
 }
 
+/// What a Transform Sketch makes, in the file: a copy with its sketch.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum SketchResultFile {
+    Move,
+    Copy { sketch: SketchFile },
+    Link,
+}
+
+/// Where the copy of a Transform Sketch lies before the motion, in the file.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum TransformPlacementFile {
+    Source,
+    Plane {
+        placement: PlaneChoiceFile,
+        flip: bool,
+    },
+    Faces {
+        faces: Vec<ReferenceFile>,
+        origin: SurfacePlaceFile,
+    },
+    Space,
+}
+
+/// The axes of the motion frame of a Transform Sketch, in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum MotionAxesFile {
+    Sketch,
+    World,
+}
+
+/// The motion of a Transform Sketch, in the file: the shift along the axes of its frame in mm, the axis and the angle
+/// of the turn in rad.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SketchMotionFile {
+    shift: [f64; 3],
+    axis: CoordinateFile,
+    angle: f64,
+}
+
 /// The frame of the motion of a move of faces, in the file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2988,6 +3063,10 @@ struct DerivationFile {
     kind: DerivationKindFile,
     sources: Vec<ReferenceFile>,
     construction: bool,
+    /// Whether it is held: it has no sources and keeps what it yields. Absent in files written before derivations were
+    /// held, and not written where it is not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
 }
 
 /// What a derivation does.
@@ -3840,6 +3919,45 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 faces: faces.iter().map(|r| reference(r, table)).collect(),
                 origin: surface_place_file(origin),
                 sketch: sketch_file(f.sketch(), table),
+            },
+        },
+        Feature::TransformSketch(f) => FeatureFile::TransformSketch {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            drivers: drivers_file(feature),
+            hidden: f.is_hidden(),
+            source: reference(f.source(), table),
+            result: match f.result() {
+                SketchResult::Move => SketchResultFile::Move,
+                SketchResult::Copy(sketch) => SketchResultFile::Copy {
+                    sketch: sketch_file(sketch, table),
+                },
+                SketchResult::Link => SketchResultFile::Link,
+            },
+            placement: match f.placement() {
+                TransformPlacement::Source => TransformPlacementFile::Source,
+                TransformPlacement::Plane { choice, flip } => TransformPlacementFile::Plane {
+                    placement: choice_file(choice, table),
+                    flip: *flip,
+                },
+                TransformPlacement::Faces { faces, origin } => TransformPlacementFile::Faces {
+                    faces: faces.iter().map(|r| reference(r, table)).collect(),
+                    origin: surface_place_file(origin),
+                },
+                TransformPlacement::Space => TransformPlacementFile::Space,
+            },
+            origin: f.origin().map(|p| point_file(p, table)),
+            axes: match f.axes() {
+                MotionAxes::Sketch => MotionAxesFile::Sketch,
+                MotionAxes::World => MotionAxesFile::World,
+            },
+            motion: {
+                let motion = f.motion();
+                SketchMotionFile {
+                    shift: motion.shift.into(),
+                    axis: CoordinateFile::of(motion.axis),
+                    angle: motion.angle,
+                }
             },
         },
         Feature::Extrude(f) => {
@@ -4904,6 +5022,7 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                 },
                 sources: d.sources.iter().map(|r| reference_file(r, table)).collect(),
                 construction: d.construction,
+                held: d.held,
             })
             .collect(),
         points: content
@@ -5883,6 +6002,40 @@ impl<'f> NameReader<'f> {
         Ok(EndCondition::UpTo { object, offset })
     }
 
+    /// The Faces and the origin of a sketch on Faces of the feature named `name`.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for no Faces, an origin on no Face of them or at no place; those of the references.
+    fn faces_placement(
+        &self,
+        name: &Name,
+        faces: &[ReferenceFile],
+        origin: &SurfacePlaceFile,
+    ) -> Result<(Vec<Reference>, SurfacePlace), Refusal> {
+        if faces.is_empty() || origin.face as usize >= faces.len() {
+            return Err(Refusal::BadRequest(format!(
+                "the sketch of {} has {} Faces and its origin on Face {}",
+                name.to_text(),
+                faces.len(),
+                origin.face
+            )));
+        }
+        let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+        let parameters = carried_parameters(origin.uv, origin.ranges).ok_or_else(|| {
+            Refusal::BadRequest(format!(
+                "the origin of the sketch of {} lies at no place",
+                name.to_text()
+            ))
+        })?;
+        Ok((
+            faces,
+            SurfacePlace {
+                face: origin.face,
+                parameters,
+            },
+        ))
+    }
+
     /// A feature.
     fn feature(&self, feature: &FeatureFile) -> Result<Feature, Refusal> {
         let mut built = match feature {
@@ -5919,29 +6072,89 @@ impl<'f> NameReader<'f> {
                 ..
             } => {
                 let name = self.at(*name)?;
-                if faces.is_empty() || origin.face as usize >= faces.len() {
-                    return Err(Refusal::BadRequest(format!(
-                        "the Surface Sketch {} has {} Faces and its origin on Face {}",
-                        name.to_text(),
-                        faces.len(),
-                        origin.face
-                    )));
-                }
-                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
-                let parameters = carried_parameters(origin.uv, origin.ranges).ok_or_else(|| {
-                    Refusal::BadRequest(format!(
-                        "the origin of the Surface Sketch {} lies at no place",
-                        name.to_text()
-                    ))
-                })?;
-                let origin = SurfacePlace {
-                    face: origin.face,
-                    parameters,
-                };
+                let (faces, origin) = self.faces_placement(&name, faces, origin)?;
                 let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Faces)?;
                 let mut feature = SketchFeature::placed(name, SketchPlacement::Faces { faces, origin }, sketch);
                 feature.set_hidden(*hidden);
                 Feature::Sketch(feature)
+            }
+            FeatureFile::TransformSketch {
+                name,
+                hidden,
+                source,
+                result,
+                placement,
+                origin,
+                axes,
+                motion,
+                ..
+            } => {
+                let name = self.at(*name)?;
+                let source = self.reference(source)?;
+                if source.kind() != EntityKind::Sketch {
+                    return Err(Refusal::BadRequest(format!(
+                        "the Transform Sketch {} transforms no sketch",
+                        name.to_text()
+                    )));
+                }
+                let placement = match placement {
+                    TransformPlacementFile::Source => TransformPlacement::Source,
+                    TransformPlacementFile::Plane { placement, flip } => TransformPlacement::Plane {
+                        choice: self.choice(placement)?,
+                        flip: *flip,
+                    },
+                    TransformPlacementFile::Faces { faces, origin } => {
+                        let (faces, origin) = self.faces_placement(&name, faces, origin)?;
+                        TransformPlacement::Faces { faces, origin }
+                    }
+                    TransformPlacementFile::Space => TransformPlacement::Space,
+                };
+                let result = match result {
+                    SketchResultFile::Move if !matches!(placement, TransformPlacement::Source) => {
+                        return Err(Refusal::BadRequest(format!(
+                            "the Transform Sketch {} moves its sketch away from where it lies",
+                            name.to_text()
+                        )));
+                    }
+                    SketchResultFile::Move => SketchResult::Move,
+                    SketchResultFile::Copy { sketch } => {
+                        let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Copy)?;
+                        let space = match placement {
+                            TransformPlacement::Source => sketch.space(),
+                            TransformPlacement::Plane { .. } | TransformPlacement::Faces { .. } => SketchSpace::Planar,
+                            TransformPlacement::Space => SketchSpace::Spatial,
+                        };
+                        if sketch.space() != space {
+                            return Err(Refusal::BadRequest(format!(
+                                "the copy of {} lies in the space {:?}, its placement needs {space:?}",
+                                name.to_text(),
+                                sketch.space()
+                            )));
+                        }
+                        SketchResult::Copy(Arc::new(sketch))
+                    }
+                    SketchResultFile::Link => SketchResult::Link,
+                };
+                let origin = origin.as_ref().map(|p| self.point(p)).transpose()?;
+                let axes = match axes {
+                    MotionAxesFile::Sketch => MotionAxes::Sketch,
+                    MotionAxesFile::World => MotionAxes::World,
+                };
+                let motion = SketchMotion {
+                    shift: Vec3::from(motion.shift),
+                    axis: motion.axis.coordinate(),
+                    angle: motion.angle,
+                };
+                let mut feature = TransformSketchFeature::new(name, source, result, placement, origin, axes, motion);
+                if feature.makes_sketch() {
+                    feature.set_hidden(*hidden);
+                } else if *hidden {
+                    return Err(Refusal::BadRequest(format!(
+                        "the Transform Sketch {} moves its sketch and has nothing of its own to hide",
+                        feature.header().name().to_text()
+                    )));
+                }
+                Feature::TransformSketch(feature)
             }
             FeatureFile::Extrude {
                 name,
@@ -6866,6 +7079,9 @@ impl<'f> NameReader<'f> {
         | FeatureFile::SurfaceSketch {
             suppressed, drivers, ..
         }
+        | FeatureFile::TransformSketch {
+            suppressed, drivers, ..
+        }
         | FeatureFile::Extrude {
             suppressed, drivers, ..
         }
@@ -6997,22 +7213,26 @@ impl<'f> NameReader<'f> {
             SpaceFile::Planar => SketchSpace::Planar,
             SpaceFile::Spatial => SketchSpace::Spatial,
         };
-        let space = match kind {
-            SketchKindFile::Plane | SketchKindFile::Faces => SketchSpace::Planar,
-            SketchKindFile::Space => SketchSpace::Spatial,
+        let (space, most) = match kind {
+            SketchKindFile::Plane => (SketchSpace::Planar, 0),
+            SketchKindFile::Faces => (SketchSpace::Planar, 1),
+            SketchKindFile::Space => (SketchSpace::Spatial, 0),
+            SketchKindFile::Copy => (found, usize::from(found == SketchSpace::Planar)),
         };
+        let least = usize::from(kind == SketchKindFile::Faces);
         let boundaries = file
             .derivations
             .iter()
             .filter(|d| matches!(d.kind, DerivationKindFile::Boundary))
             .count();
-        if boundaries != usize::from(kind == SketchKindFile::Faces) {
+        if !(least..=most).contains(&boundaries) {
             return Err(Refusal::BadRequest(format!(
-                "the sketch of {} has {boundaries} boundaries, its feature needs {}",
-                name.to_text(),
-                usize::from(kind == SketchKindFile::Faces)
+                "the sketch of {} has {boundaries} boundaries, its feature needs {least} to {most}",
+                name.to_text()
             )));
         }
+        // A sketch lies on Faces exactly when it has their boundary.
+        let on_faces = boundaries == 1;
         if found != space {
             return Err(Refusal::BadRequest(format!(
                 "the sketch of {} lies in the space {found:?}, its feature needs {space:?}",
@@ -7037,7 +7257,7 @@ impl<'f> NameReader<'f> {
                 let name = unique(self.at(p.name)?)?;
                 let place = match &p.place {
                     None => None,
-                    Some(_) if kind != SketchKindFile::Faces || p.derivation.is_some() || p.copy.is_some() => {
+                    Some(_) if !on_faces || p.derivation.is_some() || p.copy.is_some() => {
                         return Err(Refusal::BadRequest(format!(
                             "{} has a place on Faces, but is no point of the user in a Surface Sketch",
                             name.to_text()
@@ -7057,7 +7277,7 @@ impl<'f> NameReader<'f> {
                 };
                 let copy = match &p.copy {
                     None => None,
-                    Some(_) if kind != SketchKindFile::Faces => {
+                    Some(_) if !on_faces => {
                         return Err(Refusal::BadRequest(format!(
                             "{} is a copy on another turn, but its sketch is no Surface Sketch",
                             name.to_text()
@@ -7206,7 +7426,7 @@ impl<'f> NameReader<'f> {
                     derivation: e.derivation.map(|d| self.at(d)).transpose()?,
                     copy: match &e.copy {
                         None => None,
-                        Some(_) if kind != SketchKindFile::Faces => {
+                        Some(_) if !on_faces => {
                             return Err(Refusal::BadRequest(format!(
                                 "{} is a copy on another turn, but its sketch is no Surface Sketch",
                                 self.at(e.name)?.to_text()
@@ -7241,9 +7461,11 @@ impl<'f> NameReader<'f> {
             .derivations
             .iter()
             .map(|d| {
-                if d.sources.is_empty() != matches!(d.kind, DerivationKindFile::Boundary) {
+                let boundary = matches!(d.kind, DerivationKindFile::Boundary);
+                if d.sources.is_empty() != (boundary || d.held) || (boundary && d.held) {
                     return Err(Refusal::BadRequest(
-                        "a derivation without sources, or a boundary with sources".to_string(),
+                        "a derivation without sources, a boundary or a held derivation with sources, or a held boundary"
+                            .to_string(),
                     ));
                 }
                 let kind = match d.kind {
@@ -7260,6 +7482,7 @@ impl<'f> NameReader<'f> {
                     kind,
                     sources: d.sources.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
                     construction: d.construction,
+                    held: d.held,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -7268,7 +7491,7 @@ impl<'f> NameReader<'f> {
         spline_handles(&name, &derivatives, &mut points, &mut entities, &mut counters)?;
         let turn_motion = match &file.turn_motion {
             None => None,
-            Some(_) if kind != SketchKindFile::Faces => {
+            Some(_) if !on_faces => {
                 return Err(Refusal::BadRequest(format!(
                     "the sketch of {} goes around Faces, but lies on none",
                     name.to_text()
@@ -7287,7 +7510,7 @@ impl<'f> NameReader<'f> {
         };
         let content = SketchContent {
             space,
-            faces: (kind == SketchKindFile::Faces).then_some(ContentFaces { turn_motion }),
+            faces: on_faces.then_some(ContentFaces { turn_motion }),
             counters,
             next_piece: file.next_piece.max(FIRST_NUMBER),
             derivations,

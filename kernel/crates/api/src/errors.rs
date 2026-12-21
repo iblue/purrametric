@@ -629,6 +629,9 @@ impl Coded for ParameterError {
             ParameterError::SketchOnFaces { sketch } => {
                 data.segment("SketchOnFaces").objects([sketch]);
             }
+            ParameterError::CopySpace { sketch } => {
+                data.segment("CopySpace").objects([sketch]);
+            }
             ParameterError::NotTangent { face } => {
                 data.segment("NotTangent").objects([face]);
             }
@@ -1451,6 +1454,9 @@ impl Coded for SketchError {
             }
             SketchError::Derived(name) => {
                 data.segment("Derived").objects([name]);
+            }
+            SketchError::Held(name) => {
+                data.segment("Held").objects([name]);
             }
             SketchError::Origin => {
                 data.segment("Origin");

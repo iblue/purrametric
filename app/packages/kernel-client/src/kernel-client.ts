@@ -161,6 +161,7 @@ export const REQUEST_ROLES: Readonly<Record<RequestBody['type'], RequestRole>> =
   dimensionCandidates: 'display',
   tangentChain: 'display',
   smoothNeighbours: 'display',
+  sketchCopyLosses: 'display',
   snapPoints: 'display',
   unwrapStage: 'display',
   subdFrame: 'display',

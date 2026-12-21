@@ -262,7 +262,15 @@ view: ViewKind,
 /**
  * One or two faces, edges or vertices, in the order the user picked them.
  */
-objects: Array<NameId>, } | { "type": "tangentChain", 
+objects: Array<NameId>, } | { "type": "sketchCopyLosses", 
+/**
+ * The sketch to copy: a sketch feature, or a Transform Sketch that makes a copy or a linked copy.
+ */
+source: NameId, 
+/**
+ * Whether the copy is linked: it follows its source.
+ */
+link: boolean, } | { "type": "tangentChain", 
 /**
  * The view whose state is asked while no sketch is open: `main` or `preview`.
  */

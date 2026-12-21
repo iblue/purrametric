@@ -961,6 +961,29 @@ button {
 .pm-segment.active {
   position: relative;
 }
+/* Options with their names: the label stands above them, they share the whole width, and a long name wraps. */
+.pm-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+.pm-row.stacked > .pm-label,
+.pm-row.stacked > .pm-field {
+  flex: none;
+}
+.pm-segments.named {
+  align-items: stretch;
+}
+.pm-segments.named .pm-segment {
+  flex: 1 1 0;
+  align-content: center;
+  min-width: 0;
+  gap: 2px;
+  padding: 4px 2px;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+}
 .pm-check {
   display: flex;
   align-items: center;
@@ -1013,6 +1036,25 @@ button {
 .tree-tag {
   color: var(--text-2);
   margin-right: 4px;
+}
+/* The note gives way to the name, which keeps its width up to most of the row; the tooltip of the note says the rest. */
+.tree-name:has(+ .tree-note) {
+  flex-shrink: 0;
+  max-width: 70%;
+}
+.tree-note {
+  min-width: 0;
+  color: var(--text-2);
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pm-losses {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.pm-losses li {
+  margin: 2px 0;
 }
 .pm-list li.pm-choice {
   cursor: pointer;

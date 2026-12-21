@@ -147,11 +147,11 @@ export function offsetDraft(sources: readonly NameId[], construction: boolean): 
 
 /**
  * The draft that changes the distance of an existing offset, starting at its distance; none for a derivation of
- * another kind.
+ * another kind, and for a held one (of a copy), which keeps what it yields and takes no new distance.
  */
 export function existingOffsetDraft(derivation: Revived<SketchDerivationView>): DimensionDraft | null {
   const { kind } = derivation;
-  return kind.type === 'offset'
+  return kind.type === 'offset' && !derivation.held
     ? {
         target: { kind: 'existingOffset', derivation: derivation.name },
         unit: 'length',

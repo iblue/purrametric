@@ -1,6 +1,6 @@
 // The sketch feature: where a sketch lies (a base plane, a planar face or a construction plane) and from which side it
-// looks at its plane, its commands (a new sketch, edit the sketch of a feature, hide or show it), and how it opens: an
-// existing sketch opens in the sketcher, which edits its content; its page edits only where it lies.
+// looks at its plane, its commands (a new sketch, edit the sketch of a feature or a copy of one, hide or show it), and
+// how it opens: an existing sketch opens in the sketcher, which edits its content; its page edits only where it lies.
 import type { NameId } from '@purrametric/protocol';
 import type { App, AppState } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
@@ -18,7 +18,7 @@ import {
   type PickedObject,
   type SpecOf,
 } from './feature-module';
-import { hideCommands, selectedOfKinds, SKETCH_KINDS } from './hiding';
+import { editsSketch, hideCommands, selectedOf, showsSketch } from './hiding';
 import { canStandOn, planeChoiceField, startingChoice } from './plane-choice';
 
 type SketchSpec = SpecOf<'sketch'>;
@@ -52,10 +52,10 @@ function SketchPage({ spec, change }: FeaturePageProps<'sketch'>) {
 }
 
 /**
- * Opens a sketch feature in the sketcher, with the select tool.
+ * Opens the sketch of a feature in the sketcher, with the select tool.
  *
  * # Preconditions
- * `feature` is a sketch feature of the part; no page or sketch is open.
+ * The sketcher edits the sketch of `feature` (see `editsSketch`); no page or sketch is open.
  */
 export function openSketcher(app: App, ui: StoreApi<UiState>, feature: NameId): void {
   ui.setState({ sketchTool: 'select', unwrapped: null });
@@ -95,16 +95,16 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
       icon: 'sketch',
       label: 'command.editSketch',
       tip: 'tip.editSketch',
-      enabled: (context) => inModel(context) && selectedOfKinds(context.state, SKETCH_KINDS) !== null,
+      enabled: (context) => inModel(context) && selectedOf(context.state, editsSketch) !== null,
       run({ app, ui, state }) {
-        const sketch = selectedOfKinds(state, SKETCH_KINDS);
+        const sketch = selectedOf(state, editsSketch);
         if (sketch) {
           openSketcher(app, ui, sketch.name);
         }
       },
     }),
     ...hideCommands(
-      SKETCH_KINDS,
+      showsSketch,
       { id: 'hideSketch', label: 'command.hideSketch', tip: 'tip.hideSketch' },
       { id: 'showSketch', label: 'command.showSketch', tip: 'tip.showSketch' },
     ),
@@ -113,7 +113,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   toolbar: ['sketch'],
   group: 'sketches',
   tabs: ON_BOTH_TABS,
-  treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
+  treeMenu: ['editSketch', 'transformSketch', 'copySketch', 'hideSketch', 'showSketch'],
   placement: {
     command: 'sketch',
     spec: (state, on) => (canStandOn(state, on) ? newSketch(state, on) : null),

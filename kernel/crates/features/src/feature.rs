@@ -1,11 +1,13 @@
 //! The features of a part: a closed enum of the kinds that exist.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
 use pm_expression::{Expression, Number, NumberKind};
 use pm_geometry::Frame;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Transform, Vec3};
+use pm_sketch::Sketch;
 
 use crate::boolean_feature::BooleanFeature;
 use crate::chamfer::ChamferFeature;
@@ -45,10 +47,12 @@ use crate::sketch_feature::{SketchFeature, SketchPlacement};
 use crate::split_line::SplitLineFeature;
 use crate::state::State;
 use crate::subd::SubdFeature;
+use crate::surface_placement::SurfacePlacement;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
 use crate::tool::{ProfileResult, ToolOperation};
 use crate::transform::TransformFeature;
+use crate::transform_sketch::TransformSketchFeature;
 use crate::trim_surface::TrimSurfaceFeature;
 
 /// What every feature has apart from its parameters: its name, whether it is suppressed, and the drivers of its
@@ -136,6 +140,8 @@ impl FeatureHeader {
 pub enum Feature {
     /// A sketch in a plane.
     Sketch(SketchFeature),
+    /// A sketch moved, copied or linked by a rigid motion.
+    TransformSketch(TransformSketchFeature),
     /// The profile of a sketch extruded, into solids or sheets.
     Extrude(ExtrudeFeature),
     /// The profile of a sketch turned about an axis, into solids or sheets.
@@ -215,6 +221,7 @@ impl Feature {
     pub fn header(&self) -> &FeatureHeader {
         match self {
             Feature::Sketch(f) => f.header(),
+            Feature::TransformSketch(f) => f.header(),
             Feature::Extrude(f) => f.header(),
             Feature::Revolve(f) => f.header(),
             Feature::Sweep(f) => f.header(),
@@ -262,6 +269,7 @@ impl Feature {
     /// The kind of feature, the token of its name.
     pub fn kind(&self) -> Token {
         match self {
+            Feature::TransformSketch(_) => Token::TransformSketch,
             Feature::Sketch(f) => match f.placement() {
                 SketchPlacement::Plane { .. } => Token::Sketch,
                 SketchPlacement::Space => Token::SpatialSketch,
@@ -320,6 +328,7 @@ impl Feature {
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
         match self {
             Feature::Sketch(f) => f.header_mut(),
+            Feature::TransformSketch(f) => f.header_mut(),
             Feature::Extrude(f) => f.header_mut(),
             Feature::Revolve(f) => f.header_mut(),
             Feature::Sweep(f) => f.header_mut(),
@@ -365,6 +374,7 @@ impl Feature {
         matches!(
             self,
             Feature::Sketch(_)
+                | Feature::TransformSketch(_)
                 | Feature::Plane(_)
                 | Feature::Point(_)
                 | Feature::Helix(_)
@@ -374,9 +384,14 @@ impl Feature {
     }
 
     /// True if the feature shows an object of its own the user can hide in the views: every construction feature
-    /// ([`Feature::is_construction`]). Hiding changes no state.
+    /// ([`Feature::is_construction`]) but a Transform Sketch that moves a sketch, which shows nothing of its own.
+    /// Hiding changes no state.
     pub fn is_hideable(&self) -> bool {
-        self.is_construction()
+        match self {
+            // A move shows nothing of its own: the moved sketch is its source's.
+            Feature::TransformSketch(f) => f.makes_sketch(),
+            _ => self.is_construction(),
+        }
     }
 
     /// True if the feature is hidden: its sketch, its plane, its point or its curve is left out of the views. False for
@@ -384,6 +399,7 @@ impl Feature {
     pub fn is_hidden(&self) -> bool {
         match self {
             Feature::Sketch(f) => f.is_hidden(),
+            Feature::TransformSketch(f) => f.is_hidden(),
             Feature::Plane(f) => f.is_hidden(),
             Feature::Point(f) => f.is_hidden(),
             Feature::Helix(f) => f.is_hidden(),
@@ -430,6 +446,7 @@ impl Feature {
     pub fn set_hidden(&mut self, hidden: bool) {
         match self {
             Feature::Sketch(f) => f.set_hidden(hidden),
+            Feature::TransformSketch(f) => f.set_hidden(hidden),
             Feature::Plane(f) => f.set_hidden(hidden),
             Feature::Point(f) => f.set_hidden(hidden),
             Feature::Helix(f) => f.set_hidden(hidden),
@@ -452,6 +469,58 @@ impl Feature {
         }
     }
 
+    /// The stored sketch of the feature that the sketcher edits: that of a sketch feature, the copy of a Transform
+    /// Sketch; none for every other feature (a move or a linked copy of a sketch has none of its own).
+    pub fn edited_sketch(&self) -> Option<&Sketch> {
+        match self {
+            Feature::Sketch(f) => Some(f.sketch()),
+            Feature::TransformSketch(f) => f.copy().map(|sketch| &**sketch),
+            _ => None,
+        }
+    }
+
+    /// Replaces the stored sketch the sketcher edits ([`Feature::edited_sketch`]), e.g. by the sketch as it is edited
+    /// or by one with the values of its driven dimensions; nothing else of the feature changes.
+    ///
+    /// # Preconditions
+    /// The feature has an edited sketch; `sketch` has its name and its space.
+    pub fn set_edited_sketch(&mut self, sketch: Arc<Sketch>) {
+        match self {
+            Feature::Sketch(f) => f.set_sketch(sketch),
+            Feature::TransformSketch(f) => f.set_copy(sketch),
+            other => panic!("{} edits no sketch", other.name().to_text()),
+        }
+    }
+
+    /// The sketch the sketcher edits ([`Feature::edited_sketch`]) placed where the feature places it on `input`, the
+    /// state before the feature, not solved, with the Faces laid flat that place it (none in a plane and in space):
+    /// what the sketcher opens when the feature was not computed, so that the user can repair it. The references
+    /// resolve as in [`Feature::regenerate`].
+    ///
+    /// # Preconditions
+    /// The feature has an edited sketch.
+    ///
+    /// # Errors
+    /// Those of placing the sketch: [`SketchFeature::placed_on`], or the steps of a Transform Sketch before its result
+    /// ([`TransformSketchFeature::regenerate`]).
+    ///
+    /// # Cost
+    /// That of placing the sketch and a clone of it with its points carried to where it lies.
+    pub fn edited_sketch_placed(&self, input: &State) -> Result<(Sketch, Option<Arc<SurfacePlacement>>), FeatureError> {
+        match self {
+            Feature::Sketch(f) => {
+                let (frame, faces) = f.placed_on(input)?;
+                Ok((f.sketch_placed(frame, faces.as_ref()), faces))
+            }
+            Feature::TransformSketch(f) => {
+                let operation = Cell::new(None);
+                let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
+                f.copy_placed(&mut ctx)
+            }
+            other => panic!("{} edits no sketch", other.name().to_text()),
+        }
+    }
+
     /// Every reference of the feature, in a fixed order, for reordering and refreshing.
     ///
     /// # Cost
@@ -459,6 +528,7 @@ impl Feature {
     pub fn references(&self) -> Vec<&Reference> {
         match self {
             Feature::Sketch(f) => f.references(),
+            Feature::TransformSketch(f) => f.references(),
             Feature::Extrude(f) => f.references(),
             Feature::Revolve(f) => f.references(),
             Feature::Sweep(f) => f.references(),
@@ -506,6 +576,7 @@ impl Feature {
     pub fn set_reference(&mut self, index: usize, reference: Reference) {
         match self {
             Feature::Sketch(f) => f.set_reference(index, reference),
+            Feature::TransformSketch(f) => f.set_reference(index, reference),
             Feature::Extrude(f) => f.set_reference(index, reference),
             Feature::Revolve(f) => f.set_reference(index, reference),
             Feature::Sweep(f) => f.set_reference(index, reference),
@@ -703,6 +774,7 @@ impl Feature {
             Feature::MoveFace(f) => f.numbers(),
             Feature::Lip(f) => f.numbers(),
             Feature::Draft(f) => f.numbers(),
+            Feature::TransformSketch(f) => f.numbers(),
             Feature::Sketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
@@ -733,6 +805,7 @@ impl Feature {
             Feature::Transform(f) => f.reflect(),
             Feature::Rib(f) => f.reflect(),
             Feature::Sketch(_)
+            | Feature::TransformSketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Fillet(_)
@@ -787,6 +860,7 @@ impl Feature {
             Feature::Hole(f) => Some(f.tool_operation()),
             Feature::Rib(f) => Some(f.tool_operation()),
             Feature::Sketch(_)
+            | Feature::TransformSketch(_)
             | Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -838,6 +912,7 @@ impl Feature {
             Feature::Subd(f) => f.moved(motion),
             Feature::Import(f) => f.moved(motion),
             Feature::Sketch(_)
+            | Feature::TransformSketch(_)
             | Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
@@ -883,6 +958,7 @@ impl Feature {
             Feature::Mirror(f) => f.seed().features().to_vec(),
             Feature::Pattern(f) => f.named(),
             Feature::Sketch(_)
+            | Feature::TransformSketch(_)
             | Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
@@ -985,6 +1061,7 @@ impl Feature {
     /// ```
     pub fn consumes(&self) -> Vec<Name> {
         let objects: Vec<&Reference> = match self {
+            Feature::TransformSketch(f) => return f.consumed_plane(),
             Feature::Sketch(f) => {
                 // A construction plane is named as its feature; a face or a base plane is no feature to consume.
                 return f
@@ -1059,6 +1136,7 @@ impl Feature {
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         match self {
             Feature::Sketch(f) => f.regenerate(ctx),
+            Feature::TransformSketch(f) => f.regenerate(ctx),
             Feature::Extrude(f) => f.regenerate(ctx),
             Feature::Revolve(f) => f.regenerate(ctx),
             Feature::Sweep(f) => f.regenerate(ctx),
@@ -1127,6 +1205,7 @@ impl Feature {
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
             Feature::MoveFace(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_)
+            | Feature::TransformSketch(_)
             | Feature::Point(_)
             | Feature::Helix(_)
             | Feature::ProjectCurve(_)
@@ -1160,22 +1239,24 @@ impl Feature {
 
     /// Where a manipulator of the motion of the feature stands in `input`, the state before the feature, so that an
     /// application can draw its handles and let the user drag them: the frame of the motion of a move of faces
-    /// ([`MoveFaceFeature::manipulator`]); none for the other kinds. The references resolve as in
-    /// [`Feature::regenerate`], through a context of the feature on `input` whose state is dropped afterwards; the
-    /// feature's result does not count, so a feature that fails still tells where its manipulator stands.
+    /// ([`MoveFaceFeature::manipulator`]) or of a Transform Sketch ([`TransformSketchFeature::manipulator`]); none for
+    /// the other kinds. The references resolve as in [`Feature::regenerate`], through a context of the feature on
+    /// `input` whose state is dropped afterwards; the feature's result does not count, so a feature that fails still
+    /// tells where its manipulator stands.
     ///
     /// # Errors
-    /// Those of [`MoveFaceFeature::manipulator`].
+    /// Those of [`MoveFaceFeature::manipulator`] and [`TransformSketchFeature::manipulator`].
     ///
     /// # Cost
-    /// That of [`MoveFaceFeature::manipulator`]; the context clones `input` in O(1).
+    /// That of the manipulator of the feature; the context clones `input` in O(1).
     pub fn manipulator(&self, input: &State) -> Result<Option<Frame>, FeatureError> {
-        let Feature::MoveFace(f) = self else {
-            return Ok(None);
-        };
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, &[], &[], &operation);
-        f.manipulator(&mut ctx).map(Some)
+        match self {
+            Feature::MoveFace(f) => f.manipulator(&mut ctx).map(Some),
+            Feature::TransformSketch(f) => f.manipulator(&mut ctx),
+            _ => Ok(None),
+        }
     }
 
     /// The connectors of a loft and the outlines of its sections in `input`, the state before the feature, sampled at

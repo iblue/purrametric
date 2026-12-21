@@ -1,6 +1,6 @@
 // A row of the trees of the left column (the feature tree of a part, the tree of an assembly): its icon and text at its
-// depth, whether it is selected or hovered, the marks of an error or a warning with their text as the tooltip, and the
-// chevron that opens or closes its children.
+// depth with a mark before it and a note after it, whether it is selected or hovered, the marks of an error or a
+// warning with their text as the tooltip, and the chevron that opens or closes its children.
 import { Icon, type IconName } from '../icons';
 
 /** Indentation of a tree row per level, in CSS pixels. */
@@ -21,6 +21,11 @@ export interface TreeRowProps {
   readonly text: string;
   /** A short mark before the text, e.g. the state of a component, with its explanation as its tooltip. */
   readonly tag?: TreeTag | null;
+  /**
+   * A text after the name, in a lighter tone, with its explanation as its tooltip, e.g. what a Transform Sketch does to
+   * which sketch.
+   */
+  readonly note?: TreeTag | null;
   readonly depth: number;
   readonly className?: string;
   readonly selected?: boolean;
@@ -49,6 +54,7 @@ export function TreeRow(props: TreeRowProps) {
     icon,
     text,
     tag,
+    note,
     depth,
     className,
     selected,
@@ -102,6 +108,11 @@ export function TreeRow(props: TreeRowProps) {
         </span>
       )}
       <span className="tree-name">{text}</span>
+      {note && (
+        <span className="tree-note" title={note.tip}>
+          {note.text}
+        </span>
+      )}
       {error && (
         <span className="tree-err" aria-label={error}>
           <Icon name="error" />

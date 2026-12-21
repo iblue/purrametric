@@ -67,10 +67,13 @@ pub struct ContentDerivation {
     pub name: Name,
     /// What it does with its sources.
     pub kind: DerivationKind,
-    /// The objects outside the sketch, at least one.
+    /// The objects outside the sketch: at least one, none for the boundary and for a held derivation.
     pub sources: Vec<Reference>,
     /// Whether its entities are construction geometry.
     pub construction: bool,
+    /// Whether it is held ([`crate::Derivation::held`]): it keeps what the points and entities of the content name it
+    /// for.
+    pub held: bool,
 }
 
 /// A constraint of the content, on the names of its points and entities.
@@ -133,6 +136,7 @@ impl Sketch {
                     kind: d.kind,
                     sources: d.sources.clone(),
                     construction: d.construction,
+                    held: d.held,
                 })
                 .collect(),
             points: self
@@ -191,7 +195,8 @@ impl Sketch {
     ///
     /// # Preconditions
     /// `frame` is right-handed; every name of the content is unique; positions and radii are finite; every
-    /// derivation has at least one source but the boundary, which has none; at most one derivation is the boundary,
+    /// derivation has at least one source but the boundary and a held derivation, which have none, and the boundary is
+    /// not held; at most one derivation is the boundary,
     /// and only in a planar sketch, which it makes a Surface Sketch; the content keeps Faces (`faces`) exactly if it
     /// has the boundary, and only a point of a Surface Sketch that belongs to no derivation and is no copy has a
     /// place.
@@ -211,20 +216,46 @@ impl Sketch {
     /// # Cost
     /// O(objects) for building, then one evaluation of the system and one analysis.
     pub fn from_content(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
+        let mut sketch = Sketch::from_content_unanalysed(name, frame, content)?;
+        let analysis = analyze_stored(&sketch);
+        sketch.set_analysis(analysis);
+        Ok(sketch)
+    }
+
+    /// The sketch named `name` in `frame` with this content, built as [`Sketch::from_content`] builds it, without the
+    /// analysis: its degrees of freedom are 0 and no object counts as determined. For a sketch that is shown and used
+    /// but never edited and is built at every regeneration (a linked copy of a sketch), where the analysis, a QR
+    /// decomposition of the Jacobian, would cost the most of building it and show nowhere; an edit of the sketch
+    /// analyses it again.
+    ///
+    /// # Preconditions
+    /// Those of [`Sketch::from_content`].
+    ///
+    /// # Errors
+    /// Those of [`Sketch::from_content`].
+    ///
+    /// # Cost
+    /// O(objects) for building, with the checks of the constraints and the settling of the copies.
+    pub fn from_content_unanalysed(name: Name, frame: Frame, content: SketchContent) -> Result<Sketch, SketchError> {
         let mut sketch = Sketch::in_space(name, frame, content.space);
         sketch.restore_counters(content.counters, content.next_piece);
         for derivation in content.derivations {
             let boundary = derivation.kind == DerivationKind::Boundary;
+            assert!(
+                !(boundary && derivation.held),
+                "the boundary of a Surface Sketch is never held"
+            );
             assert_eq!(
                 derivation.sources.is_empty(),
-                boundary,
-                "a derivation has at least one source, the boundary none"
+                boundary || derivation.held,
+                "a derivation has at least one source, the boundary and a held derivation none"
             );
             let id = sketch.insert_derivation(Derivation {
                 name: derivation.name,
                 kind: derivation.kind,
                 sources: derivation.sources,
                 construction: derivation.construction,
+                held: derivation.held,
             });
             if boundary {
                 sketch.set_boundary(id);
@@ -330,8 +361,6 @@ impl Sketch {
         }
         sketch.release_relations();
         sketch.settle_copies()?;
-        let analysis = analyze_stored(&sketch);
-        sketch.set_analysis(analysis);
         Ok(sketch)
     }
 }
@@ -341,6 +370,7 @@ mod tests {
     use pm_naming::Token;
 
     use super::*;
+    use crate::analysis::SketchAnalysis;
     use crate::constraint::{GeometricConstraint, ValueConstraint};
     use crate::edit::{SketchEdit, SketchRef};
     use crate::entity::{CircleEntity, LineEntity};
@@ -424,6 +454,17 @@ mod tests {
             .expect("solves");
         assert_eq!(names, expected_names);
         assert_eq!(next.content(), expected.content());
+    }
+
+    #[test]
+    fn unanalysed_a_sketch_comes_back_without_its_analysis_until_it_is_edited() {
+        let original = edited();
+        let built = Sketch::from_content_unanalysed(sketch_name(), ground(), original.content()).expect("builds");
+        assert_eq!(built.content(), original.content());
+        assert_eq!(*built.analysis(), SketchAnalysis::default());
+        // An edit analyses it as every edit does.
+        let (edited, _) = built.edit(&[]).expect("solves");
+        assert_eq!(edited.analysis(), original.analysis());
     }
 
     #[test]

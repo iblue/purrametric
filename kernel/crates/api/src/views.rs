@@ -352,16 +352,17 @@ fn face_mesh(
     }
 }
 
-/// The preview objects that show what a feature adds to its input: the Faces on new Surfaces and the new construction
-/// planes, points and Curves. A fillet thus reports its blends, not the Faces it trims.
+/// The preview objects that show what a feature adds to its input: the Faces on new Surfaces, the new construction
+/// planes, points and Curves, and the sketches that are new or lie elsewhere, by the names of their features. A fillet
+/// thus reports its blends, not the Faces it trims, and a sketch moved by a Transform Sketch is reported as itself.
 /// A feature that adds no surface, e.g. the union of two
 /// existing bodies, only changes boundaries, so that it reports the faces whose boundary changed: they are then all
 /// there is to see. Removed faces have no surviving representation. Worlds of separate families share no identities,
 /// so that all preview faces are new to the input then.
 ///
 /// # Cost
-/// One topology comparison ([`World::faces_on_new_surfaces`], at most also [`World::changed_faces`]), and O(planes² +
-/// points² + Curves²) name or value comparisons.
+/// One topology comparison ([`World::faces_on_new_surfaces`], at most also [`World::changed_faces`]), and O(sketches² +
+/// planes² + points² + Curves²) name or value comparisons.
 pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: &mut NameTable) -> Vec<NameId> {
     let world = current.world();
     let faces = if world.faces().same_family(previous.world().faces()) {
@@ -378,6 +379,13 @@ pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: 
         .into_iter()
         .map(|face| names.id(world.face(face).name()))
         .collect();
+    // A feature after a sketch leaves its geometry as it is and changes at most its frame.
+    for sketch in current.sketches() {
+        let before = previous.sketch(&sketch.name);
+        if before.is_none_or(|before| before.sketch.frame() != sketch.sketch.frame()) {
+            changed.insert(names.id(&sketch.name));
+        }
+    }
     for plane in current.planes() {
         if !previous.planes().any(|candidate| candidate == plane) {
             changed.insert(names.id(&plane.name));

@@ -12,6 +12,7 @@ import {
   keepRecentCommands,
   LOCALE_KEY,
   PANEL_KEYS,
+  pageConfirmed,
   type Preferences,
   resizePanel,
   shadowsShown,
@@ -128,5 +129,19 @@ describe('shadowsShown', () => {
   it('is whole wrapped and while the Faces move', () => {
     expect(shadowsShown(null)).toBe(1);
     expect(shadowsShown({ camera, shown: { kind: 'moving', toward: 'flat', stage: null }, strain: null })).toBe(1);
+  });
+});
+
+describe('the confirmation of a page', () => {
+  it('lets a page be applied that asks nothing or whose question the user confirmed', () => {
+    expect(pageConfirmed({ pageConfirmation: null })).toBe(true);
+    expect(pageConfirmed({ pageConfirmation: { key: '10:copy', confirmed: false } })).toBe(false);
+    expect(pageConfirmed({ pageConfirmation: { key: '10:copy', confirmed: true } })).toBe(true);
+  });
+
+  it('starts with no question and an empty clipboard', () => {
+    const state = createUiStore('en').getState();
+    expect(state.pageConfirmation).toBeNull();
+    expect(state.clipboard).toBeNull();
   });
 });

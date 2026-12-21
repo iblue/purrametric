@@ -1,7 +1,7 @@
-// The split line feature: the faces of a Surface Sketch split along its curves, into the pieces its regions are on the
-// faces. The sketch is picked in the tree, or by one of its curves or regions in the 3D view.
+// The split line feature: the faces of a Surface Sketch, or of a copy on Faces, split along its curves, into the pieces
+// its regions are on the faces. The sketch is picked in the tree, or by one of its curves or regions in the 3D view.
 import type { NameId } from '@purrametric/protocol';
-import { type AppState, inputView, isSurfaceSketch, sketchOfCurve, sketchOfRegion } from '@purrametric/store';
+import { type AppState, liesOnFaces } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
 import { Section, SelectionBox } from './fields';
@@ -16,31 +16,23 @@ import {
   type PickedObject,
   type SpecOf,
 } from './feature-module';
-import { selectedOfKinds } from './hiding';
+import { pickedSketch, selectedOf, showsSketch } from './hiding';
 
 type SplitLineSpec = SpecOf<'splitLine'>;
 
 /**
- * The Surface Sketch a pick stands for: the sketch picked in the tree, or the sketch of a curve or a region picked in
- * the 3D view; none for anything else, and for a sketch that is not a Surface Sketch.
+ * The sketch on Faces a pick stands for (see `pickedSketch` and `liesOnFaces`): a Surface Sketch, or a copy on Faces;
+ * none for anything else, and for a sketch in a plane or in space.
  *
  * # Cost
- * O(features), and O(curves or regions of the view's sketches) for a pick in the view.
+ * O(features · Transform Sketches), and O(curves or regions of the view's sketches) for a pick in the view.
  */
 export function pickedSurfaceSketch(hit: PickedObject, state: AppState): NameId | null {
-  const view = inputView(state);
-  let sketch: NameId | null = null;
-  if (hit.kind === 'feature') {
-    sketch = hit.name;
-  } else if (hit.kind === 'sketchCurve') {
-    sketch = sketchOfCurve(view, hit.name);
-  } else if (hit.kind === 'region') {
-    sketch = sketchOfRegion(view, hit.name);
-  }
-  return sketch !== null && isSurfaceSketch(state, sketch) ? sketch : null;
+  const sketch = pickedSketch(hit, state);
+  return sketch !== null && liesOnFaces(state.part?.features ?? [], sketch) ? sketch : null;
 }
 
-/** The field of the sketch: one Surface Sketch, picked in the tree or by one of its curves or regions. */
+/** The field of the sketch: one sketch on Faces, picked in the tree or by one of its curves or regions. */
 const SKETCH = optionalNameField<SplitLineSpec>(
   { id: 'sketch', label: 'splitLine.sketch', hint: 'splitLine.sketchHint', kinds: ['sketchCurve', 'region'] },
   (spec) => spec.sketch,
@@ -54,23 +46,26 @@ export function complete(spec: SplitLineSpec): boolean {
 }
 
 /**
- * The parameters of a new split line: along the selected Surface Sketch, else awaiting its sketch.
+ * The parameters of a new split line: along the selected sketch on Faces, else awaiting its sketch.
  *
  * # Preconditions
  * None.
  */
 export function newSplitLine(state: AppState): SplitLineSpec {
-  return { type: 'splitLine', sketch: selectedOfKinds(state, ['surfaceSketch'])?.name ?? null };
+  const selected = selectedOf(state, showsSketch);
+  const sketch = selected === null ? null : pickedSurfaceSketch({ kind: 'feature', name: selected.name }, state);
+  return { type: 'splitLine', sketch };
 }
 
 /**
- * Whether the part has a Surface Sketch to split along.
+ * Whether the part has a sketch on Faces to split along.
  *
  * # Cost
- * O(features).
+ * O(features · Transform Sketches).
  */
 export function hasSurfaceSketch(state: AppState): boolean {
-  return state.part?.features.some((feature) => feature.spec.type === 'surfaceSketch') ?? false;
+  const features = state.part?.features ?? [];
+  return features.some(({ name, spec }) => showsSketch(spec) && liesOnFaces(features, name));
 }
 
 function SplitLinePage({ spec, change }: FeaturePageProps<'splitLine'>) {

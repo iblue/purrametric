@@ -90,6 +90,7 @@ mod thicken;
 mod thread;
 mod tool;
 mod transform;
+mod transform_sketch;
 mod trim_surface;
 
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
@@ -168,6 +169,9 @@ pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
 pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ThinWall, ToolOperation};
 pub use transform::{Motion, TransformFeature};
+pub use transform_sketch::{
+    MotionAxes, SketchMotion, SketchResult, TransformPlacement, TransformSketchFeature, copy_losses, copy_of,
+};
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
@@ -281,6 +285,8 @@ mod thicken_tests;
 mod thin_tests;
 #[cfg(test)]
 mod tool_tests;
+#[cfg(test)]
+mod transform_sketch_tests;
 #[cfg(test)]
 mod transform_tests;
 #[cfg(test)]

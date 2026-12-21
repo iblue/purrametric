@@ -8,6 +8,7 @@ import type { CapturedName } from "./CapturedName";
 import type { CapturedObject } from "./CapturedObject";
 import type { CombView } from "./CombView";
 import type { ContinuityView } from "./ContinuityView";
+import type { CopyLossView } from "./CopyLossView";
 import type { CurvatureAtView } from "./CurvatureAtView";
 import type { CurvatureMapView } from "./CurvatureMapView";
 import type { CurvePreviewView } from "./CurvePreviewView";
@@ -124,9 +125,10 @@ around: InContextAround | null,
  */
 translated: TranslationView | null, } | { "type": "previewed", 
 /**
- * The objects that show what the edited feature adds to its input: faces on new surfaces and new construction
- * planes, points and Curves, or the Faces whose boundary changed if it adds no Surface. Trimming alone
- * leaves a Face out if a new Surface exists. Later features and mesh quality have no influence.
+ * The objects that show what the edited feature adds to its input: faces on new surfaces, new construction
+ * planes, points and Curves, and the sketches that are new or lie elsewhere (each by its feature), or the
+ * Faces whose boundary changed if it adds no Surface. Trimming alone leaves a Face out if a new Surface
+ * exists. Later features and mesh quality have no influence.
  */
 changedObjects: Array<NameId>, 
 /**
@@ -293,7 +295,12 @@ measure: MeasureView, } | { "type": "tangentChain",
 /**
  * The objects of the chain in its order, the one asked among them.
  */
-objects: Array<NameId>, } | { "type": "smoothNeighbours", 
+objects: Array<NameId>, } | { "type": "sketchCopyLosses", 
+/**
+ * What the copy would not keep: the derivations held in their order, then the boundary, then the turns; empty
+ * where it keeps everything.
+ */
+losses: Array<CopyLossView>, } | { "type": "smoothNeighbours", 
 /**
  * The Faces joined to one of the Faces asked along a smooth Edge, none of those asked.
  */

@@ -4,6 +4,7 @@
 import { inputView } from '@purrametric/store';
 import type { PlaneChoice, PointChoice, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
+import type { PickKind } from '@purrametric/viewer/api';
 
 import type { PickedItem, PickedObject, SpecField } from './feature-module';
 
@@ -80,15 +81,25 @@ function selectedChoice(state: AppState): Choice | null {
 }
 
 /**
- * The choice a new feature that stands on a plane starts with: `on` if it is a base plane, a face or a construction
- * plane (e.g. what a context menu was opened on), else the one selected face or construction plane, else the default
- * plane.
+ * The plane the user points at: `on` if it is a base plane, a face or a construction plane (e.g. what a context menu
+ * was opened on), else the one selected face or construction plane; none otherwise.
+ *
+ * # Preconditions
+ * None.
+ */
+export function chosenPlane(state: AppState, on: PickedObject | null): Choice | null {
+  return (on === null ? null : pickedChoice(on)) ?? selectedChoice(state);
+}
+
+/**
+ * The choice a new feature that stands on a plane starts with: the plane the user points at (see `chosenPlane`), else
+ * the default plane.
  *
  * # Preconditions
  * None.
  */
 export function startingChoice(state: AppState, on: PickedObject | null): Choice {
-  return (on === null ? null : pickedChoice(on)) ?? selectedChoice(state) ?? DEFAULT_PLANE_CHOICE;
+  return chosenPlane(state, on) ?? DEFAULT_PLANE_CHOICE;
 }
 
 /**
@@ -198,6 +209,12 @@ export function pickedPoint(on: PickedObject): PointPick | null {
 }
 
 /**
+ * What a choice of any point takes: a vertex, a point of a sketch, a construction point, a point of a curve, the
+ * origin.
+ */
+export const POINT_KINDS: readonly PickKind[] = ['vertex', 'sketchPoint', 'point', 'curvePoint', 'origin'];
+
+/**
  * The selection field of a choice of a point, on parameters of type `S` that hold it where `get` and `set` say. It holds
  * exactly one item: removing it falls back to the origin.
  *
@@ -212,7 +229,7 @@ export function pointChoiceField<S>(
   return {
     ...texts,
     hint: 'pointChoice.hint',
-    kinds: ['vertex', 'sketchPoint', 'point', 'curvePoint', 'origin'],
+    kinds: POINT_KINDS,
     items(spec): readonly PickedItem[] {
       const choice = get(spec);
       return choice.type === 'origin' ? [{ kind: 'origin' }] : [{ kind: 'name', name: choice.reference }];
@@ -236,20 +253,19 @@ function samePoint(a: PointPick | null, b: PointPick): boolean {
 
 /**
  * The selection field of an optional choice of a point, on parameters of type `S` that hold it where `get` and `set`
- * say: no point, the origin, or a vertex or a point of a sketch. A pick replaces the point, or clears it if it is the
- * same; removing the item clears it.
+ * say: no point, or one of the objects of the kinds `texts.kinds` (a subset of `POINT_KINDS`). A pick replaces the
+ * point, or clears it if it is the same; removing the item clears it.
  *
  * # Preconditions
- * None.
+ * `texts.kinds` lists only kinds of `POINT_KINDS`.
  */
 export function optionalPointChoiceField<S>(
-  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint'>,
+  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint' | 'kinds'>,
   get: (spec: S) => PointPick | null,
   set: (spec: S, choice: PointPick | null) => S,
 ): SpecField<S> {
   return {
     ...texts,
-    kinds: ['vertex', 'sketchPoint', 'curvePoint', 'origin'],
     items(spec): readonly PickedItem[] {
       const choice = get(spec);
       if (choice === null) {

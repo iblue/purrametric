@@ -13,6 +13,11 @@
 //! hands it to the sketch: [`SketchEdit::AddDerivation`](crate::SketchEdit::AddDerivation) for a new derivation,
 //! [`Sketch::with_derived`] to bring every derivation up to date before a solve.
 //!
+//! **Held.** A derivation whose sources a copy of the sketch could not take over is held ([`Derivation::held`]): it has
+//! no sources anymore and yields, at every regeneration, what it yielded when it was held, where it lay then. Its
+//! points and entities stay fixed for the solver, as those of every derivation, so the constraints on them hold as
+//! before. Nothing brings it back to the model; it can be removed as every derivation.
+//!
 //! **Names.** A derivation is named after the sketch and its kind, e.g. Sketch 2 / Convert 1. What it yields is named
 //! after the derivation, a role and its sources, `created(derivation, role, sources)`, e.g. the line projected from
 //! an edge `Sketch 2 / Convert 1 · Projected(Edge(…))`, the end of that line after the vertex it was projected from.
@@ -143,7 +148,9 @@ impl DerivationKind {
 /// A derivation of a sketch.
 ///
 /// Invariant: every point and entity whose `derivation` is this one was yielded by it, named by
-/// [`Derivation::yielded_name`]. Established by the editing methods of the sketch and by [`Sketch::with_derived`].
+/// [`Derivation::yielded_name`]; a held derivation has no sources and is no boundary, every other one has at least one
+/// source, the boundary none. Established by the editing methods of the sketch, by [`Sketch::with_derived`] and by
+/// [`Sketch::from_content`], which checks it.
 ///
 /// # Cost
 /// About 60 bytes inline, a reference per source on the heap.
@@ -153,11 +160,15 @@ pub struct Derivation {
     pub name: Name,
     /// What the derivation does.
     pub kind: DerivationKind,
-    /// The objects outside the sketch it takes geometry from: at least one, none for the boundary.
+    /// The objects outside the sketch it takes geometry from: at least one, none for the boundary and for a held
+    /// derivation.
     pub sources: Vec<Reference>,
     /// Whether its entities are construction geometry: reference geometry for constraints and dimensions, part of no
     /// region.
     pub construction: bool,
+    /// Whether the derivation is held (module doc): it has no sources and keeps what it yields, fixed, as it was when
+    /// a copy of its sketch could not take its sources over.
+    pub held: bool,
 }
 
 impl Derivation {
@@ -402,9 +413,15 @@ impl Sketch {
     }
 
     /// The references of every derivation, in the order of the derivations and of their sources: what the sketch
-    /// feature resolves at every regeneration.
+    /// feature resolves at every regeneration. A held derivation has none.
     pub fn sources(&self) -> Vec<&Reference> {
         self.derivations().flat_map(|(_, d)| d.sources.iter()).collect()
+    }
+
+    /// The derivations that are not held, in their order: those the sketch feature brings up to date at every
+    /// regeneration ([`Sketch::with_derived`]).
+    pub fn live_derivations(&self) -> impl Iterator<Item = (DerivationId, &Derivation)> + '_ {
+        self.derivations().filter(|(_, d)| !d.held)
     }
 
     /// Replaces source number `index` in the order of [`Sketch::sources`], when the sketch feature refreshes it
@@ -429,11 +446,11 @@ impl Sketch {
         panic!("source {index} of a sketch with {first} sources");
     }
 
-    /// The sketch with every derivation brought up to date with what it yields now, solved: `derived` has one entry
-    /// per derivation, in the order of [`Sketch::derivations`]. A point or an entity whose name exists already moves
-    /// or changes its geometry and keeps its ID; a new one is added; one the derivation no longer yields is removed.
-    /// Used by the sketch feature at every regeneration instead of [`Sketch::solve`]; without derivations it is that
-    /// solve.
+    /// The sketch with every derivation that is not held brought up to date with what it yields now, solved: `derived`
+    /// has one entry per such derivation, in the order of [`Sketch::live_derivations`]; a held derivation keeps what it
+    /// yields. A point or an entity whose name exists already moves or changes its geometry and keeps its ID; a new one
+    /// is added; one the derivation no longer yields is removed. Used by the sketch feature at every regeneration
+    /// instead of [`Sketch::solve`]; without derivations it is that solve.
     ///
     /// The solve treats the sketch as it was before as the state before the change: fixed points stay where they were
     /// and signs keep the sides of the points (see the system of equations), so that a derivation that moves with the
@@ -441,7 +458,7 @@ impl Sketch {
     /// the analysis directly. Other additions and removals require a new analysis.
     ///
     /// # Preconditions
-    /// `derived` has one entry per derivation, each with the invariants of [`Derived`].
+    /// `derived` has one entry per derivation that is not held, each with the invariants of [`Derived`].
     ///
     /// # Errors
     /// [`SketchError::Lost`] with the objects the derivations no longer yield although constraints or entities of the
@@ -453,8 +470,12 @@ impl Sketch {
     /// O(yielded objects · (entities + constraints)) for the checks of what is removed and changed, the solve, and a
     /// QR decomposition if the structure changed.
     pub fn with_derived(&self, derived: &[Derived]) -> Result<Sketch, SketchError> {
-        let ids: Vec<DerivationId> = self.derivations().map(|(id, _)| id).collect();
-        assert_eq!(ids.len(), derived.len(), "one yield per derivation of the sketch");
+        let ids: Vec<DerivationId> = self.live_derivations().map(|(id, _)| id).collect();
+        assert_eq!(
+            ids.len(),
+            derived.len(),
+            "one yield per derivation of the sketch that is not held"
+        );
         let mut work = self.clone();
         let mut lost = Vec::new();
         let mut changed = false;
@@ -500,6 +521,7 @@ impl Sketch {
             kind,
             sources,
             construction,
+            held: false,
         });
         let mut lost = Vec::new();
         self.sync_derivation(id, derived, &mut lost)?;

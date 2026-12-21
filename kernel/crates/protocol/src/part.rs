@@ -28,7 +28,7 @@ use crate::measure::{
 use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{
-    DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
+    CopyLossView, DimensionCandidate, DimensionPick, FrameView, SketchOp, SketchView, SnapPointView, UnwrapStageView,
 };
 use crate::subd::{SubdElement, SubdExport, SubdFindingsView, SubdOp, SubdSelectQuery, SubdView};
 use crate::translation::TranslationView;
@@ -341,6 +341,16 @@ pub enum RequestBody {
         view: ViewKind,
         /// One or two faces, edges or vertices, in the order the user picked them.
         objects: Vec<NameId>,
+    },
+    /// What a copy of the sketch `source` would not keep of it as it is
+    /// ([`crate::feature::FeatureSpec::TransformSketch`]), in the state the main view shows: for a copy the derivations
+    /// it holds, the boundary of a Surface Sketch and the relations across its turns; for a linked copy only the
+    /// boundary and the turns. Changes nothing. The reply is [`ReplyBody::SketchCopyLosses`].
+    SketchCopyLosses {
+        /// The sketch to copy: a sketch feature, or a Transform Sketch that makes a copy or a linked copy.
+        source: NameId,
+        /// Whether the copy is linked: it follows its source.
+        link: bool,
     },
     /// The tangent chain of an edge or a curve of a sketch: the object and, from each of its ends on, the edges (the
     /// curves of its sketch, of its kind) that continue it tangentially where exactly one does, until the chain ends at
@@ -727,9 +737,10 @@ pub enum ReplyBody {
     /// The answer to [`RequestBody::Preview`]: the part with the change, and where the lengths and angles of the
     /// changed or inserted feature lie.
     Previewed {
-        /// The objects that show what the edited feature adds to its input: faces on new surfaces and new construction
-        /// planes, points and Curves, or the Faces whose boundary changed if it adds no Surface. Trimming alone
-        /// leaves a Face out if a new Surface exists. Later features and mesh quality have no influence.
+        /// The objects that show what the edited feature adds to its input: faces on new surfaces, new construction
+        /// planes, points and Curves, and the sketches that are new or lie elsewhere (each by its feature), or the
+        /// Faces whose boundary changed if it adds no Surface. Trimming alone leaves a Face out if a new Surface
+        /// exists. Later features and mesh quality have no influence.
         changed_objects: Vec<NameId>,
         /// The part with the change, as the feature tree shows it.
         part: PartView,
@@ -882,6 +893,12 @@ pub enum ReplyBody {
     TangentChain {
         /// The objects of the chain in its order, the one asked among them.
         objects: Vec<NameId>,
+    },
+    /// The answer to [`RequestBody::SketchCopyLosses`].
+    SketchCopyLosses {
+        /// What the copy would not keep: the derivations held in their order, then the boundary, then the turns; empty
+        /// where it keeps everything.
+        losses: Vec<CopyLossView>,
     },
     /// The answer to [`RequestBody::SmoothNeighbours`].
     SmoothNeighbours {

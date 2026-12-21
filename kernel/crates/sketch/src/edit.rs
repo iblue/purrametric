@@ -300,7 +300,8 @@ pub enum SketchEdit {
     },
     /// Change what a derivation does within its kind, e.g. the distance of an offset, with what it yields from its
     /// sources then. Fills a gap: the user changes the distance of an offset afterwards. The derivation keeps its
-    /// name, so what it still yields keeps its names and the constraints on them (see [`crate::derivation`]).
+    /// name, so what it still yields keeps its names and the constraints on them (see [`crate::derivation`]). A held
+    /// derivation, which has no sources, is refused with [`SketchError::Held`].
     SetDerivationKind {
         /// The derivation.
         derivation: SketchRef,
@@ -952,6 +953,9 @@ impl Sketch {
                 let id = self.derivation_id(&self.reference(derivation, created)?)?;
                 if self.boundary() == Some(id) {
                     return Err(SketchError::Origin);
+                }
+                if self.derivation(id).held {
+                    return Err(SketchError::Held(self.derivation(id).name.clone()));
                 }
                 self.set_derivation_kind(id, *kind, derived)?;
                 Ok(Vec::new())

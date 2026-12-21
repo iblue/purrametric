@@ -32,7 +32,8 @@ pub enum DriverRefusal {
         /// Why, with places in the text of the expression.
         error: ExpressionError,
     },
-    /// The expression of a dimension of the sketch of a sketch feature has no value of the dimension.
+    /// The expression of a dimension of the sketch a feature edits ([`Feature::edited_sketch`]) has no value of the
+    /// dimension.
     Dimension {
         /// The dimension.
         dimension: Name,
@@ -156,9 +157,9 @@ impl Feature {
             .flat_map(|(_, e)| e.names())
             .map(String::as_str)
             .collect();
-        if let Feature::Sketch(f) = self {
+        if let Some(sketch) = self.edited_sketch() {
             names.extend(
-                f.sketch()
+                sketch
                     .constraints()
                     .filter_map(|(_, c)| c.expression.as_ref())
                     .flat_map(|e| e.names())
@@ -172,8 +173,8 @@ impl Feature {
 
     /// The feature with the values of its drivers and of the expressions of the dimensions of its sketch under
     /// `values`, where any differs from the number it drives: each driven number is set to the value of its expression
-    /// as its kind accepts it ([`NumberKind::accept`]), each driven dimension of a sketch feature to the value of its
-    /// expression ([`pm_sketch::Sketch::with_values`], which solves nothing). Nothing else changes, and nothing is
+    /// as its kind accepts it ([`NumberKind::accept`]), each driven dimension of the sketch it edits to the value of
+    /// its expression ([`pm_sketch::Sketch::with_values`], which solves nothing). Nothing else changes, and nothing is
     /// computed. A number differs if it is not the same number exactly, since the stored one came from the same
     /// deterministic evaluation of the same expression under the table it was set with.
     ///
@@ -237,10 +238,10 @@ impl Feature {
                 feature.with_number(*number, *new)
             })
         });
-        if let Feature::Sketch(f) = self {
-            let mut sketch = f.sketch().clone();
+        if let Some(stored) = self.edited_sketch() {
+            let mut sketch = stored.clone();
             let mut moved = false;
-            for (_, constraint) in f.sketch().constraints() {
+            for (_, constraint) in stored.constraints() {
                 let (Some(expression), Some(kind), Some(current)) = (
                     &constraint.expression,
                     constraint.constraint.number_kind(),
@@ -272,10 +273,7 @@ impl Feature {
             }
             if moved {
                 let mut with = feature.unwrap_or_else(|| self.clone());
-                let Feature::Sketch(f) = &mut with else {
-                    unreachable!("the feature is a sketch feature")
-                };
-                f.set_sketch(Arc::new(sketch));
+                with.set_edited_sketch(Arc::new(sketch));
                 feature = Some(with);
             }
         }
@@ -304,17 +302,15 @@ impl Feature {
             .map(|(number, e)| (*number, e.renamed(renames)))
             .collect();
         feature.header_mut().set_drivers(drivers);
-        if let Feature::Sketch(f) = &mut feature {
-            let expressions: Vec<(Name, Option<Expression>)> = f
-                .sketch()
+        if let Some(stored) = feature.edited_sketch() {
+            let expressions: Vec<(Name, Option<Expression>)> = stored
                 .constraints()
                 .filter_map(|(_, c)| Some((c.name.clone(), Some(c.expression.as_ref()?.renamed(renames)))))
                 .collect();
-            let sketch = f
-                .sketch()
+            let sketch = stored
                 .with_expressions(&expressions)
                 .expect("the driven dimensions of a sketch take expressions");
-            f.set_sketch(Arc::new(sketch));
+            feature.set_edited_sketch(Arc::new(sketch));
         }
         Some(feature)
     }

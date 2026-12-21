@@ -94,6 +94,35 @@ impl Link {
         let group = self.group.as_deref()?;
         Some((group, group.member(&self.key)))
     }
+
+    /// The link with `from` named `to` in its feature and in the names of its key ([`Name::renamed`]); none if neither
+    /// mentions `from`. A link whose key changes loses its group, which holds the keys of the members as they were
+    /// named; one whose key stays keeps it.
+    ///
+    /// # Cost
+    /// O(nodes of the feature and of the names of the key) comparisons with `from`.
+    pub(crate) fn renamed(&self, from: &Name, to: &Name) -> Option<Link> {
+        let feature = self.feature.renamed(from, to);
+        let evidence = self.key.evidence.renamed(from, to);
+        if feature.same_node(&self.feature) && evidence.is_none() {
+            return None;
+        }
+        Some(match evidence {
+            None => Link {
+                feature,
+                ..self.clone()
+            },
+            Some(evidence) => Link {
+                kind: self.kind,
+                feature,
+                key: Key {
+                    evidence,
+                    ..self.key.clone()
+                },
+                group: None,
+            },
+        })
+    }
 }
 
 /// True if a link may carry `key` with `group`: without a group any key; with one only the key of one of its members,
@@ -341,6 +370,33 @@ impl Evidence {
         names.dedup();
         names.truncate(NAME_AROUND_LIMIT);
         Evidence::Around(names)
+    }
+
+    /// The evidence with `from` named `to` in each of its names ([`Name::renamed`]), sorted again as its constructor
+    /// sorts it; none if no name of it mentions `from`. Stored numbers have no names.
+    ///
+    /// # Cost
+    /// O(nodes of its names) comparisons with `from`; sorting where something changed.
+    pub(crate) fn renamed(&self, from: &Name, to: &Name) -> Option<Evidence> {
+        match self {
+            Evidence::Stored(_) => None,
+            Evidence::Bounded(bounds) => {
+                let renamed: Vec<Bound> = bounds
+                    .iter()
+                    .map(|b| Bound {
+                        entity: b.entity.renamed(from, to),
+                        side: b.side,
+                    })
+                    .collect();
+                let same = renamed.iter().zip(bounds).all(|(a, b)| a.entity.same_node(&b.entity));
+                (!same).then(|| Evidence::bounded(renamed))
+            }
+            Evidence::Around(names) => {
+                let renamed: Vec<Name> = names.iter().map(|n| n.renamed(from, to)).collect();
+                let same = renamed.iter().zip(names).all(|(a, b)| a.same_node(b));
+                (!same).then(|| Evidence::around(renamed))
+            }
+        }
     }
 
     /// The variant, with its fixed value.

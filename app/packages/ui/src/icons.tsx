@@ -87,7 +87,19 @@ const GUIDE_WIDTH = 1;
 /** The rim of the parts of a mate: as wide as their fill stays visible inside it at 16 px. */
 const PART_RIM = 1.4;
 
+/** A sheet and its copy in front of it in the accent: what Copy puts on the clipboard, and a copy of a component. */
+const COPY =
+  `<rect x="4" y="4" width="11" height="11" rx="1.5"/>` +
+  `<rect x="9" y="9" width="11" height="11" rx="1.5" fill="${ACCENT_LIGHT}" stroke="${A}"/>`;
+
 const BODIES = {
+  // A sheet and its copy (see `COPY`).
+  copy: COPY,
+  // A clipboard, the sheet on it in the accent: what Paste takes from the clipboard.
+  paste:
+    `<rect x="5" y="4" width="14" height="17" rx="1.5"/>` +
+    `<path d="M9 4V2.6H15V4"/>` +
+    `<path d="M8.5 10H15.5M8.5 13.5H15.5M8.5 17H12.5" stroke="${A}"/>`,
   new:
     `<path d="M6 3h7.5L18 7.5V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M13 3v5h5"/>` +
     `<path d="M11.5 11.5v6M8.5 14.5h6" stroke="${A}" stroke-width="1.8"/>`,
@@ -129,6 +141,26 @@ const BODIES = {
     `C14.46 16.58 12.14 16.58 10.7 15.75Z" fill="${ACCENT_LIGHT}" stroke="none" opacity="0.6"/>` +
     `<path d="M10.7 15.75L5.5 12.75L10.7 9.75L15.9 12.75L15.9 12.75C17.33 13.58 17.33 14.92 15.9 15.75` +
     `C14.46 16.58 12.14 16.58 10.7 15.75" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // The plane of a sketch with its closed curve, smaller, and a chain link above it in the accent: a linked copy of a
+  // sketch, which shows the geometry of another and follows it.
+  linkedSketch:
+    `<path d="M10 10L19.53 15.5L10 21L0.47 15.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9 17.6L5.2 15.4L9 13.2L12.8 15.4C13.85 16 13.85 17 12.8 17.6C11.75 18.2 10.05 18.2 9 17.6Z"` +
+    ` fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M15.6 8.4L14.4 9.6A2.3 2.3 0 0 1 11.15 6.35L12.35 5.15" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M17.65 6.35L18.85 5.15A2.3 2.3 0 0 0 15.6 1.9L14.4 3.1" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M14.3 7.7L16.9 5.1" stroke="${A}" stroke-width="${ACTION}"/>`,
+  // A small plane of a sketch with its closed curve in grey, an arrow, and the same plane larger in the accent where
+  // the arrow points: a sketch moved, copied or linked by a rigid motion.
+  transformSketch:
+    `<path d="M6 13L11.2 16L6 19L0.8 16Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.4 17.1L3.2 16L5.4 14.9L7.6 16C8.15 16.3 8.15 16.8 7.6 17.1C7 17.4 6 17.4 5.4 17.1Z"` +
+    ` stroke="${GREY_DARK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.5 12.2L13.5 9.9M11.3 9.85L13.5 9.9L12.45 11.85" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<path d="M16 2L23.79 6.5L16 11L8.21 6.5Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M15.1 8.1L11.8 6.5L15.1 4.9L18.4 6.5C19.2 6.95 19.2 7.65 18.4 8.1C17.5 8.55 16 8.55 15.1 8.1Z"` +
+    ` stroke="${A}" stroke-width="${ACTION}"/>`,
   // A plane of the part and a curve that leaves it into space, its height dropped to the plane.
   spatialSketch:
     `<path d="M12 11L21.53 16.5L12 22L2.47 16.5Z" fill="${GREY_LIGHT}" stroke="${REFERENCE}"` +
@@ -2219,9 +2251,7 @@ const BODIES = {
     `<circle cx="12" cy="7.5" r="3" fill="${A}" stroke="${PAPER}" stroke-width="1"/>` +
     `<path d="M4.5 18.5h15M7 16.2l-2.5 2.3L7 20.8M17 16.2l2.5 2.3L17 20.8" stroke="${A}"` +
     ` stroke-width="1.6"/>`,
-  copyComponent:
-    `<rect x="4" y="4" width="11" height="11" rx="1.5"/>` +
-    `<rect x="9" y="9" width="11" height="11" rx="1.5" fill="${ACCENT_LIGHT}" stroke="${A}"/>`,
+  copyComponent: COPY,
   makeIndependent:
     `<path d="M10 7.5L8.2 5.7a3.4 3.4 0 0 0-4.8 4.8l2.8 2.8a3.4 3.4 0 0 0 4.4.4"/>` +
     `<path d="M14 16.5l1.8 1.8a3.4 3.4 0 0 0 4.8-4.8l-2.8-2.8a3.4 3.4 0 0 0-4.4-.4" stroke="${A}"/>` +

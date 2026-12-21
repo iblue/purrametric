@@ -2,6 +2,7 @@ import type { AutosaveStorage, KeptPart } from '@purrametric/kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
+  type CopyLossView,
   type FaceMesh,
   type FeatureView,
   type ModelView,
@@ -95,6 +96,8 @@ class FakeKernel {
   failSnapPoints = false;
   /** What the kernel answers for the Faces a Surface Sketch can take next. */
   smoothNeighbours: { adjacent: NameId[]; reachable: NameId[] } = { adjacent: [], reachable: [] };
+  /** What a copy of a sketch would not keep, as `sketchCopyLosses` answers. */
+  copyLosses: CopyLossView[] = [];
   /** The points to snap to. */
   readonly snapPoints: SnapPointView[] = [
     { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
@@ -431,6 +434,8 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'tangentChain', objects: [body.object] } };
       case 'smoothNeighbours':
         return { kind: 'ok', body: { type: 'smoothNeighbours', ...this.smoothNeighbours } };
+      case 'sketchCopyLosses':
+        return { kind: 'ok', body: { type: 'sketchCopyLosses', losses: this.copyLosses } };
       case 'snapPoints':
         return this.failSnapPoints
           ? { kind: 'failed', error: { type: 'badRequest', detail: 'no snap points' } }
@@ -1097,6 +1102,27 @@ describe('createApp', () => {
     ]);
     transport.setScript(() => ({ kind: 'failed', error: { type: 'badRequest', detail: 'no Face' } }));
     expect(await app.actions.smoothNeighbours(null, [3])).toBeNull();
+  });
+
+  it('asks what a copy of a sketch would not keep, linked or not, and has none where it is refused', async () => {
+    const { app, transport, kernel } = await started();
+    const held: CopyLossView = { type: 'held', derivation: 31, kind: { type: 'convert' }, sources: [7] };
+    kernel.copyLosses = [held];
+    expect(await app.actions.copyLosses(4, false)).toEqual([held]);
+    expect(transport.requestsOf('sketchCopyLosses')).toEqual([{ type: 'sketchCopyLosses', source: 4, link: false }]);
+    const notThere = { code: 'Reference.NotInInput', objects: [4], numbers: [], position: null };
+    transport.setScript(() => ({ kind: 'failed', error: { type: 'refused', error: notThere } }));
+    expect(await app.actions.copyLosses(4, true)).toBeNull();
+  });
+
+  it('counts another part as another, and the same part changed as the same', async () => {
+    const { app } = await started();
+    const first = app.store.getState().partNumber;
+    await openNewSketch(app);
+    expect(app.store.getState().part?.features).toHaveLength(1);
+    expect(app.store.getState().partNumber).toBe(first);
+    await app.actions.newPart();
+    expect(app.store.getState().partNumber).toBe(first + 1);
   });
 
   it('asks where the Faces of the open Surface Sketch lie at a stage, quietly, and has none where it is refused', async () => {

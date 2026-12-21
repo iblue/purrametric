@@ -523,6 +523,61 @@ impl Name {
         rebuilt.unwrap_or_else(|| self.clone())
     }
 
+    /// The name with the feature or sketch `from` named `to` wherever it occurs: as the name itself, as an owner, a
+    /// creator, a source or a part, and in a link as its feature and among the names of its key. A copy of a sketch
+    /// names its objects so: as the source names them, under its own name. Unlike [`Name::substituted`], which replaces
+    /// objects and leaves the links as they are, the links are renamed too: a piece of a split or a ranked object of a
+    /// derivation is linked to the sketch it arose in.
+    ///
+    /// A link whose key changes loses its group, which holds the keys of the members as they were named; a link whose
+    /// key stays keeps it.
+    ///
+    /// # Parameters
+    /// - `from`: the name to replace, e.g. Sketch 1.
+    /// - `to`: the name it becomes, e.g. Sketch 7.
+    ///
+    /// # Returns
+    /// The renamed name; the same node where `from` occurs nowhere in it.
+    ///
+    /// # Cost
+    /// O(nodes of the name, links included) comparisons with `from`, one node per rebuilt node.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Evidence, Key, Link, LinkKind, Name, NO_RANK, Token};
+    ///
+    /// let sketch = Name::numbered(None, Token::Sketch, 1);
+    /// let copy = Name::numbered(None, Token::Sketch, 7);
+    /// let line = Name::numbered(Some(sketch.clone()), Token::Line, 4);
+    /// // A piece of the line after a split, linked to the sketch it was split in.
+    /// let key = Key { evidence: Evidence::Stored(vec![2]), rank: NO_RANK, ambiguous: false };
+    /// let piece = Name::linked(line.clone(), Link::new(LinkKind::Piece, sketch.clone(), key.clone(), None));
+    ///
+    /// let renamed = piece.renamed(&sketch, &copy);
+    /// let copied_line = Name::numbered(Some(copy.clone()), Token::Line, 4);
+    /// assert_eq!(renamed, Name::linked(copied_line, Link::new(LinkKind::Piece, copy, key, None)));
+    /// // A name without the sketch stays the same node.
+    /// let other = Name::numbered(None, Token::Extrude, 1);
+    /// assert!(other.renamed(&sketch, &Name::numbered(None, Token::Sketch, 8)).same_node(&other));
+    /// ```
+    pub fn renamed(&self, from: &Name, to: &Name) -> Name {
+        self.substituted(&mut |name| {
+            if name == from {
+                return Some(to.clone());
+            }
+            // A link is taken here, base and link together; every other node is rebuilt by the traversal.
+            let NameBody::Linked { base, link } = name.body() else {
+                return None;
+            };
+            let new_base = base.renamed(from, to);
+            let new_link = link.renamed(from, to);
+            Some(match (new_base.same_node(base), new_link) {
+                (true, None) => name.clone(),
+                (_, new_link) => Name::linked(new_base, new_link.unwrap_or_else(|| link.clone())),
+            })
+        })
+    }
+
     /// True if a key somewhere in the name, also in embedded names, is ambiguous.
     ///
     /// # Cost
@@ -1388,5 +1443,106 @@ mod tests {
         // Nothing to replace: the very node comes back.
         let line = entity(1, Token::Line, 1);
         assert!(line.substituted(&mut of_extrude).same_node(&line));
+    }
+
+    #[test]
+    fn renaming_a_sketch_reaches_owners_creators_sources_and_the_features_of_links() {
+        let (one, seven) = (feature(Token::Sketch, 1), feature(Token::Sketch, 7));
+        let line = entity(1, Token::Line, 4);
+        let copied_line = entity(7, Token::Line, 4);
+        // The name itself and an owner.
+        assert_eq!(one.renamed(&one, &seven), seven);
+        assert_eq!(line.renamed(&one, &seven), copied_line);
+        // A creator and a source: what a derivation of the sketch yields from an object of another sketch.
+        let convert = Name::numbered(Some(one.clone()), Token::Convert, 1);
+        let source = entity(2, Token::Line, 1);
+        let yielded = Name::created(convert, Token::Projected, vec![source.clone(), line.clone()]);
+        let copied_convert = Name::numbered(Some(seven.clone()), Token::Convert, 1);
+        assert_eq!(
+            yielded.renamed(&one, &seven),
+            Name::created(
+                copied_convert,
+                Token::Projected,
+                vec![source.clone(), copied_line.clone()]
+            )
+        );
+        // The parts of edges, vertices and merged objects.
+        let edge = Name::edge(vec![side(line.clone()), side(source.clone())]);
+        assert_eq!(
+            edge.renamed(&one, &seven),
+            Name::edge(vec![side(copied_line.clone()), side(source.clone())])
+        );
+        let merged = Name::merged(vec![line.clone(), source.clone()]);
+        assert_eq!(
+            merged.renamed(&one, &seven),
+            Name::merged(vec![copied_line.clone(), source.clone()])
+        );
+        // A piece linked to the sketch it was split in: the feature of the link follows; its stored key stays.
+        let stored = Key {
+            evidence: Evidence::Stored(vec![3]),
+            rank: NO_RANK,
+            ambiguous: false,
+        };
+        let split = Name::linked(
+            line.clone(),
+            Link::new(LinkKind::Piece, one.clone(), stored.clone(), None),
+        );
+        let renamed = split.renamed(&one, &seven);
+        assert_eq!(
+            renamed,
+            Name::linked(
+                copied_line.clone(),
+                Link::new(LinkKind::Piece, seven.clone(), stored, None)
+            )
+        );
+        // A name without the sketch is the same node.
+        assert!(source.renamed(&one, &seven).same_node(&source));
+    }
+
+    #[test]
+    fn renaming_the_names_of_a_key_drops_the_group_and_renaming_only_the_feature_keeps_it() {
+        let (one, seven) = (feature(Token::Sketch, 1), feature(Token::Sketch, 7));
+        let line = entity(1, Token::Line, 4);
+        // A region of the sketch: its key bounded by entities of the sketch, its link a twin in the sketch.
+        let bounded = Key {
+            evidence: Evidence::bounded(vec![Bound {
+                entity: line.clone(),
+                side: RegionSide::Left,
+            }]),
+            rank: NO_RANK,
+            ambiguous: false,
+        };
+        let group = Arc::new(SplitGroup::new(vec![bounded.clone()], vec![Box3::empty()]));
+        let region_stem = Name::created(one.clone(), Token::Region, vec![]);
+        let region = Name::linked(
+            region_stem.clone(),
+            Link::new(LinkKind::Twin, one.clone(), bounded, Some(group)),
+        );
+        let renamed = region.renamed(&one, &seven);
+        let NameBody::Linked { base, link } = renamed.body() else {
+            panic!("a renamed region keeps its link");
+        };
+        assert_eq!(*base, Name::created(seven.clone(), Token::Region, vec![]));
+        assert_eq!(*link.feature(), seven);
+        let Evidence::Bounded(bounds) = &link.key().evidence else {
+            panic!("the key keeps its kind of evidence");
+        };
+        assert_eq!(bounds[0].entity, entity(7, Token::Line, 4));
+        assert!(link.group().is_none(), "the group holds the keys as they were named");
+        // A piece split by another feature whose neighbourhood names none of the sketch keeps its group.
+        let kept = piece(&line, one.clone(), FIRST_NUMBER, false);
+        let renamed = kept.renamed(&one, &seven);
+        let NameBody::Linked { link, .. } = renamed.body() else {
+            panic!("a renamed piece keeps its link");
+        };
+        assert_eq!(*link.feature(), seven);
+        assert!(link.group().is_some(), "a key that stays keeps its group");
+        // Renaming in a neighbourhood sorts it again.
+        let around = Evidence::around(vec![entity(1, Token::Line, 1), entity(5, Token::Line, 1)]);
+        let Some(Evidence::Around(names)) = around.renamed(&one, &feature(Token::Sketch, 9)) else {
+            panic!("a neighbourhood that names the sketch is renamed");
+        };
+        assert_eq!(names, vec![entity(5, Token::Line, 1), entity(9, Token::Line, 1)]);
+        assert!(around.renamed(&feature(Token::Sketch, 3), &seven).is_none());
     }
 }

@@ -104,6 +104,41 @@ export interface DebugHover {
   readonly at: ScreenPoint;
 }
 
+/**
+ * What an open page asks the user to confirm before it can be applied: a question about its parameters as they are
+ * (see `UiState.pageConfirmation`).
+ */
+export interface PageConfirmation {
+  /**
+   * What the question is about, e.g. the source of a copy and whether it is linked: the page asks again when the
+   * parameters it depends on change, and a confirmation of another question does not count.
+   */
+  readonly key: string;
+  /** Whether the user confirmed it. */
+  readonly confirmed: boolean;
+}
+
+/**
+ * Whether the open page lets itself be applied as far as its question is concerned: it asks none, or the user
+ * confirmed it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function pageConfirmed(state: Pick<UiState, 'pageConfirmation'>): boolean {
+  return state.pageConfirmation?.confirmed ?? true;
+}
+
+/**
+ * A sketch on the clipboard of the application, by its name in the part it was copied in: it belongs to that part
+ * while the part's number (`AppState.partNumber`) stays the one it was copied at.
+ */
+export interface ClipboardSketch {
+  readonly sketch: NameId;
+  /** The number of the part it was copied in. */
+  readonly part: number;
+}
+
 /** The view selector while the 3D view shows it. */
 export interface ViewSelectorState {
   /**
@@ -231,6 +266,13 @@ export interface UiState {
    * any).
    */
   readonly allConnectors: boolean;
+  /**
+   * What the open page asks the user to confirm before it can be applied (e.g. what a copy of a sketch does not keep of
+   * its source), or none if it asks nothing; OK waits for the confirmation. The page sets it while it is open.
+   */
+  readonly pageConfirmation: PageConfirmation | null;
+  /** The sketch Copy put on the clipboard of the application, or none; Paste makes a copy of it. */
+  readonly clipboard: ClipboardSketch | null;
   /**
    * Whether the base planes are shown always; otherwise only where they are needed (see `shownBasePlanes`). Not until
    * asked.
@@ -609,6 +651,8 @@ export function createUiStore(
     activeField: null,
     offered: [],
     allConnectors: false,
+    pageConfirmation: null,
+    clipboard: null,
     basePlanesShown: recalled?.basePlanesShown ?? false,
     originShown: recalled?.originShown ?? true,
     displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',

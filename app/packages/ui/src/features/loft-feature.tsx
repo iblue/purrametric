@@ -8,6 +8,7 @@
 // (a new body, added to, removed from or intersected with bodies of a scope), or sheets from their contours, where a
 // section is its regions, a chain of its curves or a chain of edges, all sections closed or all open.
 import type { GuideInfluence, NameId } from '@purrametric/protocol';
+import type { PickKind } from '@purrametric/viewer/api';
 
 import { command, inModel } from '../commands/command';
 import { useTranslate, useUi, useUiContext } from '../context';
@@ -118,16 +119,19 @@ export const CONNECTIONS: SelectionField<'loft'> = {
   }),
 };
 
+/** What the point a loft begins or ends in can be: a vertex, a point of a sketch or of a curve, or the origin. */
+const LOFT_POINT_KINDS: readonly PickKind[] = ['vertex', 'sketchPoint', 'curvePoint', 'origin'];
+
 /** The field of the point the loft begins in, before its first section: a vertex, a point of a sketch or the origin. */
 const FIRST_POINT: SelectionField<'loft'> = optionalPointChoiceField(
-  { id: 'firstPoint', label: 'loft.firstPoint', hint: 'loft.firstPointHint' },
+  { id: 'firstPoint', label: 'loft.firstPoint', hint: 'loft.firstPointHint', kinds: LOFT_POINT_KINDS },
   (spec) => spec.firstPoint,
   (spec, firstPoint) => ({ ...spec, firstPoint }),
 );
 
 /** The field of the point the loft ends in, after its last section. */
 const LAST_POINT: SelectionField<'loft'> = optionalPointChoiceField(
-  { id: 'lastPoint', label: 'loft.lastPoint', hint: 'loft.lastPointHint' },
+  { id: 'lastPoint', label: 'loft.lastPoint', hint: 'loft.lastPointHint', kinds: LOFT_POINT_KINDS },
   (spec) => spec.lastPoint,
   (spec, lastPoint) => ({ ...spec, lastPoint }),
 );

@@ -20,7 +20,7 @@ pub enum OfTwo {
     Second,
 }
 
-/// A coordinate axis of the world.
+/// A coordinate axis of the world, or of a frame (e.g. the frame of a motion).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Coordinate {
     /// x.
@@ -29,6 +29,28 @@ pub enum Coordinate {
     Y,
     /// z.
     Z,
+}
+
+impl Coordinate {
+    /// The axis of `frame` this coordinate names: its x, y or z, a unit vector of the world.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::Coordinate;
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame");
+    /// assert_eq!(Coordinate::Z.axis_of(&frame), Vec3::X);
+    /// assert_eq!(Coordinate::X.axis_of(&frame), Vec3::Y);
+    /// ```
+    pub fn axis_of(self, frame: &Frame) -> Vec3 {
+        match self {
+            Coordinate::X => frame.x(),
+            Coordinate::Y => frame.y(),
+            Coordinate::Z => frame.z(),
+        }
+    }
 }
 
 /// A number of a feature: one the feature takes by value, as the user types it into a field. Every number of every

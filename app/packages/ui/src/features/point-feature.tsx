@@ -16,7 +16,7 @@ import {
   type SpecOf,
   ON_BOTH_TABS,
 } from './feature-module';
-import { hideCommands } from './hiding';
+import { hideCommands, ofKinds } from './hiding';
 
 type PointSpec = SpecOf<'point'>;
 
@@ -120,7 +120,7 @@ export const POINT_FEATURE: FeatureModule<'point'> = {
       run: ({ app, ui, uiState }) => openPage(app, ui, POINT_FEATURE, newPoint(uiState.menu?.target ?? null), null),
     }),
     ...hideCommands(
-      ['point'],
+      ofKinds(['point']),
       { id: 'hidePoint', label: 'command.hidePoint', tip: 'tip.hidePoint' },
       { id: 'showPoint', label: 'command.showPoint', tip: 'tip.showPoint' },
     ),

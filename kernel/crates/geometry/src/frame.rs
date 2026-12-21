@@ -338,7 +338,51 @@ impl Frame {
 
     /// The point with the coordinates `local` in this frame: origin + a·x + b·y + c·z. Inverse of [`Frame::local`].
     pub fn global(&self, local: Vec3) -> Vec3 {
-        self.origin + self.x * local.x + self.y * local.y + self.z * local.z
+        self.origin + self.global_vector(local)
+    }
+
+    /// The vector with the components `local` along the axes of this frame: a·x + b·y + c·z, without the origin.
+    /// Inverse of [`Frame::local_vector`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let frame = Frame::new(Vec3::new(5.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("a frame");
+    /// assert_eq!(frame.global_vector(Vec3::new(0.0, 0.0, 2.0)), Vec3::new(2.0, 0.0, 0.0));
+    /// ```
+    pub fn global_vector(&self, local: Vec3) -> Vec3 {
+        self.x * local.x + self.y * local.y + self.z * local.z
+    }
+
+    /// The motion about this frame as a pivot: a turn by `angle` (right-handed, in rad) about the axis `axis` through
+    /// the origin, a scaling by `factor` about the origin, then a shift by `shift` along the axes of the frame, i.e.
+    /// p ↦ o + k · R (p − o) + t. The turn and the scaling keep the origin, so they commute; the motion of a handle
+    /// standing at o + t.
+    ///
+    /// # Preconditions
+    /// `axis` is a unit vector; `factor` is above 0.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_geometry::Frame;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let pivot = Frame::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("a frame");
+    /// let motion = pivot.pivot_motion(Vec3::Z, FRAC_PI_2, 1.0, Vec3::new(0.0, 0.0, 3.0));
+    /// let image = motion.apply_point(Vec3::new(2.0, 0.0, 0.0));
+    /// assert!(image.dist(Vec3::new(1.0, 1.0, 3.0)) < 1e-12);
+    /// ```
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn pivot_motion(&self, axis: Vec3, angle: f64, factor: f64, shift: Vec3) -> Transform {
+        Transform::from_rotation_about(self.origin, axis, angle)
+            .then(&Transform::from_scale_about(self.origin, factor))
+            .then(&Transform::from_translation(self.global_vector(shift)))
     }
 
     /// The vector a·x + b·y of the plane of x and y for d = (a, b), e.g. a direction in the parameter plane of a plane
@@ -730,6 +774,27 @@ mod tests {
     use pm_numerics::Mat3;
 
     use super::*;
+
+    #[test]
+    fn a_global_vector_has_the_components_of_its_local_vector() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(1.0, 1.0, 0.0), Vec3::Z).expect("a frame");
+        let v = Vec3::new(0.5, -2.0, 4.0);
+        assert!(frame.local_vector(frame.global_vector(v)).dist(v) < 1e-12);
+        assert!(frame.global(v).dist(frame.origin() + frame.global_vector(v)) < 1e-12);
+    }
+
+    #[test]
+    fn a_pivot_motion_keeps_the_pivot_under_the_turn_and_the_scaling_and_shifts_along_the_axes() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Z, Vec3::Y).expect("a frame");
+        // The turn and the scaling keep the origin; the shift is along the frame's axes (x of the frame is y).
+        let still = frame.pivot_motion(frame.z(), FRAC_PI_2, 2.0, Vec3::ZERO);
+        assert!(still.apply_point(frame.origin()).dist(frame.origin()) < 1e-12);
+        let shifted = frame.pivot_motion(frame.z(), 0.0, 1.0, Vec3::new(3.0, 0.0, 0.0));
+        assert!(shifted.apply_point(frame.origin()).dist(Vec3::new(1.0, 5.0, 0.0)) < 1e-12);
+        // A point one along x of the frame, turned a quarter about z and scaled by 2, lies two along y of the frame.
+        let p = frame.global(Vec3::new(1.0, 0.0, 0.0));
+        assert!(still.apply_point(p).dist(frame.global(Vec3::new(0.0, 2.0, 0.0))) < 1e-12);
+    }
 
     #[test]
     fn the_world_frame_is_the_frame_of_its_axes() {

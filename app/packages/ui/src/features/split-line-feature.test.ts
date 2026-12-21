@@ -6,6 +6,7 @@ import { FEATURES, SPEC_NAMES } from './registry';
 import { complete, hasSurfaceSketch, newSplitLine, pickedSurfaceSketch } from './split-line-feature';
 import {
   FACE,
+  featureRow,
   PLANAR_CURVE,
   PLANAR_REGION,
   PLANAR_SKETCH,
@@ -14,6 +15,7 @@ import {
   SURFACE_REGION,
   SURFACE_SKETCH,
 } from './testing';
+import { newTransformSketch } from './transform-sketch-feature';
 
 describe('the split line feature', () => {
   it('starts along the selected Surface Sketch, else awaits its sketch', () => {
@@ -57,7 +59,27 @@ describe('the split line feature', () => {
     });
   });
 
-  it('is offered where the part has a Surface Sketch', () => {
+  it('takes a copy and a linked copy on Faces, and no Transform Sketch that moves or lays one off them', () => {
+    const state = stateWithSketches([]);
+    const { part } = state;
+    if (part === null) throw new Error('the state has a part');
+    const copy = newTransformSketch(state, SURFACE_SKETCH);
+    const flat = { type: 'plane', placement: { type: 'base', plane: 'Top' }, flip: false } as const;
+    const [COPY, LINK, FLAT, MOVE] = [60, 61, 62, 63];
+    const features = [
+      ...part.features,
+      featureRow(COPY, copy),
+      featureRow(LINK, { ...copy, result: 'link' }),
+      featureRow(FLAT, { ...copy, placement: flat }),
+      featureRow(MOVE, { ...copy, result: 'move' }),
+    ];
+    const pick = (name: number) =>
+      pickedSurfaceSketch({ kind: 'feature', name }, { ...state, part: { ...part, features } });
+    expect([COPY, LINK, FLAT, MOVE].map(pick)).toEqual([COPY, LINK, null, null]);
+    expect(newSplitLine({ ...state, part: { ...part, features }, selection: [COPY] }).sketch).toBe(COPY);
+  });
+
+  it('is offered where the part has a sketch on Faces', () => {
     expect(hasSurfaceSketch(stateWithSketches([]))).toBe(true);
     expect(hasSurfaceSketch(stateWithSketches([], false))).toBe(false);
   });

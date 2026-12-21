@@ -30,7 +30,7 @@ import {
   type SpecOf,
   ON_BOTH_TABS,
 } from './feature-module';
-import { hideCommands } from './hiding';
+import { hideCommands, ofKinds } from './hiding';
 import { type Axis, axisChoiceField, WorldAxisField } from './pattern';
 import {
   canStandOn,
@@ -741,7 +741,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
         openPage(app, ui, PLANE_FEATURE, newPlane(state, uiState.menu?.target ?? null), null),
     }),
     ...hideCommands(
-      ['plane'],
+      ofKinds(['plane']),
       { id: 'hidePlane', label: 'command.hidePlane', tip: 'tip.hidePlane' },
       { id: 'showPlane', label: 'command.showPlane', tip: 'tip.showPlane' },
     ),

@@ -247,10 +247,12 @@ pub enum Token {
     /// Feature: everything of the Faces of Bodies nearer than a radius to chosen Edges removed, the rest kept as
     /// sheets.
     PipeCut = 111,
+    /// Feature: a sketch moved, copied or linked by a rigid motion (Transform Sketch).
+    TransformSketch = 112,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::PipeCut as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::TransformSketch as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -366,6 +368,7 @@ impl Token {
         Token::Freeform,
         Token::CutWithSurface,
         Token::PipeCut,
+        Token::TransformSketch,
     ];
 
     /// The stored value.
@@ -502,6 +505,7 @@ impl Token {
             Token::Freeform => "Freeform",
             Token::CutWithSurface => "CutWithSurface",
             Token::PipeCut => "PipeCut",
+            Token::TransformSketch => "TransformSketch",
         }
     }
 }
@@ -577,7 +581,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 111] = [
+    const STORED: [(Token, u16); 112] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -689,6 +693,7 @@ mod tests {
         (Token::Freeform, 109),
         (Token::CutWithSurface, 110),
         (Token::PipeCut, 111),
+        (Token::TransformSketch, 112),
     ];
 
     #[test]

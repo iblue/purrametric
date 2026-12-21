@@ -124,19 +124,7 @@ impl FaceMotion {
     /// # Preconditions
     /// The numbers pass [`FaceMotion::check`].
     fn transform(&self, frame: &Frame) -> Transform {
-        let axis = match self.axis {
-            Coordinate::X => frame.x(),
-            Coordinate::Y => frame.y(),
-            Coordinate::Z => frame.z(),
-        };
-        Transform::from_rotation_about(frame.origin(), axis, self.angle)
-            .then(&Transform::from_scale_about(frame.origin(), self.factor))
-            .then(&Transform::from_translation(self.shift_in(frame)))
-    }
-
-    /// The shift as a vector of the world, given along the axes of `frame`.
-    fn shift_in(&self, frame: &Frame) -> Vec3 {
-        frame.x() * self.shift.x + frame.y() * self.shift.y + frame.z() * self.shift.z
+        frame.pivot_motion(self.axis.axis_of(frame), self.angle, self.factor, self.shift)
     }
 }
 
@@ -469,6 +457,6 @@ impl MoveFaceFeature {
         }
         let chosen = ctx.resolve_faces(0..self.faces.len())?;
         let frame = self.frame(ctx.input().world(), &chosen)?;
-        Ok(frame.transformed(&Transform::from_translation(self.motion.shift_in(&frame))))
+        Ok(frame.transformed(&Transform::from_translation(frame.global_vector(self.motion.shift))))
     }
 }

@@ -52,6 +52,7 @@ mod subd_tools_cases;
 mod subd_tools_curved;
 mod subd_tools_matches;
 mod subd_tools_wire;
+mod transform_sketch;
 mod translation;
 mod variable_mapping;
 mod variables;
@@ -1295,7 +1296,7 @@ fn unsupported_and_wrong_requests_are_refused() {
     let (region, extrude, _) = block(&mut ui, 10.0);
     assert!(matches!(
         ui.refused(RequestBody::OpenSketch { feature: extrude, quality: None }),
-        RequestError::BadRequest { detail } if detail.ends_with("is no sketch feature")
+        RequestError::BadRequest { detail } if detail.ends_with("edits no sketch")
     ));
     assert!(matches!(
         ui.refused(RequestBody::Edit {
@@ -1305,7 +1306,7 @@ fn unsupported_and_wrong_requests_are_refused() {
             },
             quality: None,
         }),
-        RequestError::BadRequest { detail } if detail.ends_with("is neither a sketch nor a plane feature")
+        RequestError::BadRequest { detail } if detail.ends_with("shows nothing of its own to hide")
     ));
     let _ = region;
     let fillet = FeatureSpec::Fillet {

@@ -4,11 +4,11 @@
 // face within itself), where the faces meet again and whether they still do, the kernel decides. The motion shows in
 // the 3D view as a manipulator to drag, at the frame the kernel reports; the distance as a mark to drag, on the normal
 // of the first face chosen.
-import type { Coordinate, FeatureParameter, Revived } from '@purrametric/protocol';
+import type { FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
-import type { AxisIndex, Handle } from '../modes/manipulator';
+import type { Handle } from '../modes/manipulator';
 import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureManipulator,
@@ -24,6 +24,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { snapped } from './stepping';
+import { TURN_AND_SHIFT_NUMBERS, TurnAndShiftFields, turnAndShiftHandles } from './turn-and-shift';
 
 type MoveFaceSpec = SpecOf<'moveFace'>;
 type FaceMotion = MoveFaceSpec['motion'];
@@ -48,27 +49,10 @@ const NUMBER_FAILURES: ReadonlySet<string> = new Set([
   'Parameter.ScaleNotPositive',
 ]);
 
-/** The axes of a frame, in the order of the components of a vector. */
-const AXES: readonly [Coordinate, Coordinate, Coordinate] = ['x', 'y', 'z'];
-
-/** The components of the shift, in the order of the axes. */
-const COMPONENTS = [
-  { index: 0, label: 'moveFace.dx', axis: 'x' },
-  { index: 1, label: 'moveFace.dy', axis: 'y' },
-  { index: 2, label: 'moveFace.dz', axis: 'z' },
-] as const;
-
 /** The options of the frame of the motion. */
 const SPACES: readonly ChoiceOption<MotionSpace>[] = [
   { value: 'face', label: 'moveFace.space.face' },
   { value: 'world', label: 'moveFace.space.world' },
-];
-
-/** The options of the axis of the turn. */
-const TURN_AXES: readonly ChoiceOption<Coordinate>[] = [
-  { value: 'x', label: 'axis.x' },
-  { value: 'y', label: 'axis.y' },
-  { value: 'z', label: 'axis.z' },
 ];
 
 /** The field of the faces to move, of solids only; a pick toggles one. */
@@ -112,35 +96,9 @@ function MoveFacePage({ spec, failure, change }: FeaturePageProps<'moveFace'>) {
           options={SPACES}
           change={(space) => set({ ...motion, space })}
         />
-        {COMPONENTS.map(({ index, label, axis }) => (
-          <MeasureField
-            key={label}
-            label={label}
-            number={{ type: 'vector', axis }}
-            unit="length"
-            range="any"
-            value={motion.shift[index]}
-            change={(value) => {
-              const shift: [number, number, number] = [...motion.shift];
-              shift[index] = value;
-              set({ ...motion, shift });
-            }}
-            invalid={invalid}
-          />
-        ))}
-        <ChoiceField
-          label="moveFace.axis"
-          value={motion.axis}
-          options={TURN_AXES}
-          change={(axis) => set({ ...motion, axis })}
-        />
-        <MeasureField
-          label="moveFace.angle"
-          number={{ type: 'angle' }}
-          unit="angle"
-          range="any"
-          value={motion.angle}
-          change={(angle) => set({ ...motion, angle })}
+        <TurnAndShiftFields
+          motion={motion}
+          change={(next) => set({ ...motion, ...next, shift: [...next.shift] })}
           invalid={invalid}
         />
         <MeasureField
@@ -176,24 +134,11 @@ function MoveFacePage({ spec, failure, change }: FeaturePageProps<'moveFace'>) {
   );
 }
 
-/** The component of the shift along an axis of the frame, as a number of the feature. */
-function shiftNumber(axis: AxisIndex): Revived<FeatureParameter> {
-  return { type: 'vector', axis: AXES[axis] };
-}
-
 const DISTANCE: Revived<FeatureParameter> = { type: 'distance' };
-const ANGLE: Revived<FeatureParameter> = { type: 'angle' };
 const FACTOR: Revived<FeatureParameter> = { type: 'factor' };
 
 /** The numbers of a move of faces: its distance, the components of its shift, its angle and its factor. */
-const NUMBERS: readonly Revived<FeatureParameter>[] = [
-  DISTANCE,
-  shiftNumber(0),
-  shiftNumber(1),
-  shiftNumber(2),
-  ANGLE,
-  FACTOR,
-];
+const NUMBERS: readonly Revived<FeatureParameter>[] = [DISTANCE, ...TURN_AND_SHIFT_NUMBERS, FACTOR];
 
 /**
  * The distance of a move of faces, the one number the 3D view shows as a mark: a length that is not negative, along
@@ -206,42 +151,21 @@ export const MOVE_FACE_MEASURES: FeatureMeasures<MoveFaceSpec> = {
   withValue: (spec, parameter, distance) => (parameter.type === 'distance' ? { ...spec, distance } : spec),
 };
 
-/** A component of the shift after a drag by `travel` along its axis: on the nearest step, or as it was without one. */
-function shiftedBy(value: number, travel: number): number {
-  return travel === 0 ? value : snapped('length', value + travel, 'any');
-}
+/** The handles of the shift and the turn of a move of faces (see `turnAndShiftHandles`). */
+const TURN_AND_SHIFT = turnAndShiftHandles<MoveFaceSpec>(
+  (spec) => spec.motion,
+  (spec, motion) => ({ ...spec, motion: { ...spec.motion, ...motion, shift: [...motion.shift] } }),
+);
 
 /**
  * The manipulator of a move of faces, at the middle of the faces moved by the shift, with the axes of the frame of the
- * motion: an arrow or a square adds to the components of the shift along its axes, the box at the centre multiplies the
- * factor, an arc adds to the angle. The motion has one turn: while its angle is not 0, only the arc about its axis
- * shows; an arc dragged from the angle 0 makes its axis that of the turn. No box scales along one axis alone. A number a
- * drag changes goes to the nearest step, the others stay as they are.
+ * motion: the arrows, squares and arcs of its shift and turn (see `turnAndShiftHandles`), and the box at the centre,
+ * which multiplies the factor. No box scales along one axis alone. A number a drag changes goes to the nearest step,
+ * the others stay as they are.
  */
 export const MOVE_FACE_MANIPULATOR: FeatureManipulator<MoveFaceSpec> = {
-  numbers(spec, handle: Handle) {
-    switch (handle.kind) {
-      case 'move':
-        return [shiftNumber(handle.axis)];
-      case 'plane':
-        return handle.axes.map(shiftNumber);
-      case 'turn':
-        return spec.motion.angle === 0 || spec.motion.axis === AXES[handle.axis] ? [ANGLE] : null;
-      case 'scaleAll':
-        return [FACTOR];
-      case 'scale':
-        return null;
-    }
-  },
-  shifted(spec, by) {
-    const [x, y, z] = spec.motion.shift;
-    const shift: [number, number, number] = [shiftedBy(x, by[0]), shiftedBy(y, by[1]), shiftedBy(z, by[2])];
-    return { ...spec, motion: { ...spec.motion, shift } };
-  },
-  turned(spec, axis, angle) {
-    const from = spec.motion.axis === AXES[axis] ? spec.motion.angle : 0;
-    return { ...spec, motion: { ...spec.motion, axis: AXES[axis], angle: snapped('angle', from + angle, 'any') } };
-  },
+  ...TURN_AND_SHIFT,
+  numbers: (spec, handle: Handle) => (handle.kind === 'scaleAll' ? [FACTOR] : TURN_AND_SHIFT.numbers(spec, handle)),
   scaled(spec, factor) {
     return { ...spec, motion: { ...spec.motion, factor: snapped('factor', spec.motion.factor * factor, 'positive') } };
   },

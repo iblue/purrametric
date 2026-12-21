@@ -15,10 +15,15 @@ name: NameId,
  */
 kind: DerivationKindSpec, 
 /**
- * The objects it takes geometry from.
+ * The objects it takes geometry from; none for the boundary of a Surface Sketch and a held derivation.
  */
 sources: Array<NameId>, 
 /**
  * Whether its entities are construction geometry.
  */
-construction: boolean, };
+construction: boolean, 
+/**
+ * Whether it is held: a copy of a sketch could not take its sources over, so it keeps what it yields where it is
+ * and no longer follows the model.
+ */
+held: boolean, };

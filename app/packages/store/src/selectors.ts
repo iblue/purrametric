@@ -204,27 +204,68 @@ export function selectedFeature(
 }
 
 /**
- * Whether the feature `name` of the part is a Surface Sketch.
+ * The feature `name` of the part, followed back through Transform Sketches whose result lies where their source lies
+ * to the feature that decides where it lies: a sketch feature, or a copy placed on its own. None if the part has no
+ * feature on the way.
  *
  * # Cost
- * O(features).
+ * O(features) per Transform Sketch on the way.
  */
-export function isSurfaceSketch(state: Pick<AppState, 'part'>, name: NameId): boolean {
-  return (
-    state.part?.features.some((feature) => feature.name === name && feature.spec.type === 'surfaceSketch') ?? false
-  );
+function placingFeature(features: readonly Revived<FeatureView>[], name: NameId): Revived<FeatureView> | null {
+  // A feature refers only to features before it, so that the walk ends.
+  let index = features.findIndex((feature) => feature.name === name);
+  while (index >= 0) {
+    const feature = features[index];
+    if (feature === undefined) {
+      return null;
+    }
+    const { spec } = feature;
+    if (spec.type !== 'transformSketch' || spec.placement.type !== 'source') {
+      return feature;
+    }
+    const { source } = spec;
+    const before = features.findIndex((candidate) => candidate.name === source);
+    index = before < index ? before : -1;
+  }
+  return null;
 }
 
 /**
- * The Surface Sketch the region `region` of the sketches the input view shows belongs to (see `sketchOfRegion`); none
- * for a region of a sketch in a plane, and for a name that is no region.
+ * Whether the sketch of the feature `name` of the part lies in space: a 3D sketch, or a copy of one in space or where
+ * its source lies. A copy of it lies in space or where it lies; a sketch in a plane is copied onto a plane or Faces, or
+ * where it lies.
+ *
+ * # Cost
+ * O(features) per Transform Sketch on the way.
+ */
+export function liesInSpace(features: readonly Revived<FeatureView>[], name: NameId): boolean {
+  const spec = placingFeature(features, name)?.spec;
+  return spec?.type === 'spatialSketch' || (spec?.type === 'transformSketch' && spec.placement.type === 'space');
+}
+
+/**
+ * Whether the sketch of the feature `name` of the part lies on Faces: a Surface Sketch, or a copy on Faces or of one
+ * where it lies. Such a sketch lies where its Faces are: it is not moved.
+ *
+ * # Cost
+ * O(features) per Transform Sketch on the way.
+ */
+export function liesOnFaces(features: readonly Revived<FeatureView>[], name: NameId): boolean {
+  const spec = placingFeature(features, name)?.spec;
+  return spec?.type === 'surfaceSketch' || (spec?.type === 'transformSketch' && spec.placement.type === 'faces');
+}
+
+/**
+ * The sketch on Faces the region `region` of the sketches the input view shows belongs to (see `sketchOfRegion` and
+ * `liesOnFaces`): a Surface Sketch, or a copy on Faces; none for a region of a sketch in a plane, and for a name that
+ * is no region.
  *
  * # Cost
  * O(regions of the view's sketches + features).
  */
 export function surfaceSketchOfRegion(state: Pick<AppState, 'mode' | 'views' | 'part'>, region: NameId): NameId | null {
   const sketch = sketchOfRegion(inputView(state), region);
-  return sketch !== null && isSurfaceSketch(state, sketch) ? sketch : null;
+  return sketch !== null && liesOnFaces(state.part?.features ?? [], sketch) ? sketch : null;
 }
 
 /** Whether the kernel can take requests and the part is there. */

@@ -784,15 +784,30 @@ export interface IconChoiceFieldProps<T extends string> {
   readonly value: T;
   readonly options: readonly IconChoiceOption<T>[];
   readonly change: (value: T) => void;
+  /**
+   * Whether every button shows the option's name under its icon, for a choice whose options an icon alone does not
+   * tell apart (e.g. what a Transform Sketch makes); the buttons then take the whole width of the page, under the
+   * label. Else the name is the tooltip.
+   */
+  readonly named?: boolean;
 }
 
-/** One of a few options, as a row of icon buttons with the option's name as tooltip; the chosen one is pressed. */
-export function IconChoiceField<T extends string>({ label, value, options, change }: IconChoiceFieldProps<T>) {
+/**
+ * One of a few options, as a row of icon buttons, with the option's name as tooltip or under the icon (`named`); the
+ * chosen one is pressed.
+ */
+export function IconChoiceField<T extends string>({
+  label,
+  value,
+  options,
+  change,
+  named = false,
+}: IconChoiceFieldProps<T>) {
   const t = useTranslate();
   return (
-    <div className="pm-row">
+    <div className={`pm-row${named ? ' stacked' : ''}`}>
       <span className="pm-label">{t(label)}</span>
-      <span className="pm-field pm-segments" role="radiogroup" aria-label={t(label)}>
+      <span className={`pm-field pm-segments${named ? ' named' : ''}`} role="radiogroup" aria-label={t(label)}>
         {options.map((option) => (
           <button
             key={option.value}
@@ -800,11 +815,12 @@ export function IconChoiceField<T extends string>({ label, value, options, chang
             className={`pm-segment${option.value === value ? ' active' : ''}`}
             role="radio"
             aria-checked={option.value === value}
-            title={t(option.label)}
-            aria-label={t(option.label)}
+            title={named ? undefined : t(option.label)}
+            aria-label={named ? undefined : t(option.label)}
             onClick={() => change(option.value)}
           >
             <Icon name={option.icon} />
+            {named && <span>{t(option.label)}</span>}
           </button>
         ))}
       </span>

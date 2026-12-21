@@ -16,7 +16,8 @@
 //! Geometry from outside the sketch (edges, vertices and faces of the model, entities and points of other sketches)
 //! enters through derivations ([`Derivation`]): fixed points and entities named after their sources, which constraints
 //! use like any other. The sketch holds references to the sources and what they yield, but resolves nothing; the
-//! sketch feature brings the derivations up to date at every regeneration.
+//! sketch feature brings the derivations up to date at every regeneration. A copy of a sketch keeps what belongs to it
+//! and holds what it takes from outside ([`Sketch::copy_content`]).
 //!
 //! A sketch is planar or spatial ([`SketchSpace`]). The points of a planar sketch lie in the plane z = 0 of its frame,
 //! and z is no unknown. A spatial sketch has x, y and z of every point as unknowns and takes points, lines, arcs (in
@@ -55,6 +56,7 @@ mod curve;
 mod curve_on_faces;
 mod cut;
 mod derivation;
+mod detach;
 mod dimension;
 mod edit;
 mod end_relation;
@@ -107,6 +109,8 @@ mod copies_tests;
 #[cfg(test)]
 mod curve_on_faces_tests;
 #[cfg(test)]
+mod detach_tests;
+#[cfg(test)]
 mod end_relation_tests;
 #[cfg(test)]
 mod fixed_curve_tests;
@@ -133,6 +137,7 @@ pub use contours::SketchContour;
 pub use curve::{EntityCurve, NamedCurve};
 pub use curve_on_faces::CurveOnFaces;
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedAlias, DerivedEntity, DerivedKey, DerivedPoint};
+pub use detach::CopyLoss;
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SPLIT_PIECES, SketchEdit, SketchRef, SplitPlace};
 pub use entity::{

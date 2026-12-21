@@ -279,55 +279,10 @@ impl SketchFeature {
                 (placement.frame(), Some(Arc::new(placement)))
             }
         };
-        let derived = self.derive(ctx, &frame, faces.as_deref())?;
-        let solved = self
-            .sketch_placed(frame, faces.as_ref())
-            .with_derived(&derived)
-            .map_err(FeatureError::Sketch)?;
-        let entry = match faces {
-            None => {
-                let regions = solved.regions().map_err(FeatureError::Sketch)?;
-                SketchEntry::new(self.header.name().clone(), solved, regions)
-            }
-            Some(faces) => {
-                let regions = SurfaceRegions::new(ctx.input(), &faces, &solved)?;
-                SketchEntry::new(self.header.name().clone(), solved, Vec::new()).on_faces(faces, regions)
-            }
-        };
+        let first = self.placement.references().len();
+        let entry = solved_entry(ctx, self.header.name(), &self.sketch, frame, faces, first)?;
         ctx.state_mut().push_sketch(entry);
         Ok(())
-    }
-
-    /// What every derivation of the sketch yields now from the input, in the plane of `frame`; the boundary from the
-    /// Faces `faces` of a Surface Sketch.
-    fn derive(
-        &self,
-        ctx: &mut Regeneration<'_>,
-        frame: &Frame,
-        faces: Option<&SurfacePlacement>,
-    ) -> Result<Vec<Derived>, FeatureError> {
-        let mut index = self.placement.references().len();
-        let mut derived = Vec::new();
-        for (_, derivation) in self.sketch.derivations() {
-            if derivation.kind == DerivationKind::Boundary {
-                let faces = faces.expect("the boundary belongs to a Surface Sketch, which lies on Faces");
-                derived.push(faces.boundary().clone());
-                continue;
-            }
-            let mut hits = Vec::new();
-            for source in &derivation.sources {
-                if !derivation.kind.accepts(source.kind()) {
-                    return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
-                }
-                hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
-                index += 1;
-            }
-            derived.push(
-                ctx.input()
-                    .derived(derivation.kind, &hits, frame, self.sketch.space(), faces)?,
-            );
-        }
-        Ok(derived)
     }
 
     /// The frame the sketch lies in on `input`, the state before the feature: that on the plane of its placement
@@ -358,10 +313,7 @@ impl SketchFeature {
     /// # Cost
     /// A clone of the sketch; for a Surface Sketch, per point a place on the Faces it lay on and a point on `faces`.
     pub fn sketch_placed(&self, frame: Frame, faces: Option<&Arc<SurfacePlacement>>) -> Sketch {
-        match faces {
-            None => self.sketch.with_frame(frame),
-            Some(faces) => self.sketch.laid_on(frame, faces.clone()),
-        }
+        placed_sketch(&self.sketch, frame, faces)
     }
 
     /// The frame the sketch lies in on `input`, as [`SketchFeature::frame`], and for a Surface Sketch its Faces laid
@@ -389,6 +341,97 @@ impl SketchFeature {
     }
 }
 
+/// `sketch` placed in the frame `frame` and on the Faces `faces`: in that frame, and on Faces with its points carried
+/// to their places on them ([`Sketch::laid_on`]); the start of its solve.
+///
+/// # Preconditions
+/// `faces` is some exactly for a sketch with a boundary; `frame` is right-handed.
+///
+/// # Cost
+/// A clone of the sketch; on Faces, per point a place on the Faces it lay on and a point on `faces`.
+pub(crate) fn placed_sketch(sketch: &Sketch, frame: Frame, faces: Option<&Arc<SurfacePlacement>>) -> Sketch {
+    match faces {
+        None => sketch.with_frame(frame),
+        Some(faces) => sketch.laid_on(frame, faces.clone()),
+    }
+}
+
+/// The entry of the stored sketch `stored`, named `name`, as a feature that places it puts it into the state of `ctx`:
+///
+/// 1. **Derive:** every derivation that is not held yields what it takes from the input now, in the plane of `frame`
+///    (the boundary from the Faces `faces`); its sources are the references of the feature from `first` on, in the
+///    order of the derivations. A held derivation keeps what it holds.
+/// 2. **Solve:** the sketch placed in `frame` and on `faces` ([`placed_sketch`]) with what the derivations yield.
+/// 3. **Regions:** the regions of the solved sketch, on Faces the pieces of the Faces under them.
+///
+/// # Preconditions
+/// `faces` is some exactly for a sketch with a boundary.
+///
+/// # Errors
+/// [`FeatureError::Reference`] with the index of a source that does not resolve or is of a kind its derivation does
+/// not take ([`ReferenceError::WrongKind`]); those of deriving from the input; [`FeatureError::Sketch`] for a solve or
+/// regions that fail; those of [`SurfaceRegions::new`].
+///
+/// # Cost
+/// The resolution and derivation of every live derivation, the solve and the regions of the sketch.
+pub(crate) fn solved_entry(
+    ctx: &mut Regeneration<'_>,
+    name: &Name,
+    stored: &Sketch,
+    frame: Frame,
+    faces: Option<Arc<SurfacePlacement>>,
+    first: usize,
+) -> Result<SketchEntry, FeatureError> {
+    let derived = derive(ctx, stored, &frame, faces.as_deref(), first)?;
+    let solved = placed_sketch(stored, frame, faces.as_ref())
+        .with_derived(&derived)
+        .map_err(FeatureError::Sketch)?;
+    Ok(match faces {
+        None => {
+            let regions = solved.regions().map_err(FeatureError::Sketch)?;
+            SketchEntry::new(name.clone(), solved, regions)
+        }
+        Some(faces) => {
+            let regions = SurfaceRegions::new(ctx.input(), &faces, &solved)?;
+            SketchEntry::new(name.clone(), solved, Vec::new()).on_faces(faces, regions)
+        }
+    })
+}
+
+/// What every live derivation of `sketch` yields now from the input of `ctx`, in the plane of `frame`, in the order of
+/// [`Sketch::live_derivations`]; the boundary from the Faces `faces`. The sources are the references of the feature
+/// from `first` on.
+fn derive(
+    ctx: &mut Regeneration<'_>,
+    sketch: &Sketch,
+    frame: &Frame,
+    faces: Option<&SurfacePlacement>,
+    first: usize,
+) -> Result<Vec<Derived>, FeatureError> {
+    let mut index = first;
+    let mut derived = Vec::new();
+    for (_, derivation) in sketch.live_derivations() {
+        if derivation.kind == DerivationKind::Boundary {
+            let faces = faces.expect("the boundary belongs to a sketch on Faces");
+            derived.push(faces.boundary().clone());
+            continue;
+        }
+        let mut hits = Vec::new();
+        for source in &derivation.sources {
+            if !derivation.kind.accepts(source.kind()) {
+                return Err(FeatureError::Reference(index, ReferenceError::WrongKind));
+            }
+            hits.extend(ctx.resolve(index, source.kind(), Need::Many)?.hits);
+            index += 1;
+        }
+        derived.push(
+            ctx.input()
+                .derived(derivation.kind, &hits, frame, sketch.space(), faces)?,
+        );
+    }
+    Ok(derived)
+}
+
 /// The Faces of the Surface Sketch `entry` as they are in the input of `ctx`: the references of its Faces resolved
 /// there with [`Need::Many`], so that a Face split since gives all its pieces, each Face once, at the first reference
 /// that resolves to it, in the order of the references; a reference whose Face is gone since gives none. For whatever
@@ -400,7 +443,8 @@ impl SketchFeature {
 /// than as lost, with that error.
 ///
 /// # Preconditions
-/// `entry` is a sketch of the input of `ctx` that lies on Faces.
+/// `entry` is a sketch of the input of `ctx` that lies on Faces: a Surface Sketch, or a copy on Faces (its own, or
+/// those of its source).
 ///
 /// # Cost
 /// A resolution per reference of the Faces, and O(Faces²) to take each once.
@@ -409,17 +453,8 @@ pub(crate) fn faces_in_input(
     entry: &SketchEntry,
     reference: usize,
 ) -> Result<Vec<FaceId>, FeatureError> {
-    let feature = ctx
-        .earlier()
-        .iter()
-        .find_map(|feature| match feature {
-            crate::Feature::Sketch(sketch) if sketch.header().name() == &entry.name => Some(sketch),
-            _ => None,
-        })
-        .expect("a sketch of the input state was placed by an earlier sketch feature of its name");
-    let SketchPlacement::Faces { faces, .. } = &feature.placement else {
-        panic!("a sketch on Faces is placed on Faces");
-    };
+    let faces = crate::transform_sketch::faces_placing(ctx.earlier(), &entry.name)
+        .expect("a sketch on Faces of the input state was placed on Faces by an earlier feature");
     let mut found: Vec<FaceId> = Vec::new();
     for (index, face) in faces.iter().enumerate() {
         let hits = match resolve_parameter(face, index, &[EntityKind::Face], ctx.input(), Need::Many) {
@@ -458,7 +493,7 @@ pub fn resolve_faces(faces: &[Reference], input: &State) -> Result<Vec<Vec<FaceI
 }
 
 /// The Faces among the hits of a reference of kind Face.
-fn face_ids(hits: Vec<Located>) -> Vec<FaceId> {
+pub(crate) fn face_ids(hits: Vec<Located>) -> Vec<FaceId> {
     hits.into_iter()
         .map(|hit| match hit {
             Located::Face(face) => face,

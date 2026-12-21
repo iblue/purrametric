@@ -593,6 +593,9 @@ export function answer(request: Request): ScriptedAnswer {
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
     case 'smoothNeighbours':
       return { kind: 'ok', body: { type: 'smoothNeighbours', ...smoothNeighbours(body.faces) } };
+    case 'sketchCopyLosses':
+      // The sketches of the test part take nothing from outside: a copy keeps everything.
+      return { kind: 'ok', body: { type: 'sketchCopyLosses', losses: [] } };
     case 'unwrapStage':
       return { kind: 'failed', error: { type: 'wrongState', code: 'SurfaceSketchOpen' } };
     case 'evaluate':

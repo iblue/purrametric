@@ -16,14 +16,14 @@ use crate::{
 };
 
 /// The depth of the extrusions, below the radius of the cylinder of [`sketch_on_cylinder`].
-const DEPTH: f64 = 0.5;
+pub(crate) const DEPTH: f64 = 0.5;
 
 /// The relative accuracy of a volume: the side faces of a thickened piece are fitted within the accuracy of the fits.
 const VOLUME_ACCURACY: f64 = 1e-4;
 
 /// The reference to the disc the circle of the Surface Sketch at `sketch` cuts from the mantle: of its two regions the
 /// one with fewer bounds, the circle alone.
-fn disc(part: &Part, sketch: usize) -> Reference {
+pub(crate) fn disc(part: &Part, sketch: usize) -> Reference {
     let state = part.state_after(sketch).expect("computed");
     let entry = state.sketch(part.features()[sketch].name()).expect("the sketch");
     let regions = entry.regions_on_faces().expect("on Faces").regions();
@@ -33,7 +33,7 @@ fn disc(part: &Part, sketch: usize) -> Reference {
 
 /// Inserts an Extrude of `region` with `extent`, reversed where `flip`, by `operation`, with `edit` applied to it, and
 /// regenerates it: its index, or the error.
-fn extrude_with(
+pub(crate) fn extrude_with(
     part: &mut Part,
     region: Reference,
     extent: ExtrudeExtent,
@@ -60,12 +60,12 @@ fn extrude_all(
 }
 
 /// The extent of one side `depth` long.
-fn blind(depth: f64) -> ExtrudeExtent {
+pub(crate) fn blind(depth: f64) -> ExtrudeExtent {
     ExtrudeExtent::OneSide(EndCondition::Blind(depth))
 }
 
 /// The volumes of the bodies of the state after `at`, ascending.
-fn volumes(part: &Part, at: usize) -> Vec<f64> {
+pub(crate) fn volumes(part: &Part, at: usize) -> Vec<f64> {
     let world = part.state_after(at).expect("computed").world();
     let mut found: Vec<f64> = world
         .bodies()
@@ -83,13 +83,13 @@ fn volumes(part: &Part, at: usize) -> Vec<f64> {
 }
 
 /// Whether `a` and `b` agree within [`VOLUME_ACCURACY`] of `b`.
-fn close(a: f64, b: f64) -> bool {
+pub(crate) fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= VOLUME_ACCURACY * b.abs()
 }
 
 /// The signed volume of the piece of the mantle under the disc of area π thickened by `d` outwards (d > 0) or inwards
 /// (d < 0): the area grows with the distance s from the axis as (R + s) / R, so ∫ A (1 + s / R) ds = A (d + d² / 2R).
-fn shell(d: f64) -> f64 {
+pub(crate) fn shell(d: f64) -> f64 {
     std::f64::consts::PI * (d + d * d / (2.0 * RADIUS))
 }
 

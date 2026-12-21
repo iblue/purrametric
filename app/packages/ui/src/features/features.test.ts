@@ -106,7 +106,7 @@ import { withToolKind } from './trim-tool';
 import { newCutWithSurface } from './cut-with-surface-feature';
 import { featurePanels, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SPEC_NUMBERS } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
-import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
+import { canStandOn, chosenPlane, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
 import { newSketch } from './sketch-feature';
 import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep } from './sweep-feature';
@@ -610,6 +610,7 @@ describe('dimensionBatch', () => {
       kind: { type: 'offset', distance: -3 },
       sources: [20],
       construction: false,
+      held: false,
     });
     expect(existing).toEqual({
       target: { kind: 'existingOffset', derivation: 30 },
@@ -626,7 +627,19 @@ describe('dimensionBatch', () => {
     ]);
     const fresh = dimensionBatch(offsetDraft([20], false), '4', true);
     expect(fresh?.[0]?.type === 'derive' && fresh[0].kind).toEqual({ type: 'offset', distance: -4 });
-    expect(existingOffsetDraft({ name: 31, kind: { type: 'convert' }, sources: [20], construction: true })).toBeNull();
+    expect(
+      existingOffsetDraft({ name: 31, kind: { type: 'convert' }, sources: [20], construction: true, held: false }),
+    ).toBeNull();
+    // An offset held by a copy keeps what it yields.
+    expect(
+      existingOffsetDraft({
+        name: 32,
+        kind: { type: 'offset', distance: 2 },
+        sources: [],
+        construction: false,
+        held: true,
+      }),
+    ).toBeNull();
   });
 
   it('takes the range of an existing dimension from its kind', () => {
@@ -1345,7 +1358,7 @@ describe('newFillet', () => {
 describe('the registry of features', () => {
   it('lists the commands of the Features tab in panels, the commands of a panel in one section', () => {
     expect(featurePanels('features').map((entry) => entry.sections)).toEqual([
-      [['sketch', 'spatialSketch', 'surfaceSketch']],
+      [['sketch', 'spatialSketch', 'surfaceSketch', 'transformSketch', 'pasteSketch']],
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft', 'hole', 'rib']],
       [['fillet', 'chamfer', 'hollow', 'moveFace', 'draft', 'lip', 'pipeCut']],
@@ -1356,7 +1369,7 @@ describe('the registry of features', () => {
 
   it('lists on the Surfaces tab the commands of the features that work with sheets, in panels', () => {
     expect(featurePanels('surfaces').map((entry) => entry.sections)).toEqual([
-      [['sketch', 'spatialSketch', 'surfaceSketch']],
+      [['sketch', 'spatialSketch', 'surfaceSketch', 'transformSketch', 'pasteSketch']],
       [['plane', 'constructionPoint', 'helix', 'projectCurve', 'editCurve']],
       [['extrude', 'revolve', 'sweep', 'loft']],
       [['planarSurface', 'meowNurbs']],
@@ -1754,6 +1767,18 @@ describe('optionalNameField', () => {
     expect(field.renamed(spec, (name) => name + 10)).toEqual({ name: 14, other: 'kept' });
     const empty = { ...spec, name: null };
     expect(field.renamed(empty, (name) => name + 10)).toBe(empty);
+  });
+});
+
+describe('chosenPlane', () => {
+  it('is the object it is given, then the one selected face or plane, and else none', () => {
+    expect(chosenPlane(stateWithFaces([1]), { kind: 'basePlane', plane: 'Right' })).toEqual({
+      type: 'base',
+      plane: 'Right',
+    });
+    expect(chosenPlane(stateWithFaces([1]), { kind: 'edge', name: 7 })).toEqual({ type: 'on', reference: 1 });
+    expect(chosenPlane(stateWithFaces([]), null)).toBeNull();
+    expect(chosenPlane(stateWithFaces([1, 2]), null)).toBeNull();
   });
 });
 

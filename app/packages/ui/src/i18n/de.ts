@@ -224,6 +224,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.deleteSelection': 'Löschen',
   'command.editFeature': 'Feature bearbeiten',
   'command.editSketch': 'Skizze bearbeiten',
+  'command.copySketch': 'Skizze kopieren',
+  'command.pasteSketch': 'Skizze einfügen',
   'command.suppress': 'Unterdrücken',
   'command.unsuppress': 'Unterdrückung aufheben',
   'command.hideBody': 'Körper ausblenden',
@@ -276,6 +278,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.sketch': 'Eine Skizze auf einer Grundebene, einer ebenen Fläche oder einer Referenzebene zeichnen.',
   'tip.surfaceSketch':
     'Auf nicht ebenen Flächen skizzieren: Sie werden vom angeklickten Punkt aus abgewickelt, Längen auf ihnen bleiben wahr.',
+  'tip.transformSketch':
+    'Die ausgewählte Skizze verschieben oder drehen oder eine Kopie oder verlinkte Kopie davon machen, mit Griffen zum Ziehen.',
+  'tip.copySketch': 'Die ausgewählte Skizze in die Zwischenablage legen; Einfügen macht eine Kopie davon.',
+  'tip.pasteSketch':
+    'Eine Kopie der Skizze in der Zwischenablage machen, auf der ausgewählten Ebene oder Fläche oder dort, wo sie liegt, und an ihren Platz ziehen.',
   'tip.spatialSketch': 'Eine 3D-Skizze zeichnen: Punkte, Linien und Splines im Raum, auf den Arbeitsebenen des Teils.',
   'tip.constructionPoint':
     'Einen Konstruktionspunkt auf einer Kante oder einer Kurve eines Sketches erzeugen, bei einem Anteil ihrer Länge.',
@@ -1112,17 +1119,65 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'moveFace.space': 'Achsen',
   'moveFace.space.face': 'Der ersten Fläche',
   'moveFace.space.world': 'Der Welt',
-  'moveFace.dx': 'ΔX',
-  'moveFace.dy': 'ΔY',
-  'moveFace.dz': 'ΔZ',
-  'moveFace.axis': 'Drehen um',
-  'moveFace.angle': 'Winkel',
+  'motion.dx': 'ΔX',
+  'motion.dy': 'ΔY',
+  'motion.dz': 'ΔZ',
+  'motion.axis': 'Drehen um',
+  'motion.angle': 'Winkel',
   'moveFace.factor': 'Faktor',
   'moveFace.offsetSection': 'Entlang der Normalen',
   'moveFace.distance': 'Abstand',
   'moveFace.reverse': 'Ins Material',
   'moveFace.reverseHint':
     'Aus: Die Flächen wandern nach außen und fügen Material hinzu. An: Sie wandern nach innen und nehmen es weg.',
+  'transformSketch.sketchSection': 'Skizze',
+  'transformSketch.source': 'Skizze',
+  'transformSketch.sourceHint': 'Eine Skizze im Baum oder eine ihrer Kurven oder Regionen wählen',
+  'transformSketch.resultSection': 'Ergebnis',
+  'transformSketch.result': 'Machen',
+  'transformSketch.result.move': 'Verschieben',
+  'transformSketch.result.copy': 'Kopie',
+  'transformSketch.result.link': 'Verlinkte Kopie',
+  'transformSketch.result.moveNote':
+    'Bewegt {source} selbst. Die Features nach diesem verwenden sie dort, wohin sie bewegt wird.',
+  'transformSketch.result.copyNote':
+    'Macht eine neue, unabhängige Skizze mit der Geometrie und den Bemaßungen von {source}. Sie bearbeiten sie wie jede Skizze; spätere Änderungen an {source} wirken sich nicht auf sie aus.',
+  'transformSketch.result.linkNote':
+    'Macht eine Skizze, die immer die Geometrie von {source} zeigt: Wenn sich {source} ändert, ändert sie sich mit. Sie selbst wird nicht bearbeitet; bearbeiten Sie stattdessen {source}.',
+  'transformSketch.note.move': '(bewegt {source})',
+  'transformSketch.note.copy': '(Kopie von {source})',
+  'transformSketch.note.link': '(folgt {source})',
+  'transformSketch.placementSection': 'Platzierung',
+  'transformSketch.where': 'Liegt',
+  'transformSketch.where.source': 'Bei {source}',
+  'transformSketch.where.sourceNote':
+    'Die Kopie nimmt ihren Platz von {source}: Sie bewegt sich mit, wenn {source} anders platziert wird, und schlägt ohne diese Skizze fehl. Mit einer eigenen Platzierung braucht sie {source} nicht.',
+  'transformSketch.where.plane': 'Auf einer Ebene',
+  'transformSketch.where.faces': 'Auf Flächen',
+  'transformSketch.where.space': 'Im Raum',
+  'transformSketch.originSection': 'Ursprung',
+  'transformSketch.origin': 'Drehen um',
+  'transformSketch.originHint':
+    'Den Punkt wählen, um den sich die Skizze dreht und an dem die Griffe stehen; keiner für den Ursprung der Skizze',
+  'transformSketch.axes': 'Achsen',
+  'transformSketch.axes.sketch': 'Der Skizze',
+  'transformSketch.axes.world': 'Der Welt',
+  'transformSketch.motionSection': 'Bewegung',
+  'transformSketch.onFacesNote': 'Auf Flächen liegt die Skizze dort, wo die Flächen sind: Sie wird nicht bewegt.',
+  'transformSketch.lossSection': 'Nicht übernommen',
+  'transformSketch.lossNote': 'Diese kann die Kopie nicht so übernehmen, wie sie in {source} sind:',
+  'transformSketch.loss.held': '{derivation} behält die Geometrie, die es jetzt hat, folgt aber nicht mehr {sources}.',
+  'transformSketch.loss.boundary': 'Der Rand der Flächen ({derivation}) entfällt.',
+  'transformSketch.loss.boundaryConstraints.one': '{count} Bedingung am Rand der Flächen entfällt.',
+  'transformSketch.loss.boundaryConstraints.other': '{count} Bedingungen am Rand der Flächen entfallen.',
+  'transformSketch.loss.turnPoints.one': '{count} Punkt auf einem anderen Umlauf der Flächen wird ein eigener Punkt.',
+  'transformSketch.loss.turnPoints.other': '{count} Punkte auf anderen Umläufen der Flächen werden eigene Punkte.',
+  'transformSketch.loss.turnCurves.one': '{count} kopierte Kurve auf einem anderen Umlauf der Flächen entfällt.',
+  'transformSketch.loss.turnCurves.other': '{count} kopierte Kurven auf anderen Umläufen der Flächen entfallen.',
+  'transformSketch.loss.turnConstraints.one': '{count} Bedingung über die Umläufe der Flächen hinweg entfällt.',
+  'transformSketch.loss.turnConstraints.other': '{count} Bedingungen über die Umläufe der Flächen hinweg entfallen.',
+  'transformSketch.confirm': 'Die Kopie ohne sie machen',
+  'transformSketch.lossPending': 'Es wird geprüft, was die Kopie übernimmt …',
   'draft.section': 'Formschräge',
   'draft.neutral': 'Neutrale Ebene',
   'draft.neutralHint':
@@ -1549,6 +1604,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.inspect': 'Inspizieren',
   'log.request.tangentChain': 'Tangentenzug suchen',
   'log.request.smoothNeighbours': 'Tangentiale Flächen suchen',
+  'log.request.sketchCopyLosses': 'Prüfen, was eine Kopie übernimmt',
   'log.request.dimensionCandidates': 'Bemaßungen messen',
   'log.request.snapPoints': 'Fangpunkte',
   'log.request.unwrapStage': 'Abwicklungsstufe',
@@ -1659,6 +1715,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.ProjectCurve': 'Projizierte Kurve',
   'token.EditCurve': 'Kurve bearbeiten',
   'token.SurfaceSketch': 'Flächenskizze',
+  'token.TransformSketch': 'Skizze transformieren',
   'token.Boundary': 'Rand',
   'token.SplitLine': 'Trennlinie',
   'token.Section': 'Schnittkurve',
@@ -1885,6 +1942,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} gibt keine Drehachse. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches oder eine Zylinder-, Kegel- oder Torusfläche wählen.',
   'error.Parameter.InstanceCountZero': 'Jede Richtung braucht mindestens eine Instanz.',
   'error.Parameter.MotionUndetermined': 'Eine Zahl der Bewegung ist keine endliche Zahl.',
+  'error.Parameter.CopySpace':
+    '{o0} liegt in einem anderen Raum als die Kopie: Eine 3D-Skizze wird in den Raum kopiert, eine Skizze in einer Ebene auf eine Ebene oder Flächen.',
   'error.Parameter.NoPivot':
     'Die Mitte der gewählten Flächen lässt sich nicht bestimmen ({o0}). Andere Flächen wählen.',
   'error.Parameter.DirectionsParallel':
@@ -1952,7 +2011,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.SectionFailed':
     'Die Kurven, in denen {o0} die Ebene der Skizze schneidet, ließen sich nicht finden.',
   'error.Parameter.SketchOnFaces':
-    '{o0} liegt auf ihren Flächen und bewegt sich mit keiner Kopie mit. Features einer Skizze in einer Ebene mustern.',
+    '{o0} liegt auf ihren Flächen und wird nicht von ihnen wegbewegt. Kopieren Sie sie ohne Bewegung auf eine Ebene oder auf Flächen; um ihre Features zu mustern, verwenden Sie eine Skizze in einer Ebene.',
   'error.Parameter.NotTangent':
     '{o0} schließt nicht tangential an die anderen Flächen an. Flächen wählen, die das tun.',
   'error.Parameter.NoFlattening':
@@ -2546,6 +2605,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Variable.InUse': 'Eine entfernte Variable wird noch verwendet.',
   'error.Driver.Missing': 'Eine Zahl des Features, die einem Ausdruck folgt, gibt es nicht.',
   'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Es auf den Flächen halten.',
+  'error.Sketch.Held':
+    '{o0} behält die Geometrie, mit der es kopiert wurde, und folgt nichts; entfernen Sie es, um Geometrie neu aus dem Modell zu übernehmen.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
     '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Es kürzer als einmal herum machen.',

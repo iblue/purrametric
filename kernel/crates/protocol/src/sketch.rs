@@ -1161,10 +1161,47 @@ pub struct SketchDerivationView {
     pub name: NameId,
     /// What it does.
     pub kind: DerivationKindSpec,
-    /// The objects it takes geometry from.
+    /// The objects it takes geometry from; none for the boundary of a Surface Sketch and a held derivation.
     pub sources: Vec<NameId>,
     /// Whether its entities are construction geometry.
     pub construction: bool,
+    /// Whether it is held: a copy of a sketch could not take its sources over, so it keeps what it yields where it is
+    /// and no longer follows the model.
+    pub held: bool,
+}
+
+/// What a copy of a sketch does not keep of its source as it is, by the names of the source, for the user to confirm
+/// before the copy is made.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum CopyLossView {
+    /// A derivation is held: the copy keeps what it yields now, fixed where it lies, and no longer follows its sources.
+    Held {
+        /// The derivation.
+        derivation: NameId,
+        /// What it does.
+        kind: DerivationKindSpec,
+        /// The objects outside the sketch it takes its geometry from.
+        sources: Vec<NameId>,
+    },
+    /// The boundary of the Faces of a Surface Sketch is left out, with the constraints on it.
+    Boundary {
+        /// The derivation of the boundary.
+        derivation: NameId,
+        /// The constraints left out with it.
+        constraints: Vec<NameId>,
+    },
+    /// The points and entities on other turns of a Surface Sketch no longer follow their originals: a point stays as a
+    /// point of its own, an entity is left out with the constraints on it.
+    Turns {
+        /// The copy points that stay as points of their own.
+        points: Vec<NameId>,
+        /// The copy entities left out.
+        entities: Vec<NameId>,
+        /// The constraints left out with them.
+        constraints: Vec<NameId>,
+    },
 }
 
 /// An entity of the open sketch.

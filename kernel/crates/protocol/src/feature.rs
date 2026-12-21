@@ -35,6 +35,25 @@ pub enum FeatureSpec {
         /// Where the origin lies on them.
         origin: SurfaceOrigin,
     },
+    /// A sketch moved, copied or linked by a rigid motion (Transform Sketch): a turn about one axis of a motion frame
+    /// through its origin, then a shift along its axes. A copy is a sketch of its own, named after the feature, which
+    /// the sketcher edits, so its sketch is no parameter; a linked copy shows the geometry of its source at every
+    /// regeneration.
+    TransformSketch {
+        /// The sketch transformed: a sketch feature, or a Transform Sketch that makes a copy.
+        source: NameId,
+        /// What the feature makes.
+        result: SketchResult,
+        /// Where a copy lies before the motion; where the source lies for a move.
+        placement: TransformPlacement,
+        /// The origin of the motion frame, which the turn keeps and the handles stand at before the shift; none for the
+        /// origin of the sketch where it lies before the motion.
+        origin: Option<PointChoice>,
+        /// The axes of the motion frame.
+        axes: MotionAxes,
+        /// The motion.
+        motion: SketchMotion,
+    },
     /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives;
     /// for a surface also curves without a plane of a sketch, extruded from the plane they lie in or read over the
     /// plane across the direction.
@@ -2755,6 +2774,78 @@ pub enum Coordinate {
     Y,
     /// z.
     Z,
+}
+
+/// What a Transform Sketch makes of its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SketchResult {
+    /// The source itself moves, for the features after the Transform Sketch.
+    Move,
+    /// A copy: a sketch of its own, edited in the sketcher; later changes of the source do not reach it.
+    Copy,
+    /// A linked copy: the geometry of its source at every regeneration; not edited itself.
+    Link,
+}
+
+/// Where the copy of a Transform Sketch lies before the motion.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum TransformPlacement {
+    /// Where the source lies: its frame, and on Faces its Faces.
+    Source,
+    /// In a plane.
+    Plane {
+        /// The plane.
+        placement: PlaneChoice,
+        /// Turn the normal: the copy looks at its plane from the other side.
+        flip: bool,
+    },
+    /// On Faces that are not planar: a Surface Sketch with their boundary.
+    Faces {
+        /// The Faces, joined along smooth Edges.
+        faces: Vec<NameId>,
+        /// Where the origin lies on them.
+        origin: SurfaceOrigin,
+    },
+    /// In the space of the part: a 3D sketch.
+    Space,
+}
+
+/// The axes of the motion frame of a Transform Sketch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MotionAxes {
+    /// Those of the sketch where it lies before the motion: x and y in its plane, z its normal.
+    Sketch,
+    /// Those of the world.
+    World,
+}
+
+/// The motion of a Transform Sketch: a turn about one axis of its motion frame through its origin, then a shift along
+/// the axes of the frame. The motion that moves nothing has no shift and the angle 0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SketchMotion {
+    /// The shift along the x, y and z axis of the frame, in mm.
+    pub shift: [f64; 3],
+    /// The axis of the frame the turn is about.
+    pub axis: Coordinate,
+    /// The angle of the turn, in rad, right-handed about the axis.
+    pub angle: f64,
+}
+
+impl SketchMotion {
+    /// The motion that moves nothing: what a new Transform Sketch has.
+    pub const NEUTRAL: SketchMotion = SketchMotion {
+        shift: [0.0; 3],
+        axis: Coordinate::Z,
+        angle: 0.0,
+    };
 }
 
 /// The frame the motion of a move of faces is given in; its origin is the middle of the faces in either.

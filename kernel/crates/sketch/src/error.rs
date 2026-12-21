@@ -124,4 +124,6 @@ pub enum SketchError {
     /// other Faces, an object of a sketch that is not on them. Putting it onto the Faces would be a projection. The
     /// object.
     NotOnFaces(Name),
+    /// The derivation is held: it has no sources to derive from again, so what it does cannot change. The derivation.
+    Held(Name),
 }

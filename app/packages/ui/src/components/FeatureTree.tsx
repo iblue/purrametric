@@ -2,13 +2,13 @@
 // the order of regeneration, with the rollback bar between them. A construction input that a feature consumes
 // stands inside that feature, which opens with its chevron, as the kernel reports it (`consumedBy`): the sketch of an
 // extrusion, the plane under the sketch that lies on it. A feature shows its status (failed with the reason as
-// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch or plane); the 3D view marks the objects
-// and the place of the reason while the row of a failed feature is hovered or selected. A double click edits a
-// feature, the context menu offers the feature commands. The context menu of a base plane offers the features placed
-// on it (a sketch, a construction plane) and to look at it; that of a plane feature offers both, as its plane and as a
-// feature. The rollback bar can be dragged between the features at the top; dropped before one, it rolls back what
-// that feature consumes too. Hovering a row emphasizes what it stands for in the 3D view; hovering an object anywhere
-// lights up the rows of the features that made it and of the body it belongs to.
+// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch or plane), a Transform Sketch what it does
+// to which sketch; the 3D view marks the objects and the place of the reason while the row of a failed feature is
+// hovered or selected. A double click edits a feature, the context menu offers the feature commands. The context menu
+// of a base plane offers the features placed on it (a sketch, a construction plane) and to look at it; that of a plane
+// feature offers both, as its plane and as a feature. The rollback bar can be dragged between the features at the top;
+// dropped before one, it rolls back what that feature consumes too. Hovering a row emphasizes what it stands for in the
+// 3D view; hovering an object anywhere lights up the rows of the features that made it and of the body it belongs to.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
 import { Fragment, type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react';
@@ -18,8 +18,9 @@ import { BODY_MENU, featureMenu, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
+import { treeNote } from '../features/transform-sketch-feature';
 import { framePlaneOf } from '../modes/sketch/sketch-model';
-import { TreeRow } from './TreeRow';
+import { TreeRow, type TreeTag } from './TreeRow';
 import { errorMessage, warningMessage } from '../i18n/errors';
 import { messageText } from '../i18n/i18n';
 
@@ -206,6 +207,19 @@ export function FeatureTree() {
     setOpen(next);
   };
 
+  /**
+   * What the row of a Transform Sketch says after its name: what it does to which sketch, with the sentence of its
+   * result as the tooltip; none for any other feature.
+   */
+  const transformNote = (feature: Revived<FeatureView>): TreeTag | null => {
+    if (feature.spec.type !== 'transformSketch') {
+      return null;
+    }
+    const source = nameText(feature.spec.source);
+    const { text, tip } = treeNote(feature.spec);
+    return { text: t(text, { source }), tip: t(tip, { source }) };
+  };
+
   /** The row of the feature of `node` at `depth` and, if it is open, the rows of what it consumes below it. */
   const featureRows = (node: TreeNode, depth: number): ReactNode => {
     const { feature, index } = node;
@@ -232,6 +246,7 @@ export function FeatureTree() {
         <TreeRow
           icon={FEATURES[feature.spec.type].icon}
           text={nameText(feature.name)}
+          note={transformNote(feature)}
           depth={depth}
           className={classes}
           selected={selection.includes(feature.name)}

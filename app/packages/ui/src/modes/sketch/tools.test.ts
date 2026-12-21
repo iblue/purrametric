@@ -1433,7 +1433,13 @@ describe('SELECT_TOOL', () => {
       ...TEST_SKETCH,
       entities: [...TEST_SKETCH.entities.filter((e) => e !== line), { ...line, derivation }],
       derivations: [
-        { name: derivation, kind: { type: 'offset', distance: -2 }, sources: [MODEL.face], construction: false },
+        {
+          name: derivation,
+          kind: { type: 'offset', distance: -2 },
+          sources: [MODEL.face],
+          construction: false,
+          held: false,
+        },
       ],
     });
     const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, turn: 0, position: [5, 0, 0] });

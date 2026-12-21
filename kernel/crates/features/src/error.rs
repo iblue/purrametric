@@ -323,10 +323,16 @@ pub enum ParameterError {
         /// The face.
         face: Name,
     },
-    /// Pattern, mirror (and a transform of a sketch): the sketch lies on Faces (a Surface Sketch), which do not move
-    /// with it, so a moved copy of it would no longer lie on them.
+    /// Pattern, mirror, Transform Sketch: the sketch lies on Faces (a Surface Sketch, or a copy on Faces), which do not
+    /// move with it, so a moved sketch or a moved copy of it would no longer lie on them.
     SketchOnFaces {
         /// The sketch.
+        sketch: Name,
+    },
+    /// Transform Sketch: the source lies in the other space than the copy, a 3D sketch in a plane or on Faces, or a
+    /// planar sketch in the space of the part.
+    CopySpace {
+        /// The source.
         sketch: Name,
     },
     /// Surface Sketch: the Face is not joined to the Face of the origin through smooth Edges of the set (it meets the

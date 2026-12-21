@@ -752,6 +752,28 @@ impl Sketch {
         self.entities.get_mut(id).copy = Some(copy);
     }
 
+    /// Makes the copy point `id` a point of the user where it is: it no longer follows its original on its turn.
+    ///
+    /// # Preconditions
+    /// The point exists.
+    pub(crate) fn clear_point_copy(&mut self, id: SketchPointId) {
+        self.points.get_mut(id).copy = None;
+    }
+
+    /// Takes a Surface Sketch off its Faces: it forgets them, with the places of its points, and has no boundary
+    /// anymore, so that it is a planar sketch like any other.
+    ///
+    /// # Preconditions
+    /// The derivation of the boundary is removed already, with what it yields.
+    pub(crate) fn forget_faces(&mut self) {
+        assert!(
+            self.boundary.is_none_or(|id| self.derivations.try_get(id).is_none()),
+            "the boundary is removed before the sketch forgets its Faces"
+        );
+        self.boundary = None;
+        self.faces = None;
+    }
+
     /// Marks an entity as yielded by a derivation.
     ///
     /// # Preconditions

@@ -401,7 +401,8 @@ The name holds the bounds the region has on the sketch's own Faces. A feature af
 | sweep path, loft guide | entities | their images: chains of exact Curves where section 8 gives them; `LeavesFaces` |
 | Convert into another sketch, Pierce | entities and points | their images, and S_f(Ψ_f(p)) for a point |
 | Revolve, Planar Surface, Hole, every profile in a plane | – | refused as a reference of the wrong kind: a Surface Sketch has no plane |
-| Transform of the sketch; the copies of a mirror or a pattern of a feature that uses it | – | refused with `SketchOnFaces`, naming the sketch |
+| Transform Sketch ([sketch-copies.md](sketch-copies.md)) | the sketch | a copy or a linked copy, on its Faces, on others or laid flat into a plane; a move, and a motion of a copy on Faces, are refused with `SketchOnFaces`, naming the sketch |
+| the copies of a mirror or a pattern of a feature that uses it | – | refused with `SketchOnFaces`, naming the sketch |
 
 **Rule: whatever would move a Surface Sketch refuses it with `SketchOnFaces`.** A Surface Sketch lies on its Faces, and by the rule of [transform.md](transform.md) (section 7) what an object lies on does not move with it: a moved Surface Sketch would no longer lie on its Faces. A Surface Sketch is a sketch, so the error is not that of a reference of the wrong kind. The same holds for the copies that a mirror or a pattern makes of the features that use it, until mirror and pattern put the sketch on the images of its Faces (Later).
 
@@ -520,7 +521,7 @@ For every point, the kernel sends its place on the Faces and its place in the fl
 | `OverlapsItself`, `LeavesFaces` | per entity, naming it | as for errors of entities |
 | `NotOnFaces` | Convert of a source that does not lie on the Faces | the source does not lie on the Faces |
 | `NothingSplit` | Split Line: no curve splits a Face | no curve of the sketch splits a Face |
-| `SketchOnFaces` | a Transform, a mirror or a pattern would move the sketch off its Faces (section 12); names the sketch | the sketch lies on its Faces and does not move with a copy |
+| `SketchOnFaces` | a Transform Sketch, a mirror or a pattern would move the sketch off its Faces (section 12); names the sketch | the sketch lies on its Faces and does not move with a copy |
 | the errors of Thicken and of the Boolean | Extrude of a Surface Sketch | theirs |
 
 ## Cost

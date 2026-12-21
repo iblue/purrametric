@@ -10,8 +10,8 @@ use pm_arena::HISTORY_DEPTH;
 use pm_errors::Bug;
 use pm_expression::VariableValues;
 use pm_features::{
-    BugSink, Feature, FeatureFailure, KERNEL_VERSION, LaidFaces, Located, Part, SketchFeature, SketchPlace, State,
-    SurfacePlacement,
+    BugSink, FeatureFailure, KERNEL_VERSION, LaidFaces, Located, Part, SketchPlace, State, SurfacePlacement,
+    copy_losses,
 };
 use pm_naming::Name;
 use pm_protocol::error::RequestError;
@@ -42,8 +42,8 @@ use crate::interference::{body_interference_view, body_region_view};
 use crate::measure::mass_properties_view;
 use crate::names::NameTable;
 use crate::sketch::{
-    SketchScope, SketchViewParts, SurfaceViewParts, dimension_candidates, known, sketch_edits, sketch_view,
-    snap_point_views, unwrap_stage_view,
+    SketchScope, SketchViewParts, SurfaceViewParts, copy_loss_view, dimension_candidates, known, sketch_edits,
+    sketch_view, snap_point_views, unwrap_stage_view,
 };
 use crate::translation::{TranslationReport, translated_part, translation_view};
 use crate::views::{ViewCache, mesh_quality};
@@ -685,6 +685,16 @@ impl SessionState {
                 };
                 Ok(ReplyBody::TangentChain { objects })
             }
+            RequestBody::SketchCopyLosses { source, link } => {
+                let name = known(*source, &self.names)?;
+                let step = self.step();
+                let entry = step.part.current().sketch(&name).ok_or(Refusal::NotInInput(name))?;
+                let losses = copy_losses(entry, *link)
+                    .iter()
+                    .map(|loss| copy_loss_view(loss, &mut self.names))
+                    .collect();
+                Ok(ReplyBody::SketchCopyLosses { losses })
+            }
             RequestBody::SmoothNeighbours { feature, faces } => {
                 self.closed()?;
                 let step = self.step();
@@ -1175,15 +1185,17 @@ impl SessionState {
     /// Opens the sketch of a sketch feature, cancelling an open one; the base view shows what the sketch builds on, at
     /// `quality`, and the Faces of a Surface Sketch are laid into the flat at it.
     ///
-    /// The sketch opens in the frame its last regeneration placed it in. A sketch that was not computed (e.g. because
-    /// a derivation lost its source) opens as it was stored, in the frame of its placement on its input and a Surface
-    /// Sketch on its Faces there ([`SketchFeature::sketch_placed`]), so that the user can repair it.
+    /// The sketch of a sketch feature or of a copy (a Transform Sketch that makes one) opens in the frame its last
+    /// regeneration placed it in. A sketch that was not computed (e.g. because a derivation lost its source) opens as
+    /// it was stored, where its feature places it on its input and on Faces laid on them there
+    /// ([`Feature::edited_sketch_placed`]), so that the user can repair it.
     ///
     /// # Errors
-    /// Those of finding the feature; [`Refusal::WrongState`] with `InputComputed` if a feature before it fails, and
-    /// with `SketchPlaced` if the sketch was not computed and its placement fails in the input (its face is lost,
-    /// unclear or not planar, its Faces cannot be laid flat): no frame places it then, and the user chooses a new
-    /// placement on the page of the feature, whose status names the cause.
+    /// Those of finding the feature ([`sketch_feature`]); [`Refusal::WrongState`] with `InputComputed` if a feature
+    /// before it fails, and with `SketchPlaced` if the sketch was not computed and its placement fails in the input
+    /// (its face is lost, unclear or not planar, its Faces cannot be laid flat, the source of a copy is gone): no frame
+    /// places it then, and the user chooses a new placement on the page of the feature, whose status names the
+    /// cause.
     fn open_sketch(
         &mut self,
         feature: NameId,
@@ -1196,13 +1208,12 @@ impl SessionState {
         let mut input = Input::new(&part, at);
         let base = input.state()?.clone();
         // The solved sketch has its derivations up to date with the model.
-        let solved = part.state_after(at).and_then(|s| s.sketch(f.header().name()));
+        let solved = part.state_after(at).and_then(|s| s.sketch(f.name()));
         let (sketch, faces) = match solved {
             Some(entry) => (entry.sketch.clone(), entry.faces_shared()),
-            None => {
-                let (frame, faces) = f.placed_on(&base).map_err(|_| Refusal::WrongState("SketchPlaced"))?;
-                (f.sketch_placed(frame, faces.as_ref()), faces)
-            }
+            None => f
+                .edited_sketch_placed(&base)
+                .map_err(|_| Refusal::WrongState("SketchPlaced"))?,
         };
         let faces = faces.map(|placement| OpenFaces {
             laid: Arc::new(placement.laid_faces(&base, quality)),
@@ -1210,7 +1221,7 @@ impl SessionState {
             quality,
         });
         self.sketch = Some(OpenSketch {
-            feature: f.header().name().clone(),
+            feature: f.name().clone(),
             history: Arc::new(SketchHistory::new(sketch)),
             dragged: None,
             previewed: None,
@@ -1319,21 +1330,15 @@ impl SessionState {
 /// A clone of `part` whose feature of the open sketch has the sketch as it is now, not regenerated.
 ///
 /// # Preconditions
-/// The feature of `open` is a sketch feature of `part`: the part does not change while a sketch is open.
+/// The feature of `open` is a feature of `part` that edits a sketch ([`Feature::edited_sketch`]): the part does not
+/// change while a sketch is open.
 fn with_open_sketch(part: &Part, open: &OpenSketch) -> Part {
     let mut part = part.clone();
     let at = part
         .position(&open.feature)
         .expect("the feature of the open sketch is in the part, which does not change while it is open");
-    let Feature::Sketch(old) = &part.features()[at] else {
-        panic!("the feature of the open sketch is a sketch feature");
-    };
-    let mut feature = Feature::Sketch(SketchFeature::placed(
-        old.header().name().clone(),
-        old.placement().clone(),
-        open.history.current().clone(),
-    ));
-    feature.adopt_settings(&part.features()[at]);
+    let mut feature = part.features()[at].clone();
+    feature.set_edited_sketch(Arc::new(open.history.current().clone()));
     part.replace(at, feature);
     part
 }

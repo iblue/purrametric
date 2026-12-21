@@ -34,6 +34,7 @@ import type { LipKind } from "./LipKind";
 import type { LoftConnectionSpec } from "./LoftConnectionSpec";
 import type { MeowPieceSpec } from "./MeowPieceSpec";
 import type { Motion } from "./Motion";
+import type { MotionAxes } from "./MotionAxes";
 import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
@@ -46,11 +47,14 @@ import type { ProjectionSense } from "./ProjectionSense";
 import type { PropagatesOver } from "./PropagatesOver";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
+import type { SketchMotion } from "./SketchMotion";
+import type { SketchResult } from "./SketchResult";
 import type { SubdFaces } from "./SubdFaces";
 import type { SurfaceOrigin } from "./SurfaceOrigin";
 import type { ThickenSide } from "./ThickenSide";
 import type { ThinWallSpec } from "./ThinWallSpec";
 import type { Thread } from "./Thread";
+import type { TransformPlacement } from "./TransformPlacement";
 import type { TrimKeep } from "./TrimKeep";
 import type { TrimTool } from "./TrimTool";
 import type { Vary } from "./Vary";
@@ -74,7 +78,32 @@ faces: Array<NameId>,
 /**
  * Where the origin lies on them.
  */
-origin: SurfaceOrigin, } | { "type": "extrude", 
+origin: SurfaceOrigin, } | { "type": "transformSketch", 
+/**
+ * The sketch transformed: a sketch feature, or a Transform Sketch that makes a copy.
+ */
+source: NameId, 
+/**
+ * What the feature makes.
+ */
+result: SketchResult, 
+/**
+ * Where a copy lies before the motion; where the source lies for a move.
+ */
+placement: TransformPlacement, 
+/**
+ * The origin of the motion frame, which the turn keeps and the handles stand at before the shift; none for the
+ * origin of the sketch where it lies before the motion.
+ */
+origin: PointChoice | null, 
+/**
+ * The axes of the motion frame.
+ */
+axes: MotionAxes, 
+/**
+ * The motion.
+ */
+motion: SketchMotion, } | { "type": "extrude", 
 /**
  * The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
  * instead edges of bodies and construction curves, not mixed with those of a sketch.

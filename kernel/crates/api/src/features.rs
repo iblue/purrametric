@@ -22,19 +22,21 @@ use pm_features::{
     HollowSide as KernelHollowSide, ImportFeature, KnitFeature, KnitResult as KernelKnitResult,
     LinearDirection as KernelLinear, LipFeature, LipKind as KernelLipKind, LoftConnection, LoftConnectors, LoftFeature,
     LoftPoints, MeowBoundary, MeowNurbsFeature, MirrorFeature, ModifiedInstance as KernelModified,
-    Motion as KernelMotion, MotionSpace as KernelMotionSpace, MoveFaceFeature, MoveFrame as KernelMoveFrame,
-    OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature,
+    Motion as KernelMotion, MotionAxes as KernelMotionAxes, MotionSpace as KernelMotionSpace, MoveFaceFeature,
+    MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow,
+    ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature,
     PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
     PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint,
     ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
     RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature,
-    SketchPlacement, SplitLineFeature, State, SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature,
-    ThickenSide as KernelThickenSide, ThinWall, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
-    TransformFeature, Transition as KernelTransition, TrimKeep as KernelTrimKeep, TrimSurfaceFeature,
-    TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven, Variation as KernelVariation,
-    VariedNumber as KernelNumber, Vary as KernelVary, resolve_faces, seed_numbers,
+    SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitLineFeature, State,
+    SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
+    TransformPlacement as KernelTransformPlacement, TransformSketchFeature, Transition as KernelTransition,
+    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
+    copy_of, resolve_faces, seed_numbers,
 };
 use pm_geometric_algorithms::{NetSpace, Rebuild as KernelRebuild, RebuildMethod as KernelRebuildMethod};
 use pm_geometry::CarriedParameters;
@@ -54,12 +56,13 @@ use pm_protocol::feature::{
     FreeformEntrySpec, FreeformEntryView, FreeformFaceView, FreeformFrame, FreeformView, GuideInfluence, HelixSize,
     HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult,
     LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
-    ModifiedInstance, Motion, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
+    ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
-    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SpringView, SubdFaces as WireSubdFaces, SurfaceOrigin,
-    ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    RebuildMethod, RevolveExtent, Seed, SeedParameterView, SketchMotion, SketchResult, SpringView,
+    SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_protocol::sketch::FrameView;
@@ -332,11 +335,40 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             SketchPlacement::Space => FeatureSpec::SpatialSketch,
             SketchPlacement::Faces { faces, origin } => FeatureSpec::SurfaceSketch {
                 faces: faces.iter().map(|r| names.id(r.name())).collect(),
-                origin: SurfaceOrigin::Place {
-                    face: origin.face,
-                    uv: origin.parameters.uv.into(),
-                    ranges: origin.parameters.ranges.map(|r| r.map(|r| [r.lo(), r.hi()])),
+                origin: surface_origin_view(origin),
+            },
+        },
+        Feature::TransformSketch(f) => FeatureSpec::TransformSketch {
+            source: names.id(f.source().name()),
+            result: match f.result() {
+                KernelSketchResult::Move => SketchResult::Move,
+                KernelSketchResult::Copy(_) => SketchResult::Copy,
+                KernelSketchResult::Link => SketchResult::Link,
+            },
+            placement: match f.placement() {
+                KernelTransformPlacement::Source => TransformPlacement::Source,
+                KernelTransformPlacement::Plane { choice, flip } => TransformPlacement::Plane {
+                    placement: choice_view(choice, names),
+                    flip: *flip,
                 },
+                KernelTransformPlacement::Faces { faces, origin } => TransformPlacement::Faces {
+                    faces: faces.iter().map(|r| names.id(r.name())).collect(),
+                    origin: surface_origin_view(origin),
+                },
+                KernelTransformPlacement::Space => TransformPlacement::Space,
+            },
+            origin: f.origin().map(|p| point_view(p, names)),
+            axes: match f.axes() {
+                KernelMotionAxes::Sketch => MotionAxes::Sketch,
+                KernelMotionAxes::World => MotionAxes::World,
+            },
+            motion: {
+                let motion = f.motion();
+                SketchMotion {
+                    shift: motion.shift.into(),
+                    axis: wire_coordinate(motion.axis),
+                    angle: motion.angle,
+                }
             },
         },
         Feature::Extrude(f) => FeatureSpec::Extrude {
@@ -906,6 +938,15 @@ fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
     }
 }
 
+/// The wire form of the place on Faces that goes to (0, 0) of a sketch on them.
+fn surface_origin_view(origin: &SurfacePlace) -> SurfaceOrigin {
+    SurfaceOrigin::Place {
+        face: origin.face,
+        uv: origin.parameters.uv.into(),
+        ranges: origin.parameters.ranges.map(|r| r.map(|r| [r.lo(), r.hi()])),
+    }
+}
+
 /// The wire form of a choice of a point.
 fn point_view(choice: &KernelPoint, names: &mut NameTable) -> PointChoice {
     match choice {
@@ -1238,6 +1279,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Sketch { .. } => Token::Sketch,
         FeatureSpec::SpatialSketch => Token::SpatialSketch,
         FeatureSpec::SurfaceSketch { .. } => Token::SurfaceSketch,
+        FeatureSpec::TransformSketch { .. } => Token::TransformSketch,
         FeatureSpec::Extrude { .. } => Token::Extrude,
         FeatureSpec::Revolve { .. } => Token::Revolve,
         FeatureSpec::Sweep { .. } => Token::Sweep,
@@ -1317,12 +1359,7 @@ pub fn build_feature(
             Ok(Feature::Sketch(SketchFeature::spatial(name, sketch)))
         }
         FeatureSpec::SurfaceSketch { faces, origin } => {
-            let faces = references(faces, "a Surface Sketch lies on at least one Face", input, names)?;
-            let state = input.state()?;
-            let resolved = resolve_faces(&faces, state).map_err(placement_refusal)?;
-            let origin = surface_origin(origin, &resolved, state)?;
-            // The Faces are laid flat before the feature is made: a set that cannot be is refused as a whole.
-            let placement = Arc::new(SurfacePlacement::new(state, &resolved, &origin).map_err(placement_refusal)?);
+            let (faces, origin, placement) = laid_faces(faces, origin, input, names)?;
             let sketch = match previous {
                 Some(Feature::Sketch(f)) if f.sketch().boundary().is_some() => f.sketch().clone(),
                 _ => Sketch::new_on_faces(name.clone(), placement.frame(), placement.clone(), placement.boundary())
@@ -1332,6 +1369,75 @@ pub fn build_feature(
                 name,
                 SketchPlacement::Faces { faces, origin },
                 sketch,
+            )))
+        }
+        FeatureSpec::TransformSketch {
+            source,
+            result,
+            placement,
+            origin,
+            axes,
+            motion,
+        } => {
+            // A copy of the same source keeps its sketch, as the sketcher edited it, and its reference to the source: it
+            // takes nothing of it anew, so that it is changed also where the source is gone.
+            let kept = match previous {
+                Some(Feature::TransformSketch(f)) if *result == SketchResult::Copy => f
+                    .copy()
+                    .filter(|_| names.name(*source) == Some(f.source().name()))
+                    .map(|sketch| (f.source().clone(), sketch.clone())),
+                _ => None,
+            };
+            let source = match &kept {
+                Some((source, _)) => source.clone(),
+                None => reference(*source, input, names)?,
+            };
+            if source.kind() != EntityKind::Sketch {
+                return Err(Refusal::BadRequest(
+                    "a Transform Sketch transforms a sketch".to_string(),
+                ));
+            }
+            let placement = match placement {
+                TransformPlacement::Source => KernelTransformPlacement::Source,
+                TransformPlacement::Plane { placement, flip } => KernelTransformPlacement::Plane {
+                    choice: kernel_choice(placement, input, names)?,
+                    flip: *flip,
+                },
+                TransformPlacement::Faces { faces, origin } => {
+                    let (faces, origin, _) = laid_faces(faces, origin, input, names)?;
+                    KernelTransformPlacement::Faces { faces, origin }
+                }
+                TransformPlacement::Space => KernelTransformPlacement::Space,
+            };
+            let result = match result {
+                SketchResult::Move if !matches!(placement, KernelTransformPlacement::Source) => {
+                    return Err(Refusal::BadRequest("a moved sketch lies where it lies".to_string()));
+                }
+                SketchResult::Move => KernelSketchResult::Move,
+                SketchResult::Link => KernelSketchResult::Link,
+                SketchResult::Copy => KernelSketchResult::Copy(match kept {
+                    Some((_, sketch)) => sketch,
+                    None => {
+                        let state = input.state()?;
+                        let entry = state
+                            .sketch(source.name())
+                            .expect("a reference of kind Sketch made in the input names a sketch there");
+                        Arc::new(copy_of(entry, &name).map_err(Refusal::Sketch)?)
+                    }
+                }),
+            };
+            let origin = origin.as_ref().map(|p| kernel_point(p, input, names)).transpose()?;
+            let axes = match axes {
+                MotionAxes::Sketch => KernelMotionAxes::Sketch,
+                MotionAxes::World => KernelMotionAxes::World,
+            };
+            let motion = KernelSketchMotion {
+                shift: Vec3::from(motion.shift),
+                axis: kernel_coordinate(motion.axis),
+                angle: motion.angle,
+            };
+            Ok(Feature::TransformSketch(TransformSketchFeature::new(
+                name, source, result, placement, origin, axes, motion,
             )))
         }
         FeatureSpec::Extrude {
@@ -2549,6 +2655,30 @@ pub(crate) fn carried_parameters(uv: [f64; 2], ranges: [Option<[f64; 2]>; 2]) ->
     Some(CarriedParameters { uv, ranges: checked })
 }
 
+/// The Faces `faces` with the origin `origin` on them as a sketch on Faces takes them, made in `input`: their
+/// references, the place of the origin and the Faces laid flat from it. The Faces are laid flat before the feature is
+/// made, so that a set that cannot be is refused as a whole.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] without Faces; those of [`references`], of [`surface_origin`] and of laying the Faces flat
+/// ([`placement_refusal`]).
+///
+/// # Cost
+/// The resolution of the Faces and their flattening.
+fn laid_faces(
+    faces: &[NameId],
+    origin: &SurfaceOrigin,
+    input: &mut Input<'_>,
+    names: &NameTable,
+) -> Result<(Vec<Reference>, SurfacePlace, Arc<SurfacePlacement>), Refusal> {
+    let faces = references(faces, "a sketch on Faces lies on at least one Face", input, names)?;
+    let state = input.state()?;
+    let resolved = resolve_faces(&faces, state).map_err(placement_refusal)?;
+    let origin = surface_origin(origin, &resolved, state)?;
+    let placement = Arc::new(SurfacePlacement::new(state, &resolved, &origin).map_err(placement_refusal)?);
+    Ok((faces, origin, placement))
+}
+
 /// The refusal of a set of Faces whose references do not resolve or that cannot be laid flat, as the feature would
 /// report it.
 fn placement_refusal(error: FeatureError) -> Refusal {
@@ -2631,6 +2761,23 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }) => found.push(*reference),
         Some(FeatureSpec::Sketch { .. } | FeatureSpec::SpatialSketch) => {}
         Some(FeatureSpec::SurfaceSketch { faces, .. }) => found.extend(faces),
+        Some(FeatureSpec::TransformSketch {
+            source,
+            placement,
+            origin,
+            ..
+        }) => {
+            found.push(*source);
+            match placement {
+                TransformPlacement::Plane {
+                    placement: PlaneChoice::On { reference },
+                    ..
+                } => found.push(*reference),
+                TransformPlacement::Faces { faces, .. } => found.extend(faces),
+                TransformPlacement::Source | TransformPlacement::Plane { .. } | TransformPlacement::Space => {}
+            }
+            found.extend(origin.as_ref().and_then(PointChoice::reference));
+        }
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
         Some(FeatureSpec::Helix { circle, .. }) => found.extend(circle),
@@ -3526,19 +3673,21 @@ impl<'a> Input<'a> {
     }
 }
 
-/// The sketch feature at `at`.
+/// The feature at `at` with the sketch the sketcher edits ([`Feature::edited_sketch`]): a sketch feature, or a
+/// Transform Sketch that makes a copy.
 ///
 /// # Preconditions
 /// `at` < the number of features.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] if the feature there is no sketch feature.
-pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal> {
-    match &part.features()[at] {
-        Feature::Sketch(f) => Ok(f),
-        other => Err(Refusal::BadRequest(format!(
-            "{} is no sketch feature",
-            other.name().to_text()
+/// [`Refusal::BadRequest`] if the feature there edits no sketch.
+pub fn sketch_feature(part: &Part, at: usize) -> Result<&Feature, Refusal> {
+    let feature = &part.features()[at];
+    match feature.edited_sketch() {
+        Some(_) => Ok(feature),
+        None => Err(Refusal::BadRequest(format!(
+            "{} edits no sketch",
+            feature.name().to_text()
         ))),
     }
 }
@@ -3552,9 +3701,9 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal>
 /// working with it.
 ///
 /// # Errors
-/// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that is neither a sketch nor a plane
-/// feature or a position outside the list, and those of [`build_feature`] and [`Input::state`]; [`Refusal::Reorder`]
-/// for a feature that cannot move there.
+/// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that shows nothing of its own
+/// ([`Feature::is_hideable`]) or a position outside the list, and those of [`build_feature`] and [`Input::state`];
+/// [`Refusal::Reorder`] for a feature that cannot move there.
 ///
 /// # Cost
 /// The input of the changed feature if its parameters have references (see [`Input::state`]) plus O(features) and
@@ -3684,7 +3833,7 @@ fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Resul
             let target = &part.features()[at];
             if !target.is_hideable() {
                 return Err(Refusal::BadRequest(format!(
-                    "{} is neither a sketch nor a plane feature",
+                    "{} shows nothing of its own to hide",
                     target.name().to_text()
                 )));
             }

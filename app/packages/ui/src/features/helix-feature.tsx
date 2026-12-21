@@ -19,7 +19,7 @@ import {
   type SelectionField,
   type SpecOf,
 } from './feature-module';
-import { CURVE_KINDS, hideCommands } from './hiding';
+import { CURVE_KINDS, hideCommands, ofKinds } from './hiding';
 
 type HelixSpec = SpecOf<'helix'>;
 
@@ -340,7 +340,7 @@ export const HELIX_FEATURE: FeatureModule<'helix'> = {
     }),
     // The commands of every curve feature, as the sketch's are of every sketch.
     ...hideCommands(
-      CURVE_KINDS,
+      ofKinds(CURVE_KINDS),
       { id: 'hideCurve', label: 'command.hideCurve', tip: 'tip.hideCurve' },
       { id: 'showCurve', label: 'command.showCurve', tip: 'tip.showCurve' },
     ),

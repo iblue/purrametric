@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Connection } from './app-store';
 import { type Mode, MODEL_MODE, type PreviewState } from './mode';
-import { basePlanesOf, isSurfaceSketch, markedErrors, surfaceSketchOfRegion } from './selectors';
+import { basePlanesOf, liesInSpace, liesOnFaces, markedErrors, surfaceSketchOfRegion } from './selectors';
 
 describe('basePlanesOf', () => {
   it('gives the base planes of the handshake once the session is ready', () => {
@@ -210,13 +210,59 @@ function sketchWithRegion(feature: number, region: number) {
   };
 }
 
-describe('the Surface Sketches of the part', () => {
+/** A copy (or a linked copy) of the sketch `source` on `placement`, moving nothing. */
+function copyOf(
+  source: number,
+  placement: Extract<Revived<FeatureView>['spec'], { type: 'transformSketch' }>['placement'],
+  result: 'copy' | 'link' = 'copy',
+): Revived<FeatureView>['spec'] {
+  const motion = { shift: [0, 0, 0], axis: 'z', angle: 0 } as const;
+  return { type: 'transformSketch', source, result, placement, origin: null, axes: 'sketch', motion };
+}
+
+/** Where a sketch on the Face 1 has its origin. */
+const ON_FACE = { faces: [1], origin: { type: 'near', face: 0, point: [0, 0, 0] } } as const;
+
+describe('where a sketch lies', () => {
+  const features = [
+    row(1, { type: 'spatialSketch' }),
+    row(2, { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }),
+    row(3, { type: 'surfaceSketch', ...ON_FACE }),
+    row(4, copyOf(1, { type: 'source' }, 'link')),
+    row(5, copyOf(4, { type: 'source' })),
+    row(6, copyOf(1, { type: 'space' })),
+    row(7, copyOf(3, { type: 'source' })),
+    row(8, copyOf(3, { type: 'plane', placement: { type: 'base', plane: 'Front' }, flip: false })),
+    row(9, copyOf(2, { type: 'faces', ...ON_FACE })),
+  ];
+  /** A name the part has no feature of. */
+  const ABSENT = 99;
+
+  it('is in space for a 3D sketch and a copy in space or where one lies', () => {
+    expect(features.map(({ name }) => name).filter((name) => liesInSpace(features, name))).toEqual([1, 4, 5, 6]);
+    expect(liesInSpace(features, ABSENT)).toBe(false);
+  });
+
+  it('is on Faces for a Surface Sketch and a copy on Faces or where one lies, not for one laid into a plane', () => {
+    expect(features.map(({ name }) => name).filter((name) => liesOnFaces(features, name))).toEqual([3, 7, 9]);
+    expect(liesOnFaces(features, ABSENT)).toBe(false);
+  });
+
+  it('follows no source that stands after the feature', () => {
+    const loop = [row(6, copyOf(7, { type: 'source' })), row(7, copyOf(6, { type: 'source' }))];
+    expect(liesInSpace(loop, 6)).toBe(false);
+    expect(liesOnFaces(loop, 6)).toBe(false);
+  });
+});
+
+describe('the sketches on Faces of the part', () => {
   const part: Revived<PartView> = {
     features: [
       row(20, { type: 'surfaceSketch', faces: [1], origin: { type: 'near', face: 0, point: [0, 0, 0] } }),
       row(30, { type: 'sketch', placement: { type: 'base', plane: 'Top' }, flip: false }),
+      row(40, copyOf(20, { type: 'source' })),
     ],
-    rollback: 2,
+    rollback: 3,
     canUndo: false,
     canRedo: false,
     variables: [],
@@ -224,18 +270,17 @@ describe('the Surface Sketches of the part', () => {
   };
   const views = {
     ...EMPTY_VIEWS,
-    Main: composeView(EMPTY_VIEW, change({ sketches: [sketchWithRegion(20, 21), sketchWithRegion(30, 31)] })),
+    Main: composeView(
+      EMPTY_VIEW,
+      change({ sketches: [sketchWithRegion(20, 21), sketchWithRegion(30, 31), sketchWithRegion(40, 41)] }),
+    ),
   };
   const state = { mode: MODEL_MODE, views, part };
 
-  it('are the features that lie on Faces', () => {
-    expect(isSurfaceSketch(state, 20)).toBe(true);
-    expect(isSurfaceSketch(state, 30)).toBe(false);
-    expect(isSurfaceSketch({ part: null }, 20)).toBe(false);
-  });
-
   it('hold the regions of their own, not those of a sketch in a plane', () => {
     expect(surfaceSketchOfRegion(state, 21)).toBe(20);
+    // A copy of a Surface Sketch lies on its Faces as well.
+    expect(surfaceSketchOfRegion(state, 41)).toBe(40);
     expect(surfaceSketchOfRegion(state, 31)).toBeNull();
     expect(surfaceSketchOfRegion(state, 20)).toBeNull();
   });

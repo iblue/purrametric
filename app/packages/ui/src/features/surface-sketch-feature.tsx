@@ -3,7 +3,7 @@
 // Sketch tab, which asks for the Face. Its page chooses the Faces, which the kernel lays flat together or refuses as a
 // whole, and adds the Faces joined to them along smooth Edges. An existing one opens in the sketcher, which edits its
 // content on the flat; editing, hiding and showing it are the commands of a sketch.
-import type { NameId } from '@purrametric/protocol';
+import type { NameId, Revived, SurfaceOrigin } from '@purrametric/protocol';
 import { type App, type AppState, inputView } from '@purrametric/store';
 import { useEffect } from 'react';
 
@@ -20,7 +20,7 @@ import {
   ON_BOTH_TABS,
   openPage,
   type PickedObject,
-  type SelectionField,
+  type SpecField,
   type SpecOf,
 } from './feature-module';
 import { openSketcher } from './sketch-feature';
@@ -28,15 +28,13 @@ import { openSketcher } from './sketch-feature';
 type SurfaceSketchSpec = SpecOf<'surfaceSketch'>;
 
 /**
- * A new Surface Sketch without Faces, which waits for its first: the pick of that Face places the origin where it hit
- * the Face, so the origin here is none of a Face's and never reaches the kernel (the parameters are neither previewed
- * nor complete without Faces).
+ * No Faces yet, waiting for the first: the pick of that Face places the origin where it hit the Face, so the origin
+ * here is none of a Face's and never reaches the kernel (parameters without Faces are neither previewed nor complete).
  */
-const WITHOUT_FACES: SurfaceSketchSpec = {
-  type: 'surfaceSketch',
-  faces: [],
-  origin: { type: 'near', face: 0, point: [0, 0, 0] },
-};
+export const NO_FACES: LaidFaces = { faces: [], origin: { type: 'near', face: 0, point: [0, 0, 0] } };
+
+/** A new Surface Sketch without Faces (see `NO_FACES`). */
+const WITHOUT_FACES: SurfaceSketchSpec = { type: 'surfaceSketch', ...NO_FACES };
 
 /**
  * The parameters of a new Surface Sketch on `on`: a Face that is not planar, hit in the 3D view at the point that
@@ -55,51 +53,83 @@ export function surfaceSketchOn(state: AppState, on: PickedObject | null): Surfa
     : { type: 'surfaceSketch', faces: [on.name], origin: { type: 'near', face: 0, point: on.point } };
 }
 
-/**
- * The parameters without the Face at `at` among the Faces: the origin counts its Face among those that remain. The
- * Face of the origin stays, since the origin lies on it: the parameters as they are.
- */
-function withoutFace(spec: SurfaceSketchSpec, at: number): SurfaceSketchSpec {
-  if (at === spec.origin.face) {
-    return spec;
-  }
-  const origin = at < spec.origin.face ? { ...spec.origin, face: spec.origin.face - 1 } : spec.origin;
-  return { ...spec, faces: spec.faces.filter((_, i) => i !== at), origin };
+/** Faces with the origin on them, as a Surface Sketch and a copy of a sketch laid on Faces hold them. */
+export interface LaidFaces {
+  readonly faces: readonly NameId[];
+  readonly origin: Revived<SurfaceOrigin>;
 }
 
 /**
- * The field of the Faces. A click on a Face adds it, or removes it if the field holds it, all but the Face of the
- * origin; the first Face places the origin where the click hit it. Whether the Faces lie flat together is the kernel's
- * decision (see `kernelDecides`).
+ * The Faces without the Face at `at`: the origin counts its Face among those that remain. The Face of the origin stays,
+ * since the origin lies on it: the Faces as they are.
  */
-const FACES: SelectionField<'surfaceSketch'> = {
-  id: 'faces',
-  label: 'surfaceSketch.faces',
-  hint: 'surfaceSketch.facesHint',
-  kinds: ['face'],
-  items: (spec) => nameItems(spec.faces),
-  pick(spec, hit) {
-    if (hit.kind !== 'face') {
-      return null;
-    }
-    const at = spec.faces.indexOf(hit.name);
-    if (at >= 0) {
-      const removed = withoutFace(spec, at);
-      return removed === spec ? null : removed;
-    }
-    if (spec.faces.length > 0) {
-      return { ...spec, faces: [...spec.faces, hit.name] };
-    }
-    return hit.point === undefined
-      ? null
-      : { ...spec, faces: [hit.name], origin: { type: 'near', face: 0, point: hit.point } };
-  },
-  remove(spec, item) {
-    const at = item.kind === 'name' ? spec.faces.indexOf(item.name) : -1;
-    return at < 0 ? spec : withoutFace(spec, at);
-  },
-  renamed: (spec, rename) => ({ ...spec, faces: spec.faces.map(rename) }),
-};
+function withoutFace(laid: LaidFaces, at: number): LaidFaces {
+  if (at === laid.origin.face) {
+    return laid;
+  }
+  const origin = at < laid.origin.face ? { ...laid.origin, face: laid.origin.face - 1 } : laid.origin;
+  return { faces: laid.faces.filter((_, i) => i !== at), origin };
+}
+
+/**
+ * The field of Faces with an origin on them, on parameters of type `S` that hold them where `get` and `set` say. A
+ * click on a Face adds it, or removes it if the field holds it, all but the Face of the origin; the first Face places
+ * the origin where the click hit it. Whether the Faces lie flat together is the kernel's decision.
+ *
+ * # Preconditions
+ * `set` stores the Faces so that `get` returns them.
+ */
+export function facesField<S>(
+  id: string,
+  get: (spec: S) => LaidFaces,
+  set: (spec: S, laid: LaidFaces) => S,
+): SpecField<S> {
+  return {
+    id,
+    label: 'surfaceSketch.faces',
+    hint: 'surfaceSketch.facesHint',
+    kinds: ['face'],
+    items: (spec) => nameItems(get(spec).faces),
+    pick(spec, hit) {
+      if (hit.kind !== 'face') {
+        return null;
+      }
+      const laid = get(spec);
+      const at = laid.faces.indexOf(hit.name);
+      if (at >= 0) {
+        const removed = withoutFace(laid, at);
+        return removed === laid ? null : set(spec, removed);
+      }
+      if (laid.faces.length > 0) {
+        return set(spec, { ...laid, faces: [...laid.faces, hit.name] });
+      }
+      return hit.point === undefined
+        ? null
+        : set(spec, { faces: [hit.name], origin: { type: 'near', face: 0, point: hit.point } });
+    },
+    remove(spec, item) {
+      const laid = get(spec);
+      const at = item.kind === 'name' ? laid.faces.indexOf(item.name) : -1;
+      const removed = at < 0 ? laid : withoutFace(laid, at);
+      // The parameters as they are where nothing is removed, e.g. the Face of the origin.
+      return removed === laid ? spec : set(spec, removed);
+    },
+    renamed: (spec, rename) => {
+      const laid = get(spec);
+      return set(spec, { ...laid, faces: laid.faces.map(rename) });
+    },
+  };
+}
+
+/**
+ * The field of the Faces of a Surface Sketch (see `facesField`); whether they lie flat together the kernel decides
+ * (see `kernelDecides`).
+ */
+const FACES = facesField<SurfaceSketchSpec>(
+  'faces',
+  (spec) => spec,
+  (spec, laid) => ({ ...spec, faces: laid.faces, origin: laid.origin }),
+);
 
 /**
  * Adds to the Faces of the open page every Face joined to `faces` along smooth Edges, as the kernel finds them, each
@@ -209,8 +239,9 @@ export const SURFACE_SKETCH_FEATURE: FeatureModule<'surfaceSketch'> = {
   toolbar: ['surfaceSketch'],
   group: 'sketches',
   tabs: ON_BOTH_TABS,
-  // Edit, hide and show are the commands of a sketch, which act on a sketch of every kind.
-  treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
+  // Edit, transform, copy, hide and show are the commands of a sketch, which act on a sketch of every kind; a Surface
+  // Sketch is copied, not moved, as it lies on its Faces.
+  treeMenu: ['editSketch', 'transformSketch', 'copySketch', 'hideSketch', 'showSketch'],
   placement: { command: 'surfaceSketch', spec: surfaceSketchOn },
   open: openSketcher,
 };
