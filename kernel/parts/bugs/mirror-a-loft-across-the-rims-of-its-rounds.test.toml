@@ -1,0 +1,15 @@
+description = "Unite a rounded Loft with its reflection across the planar end shared by all four rounds."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 42
+edges = 96
+vertices = 56
+genus = 0
+volume = 1052659.5582519134
+area = 62370.48195728382
+centroid = [0.00000000000012735267688909956, -0.00000000000010851324685695397, -0.000000000000007473982396308724]
+
+[budget.time_ms]
+"Mirror 2" = 100.0

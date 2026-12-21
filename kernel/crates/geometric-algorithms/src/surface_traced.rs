@@ -167,8 +167,9 @@
 //! - **The way along the cross sections.** Where one side is a blend surface and the other enters by a signed distance
 //!   (an implicit surface, a spindle torus by the distance from its middle circle, or a blend surface of constant
 //!   radius by the distance from the curve of its centres where its tube is proven not to overlap itself within the
-//!   space of the region; of two blend surfaces the one with fewer spans is searched, and none where both have one
-//!   radius and share a ball, where their surfaces touch), the blend is searched as a channel surface instead: a cell
+//!   space of the region), the blend is searched as a channel surface. Of two blends the one with fewer spans is
+//!   searched first. Without a reported touch, a shared ball or a known transverse space Curve takes the pair to the
+//!   general search ([`sections_side`]). A cell
 //!   of its parameter plane over which ∂f/∂v keeps its sign is a sweep, over which every branch runs on along u to a
 //!   rim of the range, so only the rims of the range are searched there; where the circles run along the other surface
 //!   the cells take the tests of the implicit way, and below the minimum size their rims are searched too. The special
@@ -1309,8 +1310,9 @@ struct Search<'s> {
     /// The way of the search for start points, chosen from the pair on first use ([`Search::way`]): a search that
     /// only traces from points it is given never asks.
     way: OnceCell<Way<'s>>,
-    /// Whether the caller reports touches ([`Search::new`]), which the way depends on.
-    reported: bool,
+    /// A reported touch or, in its absence, a transverse cut with an independent space Curve.
+    /// Following a PCurve entails evaluating its Surface at every sample of the known cut.
+    reported: Option<Contact>,
     a: &'s Surface,
     b: &'s Surface,
     region: SearchRegion,
@@ -2081,9 +2083,17 @@ impl<'s> Search<'s> {
             }
         }
         let implicit = implicit_side(a, b);
-        // The caller reports touches: points of `through` at which it knows the surfaces touch, or tangential known
-        // branches.
-        let reported = !hints.touching.is_empty() || hints.known.iter().any(|k| k.contact == Contact::Tangential);
+        let reported = if !hints.touching.is_empty() || hints.known.iter().any(|k| k.contact == Contact::Tangential) {
+            Some(Contact::Tangential)
+        } else if hints
+            .known
+            .iter()
+            .any(|branch| !matches!(branch.curve, Curve::Surface(_)))
+        {
+            Some(Contact::Transversal)
+        } else {
+            None
+        };
         let mut search = Search {
             pair: SurfacePair::new(a.clone(), b.clone(), implicit),
             way: OnceCell::new(),
@@ -9095,8 +9105,10 @@ fn split_at(
 /// spans over its range, on a tie a, and X the other; where that one has no signed distance (a radius that varies, or a
 /// tube that is not proven, [`pm_geometry::BlendSurface::on_its_tube`]), the other way round; where the tube of the
 /// other one is proven on the first level of the proof and that of X is not, the other way round as well; where neither
-/// has one, or where both have one radius and share a ball ([`tubes_touch`]) while the caller reports no touch
-/// (`reported`, see [`Search::new`]), no side. The tube of X is proven within the space of the region grown by twice
+/// has one, no side. Without a reported touch the general search handles two blends that share a ball
+/// ([`tubes_touch`]) or have a known transverse cut with an independent space Curve. It tests both parameter rectangles directly
+/// without locating the feet of the cut on the tube for each section. The tube of X is proven within
+/// the space of the region grown by twice
 /// the tolerance `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance of the cell.
 ///
 /// The proofs of both tubes on their first level ([`pm_geometry::BlendSurface::on_its_tube`] without halvings) come
@@ -9110,14 +9122,17 @@ fn sections_side<'s>(
     a: &'s Surface,
     b: &'s Surface,
     region: &SearchRegion,
-    reported: bool,
+    reported: Option<Contact>,
     tol: f64,
 ) -> Option<(Side, sections::Distance<'s>)> {
     let space = region.space.expanded(2.0 * tol);
     match (a, b) {
         (Surface::Blend(blend_a), Surface::Blend(blend_b)) => {
-            if !reported && tubes_touch(blend_a, blend_b, region, tol) {
-                return None;
+            match reported {
+                Some(Contact::Transversal) => return None,
+                Some(Contact::Tangential) => {}
+                None if tubes_touch(blend_a, blend_b, region, tol) => return None,
+                None => {}
             }
             let spans = |s: &Surface, range: Box2| s.spans(range).0.len();
             let order = if spans(b, region.uv_b) < spans(a, region.uv_a) {
@@ -12716,6 +12731,30 @@ mod tests {
             ),
         ]);
         pairs
+    }
+
+    #[test]
+    fn a_known_transverse_cut_between_blends_takes_the_general_way_and_survives_it() {
+        use crate::surface_test_support::{crossing_blend, rim_blend};
+        let (rim, crossing) = (rim_blend(), crossing_blend(2.5));
+        for (a, b) in [(&rim, &crossing), (&crossing, &rim)] {
+            let region = test_region(a, b);
+            let found = a
+                .intersect(b, &region, &Hints::default(), TOL)
+                .expect("a transverse cut");
+            assert_eq!(found.branches.len(), 1);
+            let hints = Hints {
+                through: found.points.iter().map(|p| p.position).collect(),
+                known: found.branches,
+                ..Hints::default()
+            };
+            let search = Search::new(a, b, &region, &hints, TOL).expect("the ranges overlap");
+            assert!(matches!(search.way(), Way::General));
+            let cut = a.intersect(b, &region, &hints, TOL).expect("the known cut");
+            assert_eq!(cut.branches.len(), 1);
+            assert_eq!(cut.branches[0].curve, hints.known[0].curve);
+            on_both(a, b, &cut);
+        }
     }
 
     #[test]

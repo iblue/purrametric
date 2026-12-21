@@ -111,7 +111,7 @@
         "NewtonSteps": 18795,
         "NotConverged": 10,
         "Projections": 1772,
-        "RootSteps": 1786,
+        "RootSteps": 146,
         "SubdivisionPairs": 538,
         "SurfaceEvaluations": 76644,
         "SurfaceIntersections": 17

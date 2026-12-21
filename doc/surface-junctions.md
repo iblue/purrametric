@@ -2,6 +2,22 @@
 
 The goal is to preserve each branch of the intersection of two Surfaces and give every incident Edge the same junction within local tolerance. A candidate in the zone where two Surfaces touch locates the crossing only approximately. Its local second order describes the directions of the branches. Their endpoint needs a separate check. For Surfaces that coincide over an area, see [Coincident Faces](coincident-faces.md).
 
+## Searching two blend Surfaces
+
+Both searches must find additional branches even when the caller supplies an intersection. The general search compares pairs of parameter rectangles. The section search measures the distance to the other tube along each cross section. For an oblique cut already known to the caller, locating the nearest ball on that tube repeatedly can dominate the cost of the Boolean.
+
+| Evidence for the pair | Search |
+|---|---|
+| A reported tangency, including a point of contact | Use sections if the tube proof succeeds. The known touch zone excludes cells around the contact |
+| A transverse branch with its own space Curve and no reported tangency | Use the general search over both patches |
+| Only transverse branches carried by a Surface | Apply the same tube tests as for an unreported contact |
+| No contact reported and equal-radius tubes share a ball | Use the general search to resolve the contact |
+| No contact reported and no shared ball | Use sections if the tube proof succeeds |
+
+Testing a known branch against pairs of cells samples the branch repeatedly. A Surface Curve needs a Surface evaluation for each of those samples. With only such branches the section search remains preferable whenever the tube proof succeeds and no shared ball calls for the general search.
+
+An unsuccessful tube proof leaves the pair to the general search. Choosing the search scans the existing hints and allocates no new lists.
+
 ## Locating the junction
 
 The search clusters candidates within the crossing radius derived from relative curvature and pair tolerance. It uses the candidate with the most nearly parallel normals among those where the Surfaces meet. For an indefinite relative second form, the following rules apply in order.
