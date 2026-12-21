@@ -6,17 +6,17 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::LoopPiece;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{PCurve, PCurveEval, SurfaceEval, representative_from};
+use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
 use pm_numerics::{
     DisjointSets, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
-    is_tangent_within, larger_exact, largest_tolerance, smaller_exact,
+    is_tangent_within, larger_exact, largest_tolerance, same_parameter, sin_cos, smaller_exact,
 };
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
@@ -576,8 +576,9 @@ struct Departure {
 }
 
 impl Departure {
-    /// The departure of a curve at `uv` on `face` along `tangent` (not normalized, as the oriented geometry gives it
-    /// with the face on the left) with `curvature`, of an edge with the tolerance `tolerance`.
+    /// The departure at the first parameter of the directed range. The tangent and curvature are oriented
+    /// with the Face on the left. At a spherical pole the comparison uses a polar chart centred at the pole,
+    /// with meridian distance as the radius and oriented longitude as the angle.
     ///
     /// The order of the departures at a vertex is that of a plane in which the curves leave the vertex with the face
     /// on the left of the direction of travel: the parameter plane itself, or its mirror image for a face seen mirrored
@@ -586,7 +587,38 @@ impl Departure {
     /// the vertex by a half turn: their order around the vertex stays that of the parameter plane, where the corners
     /// of the face run clockwise. Mirroring the negated tangent across the v axis gives the direction of travel
     /// mirrored across the u axis, and the curvature of the negated tangent is that of the mirrored curve.
-    fn new(face: FaceRef<'_>, uv: Vec2, tangent: Vec2, curvature: f64, tolerance: f64) -> Departure {
+    fn along(
+        face: FaceRef<'_>,
+        pcurve: &PCurve,
+        (t, other): (f64, f64),
+        tangent: Vec2,
+        curvature: f64,
+        tolerance: f64,
+    ) -> Departure {
+        let uv = pcurve.eval(t);
+        if let Surface::Sphere(sphere) = face.surface()
+            && same_parameter(uv.y.abs(), FRAC_PI_2)
+        {
+            // At a pole the meridians share a tangent in the parameter plane. In the tangent plane of the
+            // sphere their angles are the longitudes, increasing clockwise at the south pole.
+            let north = same_parameter(uv.y, FRAC_PI_2);
+            let forward = north != face.is_uv_mirrored();
+            let ray = |u: f64| {
+                let (y, x) = sin_cos(if forward { u } else { -u });
+                Vec2::new(x, y)
+            };
+            let tangent = ray(uv.x);
+            let departure = Departure {
+                at: uv,
+                tangent,
+                curvature: 0.0,
+                across: tolerance,
+            };
+            return departure.resolved(tangent, t, other, |s| {
+                let q = pcurve.eval(s);
+                ray(q.x) * (sphere.radius() * (q.y - uv.y).abs())
+            });
+        }
         let unit = tangent.normalized().unwrap_or(tangent);
         let d = face.surface().derivatives(uv.x, uv.y, 1);
         // The length in space of a unit step across the tangent in the parameter plane, before mirroring.
@@ -609,6 +641,7 @@ impl Departure {
                 Ordering::Less | Ordering::Equal => 0.0,
             },
         }
+        .resolved(tangent, t, other, |s| pcurve.eval(s) - uv)
     }
 
     /// How the lane `lane` of `face` leaves its start, or, `reversed`, how it leaves its end run backwards. A curve
@@ -618,14 +651,14 @@ impl Departure {
         let (t, other) = if reversed { (end, start) } else { (start, end) };
         let sign = if reversed { -1.0 } else { 1.0 };
         let tangent = face.spec_uv_tangent(lane, t) * sign;
-        Departure::new(
+        Departure::along(
             face,
-            lane.pcurve.eval(t),
+            &lane.pcurve,
+            (t, other),
             tangent,
             face.spec_uv_curvature(lane, t).unwrap_or(0.0) * sign,
             world.edge(lane.edge).tolerance(),
         )
-        .resolved(tangent, &lane.pcurve, t, other)
     }
 
     /// As [`Departure::of_spec`] for a lane of the world.
@@ -634,14 +667,14 @@ impl Departure {
         let (t, other) = if reversed { (end, start) } else { (start, end) };
         let sign = if reversed { -1.0 } else { 1.0 };
         let tangent = lane.uv_tangent(t) * sign;
-        Departure::new(
+        Departure::along(
             lane.face(),
-            lane.pcurve().eval(t),
+            lane.pcurve(),
+            (t, other),
             tangent,
             lane.uv_curvature(t).unwrap_or(0.0) * sign,
             lane.edge().tolerance(),
         )
-        .resolved(tangent, lane.pcurve(), t, other)
     }
 
     /// The departure with the curvature the curve shows where it leaves its tangent by the tolerance across it: twice
@@ -660,7 +693,7 @@ impl Departure {
     ///
     /// # Cost
     /// About log₂(length of the lane / `across`) evaluations of the curve in the parameter plane.
-    fn resolved(self, tangent: Vec2, pcurve: &PCurve, t: f64, other: f64) -> Departure {
+    fn resolved(self, tangent: Vec2, t: f64, other: f64, chord_at: impl Fn(f64) -> Vec2) -> Departure {
         let Some(unit) = tangent.normalized() else {
             return self;
         };
@@ -672,7 +705,6 @@ impl Departure {
         if without_reach {
             return self;
         }
-        let origin = pcurve.eval(t);
         let mut fraction = 1.0;
         let mut found: Option<f64> = None;
         loop {
@@ -691,7 +723,7 @@ impl Departure {
                 ),
                 "a parameter and the ends of the range it is computed in, whose rounding is clamped to it",
             );
-            let chord = pcurve.eval(s) - origin;
+            let chord = chord_at(s);
             let length = chord.length();
             // The search halves the chord until it is shorter than the reach across: that bound ends it, and a chord
             // at it is still searched.
@@ -1410,6 +1442,34 @@ mod tests {
             tol,
             vertex: None,
             owner: None,
+        }
+    }
+
+    #[test]
+    fn departures_at_a_spherical_pole_follow_longitude_and_facing() {
+        let mut world = World::new();
+        let body = crate::boolean_tests::ball(&mut world, 1, Vec3::ZERO, 10.0);
+        let id = world.body(body).faces().next().expect("the sphere").id();
+        for facing in [Facing::Outward, Facing::Inward] {
+            world.face_mut(id).set_facing(facing);
+            let face = world.face(id);
+            for pole in [-FRAC_PI_2, FRAC_PI_2] {
+                let along = |longitude, slope| {
+                    let direction = Vec2::new(slope, -pole);
+                    let line = pm_geometry::Line2::new(Vec2::new(longitude, pole), direction);
+                    let tangent = if face.is_uv_mirrored() { -direction } else { direction };
+                    Departure::along(face, &PCurve::Line2(line), (0.0, 1.0), tangent, 0.0, LINEAR_RESOLUTION)
+                };
+                let forward = (pole > 0.0) == (facing == Facing::Outward);
+                let start = along(0.0, 0.0);
+                let next = along(FRAC_PI_2, 0.0);
+                let last = along(-FRAC_PI_2, 0.0);
+                assert_eq!(start.before(next, last), forward);
+                assert_eq!(start.before(last, next), !forward);
+                // One departure bends away from the same meridian towards increasing longitude.
+                let curved = along(FRAC_PI_2, 1.0);
+                assert_eq!(start.before(next, curved), forward);
+            }
         }
     }
 

@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 3,
     "name": "Extrude 1",
-    "error": "Parameter.NothingRemoved"
+    "error": "Operation.Boolean.NotManifold"
   },
   "bodies": [
     {
@@ -66,22 +66,22 @@
       "counters": {
         "BandParts": 11,
         "CandidatePairs": 1,
-        "Classifications": 1,
-        "CurveEvaluations": 324742,
+        "Classifications": 5,
+        "CurveEvaluations": 324725,
         "CurveSurfaceIntersections": 23,
         "FaceIntersections": 1,
         "Fits": 17,
         "IsolationParts": 314229,
-        "LeafCopies": 2,
-        "MarchingSteps": 342,
+        "LeafCopies": 1,
+        "MarchingSteps": 228,
         "MatrixRounds": 494,
-        "NewtonSolves": 1215,
-        "NewtonSteps": 1353,
+        "NewtonSolves": 985,
+        "NewtonSteps": 1141,
         "NotConverged": 32,
-        "Projections": 1454,
+        "Projections": 1453,
         "RootSteps": 1877,
         "SubdivisionPairs": 1199,
-        "SurfaceEvaluations": 23315,
+        "SurfaceEvaluations": 21484,
         "SurfaceIntersections": 1
       }
     }

@@ -1,8 +1,8 @@
-description = "A through cut on both sides of the sketch meets the sphere at a tangency. Check the current refusal and the intact sphere of radius 50 mm."
+description = "A transverse bore through the centre touches the sphere internally at the south pole. The two lobes leave a wall of zero thickness there. Keep the sphere intact."
 
 [fails]
 feature = "Extrude 1"
-error = "Parameter.NothingRemoved"
+error = "Operation.Boolean.NotManifold"
 
 [[bodies]]
 name = "Revolve 1 · Body()"

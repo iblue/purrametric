@@ -20,3 +20,16 @@ The pole check examines the bounded sides of two parameter rectangles without al
 A branch can leave the junction and return to it. When one end is rebuilt, the other may still need a new trace. A trace from a seed already covered by a different rebuilt branch duplicates it. The same branch at its other end stays eligible for rebuilding. The search stores one index per rebuilt branch and compares each candidate seed with at most that many Curves.
 
 A trace can stop short inside a zone of tangency. The branch then identifies the junction it approaches. Before creating an Edge for imprinting, test the endpoint against the actual event. A distance beyond the sum of the local Curve and event tolerances gives a convergence error. This requires at most two additional Curve evaluations per open branch.
+
+## Ordering branches at a spherical pole
+
+In the parameter rectangle every meridian has the same tangent. Around a pole they form a fan of rays. For the order of departing Lanes, measure distance from the pole along a meridian and use longitude as the polar angle. This chart has the metric of the tangent plane at its origin. Measure the departure of a PCurve from its ray in this chart with the Edge tolerance in length units. The usual comparison by turn, then curvature on a shared tangent, applies.
+
+| Pole | Outward Face | Inward Face |
+|---|---|---|
+| North | Increasing longitude | Decreasing longitude |
+| South | Decreasing longitude | Increasing longitude |
+
+Each chord probe adds a sine and cosine pair and constant work, without allocation. Away from the poles the order in the parameter plane stays unchanged.
+
+In the cut of a sphere by a cylinder that touches it internally at a pole and passes through its centre, each lobe of the intersection separates a cap of the sphere. The remaining wall pinches at the pole. Correct orientation puts the exterior on the same side of both lobes, so the final fan check detects that the subtraction would give a nonmanifold Body.
