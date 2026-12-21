@@ -1049,6 +1049,23 @@ fn the_derivatives_of_the_weights_at_once_are_those_of_each_weight_on_the_stack_
 }
 
 #[test]
+fn a_row_of_loft_derivatives_agrees_at_nodes_between_them_and_after_changing_rows() {
+    for s in lofts() {
+        let at = s.second_derivatives_by_row();
+        for u in [0.0, 0.25, 0.25 + f64::EPSILON, 1.0, 0.0] {
+            for v in [0.0, top(&s) / 2.0, top(&s), top(&s) / 3.0] {
+                let (cached, direct) = (at(u, v), s.derivatives(u, v, 2));
+                for i in 0..=2 {
+                    for j in 0..=2 - i {
+                        assert_eq!(cached.at(i, j), direct.at(i, j), "({i}, {j}) at ({u}, {v})");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_point_and_the_derivatives_from_given_weights_are_those_of_the_surface() {
     for s in lofts() {
         for (u, v) in [(0.2, 0.3), (0.7, 0.55), (0.5, top(&s) * 0.8)] {

@@ -2489,6 +2489,40 @@ impl LoftSurface {
                 .all(|(a, b)| a.is_one_map_over(b, ranges))
     }
 
+    /// Returns an evaluator of the point and derivatives through second order. Consecutive calls
+    /// at the same u share the section derivatives. The weights and the sums at each v are those
+    /// of [`SurfaceEval::derivatives`], including at nodes. The evaluator accepts any sampling order.
+    ///
+    /// # Preconditions
+    /// Each (u, v) lies in the domain of the Loft.
+    ///
+    /// # Cost
+    /// One allocation for four vectors per section. Linear time in the number of sections per call,
+    /// evaluating the section Curves only on the first call and when u changes.
+    pub fn second_derivatives_by_row(&self) -> impl Fn(f64, f64) -> SurfaceDerivatives + '_ {
+        let last = std::cell::Cell::new(None);
+        let row = std::cell::RefCell::new(Vec::with_capacity(self.sections.len()));
+        move |u, v| {
+            let reuse = last.get().is_some_and(|key| {
+                compare_exact(key, u, "the key of the cached row must be the same sampling parameter")
+                    == Ordering::Equal
+            });
+            if !reuse {
+                let mut values = row.borrow_mut();
+                values.clear();
+                values.extend(self.sections.iter().map(|section| section.derivatives(u, 2)));
+                last.set(Some(u));
+            }
+            let values = row.borrow();
+            self.blend.with_derivatives_at::<3, _>(v, |weights| {
+                let rows = self
+                    .jet_from(u, v, weights, |j, _| values[j])
+                    .expect("all sections have derivatives through second order");
+                SurfaceDerivatives::from_fn(2, |i, j| rows[i][j])
+            })
+        }
+    }
+
     /// The sections, in the order of the nodes.
     pub fn sections(&self) -> &[LoftSection] {
         &self.sections
@@ -2872,10 +2906,24 @@ impl LoftSurface {
     /// # Preconditions
     /// One weight per section at v, 1 ≤ N ≤ [`NEXT_DERIVATIVE_ORDER`] + 1. The sections are defined at u.
     pub(crate) fn jet_weighted<const N: usize>(&self, u: f64, v: f64, weights: &[[f64; N]]) -> Option<[[Vec3; N]; N]> {
+        self.jet_from(u, v, weights, |_, section| {
+            section.derivatives(u, (N - 1).min(MAX_DERIVATIVE_ORDER))
+        })
+    }
+
+    /// The weighted sum of the section derivatives at u, taking the pure u derivatives directly
+    /// from their section at a node. The caller supplies the weights at v and each section at u.
+    fn jet_from<const N: usize>(
+        &self,
+        u: f64,
+        v: f64,
+        weights: &[[f64; N]],
+        derivatives: impl Fn(usize, &LoftSection) -> [Vec3; MAX_DERIVATIVE_ORDER + 1],
+    ) -> Option<[[Vec3; N]; N]> {
         let node = self.blend.node_at(v);
         let mut sum = [[Vec3::ZERO; N]; N];
         for (j, (section, l)) in self.sections.iter().zip(weights).enumerate() {
-            let p = section.derivatives(u, (N - 1).min(MAX_DERIVATIVE_ORDER));
+            let p = derivatives(j, section);
             for (i, row) in sum.iter_mut().enumerate() {
                 let value = if i == NEXT_DERIVATIVE_ORDER {
                     section.fourth_derivative(u)?

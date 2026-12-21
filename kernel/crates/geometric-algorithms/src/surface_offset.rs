@@ -657,8 +657,15 @@ fn fit_displaced(
 ) -> Result<(NurbsSurface, f64), SurfaceOffsetError> {
     whole_over(surface, region)?;
     let failure = Cell::new(SurfaceOffsetError::NotConverged);
+    let rows = match surface {
+        Surface::Loft(loft) => Some(loft.second_derivatives_by_row()),
+        _ => None,
+    };
     let exact = |u: f64, v: f64| {
-        let at = surface.derivatives(u, v, 2);
+        let at = match &rows {
+            Some(row) => row(u, v),
+            None => surface.derivatives(u, v, 2),
+        };
         let (Some(normal), Some(forms)) = (at.normal(), at.fundamental_forms()) else {
             return Err(SolveError::Singular);
         };

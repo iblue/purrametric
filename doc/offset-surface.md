@@ -207,6 +207,10 @@ Whether a line is a kink follows from the order the base reports for it. The lof
 
 Occasion: bug report 2026-11-25-181832. Without the rule, the geodesics that move the walls for the extend ran on across the kink with the rate of the other side, and their ends were noisy by 10⁻⁴; the fit of the moved edge did not reach its accuracy (`NotConverged`), after that the measurement of the area.
 
+### Sampling a Loft
+
+When the offset needs a fit, each grid row has a single section parameter u. Cache the section points and derivatives at that u and combine them with the weights at each v in the same order as individual evaluation. At a node take the pure u derivatives from the section itself. A change of u, even below parameter resolution, starts a new row. The fit keeps one array of four vectors per section and still checks curvature at every sample.
+
 ## Costs
 
 For a realistic World: a body with 20 faces on procedural surfaces, each 100 mm long.
