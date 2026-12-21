@@ -8284,6 +8284,10 @@ impl<'s> Search<'s> {
             // A seed on a piece rebuilt at this crossing already would trace that piece again: two branches that join
             // the crossing to another one through both their zones, where every node lies within one of them.
             if out.rebuilt.iter().any(|&x| {
+                // Both ends of a loop can need rebuilding. Only a different branch can cover this one.
+                if x == b {
+                    return false;
+                }
                 let other = &branches[x];
                 classify(project(&other.curve, seed.position, other.t0, other.t1).1, self.tol) == Comparison::Within
             }) {
@@ -8347,7 +8351,9 @@ impl<'s> Search<'s> {
             if index != b && !r.closed && !at_crossing[1] {
                 out.moved.push([(b, 1), (index, 1)]);
             }
-            out.rebuilt.push(index);
+            if !out.rebuilt.contains(&index) {
+                out.rebuilt.push(index);
+            }
             for (e, q) in far {
                 if branches[index].ends[e].is_none() {
                     out.extra.push(Candidate {
@@ -10059,6 +10065,50 @@ mod tests {
         }
         assert_eq!(at.claimed(&along), vec![true; 4]);
         assert_eq!(at.claimed(&[]), vec![false; 4]);
+    }
+
+    /// The solved radius of a revolved semicircle, less than a thousandth of the resolution above
+    /// the diameter of the transverse bore.
+    const SOLVED_RADIUS: f64 = 50.00000000343208;
+
+    /// A pair of lobes crossing near the south pole. The axis of the bore moves by `shift` along y.
+    fn polar_lobes(shift: f64) -> (Surface, SurfaceIntersection) {
+        let sphere = Surface::Sphere(Sphere::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, -Vec3::Y).expect("perpendicular axes"),
+            SOLVED_RADIUS,
+        ));
+        let radius = 25.0;
+        let length = 4.0 * radius;
+        let axis = Frame::new(Vec3::new(-length, shift, -radius), Vec3::X, Vec3::Y).expect("perpendicular axes");
+        let cylinder = Surface::Cylinder(Cylinder::new(axis, radius));
+        let tol = 2.0 * TOL;
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2)),
+            uv_b: Box2::new(Vec2::new(-TAU, 0.0), Vec2::new(TAU, 2.0 * length)),
+            space: Box3::new(
+                Vec3::new(-SOLVED_RADIUS - tol, -radius - tol, -2.0 * radius - tol),
+                Vec3::new(SOLVED_RADIUS + tol, radius + tol, tol),
+            ),
+        };
+        let x = sphere
+            .intersect(&cylinder, &region, &Hints::default(), tol)
+            .expect("both lobes");
+        assert!(x.uncertain.is_empty());
+        (sphere, x)
+    }
+
+    #[test]
+    fn a_loop_rebuilt_at_both_ends_of_a_crossing_does_not_cover_itself() {
+        let (_, x) = polar_lobes(TOL);
+        assert!(x.points.iter().any(|p| p.kind == PointKind::Junction));
+        assert_eq!(x.branches.len(), 2);
+        let tol = 2.0 * TOL;
+        for tip in [Vec3::X * SOLVED_RADIUS, -Vec3::X * SOLVED_RADIUS] {
+            assert!(
+                x.branches.iter().any(|b| project(&b.curve, tip, b.t0, b.t1).1 < tol),
+                "{tip:?}"
+            );
+        }
     }
 
     #[test]
