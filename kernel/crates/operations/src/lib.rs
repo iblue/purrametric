@@ -29,6 +29,7 @@ mod band;
 mod blend;
 mod boolean;
 mod chains;
+mod convex;
 mod delete;
 mod draft;
 mod drafted;

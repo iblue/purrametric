@@ -33,12 +33,31 @@ For one concave and two convex chamfers of width w on three faces at right angle
 | two chamfers that share a face, another sharp edge at the vertex not cut | the mitre of the two | the same |
 | three chamfers of one convexity, every sharp edge at the vertex cut (a closed corner) | the triangle through the three meetings of the contact lines | the three mitres, meeting in the point of the three planes |
 | three chamfers of both convexities, every sharp edge at the vertex cut (a closed corner) | the triangle through the three meetings of the contact lines, after both rounds | the two rounds in the order of the blend (`MixedOrder`): the band of the minority runs through to the third face |
+| three such chamfers of one call, with another face in what the triangle takes away or fills | the triangle, cut off where that face stands ([below](#another-face-in-the-corner)) | as without that face |
 | three such chamfers of different calls (two Chamfer features) | each ends at what the earlier ones left, no triangle | the same |
 | four or more chamfers, every sharp edge cut | refused, `Unsupported.Vertex` | the mitres of every two neighbours |
 | three or more chamfers, another sharp edge at the vertex not cut | the mitres of every two neighbours | the same |
 | chamfers of both convexities, no closed corner | the two convexities in two rounds, in the order of the blend (`MixedOrder`) | the same |
 
 The triangle is refused (`Unsupported.Vertex`) where the corner does not have this shape after the rounds: the three faces at the vertex and the band of each chamfer between two of them are not found next to the corner, a contact line that has to run on to its meeting point is not straight or does not meet the other one, the three meeting points do not span a plane, or a band does not hold the straight edge between its two meeting points (on a cone with different offsets it is no generator).
+
+## Another face in the corner
+
+(2026-12-21, after the report 2026-12-21-221902.) Where the band of the minority runs through to the third face, the triangle takes away the pyramid over the end of that band, or fills it. Its apex is the meeting point of the contact lines on the third face, and at a slanted wall that point can lie outside the face: a wall leaning by 20° over a post of the width b loses it for a chamfer wider than b / (1 / cos 20° + tan 20°). The corner used to be closed by rerouting the loops of its six faces all the same, which gave a face whose loops cross (`Check.LoopsCross`).
+
+**Rule: the flat corner is the body with mitres less that pyramid, or with it, as far as the body goes there.** That is the general case (`Pyramid::close` in `chamfer_corner/solid.rs`): a boolean with the pyramid as a solid. The solid changes steadily with the width, also where the tip crosses the edge; ending in mitres there instead would let it jump by 2w³. Rerouting the loops stays the special case. It holds where every other face of the body lies apart from the pyramid: its box does not reach it, or it is plane and the whole pyramid lies on one side of it.
+
+| An edge of the third face that a contact line crosses before they meet | The pyramid is taken away | The pyramid is filled |
+|---|---|---|
+| convex: the third face ends there | it ends with the material; the third face falls into two | it is cut off at the plane of the face beyond, flush with it |
+| concave: a wall stands on the third face | it is cut off at the plane of the wall, which stays | it ends in the wall |
+| smooth | refused, `Unsupported.Vertex` | refused |
+
+A hole or a boss in the pyramid needs no rule of its own: the boolean leaves the hole and what stands beside it. Refused (`Unsupported.Vertex`) are a corner with a band or a third face that is not plane, a face beyond that is not plane where the pyramid has to be cut off at it, and a boolean that fails or leaves pieces.
+
+The bands gain faces in their own planes, which are merged into them and record the contact line on the third face like the one they continue, so that a local operation takes the corner out and builds it again.
+
+Tests (`chamfer_corner/tests.rs`): the general case against the special one, with the solid and the room around it trading places; the lid ending, and a wall standing on it, before the tip, each against the volume of the pyramid without its tip in closed form; the tip brought across the edge in steps down to 10⁻⁶ mm; a hole in the tip.
 
 ## Two Chamfers meeting across a crease
 
