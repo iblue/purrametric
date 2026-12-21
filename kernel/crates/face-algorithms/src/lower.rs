@@ -394,7 +394,7 @@ pub(crate) fn extended_beyond(
         end <= 1,
         "an edge is extended beyond its start (0) or its end (1), got {end}"
     );
-    let lanes: Vec<PCurve> = edge.lanes().map(|lane| lane.pcurve().clone()).collect();
+    let lanes: Vec<_> = edge.lanes().collect();
     assert!(
         lanes.len() == 2,
         "an edge extended across the end of its data has two lanes, got {}",
@@ -405,7 +405,7 @@ pub(crate) fn extended_beyond(
     // them, and the extension is laid where they lie.
     let own = grown.cloned().unwrap_or_else(|| CurveContinuation {
         curve: edge.curve().clone(),
-        pcurves: [lanes[0].clone(), lanes[1].clone()],
+        pcurves: [lanes[0], lanes[1]].map(continuation_pcurve),
     });
     let data = match &own.curve {
         Curve::Surface(on) => on.pcurve().domain(f64::NEG_INFINITY, f64::INFINITY),
@@ -430,6 +430,38 @@ pub(crate) fn extended_beyond(
     Ok(ExtendedEdge { end, reach, joined })
 }
 
+/// The PCurve used both to seed the continuation and to join the traced data to the Lane.
+/// On a plane a separately fitted PCurve can have a different degree or run past the data.
+/// Express the complete bounded intersection Curve in the plane when its height permits
+/// that conversion. Keep its knots and end limits so all three Curves join at the same parameter.
+///
+/// # Cost
+/// One shared clone for matching data. A planar conversion checks the height over the knot
+/// intervals and builds one PCurve of the same size as the intersection Curve.
+fn continuation_pcurve(lane: LaneRef<'_>) -> PCurve {
+    let curve = lane.edge().curve();
+    let original = lane.pcurve();
+    if let (Curve::Nurbs(data), Surface::Plane(plane)) = (curve, lane.face().surface())
+        && data.knots().degree() == pm_geometry::PIECE_DEGREE
+        && !data.knots().is_periodic()
+        && data.weights().is_empty()
+    {
+        let domain = data.domain(f64::NEG_INFINITY, f64::INFINITY);
+        if domain.start == Some(DomainLimit::EndOfData)
+            && domain.end == Some(DomainLimit::EndOfData)
+            && !matches!(original, PCurve::Nurbs2(pc) if pc.knots()==data.knots()
+                && pc.weights().is_empty() && pc.domain(f64::NEG_INFINITY, f64::INFINITY) == domain)
+        {
+            let (lo, hi) = data.knots().range();
+            if let Some((PCurve::Nurbs2(image), _)) = curve.in_plane(plane, lo, hi) {
+                let bounded = Arc::unwrap_or_clone(image).bounded([DomainLimit::EndOfData; 2]);
+                return PCurve::Nurbs2(Arc::new(bounded));
+            }
+        }
+    }
+    original.clone()
+}
+
 /// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
 pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
     // Only data end where nobody asked for more: a line, a circle and an ellipse go on as they are. The data of a
@@ -451,7 +483,7 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
     if a.face().id() == b.face().id() {
         return None;
     }
-    let carrier = |lane: &LaneRef<'_>| (lane.face().surface().clone(), lane.pcurve().clone());
+    let carrier = |lane: &LaneRef<'_>| (lane.face().surface().clone(), continuation_pcurve(*lane));
     let carriers = [carrier(a), carrier(b)];
     match edge.curve() {
         // The data of an intersection are continued by intersecting.

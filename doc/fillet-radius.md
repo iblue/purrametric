@@ -30,6 +30,18 @@ Check that every open end has the supports and an available wall or mitre before
 
 This costs a pass over the ends and at most four lookups in the map of candidate caps per crossing. The map and the list of walls are linear in the number of open ends. Deferring the decision on crossings can cost an extra wall intersection where the cap ultimately fails validation.
 
+## Extending an intersection on a plane
+
+The [continuation of an Edge](../kernel/crates/face-algorithms/src/lower.rs) seeds its position and derivatives from three Curves. A Lane on a plane may have been fitted independently. Its PCurve can be cubic while the intersection in space is quintic. A common endpoint and tangent alone cannot join these as consecutive spans of a single spline.
+
+| Data on the Lane | PCurve for the continuation |
+| --- | --- |
+| The knot vector, unweighted basis and bounded domain already match | Use the stored PCurve. |
+| A different fit on a plane, with the entire bounded intersection proven in the plane | Convert the control points to plane coordinates and keep the original knots and end limits. |
+| A different Surface, unbounded data or an inconclusive height check | Keep the stored PCurve and the usual join checks. |
+
+The same representation seeds the branch and joins the returned pieces. The stored Lane remains unchanged. Conversion takes a height check and one PCurve allocation proportional to the data. The [rib on a hollow wall](../kernel/parts/bugs/continue-an-intersection-across-a-refitted-planar-lane.test.toml) needs this continuation for the cap of its 1 mm Fillet.
+
 ## Where a Fillet closes against an earlier round
 
 The last section of the moving ball need not pass through the Vertex at the guide parameter of that Vertex. In particular, the ball can move obliquely to the guide near a tangent end. The [section search](../kernel/crates/operations/src/blend/trace.rs) uses the signed distance from the Vertex to the section plane, positive toward the interior of the Edge.
@@ -42,7 +54,7 @@ The last section of the moving ball need not pass through the Vertex at the guid
 
 The distance trimmed off the guide creates no new Edge. The closing Edge itself must satisfy the minimum size test. At its fixed end use the largest distance to the contact Curve and the two lifted PCurves, bounded below by the contact and Vertex tolerances. The extra cost is two Surface evaluations at a closing Edge. The plane search uses the same bounded bracket and bisection as for a longer trim.
 
-When two events on a spring belong to one corner, removing the intervening Curve requires a separate check. An interval whose arc length plus the smaller endpoint distance fits in the corner is contained in its tolerance ball. An unresolved length or a longer interval keeps the Curve. This costs a length measurement only for a return to the same corner. The [drafted rib](../kernel/parts/bugs/close-a-rib-fillet-at-the-end-of-two-earlier-rounds.test.toml) has two short closing Edges between earlier rounds.
+When two events on a spring belong to one corner, removing the intervening Curve requires a separate check. An interval whose arc length plus the smaller endpoint distance fits in the corner is contained in its tolerance ball. An unresolved length or a longer interval keeps the Curve. A chord to the endpoint or midpoint can rule this out before measuring the arc length. The [drafted rib](../kernel/parts/bugs/close-a-rib-fillet-at-the-end-of-two-earlier-rounds.test.toml) has two short closing Edges between earlier rounds.
 
 ## A cap on the continuation of an earlier Fillet
 

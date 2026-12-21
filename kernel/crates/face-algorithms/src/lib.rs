@@ -1218,7 +1218,9 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// # Cost
     /// The continuation up to `reach`: for an intersection its branch (traced once per continuation and end) and the
-    /// joins of the three curves; for a contact curve the chunks its blend lacks and the fits over the whole range.
+    /// joins of the three curves. A separately fitted planar Lane can require a height check and a
+    /// conversion over the original knot intervals. A contact curve adds the chunks its blend lacks
+    /// and fits over the whole range.
     fn extended_beyond(
         self,
         continuation: &dyn Continuation,
@@ -1243,8 +1245,9 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// # Cost
     /// The domain of the curve; clones of the curve, of the curves of the lanes and of the surfaces (shared); for a
-    /// curve on a blend surface whose data end, four exact cross sections at most. Nothing is traced or fitted before
-    /// it is asked.
+    /// curve on a blend surface whose data end, four exact cross sections at most. For a separately
+    /// fitted planar Lane of a bounded intersection, a height check over the knot intervals and
+    /// conversion of the control points into plane coordinates. Tracing starts on demand.
     fn continuation(self) -> Option<Arc<dyn Continuation>>;
 
     /// The parameter of the point of the edge nearest to `point`, over the range of the edge, and the distance

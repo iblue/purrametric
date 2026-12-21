@@ -17371,6 +17371,35 @@ mod tests {
     }
 
     #[test]
+    fn a_planar_lane_fitted_separately_does_not_limit_an_intersection_at_either_end() {
+        let mut world = World::new();
+        let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
+        let e = world.edge(edge);
+        let plane = e
+            .lanes()
+            .find(|lane| matches!(lane.face().surface(), Surface::Plane(_)))
+            .expect("one wall of the cut is planar");
+        let (fitted, _) = e
+            .curve()
+            .pcurve_on(plane.face().surface(), lo, hi, false)
+            .expect("the intersection lies in the cutting plane");
+        assert_ne!(plane.pcurve(), &fitted);
+        let lane = plane.id();
+        world.lane_mut(lane).set_pcurve(fitted.clone());
+        let e = world.edge(edge);
+        let continuation = e.continuation().expect("the intersection has two supports");
+        let step = (hi - lo) / 4.0;
+        let before = e
+            .extended_beyond(continuation.as_ref(), 0, lo - step, None)
+            .expect("the intersection reaches past the first end");
+        let both = e
+            .extended_beyond(continuation.as_ref(), 1, hi + step, Some(&before.joined))
+            .expect("the same intersection reaches past the other end");
+        on_the_faces_of(&world, edge, &both.joined, (lo - step, hi + step));
+        assert_eq!(world.lane(lane).pcurve(), &fitted);
+    }
+
+    #[test]
     fn an_edge_of_data_is_extended_across_the_ends_of_its_data_by_its_continuation() {
         // At each end the extended curves are the curves of the edge over the data and the continuation beyond, on
         // the surfaces of both faces up to the reach. Within the data the curve is its own extension, and asking to

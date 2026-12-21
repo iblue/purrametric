@@ -1,0 +1,12 @@
+description = "Round the rib where it meets the hollow wall. Extend the intersection past the end of a separately fitted planar PCurve."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 124
+edges = 299
+vertices = 179
+genus = 5
+volume = 58079.65480531931
+area = 59220.63957006435
+centroid = [-0.09430380640539582, -22.669618070936913, 18.791886053403353]

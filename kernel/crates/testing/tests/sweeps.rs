@@ -1025,6 +1025,30 @@ fn the_contact_beside_a_tangent_end_keeps_the_same_faces_as_its_radius_changes()
 }
 
 #[test]
+fn the_fillet_of_a_drafted_rib_closes_at_both_earlier_rounds_across_the_nominal_radius() {
+    // One millimetre closes beside an earlier round. Vary that radius by a tenth on each side.
+    const RADIUS: f64 = 1.0;
+    const STEP: f64 = RADIUS / 10.0;
+    // A further half radius leaves two distinct closing Edges.
+    const RADII: [f64; 4] = [RADIUS - STEP, RADIUS, RADIUS + STEP, RADIUS + RADIUS / 2.0];
+    // The 131 original Faces and thirteen Faces of the new Fillet.
+    const FACES: u32 = 144;
+    let test = part_test("bugs/close-a-rib-fillet-at-the-end-of-two-earlier-rounds");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 8", &RADII)
+        .expect("the eighth Fillet joins the two earlier rounds");
+    assert_builds_following(&points, 1, Volume::Falls);
+    // At the upper adjacent radius a single planar cap replaces two blend Faces.
+    assert_faces(&points, |r| {
+        if pm_numerics::equal_exact(&r, &(RADIUS + STEP), "an unchanged sample of the input radii") {
+            FACES - 1
+        } else {
+            FACES
+        }
+    });
+}
+
+#[test]
 fn the_grip_round_ends_at_the_parting_plane_as_its_contacts_turn_back_beyond_it() {
     // The saved radius, the next two whole millimetres and a larger round whose two contacts
     // intersect again on the far side of the barrel if extended past the plane.
