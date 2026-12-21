@@ -10,6 +10,21 @@ A reference names an object of an earlier state; resolving it relates its name t
 
 `Name::relate` is not changed by the index. The keys and the query are taken of the root of a name (every link stripped, also the links of embedded names), as the old roots were: `relate` compares the stems first and the links only where the stems are not `Disjoint`, so a link never makes two names related that their roots are not. One place compares the names themselves differently from their roots: a vertex takes the merged objects around it apart, but a merged object that carries a link (a piece of a merged face) stays one object there, while its root is merged again. The query of a vertex therefore asks for a merged object around it through any of its parts, which holds in both cases (see the cases below).
 
+## Coincident members on different Bodies
+
+The feature assigns names before the index records them. A group of same-named Faces, Edges or Vertices normally takes its distinguishing names from immediate neighbours. Names common to every member and names already marked ambiguous carry no information. For equal neighbourhoods the bounding boxes in the feature frame give the order. The order of IDs cannot establish a reference to coincident members.
+
+Two Bodies can share a geometric boundary. For example, a cut through a circular join can leave one copy of the ring on each Body. Neither ring has end Vertices, and their boxes agree. Two independently extruded sheets can also contain coincident Faces. Use the Face names of their respective Bodies as a second neighbourhood in these cases. The Body names themselves may still depend on the names being assigned. All neighbourhoods use the names at the beginning of the naming step.
+
+| Evidence | Assignment |
+|---|---|
+| Local names and boxes distinguish the group | Keep the local keys. |
+| All members belong to one Body | Keep unresolved members ambiguous. |
+| Different Bodies, with distinguishing Face names | Recompute the unresolved keys with those names, excluding shared and ambiguous names. Accept the ranking only if it resolves at least one member and preserves every previously reliable key. |
+| No improvement or a change to an already reliable key | Keep the local keys and refuse references to the remaining ambiguous members. |
+
+The ordinary path scans the m keys once. Only an unresolved group across Bodies needs another ranking. Gathering the Body neighbourhoods scans the Faces of the World per member. Sorting and comparing up to F Face names per Body costs O(m F log F) time and O(m F) temporary space in addition to ranking. The index and the stored link format are unchanged.
+
 ## The keys of a name
 
 A key is a path from the name down to one of its leaves, written as the steps it passes and the leaf it ends at, and stored as its hash (`NameKey`, 64 bits). The steps and leaves:

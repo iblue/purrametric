@@ -1,0 +1,37 @@
+description = "Extrude a region and an open profile as separate sheets. Extend the rectangular sheet, then delete its overlapping Face. Keep the Face on the open sheet."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 12
+vertices = 10
+genus = 0
+area = 11472.750776213463
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 5906.8956370195265
+
+[[bodies]]
+name = "Extrude 4 · Body() ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 6 / Line 4), Extrude 4 · Side(Sketch 6 / Line 1) ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 6 / Line 4))›, Extrude 4 · Side(Sketch 6 / Line 2) ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 6 / Line 4))›, Extrude 4 · Side(Sketch 6 / Line 3) ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 6 / Line 4))›)›"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 15227.372245129547
+
+[[bodies]]
+name = "Extrude 4 · Body() ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 6 / Line 1) ‹Extrude 4: Twin›, Extrude 4 · Side(Sketch 6 / Line 2) ‹Extrude 4: Twin›, Extrude 4 · Side(Sketch 6 / Line 3) ‹Extrude 4: Twin›)›"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 4818.788685167577

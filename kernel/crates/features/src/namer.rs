@@ -31,8 +31,9 @@
 //! step, without what all members share, without ambiguous names, the smallest
 //! [`pm_naming::NAME_AROUND_LIMIT`]), and where it does not tell members apart, the **location** (the rank by the
 //! bounding box in the coordinate system of the location, lexicographically by min and max, numbers within the slack
-//! of a box counting as the same place, see [`SplitGroup::ranked`]). Members whose boxes agree within the linear
-//! resolution are marked ambiguous: nothing tells them apart reliably, so references to them are not allowed.
+//! of a box counting as the same place, see [`SplitGroup::ranked`]). For members that remain ambiguous on
+//! different Bodies, the Faces of those Bodies can distinguish them. Members that still have no reliable
+//! distinction cannot be referenced.
 //!
 //! A piece keeps its key as long as it borders the same objects, wherever it moves: the neighbourhood does not depend
 //! on dimensions. The location is ranked by bounding boxes in space, where pieces on periodic surfaces and opposite
@@ -99,6 +100,78 @@ impl Namer {
         Trace::span(Span::Naming, Module::Features, || finish(ctx))
     }
 
+    /// The reliable names present in some but not all neighbourhoods.
+    ///
+    /// # Preconditions
+    /// Each neighbourhood is sorted and free of duplicates. The group has at least two members.
+    fn evidence(around: &[Vec<Name>]) -> Vec<Evidence> {
+        let common: Vec<Name> = around[0]
+            .iter()
+            .filter(|n| around[1..].iter().all(|a| a.binary_search(n).is_ok()))
+            .cloned()
+            .collect();
+        around
+            .iter()
+            .map(|a| {
+                Evidence::around(
+                    a.iter()
+                        .filter(|n| common.binary_search(n).is_err() && !n.is_ambiguous())
+                        .cloned()
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// Resolve coincident members on different Bodies by their Bodies' other Faces. A Body's own
+    /// name can depend on the names being assigned. Its current Face names are available together
+    /// at the start of this step. Keep every key that already distinguished its member.
+    ///
+    /// # Cost
+    /// O(m) for m members when all keys are reliable. Otherwise collect the Face neighbourhoods
+    /// of the owning Bodies and rank the group once more.
+    fn with_body_context(state: &State, members: &[Located], local: SplitGroup) -> SplitGroup {
+        if local.keys().iter().all(|key| !key.ambiguous) {
+            return local;
+        }
+        let world = state.world();
+        let mut bodies = Vec::with_capacity(members.len());
+        for &member in members {
+            let face = match member {
+                Located::Face(id) => Some(world.face(id)),
+                Located::Edge(id) => world.edge(id).faces().next(),
+                Located::Vertex(id) => world.vertex(id).faces().next(),
+                _ => None,
+            };
+            let Some(face) = face else {
+                return local;
+            };
+            bodies.push(face.body().id());
+        }
+        if bodies.iter().all(|b| *b == bodies[0]) {
+            return local;
+        }
+        let around: Vec<_> = bodies
+            .into_iter()
+            .map(|b| Self::around_of(state, Located::Body(b)))
+            .collect();
+        let mut evidence = Self::evidence(&around);
+        for (key, value) in local.keys().iter().zip(&mut evidence) {
+            if !key.ambiguous {
+                value.clone_from(&key.evidence);
+            }
+        }
+        let candidate = SplitGroup::ranked(evidence, local.boxes().to_vec());
+        let mut improved = false;
+        for (before, after) in local.keys().iter().zip(candidate.keys()) {
+            if !before.ambiguous && before != after {
+                return local;
+            }
+            improved |= before.ambiguous && !after.ambiguous;
+        }
+        if improved { candidate } else { local }
+    }
+
     /// Distinguishes a group of same-named objects and returns their new names, in the order of `members`.
     /// `kept[i]`: `members[i]` is an original that keeps its name (a newcomer beside an original); it enters the keys
     /// of the others but gets no link itself, its entry in the result is `base`. The links name the feature as its
@@ -110,33 +183,21 @@ impl Namer {
     ///
     /// # Cost
     /// The neighbourhood and the box of every member, O(members²) comparisons of evidence.
+    /// For an unresolved group across Bodies, an additional scan of the Faces of the World per
+    /// member and O(members · F log F) time and O(members · F) space for up to F Faces per Body.
     pub fn distinguish(ctx: &Regeneration<'_>, base: &Name, members: &[Located], kept: &[bool]) -> Vec<Name> {
         assert!(members.len() >= 2, "a group has at least two members");
         assert_eq!(members.len(), kept.len(), "kept has one entry per member");
         let state = ctx.state();
         let around: Vec<Vec<Name>> = members.iter().map(|&m| Namer::around_of(state, m)).collect();
-        let common: Vec<Name> = around[0]
-            .iter()
-            .filter(|n| around[1..].iter().all(|a| a.contains(n)))
-            .cloned()
-            .collect();
-        let evidence: Vec<Evidence> = around
-            .iter()
-            .map(|a| {
-                Evidence::around(
-                    a.iter()
-                        .filter(|n| !common.contains(n) && !n.is_ambiguous())
-                        .cloned()
-                        .collect(),
-                )
-            })
-            .collect();
+        let evidence = Self::evidence(&around);
         let frame = state.frame_of(base);
         let boxes: Vec<Box3> = members
             .iter()
             .map(|&m| state.box_of(m, &frame).expect("objects of the topology have a box"))
             .collect();
-        let group = Arc::new(SplitGroup::ranked(evidence, boxes));
+        let local = SplitGroup::ranked(evidence, boxes);
+        let group = Arc::new(Self::with_body_context(state, members, local));
         let keys = group.keys().to_vec();
         let existed = ctx.input().locate(base).is_some_and(|l| l.kind() == members[0].kind());
         let kind = if !kept.iter().any(|&k| k) && existed {
