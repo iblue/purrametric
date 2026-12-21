@@ -1,0 +1,12 @@
+description = "Tilt the opening of a hollow Loft by twelve degrees without losing the existing rounds."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 19
+edges = 44
+vertices = 28
+genus = 0
+volume = 206142.5676787599
+area = 41779.03796219941
+centroid = [7.26287663354738, -0.000000000040153409769637944, 21.02415129509483]

@@ -1,0 +1,12 @@
+description = "Move the inner cap by 13 mm across the opening of a rounded Loft and retain both portions of the split wall."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 20
+edges = 47
+vertices = 30
+genus = 0
+volume = 281604.97044580465
+area = 38022.34753276976
+centroid = [0.6309530907505221, -0.000000000015991810243784453, 21.17471956800075]

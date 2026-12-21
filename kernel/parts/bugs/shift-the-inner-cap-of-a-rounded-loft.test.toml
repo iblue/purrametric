@@ -1,0 +1,12 @@
+description = "Move the inside planar end of a hollow Loft back by 2 mm while keeping the neighboring round."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 27
+edges = 64
+vertices = 40
+genus = 0
+volume = 154065.31928928077
+area = 41488.79411971592
+centroid = [-4.464746535608651, 0.000000000037806415830147284, 22.350006231153984]

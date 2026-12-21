@@ -1228,7 +1228,8 @@ impl Work {
 
 /// The sharp vertex at the vertex `p` of a contact curve on support `on` of a blend whose largest size is `size`: where
 /// the curve of the one edge outside the blends that ends at `p` on `on` meets the surface of the other support,
-/// `beyond`, nearest `p` along it, on either side of `p` within the reach. Beyond `p` the edge grows there
+/// `beyond`, on either side of `p` within the reach. Both contacts use the same reference Point
+/// `middle` to select the nearest intersection. Beyond `p` the Edge grows there
 /// ([`Growth`]): the blend cut it back. Inside the edge it is cut back there ([`Work::cuts`]), split at the sharp
 /// vertex ([`World::split_edge`]), and the piece from there to `p` goes with the blend: the blend made it longer, as a
 /// face that caps a concave blend takes the end of the blend into it. `Some(None)` where no such edge ends at `p`, as
@@ -1247,6 +1248,7 @@ fn sharp_vertex(
     p: VertexId,
     (on, beyond): (FaceId, FaceId),
     size: f64,
+    middle: Vec3,
 ) -> Option<Option<VertexId>> {
     let arrivals: Vec<EdgeId> = world
         .vertex(p)
@@ -1316,19 +1318,28 @@ fn sharp_vertex(
         .curve()
         .intersect_surface_knowing(other.surface(), own, region, tol, &[], &|| None)
         .ok()?;
-    let from_p = |t: f64| (t - t_p).abs();
-    let (hit, cut) = hits
+    // At a band end, distance to the midpoint orders the sum of the squared
+    // displacements from both contacts. The parameter scales of the Edges need not agree.
+    let candidates = hits
         .points
         .iter()
         .map(|h| (h, false))
-        .chain(inside.points.iter().map(|h| (h, true)))
-        .min_by(|(a, _), (b, _)| {
-            compare_exact(
-                from_p(a.t),
-                from_p(b.t),
-                "the parameters of the hits of one curve on a surface: the nearest of a list is any exact order",
-            )
-        })?;
+        .chain(inside.points.iter().map(|h| (h, true)));
+    let (hit, cut) = candidates.clone().min_by(|(a, _), (b, _)| {
+        compare_exact(
+            middle.dist(a.position),
+            middle.dist(b.position),
+            "the least stored distance before checking all ties within the contact tolerance",
+        )
+    })?;
+    let distance = middle.dist(hit.position);
+    for (other, _) in candidates {
+        if compare_with_tolerance(middle.dist(other.position), distance, 2.0 * tol) == Comparison::Within
+            && !other.position.coincides(hit.position, 2.0 * tol)
+        {
+            return None;
+        }
+    }
     let (position, t) = (hit.position, hit.t);
     let at_p = world.vertex(p).point().coincides(position, 2.0 * tol);
     if at_p {
@@ -1482,8 +1493,10 @@ fn sharp_ends(
     for (i, &(face, _, vertices)) in ends.iter().enumerate() {
         let round = &rounds[&face];
         let [s0, s1] = round.supports;
+        let [a, b] = vertices.map(|v| world.vertex(v).point());
+        let middle = (a + b) * 0.5;
         for (p, sides) in [(vertices[0], (s0, s1)), (vertices[1], (s1, s0))] {
-            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.size).ok_or(face)? {
+            if let Some(vertex) = sharp_vertex(world, work, out, p, sides, round.size, middle).ok_or(face)? {
                 found(i, vertex, face)?;
             }
         }
@@ -1504,7 +1517,9 @@ fn sharp_ends(
                     if !lies_on(world, p, on) {
                         continue;
                     }
-                    if let Some(vertex) = sharp_vertex(world, work, out, p, (on, beyond), round.size).ok_or(f)? {
+                    if let Some(vertex) =
+                        sharp_vertex(world, work, out, p, (on, beyond), round.size, world.vertex(p).point()).ok_or(f)?
+                    {
                         found(i, vertex, f)?;
                     }
                 }
@@ -1758,8 +1773,15 @@ impl SharpRun {
 /// One intersection of the two surfaces within the reach of the blend; the paths between the two vertices through
 /// its branches, per path two derivatives and per branch one projection of a point onto it.
 fn sharp_run(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> Option<SharpRun> {
+    sharp_run_in(world, round, ends, SHARP_EDGE_REACH * round.size)
+        .or_else(|| sharp_run_in(world, round, ends, 2.0 * round.size))
+}
+
+/// Search the supports up to `reach` past their bounds. A failed search leaves the World unchanged.
+/// The local reach spans a diameter of the largest section, excluding distant continuations
+/// of the supports. The recovered path still has to meet both ends and run with the band.
+fn sharp_run_in(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>, reach: f64) -> Option<SharpRun> {
     let [a, b] = round.supports.map(|s| world.face(s));
-    let reach = SHARP_EDGE_REACH * round.size;
     let tol = larger_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance());
     let search = SearchRegion {
         uv_a: a.surface().grown_range(a.uv_box(), reach),
