@@ -1474,6 +1474,11 @@ impl Sketch {
                     continuous(curve_a, curve_b)
                 }
                 G::Concentric { a, b } | G::EqualRadius { a, b } => round(a).and(round(b)),
+                G::Midpoint { curve, .. } | G::PointOnCurve { curve, .. }
+                    if matches!(kind(curve), EntityGeometry::Point(_)) =>
+                {
+                    Ok(())
+                }
                 // The curves whose middle the solver holds: a line, an arc, and a fixed curve with ends, whose middle
                 // by its length is found here as the solver finds it.
                 G::Midpoint { curve: c, .. } => match kind(c) {

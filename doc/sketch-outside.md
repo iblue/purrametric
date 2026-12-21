@@ -15,7 +15,8 @@ A point of the sketch lies where a curve outside the sketch starts or ends, e.g.
 | Object outside | Image | Relations |
 |---|---|---|
 | vertex, point of an earlier sketch (end, center, fit point, origin) | point | like a point of the sketch that does not move |
-| edge or curve on a line | line | like a line |
+| Edge or Curve on a line with distinct projected ends | line | like a line |
+| Curve whose projection is one point | point entity with the name of the projected Curve, retaining the two endpoint references of an open Curve | both point on Curve and midpoint hold all coordinates at the projected point |
 | on a circle | circle, arc, ellipse or segment, depending on position | like a circle or arc |
 | on an ellipse | ellipse or segment | point on curve |
 | B-spline (an edge) | a point or a line where its image lies within the tolerance of one (a curve seen edge-on, as a conic), else a fixed curve of its image, or one per arc where its image folds (below) | like a point or a line, or, of the fixed curve, point on curve, a point in its middle (where it halves its length) and tangency of a line, an arc or the end of a spline at a point held on it (see [space-curves.md](space-curves.md), principles 12 and 13); their points count according to the first row |

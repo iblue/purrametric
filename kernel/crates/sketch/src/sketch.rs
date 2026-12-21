@@ -608,6 +608,19 @@ impl Sketch {
         }
     }
 
+    /// Includes a newly named Point entity in the analysis. It adds no unknown or equation and is
+    /// determined exactly when its point is. A change to the points themselves requires a fresh analysis.
+    ///
+    /// # Cost
+    /// Two binary searches and at most one insertion in the sorted names.
+    pub(crate) fn analyze_point_entity(&mut self, name: &Name, point: SketchPointId) {
+        if self.analysis.is_determined(&self.point(point).name)
+            && let Err(i) = self.analysis.determined.binary_search(name)
+        {
+            self.analysis.determined.insert(i, name.clone());
+        }
+    }
+
     /// Replaces the analysis, after a structural change was solved.
     pub(crate) fn set_analysis(&mut self, analysis: SketchAnalysis) {
         self.analysis = analysis;

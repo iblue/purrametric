@@ -10397,6 +10397,55 @@ fn sketch_beside_a_rectangle(ui: &mut Ui) -> SketchView {
 }
 
 #[test]
+fn an_arc_end_can_lie_on_a_line_seen_end_on_or_on_its_middle() {
+    for midpoint in [false, true] {
+        let mut ui = Ui::new();
+        let rectangle = sketch_beside_a_rectangle(&mut ui);
+        let x = |name| {
+            rectangle
+                .points
+                .iter()
+                .find(|p| p.name == name)
+                .expect("a corner")
+                .position[0]
+        };
+        let side = rectangle
+            .entities
+            .iter()
+            .find(|e| {
+                matches!(e.geometry,
+            EntitySpec::Line {start,end} if x(start)==20.0 && x(end)==20.0)
+            })
+            .expect("the side along y");
+        let mut ops = arc_through([30.0, 10.0, 0.0]);
+        ops[0] = SketchOp::AddPoint {
+            position: [18.0, 1.0, 0.0],
+        };
+        let (arc, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+        let start = arc.created[0][0];
+        let point = SketchRef::Name { name: start };
+        let curve = SketchRef::Name { name: side.name };
+        let constraint = if midpoint {
+            ConstraintSpec::Midpoint { point, curve }
+        } else {
+            ConstraintSpec::PointOnCurve { point, curve }
+        };
+        let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+            ops: vec![SketchOp::AddConstraint { constraint }],
+        }));
+        assert_eq!(drawn.derivations.len(), 1);
+        assert_eq!(drawn.created[0].len(), 1, "a constraint that can be removed");
+        let p = drawn.points.iter().find(|p| p.name == start).expect("the arc start");
+        assert!(
+            (p.position[0] - 20.0).abs() < pm_numerics::LINEAR_RESOLUTION
+                && p.position[1].abs() < pm_numerics::LINEAR_RESOLUTION,
+            "{:?}",
+            p.position
+        );
+    }
+}
+
+#[test]
 fn the_lines_of_an_earlier_sketch_offer_their_middles_to_a_sketch_in_another_plane() {
     let mut ui = Ui::new();
     let rectangle = sketch_beside_a_rectangle(&mut ui);

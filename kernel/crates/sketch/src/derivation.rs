@@ -437,8 +437,8 @@ impl Sketch {
     ///
     /// The solve treats the sketch as it was before as the state before the change: fixed points stay where they were
     /// and signs keep the sides of the points (see the system of equations), so that a derivation that moves with the
-    /// model takes what is dimensioned to it along. The analysis is redone if a derivation added or removed an
-    /// object, and stays that of the last structural change otherwise.
+    /// model takes what is dimensioned to it along. Adding a Point entity for an existing point extends
+    /// the analysis directly. Other additions and removals require a new analysis.
     ///
     /// # Preconditions
     /// `derived` has one entry per derivation, each with the invariants of [`Derived`].
@@ -627,8 +627,12 @@ impl Sketch {
                     existing
                 }
                 None => {
-                    changed = true;
                     let name = derivation.yielded_name(&e.key);
+                    if let EntityGeometry::Point(target) = &geometry {
+                        self.analyze_point_entity(&name, target.point);
+                    } else {
+                        changed = true;
+                    }
                     let entity = self.insert_checked_entity(name, geometry, derivation.construction)?;
                     self.set_entity_derivation(entity, id);
                     entity
@@ -973,6 +977,21 @@ mod tests {
         assert_eq!(end.derivation, None);
         assert!(end.position.coincides(Vec3::new(10.0, 0.0, 0.0), SOLVED));
         assert_eq!(end.name.to_text(), "Sketch 1 / SketchPoint 3");
+    }
+
+    #[test]
+    fn naming_an_existing_projected_point_gives_the_same_analysis_as_a_full_solve() {
+        let mut derived = segment(Vec3::ZERO, Vec3::ZERO);
+        derived.entities.clear();
+        let (sketch, _) = build(&[convert(derived.clone())]);
+        derived.entity(
+            projected(3),
+            EntityGeometry::Point(crate::entity::PointEntity { point: 0 }),
+        );
+        let updated = sketch.with_derived(&[derived]).expect("the same projected points");
+        let (_, point) = updated.entities().next().expect("the projected Point entity");
+        assert!(updated.analysis().is_determined(&point.name));
+        assert_eq!(updated.analysis(), &crate::analysis::analyze_stored(&updated));
     }
 
     #[test]

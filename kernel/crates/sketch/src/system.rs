@@ -1438,10 +1438,10 @@ impl Builder<'_> {
         }
     }
 
-    /// Two points, of which `a` and `b` are the columns of the x coordinate, on a parallel to `axis`: their other
-    /// coordinates equal, one row in the plane, two in space.
-    fn along(&mut self, owner: ConstraintId, a: usize, b: usize, axis: Axis) {
-        for other in Axis::ALL[..self.dimension].iter().filter(|&&k| k != axis) {
+    /// Match the coordinates of two points starting at columns `a` and `b`. A parallel to an axis
+    /// leaves that coordinate free. Incidence with a point matches all coordinates.
+    fn align(&mut self, owner: ConstraintId, a: usize, b: usize, free: Option<Axis>) {
+        for other in Axis::ALL[..self.dimension].iter().filter(|&&k| Some(k) != free) {
             let k = other.index();
             self.push(
                 Some(owner),
@@ -1897,24 +1897,29 @@ impl Builder<'_> {
     fn constraint(&mut self, id: ConstraintId, constraint: &Constraint<SketchPointId, EntityId>) {
         use GeometricConstraint as G;
         use ValueConstraint as V;
+        if let Some((point, entity)) = constraint.held_on_curve()
+            && let EntityGeometry::Point(target) = self.geometry(entity)
+        {
+            return self.align(id, self.column(point), self.column(target.point), None);
+        }
         let owner = Some(id);
         let equation = match constraint {
             Constraint::Geometric(g) => match *g {
                 G::HorizontalLine { line } => {
                     let l = self.line(line);
-                    return self.along(id, l.start, l.end, Axis::X);
+                    return self.align(id, l.start, l.end, Some(Axis::X));
                 }
-                G::HorizontalPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::X),
+                G::HorizontalPoints { a, b } => return self.align(id, self.column(a), self.column(b), Some(Axis::X)),
                 G::VerticalLine { line } => {
                     let l = self.line(line);
-                    return self.along(id, l.start, l.end, Axis::Y);
+                    return self.align(id, l.start, l.end, Some(Axis::Y));
                 }
-                G::VerticalPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::Y),
+                G::VerticalPoints { a, b } => return self.align(id, self.column(a), self.column(b), Some(Axis::Y)),
                 G::DepthLine { line } => {
                     let l = self.line(line);
-                    return self.along(id, l.start, l.end, Axis::Z);
+                    return self.align(id, l.start, l.end, Some(Axis::Z));
                 }
-                G::DepthPoints { a, b } => return self.along(id, self.column(a), self.column(b), Axis::Z),
+                G::DepthPoints { a, b } => return self.align(id, self.column(a), self.column(b), Some(Axis::Z)),
                 G::PointOnPlane { point, plane } => self.on_plane(self.column(point), plane),
                 G::LineOnPlane { line, plane } => {
                     let l = self.line(line);

@@ -173,7 +173,8 @@ pub enum GeometricConstraint<P, E> {
         b: E,
     },
     /// A point in the middle of a curve with two ends: where the curve halves its length. A line (the mean of its
-    /// ends), an arc (at half its opening angle) or a fixed curve with ends.
+    /// ends), an arc (at half its opening angle) or a fixed curve with ends. For a curve projected to a
+    /// point entity, the point itself.
     Midpoint {
         /// The point.
         point: P,
@@ -190,6 +191,7 @@ pub enum GeometricConstraint<P, E> {
         line: E,
     },
     /// A point on a curve: on the straight line through a line, on the circle of a circle or an arc.
+    /// On a curve projected to a point entity, the point itself.
     PointOnCurve {
         /// The point.
         point: P,

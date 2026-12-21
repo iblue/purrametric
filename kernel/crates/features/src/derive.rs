@@ -14,7 +14,7 @@
 //! so that two edges that meet at a vertex share the point there; a point without a source point (the centre and the
 //! middle of an arc of an edge, the ends of the semi-axes of an ellipse, the outermost points of a conic or a
 //! B-spline seen edge-on) is keyed by its role and the curve. A vertex or a point of another sketch becomes a point.
-//! A line along the normal becomes the points of its ends, nothing more.
+//! A curve seen end on keeps the points of its ends and its own name on a point entity at their image.
 //!
 //! A region of another sketch stands, as a face does, for its edges: the pieces of the entities on its loops, loop by
 //! loop, each projected as the piece it is (an arc of a circle, a line between the nodes of the regions). A piece is
@@ -80,8 +80,8 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::{
     ArcEntity, CircleEntity, CurveOnFaces, DerivationKind, Derived, DerivedAlias, DerivedKey, EllipseEntity,
-    EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, Region, SketchError,
-    SketchPointId, SketchSegment, SketchSpace, SnapCurve, SourcePoints,
+    EllipticalArcEntity, EntityGeometry, EntityId, FixedCurveEntity, FixedPlaneEntity, LineEntity, PointEntity, Region,
+    SketchError, SketchPointId, SketchSegment, SketchSpace, SnapCurve, SourcePoints,
 };
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, VertexId, VertexRef};
 
@@ -265,12 +265,16 @@ impl Yield<'_> {
         };
         let key = source.key.clone();
         match (image, &source.ends) {
-            (Flattened::Point(_), Some([a, b])) => {
-                self.point(a.0.clone(), a.1);
-                self.point(b.0.clone(), b.1);
-            }
-            (Flattened::Point(at), None) => {
-                self.point_at(source.center.clone(), at);
+            (Flattened::Point(at), ends) => {
+                let point = match ends {
+                    Some([a, b]) => {
+                        let first = self.point(a.0.clone(), a.1);
+                        self.point(b.0.clone(), b.1);
+                        first
+                    }
+                    None => self.point_at(source.center.clone(), at),
+                };
+                self.entity(key, EntityGeometry::Point(PointEntity { point }));
             }
             // A line between the points at its ends; a conic seen edge-on between its outermost points.
             (Flattened::Segment(..), Some([a, b])) if matches!(source.curve, Curve::Line(_)) => {
@@ -963,8 +967,7 @@ impl State {
 
     /// The edges of this state and the curves of its shown sketches as curves a pointer in a sketch snaps to: each
     /// projected into the plane z = 0 of `frame` as `Convert` projects it, named by the edge or the entity. A curve whose
-    /// image no entity of a sketch can hold offers nothing, and neither does one seen as a point: a pointer has no
-    /// reference to take from it.
+    /// image no entity of a sketch can hold offers nothing. A Curve seen as a point offers no Curve snaps.
     ///
     /// Of a sketch, the entities the model view draws: those that are no construction geometry and no point entity, of
     /// the sketches that are not hidden.
@@ -1009,11 +1012,17 @@ impl State {
             let Ok(derived) = projection(vec![source], frame) else {
                 continue;
             };
-            curves.extend(derived.entities.iter().map(|entity| SnapCurve {
-                name: name.clone(),
-                geometry: entity.geometry.map(|&point| derived.points[point].position),
-                source: Some(points),
-            }));
+            curves.extend(
+                derived
+                    .entities
+                    .iter()
+                    .filter(|entity| !matches!(entity.geometry, EntityGeometry::Point(_)))
+                    .map(|entity| SnapCurve {
+                        name: name.clone(),
+                        geometry: entity.geometry.map(|&point| derived.points[point].position),
+                        source: Some(points),
+                    }),
+            );
         }
         curves
     }
