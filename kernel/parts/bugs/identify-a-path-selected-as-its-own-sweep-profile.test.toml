@@ -1,0 +1,16 @@
+description = "The selected Region is bounded by the very same four arcs as the circular Sweep path. Identify the conflicting selection."
+
+[fails]
+feature = "Sweep 1"
+error = "Parameter.ProfileIsPath"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 38
+edges = 82
+vertices = 46
+genus = 4
+volume = 72707.34254539192
+area = 31857.556573534588
+centroid = [-0.0496686620841889, 1.319897363087453, 31.28825520484666]

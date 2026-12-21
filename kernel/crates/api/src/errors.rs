@@ -381,6 +381,9 @@ impl Coded for SubdFailure {
 impl Coded for ParameterError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
+            ParameterError::ProfileIsPath(region) => {
+                data.segment("ProfileIsPath").objects([region]);
+            }
             ParameterError::ProfileInSpace(sketch) => {
                 data.segment("ProfileInSpace").objects([sketch]);
             }

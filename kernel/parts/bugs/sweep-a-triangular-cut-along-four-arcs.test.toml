@@ -1,0 +1,12 @@
+description = "Select the triangular Region in the normal plane to cut the same Body along a circular path."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 39
+edges = 83
+vertices = 46
+genus = 4
+volume = 72649.8789955301
+area = 31788.817178183006
+centroid = [-0.04967455377371087, 1.3206902197759889, 31.312769874358718]

@@ -1810,6 +1810,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das gerade Profil verläuft längs des Pfads oder der Richtung. Wählen Sie ein Profil, das quer dazu liegt.',
   'error.Parameter.ProfileWithoutSide':
     'Die Kurven des Profils umschließen keine Fläche und geben daher keine Seite für den Austrag vor. Wählen Sie eine Richtung.',
+  'error.Parameter.ProfileIsPath':
+    'Der Rand von {o0} ist auch der Pfad. Wähle das Profil, das du am Pfad entlangführen möchtest.',
   'error.Parameter.ProfileInSpace':
     'Die Kurven der 3D-Skizze {objects} ergeben kein Profil für einen linearen oder rotierten Austrag. Wählen Sie Bereiche oder Kurven einer 2D-Skizze.',
   'error.Parameter.EndTrimsSurface':

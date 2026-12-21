@@ -1749,6 +1749,8 @@ export const en = {
     'The straight profile runs along the path or the direction. Choose a profile that crosses it.',
   'error.Parameter.ProfileWithoutSide':
     'The curves of the profile enclose no area, so they do not tell the side to extrude to. Choose a direction.',
+  'error.Parameter.ProfileIsPath':
+    'The boundary of {o0} is also the sweep path. Select the region you want to carry along that path.',
   'error.Parameter.ProfileInSpace':
     'The curves of the 3D sketch {objects} give no profile for an extrusion or a revolution. Choose regions or curves of a 2D sketch.',
   'error.Parameter.EndTrimsSurface':

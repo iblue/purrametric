@@ -86,6 +86,8 @@ pub enum ParameterError {
     ProfileFromDifferentSketches(Vec<Name>),
     /// The profile of a feature that sweeps it lies in this spatial sketch, which spans no plane and has no profile.
     ProfileInSpace(Name),
+    /// The closed path of a solid Sweep is the boundary of this profile region and cannot carry it.
+    ProfileIsPath(Name),
     /// Sweep and Extrude of a surface: the profile holds both curves of a sketch and curves of the model (edges of
     /// bodies, construction curves).
     ProfileOfSketchAndEdges,

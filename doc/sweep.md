@@ -2,6 +2,8 @@
 
 This document specifies how the sweep carries a profile along a path: which frame carries the profile, where the path starts, what happens at a corner of the path and where the sweep fails. The model is the default of CADFS ([library-goal.md](library-goal.md)): the profile turns with the path and keeps the position relative to the path in which it is drawn. The surfaces from a sweep are in [surface-features.md](surface-features.md); how the code is documented, in [writing-docs.md](writing-docs.md).
 
+**When the selected region is also the path.** A circular path can cross a separate profile between the endpoints of its arcs. That is a valid location to carry the profile. A region bounded by those same arcs lies in the plane of the path. If a solid Sweep fails the axis check, compare the selected path entities with all sources of the outer boundary of the individual region. When every segment belongs to the closed path and every path entity contributes, identify the region in the error so the user can change the profile. Keep the geometric failure for a different boundary. This diagnostic adds no work to successful sweeps.
+
 ## Goal
 
 The sweep builds what CADFS builds with the same profile and the same path: a profile in any position relative to the path (touching, oblique or off the path), along a path with tangent joints and with corners. At the start, in the library 31 parts failed first at a corner (`Operation.Sweep.PathCorner`), 14 at an axis outside the plane of the profile (`AxisNotInPlane`, 9 sweeps and 5 revolves), 3 at a path off the profile (`PathOffProfile`), 4 at a path from several sketches and 10 at a path from edges of a body.

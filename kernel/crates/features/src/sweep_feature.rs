@@ -248,7 +248,8 @@ impl SweepFeature {
     /// kind), an entity of the path, the object of the direction or a body of the scope;
     /// [`ParameterError::ProfileFromDifferentSketches`], [`ParameterError::ProfileOfSketchAndEdges`],
     /// [`ParameterError::ProfileBranches`], [`ParameterError::ProfileInNoPlane`] or
-    /// [`ParameterError::ProfileAlongPath`] for a profile that is none; [`ParameterError::NoDirection`] for an object of
+    /// [`ParameterError::ProfileAlongPath`] for a profile that is none; [`ParameterError::ProfileIsPath`] for a
+    /// region the path cannot carry along its own boundary; [`ParameterError::NoDirection`] for an object of
     /// the direction that gives none;
     /// [`FeatureError::Sketch`] if no profile or contour can be formed or the entities form no chain;
     /// [`FeatureError::Operation`] with the errors of the sweep along a path a
@@ -294,6 +295,15 @@ impl SweepFeature {
         let mut tools = Vec::with_capacity(profiles.len());
         for profile in &profiles {
             let tool = match swept_tool(ctx, profile, &to_world, plane, motion, SideFaces::Merged) {
+                Err(FeatureError::Operation(failure))
+                    if matches!(failure.error, OperationError::Sweep(SweepError::CrossesAxis(_)))
+                        && matches!(self.result, ProfileResult::Solid(_))
+                        && sweep_path.chain.is_closed()
+                        && let [region] = profile.sources.as_slice()
+                        && path_bounds_profile(profile, &names) =>
+                {
+                    return Err(FeatureError::Parameter(ParameterError::ProfileIsPath(region.clone())));
+                }
                 Err(FeatureError::Operation(failure))
                     if failure.error == OperationError::Sweep(SweepError::TwistDoesNotClose) =>
                 {
@@ -886,6 +896,30 @@ fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<V
         ..swept
     }
     .frames_closed()
+}
+
+/// Whether a closed Sweep path and the outer boundary of a failed profile use exactly the same entities.
+/// A split entity can supply several segments. A coincident entity counts if it is the one picked for the path.
+///
+/// # Cost
+/// Only after a failed Sweep. For p entities and s segment sources, O((p + s) log p) time and O(p) storage.
+fn path_bounds_profile(profile: &SketchProfile, names: &[Name]) -> bool {
+    let mut path: Vec<_> = names.iter().map(|name| (name, false)).collect();
+    path.sort_unstable_by_key(|&(name, _)| name);
+    path.dedup_by_key(|(name, _)| *name);
+    for segment in &profile.loops[0].segments {
+        let mut on_path = false;
+        for entity in segment.entities() {
+            if let Ok(index) = path.binary_search_by_key(&entity, |&(name, _)| name) {
+                path[index].1 = true;
+                on_path = true;
+            }
+        }
+        if !on_path {
+            return false;
+        }
+    }
+    path.into_iter().all(|(_, matched)| matched)
 }
 
 /// The box of the loops of `profiles`, in the coordinates of their sketch.

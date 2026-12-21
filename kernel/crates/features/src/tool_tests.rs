@@ -504,6 +504,32 @@ fn a_square_sweeps_along_a_line_and_a_bend_with_side_faces_per_segment() {
 }
 
 #[test]
+fn a_closed_path_that_is_also_the_profile_boundary_identifies_the_selected_region() {
+    for (edits, ids) in [
+        (circle_through_square(10.), vec![1]),
+        (two_arcs_through_square(), vec![6, 4]),
+    ] {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let names = sketch_on(&mut part, BasePlane::Top, &edits);
+        let selected = region(&part, 0);
+        let path = ids.into_iter().map(|i| reference(&part, &names[i][0])).collect();
+        let sweep = SweepFeature::new(
+            part.new_feature_name(Token::Sweep),
+            vec![selected.clone()],
+            path,
+            0.0,
+            ProfileResult::Solid(ToolOperation::NewBody),
+        );
+        part.insert(Feature::Sweep(sweep));
+        let (_, error) = failure(&mut part, 1);
+        assert!(
+            matches!(error, FeatureError::Parameter(ParameterError::ProfileIsPath(ref name)) if name == selected.name()),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_path_through_the_plane_of_the_profile_is_swept_on_both_sides_of_it() {
     // The special case of a path that starts in the plane, moved along the plane normal: the same solid, moved.
     let measured = |offset: f64| {
@@ -1218,7 +1244,7 @@ pub(crate) fn circle_through_square(radius: f64) -> Vec<SketchEdit> {
 }
 
 /// The edits of the same circle as two arcs, joined at (10, ±10): the square lies in the middle of the first arc (edits
-/// 4 and 5 the arcs).
+/// 4 and 6 the arcs).
 fn two_arcs_through_square() -> Vec<SketchEdit> {
     let mut edits: Vec<SketchEdit> = [
         Vec3::new(10.0, 0.0, 0.0),
