@@ -206,8 +206,10 @@ export interface AppState {
    */
   readonly assembly: AssemblyDocument | null;
   readonly views: ModelViews;
+  /** Bodies hidden for display in this document session. The input to modeling commands stays complete. */
+  readonly hiddenBodies: ReadonlySet<NameId>;
   readonly names: NameTable;
-  /** The selected objects. In the model: faces, edges, vertices, regions, features; in a sketch: its objects. */
+  /** The selected objects. In the model: Bodies, Faces, Edges, Vertices, regions, features; in a sketch: its objects. */
   readonly selection: readonly NameId[];
   /** The object under the pointer, or none. */
   readonly hover: NameId | null;
@@ -547,6 +549,8 @@ export interface AppActions {
   select(names: readonly NameId[]): void;
   /** Adds an object to the selection, or removes it if it is selected. */
   toggleSelected(name: NameId): void;
+  /** Hide or show the given Bodies in the viewport until shown again or another document is opened. */
+  setBodiesHidden(bodies: readonly NameId[], hidden: boolean): void;
   /** Sets hover without a kernel request; reference fields request visible source geometry even behind the model. */
   setHover(name: NameId | null, reference?: boolean): void;
   /** What the application holds by name now, with the nodes of the names (see `held`). */
@@ -829,6 +833,7 @@ const INITIAL_STATE: AppState = {
   locating: null,
   part: null,
   views: EMPTY_VIEWS,
+  hiddenBodies: new Set(),
   names: EMPTY_NAMES,
   selection: [],
   hover: null,
@@ -970,6 +975,7 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({
       names: EMPTY_NAMES,
       views: EMPTY_VIEWS,
+      hiddenBodies: new Set(),
       selection: [],
       hover: null,
       hoverReference: false,
@@ -1015,7 +1021,7 @@ export function createApp(dependencies: AppDependencies): App {
     const edited = (held?.view.editing ?? null) !== null;
     store.setState({ assembly });
     if (body.type === 'assembly' && store.getState().part !== null) {
-      store.setState({ part: null, views: EMPTY_VIEWS });
+      store.setState({ part: null, views: EMPTY_VIEWS, hiddenBodies: new Set() });
     } else if (body.type === 'part') {
       store.setState({ part: body.part });
     }
@@ -1305,7 +1311,7 @@ export function createApp(dependencies: AppDependencies): App {
     if (await sendPartChange(body, { label: documentLabel(document) })) {
       shown = quality;
       replacements += 1;
-      store.setState({ document });
+      store.setState({ document, hiddenBodies: new Set() });
       toModel();
       notify('info', { kind: 'opened' });
     }
@@ -1712,7 +1718,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (await sendPartChange({ type: 'newPart', quality }, { label: documentLabel(UNNAMED) })) {
         shown = quality;
         replacements += 1;
-        store.setState({ document: UNNAMED });
+        store.setState({ document: UNNAMED, hiddenBodies: new Set() });
         toModel();
       }
     },
@@ -1723,7 +1729,7 @@ export function createApp(dependencies: AppDependencies): App {
       if (await sendPartChange(body, { label: documentLabel(UNNAMED) })) {
         shown = quality;
         replacements += 1;
-        store.setState({ document: UNNAMED });
+        store.setState({ document: UNNAMED, hiddenBodies: new Set() });
         toModel();
       }
     },
@@ -1937,6 +1943,15 @@ export function createApp(dependencies: AppDependencies): App {
 
     toggleSelected(name) {
       store.setState((state) => ({ selection: toggled(state.selection, name) }));
+    },
+
+    setBodiesHidden(bodies, hidden) {
+      const hiddenBodies = new Set(store.getState().hiddenBodies);
+      for (const body of bodies) {
+        if (hidden) hiddenBodies.add(body);
+        else hiddenBodies.delete(body);
+      }
+      store.setState({ hiddenBodies, selection: [], hover: null, hoverReference: false });
     },
 
     setHover(name, reference = false) {

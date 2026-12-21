@@ -1,7 +1,58 @@
 // Questions about the model views as the store holds them (composed by `composeView` of the protocol): the body of a
 // face, the faces with their edges, the sketch of a region, the profile and the curves of a sketch, the objects of a
 // view by name, and where they lie.
-import type { ComposedView, CurveKind, NameId } from '@purrametric/protocol';
+import type { ComposedView, CurveKind, ModelViews, NameId } from '@purrametric/protocol';
+
+/**
+ * Views for display and picking with the hidden Bodies and their meshes, Edge pieces and thread marks removed.
+ * The store keeps the complete views for composing kernel changes and for the feature tree. A nonempty
+ * subset retains the conservative bounds of the whole model. Views unaffected by the filter are shared.
+ *
+ * # Preconditions
+ * The names belong to this session.
+ *
+ * # Cost
+ * Without hidden Bodies O(1). Per affected view O(Bodies + Faces + Edges + thread marks) time and space.
+ * Mesh data is shared.
+ */
+export function visibleViews(views: ModelViews, hidden: ReadonlySet<NameId>): ModelViews {
+  if (hidden.size === 0) return views;
+  const visible = (view: ComposedView): ComposedView => {
+    if (!view.bodies.some((body) => hidden.has(body.name))) return view;
+    const bodies = view.bodies.filter((body) => !hidden.has(body.name));
+    const faces = new Map([...view.faces].filter(([, mesh]) => !hidden.has(mesh.body)));
+    const edges = new Set<NameId>();
+    for (const mesh of faces.values()) {
+      for (const { edge } of mesh.edges) edges.add(edge);
+    }
+    const kept = (name: NameId) => faces.has(name);
+    const threads = view.threads.flatMap((thread) => {
+      const on = thread.faces.filter(kept);
+      if (on.length === 0) return [];
+      if (on.length === thread.faces.length) return [thread];
+      const holes = thread.holes.flatMap((hole) => {
+        const part = hole.faces.filter(kept);
+        return part.length === 0 ? [] : [{ ...hole, faces: part }];
+      });
+      return [{ ...thread, faces: on, holes }];
+    });
+    return {
+      ...view,
+      bodies,
+      faces,
+      threads,
+      edgePieces: view.edgePieces.filter((piece) => edges.has(piece.edge)),
+      looks: new Map([...view.looks].filter(([face]) => kept(face))),
+      bounds: bodies.length === 0 ? null : view.bounds,
+    };
+  };
+  return {
+    Main: visible(views.Main),
+    Base: visible(views.Base),
+    Preview: visible(views.Preview),
+    Reference: visible(views.Reference),
+  };
+}
 
 /** A point in world coordinates, as the kernel sends it. */
 type Vec3 = readonly [number, number, number];

@@ -27,6 +27,7 @@ import {
 } from './selectors';
 import {
   bodyOfFace,
+  visibleViews,
   facesAndEdgesBesides,
   facesWithEdges,
   isTopologyOf,
@@ -170,6 +171,36 @@ function bounded(face: number, edges: readonly number[]) {
     })),
   };
 }
+
+describe('visibleViews', () => {
+  it('filters by Body in each view without removing geometry from the input', () => {
+    const main: ComposedView = {
+      ...EMPTY_VIEW,
+      bodies: [
+        { name: 9, solid: true, faces: [1] },
+        { name: 10, solid: false, faces: [2] },
+      ],
+      faces: new Map([
+        [1, bounded(1, [3])],
+        [2, mesh(2, 10)],
+      ]),
+      edgePieces: [{ name: 4, edge: 3, polyline: new Float32Array(0), middle: [0, 0, 0] }],
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] },
+    };
+    const views = { ...EMPTY_VIEWS, Main: main, Preview: main, Base: main };
+    expect(visibleViews(views, new Set())).toBe(views);
+    const result = visibleViews(views, new Set([9]));
+    for (const view of [result.Main, result.Base, result.Preview]) {
+      expect(view.bodies.map((b) => b.name)).toEqual([10]);
+      expect([...view.faces.keys()]).toEqual([2]);
+      expect(view.faces.get(2)).toBe(main.faces.get(2));
+      expect(view.edgePieces).toEqual([]);
+    }
+    expect(result.Reference).toBe(views.Reference);
+    expect(visibleViews(views, new Set([9, 10])).Main.bounds).toBeNull();
+    expect(main.faces.size).toBe(2);
+  });
+});
 
 describe('facesWithEdges and facesAndEdgesBesides', () => {
   // Three faces in a row: 1 and 2 share edge 12, 2 and 3 share edge 23; 10, 20 and 30 bound one face each.

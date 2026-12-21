@@ -12,6 +12,7 @@ import {
   inputView,
   markedErrors,
   shownAnswer,
+  visibleViews,
 } from '@purrametric/store';
 import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
@@ -136,7 +137,9 @@ function useViewerState(viewer: Viewer | null) {
   );
   const hover = useAppState((state) => state.hover);
   const hoverReference = useAppState((state) => state.hoverReference);
-  const views = useAppState((state) => state.views);
+  const complete = useAppState((state) => state.views);
+  const hiddenBodies = useAppState((state) => state.hiddenBodies);
+  const views = useMemo(() => visibleViews(complete, hiddenBodies), [complete, hiddenBodies]);
   const flat = useAppState((state) => state.flat);
   const facesShown = useUi((state) => facesOfSurfaceSketch(state.unwrapped));
   const sketch = useAppState((state) => state.sketch);

@@ -17,7 +17,7 @@ import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { ASSEMBLY_COMMANDS, ASSEMBLY_TAB_PANELS } from '../assembly/commands';
 import { addIntoDraft, draftComplete } from '../features/pages';
-import type { FeatureKind } from '../features/feature-module';
+import { type FeatureKind, selectedBodies } from '../features/feature-module';
 import { FEATURE_COMMANDS, featurePanels, FEATURES, openFeaturePage } from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
@@ -634,7 +634,21 @@ const PAGE_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/** Display commands for the selected Bodies, including those selected by a Face. */
+const BODY_VISIBILITY = [true, false].map((hidden) =>
+  command({
+    id: hidden ? 'hideBody' : 'showBody',
+    icon: hidden ? 'hide' : 'show',
+    label: hidden ? 'command.hideBody' : 'command.showBody',
+    tip: hidden ? 'tip.hideBody' : 'tip.showBody',
+    enabled: (context) =>
+      inModel(context) && selectedBodies(context.state).some((name) => context.state.hiddenBodies.has(name) !== hidden),
+    run: ({ app, state }) => app.actions.setBodiesHidden(selectedBodies(state), hidden),
+  }),
+);
+
 const FEATURE_TREE_COMMANDS: readonly Command[] = [
+  ...BODY_VISIBILITY,
   command({
     id: 'editFeature',
     icon: 'edit',
@@ -1309,7 +1323,7 @@ export function featureMenu(kind: FeatureKind): readonly string[] {
 export const PLANE_MENU: readonly string[] = ['lookAtPlane'];
 
 /** The commands for selected Bodies in the feature tree. */
-export const BODY_MENU: readonly string[] = ['deleteBody'];
+export const BODY_MENU: readonly string[] = ['hideBody', 'showBody', 'deleteBody'];
 
 /** The commands that act on an edge or a curve of a sketch in a context menu. */
 export const CURVE_MENU: readonly string[] = ['selectTangentChain'];

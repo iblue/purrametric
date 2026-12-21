@@ -241,4 +241,5 @@ export {
   viewObjects,
   viewMiddle,
   viewPolylines,
+  visibleViews,
 } from './views';

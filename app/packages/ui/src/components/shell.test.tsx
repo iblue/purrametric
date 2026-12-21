@@ -380,6 +380,23 @@ describe('Shell', () => {
     expect(await row(t('name.owned', { part: t('token.Body'), whole: feature('Extrude', 1) }))).toBeDefined();
   });
 
+  it('hides a Body from drawing and picking and shows it again from the same row', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    fireEvent.click(await row(t('tree.bodies', { count: 1 })));
+    const body = await row(t('name.owned', { part: t('token.Body'), whole: feature('Extrude', 1) }));
+    fireEvent.contextMenu(body);
+    expect(menuItem('command.showBody').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(menuItem('command.hideBody'));
+    await waitFor(() => expect(viewer.views.at(-1)?.Main.bodies).toEqual([]));
+    expect(app.store.getState().views.Main.bodies).toHaveLength(1);
+    expect(body.className).toContain('hidden-feature');
+    fireEvent.contextMenu(body);
+    fireEvent.click(menuItem('command.showBody'));
+    await waitFor(() => expect(viewer.views.at(-1)?.Main.bodies).toHaveLength(1));
+    expect(body.className).not.toContain('hidden-feature');
+  });
+
   it('starts Delete Body from a Body row without picking a Face', async () => {
     const { app } = renderShell();
     fireEvent.click(await row(t('tree.bodies', { count: 1 })));

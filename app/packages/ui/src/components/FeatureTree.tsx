@@ -85,6 +85,7 @@ export function FeatureTree() {
   const part = useAppState((state) => state.part);
   const partName = useAppState((state) => state.document.name);
   const bodies = useAppState((state) => state.views.Main.bodies);
+  const hiddenBodies = useAppState((state) => state.hiddenBodies);
   const selection = useAppState((state) => state.selection);
   const mode = useAppState((state) => state.mode);
   const modeKind = mode.kind;
@@ -303,6 +304,7 @@ export function FeatureTree() {
                 text={nameLabel(body.name)}
                 depth={2}
                 selected={selection.includes(body.name)}
+                className={hiddenBodies.has(body.name) ? 'hidden-feature' : ''}
                 onClick={(multiple) => select(body.name, multiple)}
                 onMenu={(at) => {
                   if (modeKind === 'model') {
