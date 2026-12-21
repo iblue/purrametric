@@ -883,6 +883,7 @@ impl Coded for OperationFailure {
                     ExtendError::NotBoundary(_) => "NotBoundary",
                     ExtendError::EdgeEnds(_) => "EdgeEnds",
                     ExtendError::NotConverged(_) => "NotConverged",
+                    ExtendError::SurfaceEnds(_, pm_geometry::DomainLimit::Folds) => "SurfaceFolds",
                     ExtendError::SurfaceEnds(..) => "SurfaceEnds",
                     ExtendError::SidesDoNotMeet(_) => "SidesDoNotMeet",
                     ExtendError::CrossesItself(_) => "CrossesItself",
@@ -2687,6 +2688,38 @@ mod tests {
             let view = error_view(&FeatureError::Operation(failure), &mut names);
             assert_eq!(view.code, code);
             assert_eq!(view.objects, vec![names.id(&object)], "{code}");
+        }
+    }
+
+    #[test]
+    fn extending_to_a_fold_identifies_the_surface_and_distinguishes_a_boundary_crossing() {
+        use pm_arena::Id;
+        use pm_geometry::DomainLimit;
+        use pm_topology::FaceId;
+
+        let mut names = NameTable::new();
+        let id = FaceId::from_index(1);
+        let object = face();
+        for (error, code) in [
+            (
+                ExtendError::SurfaceEnds(id, DomainLimit::Folds),
+                "Operation.Extend.SurfaceFolds",
+            ),
+            (
+                ExtendError::SurfaceEnds(id, DomainLimit::Pole),
+                "Operation.Extend.SurfaceEnds",
+            ),
+            (ExtendError::CrossesItself(id), "Operation.Extend.CrossesItself"),
+        ] {
+            let failure = OperationFailure {
+                operation: OperationKind::ExtendEdges,
+                error: OperationError::Extend(error),
+                objects: vec![object.clone()],
+                position: None,
+            };
+            let view = error_view(&FeatureError::Operation(failure), &mut names);
+            assert_eq!(view.code, code);
+            assert_eq!(view.objects, vec![names.id(&object)]);
         }
     }
 

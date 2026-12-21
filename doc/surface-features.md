@@ -597,7 +597,8 @@ Failure, always as an error of the feature, never as a half result:
 | the edge lies between two faces | `NotBoundary` |
 | An Edge ends at a geometric limit or a proposed continuation would skip existing data | `EdgeEnds` with the Edge |
 | a boundary edge does not reach the distance (it runs alongside the selected edge), or the new vertices of an edge overtake each other (the sides meet before the distance) | `SidesDoNotMeet` |
-| the surface ends before the distance: a pole, the fold of a NURBS beyond its knots | `SurfaceEnds` |
+| The Surface ends before the distance, for example at a pole | `SurfaceEnds` with the domain limit |
+| The Surface folds along the path or inside the proposed boundary | `SurfaceEnds` with `Folds`, shown as `SurfaceFolds` |
 | the new edge crosses itself (the distance is larger than the radius of curvature of an edge hollow toward the outside), or the face would lie on itself (once around a periodic surface) | `CrossesItself` |
 
 **Rule: the new boundary covers no place of the surface twice.** A face that grows stays one face: its boundary is afterwards the valid boundary of a piece of its surface. Otherwise the feature declines with `CrossesItself`. It is checked at four places, from early and cheap to complete; the first three are bounds that save work, the rule itself is the last:
@@ -609,7 +610,9 @@ Failure, always as an error of the feature, never as a half result:
 | on the planned boundary | each loop goes around each periodic direction of the surface not at all or exactly once; a loop with sides is narrower than the period | a face that would lie on itself after one turn around a periodic surface |
 | on the grown faces, before the result counts | the check that runs at the end of every feature, restricted to these faces (`AnalysisWorld::check_faces`): every curve on its surface, every vertex at the ends of its curves, the curves of every loop chained in the parameter plane, no loop on another | every boundary that the check at the end of the feature would have reported as an error of the kernel |
 
-If one of the four fails, the World has the state from before the operation. Not checked is a boundary that crosses itself within one period without one of the four places seeing it: the check at the end of a feature does not intersect the curves of a boundary with each other.
+A valid boundary can enclose a fold. After checking each grown Face in ID order for boundary errors, check its interior for a reversal of the normal with `AnalysisWorld::fold_check_faces`. A reversal inside a regular boundary means the Surface itself limits the extension. Report it on the Face so the user can shorten the distance. The checks run in the same order for each Face, with the same subdivision cost as the fold check on that Face alone.
+
+If any check fails, the World has the state from before the operation. Not checked is a boundary that crosses itself within one period without one of the four places seeing it: the check at the end of a feature does not intersect the curves of a boundary with each other.
 
 **Intended:** if only one of the two faces at an edge in the interior grows, the edge here runs on by d. Only this way does extending one after the other give the same as extending in one go. And a free side here always grows until it has the distance d from the selected edge, even if an edge in the interior lies at the other end of the edge; there it grows in this case by d along itself.
 

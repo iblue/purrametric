@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 7,
     "name": "ExtendSurface 1",
-    "error": "Operation.Extend.CrossesItself"
+    "error": "Operation.Extend.SurfaceFolds"
   },
   "bodies": [
     {

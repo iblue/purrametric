@@ -1,8 +1,8 @@
-description = "Extending the boundary of the rounded Loft by 64 mm would cross the sheet itself. Keep the four original Faces."
+description = "Extending the boundary of the rounded Loft by 64 mm would fold the Surface inside the new boundary. Keep the four original Faces."
 
 [fails]
 feature = "ExtendSurface 1"
-error = "Operation.Extend.CrossesItself"
+error = "Operation.Extend.SurfaceFolds"
 
 [[bodies]]
 name = "Loft 1 · Body()"

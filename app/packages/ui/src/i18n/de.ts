@@ -2433,6 +2433,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',
   'error.Operation.Extend.NotConverged': 'Die neue Kante von {o0} ließ sich nicht genau genug berechnen.',
+  'error.Operation.Extend.SurfaceFolds': 'Die Fläche von {o0} faltet sich zurück. Wähle eine kürzere Verlängerung.',
   'error.Operation.Extend.SurfaceEnds': 'Die Fläche von {o0} endet, bevor der Abstand erreicht ist.',
   'error.Operation.Extend.SidesDoNotMeet':
     'Die Kanten an den Enden der verlängerten Kante schließen deren neuen Rand nicht ({o0}).',

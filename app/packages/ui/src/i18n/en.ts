@@ -2311,6 +2311,7 @@ export const en = {
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
   'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',
+  'error.Operation.Extend.SurfaceFolds': 'The surface of {o0} folds back on itself. Choose a shorter extension.',
   'error.Operation.Extend.SurfaceEnds': 'The surface of {o0} ends before the distance is reached.',
   'error.Operation.Extend.SidesDoNotMeet':
     'The edges at the ends of the extended edge do not close its new boundary ({o0}).',

@@ -75,9 +75,7 @@ use crate::sheet::Side;
 pub enum ExtendError {
     /// The edge lies between two faces, or on none: only a boundary edge of a sheet moves.
     NotBoundary(EdgeId),
-    /// This edge would have to grow beyond the end of its curve, which has no definition there: the data of a curve
-    /// that nothing defines beyond them end, e.g. those of a boundary left by a cut across a curved surface, or of a
-    /// spline.
+    /// The Edge reaches a limit of its Curve or no continuation reaches the requested length.
     EdgeEnds(EdgeId),
     /// The surface of the face ends before the distance, for this reason.
     SurfaceEnds(FaceId, DomainLimit),
@@ -87,8 +85,7 @@ pub enum ExtendError {
     /// The new boundary of this face would cover a place of its surface twice: the moved edge would run back on
     /// itself (the distance reaches a centre of its curvature on the side it moves to) or over itself (what joins it
     /// reaches the distance only after more than a turn around its closed curve), the face would reach once around a
-    /// periodic surface, the face that grew is no valid face ([`AnalysisWorld::check_faces`]), or its surface folds over
-    /// itself inside it ([`AnalysisWorld::fold_check_faces`]).
+    /// periodic surface or the new boundary fails [`AnalysisWorld::check_faces`].
     CrossesItself(FaceId),
     /// The curve of the moved edge of this face, or the surface of the sections of a new face beside an edge of it,
     /// could not be fitted to its accuracy.
@@ -847,11 +844,15 @@ fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Resu
     grown.sort_unstable();
     grown.dedup();
     let extended = applied(world, plan, edges);
-    let invalid = |face: FaceId| !world.check_faces(&[face]).is_empty() || !world.fold_check_faces(&[face]).is_empty();
-    match grown.iter().find(|&&face| invalid(face)) {
-        Some(&face) => Err(ExtendError::CrossesItself(face)),
-        None => Ok(extended),
+    for face in grown {
+        if !world.check_faces(&[face]).is_empty() {
+            return Err(ExtendError::CrossesItself(face));
+        }
+        if !world.fold_check_faces(&[face]).is_empty() {
+            return Err(ExtendError::SurfaceEnds(face, DomainLimit::Folds));
+        }
     }
+    Ok(extended)
 }
 
 /// The plan of the new boundaries of the faces at `edges`, read from the world without changing it.

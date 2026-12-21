@@ -1,0 +1,14 @@
+description = "A 10 mm extension of the 12 mm ruled wall would fold at about 2.58 mm. Keep the original sheet."
+
+[fails]
+feature = "ExtendSurface 2"
+error = "Operation.Extend.SurfaceFolds"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 25
+edges = 64
+vertices = 40
+genus = 0
+area = 86592.0661805934

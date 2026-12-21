@@ -2745,7 +2745,8 @@ pub trait OperationsWorld {
     /// [`ExtendError::NotBoundary`] for an edge that has not exactly one face; [`ExtendError::EdgeEnds`] where an edge
     /// would have to grow beyond the end of its curve and nothing continues it there (a geometric limit,
     /// or an intersection that ends before); [`ExtendError::SurfaceEnds`] where the surface of a face ends
-    /// before the distance (a pole, the fold of a NURBS beyond its knots, a blend surface without a cross section);
+    /// before the distance, including a pole, a fold inside the new boundary or a missing blend cross section
+    /// ([`pm_analysis::AnalysisWorld::fold_check_faces`] checks the interior for folds).
     /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it, or two sides
     /// meet before the distance; [`ExtendError::CrossesItself`] where the new boundary of a face would
     /// cover a place of its surface twice: a moved edge would run back on itself or more than once around its closed
