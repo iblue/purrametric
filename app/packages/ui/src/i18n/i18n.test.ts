@@ -737,6 +737,15 @@ describe('errorMessage', () => {
     ]);
   });
 
+  it('explains an open blend boundary even when the kernel could not name a face', () => {
+    const error = { code: 'Operation.Blend.Unclosed', objects: [], numbers: [], position: null };
+    for (const locale of LOCALES) {
+      const text = messageText(errorMessage(locale, error, nameOf));
+      expect(text).toBe(DICTIONARIES[locale]['error.Operation.Blend.Unclosed.noFace']);
+      expect(text).not.toContain('{o0}');
+    }
+  });
+
   it('lists the objects after the first as pieces too', () => {
     const error = { code: 'Operation.Loft.GuideMissesSection', objects: [3, 4, 5], numbers: [0, 1], position: null };
     const objects = errorMessage('en', error, nameOf).filter((part) => part.kind === 'object');

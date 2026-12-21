@@ -2150,7 +2150,8 @@ export const en = {
   'error.Operation.Blend.UnverifiedBoundary': 'Could not verify the boundary of the round or chamfer on {o0}.',
   'error.Operation.Blend.ToleranceExceeded': 'The round or chamfer needs a tolerance above the limit.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} and {o1} come closer than the minimum size.',
-  'error.Operation.Blend.Unclosed': 'The face {o0} could not be bounded again.',
+  'error.Operation.Blend.Unclosed': 'The new edges leave a gap on face {o0}. Try a smaller fillet or chamfer.',
+  'error.Operation.Blend.Unclosed.noFace': 'The new edges leave a gap. Try a smaller fillet or chamfer.',
   'error.Operation.Blend.Breakthrough': 'The round or chamfer breaks into the face {o0}.',
   'error.Operation.Blend.ConsumesBody':
     'The round or chamfer along {o0} would remove the whole body. Choose a smaller size.',

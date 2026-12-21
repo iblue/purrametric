@@ -153,6 +153,9 @@ export function errorMessage(
       .join('');
     return translateMessage(locale, 'expression.unknownName', { name });
   }
+  if (error.code === 'Operation.Blend.Unclosed' && error.objects.length === 0) {
+    return translateMessage(locale, 'error.Operation.Blend.Unclosed.noFace');
+  }
   const key = `error.${error.code}`;
   return translateMessage(locale, isMessageKey(key) ? key : 'error.unknownCode', errorValues(locale, error, nameOf));
 }

@@ -2250,7 +2250,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Grenze der Verrundung oder Fase an {o0} konnte nicht geprüft werden.',
   'error.Operation.Blend.ToleranceExceeded': 'Die Verrundung oder Fase bräuchte eine Toleranz über der Obergrenze.',
   'error.Operation.Blend.BelowMinimumSize': '{o0} und {o1} kommen sich näher als die Mindestgröße.',
-  'error.Operation.Blend.Unclosed': 'Die Fläche {o0} ließ sich nicht neu beranden.',
+  'error.Operation.Blend.Unclosed':
+    'Die neuen Kanten lassen auf Fläche {o0} eine Lücke. Versuche eine kleinere Rundung oder Fase.',
+  'error.Operation.Blend.Unclosed.noFace':
+    'Die neuen Kanten lassen eine Lücke. Versuche eine kleinere Rundung oder Fase.',
   'error.Operation.Blend.Breakthrough': 'Die Verrundung oder Fase bricht in die Fläche {o0} ein.',
   'error.Operation.Blend.ConsumesBody':
     'Die Verrundung oder Fase entlang {o0} würde den ganzen Körper entfernen. Ein kleineres Maß wählen.',

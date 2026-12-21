@@ -1,0 +1,12 @@
+description = "Apply the default 1 mm Fillet to the circular Edge on the mirrored Sweep."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 28
+edges = 64
+vertices = 36
+genus = 2
+volume = 8667.996205687094
+area = 6812.615590272911
+centroid = [-0.00000000003024999338783354, 0.0000000000016194675374817832, 16.803900959982336]
