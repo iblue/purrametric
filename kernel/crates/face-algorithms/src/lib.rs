@@ -55,6 +55,7 @@ use pm_geometric_algorithms::{
     GeometricAlgorithmsSurface, Hints, IntersectionAnswers, IntersectionBranch, IntersectionError, IntersectionPoint,
     Orientation, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
+use pm_geometry::CurveEval;
 use pm_geometry::{
     Continuation, Curve, CurveContinuation, DomainLimit, JointKind, Line, PCurve, PCurveEval, Plane, SidePiece,
     Surface, SurfaceEval,
@@ -709,6 +710,28 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Cost
     /// One classification; where the middle lies outside, the crossings.
     fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError>;
+
+    /// Like [`FaceAlgorithmsFaceRef::meets`], omitting isolated hits on the boundary at the marked
+    /// ends of the Curve range. The flags in `except` refer to `t0` and `t1`, respectively.
+    /// The middle on the Face, interior crossings and intervals along a Lane always count.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Cost
+    /// One classification, then for a middle outside the Face one pass over its crossings.
+    fn meets_except_ends(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+        except: [bool; 2],
+    ) -> Result<bool, IntersectionError>;
 
     /// The pieces of the intersection curves of this face (a) and `other` (b) that lie in both: the intersection of
     /// the surfaces within the ranges of both faces and the meet of their boxes grown by the tolerance, with the
@@ -1455,10 +1478,32 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
     }
 
     fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError> {
+        self.meets_except_ends(curve, pcurve, t0, t1, tol, [false; 2])
+    }
+
+    fn meets_except_ends(
+        self,
+        curve: &Curve,
+        pcurve: &PCurve,
+        t0: f64,
+        t1: f64,
+        tol: f64,
+        except: [bool; 2],
+    ) -> Result<bool, IntersectionError> {
         if self.classify(pcurve.eval((t0 + t1) / 2.0)) != Containment::Outside {
             return Ok(true);
         }
-        Ok(!self.crossings(curve, pcurve, t0, t1, tol)?.is_empty())
+        let crossings = self.crossings(curve, pcurve, t0, t1, tol)?;
+        let omitted = |t| {
+            let position = curve.eval(t);
+            [t0, t1]
+                .into_iter()
+                .zip(except)
+                .any(|(end, omit)| omit && position.coincides(curve.eval(end), tol))
+        };
+        Ok(crossings
+            .iter()
+            .any(|hit| !hit.in_a_point() || hit.lanes.iter().any(|lane| !omitted(lane.t0))))
     }
 
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {

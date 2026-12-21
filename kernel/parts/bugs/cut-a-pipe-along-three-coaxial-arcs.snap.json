@@ -1,0 +1,219 @@
+{
+  "test": "bugs/cut-a-pipe-along-three-coaxial-arcs",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body() ‹DeleteFace 1: Piece, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 8,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 18164.44917209279,
+      "centroid": [
+        -6.490921578006237e-9,
+        -83.6787193249635,
+        -0.40293651655835205
+      ],
+      "min": [
+        -113.10770168387185,
+        -233.35852918064987,
+        -14.560933450395357
+      ],
+      "max": [
+        113.10770167089001,
+        66.00109053072288,
+        13.755060417278653
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2)"
+      ]
+    },
+    {
+      "name": "Loft 1 · Body() ‹DeleteFace 1: Piece, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))› ‹PipeCut 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 3,
+      "edges": 14,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 7143.815068635075,
+      "centroid": [
+        -1.8347634522797307e-10,
+        23.290280727517263,
+        -12.130009246737295
+      ],
+      "min": [
+        -36.891787256638914,
+        -2.7782220968219917e-11,
+        -32.1900143915796
+      ],
+      "max": [
+        36.89178725627196,
+        46.58056145506231,
+        7.929995898105011
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 76,
+        "Projections": 12
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 80,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 3,
+        "MatrixRounds": 32,
+        "Projections": 16
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 88,
+        "LeafCopies": 1,
+        "Projections": 20
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 70,
+        "Projections": 12
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 14,
+        "LeafCopies": 1,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 1280,
+        "MatrixRounds": 40,
+        "Projections": 56,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 331
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "BandParts": 72,
+        "CandidatePairs": 216,
+        "Classifications": 21,
+        "CurveEvaluations": 223818,
+        "CurveSurfaceIntersections": 79,
+        "FaceIntersections": 30,
+        "Fits": 11,
+        "IsolationParts": 36631,
+        "LeafCopies": 9,
+        "MarchingSteps": 187,
+        "MatrixRounds": 44,
+        "NewtonSolves": 2417,
+        "NewtonSteps": 2539,
+        "NotConverged": 2,
+        "Projections": 4120,
+        "RootSteps": 891,
+        "SubdivisionPairs": 1641,
+        "SurfaceEvaluations": 65737,
+        "SurfaceIntersections": 30
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 202,
+        "BlendSections": 232,
+        "Classifications": 302,
+        "CurveEvaluations": 844595,
+        "CurveSurfaceIntersections": 292,
+        "Fits": 6,
+        "IsolationParts": 3287,
+        "LeafCopies": 96,
+        "MarchingSteps": 1411,
+        "MatrixRounds": 11392,
+        "NewtonSolves": 17406,
+        "NewtonSteps": 26452,
+        "NotConverged": 30,
+        "Projections": 5212,
+        "RootSteps": 2554,
+        "SurfaceEvaluations": 421655,
+        "SurfaceIntersections": 26
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 24220,
+        "LeafCopies": 104,
+        "NewtonSolves": 10,
+        "NewtonSteps": 8,
+        "Projections": 52,
+        "SurfaceEvaluations": 6374
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "LeafCopies": 44
+      }
+    },
+    {
+      "feature": "PipeCut 1",
+      "counters": {
+        "BandParts": 320,
+        "CandidatePairs": 73,
+        "Classifications": 48,
+        "CurveEvaluations": 19637,
+        "CurveSurfaceIntersections": 45,
+        "FaceIntersections": 14,
+        "Fits": 2,
+        "IsolationParts": 8326,
+        "LeafCopies": 40,
+        "MarchingSteps": 40,
+        "MatrixRounds": 8,
+        "NewtonSolves": 394,
+        "NewtonSteps": 591,
+        "NotConverged": 5,
+        "Projections": 2117,
+        "RootSteps": 349,
+        "SubdivisionPairs": 575,
+        "SurfaceEvaluations": 5436,
+        "SurfaceIntersections": 14
+      }
+    }
+  ]
+}

@@ -1544,6 +1544,36 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
 }
 
 #[test]
+fn excluding_an_end_omits_only_an_isolated_hit_at_that_end() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = world.face(box_face(&world, body, 1));
+    let Surface::Plane(plane) = top.surface() else {
+        panic!("a planar Face");
+    };
+    let meets = |x: f64, y: f64, length: f64, except: [bool; 2]| {
+        let line = Curve::Line(Line::new(Vec3::new(x, y, 1.0), Vec3::X));
+        let (pcurve, _) = line.on_plane(plane, 0.0, length);
+        top.meets_except_ends(&line, &pcurve, 0.0, length, LINEAR_RESOLUTION, except)
+            .expect("lines")
+    };
+    assert!(!meets(1.0, 0.5, 1.0, [true, false]));
+    assert!(meets(1.0, 0.5, 1.0, [false, true]));
+    assert!(!meets(-1.0, 0.5, 1.0, [false, true]));
+    assert!(!meets(1.0, 1.0, 1.0, [true, false]), "two Lanes at one Vertex");
+    assert!(!meets(2.0, 0.5, 1.0, [true, true]));
+    assert!(meets(0.0, 0.5, 1.0, [true, true]), "interior between two marked ends");
+    assert!(
+        meets(0.0, 0.5, 3.0, [true, true]),
+        "another crossing after a marked end"
+    );
+    assert!(
+        meets(0.0, 1.0, 3.0, [true, true]),
+        "a run along a Lane starting at a marked end"
+    );
+}
+
+#[test]
 fn a_curve_meets_a_face_by_its_middle_by_a_crossing_or_by_an_end_on_its_boundary_and_else_not() {
     // The top of the unit cube, z = 1 over [0, 1]²: a line inside, a line across the boundary with its middle outside,
     // a line beside the face, and a line beside it that ends on its boundary.

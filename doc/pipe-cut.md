@@ -157,6 +157,18 @@ The radius is a plain number, as in every feature of the kernel today. `FeatureP
 
 The world is changed only through the arrangement and the removal; on an error the operation returns before it removes anything, and the feature discards its world as every feature does.
 
+### Coincident tube supports
+
+Several successive circular Edges can follow one circle. Their tube Faces then share one torus. An intersection Curve of the workpiece with one tube may lie on the Surface of the next tube over its entire length. For each such section the arrangement checks the trim of the other Face with `FaceAlgorithmsFaceRef::meets_except_ends`. The two flags mark section ends already recorded as events of the cut, within the sum of the event and intersection tolerances.
+
+| Section against the other Face | Action |
+|---|---|
+| Extended Face, or middle inside or on the boundary | Report coincidence |
+| Middle outside and a crossing in the interior, a run along a Lane or a hit at an unmarked end | Report coincidence |
+| Middle outside and no rim hits except isolated points at marked ends | Keep the existing events |
+
+An end exemption applies only to hits within the section tolerance of the corresponding end. Each section needs a classification and, for an outside middle, one search for crossings of its Curve with the rim. Ordinary point intersections keep their existing treatment.
+
 ### Tolerances
 
 | Comparison | Function | Tolerance |

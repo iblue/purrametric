@@ -1469,9 +1469,34 @@ impl Table {
                         &|| None,
                     )
                     .map_err(fail)?;
-                if let Some(section) = x.sections.first() {
-                    let middle = piece.curve.eval((section.t0 + section.t1) / 2.0);
-                    return Err(fail(IntersectionError::Coincident(middle)));
+                let ends = piece.ends.map(|(s, e)| {
+                    [s, e].map(|k| {
+                        let end = &self.events[k];
+                        (end.position, end.tol + tol)
+                    })
+                });
+                let at_an_end = |position: Vec3| {
+                    ends.is_some_and(|pair| pair.iter().any(|&(point, reach)| point.coincides(position, reach)))
+                };
+                // A continued Face also owns the part beyond the rim. On a trimmed Face the
+                // section may miss the trim except for ends already present in the event table.
+                for section in &x.sections {
+                    let ends = [section.t0, section.t1].map(|t| at_an_end(piece.curve.eval(t)));
+                    if participants.extent(z).is_some()
+                        || face
+                            .meets_except_ends(
+                                &piece.curve,
+                                &section.pcurve,
+                                section.t0,
+                                section.t1,
+                                section.tolerance(),
+                                ends,
+                            )
+                            .map_err(fail)?
+                    {
+                        let mid = (section.t0 + section.t1) / 2.0;
+                        return Err(fail(IntersectionError::Coincident(piece.curve.eval(mid))));
+                    }
                 }
                 for hit in &x.points {
                     let on_face = match face.classify(hit.uv) {
@@ -1484,13 +1509,7 @@ impl Table {
                         Containment::Outside if participants.extent(z).is_some() => Carrier::Beyond(z, hit.uv),
                         Containment::Outside => continue,
                     };
-                    let at_an_end = piece.ends.is_some_and(|(s, e)| {
-                        [s, e].iter().any(|&k| {
-                            let end = &self.events[k];
-                            end.position.coincides(hit.position, end.tol + tol)
-                        })
-                    });
-                    if at_an_end {
+                    if at_an_end(hit.position) {
                         continue;
                     }
                     let on = sided(piece.of[0], of_z, Carrier::OnCut(c, hit.t), on_face);

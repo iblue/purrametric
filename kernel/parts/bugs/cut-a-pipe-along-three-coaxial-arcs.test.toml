@@ -1,0 +1,19 @@
+description = "Cut a 2 mm tube along three adjacent Arcs on one circle. Neighbouring torus patches meet at their ends and their extended supports coincide."
+
+[[bodies]]
+name = "Loft 1 · Body() ‹DeleteFace 1: Piece, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))›"
+shells = 1
+faces = 1
+edges = 8
+vertices = 8
+genus = 0
+area = 18164.44917209279
+
+[[bodies]]
+name = "Loft 1 · Body() ‹DeleteFace 1: Piece, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1), Loft 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Arc 2, Sketch 3 / Arc 2))› ‹PipeCut 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 1), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 6 / Arc 1))›"
+shells = 1
+faces = 3
+edges = 14
+vertices = 12
+genus = 0
+area = 7143.815068635075
