@@ -1514,7 +1514,9 @@ pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64
 /// - A NURBS curve without weights sweeps its NURBS surface of revolution ([`NurbsSurface::revolution`]) within
 ///   [`FIT_ACCURACY`], of its piece over the range, an end within `tol` of the axis moved onto it, so that the surface
 ///   has its pole there ([`revolve_nurbs`]).
-/// - Everything else (an ellipse, a rational NURBS curve, a curve on a surface) has no analytic surface of revolution
+/// - An ellipse ending on the axis has a fitted meridian with the axis as a pole. Its parameter
+///   along the meridian and its turn are the two angles of the original motion.
+/// - Everything else (an ellipse off the axis, a rational NURBS curve, a curve on a surface) has no analytic turn
 ///   and no NURBS surface of revolution of its own: empty. Its turn is the sweep surface along a circle about the axis
 ///   ([`pm_geometry::SweepSurface::along`]), which its caller builds.
 ///
@@ -1598,7 +1600,11 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
             (surface, start, end)
         }
         Curve::Nurbs(nurbs) if !nurbs.is_rational() => revolve_nurbs(nurbs, t0, t1, &frame, angle, tol)?,
-        Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => return None,
+        Curve::Ellipse(ellipse) => {
+            let surface = ellipse.revolution_at_axis(Range::new(t0, t1), &frame, angle, tol)?;
+            revolution_rims(surface, angle)
+        }
+        Curve::Nurbs(_) | Curve::Surface(_) => return None,
     };
     let p = curve.eval(middle);
     let swept = curve.derivative(middle).cross(a.cross(p - o));
@@ -1649,9 +1655,14 @@ fn revolve_nurbs(
         NurbsCurve::new(Arc::clone(piece.knots()), points, Vec::new()).ok()?
     };
     let surface = NurbsSurface::revolution(&profile, frame, angle, FIT_ACCURACY).ok()?;
+    Some(revolution_rims(surface, angle))
+}
+
+/// A tensor product turn has u equal to the angle and v equal to the parameter of the meridian.
+fn revolution_rims(surface: NurbsSurface, angle: f64) -> (Surface, PCurve, PCurve) {
     let start = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
     let end = start.shifted(Vec2::new(angle, 0.0));
-    Some((Surface::Nurbs(Arc::new(surface)), start, end))
+    (Surface::Nurbs(Arc::new(surface)), start, end)
 }
 
 /// The surface, the start and the end of a line revolved in `frame` (origin and z on the axis, x towards the half
@@ -4062,7 +4073,24 @@ mod tests {
     }
 
     #[test]
-    fn an_ellipse_has_no_surface_of_revolution_yet() {
+    fn both_rims_of_a_revolved_ellipse_keep_their_angles_at_a_pole() {
+        let x = half_plane();
+        let a = axis().direction();
+        for offset in [0.0, 2.0] {
+            let frame = Frame::new(meridian(x, offset, 1.0), x.cross(a), x).expect("a meridian");
+            let ellipse = Curve::Ellipse(Ellipse::new(frame, 2.0, 1.0));
+            let (lo, hi) = if offset == 0.0 {
+                (-FRAC_PI_2, FRAC_PI_2)
+            } else {
+                (FRAC_PI_2, PI)
+            };
+            let r = check_revolved(&ellipse, lo, hi, 1.0, FIT_ACCURACY);
+            assert!(matches!(r.surface, Surface::Nurbs(_)));
+        }
+    }
+
+    #[test]
+    fn an_ellipse_off_the_axis_leaves_the_turn_to_the_sweep() {
         let x = half_plane();
         let a = axis().direction();
         let frame = Frame::new(meridian(x, 3.0, 0.0), x.cross(a), x).expect("not parallel");

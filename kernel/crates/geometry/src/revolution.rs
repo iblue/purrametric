@@ -22,11 +22,14 @@ use std::cmp::Ordering;
 use std::f64::consts::{SQRT_2, TAU};
 use std::sync::Arc;
 
-use pm_numerics::{Vec2, Vec3, compare_exact, largest_exact, sin_cos, sqrt};
+use pm_numerics::{FIT_ACCURACY, Range, Vec2, Vec3, compare_exact, largest_exact, part_bounds, sin_cos, sqrt};
+
+use crate::ellipse::Ellipse;
+use crate::eval::CurveEval;
 
 use crate::frame::Frame;
 use crate::interpolation::{CubicEnds, INTERPOLATION_DEGREE};
-use crate::knots::NurbsError;
+use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::{Nurbs, NurbsCurve};
 use crate::nurbs_surface::NurbsSurface;
 
@@ -99,6 +102,18 @@ impl NurbsSurface {
             "an accuracy is positive, got {accuracy}"
         );
         let local: Vec<Vec3> = profile.points().iter().map(|&q| frame.local(q)).collect();
+        Self::turn_local(profile.knots(), &local, frame, angle, accuracy)
+    }
+
+    /// Tensor the meridian in local coordinates with the unit circle of the turn.
+    /// The meridian is polynomial and at least one control point lies off the axis.
+    fn turn_local(
+        knots: &Arc<KnotVector>,
+        local: &[Vec3],
+        frame: &Frame,
+        angle: f64,
+        accuracy: f64,
+    ) -> Result<NurbsSurface, NurbsError> {
         let reach = largest_exact(
             local.iter().map(|q| sqrt(q.x * q.x + q.y * q.y)),
             0.0,
@@ -114,18 +129,89 @@ impl NurbsSurface {
         let rows = circle.points().len();
         let mut points = Vec::with_capacity(rows * local.len());
         for c in circle.points() {
-            for q in &local {
+            for q in local {
                 let turned = Vec3::new(q.x * c.x - q.y * c.y, q.x * c.y + q.y * c.x, q.z);
                 points.push(frame.to_world().apply_point(turned));
             }
         }
-        NurbsSurface::new(
-            Arc::clone(circle.knots()),
-            Arc::clone(profile.knots()),
-            points,
-            Vec::new(),
-        )
+        NurbsSurface::new(Arc::clone(circle.knots()), Arc::clone(knots), points, Vec::new())
     }
+}
+
+impl Ellipse {
+    /// Turn an elliptical arc ending on the z axis of `frame` by `angle`. The Surface parameters
+    /// are the angle of the turn and the original angle on the ellipse. The two cubic interpolants
+    /// share [`FIT_ACCURACY`] equally. Endpoint controls within `tol` of the axis move by at most
+    /// `tol` to close the pole, including the tangent control for axial contact.
+    ///
+    /// # Preconditions
+    /// The arc has finite increasing parameters and lies in a meridian half plane.
+    /// The turn is in (0, 2π] and `tol` is positive.
+    ///
+    /// # Errors
+    /// Returns none for more than a period, without an end on the axis, if the arc collapses onto it or if the
+    /// meridian or its Surface cannot be proven regular.
+    ///
+    /// # Cost
+    /// Linear in the number of meridian intervals for the interpolation, then one control net
+    /// and regularity test as in [`NurbsSurface::revolution`].
+    pub fn revolution_at_axis(&self, arc: Range, frame: &Frame, angle: f64, tol: f64) -> Option<NurbsSurface> {
+        let (start, end) = arc.ends();
+        assert!(
+            start.is_finite()
+                && end.is_finite()
+                && compare_exact(start, end, "ordered input angles of an arc") == Ordering::Less,
+            "a finite elliptical arc with increasing parameters"
+        );
+        assert!(
+            compare_exact(angle, 0.0, "angle of the turn as given") == Ordering::Greater
+                && compare_exact(angle, TAU, "angle of the turn as given") != Ordering::Greater,
+            "a positive turn up to one period"
+        );
+        assert!(
+            compare_exact(tol, 0.0, "the given endpoint tolerance") == Ordering::Greater,
+            "a positive endpoint tolerance"
+        );
+        let on_axis = |q: Vec3| Vec2::new(q.x, q.y).coincides(Vec2::ZERO, tol);
+        let poles = [start, end].map(|t| on_axis(frame.local(self.eval(t))));
+        if !poles.contains(&true)
+            || matches!(
+                pm_numerics::compare_parameters(end - start, TAU),
+                pm_numerics::Comparison::Greater
+            )
+        {
+            return None;
+        }
+        let accuracy = FIT_ACCURACY / 2.0;
+        let intervals = angle_intervals(end - start, false, accuracy / self.major());
+        let nodes: Vec<_> = part_bounds(start, end, intervals).collect();
+        let points: Vec<_> = nodes.iter().map(|&t| frame.local(self.eval(t))).collect();
+        let ends = [start, end].map(|t| Some(frame.local_vector(self.derivative(t))));
+        let profile = NurbsCurve::interpolating(&nodes, &points, CubicEnds::Open(ends)).ok()?;
+        let mut local = profile.points().to_vec();
+        let last = local.len() - 1;
+        for (pole, tip, next) in [(poles[0], 0, 1), (poles[1], last, last - 1)] {
+            if pole {
+                local[tip] = Vec3::Z * local[tip].z;
+                if on_axis(local[next]) {
+                    local[next] = Vec3::Z * local[next].z;
+                }
+            }
+        }
+        if local.iter().all(|&q| on_axis(q)) {
+            return None;
+        }
+        NurbsSurface::turn_local(profile.knots(), &local, frame, angle, accuracy).ok()
+    }
+}
+
+/// Equal angles with the spacing from the cubic interpolation bound. The two coordinates in
+/// the plane of the conic have fourth derivatives bounded by its largest semi-axis, already
+/// divided out of `relative`.
+fn angle_intervals(angle: f64, full: bool, relative: f64) -> usize {
+    let spacing = sqrt(sqrt(relative / (SQRT_2 * CUBIC_SPLINE_ERROR)));
+    let fewest = if full { FULL_TURN_INTERVALS } else { 1 };
+    ((angle / spacing).ceil() as usize).max(fewest)
 }
 
 /// The unit circle from the angle 0 to `angle` as the cubic spline through its points at equal angles, periodic if
@@ -134,10 +220,7 @@ impl NurbsSurface {
 /// # Errors
 /// That of the interpolation, which equal angles never give.
 fn circle_of_turn(angle: f64, full: bool, relative: f64) -> Result<Nurbs<Vec2>, NurbsError> {
-    let spacing = sqrt(sqrt(relative / (SQRT_2 * CUBIC_SPLINE_ERROR)));
-    let fewest = if full { FULL_TURN_INTERVALS } else { 1 };
-    // A count of intervals as a float rounded up, far below any limit of a count.
-    let intervals = ((angle / spacing).ceil() as usize).max(fewest);
+    let intervals = angle_intervals(angle, full, relative);
     let nodes: Vec<f64> = (0..=intervals).map(|k| angle * k as f64 / intervals as f64).collect();
     let unit = |t: f64| {
         let (s, c) = sin_cos(t);
@@ -180,6 +263,34 @@ mod tests {
 
     fn axis() -> Frame {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")
+    }
+
+    #[test]
+    fn a_tangent_ellipse_turns_from_either_end_with_its_own_parameter() {
+        let frame = Frame::new(Vec3::X, Vec3::Y, Vec3::Z).expect("a meridian");
+        let ellipse = Ellipse::new(frame, 2.0, 1.0);
+        let tol = pm_numerics::LINEAR_RESOLUTION;
+        for (start, end) in [(-PI, -FRAC_PI_2), (-FRAC_PI_2, 0.0)] {
+            let surface = ellipse
+                .revolution_at_axis(Range::new(start, end), &axis(), TAU, tol)
+                .expect("an arc tangent to the rotation axis");
+            assert_eq!(surface.poles().len(), 1);
+            for u in part_bounds(0.0, TAU, 9) {
+                for v in part_bounds(start, end, 17) {
+                    assert!(surface.eval(u, v).coincides(turned(ellipse.eval(v), u), FIT_ACCURACY));
+                }
+            }
+        }
+        assert!(
+            ellipse
+                .revolution_at_axis(Range::new(-FRAC_PI_2, TAU), &axis(), PI, tol)
+                .is_none()
+        );
+        assert!(
+            ellipse
+                .revolution_at_axis(Range::new(0.0, FRAC_PI_2), &axis(), PI, tol)
+                .is_none()
+        );
     }
 
     #[test]

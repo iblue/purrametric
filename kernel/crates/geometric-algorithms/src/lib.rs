@@ -222,8 +222,9 @@ pub trait GeometricAlgorithmsCurve {
     /// a lemon or an apple), and the angle, for the rim of the turned curve; returns the curves of the rims with the
     /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
     /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
-    /// of the axis. Empty where the surface would be a surface of revolution of no analytic type and no NURBS of its
-    /// own (an ellipse, a rational curve, a curve on a surface): its turn is the sweep surface along a circle about the
+    /// of the axis. An ellipse ending on the axis uses a cubic meridian with the same angles and a pole there
+    /// ([`pm_geometry::Ellipse::revolution_at_axis`]). Empty for a failed fit, or for an ellipse off the axis,
+    /// a rational curve or a curve on a surface. Their turn is the sweep surface along a circle about the
     /// axis ([`pm_geometry::SweepSurface::along`]), which the caller builds.
     ///
     /// # Preconditions
@@ -233,7 +234,8 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// # Cost
     /// O(1): three evaluations, an arc tangent and a sine and cosine; for a NURBS curve the piece over the range and its
-    /// surface of revolution ([`pm_geometry::NurbsSurface::revolution`]).
+    /// surface of revolution ([`pm_geometry::NurbsSurface::revolution`]). At an elliptical pole, one additional
+    /// cubic interpolation along the meridian before the same construction.
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
 
     /// True if the curve over [t0, t1] lies within `tol` in a plane through `axis` (a meridian plane of the turn about
