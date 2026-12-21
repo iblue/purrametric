@@ -21,6 +21,31 @@ fn part(curve: &Curve, t0: f64, t1: f64) -> CurvePart<'_> {
     }
 }
 
+#[test]
+fn the_whole_arc_must_clear_the_oriented_plane_by_more_than_its_tolerance() {
+    // The unit circle is tangent to the plane through its rightmost point.
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular directions");
+    let circle = Curve::Circle(Circle::new(frame, 1.0));
+    let full = part(&circle, 0.0, TAU);
+    let far = Vec3::X * (1.0 + 2.0 * LINEAR_RESOLUTION);
+    assert!(full.lies_beyond(far, -Vec3::X));
+    assert!(!full.lies_beyond(far, Vec3::X));
+    assert!(!full.lies_beyond(Vec3::X, -Vec3::X));
+    assert!(!full.lies_beyond(Vec3::X * (1.0 + LINEAR_RESOLUTION / 2.0), -Vec3::X));
+    // On the left semicircle the same plane through the rightmost point has clearance.
+    let left = part(&circle, FRAC_PI_2, TAU - FRAC_PI_2);
+    assert!(left.lies_beyond(Vec3::X, -Vec3::X));
+    // A turn crosses the plane twice even when both ends clear it.
+    assert!(!full.lies_beyond(Vec3::ZERO, Vec3::X));
+}
+
+#[test]
+#[should_panic(expected = "the normal used to measure clearance has unit length")]
+fn plane_clearance_needs_a_unit_normal() {
+    let curve = Curve::Line(crate::Line::new(Vec3::ZERO, Vec3::Y));
+    part(&curve, 0.0, 1.0).lies_beyond(Vec3::X, Vec3::ZERO);
+}
+
 /// The line from `a` to `b`, over [0, |b − a|].
 fn segment(a: Vec3, b: Vec3) -> (Curve, f64) {
     let length = a.dist(b);

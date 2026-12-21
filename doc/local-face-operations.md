@@ -112,6 +112,7 @@ Whether the image Surfaces cross or touch is read as for the points beside a sha
 |---|---|
 | The same offset on both original supports, across opposite contacts of one constant round, past its radius on the side that inverts the round | Inside the old support boundary, or on it within tolerance |
 | At the radius within resolution | The contacts coincide on the boundary and the usual test accepts them there |
+| An inward offset round and the stationary plane of an opening after [the lens between them has passed the opening](hollow.md#a-lens-that-passes-the-opening) | Inside both boundaries or on them within tolerance |
 | Other vanishing bands and lenses | Beyond the boundary or on it within tolerance |
 
 Use this side both to select starting Points for tracing an Edge and to test whether two rings still meet. Check the partner Lanes once per pair. At most one test of a section of the round is needed. The decision allocates no storage.

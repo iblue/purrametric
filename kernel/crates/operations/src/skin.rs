@@ -1315,6 +1315,72 @@ struct Moving {
 }
 
 impl Moving {
+    /// A lens between a stationary opening plane and a round carried by the lens.
+    /// Both displaced sides must lie strictly outside the opening. The normal cone excludes
+    /// interior extrema of height on the regular offset, so the entire patch has passed.
+    ///
+    /// # Cost
+    /// Constant work to exclude other boundaries. For a lens, two indexed lookups, a normal
+    /// cone and the projected extents of the two lifted PCurves over their spans.
+    fn passed_opening(
+        &self,
+        face: FaceRef<'_>,
+        plan: &FacePlan,
+        index: &BTreeMap<FaceId, usize>,
+        moving: &[Moving],
+    ) -> Option<FaceId> {
+        if self.identity || !self.on_own || classify(self.distance, LINEAR_RESOLUTION) != Comparison::Less {
+            return None;
+        }
+        let mut lanes = face.lanes();
+        let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+            return None;
+        };
+        if face.loops().count() != 1 || !face.has_simple_boundary() || a.start_vertex()?.id() == b.start_vertex()?.id()
+        {
+            return None;
+        }
+        let across = [a.partner()?, b.partner()?];
+        let supports = [
+            &moving[*index.get(&across[0].face().id())?],
+            &moving[*index.get(&across[1].face().id())?],
+        ];
+        let (cap, round) = MeetingSide::at_opening(across, supports)?;
+        if !self.shares_offset(supports[round]) {
+            return None;
+        }
+        let Surface::Plane(plane) = &supports[cap].surface else {
+            return None;
+        };
+        let normal = plane.frame().z() * sign_of(supports[cap].facing);
+        let contact = across[round].edge();
+        let initial = (contact.middle() - plane.frame().origin()).dot(normal);
+        if classify(initial, contact.tolerance() + across[cap].edge().tolerance()) != Comparison::Less {
+            return None;
+        }
+        let cone = face.surface().normal_cone(face.uv_box());
+        if cone.contains(normal) || cone.contains(-normal) {
+            return None;
+        }
+        for lane in [a, b] {
+            let edge = lane.edge();
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(
+                plan.surface.clone(),
+                plan.carried(lane.pcurve()),
+            )));
+            let part = pm_geometry::CurvePart {
+                curve: &curve,
+                t0: edge.t0(),
+                t1: edge.t1(),
+                tol: edge.tolerance() + plan.deviation,
+            };
+            if !part.lies_beyond(plane.frame().origin(), normal) {
+                return None;
+            }
+        }
+        Some(face.id())
+    }
+
     /// Whether both original Faces undergo the same offset, with their parameters unchanged.
     fn shares_offset(&self, other: &Moving) -> bool {
         self.on_own && other.on_own && self.image.is_same_as(&other.image)
@@ -2185,12 +2251,26 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
 enum MeetingSide {
     /// Each Face grows over the vanished Face.
     Beyond,
-    /// The common offset has passed the centres of a round. Each support loses a strip.
+    /// The offset has passed the centres of a round or a lens has passed an opening. Both supports lose a strip.
     Inside,
 }
 
 impl MeetingSide {
-    /// At the radius of a constant round the two contact images meet on the locus of
+    /// Indices of a stationary plane and an inward offset round touching the lens.
+    fn at_opening(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<(usize, usize)> {
+        let cap = usize::from(!moving[0].identity);
+        let round = 1 - cap;
+        (moving[cap].identity
+            && matches!(moving[cap].surface, Surface::Plane(_))
+            && moving[round].on_own
+            && classify(moving[round].distance, LINEAR_RESOLUTION) == Comparison::Less
+            && lanes[round].blend_side().is_some()
+            && lanes[round].edge().is_smooth())
+        .then_some((cap, round))
+    }
+
+    /// A vanished lens at a planar opening leaves the round and the plane cutting
+    /// into one another. At the radius of a constant round the two contact images meet on the locus of
     /// centres. Past the radius the sharp intersection trims both supports.
     ///
     /// # Cost
@@ -2200,6 +2280,9 @@ impl MeetingSide {
             return Self::Beyond;
         };
         let face = first.face();
+        if face.id() == second.face().id() && face.lanes().count() == 2 && Self::at_opening(lanes, [a, b]).is_some() {
+            return Self::Inside;
+        }
         if face.id() == second.face().id()
             && let (Some(left), Some(right)) = (first.blend_side(), second.blend_side())
             && left != right
@@ -4359,8 +4442,31 @@ fn one_point(
     refine: bool,
 ) -> Option<VertexPlan> {
     let mut known: BTreeMap<(Image, usize), f64> = BTreeMap::new();
+    // When the two Faces of a vanished lens already meet beyond a corner,
+    // the corner divides two intervals of the same intersection. The Face of least
+    // ID supplies the station. Both Curves must contain it, as checked below.
+    let seam = match &at.corners[..] {
+        [a, b]
+            if at
+                .points
+                .iter()
+                .all(|p| p.as_ref().is_some_and(|p| p.at.iter().all(Option::is_none)))
+                && a.ends(steps, gaps)
+                    .iter()
+                    .any(|(i, _)| gaps.drawn_into(i.edge()).is_some())
+                && a.ends(steps, gaps)
+                    .iter()
+                    .all(|key| b.ends(steps, gaps).contains(key) && edges[&key.0].span.is_some()) =>
+        {
+            Some(a.face.min(b.face))
+        }
+        _ => None,
+    };
     let mut common = None;
     for (corner, found) in at.corners.iter().zip(&at.points) {
+        if seam.is_some_and(|face| face != corner.face) {
+            continue;
+        }
         let Some(found) = found else { continue };
         let ends = corner.ends(steps, gaps);
         let (position, parameters) = if refine {
@@ -5009,6 +5115,9 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         // Faces made one over the band their open rings bound together are one face of the image as well: on one image
         // surface, facing one side. Where their images differ, the gap is not closed.
         for &(id, ref plan) in &face_plans {
+            if let Some(face) = moving[index[&id]].passed_opening(world.face(id), plan, &index, &moving) {
+                return Err(Stop::Gone(vec![face], vec![], SkinError::LoopsPass(face)));
+            }
             if let Some(keeper) = gaps.merged_into(id) {
                 let kept = &face_plans[index[&keeper]].1;
                 if !(plan.surface == kept.surface && plan.facing == kept.facing) {

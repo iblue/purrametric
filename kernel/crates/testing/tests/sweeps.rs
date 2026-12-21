@@ -1025,6 +1025,34 @@ fn the_contact_beside_a_tangent_end_keeps_the_same_faces_as_its_radius_changes()
 }
 
 #[test]
+fn the_lens_below_a_round_disappears_when_its_contact_passes_the_opening() {
+    // At 2.665 mm the offset contact has a short arc above the opening. The next
+    // micrometre moves all of it past the plane. Also check two thicker walls.
+    const LAST_LENS: f64 = 2.665;
+    const MICROMETRE: f64 = 0.001;
+    const THICKNESSES: [f64; 4] = [LAST_LENS, LAST_LENS + MICROMETRE, 3.0, 11.0];
+    // Sixteen outer Faces including the opening plane, and fourteen inside after losing the lens.
+    const FACES: u32 = 30;
+    let test = part_test("bugs/hollow-a-rounded-loft-past-a-lens-at-the-opening");
+    let points = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_file(&test, &THICKNESSES, |file, d| {
+            let features = file["features"].as_array_mut().expect("feature list");
+            let shell = features.last_mut().expect("the final Hollow");
+            assert_eq!(shell["type"], "hollow");
+            shell["thickness"] = d.into();
+        })
+        .expect("a Hollow at each thickness");
+    assert_builds_following(&points, 1, Volume::Rises);
+    assert_faces(&points, |d| {
+        if pm_numerics::equal_exact(&d, &LAST_LENS, "the first of the fixed input thicknesses") {
+            FACES + 1
+        } else {
+            FACES
+        }
+    });
+}
+
+#[test]
 fn the_fillet_of_a_drafted_rib_closes_at_both_earlier_rounds_across_the_nominal_radius() {
     // One millimetre closes beside an earlier round. Vary that radius by a tenth on each side.
     const RADIUS: f64 = 1.0;

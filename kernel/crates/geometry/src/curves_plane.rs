@@ -154,6 +154,58 @@ impl Plane {
 }
 
 impl CurvePart<'_> {
+    /// Whether this whole part lies beyond the plane through `origin` toward `normal`,
+    /// with more than its tolerance to spare. An inconclusive enclosure returns false.
+    ///
+    /// # Preconditions
+    /// The part satisfies its range and tolerance invariants. The normal has unit length.
+    ///
+    /// # Errors
+    /// None.
+    ///
+    /// # Cost
+    /// One list of span boundaries. One projected bound per visited interval and one evaluation
+    /// per undecided interval, with at most `PLANE_HALVINGS` subdivisions per branch of a span.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, CurvePart, Line};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    ///
+    /// let curve = Curve::Line(Line::new(Vec3::X, Vec3::Y));
+    /// let part = CurvePart { curve: &curve, t0: 0.0, t1: 1.0, tol: LINEAR_RESOLUTION };
+    /// assert!(part.lies_beyond(Vec3::ZERO, Vec3::X));
+    /// assert!(!part.lies_beyond(Vec3::X, Vec3::X));
+    /// ```
+    pub fn lies_beyond(&self, origin: Vec3, normal: Vec3) -> bool {
+        assert!(normal.is_unit(), "the normal used to measure clearance has unit length");
+        let height = normal.dot(origin);
+        let spans = self.curve.spans(self.t0, self.t1);
+        spans.windows(2).all(|ends| {
+            Self {
+                t0: ends[0],
+                t1: ends[1],
+                ..*self
+            }
+            .beyond_height(normal, height, PLANE_HALVINGS)
+        })
+    }
+
+    /// Enclose the height on this interval. A sample can exclude clearance but cannot prove it.
+    fn beyond_height(&self, normal: Vec3, height: f64, remaining: usize) -> bool {
+        let lower = self.curve.extent_along(self.t0, self.t1, normal).0;
+        let clears = |lower| compare_with_tolerance(lower, height, self.tol) == Comparison::Greater;
+        if clears(lower) {
+            return true;
+        }
+        let middle = (self.t0 + self.t1) / 2.0;
+        if remaining == 0 || !clears(normal.dot(self.curve.eval(middle))) {
+            return false;
+        }
+        Self { t1: middle, ..*self }.beyond_height(normal, height, remaining - 1)
+            && Self { t0: middle, ..*self }.beyond_height(normal, height, remaining - 1)
+    }
+
     /// [`Curve::height_against`] of the part with its tolerance.
     fn height_against(&self, plane: &Plane) -> PlaneHeight {
         self.curve.height_against(plane, (self.t0, self.t1), self.tol)

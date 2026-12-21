@@ -1,0 +1,12 @@
+description = "Hollow a Loft with two successive rounds by 11 mm through the planar opening. The narrow Face below the second round disappears."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 30
+edges = 75
+vertices = 48
+genus = 0
+volume = 175091.97020727937
+area = 36389.53104817875
+centroid = [-4.0128320783986, -0.00000003655726523582592, 20.37277175868399]

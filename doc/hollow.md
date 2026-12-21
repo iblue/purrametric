@@ -264,6 +264,23 @@ In the plane, a piece of a contour whose offset keeps no length fails the wall o
 
 **A Face of the image bounds its region as before.** The plan sees the Loops of a Face that keep their Lanes; where Edges of a gap are drawn together, the Loops are seen as they are built (`unwound`, after the skin and after a patch is built): the windings of the Loops of a Face around its Surface, in sum, along a direction no pole closes, are those of the Face before (a closed curve keeps its turns while it moves on the Surface), and on a Surface without a pole it has no more outer Loops, no more holes and no more Loops that enclose nothing than before (a Loop keeps the Face on its left; one may close and vanish, none turns into the other kind). Where an image does not, the skin or the patch fails with `LoopsPass`: the side of a column that starts in a ball, left open below where the ball is taken away, would wind around its cylinder (2/182); the end of a column whose side moves in past its axis would bound the disc inside the ball from the other side, or along one arc twice (1/98).
 
+### A lens that passes the opening
+
+A round can leave a narrow Face between its smooth contact and a planar opening. As the wall grows inward the whole offset of that Face can move through the plane. Looking for a corner on the displaced Face then fails even though the round itself intersects the plane.
+
+| Condition in order | Action |
+|---|---|
+| The Face lacks a single simple Loop of two Lanes with distinct corners, or the partners are not a stationary plane and a smooth contact on a round with the same inward offset | Keep the ordinary plan |
+| The original contact midpoint is not strictly on the material side, or the normal cone over the Face includes either direction normal to the plane | Keep the ordinary plan |
+| Either boundary on the displaced Surface lacks a strict clearance bound on the outside of the plane | Keep the ordinary plan |
+| Both boundaries clear the opening | Remove the lens and intersect the round with the plane on the [inside of both boundaries](local-face-operations.md) |
+
+On a regular parallel Surface an interior extremum of height requires a normal parallel to the plane normal. Excluding both directions leaves only boundary extrema. Lift each carried PCurve onto the offset Surface and bound its projection onto the outward normal over each span. The lower bound must exceed the plane height by more than the Edge tolerance and the plan deviation together. A sample can rule out clearance. Only a bound can establish it. Bisect undecided spans up to `PLANE_HALVINGS` levels. Each boundary needs a list of span ends and a recursion stack bounded by that depth. Each visited interval costs one projected extent and at most one sample.
+
+At an end where the two remaining Faces already meet, two Edges can now divide a single intersection with no fixed station. When both corners describe the same pair of intervals and one Edge is drawn across the gap, use the station proposed by the Face with the smaller ID. Both Curves must contain the Point within tolerance.
+
+The [rounded Loft](../kernel/parts/bugs/hollow-a-rounded-loft-past-a-lens-at-the-opening.test.toml) loses one Face and one Edge between wall thicknesses of 2.665 and 2.666 mm. Its wall volume increases through that change and up to 11 mm.
+
 **Vertices that carry no shape.** A Vertex at which exactly two Edges meet, both between the same two Faces, is no corner of either Face (`VertexRef::carries_no_shape`): only those two Faces meet there, and the Vertex splits the run of Edges along which they meet, e.g. where the circle in which a plane cuts a sphere runs through a pole of the sphere, which no curve in the parameter plane of the sphere passes (the Boolean splits the circle there). Such a Vertex is no topology the skin has to keep, so it changes no decision of the gaps: a side of a lens runs through it (row above), and an Edge that collapses at it, because a Vertex of the Faces has moved along the run past it, is **drawn to a point** with it (`Gaps::with_drawn`): the Edge goes, its two Vertices are one node, and the Edge beyond runs on from the Vertex that moved. No Face vanishes for it; before this rule the skin took such a collapse for Faces that keep no region and drew both Faces of the run into a gap, which left a Loop of the Face beside without an Edge. The skin adds no such Vertex where a run comes to pass a pole: a curve in the parameter plane that would run on past a pole leaves the domain of its Surface, and the plan fails with `EdgeLost` (`Surface::holds_pcurve`), so that the offset of the solid takes it by its pieces.
 
 When a face keeps no region:
