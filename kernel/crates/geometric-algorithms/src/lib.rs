@@ -1083,6 +1083,29 @@ pub trait GeometricAlgorithmsCurve {
         target: f64,
     ) -> Result<CurveContinuation, DomainLimit>;
 
+    /// Trace the intersection of two carriers from `from`, following the sense of this Curve for increasing
+    /// parameters. Returns only the new interval with its two PCurves in carrier order. The parameter starts
+    /// at `from` with unit speed, even when this Curve has a different speed. Use the measured arc length of
+    /// the result to place a point at a prescribed distance.
+    ///
+    /// # Preconditions
+    /// The Curve and both PCurves are defined at `from`, the PCurves lie on their Surfaces there and
+    /// `target` differs from `from` by more than the parameter resolution.
+    ///
+    /// # Errors
+    /// [`DomainLimit::Singular`] for a stationary Curve, no transverse intersection with a determined
+    /// direction, a corrected start farther than the linear resolution or a failed fit. Returns the limit
+    /// reached by the intersection if it ends before `target`.
+    ///
+    /// # Cost
+    /// A local correction and a trace up to the requested parameter, about 0.3 KB per guide node.
+    fn intersection_from(
+        &self,
+        carriers: [&Carrier<'_>; 2],
+        from: f64,
+        target: f64,
+    ) -> Result<CurveContinuation, DomainLimit>;
+
     /// The parameters of a polyline on the curve over [t0, t1], ascending, with t0 and t1: so dense that every chord
     /// deviates from the curve by at most `chord` and, with `angle`, the tangents at the ends of every chord differ
     /// by at most `angle`. Every span of the curve is halved until its pieces are fine, measured at the middle and the
@@ -3045,6 +3068,15 @@ impl GeometricAlgorithmsCurve for Curve {
         target: f64,
     ) -> Result<CurveContinuation, DomainLimit> {
         march::continued_on(self, carriers, (from, target))
+    }
+
+    fn intersection_from(
+        &self,
+        carriers: [&Carrier<'_>; 2],
+        from: f64,
+        target: f64,
+    ) -> Result<CurveContinuation, DomainLimit> {
+        march::intersection_from(self, carriers, from, target)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

@@ -1,0 +1,10 @@
+description = "Extend a knitted fill by 7 mm where a shared line and circle leave their Surfaces."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 8
+edges = 24
+vertices = 17
+genus = 0
+area = 33095.19536048942

@@ -623,7 +623,69 @@ struct ContinuedEnd {
     swap: bool,
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::intersection_from`].
+pub(crate) fn intersection_from(
+    curve: &Curve,
+    carriers: [&Carrier<'_>; 2],
+    from: f64,
+    target: f64,
+) -> Result<CurveContinuation, DomainLimit> {
+    let end = match compare_parameters(target, from) {
+        Comparison::Less => 0,
+        Comparison::Greater => 1,
+        Comparison::Within => panic!("a traced interval has distinct ends, got {from} and {target}"),
+    };
+    let position = curve.eval(from);
+    let tangent = curve.derivative(from).normalized().ok_or(DomainLimit::Singular)?;
+    let uv = carriers.map(|side| side.pcurve.eval(from));
+    let (pair, swap) = ContinuedEnd::oriented(carriers, uv, tangent)?;
+    let [a, b] = if swap { [uv[1], uv[0]] } else { uv };
+    let point = pair
+        .correct(position, tangent, a, b)
+        .map_err(|_| DomainLimit::Singular)?;
+    if !point.position.coincides(position, LINEAR_RESOLUTION) {
+        return Err(DomainLimit::Singular);
+    }
+    let seed = pair.node(point, 0.0).ok_or(DomainLimit::Singular)?;
+    match seed.tangent.side_within(tangent, 1.0, ANGULAR_RESOLUTION) {
+        Comparison::Greater => {}
+        Comparison::Less | Comparison::Within => return Err(DomainLimit::Singular),
+    }
+    let branch = TracedBranch::defined(pair, seed, false, [None, None]);
+    ContinuedEnd {
+        branch,
+        t_end: from,
+        swap,
+    }
+    .data(end, (from, target))
+}
+
 impl ContinuedEnd {
+    /// Order the Surfaces so the cross product of their normals follows the given unit tangent.
+    /// Returns whether that order exchanges the two carriers. A tangency gives no orientation.
+    fn oriented(carriers: [&Carrier<'_>; 2], uv: [Vec2; 2], along: Vec3) -> Result<(SurfacePair, bool), DomainLimit> {
+        let normal = |k: usize| {
+            carriers[k]
+                .surface
+                .derivatives(uv[k].x, uv[k].y, 1)
+                .normal()
+                .ok_or(DomainLimit::Singular)
+        };
+        let cross = normal(0)?.cross(normal(1)?);
+        let swap = match along.side_within(
+            cross.normalized().ok_or(DomainLimit::Singular)?,
+            1.0,
+            ANGULAR_RESOLUTION,
+        ) {
+            Comparison::Greater => false,
+            Comparison::Less => true,
+            Comparison::Within => return Err(DomainLimit::Singular),
+        };
+        let [a, b] = if swap { [carriers[1], carriers[0]] } else { carriers };
+        let implicit = implicit_side(a.surface, b.surface);
+        Ok((SurfacePair::new(a.surface.clone(), b.surface.clone(), implicit), swap))
+    }
+
     /// The continuation of `curve` (NURBS data, with the NURBS curves of `carriers` on their surfaces) beyond its end
     /// `end`, nothing traced yet.
     ///
@@ -652,24 +714,9 @@ impl ContinuedEnd {
                 .expect("data of a branch have a range");
             if end == 0 { r.lo() } else { r.hi() }
         };
-        let normal = |k: usize, uv: Vec2| carriers[k].surface.normal(uv.x, uv.y);
-        let (ua, ub) = (a.eval(t_end), b.eval(t_end));
         let along = c.derivative(t_end).normalized().ok_or(DomainLimit::Singular)?;
-        let cross = normal(0, ua)
-            .cross(normal(1, ub))
-            .normalized()
-            .ok_or(DomainLimit::Singular)?;
-        let swap = match along.side_within(cross, 1.0, ANGULAR_RESOLUTION) {
-            Comparison::Greater => false,
-            Comparison::Less => true,
-            // The surfaces touch at the end: no direction of their intersection, nothing to continue.
-            Comparison::Within => return Err(DomainLimit::Singular),
-        };
-        let (first, second) = if swap { (1, 0) } else { (0, 1) };
-        let (sa, sb) = (carriers[first].surface.clone(), carriers[second].surface.clone());
+        let (pair, swap) = Self::oriented(carriers, [a.eval(t_end), b.eval(t_end)], along)?;
         let ordered = if swap { [b, a] } else { [a, b] };
-        let implicit = implicit_side(&sa, &sb);
-        let pair = SurfacePair::new(sa, sb, implicit);
         let (branch, t_end) = TracedBranch::continuing(pair, c, [ordered[0].as_ref(), ordered[1].as_ref()], end)?;
         Ok(ContinuedEnd { branch, t_end, swap })
     }
@@ -4836,6 +4883,50 @@ mod tests {
         let piece = TracedBranch::continuing(curve.pair.clone(), &data.curve, [a, b], 1)
             .and_then(|(branch, t_end)| branch.continued_data(t_end, 1, (t_end, t1 + 1.0)));
         assert_eq!(piece.err(), Some(DomainLimit::Pole));
+    }
+
+    #[test]
+    fn tracing_from_a_trim_preserves_orientation_and_uses_its_own_speed() {
+        use crate::GeometricAlgorithmsCurve;
+        use pm_geometry::{Circle, Line, Line2};
+        use pm_numerics::part_bounds;
+
+        // The circular trim is tangent at (2, 0, 0) to the intersection line x = 2, y = 0.
+        let branch = line_of_a_plane_and_a_cylinder();
+        let circle = Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("perpendicular axes"),
+            2.0,
+        ));
+        let [a, b] = [Side::A, Side::B].map(|side| {
+            let surface = branch.pair.surface(side);
+            let uv = surface.uv_of(circle.eval(0.0), Vec2::ZERO).expect("analytic");
+            Carrier {
+                surface,
+                pcurve: PCurve::Line2(Line2::new(uv, Vec2::X)),
+            }
+        });
+        for carriers in [[&a, &b], [&b, &a]] {
+            for target in [-3.0, 3.0] {
+                let found = circle.intersection_from(carriers, 0.0, target).expect("transverse");
+                for share in part_bounds(0.0, 1.0, 8) {
+                    let t = target * share;
+                    let expected = Vec3::new(2.0, 0.0, t);
+                    assert!(found.curve.eval(t).coincides(expected, FIT_ACCURACY));
+                    for (carrier, path) in carriers.iter().zip(&found.pcurves) {
+                        assert!(path.eval_on(carrier.surface, t).coincides(expected, FIT_ACCURACY));
+                    }
+                }
+            }
+        }
+        let singular = |curve: &Curve, carriers| {
+            assert_eq!(
+                curve.intersection_from(carriers, 0.0, 1.0).err(),
+                Some(DomainLimit::Singular)
+            );
+        };
+        singular(&circle, [&a, &a]);
+        singular(&Curve::Line(Line::new(circle.eval(0.0), Vec3::X)), [&a, &b]);
+        singular(&Curve::Line(Line::new(Vec3::X, Vec3::Z)), [&a, &b]);
     }
 
     #[test]

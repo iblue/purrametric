@@ -2710,8 +2710,9 @@ pub trait OperationsWorld {
     /// boundary edge of the one that grows otherwise, to which the other is joined when it is extended later, as far
     /// as both reach. Two faces extended in one call or one after the other by one distance give the same sheet.
     ///
-    /// An edge grows along its curve as that curve is defined, never along data continued beyond their end. A line, a
-    /// circle or an ellipse goes on as it is. The curve of an edge between two faces whose data end before the new end
+    /// An Edge grows along its Curve within its domain. For a shared line, circle or ellipse whose new endpoint
+    /// leaves either Surface, the new Edge follows their transverse intersection from the original Vertex.
+    /// The curve of an edge between two faces whose data end before the new end
     /// (the curve of an intersection) is joined with more of the intersection of the surfaces of its faces, traced on
     /// from the end of the data ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]); the edge, its new
     /// part and a boundary that already lies on that curve then all take the joined curve, so that they are pieces of

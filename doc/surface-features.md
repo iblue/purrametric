@@ -543,7 +543,8 @@ Where an edge gets its further piece from:
 
 | Curve of the edge | Its definition | Beyond its end |
 |---|---|---|
-| line, circle, ellipse | itself | the same curve, only its range grows; exact |
+| Line, circle or ellipse that reaches its new end on the incident Surfaces | The closed form | Grow the range |
+| Shared line, circle or ellipse whose new end leaves a Surface | Intersection of the two Surfaces | Trace from the original Vertex and keep the original Edge |
 | curve on a surface with a line or a circle in the parameter plane | itself | likewise |
 | intersection curve of an edge between two faces | the intersection of their two surfaces | the intersection is traced further from the end of the data and joined to the curve (`FaceAlgorithmsEdgeRef::continuation`, `extended_beyond`), as the blend does at an edge |
 | contact curve of a blend | the blend: support surfaces, radius, edge | the blend surface is extended to a larger window (`BlendSurface::extended`), and the contact curve gets the pieces over the new data, joined C2 to the existing ones |
@@ -576,6 +577,10 @@ The new vertices follow per end from what connects there. None is searched: each
 | a boundary edge, also selected, connecting smoothly | not at all; both travel | the end of the geodesic from the old vertex perpendicular to the edge, length d |
 | an edge, not selected, that connects smoothly | not at all: it cannot grow sideways | the end of this geodesic; it is a new edge, the old vertex stays |
 | nothing: the edge is a ring | | none; the new ring is closed |
+
+**A shared analytic Curve can leave its Surfaces.** Two fitted Surfaces can meet along a circle on their original trim and diverge from that circle outside it. Check the proposed endpoint on both Surfaces within the linear resolution required by the corner solve. If the stored PCurve no longer gives that point, try a fresh PCurve on the same Surface. Where that still misses, correct the original Vertex on both Surfaces in the plane normal to the tangent. The corrected point must be within linear resolution of the Vertex. A tangency or an ambiguous direction gives no continuation.
+
+Order the two Surfaces so the normal cross product follows the increasing Curve parameter. Trace from the corrected point with unit initial speed, restore the original carrier order and solve for the requested arc length on that branch. The speed of a circle in its angle parameter depends on its radius, so the new interval has its own parameterization. Both Faces use the same result for a given end. Joining a previously grown rim can replace its Curve only when the new data cover the entire old interval. The endpoint check takes two Surface evaluations when the original PCurves suffice. A departure can require a PCurve fit and an intersection trace, stored once per end with space proportional to the guide nodes.
 
 **The edge in the interior stays shared.** If both faces grow, its new piece is the edge between them. If only one grows, it is its boundary edge; if the other grows later, it is sewn to this piece as far as it reaches, instead of getting a second edge on the same curve. Whether two faces are extended in one feature or one after the other gives the same sewn sheet for the same distance.
 
@@ -612,7 +617,7 @@ If one of the four fails, the World has the state from before the operation. Not
 
 **Status:** all rows of the table "Where an edge gets its further piece from" are built.
 
-- Line, circle and ellipse grow as themselves.
+- A line, circle or ellipse grows in closed form where it reaches the new endpoint on both Surfaces. If it leaves one, the new Edge follows their transverse intersection.
 - An edge between two faces whose data stop before the new end grows according to its definition. The edge names it itself (`FaceAlgorithmsEdgeRef::continuation`), and the definition delivers the curve over the longer range (`Continuation::extended`):
 
   | Curve of the edge | Definition | How the data grow |
@@ -620,7 +625,7 @@ If one of the four fails, the World has the state from before the operation. Not
   | data of an intersection (`Curve::Nurbs`) | the intersection of the surfaces of its two faces | the intersection is traced further from the end of the data and joined C2 to the data (`IntersectionContinuation`) |
   | contact curve of a blend (curve on the blend surface that lies at both ends of its data in the contact point with a support surface, the surface of the other face) | the blend | the blend surface is extended to the larger window; over the longer range the contact curve has the pieces it had and those over the new data, joined C2 (`ContactContinuation`) |
 
-- The edge, its new piece and a boundary that a previously extended face already has there all get this one curve (`EdgeMut::set_curve`): the pieces of a grown edge carry one curve and merge again into one edge. If an edge grows at both ends, it is extended at the second end from the curve it got at the first; all new boundaries are planned only when every growth is known.
+- For a continuation joined to the original data, the Edge, its new piece and a boundary that a previously extended Face already has there all get this one Curve (`EdgeMut::set_curve`): the pieces of a grown edge carry one curve and merge again into one edge. If an edge grows at both ends, it is extended at the second end from the curve it got at the first; all new boundaries are planned only when every growth is known.
 - For an unselected free boundary, first intersect the original Curve with the moved Edge. If that requires data beyond the Vertex, use the same path of constant geodesic curvature that defines the extension of a selected Edge. Solve the corner with distance zero on the free side. The solution must continue outward from a data endpoint. A geometric limit, including a fold or pole, stops growth. The fit covers only the new interval and runs from the old Vertex to the intersection in either parameter direction. This costs a second corner solve and one PCurve fit per such end, with storage proportional to its spans. On a plane the continuation is the osculating circle, or a straight line at zero curvature.
 
 **The data of a contact curve end where its fit ends.** The fits of the contact curves (on the blend and on the support surface) are bounded with `EndOfData`, like the data of an intersection: beyond that the curve exists only from its definition. So every question that follows a curve beyond its end needs the definition instead of the data:
