@@ -726,6 +726,7 @@ export const en = {
     'Drag a handle of a connector along its section to connect points of the sections: the loft runs a side edge ' +
     'through them. The connections replace the start.',
   'loft.connectionCount': 'Connections set',
+  'loft.radial': 'Align circle splits with opposite corners',
   'loft.allConnectors': 'Show all connectors',
   'loft.resetConnections': 'Reset connections',
   'surfaceSketch.facesSection': 'Faces',

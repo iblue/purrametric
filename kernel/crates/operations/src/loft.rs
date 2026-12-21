@@ -20,7 +20,8 @@
 //!    points.
 //! 5. **Equal counts:** in order, with the shift of the least sum of distances relative to the centroids of the loops
 //!    across the course.
-//! 6. **Split points:** a ring against points in as many arcs of equal parameter length, from the point of the ring
+//! 6. **Split points:** with radial alignment a circle against the corners of a second section by their directions
+//!    about its centroid, in the plane of the circle ([`radial_arcs`]). Otherwise a ring against points in as many arcs of equal parameter length, from the point of the ring
 //!    nearest to the start of its neighbour, which is matched to the point of the neighbour nearest to it; a ring
 //!    against a ring from its point nearest to the start of the ring before; a poorer loop against a richer one by the
 //!    fractions of the arc length from the pair of starts, in the order of the loops with the least sum of differences,
@@ -280,6 +281,23 @@ pub enum GuideInfluence {
     ToNextGuide,
 }
 
+/// Matching of the loops of a Loft. A chosen start belongs to the outer loop of a section.
+/// The caller establishes this when resolving the profile. Guides determine their own matching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoftAlignment {
+    /// Divide a ring into equal parameter intervals, starting toward the chosen or first corner.
+    Uniform(Option<VertexId>),
+    /// On two sections, place splits of a circle in the projected directions of the opposite corners.
+    /// Keep the uniform rule where the directions are unresolved or do not run once around in order.
+    Radial,
+}
+
+impl From<Option<VertexId>> for LoftAlignment {
+    fn from(start: Option<VertexId>) -> Self {
+        Self::Uniform(start)
+    }
+}
+
 /// A side edge of a loft as planned, before anything is built ([`crate::OperationsWorld::loft_rails`]).
 ///
 /// Invariant: one point per section, in the order of the loft; at most one of `connection` and `guide`, the one whose
@@ -290,6 +308,8 @@ pub struct LoftRail {
     pub points: Vec<SectionPoint>,
     /// The side edge runs through the ends of open sections, where no connection can move it.
     pub fixed: bool,
+    /// The section whose corner anchors a radial connector. Only the circular end slides.
+    pub anchor: Option<usize>,
     /// The index of the connection it runs through among the connections of the loft; empty where the matching or a
     /// guide put it.
     pub connection: Option<usize>,
@@ -441,6 +461,20 @@ struct ChainPlan {
     /// The connection through the ends of an open chain where its last pieces end, among the connections of the
     /// matching; empty where none runs there.
     end_connection: Option<usize>,
+    /// The section whose corners anchor the splits of the other section.
+    anchor: Option<usize>,
+}
+
+impl ChainPlan {
+    /// Closed loops matched at the same number of pieces. Only a radial matching anchors a section.
+    fn closed(sections: Vec<Vec<Piece>>, anchor: Option<usize>) -> Self {
+        Self {
+            sections,
+            closed: true,
+            end_connection: None,
+            anchor,
+        }
+    }
 }
 
 /// A matched piece of one section after splitting: an edge of the sheet, whole, and how the loft runs through it.
@@ -604,11 +638,11 @@ pub(crate) fn match_sections(
     world: &mut World,
     sections: &[LoftProfile],
     ends: LoftEnds,
-    start: Option<VertexId>,
+    start: impl Into<LoftAlignment>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> Result<Matching, LoftError> {
-    let plan = plan_sections(world, sections, ends, start, connections, guides)?;
+    let plan = plan_sections(world, sections, ends, start.into(), connections, guides)?;
     let loops = split(world, &plan.chains);
     let read = plan
         .sections
@@ -677,7 +711,7 @@ fn plan_sections(
     world: &World,
     sources: &[LoftProfile],
     ends: LoftEnds,
-    start: Option<VertexId>,
+    start: LoftAlignment,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> Result<Plan, LoftError> {
@@ -733,7 +767,12 @@ fn plan_sections(
             .iter()
             .enumerate()
             .map(|(c, chain)| {
-                let (start, through) = if c == 0 { (start, &through[..]) } else { (None, &[][..]) };
+                let start = match start {
+                    LoftAlignment::Radial if guides.is_empty() => LoftAlignment::Radial,
+                    LoftAlignment::Uniform(vertex) if c == 0 => LoftAlignment::Uniform(vertex),
+                    _ => LoftAlignment::Uniform(None),
+                };
+                let through = if c == 0 { &through[..] } else { &[][..] };
                 match_chain(world, &sections, &courses, chain, start, through)
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -868,16 +907,17 @@ pub(crate) fn rails(
     world: &World,
     sections: &[LoftProfile],
     ends: LoftEnds,
-    start: Option<VertexId>,
+    start: impl Into<LoftAlignment>,
     connections: &[SheetConnection],
     guides: &[SheetGuide],
 ) -> Result<Vec<LoftRail>, LoftError> {
-    let plan = plan_sections(world, sections, ends, start, connections, guides)?;
+    let plan = plan_sections(world, sections, ends, start.into(), connections, guides)?;
     let outer = &plan.chains[0];
     let count = connections.len();
     let rail = |points: Vec<SectionPoint>, at: Option<usize>, fixed: bool| LoftRail {
         points,
         fixed,
+        anchor: outer.anchor,
         connection: at.filter(|&c| c < count),
         guide: at.and_then(|c| c.checked_sub(count)),
     };
@@ -1408,22 +1448,33 @@ fn match_chain(
     sections: &[Section],
     courses: &[Course],
     chain: &[usize],
-    start: Option<VertexId>,
+    start: LoftAlignment,
     connections: &[SheetConnection],
 ) -> Result<ChainPlan, LoftError> {
     let n = sections.len();
     let read: Vec<Vec<Piece>> = (0..n)
         .map(|k| read_loop(world, &sections[k].profile.contours[chain[k]], courses[k].reversed))
         .collect();
-    let matched = if connections.is_empty() {
-        from_reference(world, sections, courses, chain, &read, start)
+    let radial = match (&read[..], start) {
+        ([a, b], LoftAlignment::Radial) if points(a) == 0 && points(b) > 1 => Some(0),
+        ([a, b], LoftAlignment::Radial) if points(b) == 0 && points(a) > 1 => Some(1),
+        _ => None,
+    }
+    .map(|ring| RadialPair {
+        ring,
+        centre: sections[1 - ring].loop_centroids[chain[1 - ring]],
+        tol: sections[0].tol + sections[1].tol,
+    });
+    let plan = if connections.is_empty() {
+        let vertex = match start {
+            LoftAlignment::Uniform(vertex) => vertex,
+            LoftAlignment::Radial => None,
+        };
+        radial
+            .and_then(|ring| ring.match_loops(world, [&read[0], &read[1]]))
+            .unwrap_or_else(|| ChainPlan::closed(from_reference(world, sections, courses, chain, &read, vertex), None))
     } else {
-        through_connections(world, sections, &read, connections)?
-    };
-    let plan = ChainPlan {
-        sections: matched,
-        closed: true,
-        end_connection: None,
+        through_connections(world, sections, &read, connections, radial)?
     };
     long_enough(world, sections, &plan)?;
     Ok(plan)
@@ -1640,6 +1691,7 @@ fn match_open_chain(
     let plan = ChainPlan {
         sections: matched,
         closed: false,
+        anchor: None,
         end_connection: cuts[0].places.iter().position(|&place| place == end),
     };
     long_enough(world, sections, &plan)?;
@@ -1726,10 +1778,10 @@ fn from_reference(
         .collect()
 }
 
-/// The pieces of the outer chain read as `read` matched through the connections `connections`: every loop cut at the
+/// The outer chain read as `read` matched through the connections `connections`: every loop cut at the
 /// points of the connections, from the point of the first one ([`cut_at`]); then the arcs between the points of two
 /// connections that follow each other around the loops, of all sections from section 0 on, matched as open chains
-/// from their starts ([`match_arcs`]). The points of the connections take the place of the start and
+/// from their starts ([`match_arcs`]) or by radial direction ([`RadialPair`]). Connections take the place of the start and
 /// of the rules that place it, so a connection changes the loft only on the arcs on both sides of it.
 ///
 /// # Parameters
@@ -1737,6 +1789,7 @@ fn from_reference(
 /// - `sections`: the sections in the order of the loft.
 /// - `read`: per section the pieces of its outer loop as read ([`read_loop`]).
 /// - `connections`: at least one connection, each with a point per section on its outer loop.
+/// - `radial`: the circle and opposite corners to match between pins, when requested.
 ///
 /// # Errors
 /// [`LoftError::ConnectionsCross`] for the first section in which two points of connections lie at one point, within
@@ -1750,7 +1803,8 @@ fn through_connections(
     sections: &[Section],
     read: &[Vec<Piece>],
     connections: &[SheetConnection],
-) -> Result<Vec<Vec<Piece>>, LoftError> {
+    radial: Option<RadialPair>,
+) -> Result<ChainPlan, LoftError> {
     let n = read.len();
     let rings = read.iter().all(|r| points(r) == 0);
     let mut cuts = Vec::with_capacity(n);
@@ -1773,11 +1827,17 @@ fn through_connections(
             return Err(cross(k, world.edge(p.edge).curve().eval(p.t)));
         }
     }
-    Ok(match_arcs(world, sections, around.len(), |j, k| {
+    if let Some(ring) = radial
+        && let Some(matched) = ring.match_loops(world, [&cuts[0].0, &cuts[1].0])
+    {
+        return Ok(matched);
+    }
+    let pieces = match_arcs(world, sections, around.len(), |j, k| {
         let (pieces, places) = &cuts[k];
         let end = around.get(j + 1).map_or(pieces.len(), |&d| places[d]);
         pieces[places[around[j]]..end].to_vec()
-    }))
+    });
+    Ok(ChainPlan::closed(pieces, None))
 }
 
 /// The loop read as `read` cut at the points `cuts`: its pieces with one beginning at every point, at the vertex
@@ -2256,6 +2316,120 @@ fn split_piece(p: &Piece, parts: usize) -> Vec<Piece> {
             ..*p
         })
         .collect()
+}
+
+/// A ring and an opposite loop with corners. The chain matching establishes the index of the ring
+/// (0 or 1), the centroid of the opposite loop and the sum of the two section tolerances.
+struct RadialPair {
+    ring: usize,
+    centre: Vec3,
+    tol: f64,
+}
+
+impl RadialPair {
+    /// Both loops run in reading order from their first connection if present. A connection in the
+    /// interior of an Edge of the opposite loop requests a new split and uses the general matching.
+    fn match_loops(&self, world: &World, loops: [&[Piece]; 2]) -> Option<ChainPlan> {
+        let corners = loops[1 - self.ring];
+        if corners.iter().any(|piece| piece.start == Place::Split) {
+            return None;
+        }
+        let arcs = radial_arcs(world, corners, self.centre, loops[self.ring], self.tol)?;
+        let mut matched = vec![arcs, corners.to_vec()];
+        matched.swap(0, self.ring);
+        Some(ChainPlan::closed(matched, Some(1 - self.ring)))
+    }
+}
+
+/// Arcs of a circular ring in the directions of the corners about their centroid, projected into the circle
+/// plane. Between consecutive connections scale the intervening angles to fit the pinned arc. A single
+/// connection rotates the matching as a whole.
+///
+/// # Preconditions
+/// The corners run around the opposite loop in reading order. Both loops start at the same connection if
+/// there are any, with one arc in `ring` per connection in that order. Without connections the ring is whole.
+///
+/// # Returns
+/// None for a noncircular ring, an unresolved direction, angles out of order or a split below minimum size.
+///
+/// # Cost
+/// O(corners) time and storage, including the returned pieces.
+fn radial_arcs(world: &World, corners: &[Piece], centre: Vec3, ring: &[Piece], tol: f64) -> Option<Vec<Piece>> {
+    let Curve::Circle(circle) = world.edge(ring[0].edge).curve() else {
+        return None;
+    };
+    let frame = circle.frame();
+    let sign = match ring[0].direction {
+        Direction::Along => 1.0,
+        Direction::Against => -1.0,
+    };
+    let period = std::f64::consts::TAU;
+    let first = point_of(world, &corners[0]) - centre;
+    let origin = frame.local_vector(first).azimuth();
+    let mut offsets = Vec::with_capacity(corners.len() + 1);
+    let mut anchors = Vec::with_capacity(ring.len() + 1);
+    for (i, p) in corners.iter().enumerate() {
+        let local = frame.local_vector(point_of(world, p) - centre).xy();
+        let lever = local.length();
+        match compare_with_tolerance(lever, 0.0, tol) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return None,
+        }
+        let angle = representative_from(sign * (local.azimuth() - origin), 0.0, period);
+        offsets.push((
+            angle,
+            pm_numerics::larger_tolerance(pm_numerics::ANGULAR_RESOLUTION, tol / lever),
+        ));
+        if i == 0 || p.connection.is_some() {
+            anchors.push(i);
+        }
+    }
+    offsets.push((period, offsets[0].1));
+    anchors.push(corners.len());
+    for adjacent in offsets.windows(2) {
+        let [(a, ta), (b, tb)] = [adjacent[0], adjacent[1]];
+        match compare_with_tolerance(b, a, ta + tb) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return None,
+        }
+    }
+    assert_eq!(
+        anchors.len(),
+        ring.len() + 1,
+        "the ring has one arc per interval between connections"
+    );
+    let mut pieces = Vec::with_capacity(corners.len());
+    for (arc, bounds) in ring.iter().zip(anchors.windows(2)) {
+        let mut piece = *arc;
+        if arc.start == Place::Seam {
+            piece = ring_from(world, arc, frame.origin() + first);
+            piece.start = Place::Split;
+        }
+        let (lo, hi) = (bounds[0], bounds[1]);
+        let span = offsets[hi].0 - offsets[lo].0;
+        let mut from = piece.from;
+        for i in lo..hi {
+            let to = if i + 1 == hi {
+                piece.to
+            } else {
+                let fraction = (offsets[i + 1].0 - offsets[lo].0) / span;
+                piece.from + (piece.to - piece.from) * fraction
+            };
+            let length = sign * (to - from) * circle.radius();
+            match compare_with_tolerance(length, MIN_FEATURE_FACTOR * tol, tol) {
+                Comparison::Greater => {}
+                Comparison::Less | Comparison::Within => return None,
+            }
+            pieces.push(Piece {
+                from,
+                to,
+                connection: corners[i].connection,
+                ..piece
+            });
+            from = to;
+        }
+    }
+    Some(pieces)
 }
 
 /// The ring `ring` as one piece from its point nearest to `toward` ([`GeometricAlgorithmsCurve::project`]; on a circle

@@ -280,14 +280,17 @@ fn barrel_lofted_to_a_circle() -> Scene {
     let circle = scene.entity_names(sketch).into_iter().next().expect("the circle");
     profile.push(scene.reference_in(sketch, circle));
     let name = scene.name(Token::Loft);
-    let _ = scene.push(Feature::Loft(LoftFeature::new(
-        name,
-        profile,
-        None,
-        Vec::new(),
-        Vec::new(),
-        LoftPoints::NONE,
-        ProfileResult::Surface,
-    )));
+    let _ = scene.push(Feature::Loft(
+        LoftFeature::new(
+            name,
+            profile,
+            None,
+            Vec::new(),
+            Vec::new(),
+            LoftPoints::NONE,
+            ProfileResult::Surface,
+        )
+        .with_radial_alignment(false),
+    ));
     scene
 }

@@ -1,0 +1,12 @@
+description = "Loft a circle to a long slot, matching all four corners by direction about the slot centre."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 212033.0473880788
+area = 21403.651921615707
+centroid = [0.0, 0.6077880586114698, 25.427855814933412]

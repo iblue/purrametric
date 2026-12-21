@@ -11273,6 +11273,7 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start_and_influence() 
         start: Some(corner),
         connections: vec![],
         guides: vec![],
+        radial: true,
         influence: GuideInfluence::ToNextGuide,
         first_point: None,
         last_point: None,
@@ -11305,6 +11306,7 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start_and_influence() 
     let FeatureSpec::Loft {
         profile,
         start,
+        radial,
         influence,
         ..
     } = &opened.features[3].spec
@@ -11313,6 +11315,7 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start_and_influence() 
     };
     assert_eq!(profile.len(), 2);
     assert!(start.is_some(), "the start is saved");
+    assert!(*radial, "the circular alignment is saved even with a chosen start");
     assert_eq!(
         *influence,
         GuideInfluence::ToNextGuide,
@@ -11330,6 +11333,7 @@ fn a_loft_as_a_surface_builds_a_sheet_without_caps_and_survives_the_file() {
         start: None,
         connections: vec![],
         guides: vec![],
+        radial: true,
         influence: GuideInfluence::ToNextSharp,
         first_point: None,
         last_point: None,
@@ -11371,6 +11375,7 @@ fn a_loft_through_open_chains_builds_a_sheet_and_previews_fixed_connectors_at_th
         start: None,
         connections: vec![],
         guides: vec![],
+        radial: true,
         influence: GuideInfluence::ToNextSharp,
         first_point: None,
         last_point: None,
@@ -11429,6 +11434,7 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
         start: None,
         connections: vec![],
         guides: vec![],
+        radial: true,
         influence: GuideInfluence::ToNextSharp,
         first_point: None,
         last_point: None,

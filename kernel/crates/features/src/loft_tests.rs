@@ -725,10 +725,12 @@ fn split_toward(points: &[Vec3], x: f64, y: f64) -> bool {
 fn the_start_chooses_where_a_circle_is_split_against_a_rectangle() {
     let default = circle_to_rectangle(None);
     assert_eq!(default.len(), 4, "four arcs");
-    assert!(
-        split_toward(&default, -4.0, -2.0),
-        "without a start the smallest corner: {default:?}"
-    );
+    for (x, y) in [(-4.0, -2.0), (4.0, -2.0), (4.0, 2.0), (-4.0, 2.0)] {
+        assert!(
+            split_toward(&default, x, y),
+            "without a start every corner: {default:?}"
+        );
+    }
     let lower_left = circle_to_rectangle(Some(0));
     assert!(split_toward(&lower_left, -4.0, -2.0));
     assert!(!split_toward(&lower_left, 4.0, -2.0));

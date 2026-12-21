@@ -309,6 +309,24 @@ The most frequent case, the half profile of a region closed by a line on the axi
 
 A section is a sketch, as before. As a surface each section is a contour. How far the move of a guide reaches, for the contour of a surface as for the outer loop of a solid, is in [loft-guides.md](loft-guides.md).
 
+#### Matching a circle to corners
+
+In a Loft between two closed sections, radial alignment assigns each corner its own position on an opposite circle. Each pair of Loops uses its own area centroids. This includes the Loops of holes. A long slot therefore keeps its short arcs together even if the circle centre is offset from the slot centre. The same matching supplies the preview, the connectors, and the final side Faces.
+
+| Condition in order | Matching |
+|---|---|
+| A guide or an explicit start controls the matching, or radial alignment is off | Use the section matching with equal parameter intervals on a ring. Connections and guides take precedence over a start. |
+| More than two contours in the chain, no whole circle, or fewer than two opposite corners | Use the general matching of the sections. |
+| A manual connection cuts an Edge between existing corners | Keep the requested split and match the pieces between connections in order. |
+| A corner has an unresolved direction, the angles overlap within their uncertainties or run out of order, or an arc would be below minimum size | Use equal parameter intervals for this ring, respecting all connections. |
+| The corners have distinct directions that run once around the circle in reading order | Place the splits at those directions. A single pinned connector turns the whole set. Multiple pins scale the intervening angles separately on each arc between pins. |
+
+Project the vector from the centroid to each corner into the circle plane. A projected length no greater than the sum of the two section tolerances leaves the direction unresolved. Otherwise the angular uncertainty is that sum divided by the projected length, floored at the angular resolution. Unroll the angles from the first ray, with the sign of the reading direction, and check every consecutive difference, including the return to the first ray. Scale each arc between pins by the ratio of its pinned angular span to its unpinned span. Each resulting arc must clear the minimum feature length with the combined tolerance. This takes linear time and linear temporary storage in the number of corners.
+
+The corner of a radial connector stays at its Vertex. Drag the circular end to pin it. To split a straight or curved Edge between corners, turn off radial alignment and place a connection there. The Loft stores the alignment setting. It defaults to on for new Lofts and off when reading a file without the setting or importing a Loft with uniform ring spacing.
+
+#### Section types
+
 | Sections | Matching | Result |
 |---|---|---|
 | all closed (regions, or one closed chain each) | like the solid: via the centroids of the areas the contours enclose | the side faces of the solid without caps: one sheet for the outer contour, one per chain of holes |

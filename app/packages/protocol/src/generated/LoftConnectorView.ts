@@ -18,4 +18,8 @@ connection: number | null,
 /**
  * It runs through the ends of open sections, where no connection can move it.
  */
-fixed: boolean, };
+fixed: boolean, 
+/**
+ * The section whose corner anchors a radial connector. Only the circular end slides.
+ */
+anchor: number | null, };

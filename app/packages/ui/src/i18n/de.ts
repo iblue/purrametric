@@ -755,6 +755,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Einen Griff eines Verbinders entlang seines Querschnitts ziehen, um Punkte der Querschnitte zu verbinden: Die ' +
     'Ausformung legt eine Seitenkante durch sie. Die Verbindungen ersetzen den Start.',
   'loft.connectionCount': 'Gesetzte Verbindungen',
+  'loft.radial': 'Kreisteilung an gegenüberliegenden Ecken ausrichten',
   'loft.allConnectors': 'Alle Verbinder anzeigen',
   'loft.resetConnections': 'Verbindungen zurücksetzen',
   'surfaceSketch.facesSection': 'Flächen',

@@ -74,7 +74,7 @@ function connector(
   if (below === undefined || up === undefined) {
     throw new Error('a corner of the square');
   }
-  return { points: [below, up], connection, fixed };
+  return { points: [below, up], connection, fixed, anchor: null };
 }
 
 /** The outline of three sides of the square [0, 100]² at the height 0, an open chain from the origin. */
@@ -165,6 +165,12 @@ describe('knobAt', () => {
     expect(knobAt(TOP_VIEW, connectors, [0, 1], { x: 50, y: -50 })).toBeNull();
   });
 
+  it('offers only the circular end of a radial connector', () => {
+    const radial = [{ ...connector(0, 1, null), anchor: 0 }];
+    expect(knobAt(TOP_VIEW, radial, [0], { x: 0, y: 0 })).toBeNull();
+    expect(knobAt(TOP_VIEW, radial, [0], { x: 100, y: 0 })).toEqual({ connector: 0, section: 1 });
+  });
+
   it('finds no knob on a fixed connector', () => {
     const fixed = [connector(0, 0, null, true), connector(1, 2, 0)];
     expect(knobAt(TOP_VIEW, fixed, [0, 1], { x: 1, y: -1 })).toBeNull();
@@ -237,6 +243,17 @@ describe('paintConnector', () => {
     expect(arcs).toEqual([]);
   });
 
+  it('draws no knob on the corner of a radial connector', () => {
+    const arcs: number[] = [];
+    const context = silentContext({ arc: (x: number) => arcs.push(x) });
+    paintConnector(
+      { context, project: TOP_VIEW.project, pixel: 1, occluded: () => false },
+      { ...connector(0, 1, null), anchor: 0 },
+      'red',
+    );
+    expect(arcs).toEqual([100]);
+  });
+
   it('draws a fixed connector as its line alone, without knobs', () => {
     const arcs: number[] = [];
     const lines: number[] = [];
@@ -272,6 +289,7 @@ describe('the connectors of the open page', () => {
               start: null,
               connections: [],
               guides: [],
+              radial: true,
               influence: 'toNextSharp',
               firstPoint: null,
               lastPoint: null,

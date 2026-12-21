@@ -4765,15 +4765,18 @@ impl Sweep {
                 connections,
                 guides,
                 points,
-            } => Feature::Loft(LoftFeature::new(
-                name,
-                profile,
-                start.clone(),
-                connections.clone(),
-                guides.clone(),
-                points.clone(),
-                result,
-            )),
+            } => Feature::Loft(
+                LoftFeature::new(
+                    name,
+                    profile,
+                    start.clone(),
+                    connections.clone(),
+                    guides.clone(),
+                    points.clone(),
+                    result,
+                )
+                .with_radial_alignment(false),
+            ),
             Sweep::Path { path } => Feature::Sweep(SweepFeature::new(name, profile, path.clone(), 0.0, result)),
         }
     }

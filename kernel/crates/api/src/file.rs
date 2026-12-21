@@ -539,6 +539,9 @@ enum FeatureFile {
         /// for the default, to the next sharp side edge, which those files build.
         #[serde(default, skip_serializing_if = "InfluenceFile::is_default")]
         influence: InfluenceFile,
+        /// Match a circle by the directions of the corners. Absent for equal parameter intervals.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        radial: bool,
         /// The point the loft begins in. Absent in files written before a loft could begin in a point, and not
         /// written where it has none, as the connections.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3935,6 +3938,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 .collect(),
             guides: f.guides().iter().map(|r| reference(r, table)).collect(),
             influence: InfluenceFile::of(f.influence()),
+            radial: f.radial_alignment(),
             first_point: f.points().first.as_ref().map(|p| point_file(p, table)),
             last_point: f.points().last.as_ref().map(|p| point_file(p, table)),
             operation: result_file(f.result(), table),
@@ -6029,6 +6033,7 @@ impl<'f> NameReader<'f> {
                 connections,
                 guides,
                 influence,
+                radial,
                 first_point,
                 last_point,
                 operation,
@@ -6060,7 +6065,8 @@ impl<'f> NameReader<'f> {
                 };
                 Feature::Loft(
                     LoftFeature::new(self.at(*name)?, profile, start, connections, guides, points, result)
-                        .with_influence(influence.influence()),
+                        .with_influence(influence.influence())
+                        .with_radial_alignment(*radial),
                 )
             }
             FeatureFile::Boolean { name, spec, .. } => {

@@ -397,6 +397,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
+            radial: f.radial_alignment(),
             influence: match f.influence() {
                 KernelInfluence::ToNextSharp => GuideInfluence::ToNextSharp,
                 KernelInfluence::ToNextGuide => GuideInfluence::ToNextGuide,
@@ -1435,6 +1436,7 @@ pub fn build_feature(
             start,
             connections,
             guides,
+            radial,
             influence,
             first_point,
             last_point,
@@ -1473,7 +1475,9 @@ pub fn build_feature(
                 GuideInfluence::ToNextGuide => KernelInfluence::ToNextGuide,
             };
             Ok(Feature::Loft(
-                LoftFeature::new(name, profile, start, connections, guides, points, result).with_influence(influence),
+                LoftFeature::new(name, profile, start, connections, guides, points, result)
+                    .with_influence(influence)
+                    .with_radial_alignment(*radial),
             ))
         }
         FeatureSpec::Boolean { operation } => {
@@ -3133,6 +3137,9 @@ fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftCo
                     .connection
                     .map(|i| u32::try_from(i).expect("a loft has fewer than 2³² connections")),
                 fixed: c.fixed,
+                anchor: c
+                    .anchor
+                    .map(|i| u32::try_from(i).expect("a radial matching has two sections")),
             })
             .collect(),
     }

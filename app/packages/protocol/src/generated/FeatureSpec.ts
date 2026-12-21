@@ -184,6 +184,10 @@ guides: Array<NameId>,
  */
 influence: GuideInfluence, 
 /**
+ * Match a circle by the directions of the corners of the opposite section when possible.
+ */
+radial: boolean, 
+/**
  * The point the loft begins in, before its first section: its side closes there in an apex; none for none.
  */
 firstPoint: PointChoice | null, 

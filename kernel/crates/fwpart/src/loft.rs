@@ -80,7 +80,7 @@ impl Builder {
                 LoftPoints::NONE,
                 result,
             );
-            Feature::Loft(loft.with_influence(influence))
+            Feature::Loft(loft.with_influence(influence).with_radial_alignment(false))
         };
         self.swept(f, Token::Loft, surface, profile, &make)
     }

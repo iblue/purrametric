@@ -16,8 +16,8 @@ use pm_numerics::Transform;
 use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Vec3, largest_tolerance};
 use pm_operations::prelude::*;
 use pm_operations::{
-    GuideInfluence, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection,
-    SheetGuide, SweepEnd,
+    GuideInfluence, LoftAlignment, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint,
+    SheetConnection, SheetGuide, SweepEnd,
 };
 use pm_sketch::SketchSpace;
 use pm_sketch::{EntityId, EntityPiece, SketchContour, SketchError, SketchLoop, SketchProfile};
@@ -116,6 +116,8 @@ pub struct LoftConnector {
     pub connection: Option<usize>,
     /// The side edge runs through the ends of open sections: an application draws it and lets nothing drag it.
     pub fixed: bool,
+    /// The section whose corner anchors a radial connector. Only the circular end slides.
+    pub anchor: Option<usize>,
 }
 
 /// The connectors of a loft and the outlines they slide along ([`LoftFeature::connectors`]).
@@ -170,6 +172,7 @@ pub struct LoftFeature {
     connections: Vec<LoftConnection>,
     guides: Vec<Reference>,
     influence: GuideInfluence,
+    radial: bool,
     points: LoftPoints,
     result: ProfileResult,
 }
@@ -218,8 +221,32 @@ impl LoftFeature {
             connections,
             guides,
             influence: GuideInfluence::default(),
+            radial: true,
             points,
             result,
+        }
+    }
+
+    /// Enable or disable radial alignment of a circle to the corners of a second section.
+    /// Enabled on new Lofts. An explicit start or guides take precedence.
+    ///
+    /// # Preconditions
+    /// None.
+    pub fn with_radial_alignment(mut self, radial: bool) -> Self {
+        self.radial = radial;
+        self
+    }
+
+    /// Whether to try radial alignment when matching a circle to a second section.
+    pub fn radial_alignment(&self) -> bool {
+        self.radial
+    }
+
+    /// The alignment for both the displayed connectors and the Loft itself.
+    fn alignment(&self, start: Option<VertexId>) -> LoftAlignment {
+        match (self.radial, start) {
+            (true, None) => LoftAlignment::Radial,
+            _ => LoftAlignment::Uniform(start),
         }
     }
 
@@ -413,7 +440,7 @@ impl LoftFeature {
         let sheet_guides: Vec<SheetGuide> = guides.iter().map(|g| g.sheet.clone()).collect();
         let mut placed = Placed::of(ctx, &sections);
         let world = ctx.state().world();
-        let start = start.map(|(section, corner)| placed.corner(world, section, corner));
+        let start = self.alignment(start.map(|(section, corner)| placed.corner(world, section, corner)));
         let connections = placed.connections(world, &connections);
         let (first, last) = sections.cap_regions();
         let creator = ctx.creator().clone();
@@ -510,7 +537,7 @@ impl LoftFeature {
         let sheet_guides: Vec<SheetGuide> = guides.iter().map(|g| g.sheet.clone()).collect();
         let placed = Placed::of(ctx, &sections);
         let world = ctx.state().world();
-        let start = start.map(|(section, corner)| placed.corner(world, section, corner));
+        let start = self.alignment(start.map(|(section, corner)| placed.corner(world, section, corner)));
         let connections = placed.connections(world, &connections);
         let rails = match world.loft_rails(&placed.0, ends, start, &connections, &sheet_guides) {
             Ok(rails) => rails,
@@ -1421,6 +1448,7 @@ fn connector(world: &World, placed: &Placed, sections: &Sections, rail: &LoftRai
         points,
         connection: rail.connection,
         fixed: rail.fixed,
+        anchor: rail.anchor,
     }
 }
 

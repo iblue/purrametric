@@ -110,6 +110,8 @@ pub enum FeatureSpec {
         guides: Vec<NameId>,
         /// How far the move of a guide reaches across the sections; without guides of no effect.
         influence: GuideInfluence,
+        /// Match a circle by the directions of the corners of the opposite section when possible.
+        radial: bool,
         /// The point the loft begins in, before its first section: its side closes there in an apex; none for none.
         first_point: Option<PointChoice>,
         /// The point the loft ends in, after its last section; none for none.
@@ -3057,6 +3059,8 @@ pub struct LoftConnectorView {
     pub connection: Option<u32>,
     /// It runs through the ends of open sections, where no connection can move it.
     pub fixed: bool,
+    /// The section whose corner anchors a radial connector. Only the circular end slides.
+    pub anchor: Option<u32>,
 }
 
 /// The connectors of a loft and the outlines of its sections they slide along.

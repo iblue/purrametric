@@ -87,8 +87,8 @@ pub use interference::{
 pub use knit::{KnitError, KnitSurvey, Knitted};
 pub use local::{LocalOperationError, RebuildError};
 pub use loft::{
-    GuideInfluence, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint, SheetConnection,
-    SheetGuide,
+    GuideInfluence, LoftAlignment, LoftCell, LoftEnds, LoftError, LoftPoint, LoftProfile, LoftRail, SectionPoint,
+    SheetConnection, SheetGuide,
 };
 pub use meownurbs::{MEOW_STRENGTH_DEFAULT, MeowCell, MeowError, MeowGuide, MeowPiece, MeowSource};
 pub use patch::PatchError;
@@ -113,7 +113,7 @@ use pm_geometry::{Line, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Transform, Vec2, Vec3};
 use pm_subd::Complex;
-use pm_topology::{BodyId, EdgeChain, EdgeId, FaceId, Facing, VertexId, World};
+use pm_topology::{BodyId, EdgeChain, EdgeId, FaceId, Facing, World};
 use pm_trace::Module;
 
 /// The operations of this layer as methods of the world.
@@ -1104,9 +1104,8 @@ pub trait OperationsWorld {
     /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
     /// - `ends`: the points the loft begins or ends in, before the first sheet and after the last; [`LoftEnds::NONE`]
     ///   for none.
-    /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
-    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices. Without effect
-    ///   where there are connections.
+    /// - `start`: the matching of the outer loops ([`LoftAlignment`]). A vertex chooses the start on its loop
+    ///   when there are no connections. None uses the first corner and uniform spacing on a ring.
     /// - `connections`: points of the outer loops, one per section, through which the loft runs a side edge each
     ///   ([`SheetConnection`]); empty for none.
     /// - `guides`: curves that meet the outer loop of every section once, along which the loft runs a side edge each,
@@ -1214,7 +1213,7 @@ pub trait OperationsWorld {
         &mut self,
         sections: &[BodyId],
         ends: LoftEnds,
-        start: Option<VertexId>,
+        start: impl Into<LoftAlignment>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
         influence: GuideInfluence,
@@ -1253,9 +1252,9 @@ pub trait OperationsWorld {
     /// - `sections`: the sections in the order of the loft, all closed or all open.
     /// - `ends`: the points the loft begins or ends in, before the first section and after the last, through sheets
     ///   only; [`LoftEnds::NONE`] for none.
-    /// - `start`: a vertex on the outer loop of one of the closed sections, where the matching begins, e.g. the start of
-    ///   the first entity of a sketch; empty for the start of the outer loop of the first section with vertices.
-    ///   Without effect where there are connections, and on open sections, which begin at their ends.
+    /// - `start`: the matching of the outer loops ([`LoftAlignment`]). A vertex chooses the start on its loop
+    ///   when there are no connections. None uses the first corner and uniform spacing on a ring.
+    ///   Open sections begin at their ends.
     /// - `connections`: points of the outer loops or the open contours, one per section, through which the loft runs a
     ///   side edge each ([`SheetConnection`]); empty for none.
     /// - `guides`: curves that meet the outer loop or the contour of every section once, along which the loft runs a
@@ -1353,7 +1352,7 @@ pub trait OperationsWorld {
         &mut self,
         sections: &mut [LoftProfile],
         ends: LoftEnds,
-        start: Option<VertexId>,
+        start: impl Into<LoftAlignment>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
         influence: GuideInfluence,
@@ -1374,9 +1373,8 @@ pub trait OperationsWorld {
     ///   solid loft ([`OperationsWorld::loft`]) as [`LoftProfile::Sheet`].
     /// - `ends`: the points the loft begins or ends in, before the first sheet and after the last; [`LoftEnds::NONE`]
     ///   for none.
-    /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
-    ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices. Without effect
-    ///   where there are connections.
+    /// - `start`: the matching of the outer loops ([`LoftAlignment`]). A vertex chooses the start on its loop
+    ///   when there are no connections. None uses the first corner and uniform spacing on a ring.
     /// - `connections`: points of the outer loops, one per section, through which the loft runs a side edge each
     ///   ([`SheetConnection`]); empty for none.
     /// - `guides`: curves that meet the outer loop of every section once, along which the loft runs a side edge each,
@@ -1398,7 +1396,7 @@ pub trait OperationsWorld {
         &self,
         sections: &[LoftProfile],
         ends: LoftEnds,
-        start: Option<VertexId>,
+        start: impl Into<LoftAlignment>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError>;
@@ -3493,28 +3491,48 @@ impl OperationsWorld for World {
         &mut self,
         sections: &[BodyId],
         ends: LoftEnds,
-        start: Option<VertexId>,
+        start: impl Into<LoftAlignment>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
         influence: GuideInfluence,
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError> {
-        loft::loft(self, sections, ends, start, connections, guides, influence, body, name)
+        loft::loft(
+            self,
+            sections,
+            ends,
+            start.into(),
+            connections,
+            guides,
+            influence,
+            body,
+            name,
+        )
     }
 
     fn loft_surface(
         &mut self,
         sections: &mut [LoftProfile],
         ends: LoftEnds,
-        start: Option<VertexId>,
+        start: impl Into<LoftAlignment>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
         influence: GuideInfluence,
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<Vec<BodyId>, LoftError> {
-        loft::loft_surface(self, sections, ends, start, connections, guides, influence, body, name)
+        loft::loft_surface(
+            self,
+            sections,
+            ends,
+            start.into(),
+            connections,
+            guides,
+            influence,
+            body,
+            name,
+        )
     }
 
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId> {
@@ -3637,11 +3655,11 @@ impl OperationsWorld for World {
         &self,
         sections: &[LoftProfile],
         ends: LoftEnds,
-        start: Option<VertexId>,
+        start: impl Into<LoftAlignment>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError> {
-        loft::rails(self, sections, ends, start, connections, guides)
+        loft::rails(self, sections, ends, start.into(), connections, guides)
     }
 
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {

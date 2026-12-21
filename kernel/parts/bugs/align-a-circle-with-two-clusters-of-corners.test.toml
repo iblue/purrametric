@@ -1,0 +1,12 @@
+description = "Loft an annulus to a profile with eight clustered outer corners and eight inner corners. Keep both sets of splits symmetric."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 36
+edges = 68
+vertices = 32
+genus = 3
+volume = 3556.3371800829436
+area = 7152.868039015813
+centroid = [-32.529723421472866, 26.7687088425075, 0.0000000030418410244535114]

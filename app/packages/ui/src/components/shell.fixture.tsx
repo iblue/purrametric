@@ -320,7 +320,12 @@ export const PREVIEWED_CONNECTORS: LoftConnectorsView = (() => {
   return {
     outlines,
     closed: true,
-    connectors: [0, 1, 2, 3].map((i) => ({ points: [corner(0, i), corner(1, i)], connection: null, fixed: false })),
+    connectors: [0, 1, 2, 3].map((i) => ({
+      points: [corner(0, i), corner(1, i)],
+      connection: null,
+      fixed: false,
+      anchor: null,
+    })),
   };
 })();
 

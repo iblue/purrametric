@@ -90,6 +90,11 @@ export function sameKnob(a: ConnectorKnob | null, b: ConnectorKnob | null): bool
   return a === null || b === null ? a === b : a.connector === b.connector && a.section === b.section;
 }
 
+// A radial connector keeps its corner and slides on the circle. An open end is fixed on every section.
+function canSlide(connector: Connector, section: number): boolean {
+  return !connector.fixed && connector.anchor !== section;
+}
+
 /**
  * The knob of a shown connector under the pointer at `at` (within `KNOB_HIT_PX`), the nearest of several (the first
  * at equal distance); none if none. A fixed connector has no knobs.
@@ -103,9 +108,10 @@ export function knobAt(
   shown: readonly number[],
   at: ScreenPoint,
 ): ConnectorKnob | null {
-  const knobs = shown
-    .filter((connector) => connectors[connector]?.fixed === false)
-    .flatMap((connector) => (connectors[connector]?.points ?? []).map((_, section) => ({ connector, section })));
+  const knobs = shown.flatMap((connector) => {
+    const rail = connectors[connector];
+    return rail?.points.flatMap((_, section) => (canSlide(rail, section) ? [{ connector, section }] : [])) ?? [];
+  });
   const position = (knob: ConnectorKnob) => connectors[knob.connector]?.points[knob.section]?.position ?? null;
   return (
     nearestOnScreen(knobs, at, KNOB_HIT_PX, (knob) => {
@@ -230,11 +236,8 @@ export function paintConnector(overlay: OverlayContext, connector: Connector, co
   context.lineJoin = 'round';
   strokeScreenPath(context, points);
   context.restore();
-  if (connector.fixed) {
-    return;
-  }
-  for (const point of points) {
-    if (point !== null) {
+  for (const [section, point] of points.entries()) {
+    if (point !== null && canSlide(connector, section)) {
       paintKnob(context, point, color);
     }
   }

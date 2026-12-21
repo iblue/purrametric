@@ -259,6 +259,102 @@ fn a_circle_against_a_rectangle_is_split_in_the_direction_of_the_start_corner() 
 }
 
 #[test]
+fn radial_splits_turn_with_a_pin_and_keep_the_spacing_of_an_offset_rectangle() {
+    const RADIUS: f64 = 3.0;
+    const TURN: f64 = 0.3;
+    let centre = Vec3::new(1.0, -1.0, 0.0);
+    let above = Vec3::new(2.0, 1.0, 5.0);
+    let corners = [(-1.0, -2.0), (3.0, -2.0), (3.0, 0.0), (-1.0, 0.0)];
+    let mut world = World::new();
+    let rectangle = sheet(&mut world, &[polygon(&corners, 0.0)], 0.0, false);
+    let round = sheet(&mut world, &[circle(above, RADIUS, Direction::Along)], above.z, false);
+    let on_circle = |p: Vec3, turn: f64| {
+        let angle = angle_of(p - centre) + turn;
+        above + Vec3::new(cos(angle), sin(angle), 0.0) * RADIUS
+    };
+    for ring in [0, 1] {
+        let mut bodies = [round, rectangle];
+        bodies.swap(0, ring);
+        let point = Vec3::new(corners[0].0, corners[0].1, 0.0);
+        let mut at = [on_circle(point, TURN), point];
+        at.swap(0, ring);
+        let pinned = [connection(&world, &bodies, &at)];
+        for (connections, turn) in [(&[][..], 0.0), (&pinned[..], TURN)] {
+            let rails = world
+                .loft_rails(
+                    &sheets(&bodies),
+                    LoftEnds::NONE,
+                    LoftAlignment::Radial,
+                    connections,
+                    &[],
+                )
+                .expect("the circle can be split in either direction");
+            assert_eq!(rails.len(), corners.len());
+            assert_eq!(
+                rails.iter().filter(|r| r.connection.is_some()).count(),
+                connections.len()
+            );
+            for rail in &rails {
+                assert_eq!(rail.anchor, Some(1 - ring));
+                let position = |p: SectionPoint| world.edge(p.edge).curve().eval(p.t);
+                let expected = on_circle(position(rail.points[1 - ring]), turn);
+                assert!(expected.dist(position(rail.points[ring])) < 1e-9, "{rail:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn two_pins_scale_only_the_angles_between_them() {
+    const RADIUS: f64 = 3.0;
+    let centre = Vec3::new(0.0, 0.0, 5.0);
+    let at = |angle: f64| centre + Vec3::new(cos(angle), sin(angle), 0.0) * RADIUS;
+    let mut world = World::new();
+    let corners = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    let bottom = sheet(&mut world, &[polygon(&corners, 0.0)], 0.0, false);
+    let top = sheet(&mut world, &[circle(centre, RADIUS, Direction::Along)], centre.z, false);
+    let bodies = [bottom, top];
+    let pins = [
+        connection(&world, &bodies, &[Vec3::new(-2.0, -1.0, 0.0), at(0.0)]),
+        connection(&world, &bodies, &[Vec3::new(2.0, 1.0, 0.0), at(FRAC_PI_2)]),
+    ];
+    let rails = world
+        .loft_rails(&sheets(&bodies), LoftEnds::NONE, LoftAlignment::Radial, &pins, &[])
+        .expect("opposite corners pin the ends of the first quadrant");
+    let wide_angle = PI - 2.0 * atan2(1.0, 2.0);
+    let angles = [0.0, wide_angle / 2.0, FRAC_PI_2, FRAC_PI_2 + wide_angle * 3.0 / 2.0];
+    assert_eq!(rails.len(), angles.len());
+    for (rail, angle) in rails.iter().zip(angles) {
+        let p = rail.points[1];
+        assert_eq!(rail.anchor, Some(0));
+        assert!(world.edge(p.edge).curve().eval(p.t).dist(at(angle)) < 1e-9, "{rail:?}");
+    }
+}
+
+#[test]
+fn a_radial_split_requires_resolved_rays_in_cyclic_order_and_arcs_above_minimum_size() {
+    let mut world = World::new();
+    let corners = [(-2.0, -1.0), (2.0, -1.0), (2.0, 1.0), (-2.0, 1.0)];
+    let rectangle = sheet(&mut world, &[polygon(&corners, 0.0)], 0.0, false);
+    let round = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, 5.0), 1.0, Direction::Along)],
+        5.0,
+        false,
+    );
+    let pieces = |body| read_loop(&world, &read_section(&world, body).profile.contours[0], false);
+    let mut sides = pieces(rectangle);
+    let ring = pieces(round);
+    let accepts = |pieces: &[Piece], centre, tol| radial_arcs(&world, pieces, centre, &ring, tol).is_some();
+    assert!(accepts(&sides, Vec3::ZERO, LINEAR_RESOLUTION));
+    assert!(!accepts(&sides, point_of(&world, &sides[0]), LINEAR_RESOLUTION));
+    assert!(!accepts(&sides, Vec3::new(-3.0, -1.0, 0.0), LINEAR_RESOLUTION));
+    assert!(!accepts(&sides, Vec3::ZERO, 1.0 / MIN_FEATURE_FACTOR));
+    sides.swap(1, 2);
+    assert!(!accepts(&sides, Vec3::ZERO, LINEAR_RESOLUTION));
+}
+
+#[test]
 fn a_circle_before_a_square_is_split_at_the_polar_directions_of_its_corners() {
     let mut world = World::new();
     let round = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);

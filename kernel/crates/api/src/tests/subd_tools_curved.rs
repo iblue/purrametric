@@ -528,6 +528,7 @@ fn loft_cage() -> (Cage3, Vec<NameId>) {
     let (lofted, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Loft {
+                radial: true,
                 profile: vec![bottom, above.regions[0].name],
                 start: None,
                 connections: vec![],

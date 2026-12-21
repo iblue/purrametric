@@ -154,6 +154,7 @@ export function newLoft(state: AppState, kind: ResultKind): LoftSpec {
     start: null,
     connections: [],
     guides: [],
+    radial: true,
     influence: 'toNextSharp',
     firstPoint: null,
     lastPoint: null,
@@ -213,6 +214,9 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
       />
       <Section title="loft.start" icon="loft">
         <SelectionBox field={START} spec={spec} change={change} />
+        {spec.start === null && spec.guides.length === 0 && (
+          <CheckField label="loft.radial" checked={spec.radial} change={(radial) => change({ ...spec, radial })} />
+        )}
       </Section>
       <Section title="loft.guides" icon="loft">
         <SelectionBox field={GUIDES} spec={spec} change={change} />
