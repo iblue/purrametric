@@ -31,6 +31,18 @@ If R − r exceeds h the inner circle can reach that plane. Trimming to the wall
 
 In the [round on a circular rim](../kernel/parts/bugs/close-a-round-whose-inner-circle-misses-the-wall.test.toml), R is 32.4442 mm and h is 26.2401 mm. The wall trims both contacts at [6.2 mm](../kernel/parts/bugs/trim-a-round-just-below-the-reach-of-the-end-wall.test.toml). The end Face is already necessary at [6.3 mm](../kernel/parts/bugs/close-a-round-just-beyond-the-reach-of-the-end-wall.test.toml) and persists at 13 mm.
 
+### A rim past the terminal section
+
+The guide can extend beyond its last Vertex while searching for a wall that bounds both sides of the Fillet. When that fails and one contact needs a section at the Vertex, use the same station on both sides. The interval at the far end of the extension may be outside the support or may already have returned to it. Its classification alone says nothing about the contact at the terminal station.
+
+| Contact at the station | Closure |
+|---|---|
+| On an incident rim | Keep the rim in the section plane or grow the flush wall |
+| Inside, with a later crossing on the extension | Use the interior contact if its link to the Vertex clears the rim. With both contacts free, the natural section through the centre must contain the Vertex |
+| Outside, or the link runs along another Edge | Decline the free section |
+
+The [single exit](../kernel/parts/bugs/round-to-the-section-before-a-late-crossing.test.toml) and the [return](../kernel/parts/bugs/round-to-the-section-before-a-return.test.toml) are two radii on the same pair of Edges beside a helical cut. The test reuses the crossing intervals and adds at most one containment check and one walk over the incident Edges per affected end.
+
 ### A ridge between corner spheres
 
 A ridge joins two stations that share two supports. At each end its cross section belongs to the sphere at that station. Bound the cross section by the two contact PCurves evaluated at that end, expressed in the coordinates of the band. The two supports can have a different angle at each station. Even at constant radius the contact parameters from the first station need not describe the second. This takes two PCurve evaluations and two parameter conversions per end with no additional storage.

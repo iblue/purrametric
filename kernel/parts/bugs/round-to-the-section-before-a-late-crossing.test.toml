@@ -1,0 +1,23 @@
+description = "One contact leaves the cylinder past the terminal section while the other stays on the plane."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 25
+edges = 55
+vertices = 30
+genus = 2
+volume = 342537.67852440773
+area = 66027.5038606709
+centroid = [-0.034347755412588436, -62.31648357101018, -0.5403327446268449]
+
+[[bodies]]
+name = "Sweep 2 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 3633.7239165857513
+area = 1807.5243033916709
+centroid = [-31.111175611821405, -1.383792781491544, 14.642770304112883]

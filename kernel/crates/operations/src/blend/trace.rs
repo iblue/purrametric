@@ -12193,7 +12193,8 @@ impl<'w> Builder<'w> {
     /// with the contact curve of another blend (a mitre, left to the segments), or if the piece at that end lies
     /// beyond a change of support at or past the vertex; the end at the cross section ([`SectionEnd`]) if a contact
     /// curve stays on its support there and the end face can close the blend: the other contact curve leaves its
-    /// support at the end of the chain across an Edge through v in the end plane, or stays on its support too.
+    /// support at the end of the chain across an Edge through v in the end plane, or is still inside at
+    /// that section even if it leaves on the extended part of the guide.
     ///
     /// # Errors
     /// [`BlendError::NoCap`] where a contact curve stays on its support and the end face cannot close the blend;
@@ -12318,6 +12319,7 @@ impl<'w> Builder<'w> {
         }
         let mut crossings: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
         let mut stays = [false; 2];
+        let mut leaves_later = [false; 2];
         for side in 0..2 {
             let Some(contact) = &piece.contacts[side] else {
                 // A pole or an apex has no contact Curve to intersect with a rim.
@@ -12345,25 +12347,20 @@ impl<'w> Builder<'w> {
                 continue;
             }
             let containment = face.classify(contact.on_support.eval((from + to) / 2.0));
-            if containment == Containment::Outside || self.continued((index, piece), side, v, k, (from, to))?.is_some()
-            {
+            // The final interval can lie entirely beyond the terminal station, even after the
+            // contact has crossed the rim twice and returned to the support.
+            leaves_later[side] = if k == 0 {
+                compare_parameters(to, u) == Comparison::Less
+            } else {
+                compare_parameters(from, u) == Comparison::Greater
+            };
+            if leaves_later[side] || containment == Containment::Outside {
                 continue;
             }
-            // Nothing ends it beyond v: the end face crosses it at the end of the chain, where it must lie inside its
-            // support still (not along its boundary, where the rim from v would run along an edge).
-            // Up to the end of the chain within the parameter resolution, or beyond it.
-            let reaches = if k == 0 {
-                match compare_parameters(to, u) {
-                    Comparison::Within | Comparison::Greater => true,
-                    Comparison::Less => false,
-                }
-            } else {
-                match compare_parameters(from, u) {
-                    Comparison::Less | Comparison::Within => true,
-                    Comparison::Greater => false,
-                }
-            };
-            if containment != Containment::Inside || !reaches {
+            if self.continued((index, piece), side, v, k, (from, to))?.is_some() {
+                continue;
+            }
+            if containment != Containment::Inside {
                 return Err(BlendError::NoCap(v));
             }
             stays[side] = true;
@@ -12378,6 +12375,21 @@ impl<'w> Builder<'w> {
         let vertex = self.world.vertex(v);
         let p = [0, 1].map(|side| piece.contact_point(side, u));
         let tol = vertex.tolerance() + larger_tolerance(piece.contact_tolerance(0), piece.contact_tolerance(1));
+        // The opposite contact needs this section. A later exit does not bound it here.
+        for side in 0..2 {
+            if leaves_later[side] || (asked == SectionAsked::AtRim && stays[side]) {
+                let at_end = piece.contact(side).on_support.eval(u);
+                if self.world.face(piece.supports[side]).classify(at_end) != Containment::Inside
+                    || self.rim_along_an_edge(piece, side, v, p[side])
+                {
+                    return match asked {
+                        SectionAsked::AtRim => Ok(None),
+                        SectionAsked::Fallback => Err(BlendError::NoCap(v)),
+                    };
+                }
+                stays[side] = true;
+            }
+        }
         // A rim on an Edge fixes the plane through the Vertex and the opposite contact.
         // With both contacts free the end is the natural section of the roll. It closes the
         // wedge only if the Vertex lies in that section.
@@ -12392,14 +12404,6 @@ impl<'w> Builder<'w> {
         match classify((vertex.point() - origin).dot(normal), tol) {
             Comparison::Within => {}
             Comparison::Less | Comparison::Greater => return Err(BlendError::NoCap(v)),
-        }
-        for side in (0..2).filter(|&side| asked == SectionAsked::AtRim && stays[side]) {
-            let at_end = piece.contact(side).on_support.eval(u);
-            if self.world.face(piece.supports[side]).classify(at_end) != Containment::Inside
-                || self.rim_along_an_edge(piece, side, v, p[side])
-            {
-                return Ok(None);
-            }
         }
         let mut on = [CornerOn::Nothing; 2];
         let mut along = [None; 2];
