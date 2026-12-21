@@ -765,6 +765,20 @@ fn an_arc_with_twist_has_the_volume_of_the_turned_centroid() {
 }
 
 #[test]
+fn the_edges_of_an_oblique_profile_can_meet_the_same_bend_with_different_continuity() {
+    // The line reaches the bend at slope two in the XZ plane. Rotating about Y leaves
+    // both walls of constant Y planar. The other two walls turn at the joint.
+    let joint = Vec3::new(1.0, 0.0, 2.0);
+    let centre = Vec3::new(5.0, 0.0, 0.0);
+    let path = in_xz(
+        vec![straight(Vec3::ZERO, joint), arc(centre, Vec3::Y, joint, FRAC_PI_2)],
+        false,
+    );
+    let (_, _, smooth, _) = sweep_checked(&[square()], &path).expect("a line tangent to the circular bend");
+    assert_eq!(smooth, 2, "only the two walls of constant Y are tangent at the joint");
+}
+
+#[test]
 fn a_line_a_bend_and_a_line_with_twist_are_not_smooth_at_the_joints() {
     let path = in_xz(
         vec![

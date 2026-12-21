@@ -1,0 +1,12 @@
+description = "Round both transverse creases at the tangent line and arc of an oblique Sweep. Their normals turn across the joint despite the common path tangent."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 18
+edges = 45
+vertices = 29
+genus = 0
+volume = 1581546.1365071707
+area = 97816.3978689009
+centroid = [-101.31157048158846, -35.333636697328814, 2.5254327557874374]

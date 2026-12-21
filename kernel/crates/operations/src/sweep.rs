@@ -844,64 +844,6 @@ fn forward_side(
     }
 }
 
-/// Per joint of the path with `motions` whether the side faces of the segments before and after it join tangentially
-/// there, for the smooth flag of the copies of the edges of the profile at the joint. With the twist `rate` the normal
-/// of a side face at a point at the distance x along N and r from the path is along a · (c′ × T) + rate · (c′ · r) · T
-/// with a = 1 − κ · x: where the turn of the frame jumps, the normal turns by about rate · ρ² · Δ for a profile of the
-/// reach ρ, Δ the length of the jump of the angular velocity of the frame per length ([`SweepMotion::turning_at`]; in
-/// a plane κ times its normal, so that Δ is the jump of the curvature). Smooth where the path has no twist, or that
-/// angle times the lever ρ, |rate| · Δ · ρ³, lies within the tolerance `tol`. The ends of an open path are no joints
-/// between two segments, and a corner of `mitres` is no smooth joint.
-fn smooth_joints(
-    world: &World,
-    p: &Profile,
-    motions: &[Motion],
-    places: &[Transform],
-    mitres: &[Option<Mitre>],
-    closed: bool,
-    tol: f64,
-) -> Vec<bool> {
-    let n = motions.len();
-    let turning = |m: &Motion, at_end: bool| match m {
-        Motion::Translation(_) | Motion::Turn(..) => None,
-        Motion::Along(motion, to) => {
-            let v = if at_end { *to } else { motion.at() };
-            Some((motion.turning_at(v), motion.rate(), v))
-        }
-    };
-    let joints = match (closed, n) {
-        (false, n) => n + 1,
-        (true, n) => n,
-    };
-    (0..joints)
-        .map(|j| {
-            let interior = closed || (j > 0 && j < n);
-            let corner = mitres.get(j).is_some_and(Option::is_some);
-            if !interior || corner {
-                return false;
-            }
-            let (before, after) = (&motions[(j + n - 1) % n], &motions[j % n]);
-            match (turning(before, true), turning(after, false)) {
-                (Some((ra, rate, _)), Some((rb, _, v))) => {
-                    if compare_exact(rate, 0.0, "a rate decided beforehand: exactly 0 is no twist") == Ordering::Equal {
-                        return true;
-                    }
-                    let Motion::Along(motion, _) = after else {
-                        unreachable!("an angular velocity comes from a carried segment")
-                    };
-                    let rho = reach_from(world, p, &places[j % places.len()], motion.spine().eval(v), None);
-                    // The turn of the normal times its lever against the tolerance: within it the faces join smoothly.
-                    match classify(rate.abs() * (ra - rb).length() * rho * rho * rho, tol) {
-                        Comparison::Less | Comparison::Within => true,
-                        Comparison::Greater => false,
-                    }
-                }
-                _ => true,
-            }
-        })
-        .collect()
-}
-
 /// The side edge of the vertex `v` of the profile `p` (moved by `place`) carried by `motion`: the path of its point as
 /// the v line of the side surface of the edge that ends at it, with the parameter of the path (exact, folded to a line,
 /// a circle or a curve on a cylinder or a torus where it is one, see [`SweepSurface`]). The side faces of both edges at
@@ -1090,9 +1032,6 @@ struct Plan {
     edges_on_axis: Vec<Vec<EdgeId>>,
     /// Per segment and edge off its axis the swept surface.
     swept: Vec<BTreeMap<EdgeId, Swept>>,
-    /// Per joint: the side faces of the segments before and after it join tangentially there
-    /// ([`smooth_joints`]).
-    smooth: Vec<bool>,
 }
 
 impl Plan {
@@ -1673,7 +1612,6 @@ fn plan(
         edges_on_axis.push(on_axis_e);
         swept.push(surfaces);
     }
-    let smooth = smooth_joints(world, p, &motions, &places, &mitres, closed, tol);
     let mut mitre_copies = BTreeMap::new();
     for (j, mitre) in mitres.iter().enumerate() {
         let Some(mitre) = mitre else {
@@ -1717,7 +1655,6 @@ fn plan(
         vertices_on_axis,
         edges_on_axis,
         swept,
-        smooth,
     };
     if p.cap.is_none() {
         for (v, join) in &p.joins {
@@ -2569,6 +2506,7 @@ fn product(
         .copied()
         .filter(|&e| sweep.plan.holds_edge(p, e))
         .collect();
+    let mut joint_edges = Vec::new();
     for e in held {
         let classes = sweep.plan.classes(|k| sweep.plan.edges_on_axis[k].contains(&e));
         let data = world.edge(e).data().clone();
@@ -2595,8 +2533,8 @@ fn product(
                 name(world, cell),
             );
             let alone = classes.iter().filter(|&&c| c == j).count() == 1;
-            if alone && sweep.plan.is_interior(j) && sweep.plan.smooth[j] {
-                world.edge_mut(copy).set_smooth(true);
+            if alone && sweep.plan.is_interior(j) && sweep.plan.mitre(j).is_none() {
+                joint_edges.push(copy);
             }
             sweep.edge_copy.insert((e, j), copy);
         }
@@ -2652,6 +2590,13 @@ fn product(
             if let Some(name) = sides.get(&(step.edge, k)) {
                 sweep.add_side(world, step, k, name.clone());
             }
+        }
+    }
+    // A tangent path can still turn the normals of an oblique profile. Each copied Edge
+    // has both incident Lanes now, including the closing joint of a periodic Sweep.
+    for copy in joint_edges {
+        if world.edge(copy).joins_smoothly_along(crate::CONVEXITY_SAMPLES) {
+            world.edge_mut(copy).set_smooth(true);
         }
     }
     if p.cap.is_some() && sweep.plan.closed {

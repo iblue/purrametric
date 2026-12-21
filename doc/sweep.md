@@ -26,6 +26,18 @@ A piece moves the profile in one of three ways, which give the same product: a t
 
 The pieces of a path may lie in different planes: each piece has the normal of its plane as the direction its frame takes the binormal from (`SweepPath::directions`), a path of curves of several sketches the normal of the sketch of each curve. Across a tangent joint between two planes the frame continues without a jump; at a corner it turns about t₁ × t₂ as in a plane.
 
+### 1a. Tangency at a joint
+
+At a point displaced by **r** from the path, the velocity of the carried point is **T** + **ω** × **r**, where **T** is the unit path tangent and **ω** the angular velocity of the frame per unit of path length. The tangent plane of the side Face is spanned by this velocity and the tangent to the profile. A common **T** can therefore give different tangent planes on the two sides of the joint. An oblique profile can have a crease beside a smooth Edge at the same transition from a line to an arc.
+
+| Copy of a profile Edge | Classification |
+| --- | --- |
+| Open path end, mitre or copy shared by multiple joints | Leave its smooth flag clear. |
+| Ordinary interior joint, including the closing joint of a periodic Sweep | Compare the oriented normals of both Faces along the Edge after attaching the Lanes. |
+| Normals agree within the angular tolerance at every sample | Mark the Edge smooth. A jump in curvature alone is allowed. |
+
+The check uses the same sampling and tolerance as the Fillet operation. It requires one temporary Edge ID per eligible copy and at most two normals per sample. As elsewhere, a change between sample points can escape detection. The [transverse creases](../kernel/parts/bugs/round-the-creases-at-an-oblique-sweep-joint.test.toml) and the [rail crossing the joint](../kernel/parts/bugs/round-the-rail-through-an-oblique-sweep-joint.test.toml) exercise both directions of rounding on one Sweep.
+
 ### 2. A corner is a mitre
 
 At a joint where the tangents t₁ (end of the piece before) and t₂ (start of the piece after) do not pass tangentially into each other (angle times length of the shorter piece above the linear resolution, the rule of `CurveChain::joint`), the frame turns about the axis b = t₁ × t₂ through the corner point c by the angle θ between t₁ and t₂. Each of the two pieces is continued up to the mitre plane or cut off before it: the plane through c with the normal t₁ + t₂, which bisects the angle. CADFS builds exactly that; its STEP files have only planes and the cylinders of the profile at the corners, and it names the edges on the mitre (`MID_CAP_EDGE`).
@@ -113,7 +125,7 @@ A closed path brings the profile back turned about the tangent at its start by t
 
 | Case | Result | Error |
 |---|---|---|
-| tangent joint | the side faces of the pieces meet smoothly | |
+| tangent joint | Each copied Edge takes its smooth flag from the two incident Faces. | |
 | corner between two straight pieces without twist | mitre: the copies of the edges on the mitre plane, the side edges from mitre to mitre; side faces of both pieces on the same plane become one face | |
 | corner next to a curved or twisted piece | not built | `PathCorner` |
 | corner at which the path reverses ((π − θ) times length of the shorter piece within the tolerance) | no mitre plane | `PathCorner` |

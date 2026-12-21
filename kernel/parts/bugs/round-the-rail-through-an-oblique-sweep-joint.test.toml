@@ -1,0 +1,12 @@
+description = "Round the rail of an oblique Sweep across the tangent line and arc. Only one of its supports continues tangentially."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 19
+edges = 47
+vertices = 30
+genus = 0
+volume = 1581676.7733952387
+area = 97556.46152379896
+centroid = [-101.31077585409064, -35.3312255146387, 2.523161016359583]
