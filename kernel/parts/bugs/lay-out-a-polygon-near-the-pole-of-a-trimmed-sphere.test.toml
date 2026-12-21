@@ -1,0 +1,12 @@
+description = "Lay out a Surface Sketch at the pole of a spherical Face bounded by a noncircular rim."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 95
+edges = 236
+vertices = 144
+genus = 0
+volume = 190296.92227569802
+area = 27823.83577726707
+centroid = [-8.265617627816171, 26.94828780833946, -18.495536577177667]

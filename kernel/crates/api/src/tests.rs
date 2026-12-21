@@ -3902,6 +3902,60 @@ fn a_shape_on_a_vertex_of_the_model_takes_its_reference_geometry() {
     assert_eq!(drawn.derivations.len(), before.derivations.len() + 1);
 }
 
+fn polygon_ops(center: [f64; 3], corner: [f64; 3], sides: u32) -> Vec<SketchOp> {
+    vec![
+        SketchOp::AddPoint { position: center },
+        SketchOp::AddPoint { position: corner },
+        SketchOp::AddShape {
+            shape: ShapeSpec::Polygon {
+                center: created(0),
+                corner: created(1),
+                sides,
+            },
+            construction: false,
+        },
+    ]
+}
+
+#[test]
+fn a_polygon_on_a_strained_sphere_stops_when_its_measured_sides_agree() {
+    // At this radius the quadrature intervals of adjacent sides change as
+    // the solver moves the free polygon toward the requested placement.
+    const RADIUS: f64 = 50.0;
+    const SIDES: u32 = 6;
+    // Allow twice the steps of the initial solve and its corrections together.
+    const STEP_BUDGET: u64 = 24;
+    let mut ui = Ui::new();
+    let content = include_str!("../../../parts/bugs/lay-out-a-polygon-near-the-pole-of-a-trimmed-sphere.part.json");
+    let (view, _) = part(ui.send(RequestBody::OpenPart {
+        content: content.to_string(),
+        quality: None,
+    }));
+    let feature = view.features.last().expect("the Surface Sketch").name;
+    sketch(ui.send(RequestBody::OpenSketch { feature, quality: None }));
+    let ops = polygon_ops([0.0; 3], [RADIUS, 0.0, 0.0], SIDES);
+    let (reply, record) = Trace::record(TraceLevel::Spans, "preview".to_string(), monotonic_clock, || {
+        ui.send(RequestBody::PreviewSketch { ops })
+    });
+    let (drawn, _) = sketch(reply);
+    let lines = drawn
+        .entities
+        .iter()
+        .filter(|e| matches!(e.geometry, EntitySpec::Line { .. }))
+        .count();
+    assert_eq!(lines, SIDES as usize);
+    let steps: u64 = record
+        .expect("spans")
+        .entries
+        .iter()
+        .filter_map(|entry| match &entry.item {
+            TraceItem::End(Span::SketchSolve, counters) => Some(counters.get(Counter::GaussNewtonSteps)),
+            _ => None,
+        })
+        .sum();
+    assert!((1..=STEP_BUDGET).contains(&steps), "steps to equal sides: {steps}");
+}
+
 #[test]
 fn a_polygon_is_drawn_with_the_names_it_announces_and_refused_with_too_many_sides() {
     let mut ui = Ui::new();
@@ -3911,24 +3965,7 @@ fn a_polygon_is_drawn_with_the_names_it_announces_and_refused_with_too_many_side
         feature: view.features[0].name,
         quality: None,
     }));
-    let polygon = |sides: u32| {
-        vec![
-            SketchOp::AddPoint {
-                position: [50.0, 50.0, 0.0],
-            },
-            SketchOp::AddPoint {
-                position: [56.0, 50.0, 0.0],
-            },
-            SketchOp::AddShape {
-                shape: ShapeSpec::Polygon {
-                    center: created(0),
-                    corner: created(1),
-                    sides,
-                },
-                construction: false,
-            },
-        ]
-    };
+    let polygon = |sides| polygon_ops([50.0, 50.0, 0.0], [56.0, 50.0, 0.0], sides);
     let RequestError::Sketch { error } = ui.refused(RequestBody::EditSketch { ops: polygon(u32::MAX) }) else {
         panic!("a sketch error")
     };

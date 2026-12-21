@@ -9,17 +9,15 @@
 //! the solutions towards the targets (see [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and
 //! a drag that repeats many solves does not accumulate their errors.
 //!
-//! The resolution a sketch is solved to, the target of its solver and the weight of a drag
-//! ([`CONSTRAINT_RESOLUTION`], [`CONSTRAINT_TARGET`], [`DRAG_WEIGHT`]) are those every system of constraints shares,
-//! the mates of an assembly too: one derivation (a solved position lies within the linear resolution, and the solver
-//! aims a margin below what counts as solved) for every solve of constraints.
+//! The sketch shares [`CONSTRAINT_RESOLUTION`], [`CONSTRAINT_TARGET`] and [`DRAG_WEIGHT`] with the other systems
+//! of constraints. A solve with integrated lengths aims at [`SKETCH_METRIC_TARGET`], also within that resolution.
 
 use std::cmp::Ordering;
 
 use pm_naming::Name;
 use pm_numerics::{
-    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, LINEAR_RESOLUTION, Matrix, Vec3, Vector,
-    compare_exact, equal_exact,
+    CONSTRAINT_RESOLUTION, CONSTRAINT_TARGET, DRAG_WEIGHT, GaussNewton, LINEAR_RESOLUTION, Matrix,
+    SKETCH_METRIC_TARGET, Vec3, Vector, compare_exact, equal_exact,
 };
 use pm_trace::{Module, Span, Trace};
 
@@ -158,7 +156,11 @@ pub(crate) fn solve(
             start,
             &anchor,
             &weights,
-            CONSTRAINT_TARGET,
+            if system.measures_lengths() {
+                SKETCH_METRIC_TARGET
+            } else {
+                CONSTRAINT_TARGET
+            },
             CONSTRAINT_RESOLUTION,
         );
         match result {

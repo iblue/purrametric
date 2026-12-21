@@ -253,6 +253,16 @@ Beyond a patch, the nearest boundary point controls both the fade of the metric 
 
 ### 5. The sketch measures lengths on its Faces
 
+The convergence target follows the precision of the measurements. The acceptance limit remains the constraint resolution in every case.
+
+| Equations in the Sketch | Solver target |
+|---|---|
+| Flat metric, including developable Faces | Standard constraint target |
+| Strained Faces with only incidence, direction or other equations in the flat | Standard constraint target |
+| At least one distance, length or radius measured in the metric of the Faces | Twice the integration accuracy |
+
+Each side of an equality can change its integration intervals independently. At a difference below the combined error budget, a further adjustment toward the initial shape can change those intervals and reverse the apparent improvement. Stopping within this budget also limits the corrections made while moving a free solution toward its anchor. The check for a measured equation is a single pass through the rows before iteration. The metric and its derivatives at the integration points are unchanged.
+
 **Rule: what holds a length holds the length on the Faces, and a dimension shows that length.** A length is measured along the segment or the curve that a planar sketch measures, in the **metric of the sketch**: on the Faces their own, so that the length there is the length of the image; beyond them (outside the Faces, over a hole, beyond the cut, between the two sides of a sharp Edge) the flat's own, reached continuously. Every other relation is a condition in the flat:
 
 - incidence: coincident, on a curve, concentric, tangent, G2, G3, midpoint;

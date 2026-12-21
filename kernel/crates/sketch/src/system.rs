@@ -1016,6 +1016,25 @@ pub(crate) struct System {
 }
 
 impl System {
+    /// Whether a row uses a length integrated in the metric of the Faces.
+    /// Equations of incidence and direction live in the flat even on a
+    /// strained Surface Sketch.
+    pub(crate) fn measures_lengths(&self) -> bool {
+        self.metric.is_some()
+            && self.equations.iter().any(|e| {
+                matches!(
+                    e,
+                    Equation::AxisDistance { .. }
+                        | Equation::LineDistance { .. }
+                        | Equation::EqualLength { .. }
+                        | Equation::EqualRadius { .. }
+                        | Equation::Distance { .. }
+                        | Equation::Radius { .. }
+                        | Equation::DistanceRatio { .. }
+                )
+            })
+    }
+
     /// The first arc in constraint order whose prescribed diameter cannot span its two held ends.
     /// Use the targets of the actual equations, including implicit fixes of derived points. For a Surface
     /// Sketch with its own metric a distance in the plane cannot establish this contradiction.

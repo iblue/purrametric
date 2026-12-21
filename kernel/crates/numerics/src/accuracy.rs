@@ -50,22 +50,25 @@ pub const TARGET_DIVISOR: f64 = 100.0;
 /// A tenth of [`LINEAR_RESOLUTION`], so that solved positions lie safely within the linear resolution.
 pub const CONSTRAINT_RESOLUTION: f64 = LINEAR_RESOLUTION / TENTH;
 
-/// The solver of a system of constraints (a sketch, the mates of an assembly) stops as soon as every residual is below
-/// this, in mm.
+/// The usual target for the residuals of the solver of a system of constraints,
+/// in mm. Integrated lengths use [`SKETCH_METRIC_TARGET`].
 ///
-/// [`CONSTRAINT_RESOLUTION`] divided by [`TARGET_DIVISOR`], so that the solver does not stop right at the edge of
-/// "solved"; the two orders of magnitude leave room for the residuals of a later regeneration.
+/// [`CONSTRAINT_RESOLUTION`] divided by [`TARGET_DIVISOR`] leaves two
+/// orders of magnitude for the residuals of a later regeneration.
 pub const CONSTRAINT_TARGET: f64 = CONSTRAINT_RESOLUTION / TARGET_DIVISOR;
 
 /// The error the integration of a length in the metric of a sketch may leave, in mm: the length of a segment, a circle
 /// or an arc that a dimension of a Surface Sketch holds on its Faces.
 ///
-/// A tenth of [`CONSTRAINT_RESOLUTION`], so that a sketch solved to its resolution holds its lengths on the Faces
-/// within that resolution, of which the integration takes a tenth. It may lie above [`CONSTRAINT_TARGET`]: the
-/// integration of a length gives the same value at every evaluation that does not change its pieces, so the solver
-/// meets its target on the integrated lengths; where a change of the ends changes the pieces, the length jumps by less
-/// than this, which a solve that ends within the constraint resolution covers.
+/// A tenth of [`CONSTRAINT_RESOLUTION`]. The integration can change its pieces
+/// between visits to nearby iterates. Two independently integrated lengths enter
+/// a constraint of equal length.
 pub const SKETCH_LENGTH_ACCURACY: f64 = CONSTRAINT_RESOLUTION / TENTH;
+
+/// Target for a system with integrated lengths, in mm. The sum of two
+/// integration accuracies covers the uncertainty of a difference of lengths
+/// while leaving a factor of five to [`CONSTRAINT_RESOLUTION`].
+pub const SKETCH_METRIC_TARGET: f64 = 2.0 * SKETCH_LENGTH_ACCURACY;
 
 /// The largest deviation of a fit or of the pieces of a traced curve from the exact geometry at their places of
 /// measurement, in mm. It enters the tolerance of an edge and therefore lies a tenth below the [`LINEAR_RESOLUTION`],
@@ -1391,6 +1394,8 @@ mod tests {
         assert!((CONSTRAINT_RESOLUTION - 1e-6).abs() <= 1e-6 * f64::EPSILON);
         const { assert!(CONSTRAINT_TARGET < CONSTRAINT_RESOLUTION) };
         const { assert!(SKETCH_LENGTH_ACCURACY < CONSTRAINT_RESOLUTION) };
+        const { assert!(CONSTRAINT_TARGET < SKETCH_METRIC_TARGET) };
+        const { assert!(SKETCH_METRIC_TARGET + 2.0 * SKETCH_LENGTH_ACCURACY < CONSTRAINT_RESOLUTION) };
         assert_eq!(MAX_LOCAL_TOL, 1e-3);
         assert_eq!(MIN_FEATURE_FACTOR * MAX_LOCAL_TOL, 1e-2);
     }
