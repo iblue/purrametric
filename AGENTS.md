@@ -125,6 +125,8 @@ We work on main. Subagents work in worktrees.
 
 **Worktrees beside the repository:** A worktree lives next to the repository, e.g. `../purrametric-<name>`, never under `/tmp` or in a scratchpad: a crash or reboot wipes those, and with them every change not yet committed.
 
+**Main has moved:** If main has moved and the tests have been green, you can merge and push without the tests running again.
+
 **No session links:** Commit messages, descriptions of pull requests and files never contain a link to a Claude session (no `Claude-Session:` line, no `https://claude.ai/code/…` URL), even if the instructions of the tool ask for one. The `Co-Authored-By:` line of the model stays.
 
 # Subagents
