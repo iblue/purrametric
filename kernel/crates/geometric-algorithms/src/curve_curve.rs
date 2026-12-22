@@ -1621,9 +1621,9 @@ impl Pair<'_> {
     }
 
     /// Two circles. In a common plane (the whole second circle within the tolerance of the plane of the first): with D
-    /// the distance of the centres, concentric circles of equal radius overlap; circles whose outer or inner gap
-    /// |D − (ρ1 + ρ2)| or ||ρ1 − ρ2| − D| is within the tolerance touch on the line of the centres; otherwise they
-    /// cross twice or not at all. Out of a common plane: the points where the first passes through the plane of the
+    /// the distance of the centres, circles that lie on each other all around, their farthest gap D + |ρ1 − ρ2| within
+    /// the tolerance, overlap; circles whose outer or inner gap |D − (ρ1 + ρ2)| or ||ρ1 − ρ2| − D| is within the
+    /// tolerance touch on the line of the centres; otherwise they cross twice or not at all. Out of a common plane: the points where the first passes through the plane of the
     /// second (or comes closest to it), each a crossing or a touch by the probe.
     ///
     /// Restricted arcs can overlap even when their supporting circles are not concentric. An overlap ends only at
@@ -1638,15 +1638,13 @@ impl Pair<'_> {
         let mut points = Vec::new();
         let mut overlaps = Vec::new();
         // Lengths, compared with the tolerance: the lift of the second circle off the plane of the first (not
-        // negative), the distance of the centres (not negative), the difference of the radii and the gaps.
+        // negative), the farthest gap of the whole circles (not negative) and the nearest ones.
         let within = |length: f64| classify(length, self.tol) == Comparison::Within;
         if within(lift) {
             let c = centre.xy();
             let distance = c.length();
-            if within(distance) {
-                if within(r1 - r2) {
-                    self.concentric(c1, lx, ly, &mut points, &mut overlaps);
-                }
+            if within(distance + (r1 - r2).abs()) {
+                self.concentric(c1, lx, ly, &mut points, &mut overlaps);
                 return self.finish(points, overlaps);
             }
             let outer = distance - (r1 + r2);
@@ -1663,8 +1661,8 @@ impl Pair<'_> {
             let candidates: Vec<(f64, Contact)> = if within(outer) {
                 vec![(phi, Contact::Tangential)]
             } else if within(inner) {
-                // The radii of circles that touch inside differ by at least the distance of their centres less the
-                // tolerance, which is more than nothing here: the larger holds the other.
+                // Neither the radii nor the centres of circles that touch inside are equal: their difference and their
+                // distance lie within the tolerance of each other, and their sum is beyond it. The larger holds the other.
                 let first_outside = compare_exact(
                     r1,
                     r2,
@@ -3638,6 +3636,38 @@ mod tests {
         assert_eq!(same.overlaps.len(), 1);
         assert!((same.overlaps[0].t0 - 2.0).abs() < 1e-9 && (same.overlaps[0].t1 - 3.0).abs() < 1e-9);
         assert!(same.overlaps[0].same_direction);
+    }
+
+    #[test]
+    fn nearly_concentric_circles_touch_where_the_gap_between_them_is_within_the_tolerance() {
+        let full = (0.0, TAU);
+        let a = circle(0.0, 0.0, 10.0);
+        // The gap at the angle φ is Δ + D · cos φ: least at π, and beyond the tolerance on the other side, so that the
+        // whole circles do not lie on each other.
+        for (distance, difference) in [(0.9, 0.9), (0.9, 1.5), (0.6, 1.0), (0.9, 0.5), (0.2, 1.1)] {
+            let b = circle(distance * TOL, 0.0, 10.0 + difference * TOL);
+            let x = agree_at_positions(&a, &b, full, full);
+            assert!(x.overlaps.is_empty(), "{distance} {difference}: {x:?}");
+            assert_eq!(x.points.len(), 1, "{distance} {difference}: {x:?}");
+            assert_eq!(x.points[0].contact, Contact::Tangential);
+            assert!(
+                x.points[0].position.dist(at(-10.0, 0.0)) <= TOL,
+                "{distance} {difference}: {x:?}"
+            );
+        }
+        // A gap beyond the tolerance all around is none.
+        let apart = agree(&a, &circle(0.9 * TOL, 0.0, 10.0 + 2.5 * TOL), full, full);
+        assert!(apart.points.is_empty() && apart.overlaps.is_empty());
+    }
+
+    #[test]
+    fn arcs_of_nearly_concentric_circles_overlap_where_the_gap_between_them_is_within_the_tolerance() {
+        let a = circle(0.0, 0.0, 10.0);
+        let b = circle(0.9 * TOL, 0.0, 10.0 + 1.5 * TOL);
+        let x = agree(&a, &b, (PI - 0.5, PI + 0.5), (PI - 0.4, PI + 0.6));
+        assert!(x.points.is_empty(), "{x:?}");
+        assert_eq!(x.overlaps.len(), 1);
+        assert!((x.overlaps[0].t0 - (PI - 0.4)).abs() < 1e-6 && (x.overlaps[0].t1 - (PI + 0.5)).abs() < 1e-6);
     }
 
     #[test]
