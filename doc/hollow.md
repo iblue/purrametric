@@ -243,6 +243,10 @@ Part of this is the rebuild that report 222920 demands ("should use the same alg
 
 ## Faces that vanish
 
+A two-sided Face between a round and a plane can vanish even when the adjacent Edges do not collapse. The plane can remain at an opening or move inward with the round. The side of the original contact is measured against the original plane. Both displaced Edges must lie strictly beyond the **displaced** plane. The normal cone must also exclude both directions of the plane normal so the height cannot have an interior extremum. Otherwise the ordinary corner and Loop checks still decide.
+
+Once the plane has passed the whole Face, the two Edges yield one intersection between the round and the plane. Both sides retreat to it. In the [rounded slot](../kernel/parts/bugs/a-moving-floor-passes-the-lens-at-the-end-of-a-rounded-slot.test.toml) the inner floor passes the end Face between 1.76 and 1.77 mm. The change removes one inner Face and preserves the opening and both references of the following Fillet.
+
 At a smooth opening the steps sweep the free boundary of the sheet of walls. When the inward offset reaches the common radius of circular rounds between planar walls, Hollow can use [the limiting sheet of centres](blend-removal.md#offsetting-through-the-centres) shared with Thicken. Each circular section on the rim ends in a Point. Greater thickness continues from the sharp sheet.
 
 On a twisted sweep a skew cut through a rolling band can leave distinct endpoints on its spine. Thicken offsets the remaining walls, knits their shared spine intervals and closes the skew sections with ruled sides. In 222920 the six inner rounds disappear at 2 mm. The resulting solid has 42 Faces, 90 Edges and 48 Vertices. At 2.01 mm the continuation of the sharp sheet still encounters a split Vertex.

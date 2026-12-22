@@ -1318,8 +1318,8 @@ struct Moving {
 }
 
 impl Moving {
-    /// A lens between a stationary opening plane and a round carried by the lens.
-    /// Both displaced sides must lie strictly outside the opening. The normal cone excludes
+    /// A lens between a planar boundary and a round carried by the lens.
+    /// Both displaced sides must lie strictly outside the image of the plane. The normal cone excludes
     /// interior extrema of height on the regular offset, so the entire patch has passed.
     ///
     /// # Cost
@@ -1377,7 +1377,7 @@ impl Moving {
                 t1: edge.t1(),
                 tol: edge.tolerance() + plan.deviation,
             };
-            if !part.lies_beyond(plane.frame().origin(), normal) {
+            if !part.lies_beyond(supports[cap].image_of(Vec2::ZERO), normal) {
                 return None;
             }
         }
@@ -2310,11 +2310,12 @@ enum MeetingSide {
 }
 
 impl MeetingSide {
-    /// Indices of a stationary plane and an inward offset round touching the lens.
+    /// Indices of the plane bounding the lens and its tangent round. The plane either
+    /// stays at the opening or moves inward by the same thickness as the round.
     fn at_opening(lanes: [LaneRef<'_>; 2], moving: [&Moving; 2]) -> Option<(usize, usize)> {
-        let cap = usize::from(!moving[0].identity);
-        let round = 1 - cap;
-        (moving[cap].identity
+        let round = usize::from(lanes[0].blend_side().is_none());
+        let cap = 1 - round;
+        ((moving[cap].identity || moving[cap].shares_offset(moving[round]))
             && matches!(moving[cap].surface, Surface::Plane(_))
             && moving[round].on_own
             && classify(moving[round].distance, LINEAR_RESOLUTION) == Comparison::Less

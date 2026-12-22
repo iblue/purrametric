@@ -1,0 +1,12 @@
+description = "The inner plane of the Shell rises beyond the cap of the slot. The offset round meets the plane directly and the next Fillet keeps both references."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 79
+vertices = 52
+genus = 1
+volume = 35937.07047916696
+area = 37007.26500651528
+centroid = [13.780699113130533, -6.024932641180359, 2.4389192939483793]

@@ -1425,19 +1425,41 @@ fn the_six_inner_rounds_of_a_twisted_wall_vanish_at_their_centres() {
     }
 }
 
-/// Rebuild the final Hollow with each wall thickness and check the volume of the single solid.
+/// Rebuild the last Hollow and any features that follow it at each wall thickness and check the volume.
 fn growing_wall(case: &str, thicknesses: &[f64]) -> Vec<SweepPoint> {
     let test = part_test(case);
     let points = TestRunner::new(repository_parts(), Timing::Reported)
         .sweep_file(&test, thicknesses, |file, d| {
             let features = file["features"].as_array_mut().expect("feature list");
-            let shell = features.last_mut().expect("the final Hollow");
-            assert_eq!(shell["type"], "hollow");
+            let shell = features.iter_mut().rfind(|f| f["type"] == "hollow").expect("a Hollow");
             shell["thickness"] = d.into();
         })
         .expect("a Hollow at each thickness");
     assert_builds_following(&points, 1, Volume::Rises);
     points
+}
+
+/// The cap of the slot reaches between 1.76 and 1.77 mm above the floor. When the inner floor
+/// passes it, the inner wall loses the cap and the last Fillet still finds the two rims.
+#[test]
+fn the_inner_floor_can_pass_the_cap_of_a_rounded_slot() {
+    const BELOW: f64 = 1.76;
+    const ABOVE: f64 = 1.77;
+    const WITH_CAP: u32 = 30;
+    let points = growing_wall(
+        "bugs/a-moving-floor-passes-the-lens-at-the-end-of-a-rounded-slot",
+        &[BELOW, ABOVE, 2.0, 2.5],
+    );
+    assert_faces(&points, |d| {
+        if pm_numerics::equal_exact(&d, &BELOW, "the first of the fixed input thicknesses") {
+            WITH_CAP
+        } else {
+            WITH_CAP - 1
+        }
+    });
+    for p in points {
+        assert_eq!(p.bodies[0].genus, 1);
+    }
 }
 
 #[test]
