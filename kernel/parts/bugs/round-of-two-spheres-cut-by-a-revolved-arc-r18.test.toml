@@ -1,21 +1,12 @@
-description = "Bug report 2026-10-30-002740 with r = 18: the question whether the sheet breaks into a face was put to a face C5 had rerouted already, whose loops leave no path to the place, and the sewing aborted. It fails as at r = 21, now with NoCap: the rounded edge that ended the chain with its continuation caps nothing, the blends have to cut each other, and that needs the ridge of two blends across the middle. The shape exists."
-
-[fails]
-feature = "Fillet 6"
-error = "Operation.Blend.NoCap"
-
-# Not checked by hand: a failure that stands for a missing part of the sewing, not for a shape that does not exist.
+description = "A ball too large to leave the common Face connected rounds the two convex rims up to the ridge between the lobes."
 
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
-faces = 3
-edges = 3
-vertices = 2
+faces = 8
+edges = 18
+vertices = 12
 genus = 0
-volume = 2272785.322933432
-area = 114732.39602289007
-centroid = [-0.000000000703866250006957, -78.10041877317208, 8.732337562625327]
-
-[budget.time_ms]
-"Fillet 6" = 820
+volume = 2171762.4065221334
+area = 103885.85205419963
+centroid = [-0.0000000009010698662909045, -80.58409233199846, 7.992518701948763]

@@ -3405,3 +3405,46 @@ fn the_rolling_band_of_a_drafted_boss_keeps_both_contacts_when_its_interior_fold
         );
     }
 }
+
+/// At 17 mm the common Face still runs between the two bands. Beyond that neck the
+/// two outside portions survive separately and the bands meet along an inward Edge.
+#[test]
+fn the_two_lobes_of_a_cut_solid_round_to_a_common_ridge_in_either_order() {
+    use pm_analysis::AnalysisWorld;
+    use pm_face_algorithms::{Convexity, FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
+
+    let test = part_test("bugs/round-of-two-spheres-cut-by-a-revolved-arc-r18");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let radii = [17.0, 17.5, 18.0, 21.0];
+    let forward = runner
+        .sweep_fillet(&test, "Fillet 6", &radii)
+        .expect("two selected rims");
+    let reversed = runner
+        .sweep_file(&test, &radii, |file, radius| {
+            let features = file["features"].as_array_mut().expect("features in order");
+            let set = &mut features.last_mut().expect("the last Fillet")["sets"][0];
+            set["radius"] = radius.into();
+            set["targets"].as_array_mut().expect("the two rims").reverse();
+        })
+        .expect("the reversed selection");
+    assert_builds_following(&forward, 1, Volume::Falls);
+    assert_eq!(forward.len(), radii.len());
+    assert_eq!(reversed.len(), radii.len());
+    for (a, b) in forward.into_iter().zip(reversed) {
+        let pair = [a, b];
+        assert_material_within_resolution(&pair, 0);
+        assert_eq!(pair[0].bodies[0].face_names, pair[1].bodies[0].face_names);
+    }
+    let part = runner.regenerated(&test).expect("the bands meet");
+    let state = part.current();
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    assert!(body.crossing_faces().is_none());
+    assert!(world.deep_check(Some(body.id())).is_empty());
+    assert!(world.fold_check(Some(body.id())).is_empty());
+    let ridges = body.edges().filter(|e| {
+        e.faces().all(|face| face.blend().is_some())
+            && matches!(e.convexity((e.t0() + e.t1()) / 2.0), Convexity::Concave(_))
+    });
+    assert_eq!(ridges.count(), 1);
+}

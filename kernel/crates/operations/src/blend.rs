@@ -102,6 +102,7 @@ mod course;
 mod definition;
 mod interrupted;
 mod reblend;
+mod rims;
 mod sheet;
 mod sheet_body;
 mod stitch;
@@ -977,7 +978,8 @@ fn no_older_round(world: &World, specs: &[BlendChainSpec]) -> BlendError {
 /// Those of [`blend`]. The world is a working copy then, in no meaningful state.
 ///
 /// # Cost
-/// One run of the rounds, and one per further arrangement after a failure: at most two.
+/// One run of the rounds and one per further arrangement after a failure. At a common inward Edge,
+/// two complete rims may also require the construction and union of the two lobes.
 #[allow(
     clippy::too_many_arguments,
     reason = "the inputs of the blend, and what its passes met"
@@ -993,10 +995,13 @@ fn arranged<N: FnMut(&World, BlendCell) -> Option<Name>>(
     met: &Met,
 ) -> Result<BlendResult, BlendError> {
     // A rim restored beside a cut takes the place of the whole call, with nothing built after it.
-    let interrupted = match after {
-        [] => interrupted::Interrupted::find(input, body, chains, options),
+    let rims = match after {
+        [] => rims::Rims::find(input, body, chains, options),
         [_, ..] => None,
     };
+    let interrupted = rims
+        .as_ref()
+        .and_then(|pair| interrupted::Interrupted::find(input, pair));
     // With only surface continuation requested, use the common band as soon
     // as it spans the cut. Where the cut still separates the two rounds,
     // each has its own end on the cutting Face.
@@ -1074,6 +1079,14 @@ fn arranged<N: FnMut(&World, BlendCell) -> Option<Name>>(
         if let Ok(result) = build(world, arrangement, name, &mut None) {
             return Ok(result);
         }
+    }
+    if error.missing_join()
+        && options.overflow.notch
+        && let Some(rims) = rims
+        && let Some((trial, result)) = rims.rounded_lobes(input, body, options, name)
+    {
+        *world = trial;
+        return Ok(result);
     }
     *world = input.clone();
     Err(error)

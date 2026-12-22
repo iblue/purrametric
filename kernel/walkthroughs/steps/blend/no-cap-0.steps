@@ -1,26 +1,41 @@
-blend.A | chain of 1 edges, convex, cross section Some(18.0); chain of 1 edges, convex, cross section Some(18.0)
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 18
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 106 spans, deviation 7.284e-7, of the contact points 7.938e-7
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 18
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 124 spans, deviation 9.744e-7, of the contact points 9.076e-7
-blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 18, width 32.0568
-blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 18, width 21.8481
-blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
-blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 18
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 106 spans, deviation 7.284e-7, of the contact points 7.938e-7
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 18
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 124 spans, deviation 9.744e-7, of the contact points 9.076e-7
-blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 18, width 32.0568
-blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 18, width 21.8481
-blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
-blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
-blend.failed | NoCap(VertexId(19))
+blend.A | chain of 1 edges, convex, cross section Some(15.0)
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: 0.0, y: 1.1948432216768285 }, Vec2 { x: -61.856524202055695, y: -35.28776499939959 }]), radius 15
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 62 spans, deviation 5.457e-7, of the contact points 5.515e-7
+blend.B1 | blend along circle r=32.0115903173689: normal_reversed false, radius 15, width 16.9355
+blend.B4 | edge over [4.565, 7.725], piece over [3.507, 8.617]
+ssi.no-closed-form | blend along circle r=32.0115903173689 x torus R=74.8897734142485 r=36.21730982431158: no closed form applies to this position
+ssi.region | a = blend along circle r=32.0115903173689, b = torus R=74.8897734142485 r=36.21730982431158, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 2.827642618837638, y: -3.1344600008173775 }, max: Vec2 { x: 7.735843680782865, y: 2.96561330599161 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 4.85e-9
+0: |r| = 1.478e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.827e-9, sin θ = 0.4847
+ssi.guide | ahead: 110 nodes, step width 0.421 .. 1.942, ended by Boundary { t: 73.66999969461517, bound: 73.66999969461517, limit: None }
+ssi.guide | behind: 93 nodes, step width 0.695 .. 1.747, ended by Boundary { t: -77.73274000485388, bound: -77.73274000485388, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 612 points over [-77.7327, 73.6700], closed: false, seed 0.0000000018265882847837267 from its start
+ssi.skip | start at [-39.59802686196847, -11.836442830748805, -4.929680048709285e-15] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.no-closed-form | blend along circle r=32.0115903173689 x torus R=74.8897734142485 r=36.21730982431158: no closed form applies to this position
+ssi.region | a = blend along circle r=32.0115903173689, b = torus R=74.8897734142485 r=36.21730982431158, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.174447741327732, y: -2.7539296760526732 }, max: Vec2 { x: 9.188908120740207, y: 2.6823098828249967 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 8.940e-10
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 9.317e-10, sin θ = 1.0000
+ssi.guide | ahead: 153 nodes, step width 0.493 .. 1.568, ended by Boundary { t: 116.2667231938868, bound: 116.2667231938868, limit: None }
+ssi.guide | behind: 63 nodes, step width 0.421 .. 1.323, ended by Boundary { t: -33.20720759138583, bound: -33.20720759138583, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 651 points over [-33.2072, 116.2667], closed: false, seed 0.0000000009316621737177054 from its start
+ssi.skip | start at [-52.388989850449974, 28.833003027438846, -13.454007094621081] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(1): []
+blend.B6 | 1 pieces, 6 curves, 6 corners, supports [FaceId(1), FaceId(3)]
+blend.C1 | 6 corners became vertices, 2 edges of the body split at them, 6 curves became edges
+blend.C2 | 0 cuts: ; 6 points
+blend.C3 | 6 points in 6 groups
+blend.C4 | 2 strips: [FaceId(25), FaceId(26)]
+blend.C5 | rerouted {FaceId(16)}, lost {FaceId(25), FaceId(26)}
+blend.C6 | 1 regions, 1 kept
+blend.C7 | 1 new faces
+blend.D | check_topology: 0 errors

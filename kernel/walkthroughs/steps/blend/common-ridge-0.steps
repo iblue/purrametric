@@ -1,0 +1,777 @@
+blend.A | chain of 1 edges, convex, cross section Some(17.0); chain of 1 edges, convex, cross section Some(17.0)
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 17
+procedural.march | 52 cross sections through the spans of the edge, stopped None
+procedural.fit | 104 spans, deviation 8.429e-7, of the contact points 8.845e-7
+fold.declined | EdgeWithoutSymmetry
+procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 17
+procedural.march | 52 cross sections through the spans of the edge, stopped None
+procedural.fit | 124 spans, deviation 9.460e-7, of the contact points 8.513e-7
+blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 17, width 29.6925
+blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 17, width 20.3517
+blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
+blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
+blend.B6 | 2 pieces, 16 curves, 14 corners, supports [FaceId(1), FaceId(11), FaceId(17)]
+blend.C1 | 14 corners became vertices, 4 edges of the body split at them, 16 curves became edges
+ssi.no-closed-form | blend along nurbs degree 5 with 201 points, periodic x sphere r=78.12709814413807: no closed form applies to this position
+ssi.region | a = blend along nurbs degree 5 with 201 points, periodic, b = sphere r=78.12709814413807, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 53.479069834919905, y: -1.2864446652024732 }, max: Vec2 { x: 504.5452619583053, y: 0.9172648483372583 } }
+ssi.clean | 4 start points, 4 after merging those within the tolerance
+num.newton | 2 unknowns, target 9.94e-9
+0: |r| = 9.440e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.9938
+ssi.guide | ahead: 22 nodes, step width 1.547 .. 2.088, ended by Boundary { t: 37.28035901719669, bound: 37.28035901719669, limit: None }
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -1.6944155106081535, bound: -1.6944155106081535, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 72 points over [-1.6944, 37.2804], closed: false, seed 0 from its start
+ssi.skip | start at [48.50526654545064, -50.17293638142222, 10.666125623113913] lies on a branch already traced
+num.newton | 2 unknowns, target 9.80e-9
+0: |r| = 4.458e-8
+1: |r| = 1.421e-14
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.701e-8, sin θ = 0.9800
+ssi.guide | ahead: 6 nodes, step width 1.606 .. 1.742, ended by Boundary { t: 9.342534477846398, bound: 9.342534477846398, limit: None }
+ssi.guide | behind: 18 nodes, step width 1.547 .. 2.162, ended by Boundary { t: -29.632239947471138, bound: -29.632239947471138, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 75 points over [-29.6322, 9.3425], closed: false, seed 0.00000004700717317130388 from its start
+ssi.skip | start at [-47.89929759480657, -53.35308772350856, 3.81011533509842] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 6 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.no-closed-form | blend along nurbs degree 5 with 210 points, periodic x sphere r=71.80119538446195: no closed form applies to this position
+ssi.region | a = blend along nurbs degree 5 with 210 points, periodic, b = sphere r=71.80119538446195, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -55.08479389570225, y: -1.0869247654706402 }, max: Vec2 { x: 386.02531765450215, y: 0.7942806470069687 } }
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 9.94e-9
+0: |r| = 2.544e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.732e-9, sin θ = 0.9938
+ssi.guide | ahead: 20 nodes, step width 1.441 .. 1.960, ended by Boundary { t: 30.848786503216594, bound: 30.848786503216594, limit: None }
+ssi.guide | behind: 2 nodes, step width 1.960 .. 1.960, ended by Boundary { t: -3.1147883858328496, bound: -3.1147883858328496, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 69 points over [-3.1148, 30.8488], closed: false, seed 0.000000003731521741024209 from its start
+num.newton | 2 unknowns, target 9.94e-9
+0: |r| = 1.149e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.454e-9, sin θ = 0.9938
+ssi.guide | ahead: 2 nodes, step width 1.960 .. 1.960, ended by Boundary { t: 3.1147883997299197, bound: 3.1147883997299197, limit: None }
+ssi.guide | behind: 20 nodes, step width 1.441 .. 1.960, ended by Boundary { t: -30.848786523201372, bound: -30.848786523201372, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 69 points over [-30.8488, 3.1148], closed: false, seed 0.000000001454304420970847 from its start
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.no-closed-form | blend along nurbs degree 5 with 201 points, periodic x blend along nurbs degree 5 with 210 points, periodic: no closed form applies to this position
+ssi.region | a = blend along nurbs degree 5 with 201 points, periodic, b = blend along nurbs degree 5 with 210 points, periodic, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: 53.479069834919905, y: -1.2862962496609058 }, max: Vec2 { x: 504.5452619583053, y: 0.9171164327956909 } }
+ssi.clean | 4 start points, 4 after merging those within the tolerance
+num.newton | 4 unknowns, target 1.67e-13
+0: |r| = 2.325e-8
+1: |r| = 1.498e-2
+2: |r| = 3.746e-3
+3: |r| = 9.363e-4
+4: |r| = 2.341e-4
+5: |r| = 5.853e-5
+6: |r| = 1.464e-5
+7: |r| = 3.668e-6
+8: |r| = 9.254e-7
+9: |r| = 2.397e-7
+10: |r| = 6.828e-8
+11: |r| = 2.543e-8
+12: |r| = 2.141e-8
+13: |r| = 1.110e-5
+14: |r| = 2.783e-6
+15: |r| = 7.048e-7
+16: |r| = 1.863e-7
+17: |r| = 5.716e-8
+18: |r| = 2.510e-8
+19: |r| = 1.968e-8
+20: |r| = 9.813e-4
+21: |r| = 2.453e-4
+22: |r| = 6.135e-5
+23: |r| = 1.535e-5
+24: |r| = 3.850e-6
+25: |r| = 9.750e-7
+26: |r| = 2.565e-7
+27: |r| = 7.696e-8
+28: |r| = 3.211e-8
+29: |r| = 2.091e-8
+30: |r| = 1.918e-8
+31: |r| = 6.194e-5
+32: |r| = 1.549e-5
+33: |r| = 3.885e-6
+34: |r| = 9.836e-7
+35: |r| = 2.589e-7
+36: |r| = 7.804e-8
+37: |r| = 3.296e-8
+38: |r| = 2.176e-8
+39: |r| = 1.899e-8
+40: |r| = 9.351e-4
+41: |r| = 2.338e-4
+42: |r| = 5.846e-5
+43: |r| = 1.463e-5
+44: |r| = 3.671e-6
+45: |r| = 9.317e-7
+46: |r| = 2.470e-7
+47: |r| = 7.592e-8
+48: |r| = 3.319e-8
+49: |r| = 2.252e-8
+50: |r| = 1.987e-8
+51: |r| = 1.921e-8
+52: |r| = 1.904e-8
+53: |r| = 1.901e-8
+54: |r| = 1.900e-8
+55: |r| = 1.899e-8
+56: |r| = 1.899e-8
+57: |r| = 1.091e-3
+58: |r| = 2.728e-4
+59: |r| = 6.821e-5
+60: |r| = 1.707e-5
+61: |r| = 4.280e-6
+62: |r| = 1.084e-6
+63: |r| = 2.851e-7
+64: |r| = 8.544e-8
+65: |r| = 3.557e-8
+66: |r| = 2.312e-8
+67: |r| = 2.002e-8
+68: |r| = 1.924e-8
+69: |r| = 1.905e-8
+70: |r| = 1.901e-8
+71: |r| = 1.900e-8
+72: |r| = 1.899e-8
+73: |r| = 1.899e-8
+74: |r| = 1.308e-3
+75: |r| = 3.270e-4
+76: |r| = 8.176e-5
+77: |r| = 2.045e-5
+78: |r| = 5.127e-6
+79: |r| = 1.296e-6
+80: |r| = 3.380e-7
+81: |r| = 9.867e-8
+82: |r| = 3.888e-8
+83: |r| = 2.395e-8
+84: |r| = 2.022e-8
+85: |r| = 1.930e-8
+86: |r| = 1.907e-8
+87: |r| = 1.901e-8
+88: |r| = 1.900e-8
+89: |r| = 1.899e-8
+90: |r| = 1.899e-8
+91: |r| = 1.899e-8
+92: |r| = 1.455e-3
+93: |r| = 3.638e-4
+94: |r| = 9.095e-5
+95: |r| = 2.275e-5
+96: |r| = 5.702e-6
+97: |r| = 1.439e-6
+98: |r| = 3.739e-7
+99: |r| = 1.077e-7
+100: |r| = 4.112e-8
+101: |r| = 2.451e-8
+102: |r| = 2.036e-8
+103: |r| = 1.933e-8
+104: |r| = 1.908e-8
+105: |r| = 1.901e-8
+106: |r| = 1.900e-8
+107: |r| = 1.899e-8
+108: |r| = 1.899e-8
+109: |r| = 1.899e-8
+110: |r| = 1.639e-3
+111: |r| = 4.097e-4
+112: |r| = 1.024e-4
+113: |r| = 2.562e-5
+114: |r| = 6.420e-6
+115: |r| = 1.619e-6
+116: |r| = 4.188e-7
+117: |r| = 1.189e-7
+118: |r| = 4.393e-8
+119: |r| = 2.521e-8
+120: |r| = 2.054e-8
+121: |r| = 1.937e-8
+122: |r| = 1.909e-8
+123: |r| = 1.902e-8
+124: |r| = 1.900e-8
+125: |r| = 1.899e-8
+126: |r| = 1.899e-8
+127: |r| = 1.899e-8
+128: |r| = 1.875e-3
+129: |r| = 4.687e-4
+130: |r| = 1.172e-4
+131: |r| = 2.931e-5
+132: |r| = 7.342e-6
+133: |r| = 1.849e-6
+134: |r| = 4.764e-7
+135: |r| = 1.333e-7
+136: |r| = 4.753e-8
+137: |r| = 2.611e-8
+138: |r| = 2.076e-8
+139: |r| = 1.943e-8
+140: |r| = 1.910e-8
+141: |r| = 1.902e-8
+142: |r| = 1.900e-8
+143: |r| = 1.899e-8
+144: |r| = 1.899e-8
+145: |r| = 1.899e-8
+146: |r| = 2.188e-3
+147: |r| = 5.471e-4
+148: |r| = 1.368e-4
+149: |r| = 3.421e-5
+150: |r| = 8.567e-6
+151: |r| = 2.156e-6
+152: |r| = 5.530e-7
+153: |r| = 1.524e-7
+154: |r| = 5.231e-8
+155: |r| = 2.730e-8
+156: |r| = 2.106e-8
+157: |r| = 1.951e-8
+158: |r| = 1.912e-8
+159: |r| = 1.902e-8
+160: |r| = 1.900e-8
+161: |r| = 1.899e-8
+162: |r| = 1.899e-8
+163: |r| = 1.899e-8
+164: |r| = 2.624e-3
+165: |r| = 6.561e-4
+166: |r| = 1.641e-4
+167: |r| = 4.103e-5
+168: |r| = 1.027e-5
+169: |r| = 2.582e-6
+170: |r| = 6.595e-7
+171: |r| = 1.790e-7
+172: |r| = 5.897e-8
+173: |r| = 2.897e-8
+174: |r| = 2.148e-8
+175: |r| = 1.961e-8
+176: |r| = 1.914e-8
+177: |r| = 1.903e-8
+178: |r| = 1.900e-8
+179: |r| = 1.899e-8
+180: |r| = 1.899e-8
+181: |r| = 1.899e-8
+182: |r| = 1.899e-8
+183: |r| = 2.921e-3
+184: |r| = 7.302e-4
+185: |r| = 1.826e-4
+186: |r| = 4.566e-5
+187: |r| = 1.143e-5
+188: |r| = 2.871e-6
+189: |r| = 7.319e-7
+190: |r| = 1.971e-7
+191: |r| = 6.349e-8
+192: |r| = 3.010e-8
+193: |r| = 2.176e-8
+194: |r| = 1.968e-8
+195: |r| = 1.916e-8
+196: |r| = 1.903e-8
+197: |r| = 1.900e-8
+198: |r| = 1.900e-8
+199: |r| = 1.899e-8
+200: |r| = 1.899e-8
+201: |r| = 1.899e-8
+202: |r| = 3.291e-3
+203: |r| = 8.229e-4
+204: |r| = 2.057e-4
+205: |r| = 5.145e-5
+206: |r| = 1.288e-5
+207: |r| = 3.233e-6
+208: |r| = 8.224e-7
+209: |r| = 2.198e-7
+210: |r| = 6.915e-8
+211: |r| = 3.151e-8
+212: |r| = 2.211e-8
+213: |r| = 1.977e-8
+214: |r| = 1.918e-8
+215: |r| = 1.904e-8
+216: |r| = 1.900e-8
+217: |r| = 1.900e-8
+218: |r| = 1.899e-8
+219: |r| = 1.899e-8
+220: |r| = 1.899e-8
+221: |r| = 3.767e-3
+222: |r| = 9.419e-4
+223: |r| = 2.355e-4
+224: |r| = 5.889e-5
+225: |r| = 1.474e-5
+226: |r| = 3.698e-6
+227: |r| = 9.386e-7
+228: |r| = 2.488e-7
+229: |r| = 7.642e-8
+230: |r| = 3.333e-8
+231: |r| = 2.257e-8
+232: |r| = 1.988e-8
+233: |r| = 1.921e-8
+234: |r| = 1.905e-8
+235: |r| = 1.901e-8
+236: |r| = 1.900e-8
+237: |r| = 1.899e-8
+238: |r| = 1.899e-8
+239: |r| = 1.899e-8
+240: |r| = 4.401e-3
+241: |r| = 1.100e-3
+242: |r| = 2.751e-4
+243: |r| = 6.879e-5
+244: |r| = 1.721e-5
+245: |r| = 4.317e-6
+246: |r| = 1.093e-6
+247: |r| = 2.875e-7
+248: |r| = 8.609e-8
+249: |r| = 3.575e-8
+250: |r| = 2.317e-8
+251: |r| = 2.003e-8
+252: |r| = 1.925e-8
+253: |r| = 1.906e-8
+254: |r| = 1.901e-8
+255: |r| = 1.900e-8
+256: |r| = 1.899e-8
+257: |r| = 1.899e-8
+258: |r| = 1.899e-8
+259: |r| = 5.284e-3
+260: |r| = 1.321e-3
+261: |r| = 3.303e-4
+262: |r| = 8.259e-5
+263: |r| = 2.066e-5
+264: |r| = 5.180e-6
+265: |r| = 1.309e-6
+266: |r| = 3.414e-7
+267: |r| = 9.956e-8
+268: |r| = 3.912e-8
+269: |r| = 2.401e-8
+270: |r| = 2.024e-8
+271: |r| = 1.930e-8
+272: |r| = 1.907e-8
+273: |r| = 1.901e-8
+274: |r| = 1.900e-8
+275: |r| = 1.899e-8
+276: |r| = 1.899e-8
+277: |r| = 1.899e-8
+278: |r| = 1.899e-8
+279: |r| = 5.885e-3
+280: |r| = 1.471e-3
+281: |r| = 3.679e-4
+282: |r| = 9.199e-5
+283: |r| = 2.301e-5
+284: |r| = 5.767e-6
+285: |r| = 1.456e-6
+286: |r| = 3.781e-7
+287: |r| = 1.087e-7
+288: |r| = 4.141e-8
+289: |r| = 2.459e-8
+290: |r| = 2.039e-8
+291: |r| = 1.934e-8
+292: |r| = 1.908e-8
+293: |r| = 1.901e-8
+294: |r| = 1.900e-8
+295: |r| = 1.899e-8
+296: |r| = 1.899e-8
+297: |r| = 1.899e-8
+298: |r| = 1.899e-8
+299: |r| = 6.637e-3
+300: |r| = 1.660e-3
+301: |r| = 4.149e-4
+302: |r| = 1.038e-4
+303: |r| = 2.595e-5
+304: |r| = 6.502e-6
+305: |r| = 1.640e-6
+306: |r| = 4.241e-7
+307: |r| = 1.202e-7
+308: |r| = 4.428e-8
+309: |r| = 2.531e-8
+310: |r| = 2.057e-8
+311: |r| = 1.938e-8
+312: |r| = 1.909e-8
+313: |r| = 1.902e-8
+314: |r| = 1.900e-8
+315: |r| = 1.899e-8
+316: |r| = 1.899e-8
+317: |r| = 1.899e-8
+318: |r| = 1.899e-8
+319: |r| = 7.607e-3
+320: |r| = 1.902e-3
+321: |r| = 4.755e-4
+322: |r| = 1.189e-4
+323: |r| = 2.974e-5
+324: |r| = 7.449e-6
+325: |r| = 1.876e-6
+326: |r| = 4.833e-7
+327: |r| = 1.350e-7
+328: |r| = 4.798e-8
+329: |r| = 2.623e-8
+330: |r| = 2.080e-8
+331: |r| = 1.944e-8
+332: |r| = 1.910e-8
+333: |r| = 1.902e-8
+334: |r| = 1.900e-8
+335: |r| = 1.899e-8
+336: |r| = 1.899e-8
+337: |r| = 1.899e-8
+338: |r| = 1.899e-8
+339: |r| = 8.900e-3
+340: |r| = 2.225e-3
+341: |r| = 5.564e-4
+342: |r| = 1.391e-4
+343: |r| = 3.479e-5
+344: |r| = 8.713e-6
+345: |r| = 2.192e-6
+346: |r| = 5.622e-7
+347: |r| = 1.548e-7
+348: |r| = 5.292e-8
+349: |r| = 2.746e-8
+350: |r| = 2.111e-8
+351: |r| = 1.952e-8
+352: |r| = 1.912e-8
+353: |r| = 1.902e-8
+354: |r| = 1.900e-8
+355: |r| = 1.899e-8
+356: |r| = 1.899e-8
+357: |r| = 1.899e-8
+358: |r| = 1.899e-8
+359: |r| = 1.071e-2
+360: |r| = 2.678e-3
+361: |r| = 6.695e-4
+362: |r| = 1.674e-4
+363: |r| = 4.186e-5
+364: |r| = 1.048e-5
+365: |r| = 2.634e-6
+366: |r| = 6.727e-7
+367: |r| = 1.824e-7
+368: |r| = 5.982e-8
+369: |r| = 2.919e-8
+370: |r| = 2.154e-8
+371: |r| = 1.963e-8
+372: |r| = 1.915e-8
+373: |r| = 1.903e-8
+374: |r| = 1.900e-8
+375: |r| = 1.900e-8
+376: |r| = 1.899e-8
+377: |r| = 1.899e-8
+378: |r| = 1.899e-8
+379: |r| = 1.899e-8
+380: |r| = 1.194e-2
+381: |r| = 2.987e-3
+382: |r| = 7.467e-4
+383: |r| = 1.867e-4
+384: |r| = 4.669e-5
+385: |r| = 1.169e-5
+386: |r| = 2.936e-6
+387: |r| = 7.481e-7
+388: |r| = 2.012e-7
+389: |r| = 6.454e-8
+390: |r| = 3.037e-8
+391: |r| = 2.183e-8
+392: |r| = 1.970e-8
+393: |r| = 1.917e-8
+394: |r| = 1.904e-8
+395: |r| = 1.900e-8
+396: |r| = 1.900e-8
+397: |r| = 1.899e-8
+398: |r| = 1.899e-8
+399: |r| = 1.899e-8
+400: |r| = 1.899e-8
+401: |r| = 1.350e-2
+402: |r| = 3.375e-3
+403: |r| = 8.438e-4
+404: |r| = 2.110e-4
+405: |r| = 5.276e-5
+406: |r| = 1.320e-5
+407: |r| = 3.315e-6
+408: |r| = 8.430e-7
+409: |r| = 2.249e-7
+410: |r| = 7.046e-8
+411: |r| = 3.185e-8
+412: |r| = 2.220e-8
+413: |r| = 1.979e-8
+414: |r| = 1.919e-8
+415: |r| = 1.904e-8
+416: |r| = 1.900e-8
+417: |r| = 1.900e-8
+418: |r| = 1.899e-8
+419: |r| = 1.899e-8
+420: |r| = 1.899e-8
+421: |r| = 1.899e-8
+422: |r| = 1.550e-2
+423: |r| = 3.877e-3
+424: |r| = 9.694e-4
+425: |r| = 2.424e-4
+426: |r| = 6.061e-5
+427: |r| = 1.517e-5
+428: |r| = 3.806e-6
+429: |r| = 9.656e-7
+430: |r| = 2.556e-7
+431: |r| = 7.813e-8
+432: |r| = 3.377e-8
+433: |r| = 2.268e-8
+434: |r| = 1.991e-8
+435: |r| = 1.922e-8
+436: |r| = 1.905e-8
+437: |r| = 1.901e-8
+438: |r| = 1.900e-8
+439: |r| = 1.899e-8
+440: |r| = 1.899e-8
+441: |r| = 1.899e-8
+442: |r| = 1.899e-8
+443: |r| = 1.899e-8
+444: |r| = 1.899e-8
+445: |r| = 1.899e-8
+446: |r| = 1.899e-8
+447: |r| = 1.899e-8
+448: |r| = 1.899e-8
+449: |r| = 1.554e-2
+450: |r| = 3.886e-3
+451: |r| = 9.717e-4
+452: |r| = 2.430e-4
+453: |r| = 6.075e-5
+454: |r| = 1.520e-5
+455: |r| = 3.815e-6
+456: |r| = 9.679e-7
+457: |r| = 2.562e-7
+458: |r| = 7.827e-8
+459: |r| = 3.380e-8
+460: |r| = 2.269e-8
+461: |r| = 1.992e-8
+462: |r| = 1.922e-8
+463: |r| = 1.905e-8
+464: |r| = 1.901e-8
+465: |r| = 1.900e-8
+466: |r| = 1.899e-8
+467: |r| = 1.899e-8
+468: |r| = 1.899e-8
+469: |r| = 1.899e-8
+470: |r| = 1.899e-8
+471: |r| = 1.899e-8
+472: |r| = 1.899e-8
+473: |r| = 1.899e-8
+474: |r| = 1.899e-8
+475: |r| = 1.899e-8
+476: |r| = 1.899e-8
+477: |r| = 1.899e-8
+478: |r| = 1.899e-8
+479: |r| = 1.899e-8
+ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
+num.newton | 4 unknowns, target 9.80e-9
+0: |r| = 2.425e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.249e-9, sin θ = 0.9800
+ssi.guide | ahead: 64 nodes, step width 0.000 .. 2.171, ended by Boundary { t: 50.24453914897792, bound: 50.24453914897792, limit: None }
+ssi.guide | behind: 3 nodes, step width 1.109 .. 1.155, ended by Boundary { t: -2.7927678601126633, bound: -2.7927678601126633, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 222 points over [-2.7928, 50.2445], closed: false, seed 0.0000000012492421984476616 from its start
+num.newton | 4 unknowns, target 9.80e-9
+0: |r| = 6.568e-9
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 6.742e-9, sin θ = 0.9800
+ssi.guide | ahead: 3 nodes, step width 1.109 .. 1.155, ended by Boundary { t: 2.792767817515525, bound: 2.792767817515525, limit: None }
+ssi.guide | behind: 65 nodes, step width 0.000 .. 2.171, ended by Boundary { t: -50.24448364338458, bound: -50.24448364338458, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 225 points over [-50.2445, 2.7928], closed: false, seed 0.000000006742007474902914 from its start
+num.newton | 4 unknowns, target 1.67e-13
+0: |r| = 2.367e-8
+1: |r| = 1.174e-2
+2: |r| = 2.935e-3
+3: |r| = 7.338e-4
+4: |r| = 1.835e-4
+5: |r| = 4.588e-5
+6: |r| = 1.148e-5
+7: |r| = 2.879e-6
+8: |r| = 7.295e-7
+9: |r| = 1.921e-7
+10: |r| = 5.772e-8
+11: |r| = 2.414e-8
+12: |r| = 2.226e-8
+13: |r| = 1.056e-5
+14: |r| = 2.647e-6
+15: |r| = 6.716e-7
+16: |r| = 1.787e-7
+17: |r| = 5.600e-8
+18: |r| = 2.557e-8
+19: |r| = 2.062e-8
+20: |r| = 7.313e-2
+21: |r| = 1.828e-2
+22: |r| = 4.568e-3
+23: |r| = 1.142e-3
+24: |r| = 2.855e-4
+25: |r| = 7.138e-5
+26: |r| = 1.786e-5
+27: |r| = 4.478e-6
+28: |r| = 1.133e-6
+29: |r| = 2.968e-7
+30: |r| = 8.775e-8
+31: |r| = 3.550e-8
+32: |r| = 2.243e-8
+33: |r| = 2.008e-8
+34: |r| = 2.632e-5
+35: |r| = 6.590e-6
+36: |r| = 1.659e-6
+37: |r| = 4.281e-7
+38: |r| = 1.208e-7
+39: |r| = 4.428e-8
+40: |r| = 2.530e-8
+41: |r| = 2.063e-8
+42: |r| = 1.980e-8
+43: |r| = 1.802e-4
+44: |r| = 4.505e-5
+45: |r| = 1.127e-5
+46: |r| = 2.832e-6
+47: |r| = 7.220e-7
+48: |r| = 1.948e-7
+49: |r| = 6.318e-8
+50: |r| = 3.034e-8
+51: |r| = 2.217e-8
+52: |r| = 2.015e-8
+53: |r| = 1.969e-8
+54: |r| = 4.718e-2
+55: |r| = 1.179e-2
+56: |r| = 2.948e-3
+57: |r| = 7.368e-4
+58: |r| = 1.842e-4
+59: |r| = 4.607e-5
+60: |r| = 1.153e-5
+61: |r| = 2.897e-6
+62: |r| = 7.390e-7
+63: |r| = 1.995e-7
+64: |r| = 6.460e-8
+65: |r| = 3.088e-8
+66: |r| = 2.245e-8
+67: |r| = 2.035e-8
+68: |r| = 1.982e-8
+69: |r| = 1.969e-8
+70: |r| = 1.969e-8
+71: |r| = 4.216e-3
+72: |r| = 1.054e-3
+73: |r| = 2.636e-4
+74: |r| = 6.590e-5
+75: |r| = 1.649e-5
+76: |r| = 4.137e-6
+77: |r| = 1.049e-6
+78: |r| = 2.769e-7
+79: |r| = 8.393e-8
+80: |r| = 3.571e-8
+81: |r| = 2.366e-8
+82: |r| = 2.066e-8
+83: |r| = 1.991e-8
+84: |r| = 1.972e-8
+85: |r| = 1.968e-8
+86: |r| = 1.375e-2
+87: |r| = 3.436e-3
+88: |r| = 8.590e-4
+89: |r| = 2.148e-4
+90: |r| = 5.370e-5
+91: |r| = 1.344e-5
+92: |r| = 3.374e-6
+93: |r| = 8.583e-7
+94: |r| = 2.293e-7
+95: |r| = 7.206e-8
+96: |r| = 3.276e-8
+97: |r| = 2.294e-8
+98: |r| = 2.049e-8
+99: |r| = 1.988e-8
+100: |r| = 1.972e-8
+101: |r| = 1.969e-8
+102: |r| = 1.968e-8
+103: |r| = 1.968e-8
+104: |r| = 1.021e-1
+105: |r| = 2.553e-2
+106: |r| = 6.380e-3
+107: |r| = 1.595e-3
+108: |r| = 3.987e-4
+109: |r| = 9.968e-5
+110: |r| = 2.493e-5
+111: |r| = 6.248e-6
+112: |r| = 1.577e-6
+113: |r| = 4.089e-7
+114: |r| = 1.170e-7
+115: |r| = 4.399e-8
+116: |r| = 2.575e-8
+117: |r| = 2.119e-8
+118: |r| = 2.005e-8
+119: |r| = 1.977e-8
+120: |r| = 1.970e-8
+121: |r| = 1.968e-8
+122: |r| = 1.968e-8
+123: |r| = 1.968e-8
+124: |r| = 3.260e0
+125: |r| = 8.258e-1
+126: |r| = 2.073e-1
+127: |r| = 5.191e-2
+128: |r| = 1.299e-2
+129: |r| = 3.247e-3
+130: |r| = 8.119e-4
+131: |r| = 2.030e-4
+132: |r| = 5.077e-5
+133: |r| = 1.271e-5
+134: |r| = 3.192e-6
+135: |r| = 8.127e-7
+136: |r| = 2.179e-7
+137: |r| = 6.923e-8
+138: |r| = 3.206e-8
+139: |r| = 2.277e-8
+140: |r| = 2.045e-8
+141: |r| = 1.987e-8
+142: |r| = 1.972e-8
+143: |r| = 1.969e-8
+144: |r| = 1.968e-8
+145: |r| = 1.968e-8
+146: |r| = 1.968e-8
+147: |r| = 2.320e-1
+148: |r| = 5.800e-2
+149: |r| = 1.449e-2
+150: |r| = 3.623e-3
+151: |r| = 9.056e-4
+152: |r| = 2.264e-4
+153: |r| = 5.662e-5
+154: |r| = 1.417e-5
+155: |r| = 3.557e-6
+156: |r| = 9.039e-7
+157: |r| = 2.407e-7
+158: |r| = 7.493e-8
+159: |r| = 3.349e-8
+160: |r| = 2.313e-8
+161: |r| = 2.054e-8
+162: |r| = 1.989e-8
+163: |r| = 1.973e-8
+164: |r| = 1.969e-8
+165: |r| = 1.968e-8
+166: |r| = 1.968e-8
+167: |r| = 1.968e-8
+168: |r| = 2.040e0
+169: |r| = 5.145e-1
+170: |r| = 1.290e-1
+171: |r| = 3.229e-2
+172: |r| = 8.076e-3
+173: |r| = 2.019e-3
+174: |r| = 5.049e-4
+175: |r| = 1.262e-4
+176: |r| = 3.158e-5
+177: |r| = 7.909e-6
+178: |r| = 1.992e-6
+179: |r| = 5.128e-7
+180: |r| = 1.429e-7
+181: |r| = 5.049e-8
+182: |r| = 2.738e-8
+183: |r| = 2.160e-8
+184: |r| = 2.016e-8
+185: |r| = 1.980e-8
+186: |r| = 1.971e-8
+187: |r| = 1.968e-8
+188: |r| = 1.968e-8
+189: |r| = 1.968e-8
+190: |r| = 1.968e-8
+191: |r| = 1.968e-8
+192: |r| = 1.968e-8
+193: |r| = 1.968e-8
+194: |r| = 1.968e-8
+195: |r| = 1.968e-8
+196: |r| = 1.968e-8
+197: |r| = 1.968e-8
+198: |r| = 1.968e-8
+ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
+ssi.classify | λ₁ = -0.01181, λ₂ = 0.01185, λ₁·λ₂ < 0, w₁ = 0.0411, w₂ = 0.0411, gap 2.58e-8: Junction, Q indefinite: two branches cross, four half directions
+ssi.guide | ahead: 3 nodes, step width 0.033 .. 0.041, ended by Singular(0.07383686307978951, Vec3 { x: 4.537970445303774, y: -45.91568017123625, z: 18.388016256284292 })
+ssi.guide | behind: 39 nodes, step width 1.062 .. 2.237, ended by Boundary { t: -52.01196090489041, bound: -52.01196090489041, limit: None }
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.330141125311048, bound: 0.330141125311048, limit: None }
+ssi.guide | behind: 6 nodes, step width 0.019 .. 0.429, ended by Singular(-0.623865409510937, Vec3 { x: 4.537970445303774, y: -45.91568017123625, z: 18.388016256284292 })
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.21557641108028466, bound: 0.21557641108028466, limit: None }
+ssi.guide | behind: 4 nodes, step width 0.006 .. 0.017, ended by Singular(-0.02908265030124626, Vec3 { x: 4.537970445303774, y: -45.91568017123625, z: 18.388016256284292 })
+ssi.guide | ahead: 4 nodes, step width 0.004 .. 0.018, ended by Singular(0.029081676717703328, Vec3 { x: 4.537970445303774, y: -45.91568017123625, z: 18.388016256284292 })
+ssi.guide | behind: 5 nodes, step width 0.563 .. 1.116, ended by Boundary { t: -4.510700167208874, bound: -4.510700167208874, limit: None }
+ssi.classify | λ₁ = -0.01181, λ₂ = 0.01185, λ₁·λ₂ < 0, w₁ = 0.0411, w₂ = 0.0411, gap 2.70e-8: Junction, Q indefinite: two branches cross, four half directions
+ssi.guide | ahead: 5 nodes, step width 0.040 .. 0.429, ended by Singular(0.7237271126308867, Vec3 { x: -4.537970445395423, y: -45.915680171080886, z: 18.38801625638335 })
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.23027925121510176, bound: -0.23027925121510176, limit: None }
+ssi.guide | ahead: 39 nodes, step width 1.063 .. 2.170, ended by Boundary { t: 52.02586554474281, bound: 52.02586554474281, limit: None }
+ssi.guide | behind: 3 nodes, step width 0.019 .. 0.041, ended by Singular(-0.05993222724835856, Vec3 { x: -4.537970445395423, y: -45.915680171080886, z: 18.38801625638335 })
+ssi.guide | ahead: 5 nodes, step width 0.537 .. 1.114, ended by Boundary { t: 4.51069997030299, bound: 4.51069997030299, limit: None }
+ssi.guide | behind: 4 nodes, step width 0.005 .. 0.017, ended by Singular(-0.029082491819507447, Vec3 { x: -4.537970445395423, y: -45.915680171080886, z: 18.38801625638335 })
+ssi.guide | ahead: 4 nodes, step width 0.006 .. 0.016, ended by Singular(0.02908349703348118, Vec3 { x: -4.537970445395423, y: -45.915680171080886, z: 18.38801625638335 })
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: -0.21557637746542055, bound: -0.21557637746542055, limit: None }
+ssi.singular | 4 candidates, classified as [Junction, Junction]
+ssi.assemble | 10 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+blend.C2 | 8 cuts: piece 0 x Face(FaceId(11)), piece 0 x Face(FaceId(11)), piece 0 x Face(FaceId(11)), piece 0 x Face(FaceId(11)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 0 x Piece(1), piece 0 x Piece(1); 30 points
+blend.C3 | 30 points in 20 groups
+blend.C4 | 3 strips: [FaceId(17), FaceId(26), FaceId(27)]
+blend.C5 | rerouted {FaceId(11)}, lost {FaceId(17), FaceId(26), FaceId(27)}
+blend.C6 | 6 regions, 2 kept
+blend.C7 | 2 new faces
+blend.D | check_topology: 0 errors

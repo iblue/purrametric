@@ -189,6 +189,21 @@ The first two terms are the remaining cylinder wall and the plane. The base has 
 
 At 30°, 45°, 59°, 60°, 61°, 65°, 68°, 70° and 75° use r = 2 mm, R(1 − sin α) and 3 mm. Seven of the 27 built before independent continuation. All 27 now build. The largest absolute difference from numerical quadrature is 0.000247 mm³. At 60° the three reference volumes are 250936.99212089, 250630.38775029 and 250455.88153176 mm³. The [solid sweep](../kernel/crates/testing/tests/sweeps.rs) checks all three and the four remaining Faces. Shifts of a terminal section induced by a change of support still need separate tracing.
 
+## Rounds between overlapping lobes
+
+A solid can be the union of two lobes with one common support. Each exposed rim runs between the ends of the same concave Edge. Two equal balls rolling on the convex rims can remove the neck of the common Face. The contact curves then cease to bound a connected Face. The two bands must cut each other along a ridge.
+
+| Geometry at the ends of the selected rims | Construction |
+|---|---|
+| The usual end walls or a previous round close the bands | Keep the result of the ordinary chain construction. |
+| The rims lie on the same pair of supports with a cut between their ends | Where the cut interrupts a continuous rim, restore the rim and intersect the round with the original solid. |
+| The two rims and their common concave Edge bound three two-sided Faces | If ordinary closure fails and the overflow policy allows continuation, restore both lobes. Round each closed rim and unite the results. |
+| A lobe cannot be restored or the rounded lobes fail to meet at a ridge | Preserve the failure of the original construction. |
+
+The [two-rim construction](../kernel/crates/operations/src/blend/rims.rs) visits the selected Edges in ID order. It patches away each outside Face in turn. Before rounding, it unites copies of the lobes and checks that the original supports and their boundaries are recovered. This excludes a continuation on a different branch. Each lobe receives the original rim's section and name through the whole continuation. The union keeps the exposed parts and cuts both bands at the same intersection. The result must be one solid with a single Shell, a shared ridge, disjoint Loop interiors along each boundary and no crossing Faces. All work takes place in trial Worlds. The original Body retains its identity when the new Shell replaces its old one.
+
+This adds two small patches, two solid unions, two closed rounds and a crossing check only after the failed ordinary arrangements. The Worlds share unchanged arena leaves. The [cut spheres](../kernel/parts/bugs/round-of-two-spheres-cut-by-a-revolved-arc-r18.test.toml) retain a connected common Face at 17 mm. At 17.5, 18 and 21 mm the two portions survive on opposite sides of the ridge. Reversing the selection preserves the names and material.
+
 ## Measurements
 
 The offset marcher alone reaches both halves of the oblique ellipse at the three requested radii. With the cylinder axis along z and the cutting plane through (0, 0, H) with normal (sin α, 0, cos α), the centre has radial component (R − r)(cos φ, sin φ, 0) and height H − ((R − r) cos φ sin α + r) / cos α. The contact offsets from that centre are the radial unit vector and the plane normal, each scaled by r. Neither formula requires an Edge foot.

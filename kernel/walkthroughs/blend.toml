@@ -12,6 +12,14 @@ part = "fillet/one-edge-of-a-block"
 stops = [[0.5, "Built"], [1.0, "Built"], [2.0, "Built"], [4.0, "Built"]]
 
 [[case]]
+id = "common-ridge"
+title = "Two rounds meet along a ridge"
+group = "ladder"
+why = "The common Face narrows between two rounds until it splits. The bands then meet along a ridge between the lobes."
+part = "bugs/round-of-two-spheres-cut-by-a-revolved-arc-r18"
+stops = [[17.0, "Built"], [17.5, "Built"], [18.0, "Built"], [21.0, "Built"]]
+
+[[case]]
 id = "rim-of-a-cylinder"
 title = "Rim of a cylinder"
 group = "ladder"
@@ -340,14 +348,6 @@ part = "fillet/round-of-an-arc-foot-rolling-over-a-rim-round-through-a-vertex"
 stops = [[1.0, "Built"], [0.5, "Operation.Blend.Unsupported.Support"]]
 
 [[case]]
-id = "no-cap"
-title = "Two rounds need a common ridge"
-group = "error"
-why = "The continued Edge of the earlier round cannot close the band. The two bands would have to meet at a ridge across the middle."
-part = "bugs/round-of-two-spheres-cut-by-a-revolved-arc-r18"
-stops = [[18.0, "Operation.Blend.NoCap"], [21.0, "Operation.Blend.NoCap"]]
-
-[[case]]
 id = "pocket-rim"
 title = "Round entering a pocket"
 group = "ladder"
@@ -466,3 +466,11 @@ reason = "Needs two vertices of the body in one group of the sewing. No model in
 [[uncovered]]
 error = "Operation.Blend.SlitEdge"
 reason = "Nothing builds such an edge today: the import refuses a face that uses an edge twice (ImportError::Seam), and sketch regions do not make one."
+
+[[case]]
+id = "no-cap"
+title = "A round on an obliquely capped disc"
+group = "error"
+why = "The Faces of a second revolution meet the rim obliquely. They close the smaller round. At the larger radius the contacts cannot be joined at the end of the rim."
+part = "bugs/report-223950-round-r1-of-the-rim-of-a-revolved-disc-capped-obliquely"
+stops = [[15.0, "Built"], [20.0, "Operation.Blend.NoCap"]]

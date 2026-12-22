@@ -1,26 +1,16 @@
-blend.A | chain of 1 edges, convex, cross section Some(21.0); chain of 1 edges, convex, cross section Some(21.0)
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 21
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 114 spans, deviation 9.536e-7, of the contact points 9.085e-7
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 21
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 138 spans, deviation 8.744e-7, of the contact points 8.491e-7
-blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 21, width 39.8356
-blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 21, width 26.6155
-blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
-blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: -5.458174883650592, y: 0.46136844905576757 }, Vec2 { x: 5.730571277090137, y: -0.24414622557185808 }]), radius 21
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 114 spans, deviation 9.536e-7, of the contact points 9.085e-7
-fold.declined | EdgeWithoutSymmetry
-procedural.first | start Edge([Vec2 { x: 11.915947169281322, y: 0.05829115256364465 }, Vec2 { x: 6.835799337190727, y: -0.24414622556188723 }]), radius 21
-procedural.march | 52 cross sections through the spans of the edge, stopped None
-procedural.fit | 138 spans, deviation 8.744e-7, of the contact points 8.491e-7
-blend.B1 | blend along nurbs degree 5 with 201 points, periodic: normal_reversed false, radius 21, width 39.8356
-blend.B1 | blend along nurbs degree 5 with 210 points, periodic: normal_reversed false, radius 21, width 26.6155
-blend.B4 | edge over [106.958, 451.066], piece over [53.479, 504.545]; edge over [0.000, 330.941], piece over [-55.085, 386.025]
-blend.B2 | piece 0 side 0 on FaceId(1): [Entering, Leaving]; piece 0 side 1 on FaceId(17): []; piece 1 side 0 on FaceId(11): [Entering, Leaving]; piece 1 side 1 on FaceId(17): []
-blend.failed | NoCap(VertexId(19))
+blend.A | chain of 1 edges, convex, cross section Some(20.0)
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: 0.0, y: 1.1948432216768285 }, Vec2 { x: -61.856524202055695, y: -35.28776499939959 }]), radius 20
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 88 spans, deviation 5.233e-7, of the contact points 5.415e-7
+blend.B1 | blend along circle r=32.0115903173689: normal_reversed false, radius 20, width 25.0353
+blend.B4 | edge over [4.565, 7.725], piece over [3.004, 9.287]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(1): []
+fold.declined | SupportChangesShape
+procedural.first | start Edge([Vec2 { x: 0.0, y: 1.1948432216768285 }, Vec2 { x: -61.856524202055695, y: -35.28776499939959 }]), radius 20
+procedural.march | 4 cross sections through the spans of the edge, stopped None
+procedural.fit | 88 spans, deviation 5.233e-7, of the contact points 5.415e-7
+blend.B1 | blend along circle r=32.0115903173689: normal_reversed false, radius 20, width 25.0353
+blend.B4 | edge over [4.565, 7.725], piece over [3.004, 9.287]
+blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(1): []
+blend.failed | NoCap(VertexId(1))

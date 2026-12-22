@@ -8,9 +8,10 @@ use pm_face_algorithms::Containment3;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval};
 use pm_naming::Name;
-use pm_topology::{BodyId, BodyKind, EdgeId, EdgeRef, FaceId, VertexId, World};
+use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
-use super::{BlendCell, BlendChainSpec, BlendOptions, BlendResult, Chain, SectionCourses};
+use super::rims::{Rims, support_pair};
+use super::{BlendCell, BlendChainSpec, BlendOptions, BlendResult, SectionCourses};
 use crate::patch::{Patched, patched_beside};
 use crate::{BoolOp, OperationsWorld};
 
@@ -31,31 +32,9 @@ impl Interrupted {
     ///
     /// # Cost
     /// Linear in the number of Faces at the ends of the first Edge.
-    pub(super) fn find(input: &World, body: BodyId, chains: &[Chain], options: &BlendOptions) -> Option<Self> {
-        let [a, b] = chains else { return None };
-        let (&[ea], &[eb]) = (a.edges.as_slice(), b.edges.as_slice()) else {
-            return None;
-        };
-        if !a.convex
-            || !b.convex
-            || a.closed
-            || b.closed
-            || input.body(body).kind() != BodyKind::Solid
-            || !options.cliff_edges.is_empty()
-            || !options.no_roll_edges.is_empty()
-        {
-            return None;
-        }
-        let section = a.constant_section()?;
-        if !section.is_ball_arc()
-            || section != b.constant_section()?
-            || &a.recorded[&ea] != section
-            || &b.recorded[&eb] != section
-        {
-            return None;
-        }
-        let mut edges = [ea, eb];
-        edges.sort();
+    pub(super) fn find(input: &World, rims: &Rims) -> Option<Self> {
+        let Rims { edges, section } = rims;
+        let edges = *edges;
         let [first, second] = edges.map(|id| input.edge(id));
         let supports = support_pair(first)?;
         if supports != support_pair(second)? || first.vertices().any(|v| second.vertices().any(|w| v.id() == w.id())) {
@@ -189,12 +168,4 @@ impl Interrupted {
         }
         Some((trial, BlendResult { faces }))
     }
-}
-
-/// The distinct support Faces of an Edge of a solid in ID order.
-fn support_pair(edge: EdgeRef<'_>) -> Option<[FaceId; 2]> {
-    let mut faces = edge.faces();
-    let mut ids = [faces.next()?.id(), faces.next()?.id()];
-    ids.sort();
-    (ids[0] != ids[1]).then_some(ids)
 }
