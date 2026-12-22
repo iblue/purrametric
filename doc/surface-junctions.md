@@ -18,6 +18,24 @@ Testing a known branch against pairs of cells samples the branch repeatedly. A S
 
 An unsuccessful tube proof leaves the pair to the general search. Choosing the search scans the existing hints and allocates no new lists.
 
+## Disjoint pieces of one Surface
+
+The goal is to preserve intersections between turns of a folded Surface. Equality of two Surface definitions identifies points at equal parameters wherever both have data. It gives no proof that points at distinct parameters are distinct in space.
+
+| Query | Decision |
+|---|---|
+| Two windows share parameters, allowing for whole periods | Use the shared region, rim or corner of the common map |
+| Two bounded procedural windows have no shared parameters and their spatial boxes are separated beyond tolerance | The two pieces are disjoint |
+| Two bounded procedural windows have no shared parameters and their spatial boxes can meet | Trace the intersection on the two windows |
+| An Edge already has a PCurve on the same map, but the PCurve box misses the target window across every period | Retain the known section if spatial enclosures prove separation, otherwise search for piercings against the target window |
+| The carrier covers the requested interval on both copies and the PCurve can meet the target window | Check the transferred PCurve against the space Curve |
+
+A long Edge beside a narrow patch can overlap its spatial box while staying far outside the patch. Compare the Curve interval to the exact and oriented enclosures of the Surface, splitting the larger box first. Reject a pair only when an axis separates the enclosures by more than the tolerance. The subdivision budget limits this preliminary check. If even one pair remains undecided, the ordinary intersection search still runs.
+
+The Surface search and the Edge search must agree. On the sheet `(u², v, u³ − u)`, the windows around u = −1 and u = 1 share the straight line `(1, v, 0)`. The rim of the first window at fixed v pierces the second one at that line. Losing this piercing leaves a traced Curve ending at the box of the second Face instead of its trim.
+
+This costs a spatial box per bounded procedural window when the parameter windows are apart. A known carrier on a procedural Surface needs the box of its PCurve over the requested interval and one range comparison per parameter direction. The search for a disjoint window has the ordinary cost of tracing or projection.
+
 ## Locating the junction
 
 The search clusters candidates within the crossing radius derived from relative curvature and pair tolerance. It uses the candidate with the most nearly parallel normals among those where the Surfaces meet. For an indefinite relative second form, the following rules apply in order.

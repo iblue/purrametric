@@ -1523,6 +1523,56 @@ impl<'g> Job<'g> {
         crate::check::worst_on_surface(self.curve, self.surface, pcurve, &samples(self.curve, t0, t1)).0
     }
 
+    /// Whether a few subdivisions prove that the Curve and the requested Surface patch are apart.
+    /// An inconclusive enclosure leaves the search for piercings to the ordinary intersection.
+    /// The exact enclosures tighten after a split even where a child inherits a coarse approximation.
+    ///
+    /// # Cost
+    /// One Curve and one Surface enclosure per pair visited. The tree keeps the visited nodes,
+    /// the stack only the siblings on the current path.
+    fn apart(&self) -> bool {
+        // A budget comparable to refining a span on the way on patches. Each level can split
+        // either partner. A crossing or a loose enclosure must fall back to the full search.
+        const MAX_SPLITS: usize = CURVE_PIECE_MAX_HALVINGS;
+        let mut tree = Tree::new(self.surface, self.uv);
+        let mut stack = vec![(Tree::ROOT, self.t0, self.t1, 0)];
+        let mut remaining = PATCH_WAY_MAX_PAIRS;
+        while let Some((node, lo, hi, depth)) = stack.pop() {
+            if remaining == 0 {
+                return false;
+            }
+            remaining -= 1;
+            let bounds = tree.bounds(node);
+            if bounds.parts_from_curve(self.curve, (lo, hi), self.tol) {
+                continue;
+            }
+            if depth == MAX_SPLITS {
+                return false;
+            }
+            let space = self.curve.bounding_box(lo, hi);
+            if compare_exact(
+                space.diagonal(),
+                bounds.space.diagonal(),
+                "split the larger enclosure first; either suffices in a tie",
+            ) == Ordering::Greater
+            {
+                let mid = Range::new(lo, hi).middle();
+                if is_sliver(lo, mid) || is_sliver(mid, hi) {
+                    return false;
+                }
+                stack.push((node, lo, mid, depth + 1));
+                stack.push((node, mid, hi, depth + 1));
+            } else {
+                let children = tree.children(node);
+                if children.is_empty() {
+                    return false;
+                }
+                stack.extend(children.map(|child| (child, lo, hi, depth + 1)));
+            }
+        }
+        true
+    }
+
     /// The whole range as a section with the curve of a carrier, where the general way would decide: the first of the
     /// carriers of the curve ([`Curve::carriers`]) and those the caller knows whose surface is the surface of the job
     /// with its parameters moved ([`Surface::parameter_shift_onto`]) and whose curve, moved with it, stays within
@@ -1552,6 +1602,19 @@ impl<'g> Job<'g> {
                 && !held.contains_box(&pcurve.bounding_box(self.t0, self.t1))
             {
                 return None;
+            }
+            // Where a procedural Surface meets itself, a section in one window can pierce a disjoint
+            // window. Measure against the requested piece when the known section misses it.
+            if !self.surface.is_analytic() && self.uv.is_finite() {
+                let region = pcurve.bounding_box(self.t0, self.t1);
+                let (pu, pv) = self.surface.periods();
+                let meets = |k: usize, period| {
+                    let along = |b: Box2| Range::new(b.min.component(k), b.max.component(k));
+                    !pm_geometry::periods_meeting(along(region), along(self.uv), period).is_empty()
+                };
+                if region.is_finite() && (!meets(0, pu) || !meets(1, pv)) && !self.apart() {
+                    return None;
+                }
             }
             let deviation = self.distance_from(&pcurve, self.t0, self.t1);
             match classify(deviation, self.tol) {

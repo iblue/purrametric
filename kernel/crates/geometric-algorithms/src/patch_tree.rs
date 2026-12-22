@@ -11,8 +11,11 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 
-use pm_geometry::{Approximation, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
-use pm_numerics::{Box2, Box3, OrientedBox, Range, UpperBound, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
+use pm_geometry::{Approximation, Curve, CurveEval, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
+use pm_numerics::{
+    Box2, Box3, Comparison, OrientedBox, Range, UpperBound, Vec2, Vec3, compare_exact, compare_with_tolerance,
+    larger_exact, smaller_exact,
+};
 
 use crate::surface_distance::OntoSurface;
 
@@ -194,6 +197,30 @@ enum Sources {
 }
 
 impl NodeBounds {
+    /// Whether the Curve over the interval lies beyond the tolerance of the node along a
+    /// coordinate axis or an axis of its oriented box. A negative answer is inconclusive.
+    ///
+    /// # Preconditions
+    /// The interval is ordered and in the domain of the Curve. The tolerance is nonnegative.
+    ///
+    /// # Cost
+    /// One bounding box and at most three directional extents of the Curve.
+    pub(crate) fn parts_from_curve(&self, curve: &Curve, (lo, hi): (f64, f64), tol: f64) -> bool {
+        if !curve.bounding_box(lo, hi).expanded(tol).intersects(&self.space) {
+            return true;
+        }
+        let oriented = self.oriented;
+        oriented.ranges().iter().zip(oriented.axes()).any(|(range, d)| {
+            let (lo, hi) = curve.extent_along(lo, hi, d);
+            // Parted by more than the tolerance; within it the Curve can meet the piece.
+            let beyond = |lo: f64, hi: f64| match compare_with_tolerance(lo, hi, tol) {
+                Comparison::Greater => true,
+                Comparison::Less | Comparison::Within => false,
+            };
+            beyond(lo, range.hi()) || beyond(range.lo(), hi)
+        })
+    }
+
     /// The enclosures of `surface` over `piece`, with what the node knows of its patch: the one place where a node is
     /// enclosed. Always the exact enclosures of the surface, of the first order (box, oriented box, normal cone, bounds
     /// of the derivatives). The patch, the approximation of the surface over the piece ([`Surface::approximate`]), is
@@ -1023,6 +1050,17 @@ mod tests {
         Surface::Nurbs(Arc::new(
             NurbsSurface::new(Arc::clone(&bilinear), bilinear, points, Vec::new()).expect("a twisted patch"),
         ))
+    }
+
+    #[test]
+    fn a_curve_one_unit_above_a_node_parts_only_below_that_tolerance() {
+        let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let b = NodeBounds::exact_of(&plane(), square);
+        let edge = Curve::Line(Line::new(Vec3::Z, Vec3::X));
+        assert!(b.parts_from_curve(&edge, (0.0, 1.0), 0.5));
+        assert!(!b.parts_from_curve(&edge, (0.0, 1.0), 1.0));
+        let crossing = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+        assert!(!b.parts_from_curve(&crossing, (-1.0, 1.0), LINEAR_RESOLUTION));
     }
 
     #[test]

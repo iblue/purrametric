@@ -531,7 +531,8 @@ impl Geometry {
 ///   a at the place of the touch over what the ranges share along it (`Tangential`), off b by nothing where the
 ///   definitions are one map exactly (within the tolerance 0) and otherwise by at most the tolerance, its deviation;
 /// - where they touch in both: the corner of both, a point `Touching`;
-/// - where they lie apart in either direction: nothing.
+/// - where they lie apart in either direction: nothing on an injective map. On bounded pieces of a procedural
+///   Surface whose boxes can meet, leave the search for intersections at distinct parameters to tracing.
 ///
 /// Empty where the surfaces are no such pair, and where a rim runs along a direction in which a range covers a whole
 /// period, contracts to a pole or runs over an unbounded range: those are traced. A range that covers a whole period
@@ -544,7 +545,8 @@ impl Geometry {
 ///
 /// # Cost
 /// That of the comparison of the definitions, twice where the ranges touch; per periodic direction the periods at which
-/// the ranges meet; per rim the parameter line of a, per corner an evaluation of it.
+/// the ranges meet; per rim the parameter line of a, per corner an evaluation of it. Two Surface boxes for
+/// bounded procedural pieces with disjoint windows.
 fn same_map(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option<Geometry> {
     let ranges = [region.uv_a, region.uv_b];
     if !a.equals_within_over(b, ranges, tol) {
@@ -556,6 +558,18 @@ fn same_map(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option
         meetings_along(range(region.uv_a), range(region.uv_b), period)
     };
     let (u, v) = (along(0, pu), along(1, pv));
+    // Distinct parameter windows on a folded Surface may cut across one another in space.
+    if (u.is_empty() || v.is_empty())
+        && !a.is_analytic()
+        && !b.is_analytic()
+        && region.uv_a.is_finite()
+        && region.uv_b.is_finite()
+        && a.bounding_box(region.uv_a)
+            .expanded(tol)
+            .intersects(&b.bounding_box(region.uv_b))
+    {
+        return None;
+    }
     let overlaps = |meetings: &[Along]| meetings.iter().any(|m| matches!(m, Along::Overlap { .. }));
     if overlaps(&u) && overlaps(&v) {
         return Some(Geometry {
@@ -1478,6 +1492,52 @@ mod tests {
         assert!(point.coincides(a.eval(on_a.x, on_a.y), TOL));
         assert_eq!(branch.deviation, deviation);
         assert!(point.coincides(b.eval(on_b.x, on_b.y), floored_tolerance(deviation)));
+    }
+
+    #[test]
+    fn disjoint_windows_of_a_folded_surface_can_cross_at_different_parameters() {
+        // The cubic section crosses itself at u = ±1. The sheets meet along (1, v, 0).
+        let (patch, _) = pm_geometry::NurbsSurface::fit(vec![-2.0, 0.0, 2.0], vec![-1.0, 1.0], [false; 2], |u, v| {
+            Ok(Vec3::new(u * u, v, u * (u * u - 1.0)))
+        })
+        .expect("regular cubic sheet");
+        let s = Surface::Nurbs(Arc::new(patch));
+        let strip = |u: f64| Box2::new(Vec2::new(u - 0.5, -1.0), Vec2::new(u + 0.5, 1.0));
+        let region = SearchRegion {
+            uv_a: strip(-1.0),
+            uv_b: strip(1.0),
+            space: s.bounding_box(strip(-1.0)).union(&s.bounding_box(strip(1.0))),
+        };
+        // A Curve carried by the first sheet pierces the second one at that line.
+        let edge = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+            s.clone(),
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+        )));
+        let hits = edge
+            .intersect_surface(&s, region.uv_a.min.x, region.uv_a.max.x, region.uv_b, TOL)
+            .expect("one crossing of the other sheet");
+        assert!(hits.sections.is_empty());
+        let [hit] = &hits.points[..] else {
+            panic!("one piercing: {hits:?}")
+        };
+        assert_eq!(hit.contact, Contact::Transversal);
+        assert!(hit.position.coincides(Vec3::X, TOL));
+        assert!((hit.t + 1.0).abs() <= TOL && (hit.uv - Vec2::X).length() <= TOL);
+        let x = s
+            .intersect(&s, &region, &Hints::default(), TOL)
+            .expect("one regular crossing");
+        assert!(x.regions.is_empty() && x.uncertain.is_empty());
+        let [branch] = &x.branches[..] else {
+            panic!("one branch along the common line: {x:?}")
+        };
+        assert_eq!(branch.contact, Contact::Transversal);
+        for t in [branch.t0, (branch.t0 + branch.t1) / 2.0, branch.t1] {
+            let a = branch.pcurve_a.eval(t);
+            let b = branch.pcurve_b.eval(t);
+            assert!((a.x + 1.0).abs() <= TOL && (b.x - 1.0).abs() <= TOL);
+            assert!((a.y - b.y).abs() <= TOL);
+            assert!(branch.curve.eval(t).coincides(Vec3::new(1.0, a.y, 0.0), TOL));
+        }
     }
 
     /// Two NURBS surfaces that are one map on different knots lie on each other where their ranges overlap in a

@@ -4508,7 +4508,7 @@ impl<'s> Search<'s> {
                 let on_line: Vec<Rim> = group.iter().map(|(r, _)| *r).collect();
                 for (t0, t1) in merged(&on_line) {
                     let rim = Rim { line, t0, t1, other };
-                    if self.parts_from_node(&curve, &rim, partner) {
+                    if partner.parts_from_curve(&curve, (rim.t0, rim.t1), self.tol) {
                         continue;
                     }
                     self.curve_starts(&curve, rim, Some(partners.projection()), &[rim], &mut starts, touches)?;
@@ -4695,33 +4695,6 @@ impl<'s> Search<'s> {
                 )],
             )
         });
-    }
-
-    /// True if the curve `curve` of the rim `rim` over its interval parts from the image of a node with the
-    /// enclosures `partner` by more than the tolerance: along an axis of space (its box against the box of the node)
-    /// or along an axis of the oriented box of the node. Then no point of the rim lies within the tolerance of the
-    /// piece of the node, and its intersection with it is empty.
-    ///
-    /// # Cost
-    /// The box of the curve over the interval and its extents along three directions.
-    fn parts_from_node(&self, curve: &Curve, rim: &Rim, partner: &NodeBounds) -> bool {
-        if !curve
-            .bounding_box(rim.t0, rim.t1)
-            .expanded(self.tol)
-            .intersects(&partner.space)
-        {
-            return true;
-        }
-        let oriented = partner.oriented;
-        oriented.ranges().iter().zip(oriented.axes()).any(|(range, d)| {
-            let (lo, hi) = curve.extent_along(rim.t0, rim.t1, d);
-            // Parted by more than the tolerance; within it the rim may meet the piece, and it is intersected.
-            let beyond = |lo: f64, hi: f64| match compare_with_tolerance(lo, hi, self.tol) {
-                Comparison::Greater => true,
-                Comparison::Less | Comparison::Within => false,
-            };
-            beyond(lo, range.hi()) || beyond(range.lo(), hi)
-        })
     }
 
     /// The candidate for a singular point of a suspicious leaf, whose pieces are below the minimum size: the critical
