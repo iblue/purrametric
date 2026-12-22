@@ -63,6 +63,15 @@ pub(crate) fn merge_faces_along(world: &mut World, edges: &[EdgeId]) {
                         let Some(pcurves) = curves_on(world, keep, m) else {
                             return true;
                         };
+                        // Equal blend definitions can have data over different intervals. Preserve the data
+                        // under the incoming Lanes before transferring their unchanged PCurves.
+                        let surface = world.face(keep).surface();
+                        if pcurves.is_empty()
+                            && matches!(surface, Surface::Blend(_))
+                            && let Some(larger) = surface.with_data_over(world.face(m).uv_box())
+                        {
+                            world.face_mut(keep).set_surface(larger);
+                        }
                         ends.extend(world.merge_faces(keep, m, pcurves));
                         false
                     });
@@ -796,6 +805,50 @@ mod tests {
         let (p, q) = (curve.eval(t0), curve.eval(t1));
         let (start, end) = (world.add_vertex(p, None, None), world.add_vertex(q, None, None));
         world.add_edge(curve, t0, t1, Some(start), Some(end), None, None)
+    }
+
+    #[test]
+    fn merging_a_blend_with_its_continuation_keeps_the_data_under_both_faces() {
+        use crate::OperationsWorld;
+        use pm_face_algorithms::test_support::{ROUND_RANGE, top_and_round};
+        use pm_naming::{Name, Token};
+        use pm_numerics::Vec2;
+        use pm_topology::Facing;
+
+        let mut source = World::new();
+        let (_, rim) = top_and_round(&mut source);
+        let short = source.edge(rim).lanes().next().unwrap().face().surface();
+        let (lo, hi) = ROUND_RANGE;
+        let past = hi + (hi - lo) / 2.0;
+        let uv = |a, b| Box2::new(Vec2::new(a, 0.0), Vec2::new(b, 1.0));
+        let long = short.with_data_over(uv(hi, past)).unwrap();
+        let mut world = World::new();
+        let mut sheet = |s: Surface, rect: Box2, n| {
+            let [a, b, d, c] = rect.corners();
+            world
+                .surface_sheet(
+                    s,
+                    &[vec![a, b, c, d]],
+                    Facing::Outward,
+                    Name::numbered(None, Token::Face, n),
+                    Name::numbered(None, Token::Body, n),
+                )
+                .expect("a strip of the round")
+        };
+        let a = sheet(short.clone(), uv(lo, hi), 1);
+        let b = sheet(long.clone(), uv(hi, past), 2);
+        let knit = world.knit(&[a, b], false, None).expect("a shared cross section");
+        world.merge_faces_along(&knit.joined);
+        let body = world.body(knit.body);
+        assert_eq!(body.faces().count(), 1);
+        let merged = body.faces().next().unwrap().surface();
+        for u in [lo, hi, past] {
+            assert!(
+                merged
+                    .eval(u, 0.0)
+                    .coincides(long.eval(u, 0.0), pm_numerics::LINEAR_RESOLUTION)
+            );
+        }
     }
 
     #[test]
