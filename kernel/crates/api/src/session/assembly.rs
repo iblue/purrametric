@@ -11,12 +11,11 @@ use std::sync::Arc;
 use super::{Document, History, SessionConfig, SessionState, Step, new_part};
 use crate::appearance::{kernel_look, look_view};
 use crate::errors::{ExplodeMissing, Refusal, error_view};
-use crate::features::{
-    axis_view, circular_view, kernel_base_axis, kernel_circular, kernel_linear, kernel_plane, kernel_second,
-    linear_view, second_view, wire_base_axis, wire_plane,
-};
 use crate::file::assembly::{AssemblyFileError, canonical, read_assembly, write_assembly};
 use crate::file::{FileFormat, open_part, write_part};
+use crate::form::{
+    kernel_base_axis, kernel_layout, kernel_linear, kernel_plane, layout_view, wire_base_axis, wire_plane,
+};
 use crate::interference::{assembly_interference_view, assembly_region_view};
 use crate::names::NameTable;
 use crate::sketch::known;
@@ -1733,71 +1732,28 @@ fn kernel_pattern(
             carriers.len()
         )));
     }
-    let linear = |d: &pm_protocol::feature::LinearDirection, carrier: Option<&OccurrencePath>| {
-        if d.up_to.is_some() {
-            return Err(Refusal::BadRequest(
-                "a component pattern has no direction up to a reference".to_string(),
-            ));
-        }
-        Ok(kernel_linear(
-            d,
-            carried_axis(&d.direction, carrier, document, names)?,
-            None,
-        ))
-    };
-    let layout = match &spec.layout {
-        ComponentPatternLayout::Linear {
-            first,
-            second,
-            seed_only,
-        } => PatternLayout::Linear {
-            first: linear(first, carriers[0].as_ref())?,
-            second: second.as_ref().map(|d| linear(d, carriers[1].as_ref())).transpose()?,
-            seed_only: *seed_only,
+    let layout = kernel_layout(
+        &spec.layout,
+        |d, k| {
+            if d.up_to.is_some() {
+                return Err(Refusal::BadRequest(
+                    "a component pattern has no direction up to a reference".to_string(),
+                ));
+            }
+            let direction = carried_axis(&d.direction, carriers[k].as_ref(), document, names)?;
+            Ok(kernel_linear(d, direction, None))
         },
-        ComponentPatternLayout::Circular {
-            axis,
-            flip,
-            first,
-            second,
-        } => PatternLayout::Circular {
-            axis: carried_axis(axis, carriers[0].as_ref(), document, names)?,
-            flip: *flip,
-            first: kernel_circular(first),
-            second: second.as_ref().map(kernel_second),
-        },
-    };
+        |axis| carried_axis(axis, carriers[0].as_ref(), document, names),
+    )?;
     let skipped = spec.skip.iter().map(|i| (i.first, i.second)).collect();
     Ok((seeds, layout, carriers, skipped))
 }
 
 /// The wire form of a component pattern.
 fn pattern_spec(pattern: &pm_assembly::ComponentPattern, names: &mut NameTable) -> ComponentPatternSpec {
-    let layout = match &pattern.layout {
-        PatternLayout::Linear {
-            first,
-            second,
-            seed_only,
-        } => ComponentPatternLayout::Linear {
-            first: linear_view(first, names),
-            second: second.as_ref().map(|d| linear_view(d, names)),
-            seed_only: *seed_only,
-        },
-        PatternLayout::Circular {
-            axis,
-            flip,
-            first,
-            second,
-        } => ComponentPatternLayout::Circular {
-            axis: axis_view(axis, names),
-            flip: *flip,
-            first: circular_view(first),
-            second: second.as_ref().map(second_view),
-        },
-    };
     ComponentPatternSpec {
         seeds: names.ids(&pattern.seeds),
-        layout,
+        layout: layout_view(&pattern.layout, names),
         carriers: pattern
             .carriers
             .iter()

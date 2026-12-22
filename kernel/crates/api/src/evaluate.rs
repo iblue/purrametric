@@ -25,7 +25,7 @@ use pm_sketch::{EntityId, Sketch, SketchObject};
 use pm_topology::{EdgeId, FaceId};
 
 use crate::errors::{InspectError, Refusal};
-use crate::features::kernel_plane;
+use crate::form::kernel_plane;
 use crate::names::NameTable;
 use crate::sketch::{curve_kind, flat, known, single};
 

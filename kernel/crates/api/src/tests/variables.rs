@@ -211,7 +211,7 @@ fn the_distance_of_a_moved_face_follows_the_table_and_survives_the_file() {
     let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     assert_eq!(
         json["features"][2]["drivers"],
-        serde_json::json!([{"number": "distance", "expression": "h/5"}])
+        serde_json::json!([{"number": {"type": "distance"}, "expression": "h/5"}])
     );
     let mut opened = Ui::new();
     opened.send(RequestBody::Hello {
@@ -270,7 +270,7 @@ fn the_angle_of_a_draft_follows_the_table_and_survives_the_file() {
     let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     assert_eq!(
         json["features"][2]["drivers"],
-        serde_json::json!([{"number": "draft", "expression": "a"}])
+        serde_json::json!([{"number": {"type": "draft"}, "expression": "a"}])
     );
     let mut opened = Ui::new();
     opened.send(RequestBody::Hello {
@@ -428,7 +428,7 @@ fn a_file_with_a_bad_expression_or_a_table_with_an_error_is_refused() {
     assert!(matches!(refused(&cycle), RequestError::BadRequest { .. }));
     // A driver of a number the feature lacks.
     let mut missing = json;
-    missing["features"][1]["drivers"][0]["number"] = serde_json::json!("distance");
+    missing["features"][1]["drivers"][0]["number"] = serde_json::json!({"type": "distance"});
     assert!(matches!(refused(&missing), RequestError::BadRequest { .. }));
 }
 
@@ -696,11 +696,14 @@ fn the_thickness_of_a_rib_follows_the_table_and_survives_the_file() {
         panic!("a file")
     };
     let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    assert_eq!(json["features"][3]["wall"], serde_json::json!({"symmetric": 2.0}));
-    assert!(json["features"][3].get("flip").is_none(), "{content}");
+    assert_eq!(
+        json["features"][3]["spec"]["wall"],
+        serde_json::json!({"type": "symmetric", "thickness": 2.0})
+    );
+    assert_eq!(json["features"][3]["spec"]["flip"], false);
     assert_eq!(
         json["features"][3]["drivers"],
-        serde_json::json!([{"number": "thickness", "expression": "t"}])
+        serde_json::json!([{"number": {"type": "thickness"}, "expression": "t"}])
     );
     let mut opened = Ui::new();
     opened.send(RequestBody::Hello {

@@ -131,10 +131,10 @@ A reference to an instance of a component pattern ends in that instance's name; 
 
 ### File
 
-An assembly file is JSON, `{"format": "purrametric-assembly", "version": 1, …}`, with `deny_unknown_fields` like the part file:
+An assembly file is JSON, `{"format": "purrametric-assembly", "version": 2, …}`, with `deny_unknown_fields` like the part file. A file of version 1 is brought to version 2 when it is read (`file/version_1.rs`), the part files in it as well:
 
 ```text
-{ "format": "purrametric-assembly", "version": 1,
+{ "format": "purrametric-assembly", "version": 2,
   "root":        id
   "next":        id
   "definitions": [{ "id", "label", "source"?,

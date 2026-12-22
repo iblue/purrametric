@@ -1,7 +1,13 @@
 //! The parameters of features, as the UI sets them.
 //!
-//! References to the model are [`NameId`]s of objects the UI received in a model view (a picked face, a region of a
-//! sketch). The session turns each into a reference of the kernel when the feature is applied.
+//! The same description of a feature serves the wire and the file. What differs is how it names an object, so the types
+//! that name one are generic: `R` stands for a reference to the model (a picked face, a region of a sketch), `N` for a
+//! name alone (a seed feature, a dimension). On the wire both are [`NameId`]s of objects the UI received in a model view,
+//! the default; the session turns each into a reference of the kernel when the feature is applied. In a file they are what
+//! the file keeps of a reference and of a name.
+//!
+//! The names of the variants and of their fields are those of the file as well: a change of one needs a version of the
+//! file that reads the old one.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -13,14 +19,19 @@ use crate::variables::NumberKindView;
 
 /// The parameters of a feature.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum FeatureSpec {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub enum FeatureSpec<R = NameId, N = NameId> {
     /// A sketch in a plane. Its content is edited separately (see the sketch requests); applying the spec to an
     /// existing sketch feature keeps its content.
     Sketch {
         /// Where the sketch lies.
-        placement: PlaneChoice,
+        placement: PlaneChoice<R>,
         /// Turn the normal: the sketch looks at its plane from the other side.
         flip: bool,
     },
@@ -31,7 +42,7 @@ pub enum FeatureSpec {
     /// on. Its content is edited separately, as that of a sketch in a plane.
     SurfaceSketch {
         /// The Faces, joined along smooth Edges.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// Where the origin lies on them.
         origin: SurfaceOrigin,
     },
@@ -41,14 +52,14 @@ pub enum FeatureSpec {
     /// regeneration.
     TransformSketch {
         /// The sketch transformed: a sketch feature, or a Transform Sketch that makes a copy.
-        source: NameId,
+        source: R,
         /// What the feature makes.
         result: SketchResult,
         /// Where a copy lies before the motion; where the source lies for a move.
-        placement: TransformPlacement,
+        placement: TransformPlacement<R>,
         /// The origin of the motion frame, which the turn keeps and the handles stand at before the shift; none for the
         /// origin of the sketch where it lies before the motion.
-        origin: Option<PointChoice>,
+        origin: Option<PointChoice<R>>,
         /// The axes of the motion frame.
         axes: MotionAxes,
         /// The motion.
@@ -60,13 +71,13 @@ pub enum FeatureSpec {
     Extrude {
         /// The profile, in the order chosen: regions and curves of one sketch, regions only for a solid; for a surface
         /// instead edges of bodies and construction curves, not mixed with those of a sketch.
-        profile: Vec<NameId>,
+        profile: Vec<R>,
         /// How far.
-        extent: ExtrudeExtent,
+        extent: ExtrudeExtent<R>,
         /// Extrude against the sketch's normal instead of along it.
         flip: bool,
         /// What the extrusion builds.
-        result: ProfileResult,
+        result: ProfileResult<R>,
         /// Where the extrusion starts: every length and end is measured from there.
         start: ExtrudeStart,
         /// The draft of the side in the direction of extrusion: of the one side, of the first of two, of both halves of
@@ -77,37 +88,37 @@ pub enum FeatureSpec {
         /// The object whose direction the extrusion goes along, turned to the side of the normal of the sketch and
         /// reversed with `flip`: a line its direction, a circle or a face of revolution its axis, a planar face or a
         /// construction plane its normal; none for the normal of the sketch. Every length is measured along it.
-        direction: Option<AxisChoice>,
+        direction: Option<AxisChoice<R, N>>,
     },
     /// The profile of a planar sketch turned about an axis in its plane.
     Revolve {
         /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
-        profile: Vec<NameId>,
+        profile: Vec<R>,
         /// The axis: a line of a sketch or a straight edge. None while a draft awaits it, as the regions of a draft may be
         /// empty; the kernel builds no revolution without one.
-        axis: Option<NameId>,
+        axis: Option<R>,
         /// How far.
         extent: RevolveExtent,
         /// Turn the other way: clockwise instead of counterclockwise looking against the axis.
         flip: bool,
         /// What the revolution builds.
-        result: ProfileResult,
+        result: ProfileResult<R>,
     },
     /// The profile of a planar sketch swept along a path of lines, arcs and ellipses, twisted about it.
     Sweep {
         /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
-        profile: Vec<NameId>,
+        profile: Vec<R>,
         /// The entities of the path, all of one sketch, forming one chain.
-        path: Vec<NameId>,
+        path: Vec<R>,
         /// The angle in radians by which the profile turns about the path from its start to its end, of any size;
         /// positive counterclockwise looking against the direction of travel.
         twist: f64,
         /// What the sweep builds.
-        result: ProfileResult,
+        result: ProfileResult<R>,
         /// The object whose direction carries the profile along the curves of the path in space that have no
         /// direction of their own (no plane, no helix): the binormal of their frame is that direction made
         /// perpendicular to the tangent. None for the frame that does not turn about the path there.
-        direction: Option<AxisChoice>,
+        direction: Option<AxisChoice<R, N>>,
     },
     /// The profiles of planar sketches lofted through their sections, one section per sketch.
     Loft {
@@ -115,38 +126,38 @@ pub enum FeatureSpec {
         /// curves, entities of the sketch that form one chain; for a surface also edges of bodies, a section per
         /// chain they form at their vertices. The sections follow the order in which their sketches and chains are
         /// first hit, the order of the choice.
-        profile: Vec<NameId>,
+        profile: Vec<R>,
         /// A point of a sketch of a section at a corner of the outer loop of its profile, or a vertex at a corner of a
         /// section of edges, where the matching of the sections begins; none for the default, the start of the outer
         /// loop of the first section with corners.
         /// Without effect where there are connections.
-        start: Option<NameId>,
+        start: Option<R>,
         /// The points of the sections the loft connects by side edges, whatever its matching would match them to;
         /// empty for none.
-        connections: Vec<LoftConnectionSpec>,
+        connections: Vec<LoftConnectionSpec<R>>,
         /// The guides: each an entity of a sketch or an edge that meets the outer loop of every section once, which
         /// the side of the loft follows; empty for none.
-        guides: Vec<NameId>,
+        guides: Vec<R>,
         /// How far the move of a guide reaches across the sections; without guides of no effect.
         influence: GuideInfluence,
         /// Match a circle by the directions of the corners of the opposite section when possible.
         radial: bool,
         /// The point the loft begins in, before its first section: its side closes there in an apex; none for none.
-        first_point: Option<PointChoice>,
+        first_point: Option<PointChoice<R>>,
         /// The point the loft ends in, after its last section; none for none.
-        last_point: Option<PointChoice>,
+        last_point: Option<PointChoice<R>>,
         /// What the loft builds.
-        result: ProfileResult,
+        result: ProfileResult<R>,
     },
     /// Bodies united, subtracted or intersected.
     Boolean {
         /// What happens to which bodies.
-        operation: BooleanOperation,
+        operation: BooleanOperation<R>,
     },
     /// Rounded edges.
     Fillet {
         /// The sets of edges with their size and control places; at least one.
-        sets: Vec<FilletSet>,
+        sets: Vec<FilletSet<R>>,
         /// What the size of the sets measures: the radius or the chord width.
         size_kind: FilletSizeKind,
         /// Take along edges that continue a chosen edge tangentially.
@@ -163,7 +174,7 @@ pub enum FeatureSpec {
     /// Edges cut along a straight chord.
     Chamfer {
         /// The sets of edges with their measure; at least one.
-        sets: Vec<ChamferSet>,
+        sets: Vec<ChamferSet<R>>,
         /// Take along edges that continue a chosen edge tangentially.
         propagate: bool,
         /// Which body those tangential edges are read from.
@@ -174,7 +185,7 @@ pub enum FeatureSpec {
     /// Holes at points of sketches, cut into the bodies of the scope.
     Hole {
         /// Points of sketches; the axis of each hole runs against the normal of its sketch.
-        locations: Vec<NameId>,
+        locations: Vec<R>,
         /// The shape of every hole.
         shape: HoleShape,
         /// Where the holes start.
@@ -184,7 +195,7 @@ pub enum FeatureSpec {
         /// Along the normal of the sketch instead of against it.
         flip: bool,
         /// The bodies the holes are cut into.
-        scope: Vec<NameId>,
+        scope: Vec<R>,
         /// The cosmetic thread of every hole; none for holes without a thread.
         thread: Option<Thread>,
     },
@@ -193,19 +204,19 @@ pub enum FeatureSpec {
     /// at their ends; a piece that borders a chain and is not closed off is left out with a warning.
     Rib {
         /// Curves of one planar sketch; at least one.
-        profile: Vec<NameId>,
+        profile: Vec<R>,
         /// The thickness about the plane of the sketch: its front along the normal of the sketch.
         wall: ThinWallSpec,
         /// Whether the material grows to the back of the chains (left of them seen from the normal of the sketch)
         /// instead of their front.
         flip: bool,
         /// The solids the ribs are added to and that close them off; at least one.
-        scope: Vec<NameId>,
+        scope: Vec<R>,
     },
     /// A construction plane: a plane of its own with a name, on which sketches lie.
     Plane {
         /// How the plane is made.
-        definition: PlaneDefinition,
+        definition: PlaneDefinition<R, N>,
         /// Turn the normal: sketches on the plane look at it from the other side, planes offset from it go the
         /// other way.
         flip: bool,
@@ -213,14 +224,14 @@ pub enum FeatureSpec {
     /// A construction point: a point of its own with a name, through which construction planes pass.
     Point {
         /// How the point is made.
-        definition: PointDefinition,
+        definition: PointDefinition<R>,
     },
     /// A helix: a construction curve that winds about the axis of a circle, along which a sweep makes a thread or a
     /// spring.
     Helix {
         /// The circle it starts on: a circle or an arc of a planar sketch, or an edge on a circle. None while a draft
         /// awaits it.
-        circle: Option<NameId>,
+        circle: Option<R>,
         /// Its size by two of its pitch, height and revolutions.
         size: HelixSize,
         /// The signed half angle of its cone, in radians: 0 for a cylinder, positive for a helix that widens as it
@@ -239,12 +250,12 @@ pub enum FeatureSpec {
     ProjectCurve {
         /// The curves to project: entities of sketches and construction curves, which join into one chain. Empty
         /// while a draft awaits them.
-        source: Vec<NameId>,
+        source: Vec<R>,
         /// The plane whose normal is the direction: a base plane, a planar face or a construction plane; none for the
         /// plane the source lies in.
-        along: Option<PlaneChoice>,
+        along: Option<PlaneChoice<R>>,
         /// The Faces projected onto; none for every Face of the part.
-        faces: Option<Vec<NameId>>,
+        faces: Option<Vec<R>>,
         /// Which heights over the plane count.
         sense: ProjectionSense,
         /// The rebuild of the curve as B-splines within a tolerance, per run between its corners; none for the exact
@@ -256,33 +267,33 @@ pub enum FeatureSpec {
     EditCurve {
         /// The curves, which join into one chain: Edges, entities of sketches and construction curves. Empty while a
         /// draft awaits them.
-        inputs: Vec<NameId>,
+        inputs: Vec<R>,
         /// How the base is rebuilt.
         rebuild: CurveRebuild,
         /// The moves of control points, in the order they act in.
-        moves: Vec<ControlMove>,
+        moves: Vec<ControlMove<R>>,
         /// The plane the control points are laid into along its normal: a base plane, a planar face or a construction
         /// plane; none to leave them in space.
-        flatten_onto: Option<PlaneChoice>,
+        flatten_onto: Option<PlaneChoice<R>>,
     },
     /// The mirror images of bodies in a plane.
     Mirror {
         /// The mirror plane: a base plane, a planar face or a construction plane.
-        plane: PlaneChoice,
+        plane: PlaneChoice<R>,
         /// What to mirror: bodies with the operation of their images, or features regenerated again in the mirror
         /// image.
-        seed: Seed,
+        seed: Seed<R, N>,
         /// The images take the looks and the cosmetic threads of their originals.
         propagate: bool,
     },
     /// Copies of bodies along one or two directions, each copy a body of its own.
     LinearPattern {
         /// What to copy: bodies, or features regenerated again at every instance.
-        seed: Seed,
+        seed: Seed<R, N>,
         /// The first direction.
-        first: LinearDirection,
+        first: LinearDirection<R, N>,
         /// The second direction, if any.
-        second: Option<LinearDirection>,
+        second: Option<LinearDirection<R, N>>,
         /// With a second direction: copy only the bodies themselves along it, not their copies along the first.
         seed_only: bool,
         /// The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
@@ -291,14 +302,14 @@ pub enum FeatureSpec {
         propagate: bool,
         /// Numbers of the seed features that change from instance to instance, and instances with numbers of
         /// their own; only for features as the seed.
-        vary: Vary,
+        vary: Vary<N>,
     },
     /// Copies of bodies turned about an axis, each copy a body of its own.
     CircularPattern {
         /// What to copy: bodies, or features regenerated again at every instance.
-        seed: Seed,
+        seed: Seed<R, N>,
         /// The axis: a line; a plane or a planar face gives none.
-        axis: AxisChoice,
+        axis: AxisChoice<R, N>,
         /// Reverses the sense of the turn, otherwise right-handed about the direction of the axis.
         flip: bool,
         /// The first arm.
@@ -311,28 +322,28 @@ pub enum FeatureSpec {
         propagate: bool,
         /// Numbers of the seed features that change from instance to instance, and instances with numbers of
         /// their own; only for features as the seed.
-        vary: Vary,
+        vary: Vary<N>,
     },
     /// Faces removed from their bodies: by the option, a body that loses a face is a sheet of its other faces from
     /// then on, one sheet per piece where they share no edge any more, or the faces around the hole close it and
     /// the body keeps its kind.
     DeleteFace {
         /// The faces to remove, of solids or sheets; at least one.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// Whether the hole the faces leave stays or is patched.
         option: DeleteFaceOption,
     },
     /// Bodies removed from the part.
     DeleteBody {
         /// The bodies to remove, solids or sheets; at least one.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
     },
     /// Sheets trimmed at a tool, of which the pieces on one side of the tool remain. The tool stays as it is.
     TrimSurface {
         /// The sheets to trim; at least one.
-        targets: Vec<NameId>,
+        targets: Vec<R>,
         /// What they are trimmed at.
-        tool: TrimTool,
+        tool: TrimTool<R>,
         /// Which pieces of them remain.
         keep: TrimKeep,
     },
@@ -340,9 +351,9 @@ pub enum FeatureSpec {
     /// inside it. The tool stays as it is.
     CutWithSurface {
         /// The solids to cut; at least one.
-        targets: Vec<NameId>,
+        targets: Vec<R>,
         /// What they are cut at: a sheet or a plane.
-        tool: TrimTool,
+        tool: TrimTool<R>,
         /// Which part of them remains.
         keep: TrimKeep,
     },
@@ -351,17 +362,17 @@ pub enum FeatureSpec {
     /// with the shapes Linear and Soft each edge stays and gets a new face beside it.
     ExtendSurface {
         /// The boundary edges to extend; at least one.
-        edges: Vec<NameId>,
+        edges: Vec<R>,
         /// How the sheet runs on beyond them.
         shape: ExtendShape,
         /// Where the extension ends.
-        end: ExtendEnd,
+        end: ExtendEnd<R>,
     },
     /// Faces moved by a distance along their normals, as a new surface body with their topology on the offsets of
     /// their surfaces. The faces named stay as they are.
     OffsetSurface {
         /// The faces to offset, of surface bodies or of solids; at least one.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// How far the new body lies from them, in mm; not below 0, and at 0 the body is a copy of them.
         distance: f64,
         /// Whether it lies behind the faces; otherwise on the side they face.
@@ -371,7 +382,7 @@ pub enum FeatureSpec {
     /// also mixed. Every face is a new surface body; nothing is joined to the bodies whose edges are named.
     PlanarSurface {
         /// What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
-        boundary: Vec<NameId>,
+        boundary: Vec<R>,
     },
     /// A meowNURBS fill: a new surface body of one face on the fairest NURBS surface through a closed boundary of
     /// edges of bodies, curves of sketches and pieces of them, meeting the face beside each boundary edge of a surface
@@ -379,10 +390,10 @@ pub enum FeatureSpec {
     /// Nothing is joined to the bodies whose edges are named.
     MeowNurbs {
         /// The pieces of the boundary, in the order chosen; at least one.
-        boundary: Vec<MeowPieceSpec>,
+        boundary: Vec<MeowPieceSpec<R>>,
         /// The edges, curves of sketches and pieces of them the fill is drawn toward, not through; empty for none,
         /// and none with the thin plate.
-        guides: Vec<NameId>,
+        guides: Vec<R>,
         /// How strongly the guides draw the fill, 0 (not at all) to 1.
         strength: f64,
         /// What the fill is faired by.
@@ -393,25 +404,25 @@ pub enum FeatureSpec {
     /// what Rebuild Face makes.
     Freeform {
         /// The faces, each rebuilt on its own; at least one, exactly one with entries. Empty while a draft awaits them.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// The degree of the nets along U and along V, 1 to the highest degree of the kernel.
         degree: [u32; 2],
         /// The number of uniform spans along U and along V, from 1; one at a degree below 3.
         spans: [u32; 2],
         /// The edge along which U runs; none for the side along which the face's surface changes most in its first
         /// parameter.
-        direction: Option<NameId>,
+        direction: Option<R>,
         /// The conditions asked per edge; the edges not named keep their defaults (free where open, G1 where smooth,
         /// G0 otherwise).
-        edges: Vec<FreeformEdgeSpec>,
+        edges: Vec<FreeformEdgeSpec<R>>,
         /// The entries, in the order they apply.
-        edits: Vec<FreeformEntrySpec>,
+        edits: Vec<FreeformEntrySpec<R>>,
     },
     /// Surface bodies joined along the boundary edges they share into one surface body, or into a solid where the
     /// result is closed. No face is lost and none is created.
     Knit {
         /// The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
         /// What they become.
         result: KnitResult,
         /// The tolerance of its own in mm, the gap control: boundaries within it of each other are joined; above 0 and
@@ -422,7 +433,7 @@ pub enum FeatureSpec {
     /// the one behind it, closed along its boundary. The solid takes the place of its surface body.
     Thicken {
         /// The surface bodies to thicken; at least one.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
         /// The thickness on the side, or on each of both sides, in mm; above 0.
         thickness: f64,
         /// On which side of the surface bodies it lies.
@@ -432,9 +443,9 @@ pub enum FeatureSpec {
     /// own, never united with another.
     Transform {
         /// The bodies to move, solids or sheets.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
         /// How they move.
-        motion: Motion,
+        motion: Motion<R, N>,
         /// Each body stays and its image is a new body; otherwise each body itself moves.
         copy: bool,
     },
@@ -442,10 +453,10 @@ pub enum FeatureSpec {
     /// outwards, and the faces to open stay where they are, open. The walls take the place of their solid.
     Hollow {
         /// The faces to open; every solid one of them lies on is hollowed. May be empty if `bodies` is not.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// Solids to hollow closed, around a cavity, where no face of `faces` lies on them. May be empty if `faces` is
         /// not.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
         /// The thickness of the walls, in mm; above 0.
         thickness: f64,
         /// On which side of the faces of the solids the walls lie.
@@ -458,7 +469,7 @@ pub enum FeatureSpec {
     /// solid its name.
     MoveFace {
         /// The faces to move, of solids; at least one.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// How far along the normals, in mm; at least 0.
         distance: f64,
         /// Whether the faces move by the distance into the material (the solid shrinks) instead of out of it (it
@@ -475,9 +486,9 @@ pub enum FeatureSpec {
         /// Whether the band rises or sinks.
         kind: LipKind,
         /// The faces the band lies on, of solids; at least one when the feature regenerates.
-        rim: Vec<NameId>,
+        rim: Vec<R>,
         /// The edges of the chain, each an edge of exactly one rim face; at least one when the feature regenerates.
-        edges: Vec<NameId>,
+        edges: Vec<R>,
         /// The width of the band across the rim from the chain, in mm; above 0.
         width: f64,
         /// The height of the lip or the depth of the groove, in mm; above 0.
@@ -491,9 +502,9 @@ pub enum FeatureSpec {
     /// every Body its name; a new rim Edge is named by its Face and the Edge or Vertex it runs about.
     PipeCut {
         /// The Edges whose zone is removed.
-        edges: Vec<NameId>,
+        edges: Vec<R>,
         /// Faces every Edge of which is cut along; with `edges` at least one Edge when the feature regenerates.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// The radius of the zone, in mm; above 0.
         radius: f64,
     },
@@ -503,9 +514,9 @@ pub enum FeatureSpec {
     Draft {
         /// The neutral plane: a base plane, a planar face or a construction plane. The pull is its normal, against it
         /// for a face (away from the material of the face).
-        neutral: PlaneChoice,
+        neutral: PlaneChoice<R>,
         /// The faces to draft, of solids; at least one.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// The draft angle, in rad; in (0, π/2).
         angle: f64,
         /// Whether the pull runs the other way.
@@ -517,7 +528,7 @@ pub enum FeatureSpec {
     /// named after the entities lying on them.
     SplitLine {
         /// The Surface Sketch. None while a draft awaits it.
-        sketch: Option<NameId>,
+        sketch: Option<R>,
     },
     /// The bodies of the surface of a control cage: a solid where the cage closes, a sheet where it has a boundary. The
     /// cage is edited separately in the mode of the cage; applying the spec to an existing Subd feature keeps its
@@ -549,9 +560,14 @@ pub enum SubdFaces {
 
 /// How a transform moves its bodies.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum Motion {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub enum Motion<R = NameId, N = NameId> {
     /// A translation by a vector.
     Translate {
         /// The vector, in mm, in world coordinates; finite.
@@ -560,7 +576,7 @@ pub enum Motion {
     /// A translation along a direction by a distance.
     Along {
         /// The direction: a line gives its direction, a planar face or a plane its normal.
-        direction: AxisChoice,
+        direction: AxisChoice<R, N>,
         /// How far, in mm; at least 0.
         distance: f64,
         /// Reverses the direction.
@@ -569,14 +585,14 @@ pub enum Motion {
     /// A translation from one point to another.
     Between {
         /// Where the translation starts.
-        from: PointChoice,
+        from: PointChoice<R>,
         /// Where it ends.
-        to: PointChoice,
+        to: PointChoice<R>,
     },
     /// A rotation about an axis, right-handed about its direction.
     Rotate {
         /// The axis: an object that gives a line.
-        axis: AxisChoice,
+        axis: AxisChoice<R, N>,
         /// The angle in radians, of any sign; finite.
         angle: f64,
         /// Reverses the sense of the turn.
@@ -585,7 +601,7 @@ pub enum Motion {
     /// A uniform scaling about a point: every length times the factor.
     Scale {
         /// The point that stays where it is.
-        centre: PointChoice,
+        centre: PointChoice<R>,
         /// The factor, above 0.
         factor: f64,
     },
@@ -675,9 +691,14 @@ pub enum ExtendShape {
 
 /// Where an extend surface feature ends.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum ExtendEnd {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum ExtendEnd<R = NameId> {
     /// At a distance from the edges.
     Distance {
         /// The distance in mm, along the surface for the same surface and along each new face for the others; above
@@ -688,7 +709,7 @@ pub enum ExtendEnd {
     /// Soft.
     UpToSurface {
         /// The plane: a base plane, a planar face or a construction plane.
-        plane: PlaneChoice,
+        plane: PlaneChoice<R>,
     },
 }
 
@@ -705,19 +726,24 @@ pub enum KnitResult {
 
 /// What a trim surface feature or a cut with surface feature trims at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum TrimTool {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum TrimTool<R = NameId> {
     /// Bodies of the part: a sheet, in front of which lies the side its normals point to, or a solid, in front of
     /// which lies its outside.
     Bodies {
         /// The bodies; at least one.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
     },
     /// A plane, in front of which lies the side its normal points to.
     Plane {
         /// The plane: a base plane, a planar face or a construction plane.
-        plane: PlaneChoice,
+        plane: PlaneChoice<R>,
     },
 }
 
@@ -744,7 +770,12 @@ pub enum TrimKeep {
 
 /// Where the origin of a Surface Sketch lies on its Faces: the place that goes to (0, 0) of the sketch.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum SurfaceOrigin {
     /// A place on a Face, as the kernel reports it for an existing sketch.
@@ -769,9 +800,14 @@ pub enum SurfaceOrigin {
 
 /// The plane something stands on: the plane a sketch lies on, or the plane a construction plane is offset from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum PlaneChoice {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum PlaneChoice<R = NameId> {
     /// One of the three base planes through the origin.
     Base {
         /// Which plane.
@@ -780,7 +816,7 @@ pub enum PlaneChoice {
     /// A planar face or a construction plane.
     On {
         /// The face, or the plane feature of the construction plane.
-        reference: NameId,
+        reference: R,
     },
 }
 
@@ -808,15 +844,20 @@ impl PlaneChoice {
 
 /// A point something passes through.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum PointChoice {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum PointChoice<R = NameId> {
     /// The origin of the world.
     Origin,
     /// A vertex, a point of a sketch or a construction point.
     On {
         /// The vertex or the point.
-        reference: NameId,
+        reference: R,
     },
 }
 
@@ -842,7 +883,12 @@ impl PointChoice {
 /// The size of a helix by two of its pitch (the rise per revolution), its height and its number of revolutions; the
 /// third follows from them.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum HelixSize {
     /// The pitch and the revolutions: the height is pitch · revolutions.
@@ -870,13 +916,18 @@ pub enum HelixSize {
 
 /// How a construction point is made.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum PointDefinition {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum PointDefinition<R = NameId> {
     /// On a curve, at a share of its length from its start.
     OnCurve {
         /// An edge or an entity of a sketch. None while a draft awaits it.
-        curve: Option<NameId>,
+        curve: Option<R>,
         /// The share of the length from the start of the curve, from 0 to 1; 0.5 is its middle by length.
         share: f64,
     },
@@ -903,13 +954,18 @@ impl PointDefinition {
 
 /// How a construction plane is made.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum PlaneDefinition {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub enum PlaneDefinition<R = NameId, N = NameId> {
     /// Parallel to a plane, moved along its normal.
     Offset {
         /// The plane it is parallel to.
-        base: PlaneChoice,
+        base: PlaneChoice<R>,
         /// How far along the normal of `base`, in millimetres, at least 0.
         distance: f64,
         /// Move against the normal of `base` instead of along it; the distance has no sign.
@@ -918,42 +974,42 @@ pub enum PlaneDefinition {
     /// Parallel to a plane, through a point.
     ThroughPoint {
         /// The plane it is parallel to.
-        base: PlaneChoice,
+        base: PlaneChoice<R>,
         /// The point it passes through.
-        point: PointChoice,
+        point: PointChoice<R>,
     },
     /// Through three points; their order decides the side of the normal.
     ThreePoints {
         /// The points.
-        points: [PointChoice; 3],
+        points: [PointChoice<R>; 3],
     },
     /// Perpendicular to a line, through a point.
     NormalToLine {
         /// A straight edge or line of a sketch, or a circle, an arc or a face of revolution for its axis. None while a
         /// draft awaits it.
-        line: Option<NameId>,
+        line: Option<R>,
         /// The point it passes through.
-        point: PointChoice,
+        point: PointChoice<R>,
     },
     /// Perpendicular to a curve at the place nearest to a point, through that point.
     NormalToCurve {
         /// An edge or an entity of a sketch. None while a draft awaits it.
-        curve: Option<NameId>,
+        curve: Option<R>,
         /// The point it passes through.
-        point: PointChoice,
+        point: PointChoice<R>,
     },
     /// In the middle of objects.
     Middle {
         /// Of what.
-        of: PlaneMiddle,
+        of: PlaneMiddle<R>,
     },
     /// Through a line, at an angle about it.
     AtAngle {
         /// An axis of the world, or an object that gives a line: a straight edge or line of a sketch, a circle or an
         /// arc for its axis, a face of revolution for its axis. None while a draft awaits it.
-        line: Option<AxisChoice>,
+        line: Option<AxisChoice<R, N>>,
         /// What the angle is measured from; without it a plane that depends on the line alone.
-        from: Option<AngleFrom>,
+        from: Option<AngleFrom<R>>,
         /// The angle in radians, about the line as its direction says.
         angle: f64,
         /// Turn the other way.
@@ -990,60 +1046,75 @@ pub enum PlanePick {
 
 /// What a construction plane lies in the middle of.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum PlaneMiddle {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum PlaneMiddle<R = NameId> {
     /// Between two planes.
     Planes {
         /// The plane whose normal counts.
-        first: PlaneChoice,
+        first: PlaneChoice<R>,
         /// The other plane.
-        second: PlaneChoice,
+        second: PlaneChoice<R>,
         /// Of crossing planes the other of their two bisecting planes.
         other_bisector: bool,
     },
     /// Perpendicular to a line through its middle.
     Line {
         /// A straight edge or line of a sketch. None while a draft awaits it.
-        line: Option<NameId>,
+        line: Option<R>,
     },
     /// Perpendicular to the way between two points through its middle.
     Points {
         /// The point it comes from.
-        first: PointChoice,
+        first: PointChoice<R>,
         /// The point it goes to.
-        second: PointChoice,
+        second: PointChoice<R>,
     },
 }
 
 /// What the angle of a plane about a line is measured from.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum AngleFrom {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum AngleFrom<R = NameId> {
     /// From a plane.
     Plane {
         /// The plane.
-        plane: PlaneChoice,
+        plane: PlaneChoice<R>,
     },
     /// From a point.
     Point {
         /// The point.
-        point: PointChoice,
+        point: PointChoice<R>,
     },
     /// From a second line.
     Line {
         /// A straight edge or line of a sketch, or a circle, an arc or a face of revolution for its axis.
-        line: NameId,
+        line: R,
     },
 }
 
 /// The choice of a direction or an axis of a pattern, a transform or an extrusion: a base axis or an object of the
 /// model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum AxisChoice {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub enum AxisChoice<R = NameId, N = NameId> {
     /// One of the axes of the world through the origin.
     Base {
         /// Which axis.
@@ -1053,13 +1124,13 @@ pub enum AxisChoice {
     /// direction, a circle and a face of revolution their axis, a planar face, a plane and a sketch their normal.
     On {
         /// The object.
-        reference: NameId,
+        reference: R,
     },
     /// A dimension of a sketch: a distance gives the line it measures along, an angle, a radius or a diameter the line
     /// through its vertex or centre along the normal of the sketch.
     Dimension {
         /// The constraint of the dimension.
-        dimension: NameId,
+        dimension: N,
     },
 }
 
@@ -1113,11 +1184,11 @@ pub enum BaseAxis {
 
 /// One direction of a linear pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LinearDirection {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub struct LinearDirection<R = NameId, N = NameId> {
     /// Where the direction runs.
-    pub direction: AxisChoice,
+    pub direction: AxisChoice<R, N>,
     /// Reverses the direction.
     pub flip: bool,
     /// The distance between neighbouring instances, in mm; above 0. Up to a reference only if it is the number given.
@@ -1127,7 +1198,7 @@ pub struct LinearDirection {
     pub count: u32,
     /// Up to a reference: the last instance lies at the reference less an offset, and the number not given follows;
     /// none for spacing and instances as given.
-    pub up_to: Option<UpTo>,
+    pub up_to: Option<UpTo<R>>,
     /// Vary sketch: with a dimension as the direction, every instance solves its sketch again with the dimension
     /// larger by its distance instead of moving it.
     pub vary_sketch: bool,
@@ -1138,11 +1209,11 @@ pub struct LinearDirection {
 
 /// Where the last instance of a linear direction lies: at a reference, less an offset.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct UpTo {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct UpTo<R = NameId> {
     /// A vertex or a point of a sketch, a planar face or a construction plane.
-    pub reference: NameId,
+    pub reference: R,
     /// The distance of the last instance from the reference, in mm, 0 or above.
     pub offset: f64,
     /// Takes the offset beyond the reference.
@@ -1151,7 +1222,7 @@ pub struct UpTo {
     pub given: UpToGiven,
     /// The point of the seed the length is measured from, a vertex or a point of a sketch; none for the centre of the
     /// box of the seed.
-    pub from: Option<NameId>,
+    pub from: Option<R>,
 }
 
 /// Which number of a direction up to a reference is given.
@@ -1167,7 +1238,12 @@ pub enum UpToGiven {
 
 /// How the instances of an arm of a circular pattern are spaced.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum AngularSpacing {
     /// The angle between neighbouring instances.
@@ -1185,7 +1261,7 @@ pub enum AngularSpacing {
 
 /// One arm of a circular pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct CircularDirection {
     /// How the instances are spaced.
@@ -1199,7 +1275,12 @@ pub struct CircularDirection {
 
 /// The second arm of a circular pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum CircularSecond {
     /// The spacing and count of the first arm.
@@ -1213,23 +1294,23 @@ pub enum CircularSecond {
 
 /// What a pattern or a mirror copies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase")]
-#[ts(export)]
-pub enum Seed {
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub enum Seed<R = NameId, N = NameId> {
     /// Bodies, solids or sheets, each copied; the copies of all instances are the tools of `operation`.
     Bodies {
         /// The bodies.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
         /// What happens to the copies, as to the bodies an extrusion makes: each a body of its own, or all united
         /// with, subtracted from or intersected with the bodies of the scope. Merge solids of a mirror is `add` with
         /// the bodies as the scope. Any operation but `newBody` takes solids.
-        operation: ToolOperation,
+        operation: ToolOperation<R>,
     },
     /// Features before the pattern or the mirror, regenerated again for every copy in the order of the part; with
     /// Geometry pattern what they built copied instead.
     Features {
         /// The features.
-        features: Vec<NameId>,
+        features: Vec<N>,
         /// Geometry pattern: the tools the features built are copied and applied with the operation of each feature,
         /// and only the features that build no tools are regenerated again on the copies.
         geometry: bool,
@@ -1237,7 +1318,7 @@ pub enum Seed {
     /// Construction planes, each copied as a construction plane of its own.
     Planes {
         /// The planes, by the names of their plane features.
-        planes: Vec<NameId>,
+        planes: Vec<R>,
     },
 }
 
@@ -1265,6 +1346,7 @@ impl Seed {
 /// The index of an instance of a pattern: its place along the first and along the second direction, each counted
 /// from 1 at the bodies themselves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct InstanceIndex {
     /// Along the first direction or arm.
@@ -1300,7 +1382,7 @@ pub enum ProjectionSense {
 /// The rebuild of a projection: per run between its corners, its ends held, as B-splines of a degree within a
 /// tolerance.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct ProjectionRebuild {
     /// The degree, from 2 to the highest degree of the kernel.
@@ -1311,7 +1393,7 @@ pub struct ProjectionRebuild {
 
 /// How an Edit Curve rebuilds its base from its input.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct CurveRebuild {
     /// The degree, from 2 to the highest degree of the kernel.
@@ -1328,7 +1410,12 @@ pub struct CurveRebuild {
 
 /// How many control points a rebuild has.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum RebuildMethod {
     /// This number.
@@ -1345,9 +1432,9 @@ pub enum RebuildMethod {
 
 /// A move of a control point of the base of an Edit Curve.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ControlMove {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct ControlMove<R = NameId> {
     /// The index of the control point the move was made on, below `of`.
     pub index: u32,
     /// The number of control points of the base when the move was made.
@@ -1362,7 +1449,7 @@ pub struct ControlMove {
     pub offset: [f64; 3],
     /// The point the control point is placed at, plus the offset: a vertex, a point of a sketch, a construction point
     /// or a point of a curve; none to move it from where it is.
-    pub to: Option<NameId>,
+    pub to: Option<R>,
     /// The weight of the control point, positive; none for 1.
     pub weight: Option<f64>,
     /// The move acts; an inactive one keeps its data.
@@ -1492,20 +1579,25 @@ pub enum BasePlane {
 
 /// How far an extrusion goes.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum ExtrudeExtent {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum ExtrudeExtent<R = NameId> {
     /// From the sketch in the direction of extrusion.
     OneSide {
         /// Where it ends.
-        end: EndCondition,
+        end: EndCondition<R>,
     },
     /// `first` in the direction of extrusion, `second` against it.
     TwoSides {
         /// The end in the direction of extrusion.
-        first: EndCondition,
+        first: EndCondition<R>,
         /// The end against it.
-        second: EndCondition,
+        second: EndCondition<R>,
     },
     /// Half of `length` on each side of the sketch.
     Symmetric {
@@ -1516,7 +1608,12 @@ pub enum ExtrudeExtent {
 
 /// Where an extrusion starts: the plane its profile is moved into before it is extruded.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum ExtrudeStart {
     /// In the plane of the sketch.
@@ -1531,7 +1628,7 @@ pub enum ExtrudeStart {
 /// The draft of one side of an extrusion: as the side goes away from the start plane, the boundary of the profile moves
 /// in its plane, perpendicular to itself, by the distance times the tangent of the angle.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct Draft {
     /// The angle between the side faces and the direction of extrusion, in radians, between 0 and a right angle.
@@ -1542,7 +1639,12 @@ pub struct Draft {
 
 /// How far a revolution turns.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum RevolveExtent {
     /// From the sketch in the direction of the turn.
@@ -1567,9 +1669,14 @@ pub enum RevolveExtent {
 /// Where one side of an extrusion ends. An end up to an object has an offset: the side ends at the object moved by
 /// the offset along the side towards the start, beyond the object where it is negative.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum EndCondition {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum EndCondition<R = NameId> {
     /// At a distance from the start along the side.
     Blind {
         /// The distance in millimetres, greater than 0.
@@ -1578,7 +1685,7 @@ pub enum EndCondition {
     /// At the plane through a vertex or a point of a sketch, parallel to the sketch.
     UpToVertex {
         /// The vertex or the point of a sketch.
-        vertex: NameId,
+        vertex: R,
         /// How far the end lies before the object, in millimetres along the side; finite, 0 at the object.
         offset: f64,
     },
@@ -1586,7 +1693,7 @@ pub enum EndCondition {
     /// to the sketch at its distance, otherwise in a cap on the surface.
     UpToFace {
         /// The face (planar or curved), base plane or construction plane.
-        face: PlaneChoice,
+        face: PlaneChoice<R>,
         /// How far the end lies before the object, as for a vertex.
         offset: f64,
     },
@@ -1598,7 +1705,7 @@ pub enum EndCondition {
     /// At the faces of one solid the profile meets next.
     UpToBody {
         /// The body.
-        body: NameId,
+        body: R,
         /// How far the end lies before the faces, as for a vertex.
         offset: f64,
     },
@@ -1610,20 +1717,25 @@ pub enum EndCondition {
 /// What an extrusion, a revolution or a sweep builds from its profile: the dimension of what it sweeps decides the
 /// kind of its bodies.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum ProfileResult {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum ProfileResult<R = NameId> {
     /// Solids from the areas of the regions of the profile, and what happens to them. A curve in the profile bounds
     /// no area and fails the feature.
     Solid {
         /// What happens to the solids.
-        operation: ToolOperation,
+        operation: ToolOperation<R>,
     },
     /// Solids from the wall of the contours of the profile (its regions and its curves), and what happens to them. A
     /// loft has no wall and fails with one.
     Thin {
         /// What happens to the solids.
-        operation: ToolOperation,
+        operation: ToolOperation<R>,
         /// The thickness of the wall on each side of the contours.
         wall: ThinWallSpec,
     },
@@ -1655,7 +1767,12 @@ impl ProfileResult {
 /// The thickness of a wall on each side of its contours, in millimetres, each above 0. The front of a contour lies
 /// right of it seen from the normal of its sketch: away from a region for the outline of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum ThinWallSpec {
     /// The whole thickness in front of the contours.
@@ -1684,25 +1801,30 @@ pub enum ThinWallSpec {
 
 /// What happens to the bodies an extrusion, a revolution, a sweep or a loft makes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum ToolOperation {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum ToolOperation<R = NameId> {
     /// Each becomes a body of its own.
     NewBody,
     /// They are united with the bodies of the scope.
     Add {
         /// The bodies.
-        scope: Vec<NameId>,
+        scope: Vec<R>,
     },
     /// They are subtracted from the bodies of the scope (a cut).
     Remove {
         /// The bodies.
-        scope: Vec<NameId>,
+        scope: Vec<R>,
     },
     /// Of the bodies of the scope, what lies in them remains.
     Intersect {
         /// The bodies.
-        scope: Vec<NameId>,
+        scope: Vec<R>,
     },
 }
 
@@ -1745,46 +1867,51 @@ impl ToolOperation {
 
 /// What a boolean feature does with which bodies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum BooleanOperation {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum BooleanOperation<R = NameId> {
     /// All bodies united; at least two.
     Unite {
         /// The bodies.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
     },
     /// The tools subtracted from every target.
     Subtract {
         /// The bodies material is removed from.
-        targets: Vec<NameId>,
+        targets: Vec<R>,
         /// The bodies removed from every target.
-        tools: Vec<NameId>,
+        tools: Vec<R>,
         /// The tools stay as bodies.
         keep_tools: bool,
     },
     /// What lies in all bodies; at least two.
     Intersect {
         /// The bodies.
-        bodies: Vec<NameId>,
+        bodies: Vec<R>,
     },
 }
 
 /// The condition a Freeform asks for edges.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct FreeformEdgeSpec {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct FreeformEdgeSpec<R = NameId> {
     /// The edges, by a reference to an edge.
-    pub edge: NameId,
+    pub edge: R,
     /// The continuity they keep to the face beside them; none for free, which only an open edge may be.
     pub condition: Option<ContinuityLevel>,
 }
 
 /// An entry of a Freeform: control points of a net moved together.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct FreeformEntrySpec {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct FreeformEntrySpec<R = NameId> {
     /// The degree of the net the entry was made on, along U and V.
     pub degree: [u32; 2],
     /// The spans of the net the entry was made on, along U and V.
@@ -1792,22 +1919,27 @@ pub struct FreeformEntrySpec {
     /// The picked control points (i, j) of that net, i along U.
     pub points: Vec<[u32; 2]>,
     /// The axes of the offset.
-    pub frame: FreeformFrame,
+    pub frame: FreeformFrame<R>,
     /// The offset along the axes of the frame, in millimetres.
     pub offset: [f64; 3],
     /// The falloff in control points, not negative: the control points within it move by a share that falls to 0.
     pub radius: f64,
     /// The plane the entry is mirrored about; none for no mirror.
-    pub symmetric: Option<PlaneChoice>,
+    pub symmetric: Option<PlaneChoice<R>>,
     /// The entry acts; a disabled one keeps its data.
     pub enabled: bool,
 }
 
 /// The axes of the offset of an entry of a Freeform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum FreeformFrame {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum FreeformFrame<R = NameId> {
     /// The axes of the world.
     World,
     /// At each control point: along U on the base net, across it, and its outward normal.
@@ -1815,7 +1947,7 @@ pub enum FreeformFrame {
     /// The x axis, the y axis and the normal of a plane.
     Plane {
         /// The plane.
-        plane: PlaneChoice,
+        plane: PlaneChoice<R>,
     },
 }
 
@@ -1885,36 +2017,36 @@ pub struct FreeformEntryView {
 
 /// A piece of the boundary of a meowNURBS fill.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct MeowPieceSpec {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct MeowPieceSpec<R = NameId> {
     /// An edge of a body, a curve of a sketch or a piece of one.
-    pub piece: NameId,
+    pub piece: R,
     /// The continuity with the face beside the piece; above G0 it holds only along a boundary edge of a surface body.
     pub continuity: ContinuityLevel,
 }
 
 /// Edges rounded with one size, or with courses of the cross section between control places.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct FilletSet {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct FilletSet<R = NameId> {
     /// Edges, or faces whose edges are rounded.
-    pub targets: Vec<NameId>,
+    pub targets: Vec<R>,
     /// The size in millimetres, greater than 0, as the size kind of the fillet measures it (a radius or a chord
     /// width): the value of a run without a control place of the size.
     pub size: f64,
     /// The control places of the courses, in the order the user added them; empty for a constant set.
-    pub controls: Vec<FilletControl>,
+    pub controls: Vec<FilletControl<R>>,
 }
 
 /// A control of the courses of a set of a fillet: its place and the values of the cross section there.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct FilletControl {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct FilletControl<R = NameId> {
     /// Where on the edges of the set.
-    pub place: ControlPlace,
+    pub place: ControlPlace<R>,
     /// The size there in millimetres, at least 0; none: the course of the size has no control here.
     pub size: Option<f64>,
     /// The rho of a conic there, in (0, 1); none: the course of the rho has no control here. Kept and not read for a
@@ -1924,21 +2056,26 @@ pub struct FilletControl {
 
 /// A place on the edges of a set of a fillet that its courses take a value at.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum ControlPlace {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum ControlPlace<R = NameId> {
     /// A vertex of an edge of the set, or of an edge its run propagates to.
     Vertex {
         /// The vertex.
-        vertex: NameId,
+        vertex: R,
     },
     /// A place inside an edge: the share `fraction` of its arc length from the vertex `from`.
     Along {
         /// The edge.
-        edge: NameId,
+        edge: R,
         /// The vertex the share is measured from, an end of the edge; none only on a ring edge, measured from the start
         /// of its curve.
-        from: Option<NameId>,
+        from: Option<R>,
         /// The share of the arc length, in (0, 1); on a ring edge (without `from`) in [0, 1), 0 at the start of its
         /// curve.
         fraction: f64,
@@ -2039,7 +2176,12 @@ pub enum FilletSizeKind {
 
 /// Edges cut with one measure.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum ChamferMeasure {
     /// Both offsets are the same.
@@ -2069,11 +2211,11 @@ pub enum ChamferMeasure {
 
 /// A set of edges of a chamfer with its measure.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ChamferSet {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct ChamferSet<R = NameId> {
     /// Edges, or faces whose edges are cut.
-    pub targets: Vec<NameId>,
+    pub targets: Vec<R>,
     /// How far the chamfer cuts.
     pub measure: ChamferMeasure,
 }
@@ -2139,7 +2281,12 @@ pub enum Overflow {
 
 /// The cross section of the rounds of a fillet.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum FilletCrossSection {
     /// The arc of the rolling ball; the default.
@@ -2161,7 +2308,7 @@ pub enum FilletCrossSection {
 
 /// The shape of a hole.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct HoleShape {
     /// The diameter of the bore in millimetres, greater than 0.
@@ -2174,7 +2321,12 @@ pub struct HoleShape {
 
 /// What widens a hole at its start.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum HoleHead {
     /// Nothing.
@@ -2208,7 +2360,12 @@ pub enum HoleStart {
 
 /// Where holes end.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum HoleEnd {
     /// At a depth from the start to the shoulder; the drill point lies beyond.
@@ -2222,7 +2379,7 @@ pub enum HoleEnd {
 
 /// A cosmetic thread: data, not geometry.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct Thread {
     /// The major diameter in millimetres.
@@ -2237,7 +2394,12 @@ pub struct Thread {
 
 /// How far a thread runs along its faces.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum ThreadExtent {
     /// Over the whole length of its faces.
@@ -2251,7 +2413,7 @@ pub enum ThreadExtent {
 
 /// A standard thread: codes of the tables.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct ThreadDesignation {
     /// The standard.
@@ -2686,9 +2848,14 @@ mod tests {
 /// A number of the seed of a pattern that can vary: a parameter of a seed feature, or a dimension of a sketch the seed
 /// features use.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum VariedNumber {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(N = NameId))]
+pub enum VariedNumber<N = NameId> {
     /// A parameter of the seed feature.
     Parameter {
         /// The parameter.
@@ -2697,7 +2864,7 @@ pub enum VariedNumber {
     /// A dimension of the sketch.
     Dimension {
         /// The constraint of the dimension.
-        dimension: NameId,
+        dimension: N,
     },
 }
 
@@ -2717,26 +2884,36 @@ pub struct SeedParameterView {
 }
 
 /// Instances to vary of a pattern of features.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct Vary {
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(N = NameId))]
+pub struct Vary<N = NameId> {
     /// The numbers that change, each with its increments.
-    pub variations: Vec<Variation>,
+    pub variations: Vec<Variation<N>>,
     /// The instances with numbers of their own.
-    pub modified: Vec<ModifiedInstance>,
+    pub modified: Vec<ModifiedInstance<N>>,
+}
+
+/// Nothing varies. Written out, because a derived default would ask one of `N`.
+impl<N> Default for Vary<N> {
+    fn default() -> Vary<N> {
+        Vary {
+            variations: Vec::new(),
+            modified: Vec::new(),
+        }
+    }
 }
 
 /// A number of a seed feature that changes from instance to instance: in the instance (i, j) its value in the seed plus
 /// (i − 1) times the first increment plus (j − 1) times the second.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct Variation {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(N = NameId))]
+pub struct Variation<N = NameId> {
     /// The seed feature, or for a dimension its sketch.
-    pub feature: NameId,
+    pub feature: N,
     /// The number.
-    pub number: VariedNumber,
+    pub number: VariedNumber<N>,
     /// The increment per instance along the first direction or arm.
     pub first: f64,
     /// The increment per instance along the second direction or arm.
@@ -2745,13 +2922,13 @@ pub struct Variation {
 
 /// An instance with numbers or a place of its own instead of those its variations and its spacing give it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ModifiedInstance {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(N = NameId))]
+pub struct ModifiedInstance<N = NameId> {
     /// The index of the instance.
     pub index: InstanceIndex,
     /// The numbers of the seed in this instance; only for features as the seed.
-    pub values: Vec<ParameterValue>,
+    pub values: Vec<ParameterValue<N>>,
     /// Its own place along the first direction or arm, from the seed, in mm or rad; none for the place its index gives.
     pub first: Option<f64>,
     /// Its own place along the second direction or arm.
@@ -2760,13 +2937,13 @@ pub struct ModifiedInstance {
 
 /// A number of a seed feature with its value in one instance.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ParameterValue {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(N = NameId))]
+pub struct ParameterValue<N = NameId> {
     /// The seed feature, or for a dimension its sketch.
-    pub feature: NameId,
+    pub feature: N,
     /// The number.
-    pub number: VariedNumber,
+    pub number: VariedNumber<N>,
     /// The value, in mm or rad.
     pub value: f64,
 }
@@ -2811,22 +2988,27 @@ pub enum SketchResult {
 
 /// Where the copy of a Transform Sketch lies before the motion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum TransformPlacement {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId))]
+pub enum TransformPlacement<R = NameId> {
     /// Where the source lies: its frame, and on Faces its Faces.
     Source,
     /// In a plane.
     Plane {
         /// The plane.
-        placement: PlaneChoice,
+        placement: PlaneChoice<R>,
         /// Turn the normal: the copy looks at its plane from the other side.
         flip: bool,
     },
     /// On Faces that are not planar: a Surface Sketch with their boundary.
     Faces {
         /// The Faces, joined along smooth Edges.
-        faces: Vec<NameId>,
+        faces: Vec<R>,
         /// Where the origin lies on them.
         origin: SurfaceOrigin,
     },
@@ -2848,7 +3030,7 @@ pub enum MotionAxes {
 /// The motion of a Transform Sketch: a turn about one axis of its motion frame through its origin, then a shift along
 /// the axes of the frame. The motion that moves nothing has no shift and the angle 0.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct SketchMotion {
     /// The shift along the x, y and z axis of the frame, in mm.
@@ -2884,7 +3066,7 @@ pub enum MotionSpace {
 /// scaling about that middle, and a shift along the axes of the frame. The motion that moves nothing has no shift,
 /// the angle 0 and the factor 1.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export)]
 pub struct FaceMotion {
     /// The frame.
@@ -2914,7 +3096,12 @@ impl FaceMotion {
 /// [`ParameterView`], a driver or a number of a seed is about. A number addressed by an index (a set of a fillet or a
 /// chamfer, an instance of Instances to Vary) is addressed by its index in the feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum FeatureParameter {
     /// The one number of the extent: the length of a one-sided blind extrusion or the total length of a symmetric one;
@@ -3124,11 +3311,11 @@ pub enum ParameterGeometryView {
 /// edges, at a fraction of the parameter range of its curve or of the edge: 0 at its start, 1 at its end, on a circle
 /// or a ring edge once around from where its range begins (beyond 1 the same points once more).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ProfilePointSpec {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct ProfilePointSpec<R = NameId> {
     /// The entity or the edge.
-    pub entity: NameId,
+    pub entity: R,
     /// The fraction of the range of its curve or of the edge.
     pub at: f64,
 }
@@ -3136,11 +3323,11 @@ pub struct ProfilePointSpec {
 /// A connection of a loft: per section, in the order of the sections, a point on the outer loop of its profile; the
 /// loft runs a side edge through them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LoftConnectionSpec {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, concrete(R = NameId))]
+pub struct LoftConnectionSpec<R = NameId> {
     /// Per section its point.
-    pub points: Vec<ProfilePointSpec>,
+    pub points: Vec<ProfilePointSpec<R>>,
 }
 
 /// A place on the contour of a section of a loft: the entity or the edge and the fraction of its range as a connection

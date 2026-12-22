@@ -147,7 +147,7 @@ A new feature on the page: the Faces of solids in the selection, `distance` = `D
 
 **As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): its Faces follow rules 2 and 3 there, a reflection reverses nothing (the distance is a magnitude along the normal of a Face), and like a Fillet it is patterned only together with the feature that makes its Faces.
 
-**Protocol and file.** `FeatureSpec::MoveFace { faces, distance, flip, motion }` in `pm-protocol`, with `FaceMotion { space, shift, axis, angle, factor }`; the reply to a preview carries `manipulator`, the frame of the manipulator, for a feature that has one (`Feature::manipulator`), none for every other kind and where the frame is not found. `FeatureFile::MoveFace { name, suppressed, faces, distance, flip, motion }` in `pm-api`, `flip` written only when true and `motion` only when it is not the neutral one, so a file without a motion reads and writes as before.
+**Protocol and file.** `FeatureSpec::MoveFace { faces, distance, flip, motion }` in `pm-protocol`, with `FaceMotion { space, shift, axis, angle, factor }`; the reply to a preview carries `manipulator`, the frame of the manipulator, for a feature that has one (`Feature::manipulator`), none for every other kind and where the frame is not found. The part file stores the same `FeatureSpec::MoveFace` with the references of the file; files of version 1 left out a `flip` that is false and the neutral `motion`.
 
 ## Algorithm
 

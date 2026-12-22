@@ -228,12 +228,12 @@ fn a_chain_whose_vertices_are_gone_fails_the_feature_with_its_code_and_a_feature
 }
 
 #[test]
-fn a_cage_without_matches_writes_none() {
+fn a_cage_without_matches_writes_an_empty_list() {
     let mut model = Model::build();
     model.cage.edit(vec![plane_at([30.0, 0.0, 3.0], 10.0, 4.0, [4, 2])]);
     finish(&mut model.cage.ui);
     let ReplyBody::PartFile { content } = model.cage.ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(!content.contains("\"matches\""));
+    assert!(content.contains("\"matches\":[]"));
 }

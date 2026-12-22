@@ -362,10 +362,10 @@ The changes to the protocol raise `PROTOCOL_VERSION` by one (to 76, after the 75
 
 ## File
 
-`FILE_VERSION` stays 1. The new fields are optional, as `label` and `hidden` were. A kernel before them refuses a file that has them (`deny_unknown_fields`) rather than dropping them silently.
+A kernel refuses a file with a field it does not know (`deny_unknown_fields`) rather than dropping it silently.
 
 - The part gets `variables: [{name, expression}]`, absent when the table is empty.
-- Every variant of `FeatureFile` gets `drivers: [{number: ParameterFile, expression}]`, beside `suppressed`, absent when empty. `ParameterFile` grows with `FeatureParameter`. The field is repeated in every variant, as `name` and `suppressed` are: a header shared by the variants would need `serde(flatten)`, which does not work with `deny_unknown_fields`.
+- A feature of the file (`FeatureFile`) has `drivers: [{number, expression}]` in its header, beside `name`, `suppressed` and `hidden`; `number` is the `FeatureParameter` of the wire.
 - `ConstraintFile` gets `expression`, beside `label`, absent when the dimension is not driven.
 - The stored numbers stay. They are caches of the evaluation, and the reader applies the variables again (see "Reading a file").
 

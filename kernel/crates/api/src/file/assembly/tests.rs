@@ -18,7 +18,7 @@ use pm_naming::{EntityKind, Reference, Token};
 use pm_numerics::{Transform, Vec3, atan2, cos, sin};
 use serde_json::Value;
 
-use super::{AssemblyFileError, canonical, read_assembly, write_assembly};
+use super::{AssemblyFileError, FILE_VERSION, canonical, read_assembly, write_assembly};
 use crate::errors::Refusal;
 
 /// A sink for bugs that no test of the file meets.
@@ -167,6 +167,16 @@ fn an_assembly_file_is_read_as_it_was_written() {
     assert_eq!(twice.root_assembly(), again.root_assembly());
 }
 
+/// The file of [`document`] as a kernel with version 1 of the format wrote it.
+const VERSION_1: &str = include_str!("version_1.json");
+
+#[test]
+fn an_assembly_file_of_version_1_is_the_document_it_was_written_from() {
+    assert!(VERSION_1.contains(r#""version":1"#) && !VERSION_1.contains(r#""version":2"#));
+    let read = read(VERSION_1).expect("a file of version 1 reads");
+    assert_eq!(write_assembly(&read), write_assembly(&document()));
+}
+
 #[test]
 fn a_part_placed_at_three_levels_is_stored_once_and_two_equal_contents_stay_two() {
     let mut document = document();
@@ -297,10 +307,11 @@ fn another_format_or_version_is_refused_with_its_code() {
         read(&part),
         Err(Refusal::AssemblyFile(AssemblyFileError::Format))
     ));
-    let newer = changed(|file| file["version"] = serde_json::json!(2));
+    const LATER: u32 = FILE_VERSION + 1;
+    let newer = changed(|file| file["version"] = serde_json::json!(LATER));
     assert!(matches!(
         newer,
-        Err(Refusal::AssemblyFile(AssemblyFileError::Version { version: 2 }))
+        Err(Refusal::AssemblyFile(AssemblyFileError::Version { version: LATER }))
     ));
     let two = changed(|file| {
         let root = definitions(file).iter_mut().find(|d| d["id"] == 0).expect("the root");

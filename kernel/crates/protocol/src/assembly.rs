@@ -721,22 +721,27 @@ pub enum ComponentStateView {
 /// The layout of a component pattern: that of the pattern feature, its directions and axis chosen in the definition
 /// at the end of their carrier paths.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-#[ts(export)]
-pub enum ComponentPatternLayout {
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(export, concrete(R = NameId, N = NameId))]
+pub enum ComponentPatternLayout<R = NameId, N = NameId> {
     /// Along one or two directions.
     Linear {
         /// The first direction.
-        first: LinearDirection,
+        first: LinearDirection<R, N>,
         /// The second direction, if any.
-        second: Option<LinearDirection>,
+        second: Option<LinearDirection<R, N>>,
         /// With a second direction: copy only the seeds along it.
         seed_only: bool,
     },
     /// About an axis.
     Circular {
         /// The axis.
-        axis: AxisChoice,
+        axis: AxisChoice<R, N>,
         /// Reverses the sense of the turn.
         flip: bool,
         /// The first arm.

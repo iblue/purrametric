@@ -125,7 +125,7 @@ Lengths in mm. Invariant: at least one reference of the profile; established by 
 ### Protocol and file
 
 - `pm-protocol`: `FeatureSpec::Rib { profile, wall, flip, scope }` with `ThinWallSpec` of the thin features.
-- `pm-api` file: `FeatureFile::Rib { name, suppressed, profile, wall, flip, scope }`, `wall` as `ThinFile`; the mapping spec ↔ feature and the session commands as for every feature.
+- `pm-api`: the mapping spec ↔ feature, which the wire and the file share (`form.rs`), and the session commands as for every feature.
 - `pm-naming`: `Token::Rib`, the next free value when it is built.
 
 ## Algorithm
@@ -175,7 +175,7 @@ The configurations in which the slab meets the bodies degenerately are the ordin
 | `pm-naming` | `Token::Rib`; `Name::parts` (the names a merged face carries, one for any other) |
 | `pm-sketch` | `SketchContour::beside`, `SketchContour::reach_boundary`; `ContourFoot` as the result of `SketchContour::normals_towards`; `SketchSegment::travel_at` (`ContourSide` exists) |
 | `pm-features` | module `rib`: `RibFeature`; `Feature::Rib`; `ParameterError::RibOpen(Vec<Name>)`, `RibWithin(Vec<Name>)`; `FeatureWarning::RibPartlyOpen`; `prism`, `moved_along`, `named_copy` and the subtraction of `cut_at_bodies` (`outside_solids`) moved from the module of Extrude to the tool module and shared; `SideFaces` (`Merged`, `Apart`) for `swept_tool`, `swept_body` and `prism`: whether the sides on one surface are merged at once (as before) or by the caller; `resolve_profile` takes the kinds instead of a `ProfileResult`; `bodies_box` takes the coordinates it boxes in; `add` shared |
-| `pm-protocol`, `pm-api` | `FeatureSpec::Rib`, `FeatureFile::Rib`, the mapping |
+| `pm-protocol`, `pm-api` | `FeatureSpec::Rib`, the mapping |
 | `pm-fwpart` | the translation of `rib`; `located_chain`, the chain nearest a located point, shared with the walls |
 | UI | the feature module `rib` |
 

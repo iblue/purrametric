@@ -308,7 +308,7 @@ A control gives a value per parameter of the cross section. A parameter the cros
 | pm-operations | `BlendError::ControlOffRun { control }`, `ControlsCoincide { controls }`, `CourseWithoutLength(EdgeId)` | new |
 | pm-features | `FilletSet::controls`, `FilletControl`, `ControlPlace`, `Transition`, `DEFAULT_CONTROL_FRACTION`; `FeatureParameter::ControlSize`, `ControlRho`, `ControlFraction` | new (feature definition) |
 | pm-features | `ParameterError::ControlWithoutValue`, `ControlFractionOutOfRange`, `ControlsCoincide`, `LengthNegative` | new |
-| pm-protocol, pm-api | `FilletSet`, `FeatureFile::Fillet` | the same fields; `controls` and `transition` are not written when empty or straight, so files written before read unchanged |
+| pm-protocol, pm-api | `FilletSet`, `FeatureSpec::Fillet` | the same fields; files of version 1 left out empty `controls` and a straight `transition` |
 
 Nothing new is needed in pm-numerics. No spline is solved: a transition is a closed form of two control values.
 

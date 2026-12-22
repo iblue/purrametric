@@ -1091,28 +1091,6 @@ fn the_views_of_an_edit_show_the_hidden_sketches_the_feature_consumes_and_no_oth
 }
 
 #[test]
-fn a_file_without_hidden_sketches_shows_them() {
-    let mut ui = Ui::new();
-    block(&mut ui, 10.0);
-    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
-        panic!("a file")
-    };
-    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    let sketch_file = file["features"][0].as_object_mut().expect("the sketch feature");
-    assert_eq!(
-        sketch_file.remove("hidden"),
-        Some(serde_json::Value::Bool(true)),
-        "the extrusion consumed and hid the sketch"
-    );
-    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart {
-        content: file.to_string(),
-        quality: None,
-    }));
-    assert!(!opened.features[0].hidden);
-    assert_eq!(views[0].sketches.len(), 1);
-}
-
-#[test]
 fn a_saved_part_opens_with_the_same_features_and_names() {
     let mut ui = Ui::new();
     let (region, _, views) = block(&mut ui, 10.0);
@@ -1239,7 +1217,7 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(content.contains(r#""operation":"surface""#), "{content}");
+    assert!(content.contains(r#""result":{"type":"surface"}"#), "{content}");
     let (before, _) = part(ui.send(RequestBody::EndPreview));
     let (opened, opened_views) = part(ui.send(RequestBody::OpenPart {
         content: content.clone(),
@@ -1580,7 +1558,7 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(!content.contains("overflow"), "the default is not written: {content}");
+    assert!(content.contains(r#""overflow":"byConvexity""#), "{content}");
     let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
         panic!("a fillet: {:?}", opened.features[2].spec)
@@ -1592,9 +1570,9 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
     );
     // The round of 2 overflows no edge of the block of 10: every choice builds the same lid.
     for (choice, text) in [
-        (Overflow::KeepEdge, "KeepEdge"),
-        (Overflow::KeepEdgeOrFallback, "KeepEdgeOrFallback"),
-        (Overflow::KeepSurface, "KeepSurface"),
+        (Overflow::KeepEdge, "keepEdge"),
+        (Overflow::KeepEdgeOrFallback, "keepEdgeOrFallback"),
+        (Overflow::KeepSurface, "keepSurface"),
     ] {
         let (kept, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Replace {
@@ -1668,15 +1646,12 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
         let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
             panic!("a file")
         };
-        assert!(
-            !content.contains("propagatesOver"),
-            "the default is not written: {content}"
-        );
+        assert!(content.contains(r#""propagatesOver":"bodyAsRounded""#), "{content}");
         let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
         assert_eq!(
             over(&opened.features[2].spec),
             PropagatesOver::BodyAsRounded,
-            "a file without the field follows the body as the rounds leave it"
+            "the file keeps the body as the rounds leave it"
         );
         // The lid of a block has no edge that is tangential only since a round: both choices build the same body.
         let (given, _) = part(ui.send(RequestBody::Edit {
@@ -1692,7 +1667,7 @@ fn the_body_whose_tangents_a_blend_follows_survives_an_edit_and_the_file_which_w
         let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
             panic!("a file")
         };
-        assert!(content.contains(r#""propagatesOver":"BodyAsGiven""#), "{content}");
+        assert!(content.contains(r#""propagatesOver":"bodyAsGiven""#), "{content}");
         let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
         assert_eq!(over(&opened.features[2].spec), PropagatesOver::BodyAsGiven);
     }
@@ -1732,10 +1707,7 @@ fn the_corner_of_a_chamfer_survives_an_edit_and_the_file_which_writes_only_the_m
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(
-        !content.contains(r#""corner":"#),
-        "the default is not written: {content}"
-    );
+    assert!(content.contains(r#""corner":"face""#), "{content}");
     let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(
         corner_of(&opened.features[2].spec),
@@ -1794,10 +1766,7 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(
-        !content.contains("crossSection"),
-        "the default is not written: {content}"
-    );
+    assert!(content.contains(r#""crossSection":{"type":"circular"}"#), "{content}");
     let conic = FilletCrossSection::Conic { rho: 0.5 };
     let (parabola, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Replace {
@@ -1824,7 +1793,7 @@ fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_writt
     // The wire and the kernel convert into each other.
     for section in [FilletCrossSection::Circular, conic] {
         assert_eq!(
-            crate::features::wire_cross_section(crate::features::kernel_cross_section(section)),
+            crate::form::wire_cross_section(crate::form::kernel_cross_section(section)),
             section
         );
     }
@@ -1914,14 +1883,11 @@ fn a_curvature_fillet_and_a_chord_width_go_to_the_kernel_and_into_the_file_and_t
     }
     // The wire and the kernel convert into each other.
     assert_eq!(
-        crate::features::wire_cross_section(crate::features::kernel_cross_section(curvature)),
+        crate::form::wire_cross_section(crate::form::kernel_cross_section(curvature)),
         curvature
     );
     for kind in [FilletSizeKind::Radius, FilletSizeKind::ChordWidth] {
-        assert_eq!(
-            crate::features::wire_size_kind(crate::features::kernel_size_kind(kind)),
-            kind
-        );
+        assert_eq!(crate::form::wire_size_kind(crate::form::kernel_size_kind(kind)), kind);
     }
 }
 
@@ -2156,68 +2122,6 @@ fn a_place_at_0_percent_without_a_vertex_is_the_start_of_a_ring_and_refused_on_a
         panic!("0 % on an edge with a vertex is that vertex: {:?}", refused.status)
     };
     assert_eq!(error.code, "Parameter.ControlFractionOutOfRange");
-}
-
-#[test]
-fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is_written_without_the_flag() {
-    let mut ui = Ui::new();
-    let (_, _, views) = block(&mut ui, 10.0);
-    let lid = views[0]
-        .faces
-        .iter()
-        .map(|f| f.face)
-        .find(|&f| ui.text(f).contains("· End("))
-        .expect("the lid");
-    let fillet = |overflow: Overflow| FeatureSpec::Fillet {
-        sets: vec![FilletSet {
-            targets: vec![lid],
-            size: 2.0,
-            controls: Vec::new(),
-        }],
-        size_kind: FilletSizeKind::Radius,
-        propagate: true,
-        propagates_over: PropagatesOver::BodyAsRounded,
-        overflow,
-        cross_section: FilletCrossSection::Circular,
-        transition: FilletTransition::Straight,
-    };
-    part(ui.send(RequestBody::Edit {
-        edit: FeatureEdit::Insert {
-            spec: fillet(Overflow::ByConvexity),
-            expressions: Vec::new(),
-        },
-        quality: None,
-    }));
-    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
-        panic!("a file")
-    };
-    let opened_with = |flag: &str, overflow: &str| {
-        let old = content.replace(
-            r#""propagate":true"#,
-            &format!(r#""propagate":true,"keepsEdges":{flag}{overflow}"#),
-        );
-        assert_ne!(old, content, "the fillet is written with its propagation: {content}");
-        let mut fresh = Ui::new();
-        let (opened, _) = part(fresh.send(RequestBody::OpenPart {
-            content: old,
-            quality: None,
-        }));
-        let FeatureSpec::Fillet { overflow, .. } = opened.features[2].spec else {
-            panic!("a fillet: {:?}", opened.features[2].spec)
-        };
-        let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
-            panic!("a file")
-        };
-        assert!(!again.contains("keepsEdges"), "the flag is not written: {again}");
-        overflow
-    };
-    assert_eq!(opened_with("true", ""), Overflow::KeepEdge);
-    assert_eq!(opened_with("false", ""), Overflow::ByConvexity);
-    assert_eq!(
-        opened_with("true", r#","overflow":"KeepSurface""#),
-        Overflow::KeepSurface,
-        "the flag had no effect with the notch"
-    );
 }
 
 #[test]
@@ -5134,7 +5038,7 @@ fn a_part_file_that_names_the_curve_of_a_midpoint_as_its_line_opens_with_the_mid
     };
     // As a kernel wrote the constraint while the middle was that of a line only.
     let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    let stored = file["features"][0]["sketch"]["constraints"][0]["condition"]
+    let stored = file["features"][0]["content"]["sketch"]["constraints"][0]["condition"]
         .as_object_mut()
         .expect("the constraint of the sketch");
     assert_eq!(stored["type"], "midpoint");
@@ -5788,8 +5692,8 @@ fn the_offset_of_an_end_and_the_direction_of_an_extrusion_survive_the_file() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    let feature = &mut file["features"][2];
+    let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let feature = &file["features"][2]["spec"];
     assert_eq!(feature["extent"]["end"]["offset"], serde_json::json!(3.0));
     assert_eq!(feature["direction"], serde_json::json!({ "type": "base", "axis": "Z" }));
     // A new session numbers the names anew: the offset and the direction are compared.
@@ -5806,16 +5710,6 @@ fn the_offset_of_an_end_and_the_direction_of_an_extrusion_survive_the_file() {
     let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
     assert_eq!(read(&opened.features[2].spec), read(&moved));
-    feature["extent"]["end"]
-        .as_object_mut()
-        .expect("an end")
-        .remove("offset");
-    feature.as_object_mut().expect("a feature").remove("direction");
-    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart {
-        content: file.to_string(),
-        quality: None,
-    }));
-    assert_eq!(read(&opened.features[2].spec), (0.0, None));
 }
 
 #[test]
@@ -5859,29 +5753,21 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    // Files written while the end took only planes name its object `plane`; they open alike.
-    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    let end = &mut file["features"][2]["extent"]["end"];
-    let face = end["face"].take();
-    assert!(face.is_object(), "the new form is written: {end}");
-    *end = serde_json::json!({ "type": "upToFace", "plane": face });
-    for content in [content, file.to_string()] {
-        let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
-        assert_eq!(opened.features[2].status, FeatureStatus::Ok);
-        assert!(matches!(
-            opened.features[2].spec,
-            FeatureSpec::Extrude {
-                extent: ExtrudeExtent::OneSide {
-                    end: EndCondition::UpToFace {
-                        face: PlaneChoice::On { .. },
-                        ..
-                    }
-                },
-                ..
-            }
-        ));
-        assert_eq!(views[0].bodies.len(), 2);
-    }
+    let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert!(matches!(
+        opened.features[2].spec,
+        FeatureSpec::Extrude {
+            extent: ExtrudeExtent::OneSide {
+                end: EndCondition::UpToFace {
+                    face: PlaneChoice::On { .. },
+                    ..
+                }
+            },
+            ..
+        }
+    ));
+    assert_eq!(views[0].bodies.len(), 2);
 }
 
 #[test]
@@ -5927,11 +5813,11 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
     };
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     assert_eq!(
-        file["features"][1]["draft"],
+        file["features"][1]["spec"]["draft"],
         serde_json::json!({ "angle": 0.1, "outward": true })
     );
     assert_eq!(
-        file["features"][1]["secondDraft"],
+        file["features"][1]["spec"]["secondDraft"],
         serde_json::json!({ "angle": 0.05, "outward": false })
     );
     let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
@@ -5994,8 +5880,8 @@ fn a_thin_extrusion_survives_the_file_and_a_solid_writes_no_wall() {
     };
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     assert_eq!(
-        file["features"][1]["thin"],
-        serde_json::json!({ "twoSides": { "front": 1.0, "back": 0.5 } })
+        file["features"][1]["spec"]["result"]["wall"],
+        serde_json::json!({ "type": "twoSides", "front": 1.0, "back": 0.5 })
     );
     let (opened, _) = part(Ui::new().send(RequestBody::OpenPart {
         content: content.clone(),
@@ -6015,7 +5901,7 @@ fn a_thin_extrusion_survives_the_file_and_a_solid_writes_no_wall() {
 
     // A wall with a surface as its operation is no feature.
     let mut malformed = file.clone();
-    malformed["features"][1]["operation"] = serde_json::json!("surface");
+    malformed["features"][1]["spec"]["result"]["operation"] = serde_json::json!({ "type": "surface" });
     let refused = Ui::new().refused(RequestBody::OpenPart {
         content: malformed.to_string(),
         quality: None,
@@ -6056,11 +5942,11 @@ fn a_thin_extrusion_survives_the_file_and_a_solid_writes_no_wall() {
         panic!("a file")
     };
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    assert!(file["features"][1].get("thin").is_none(), "{content}");
+    assert_eq!(file["features"][1]["spec"]["result"]["type"], "solid", "{content}");
 }
 
 #[test]
-fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_the_sketch() {
+fn an_extrusion_from_a_start_offset_survives_the_file_with_the_start_at_the_sketch_as_well() {
     let mut ui = Ui::new();
     let (region, _) = rectangle_on_top(&mut ui);
     let from = |start: ExtrudeStart| FeatureSpec::Extrude {
@@ -6092,7 +5978,7 @@ fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_t
     };
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     assert_eq!(
-        file["features"][1]["start"],
+        file["features"][1]["spec"]["start"],
         serde_json::json!({ "type": "offset", "distance": -2.0 })
     );
     let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
@@ -6105,7 +5991,7 @@ fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_t
         } if distance == -2.0
     ));
 
-    // From the sketch the file has no start, as files written before an extrusion could start elsewhere.
+    // From the sketch the file says so.
     let (replaced, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Replace {
             feature: built.features[1].name,
@@ -6119,7 +6005,10 @@ fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_t
         panic!("a file")
     };
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    assert!(file["features"][1].get("start").is_none(), "{}", file["features"][1]);
+    assert_eq!(
+        file["features"][1]["spec"]["start"],
+        serde_json::json!({ "type": "sketch" })
+    );
 }
 
 #[test]
@@ -6388,22 +6277,23 @@ fn a_geometry_pattern_of_features_copies_the_tools_and_survives_the_file() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    // A Geometry pattern of no features is no seed a file holds.
+    // A Geometry pattern whose features are not chosen yet fails and is still the user's: the file opens with it.
     let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
     let entries = file["features"].as_array_mut().expect("the features of the file");
     let pattern = entries
         .iter_mut()
-        .find(|entry| entry["geometry"] == serde_json::Value::Bool(true))
+        .find(|entry| entry["spec"]["seed"]["geometry"] == serde_json::Value::Bool(true))
         .expect("the pattern writes its Geometry pattern");
-    pattern["features"] = serde_json::Value::Array(Vec::new());
-    let error = Ui::new().refused(RequestBody::OpenPart {
+    pattern["spec"]["seed"]["features"] = serde_json::Value::Array(Vec::new());
+    let (unchosen, _) = part(Ui::new().send(RequestBody::OpenPart {
         content: file.to_string(),
         quality: None,
-    });
-    assert!(
-        matches!(&error, RequestError::BadRequest { detail } if detail == "a geometry pattern without features"),
-        "{error:?}"
-    );
+    }));
+    assert!(matches!(
+        &unchosen.features[2].spec,
+        FeatureSpec::LinearPattern { seed: Seed::Features { features, geometry: true }, .. } if features.is_empty()
+    ));
+    assert_ne!(unchosen.features[2].status, FeatureStatus::Ok);
     let mut opened_ui = Ui::new();
     let (opened, views) = part(opened_ui.send(RequestBody::OpenPart { content, quality: None }));
     assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
@@ -6941,7 +6831,7 @@ fn a_patch_that_does_not_close_names_its_face_and_the_option_survives_the_file()
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert!(content.contains(r#""type":"deleteFace""#) && !content.contains(r#""option""#));
+    assert!(content.contains(r#""type":"deleteFace""#) && content.contains(r#""option":"delete""#));
 }
 
 #[test]
@@ -7837,8 +7727,7 @@ fn a_meownurbs_fill_keeps_the_continuity_of_each_piece_and_survives_the_file() {
         panic!("a file")
     };
     assert!(content.contains(r#""type":"meowNurbs""#) && content.contains(r#""continuity":"G3""#));
-    // (the default fairing is not written)
-    assert!(!content.contains("fairing"), "{content}");
+    assert!(content.contains(r#""fairing":"meowNurbs""#), "{content}");
     let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
@@ -8313,10 +8202,6 @@ fn faces_are_moved_by_a_feature_that_keeps_their_names_and_survives_the_file() {
         };
         assert!(content.contains(r#""type":"moveFace""#));
         assert_eq!(content.contains(r#""flip":true"#), flip, "{content}");
-        assert!(
-            !content.contains(r#""motion""#),
-            "a motion that moves nothing is not written"
-        );
         let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
         assert_eq!(reopened.features.len(), 3);
         assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
@@ -9216,13 +9101,9 @@ fn swept_through_the_file(twist: f64, direction: Option<AxisChoice>) {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    assert_eq!(content.contains("twist"), twist != 0.0, "a twist of 0 is not written");
     let file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    assert_eq!(
-        file["features"][2].get("direction").is_some(),
-        direction.is_some(),
-        "no direction is not written"
-    );
+    assert_eq!(file["features"][2]["spec"]["twist"], serde_json::json!(twist));
+    assert_eq!(!file["features"][2]["spec"]["direction"].is_null(), direction.is_some());
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[2].status, FeatureStatus::Ok);
     let FeatureSpec::Sweep {
@@ -10574,6 +10455,22 @@ fn a_plane_awaiting_its_line_is_refused_with_no_name() {
     assert!(matches!(refusal, RequestError::BadRequest { .. }), "got {refusal:?}");
 }
 
+/// A sketch on a base plane as version 1 wrote it, from the current form.
+fn old_sketch(feature: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "type": "sketch", "name": feature["name"], "suppressed": false, "hidden": feature["hidden"],
+        "placement": feature["spec"]["placement"], "flip": feature["spec"]["flip"], "sketch": feature["content"]["sketch"],
+    })
+}
+
+/// An extrusion of regions to a new body as version 1 wrote it, from the current form.
+fn old_extrusion(feature: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "type": "extrude", "name": feature["name"], "suppressed": false, "regions": feature["spec"]["profile"],
+        "extent": feature["spec"]["extent"], "flip": feature["spec"]["flip"], "operation": "newBody",
+    })
+}
+
 #[test]
 fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
     let mut ui = Ui::new();
@@ -10601,10 +10498,21 @@ fn a_file_with_a_sketch_on_a_face_as_written_before_planes_opens_on_the_face() {
         panic!("a file")
     };
     let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    let placement = &mut file["features"][2]["placement"];
-    assert_eq!(placement["type"], "on", "the new form is written");
-    let reference = placement["reference"].clone();
-    *placement = serde_json::json!({ "type": "onFace", "face": reference });
+    // As the features of version 1 wrote it, before a sketch could lie on a construction plane.
+    let sketch = &mut file["features"][2];
+    assert_eq!(sketch["spec"]["placement"]["type"], "on");
+    let reference = sketch["spec"]["placement"]["reference"].clone();
+    let old = serde_json::json!({
+        "type": "sketch", "name": sketch["name"], "suppressed": false,
+        "placement": { "type": "onFace", "face": reference }, "flip": sketch["spec"]["flip"],
+        "sketch": sketch["content"]["sketch"],
+    });
+    file["features"] = serde_json::json!([
+        old_sketch(&file["features"][0]),
+        old_extrusion(&file["features"][1]),
+        old
+    ]);
+    file["version"] = serde_json::json!(1);
 
     let mut fresh = Ui::new();
     let (opened, views) = part(fresh.send(RequestBody::OpenPart {
@@ -12994,7 +12902,7 @@ fn a_file_with_a_derivative_at_the_end_of_a_spline_opens_with_a_handle_there() {
         panic!("a file")
     };
     let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    let entities = file["features"][0]["sketch"]["entities"]
+    let entities = file["features"][0]["content"]["sketch"]["entities"]
         .as_array_mut()
         .expect("the entities of the sketch");
     let spline = entities

@@ -106,7 +106,7 @@ A step is the ruled Surface between the two images of its Edge, at a Face at res
 - **Naming:** one new feature token `Lip` for both kinds, appended at the end of `Token` (the next free value when it is built), labelled "Lip/Groove": the name of a feature is drawn once at its creation, while its kind can change later, so a token per kind would leave a "Groove" that is a lip. The Body keeps its name; the new Faces are named as in the [table](#what-the-move-makes-of-the-band) with the existing role tokens `Offset`, `Side`, `Inner` and `End`; every other Face keeps its name, also a wall that grows or shrinks and the rest of the rim. Edges and Vertices are named by the namer.
 - **Regeneration:** resolve, check, per solid two operations (the band, the move), the namer at the end. The solid of the move replaces the Body.
 - **Suppression and rollback:** as every feature.
-- **File format:** `FeatureFile::Lip { name, suppressed, drivers, kind, rim, edges, width, height, propagate }` in `pm-api`, `kind` stored as `lip` or `groove`.
+- **File format:** `FeatureSpec::Lip` with the references of the file, as for every feature (`pm-api`, `file.rs`).
 
 `width` and `height` are numbers an expression drives ([variables.md](variables.md)): `FeatureParameter::Width` (new) and `FeatureParameter::Height`, both lengths, listed by `Feature::parameters` and in the `numbers` of the page. The translator drives them by the expression of an old file.
 
@@ -153,7 +153,7 @@ A step is the ruled Surface between the two images of its Edge, at a Face at res
 | `pm-operations`, module `skin` | the three changes of the next section | the Vertices at the ends of a band, a lip that cuts another Face, the names of its cells |
 | `pm-features` | `LipFeature`, `LipKind`, `OperationKind::SplitBand`, `OperationError::Band(BandError)`, `ParameterError::{NoEdges, NoRimFaces}`, `FeatureParameter::Width`; the resolution of a list of Edges (`Regeneration::resolve_edges`) lifted out of Extend Surface | the feature |
 | `pm-naming` | `Token::Lip` | the feature token |
-| `pm-protocol`, `pm-api` | `FeatureSpec::Lip`, `LipKind`, `FeatureParameter::Width`; `FeatureFile::Lip` | the messages and the file format |
+| `pm-protocol`, `pm-api` | `FeatureSpec::Lip`, `LipKind`, `FeatureParameter::Width` | the messages and the file format |
 | `pm-fwpart` | `Builder::lip` in the translator | see [Translation](#translation-of-old-files) |
 
 `NoEdges`, `Regeneration::resolve_edges` and, in the UI, `selectedSolidEdges` (the Edges of solids among the selection, for a new feature) are shared with Pipe Cut ([pipe-cut.md](pipe-cut.md)).

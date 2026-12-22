@@ -42,7 +42,7 @@ use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::{MAX_POLYGON_SIDES, MIN_POLYGON_SIDES, SketchError, ValueRange};
 use pm_topology::ImageError;
 
-use crate::features::wire_parameter;
+use crate::form::wire_parameter;
 use crate::interference::InterferenceRefusal;
 use crate::names::NameTable;
 

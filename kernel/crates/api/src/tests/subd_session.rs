@@ -963,7 +963,10 @@ fn a_symmetric_cage_shows_every_image_and_an_element_addressed_by_its_image_edit
         panic!("a file")
     };
     let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    assert_eq!(json["features"][0]["cage"]["symmetries"][0]["kind"]["type"], "mirror");
+    assert_eq!(
+        json["features"][0]["content"]["cage"]["symmetries"][0]["kind"]["type"],
+        "mirror"
+    );
     // The file round trip keeps the symmetry: the cage of the opened part shows the same images.
     let mut again = Ui::new();
     again.send(RequestBody::Hello {

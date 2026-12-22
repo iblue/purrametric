@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use pm_analysis::{AnalysisWorld, MeshQuality, Tessellation};
-use pm_api::file::read_part;
+use pm_api::file::{open_part, read_part, write_part};
 use pm_features::Part;
 use pm_protocol::testing::Verdict;
 use pm_testing::{
-    BugFiles, IntersectionTest, OPEN_ANGLE, OPEN_CHORD, PartTest, TestRunner, Timing, processors, repository_parts,
+    BugFiles, IntersectionTest, OPEN_ANGLE, OPEN_CHORD, PartSource, PartTest, TestRunner, Timing, processors,
+    repository_parts,
 };
 use pm_trace::{Counter, CounterSet, Trace, TraceLevel, counter_bound, monotonic_clock};
 
@@ -45,6 +46,31 @@ fn every_part_test_of_the_repository_passes() {
         }
     }
     assert!(failed.is_empty(), "failed part tests:\n{}", failed.join("\n"));
+}
+
+#[test]
+fn every_part_of_the_repository_is_the_same_after_it_is_written_and_read() {
+    let parts = repository_parts();
+    let tests = PartTest::discover(&parts).expect("the tests of the repository can be read");
+    let mut kinds = Vec::new();
+    for test in tests {
+        let PartSource::File(path) = &test.source;
+        let content = std::fs::read_to_string(path).expect("the part file reads");
+        let part = open_part(&content, &pm_font::NoFonts, test_sink()).expect("the part opens");
+        let written = write_part(&part);
+        let again = open_part(&written, &pm_font::NoFonts, test_sink()).expect("what the kernel wrote opens");
+        assert_eq!(write_part(&again), written, "{}", test.name);
+        assert_eq!(
+            format!("{:?}", again.features()),
+            format!("{:?}", part.features()),
+            "{}",
+            test.name
+        );
+        kinds.extend(part.features().iter().map(|f| f.kind()));
+    }
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert!(kinds.len() > 30, "the parts hold most kinds of features: {kinds:?}");
 }
 
 /// The evaluations of Surfaces and Curves that laying the regions of the sketch with fifteen shapes takes, measured.

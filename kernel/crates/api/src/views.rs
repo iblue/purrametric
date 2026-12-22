@@ -27,7 +27,7 @@ use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, FaceId, World};
 
 use crate::errors::Refusal;
-use crate::features::wire_thread;
+use crate::form::wire_thread;
 use crate::names::NameTable;
 use crate::sketch::{curve_kind, flat, frame_view, sketch_display};
 use crate::{DISPLAY_ANGLE, DISPLAY_CHORD};

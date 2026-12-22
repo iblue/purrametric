@@ -87,10 +87,10 @@ fn the_cage_of_a_feature_survives_the_file_with_its_numbers_tags_and_counters() 
 }
 
 #[test]
-fn the_default_option_is_not_written_and_a_file_without_it_means_merged() {
+fn the_option_of_the_faces_is_written_and_read() {
     let content = saved(&part_of(tagged_box(), SubdFaces::Merged));
     let json: serde_json::Value = serde_json::from_str(&content).expect("JSON");
-    assert!(json["features"][0].get("faces").is_none());
+    assert_eq!(json["features"][0]["spec"]["faces"], "merged");
     let read = opened(&content).expect("reads");
     let Feature::Subd(feature) = &read.features[0] else {
         panic!("a Subd feature")
@@ -154,11 +154,11 @@ fn inserting_the_spec_makes_an_empty_cage_and_replacing_it_keeps_the_cage() {
     };
     let cage = |content: &str| {
         let json: serde_json::Value = serde_json::from_str(content).expect("JSON");
-        json["features"][0]["cage"].clone()
+        json["features"][0]["content"]["cage"].clone()
     };
     assert_eq!(cage(&before), cage(&after));
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&after).expect("JSON")["features"][0]["faces"],
+        serde_json::from_str::<serde_json::Value>(&after).expect("JSON")["features"][0]["spec"]["faces"],
         "perCageFace"
     );
 }
@@ -211,7 +211,7 @@ fn refused_with(change: impl FnOnce(&mut serde_json::Value)) -> String {
         .expect("a box")
         .cage;
     let mut json: serde_json::Value = serde_json::from_str(&saved(&part_of(cage, SubdFaces::Merged))).expect("JSON");
-    change(&mut json["features"][0]["cage"]);
+    change(&mut json["features"][0]["content"]["cage"]);
     match opened(&json.to_string()) {
         Err(Refusal::BadRequest(detail)) => detail,
         Err(other) => panic!("a bad request, not {other:?}"),
@@ -446,17 +446,20 @@ fn the_symmetries_of_a_cage_survive_the_file_bit_for_bit_and_are_not_written_wit
     }
     let json: serde_json::Value =
         serde_json::from_str(&saved(&part_of(tagged_box(), SubdFaces::Merged))).expect("JSON");
-    assert!(json["features"][0]["cage"].get("symmetries").is_none());
+    assert!(json["features"][0]["content"]["cage"].get("symmetries").is_none());
     let json: serde_json::Value =
         serde_json::from_str(&saved(&part_of(mirrored_box(), SubdFaces::Merged))).expect("JSON");
-    assert_eq!(json["features"][0]["cage"]["symmetries"][0]["kind"]["type"], "mirror");
+    assert_eq!(
+        json["features"][0]["content"]["cage"]["symmetries"][0]["kind"]["type"],
+        "mirror"
+    );
 }
 
 /// The file of a symmetric cage with `change` applied to the JSON of its cage, refused: the detail of the refusal.
 fn refused_symmetry(change: impl FnOnce(&mut serde_json::Value)) -> String {
     let mut json: serde_json::Value =
         serde_json::from_str(&saved(&part_of(mirrored_box(), SubdFaces::Merged))).expect("JSON");
-    change(&mut json["features"][0]["cage"]);
+    change(&mut json["features"][0]["content"]["cage"]);
     match opened(&json.to_string()) {
         Err(Refusal::BadRequest(detail)) => detail,
         Err(other) => panic!("a bad request, not {other:?}"),

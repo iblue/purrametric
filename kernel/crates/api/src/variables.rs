@@ -11,7 +11,7 @@ use pm_protocol::variables::{
 };
 
 use crate::errors::{Refusal, error_view};
-use crate::features::{kernel_parameter, wire_parameter};
+use crate::form::{kernel_parameter, wire_parameter};
 use crate::names::NameTable;
 
 /// The kernel's kind of a number from the wire.

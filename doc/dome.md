@@ -80,7 +80,7 @@ A new feature on the page: the selected Face if it is one, `height` = `DEFAULT_D
 
 **As a seed of a pattern or a mirror** ([pattern.md](pattern.md), sections 8 and 17): its Face follows rules 2 and 3 there; a reflection reverses nothing, because the side of the dome is that of the material of the Face.
 
-**Protocol and file.** `FeatureSpec::Dome { face, height, elliptical, reverse }` in `pm-protocol`; `FeatureFile::Dome { name, suppressed, face, height, elliptical, reverse }` in `pm-api`, the two flags written only when true.
+**Protocol and file.** `FeatureSpec::Dome { face, height, elliptical, reverse }` in `pm-protocol`; the part file stores the same with the references of the file.
 
 ## Algorithm
 

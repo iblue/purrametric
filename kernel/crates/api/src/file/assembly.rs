@@ -3,7 +3,7 @@
 //! An assembly file is JSON:
 //!
 //! ```text
-//! { "format": "purrametric-assembly", "version": 1,
+//! { "format": "purrametric-assembly", "version": 2,
 //!   "root": id,                    the assembly the document shows
 //!   "next": id,                    the id the next new definition gets
 //!   "definitions": [{ "id", "label", "source"?: {library, hash},
@@ -49,14 +49,20 @@ use pm_features::BugSink;
 use pm_font::FontSource;
 use pm_naming::Name;
 use pm_numerics::Vec3;
+use pm_protocol::assembly::ComponentPatternLayout;
+use pm_protocol::feature::{BaseAxis, BasePlane};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AxisFile, CounterFile, FILE_VERSION, GroupFile, LookFile, NameIndex, NameReader, NameWriter, NodeFile, PartFile,
-    PatternLayoutFile, PlaneFile, ReferenceFile, counter_files, counters, layout_file, open_part_file, part_file_of,
-    reference_file,
+    CounterFile, FILE_VERSION, GroupFile, LookFile, NameIndex, NameReader, NameWriter, NodeFile, PartFile,
+    ReferenceFile, VERSION_1, counter_files, counters, open_part_file, part_file_of, reference_file, version_1,
+    version_of,
 };
 use crate::errors::Refusal;
+use crate::form::{
+    kernel_axis, kernel_base_axis, kernel_direction, kernel_layout, kernel_plane, layout_view, wire_base_axis,
+    wire_plane,
+};
 
 /// The value of `format` in an assembly file.
 pub const ASSEMBLY_FORMAT: &str = "purrametric-assembly";
@@ -417,8 +423,8 @@ struct MateSideFile {
     deny_unknown_fields
 )]
 enum BaseFile {
-    Plane { plane: PlaneFile },
-    Axis { axis: AxisFile },
+    Plane { plane: BasePlane },
+    Axis { axis: BaseAxis },
     Origin,
 }
 
@@ -427,10 +433,10 @@ impl BaseFile {
     fn of(base: BaseGeometry) -> BaseFile {
         match base {
             BaseGeometry::Plane(plane) => BaseFile::Plane {
-                plane: PlaneFile::of(plane),
+                plane: wire_plane(plane),
             },
             BaseGeometry::Axis(axis) => BaseFile::Axis {
-                axis: AxisFile::of(axis),
+                axis: wire_base_axis(axis),
             },
             BaseGeometry::Origin => BaseFile::Origin,
         }
@@ -439,8 +445,8 @@ impl BaseFile {
     /// The base object.
     fn base(self) -> BaseGeometry {
         match self {
-            BaseFile::Plane { plane } => BaseGeometry::Plane(plane.plane()),
-            BaseFile::Axis { axis } => BaseGeometry::Axis(axis.axis()),
+            BaseFile::Plane { plane } => BaseGeometry::Plane(kernel_plane(plane)),
+            BaseFile::Axis { axis } => BaseGeometry::Axis(kernel_base_axis(axis)),
             BaseFile::Origin => BaseGeometry::Origin,
         }
     }
@@ -486,7 +492,7 @@ enum SideFile {
 struct PatternFile {
     name: NameIndex,
     seeds: Vec<NameIndex>,
-    layout: PatternLayoutFile,
+    layout: ComponentPatternLayout<ReferenceFile, NameIndex>,
     carriers: Vec<Option<Vec<NameIndex>>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<[u32; 2]>,
@@ -511,7 +517,7 @@ struct ComponentMirrorFile {
 )]
 enum MirrorPlaneFile {
     Base {
-        plane: PlaneFile,
+        plane: BasePlane,
     },
     On {
         path: Vec<NameIndex>,
@@ -673,7 +679,7 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
         .map(|p| PatternFile {
             name: table.name(&p.name),
             seeds: p.seeds.iter().map(|s| table.name(s)).collect(),
-            layout: layout_file(&p.layout, &mut table),
+            layout: layout_view(&p.layout, &mut table),
             carriers: p
                 .carriers
                 .iter()
@@ -690,7 +696,7 @@ fn assembly_file(assembly: &Assembly) -> AssemblyFile {
             seeds: m.seeds.iter().map(|s| table.name(s)).collect(),
             plane: match &m.plane {
                 MirrorPlane::Base(plane) => MirrorPlaneFile::Base {
-                    plane: PlaneFile::of(*plane),
+                    plane: wire_plane(*plane),
                 },
                 MirrorPlane::On(on) => MirrorPlaneFile::On {
                     path: path(&on.path, &mut table),
@@ -951,8 +957,14 @@ pub fn read_assembly(
     fonts: &dyn FontSource,
     sink: Arc<dyn BugSink>,
 ) -> Result<AssemblyDocument, Refusal> {
-    let file: AssemblyDocumentFile =
-        serde_json::from_str(content).map_err(|_| Refusal::AssemblyFile(AssemblyFileError::Format))?;
+    let no_assembly = |_| Refusal::AssemblyFile(AssemblyFileError::Format);
+    let file: AssemblyDocumentFile = if version_of(content) == Some(VERSION_1) {
+        let mut file = serde_json::from_str(content).map_err(no_assembly)?;
+        version_1::upgrade_assembly(&mut file);
+        serde_json::from_value(file).map_err(no_assembly)?
+    } else {
+        serde_json::from_str(content).map_err(no_assembly)?
+    };
     if file.format != ASSEMBLY_FORMAT {
         return Err(Refusal::AssemblyFile(AssemblyFileError::Format));
     }
@@ -1030,7 +1042,14 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
         patterns.push(ComponentPattern {
             name: reader.at(p.name)?,
             seeds: reader.all(&p.seeds)?,
-            layout: reader.layout(&p.layout)?,
+            layout: {
+                let (mut read, mut on) = (&reader, &reader);
+                kernel_layout(
+                    &p.layout,
+                    |d, _| kernel_direction(d, &mut read),
+                    |axis| kernel_axis(axis, &mut on),
+                )?
+            },
             carriers: p
                 .carriers
                 .iter()
@@ -1045,7 +1064,7 @@ fn read_assembly_content(file: &AssemblyFile, fonts: &dyn FontSource) -> Result<
             name: reader.at(m.name)?,
             seeds: reader.all(&m.seeds)?,
             plane: match &m.plane {
-                MirrorPlaneFile::Base { plane } => MirrorPlane::Base(plane.plane()),
+                MirrorPlaneFile::Base { plane } => MirrorPlane::Base(kernel_plane(*plane)),
                 MirrorPlaneFile::On { path: on, reference } => MirrorPlane::On(OccurrenceReference {
                     path: path(on)?,
                     reference: Some(reader.reference(reference)?),
