@@ -11,6 +11,12 @@
 //! their meeting point and run on to it; the bands of that round grow up to the triangle, and the third face gives up
 //! the corner between its contact curves and the band of the first round. The same holds for different offsets,
 //! which have no common centre.
+//!
+//! Where another face of the body stands in what the triangle takes away or fills, e.g. because the contact curves
+//! leave the third face over its edge before they meet, the corner is closed by the boolean with that solid
+//! ([`solid`]).
+
+mod solid;
 
 use std::collections::BTreeMap;
 
@@ -25,9 +31,10 @@ use pm_topology::{
     ShellId, VertexId, World,
 };
 
-use super::definition::Chain;
 use super::trace::all_sharp_blended;
-use super::{BlendCell, BlendError, BlendOptions, BlendUnsupported, CornerStyle};
+use super::{BlendCell, BlendError, BlendUnsupported, CornerStyle, Round};
+use crate::convex::Corner;
+use solid::Pyramid;
 
 /// The chains that make a corner face: three, one between each two of the three faces at the vertex. Four or more
 /// have no plane through the points where their contact curves meet, except by chance, and it is not measured what a
@@ -52,67 +59,69 @@ pub(super) struct ChamferCorner {
     faces: [FaceId; CORNER_CHAINS],
 }
 
-/// The corners of the chains of a blend whose section is a chord, of all its `rounds`: the vertices where three of them
-/// end and every sharp edge is one of them.
+/// The corners of the chains of `rounds` whose section is a chord: the vertices where three of them that one call
+/// builds end and every sharp edge is one of them, where the options of that call ask for no mitre. Chamfers of
+/// different calls end at each other in what the later one finds, as they did when they were first built.
 ///
 /// # Errors
 /// [`BlendUnsupported::Vertex`] where more than three such chains end at a vertex that is all theirs, or three end at
 /// one with other than three faces.
 ///
 /// # Cost
-/// O(edges of the chains · edges at their vertices).
-pub(super) fn chamfer_corners(
-    world: &World,
-    rounds: &[Vec<Chain>],
-    options: &BlendOptions,
-) -> Result<Vec<ChamferCorner>, BlendError> {
-    if options.corner == Some(CornerStyle::Mitre) {
-        return Ok(Vec::new());
-    }
-    let chords = || rounds.iter().flatten().filter(|c| c.section.is_chord());
-    let mut ends: BTreeMap<VertexId, usize> = BTreeMap::new();
-    for chain in chords() {
-        for v in chain.end_vertices(world) {
-            *ends.entry(v).or_default() += 1;
-        }
-    }
-    let blended: Vec<EdgeId> = chords().flat_map(|c| c.edges.iter().copied()).collect();
+/// O(edges of the chains · edges at their vertices) per call.
+pub(super) fn chamfer_corners(world: &World, rounds: &[Round]) -> Result<Vec<ChamferCorner>, BlendError> {
     let mut corners = Vec::new();
-    for (v, count) in ends {
-        if count < CORNER_CHAINS || !all_sharp_blended(world, v, &blended) {
+    for call in rounds.chunk_by(|a, b| a.options.call == b.options.call) {
+        if call[0].options.corner == Some(CornerStyle::Mitre) {
             continue;
         }
-        let refused = BlendError::Unsupported(BlendUnsupported::Vertex(v));
-        if count > CORNER_CHAINS {
-            return Err(refused);
+        let chords = || call.iter().flat_map(|r| &r.chains).filter(|c| c.section.is_chord());
+        let mut ends: BTreeMap<VertexId, usize> = BTreeMap::new();
+        for chain in chords() {
+            for v in chain.end_vertices(world) {
+                *ends.entry(v).or_default() += 1;
+            }
         }
-        let mut faces: Vec<FaceId> = world.vertex(v).faces().map(|f| f.id()).collect();
-        faces.sort_unstable();
-        faces.dedup();
-        let faces: [FaceId; CORNER_CHAINS] = faces.try_into().map_err(|_| refused)?;
-        corners.push(ChamferCorner {
-            vertex: v,
-            point: world.vertex(v).point(),
-            faces,
-        });
+        let blended: Vec<EdgeId> = chords().flat_map(|c| c.edges.iter().copied()).collect();
+        for (v, count) in ends {
+            if count < CORNER_CHAINS || !all_sharp_blended(world, v, &blended) {
+                continue;
+            }
+            let refused = BlendError::Unsupported(BlendUnsupported::Vertex(v));
+            if count > CORNER_CHAINS {
+                return Err(refused);
+            }
+            let mut faces: Vec<FaceId> = world.vertex(v).faces().map(|f| f.id()).collect();
+            faces.sort_unstable();
+            faces.dedup();
+            let faces: [FaceId; CORNER_CHAINS] = faces.try_into().map_err(|_| refused)?;
+            corners.push(ChamferCorner {
+                vertex: v,
+                point: world.vertex(v).point(),
+                faces,
+            });
+        }
     }
     Ok(corners)
 }
 
-/// Closes every corner with its triangle once all rounds of the blend are built, and returns the triangles, named by
-/// `name`. `pieces` holds, per round, the pieces its imprint split the faces of the body into (the first with the ID of
-/// the face, the strips gone), by which a corner follows its faces through the rounds, and the faces of the blend,
-/// among which it finds the bands.
+/// Closes every corner with its triangle once all rounds of the blend are built, and returns the new faces of the
+/// blend: the triangles, named by `name`, and the pieces of the bands a triangle divides. `pieces` holds, per round,
+/// the pieces its imprint split the faces of the body into (the first with the ID of the face, the strips gone), by
+/// which a corner follows its faces through the rounds, and the faces of the blend, among which it finds the bands.
 ///
 /// # Errors
 /// [`BlendUnsupported::Vertex`] where the corner does not have the shape of the mitres: the faces at the vertex or the
 /// band between two of them are not found with their contact curves next to the corner; a contact curve that has to
 /// run on to its meeting point is not straight or does not meet the other one; the three meeting points do not span a
-/// plane; or a band does not hold the straight edge between its two meeting points: on a cone with different offsets
-/// it is no generator. A corner that is refused leaves the world as the corners before it left it.
+/// plane; a band does not hold the straight edge between its two meeting points: on a cone with different offsets
+/// it is no generator; or another face stands in the corner and the boolean with its solid gives no body
+/// ([`Pyramid::close`]). The world is a working copy then, in no meaningful state.
 ///
 /// # Cost
-/// Per corner O(faces of the blend · edges of a face) to find its bands and O(edges of the six faces) beyond that.
+/// Per corner O(faces of the blend · edges of a face) to find its bands and O(edges of the six faces) beyond that;
+/// where a band runs through to the third face the boxes of the faces of the body, and one boolean where another face
+/// stands in the corner.
 pub(super) fn cut_corners(
     world: &mut World,
     body: BodyId,
@@ -120,14 +129,22 @@ pub(super) fn cut_corners(
     (pieces, blend_faces): (&[BTreeMap<FaceId, Vec<FaceId>>], &[FaceId]),
     name: &mut impl FnMut(&World, BlendCell) -> Name,
 ) -> Result<Vec<FaceId>, BlendError> {
-    let mut triangles = Vec::with_capacity(corners.len());
+    let mut pieces = pieces.to_vec();
+    let mut faces = blend_faces.to_vec();
     for corner in corners {
         let refused = BlendError::Unsupported(BlendUnsupported::Vertex(corner.vertex));
-        let plan = Plan::of(world, body, corner, pieces, blend_faces).ok_or_else(|| refused.clone())?;
+        let plan = Plan::of(world, body, corner, &pieces, &faces).ok_or_else(|| refused.clone())?;
         let name = name(world, BlendCell::Corner(corner.vertex));
-        triangles.push(plan.build(world, name));
+        let shared = |pyramid: &&Pyramid| !pyramid.stands_alone(world, body, &plan.ring);
+        let Some(pyramid) = plan.pyramid.as_ref().filter(shared) else {
+            faces.push(plan.build(world, name));
+            continue;
+        };
+        let closed = pyramid.close(world, body, &plan.plane, &name).ok_or(refused)?;
+        faces.extend(closed.faces);
+        pieces.push(closed.pieces);
     }
-    Ok(triangles)
+    Ok(faces.split_off(blend_faces.len()))
 }
 
 /// Where a band meets one of its supports next to the corner, along its contact curve: the edge and its vertex at the
@@ -198,6 +215,11 @@ struct Plan {
     triangle: [usize; CORNER_CHAINS],
     /// The plane of the triangle, whose normal points out of the material.
     plane: Plane,
+    /// The faces around the corner ([`ring`]).
+    ring: [FaceId; RING],
+    /// What the triangle takes away or fills where a band runs through to the third face; none where the contact curves
+    /// meet on every face already.
+    pyramid: Option<Pyramid>,
     /// The shell of the corner.
     shell: ShellId,
 }
@@ -261,6 +283,16 @@ impl Plan {
             }
         }
         let mut reroutes = Vec::new();
+        let corner_of = |p: Place| Corner {
+            point: point_of(p),
+            tolerance: tolerance_of(p),
+        };
+        let new = |i: &usize| matches!(meetings[*i], Meeting::New { .. });
+        let pyramid = match (0..CORNER_CHAINS).filter(new).collect::<Vec<_>>()[..] {
+            [] => None,
+            [i] => Some(pyramid(world, &ring, &runs[2 * i], i, corner_of)?),
+            _ => return None,
+        };
         let mut triangle = Vec::with_capacity(CORNER_CHAINS);
         for (k, run) in runs.iter().enumerate() {
             let arriving = world.lane(run.arrives);
@@ -359,6 +391,8 @@ impl Plan {
             edges,
             triangle,
             plane,
+            ring,
+            pyramid,
             shell: world.face(ring[0]).shell().id(),
         })
     }
@@ -454,6 +488,49 @@ impl Planned {
             self.range.1
         }
     }
+}
+
+/// The solid between the mitres and the triangle at the face at the vertex `third`, whose contact curves stop at a band
+/// between them, the run `run` of that face; `corner_of` gives the corner at a place. None where more than one band
+/// lies between them.
+fn pyramid(
+    world: &World,
+    ring: &[FaceId; RING],
+    run: &Run,
+    third: usize,
+    corner_of: impl Fn(Place) -> Corner,
+) -> Option<Pyramid> {
+    let across = |lane: &LaneId| world.lane(*lane).partner().map(|p| p.face().id());
+    let through = across(run.between.first()?)?;
+    if !run.between.iter().all(|lane| across(lane) == Some(through)) {
+        return None;
+    }
+    let (arrives, leaves) = (world.lane(run.arrives), world.lane(run.leaves));
+    let at = 2 * third;
+    // Per contact curve its end at the corner, its band and where the triangle ends on that band beyond the third face.
+    let beside = |lane: LaneRef<'_>, end: VertexId| {
+        let band = lane.partner()?;
+        let place = ring.iter().position(|&f| f == band.face().id())?;
+        let far = match (place + RING - at) % RING {
+            1 => (place + 1) % RING,
+            _ => (place + RING - 1) % RING,
+        };
+        let (end, far) = (corner_of(Place::Vertex(end)), corner_of(Place::Meeting(far / 2)));
+        Some((end, (band.face().id(), band.blend_side()), far))
+    };
+    let one = beside(arrives, arrives.end_vertex()?.id())?;
+    let other = beside(leaves, leaves.start_vertex()?.id())?;
+    Some(Pyramid {
+        corners: [corner_of(Place::Meeting(third)), one.0, other.0, one.2, other.2],
+        face: run.face,
+        through,
+        beside: [one.1, other.1],
+        at_ends: [run.arrives, run.leaves]
+            .iter()
+            .chain(&run.between)
+            .map(|&lane| world.lane(lane).edge().id())
+            .collect(),
+    })
 }
 
 /// The faces around the corner, the face at the vertex k at place 2k and the band between it and the next face at
@@ -694,3 +771,6 @@ fn straight_on(surface: &Surface, curve: &Curve, (t0, t1): (f64, f64)) -> Option
         Comparison::Greater => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

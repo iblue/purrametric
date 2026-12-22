@@ -1,0 +1,16 @@
+# Checked: the volume against the integral in closed form (618688.5822970135). Against the part with chamfers of 8, whose flat
+# corner stays on the end face (18 faces, 41 edges, 25 vertices), the end face falls into two, the edge it ended at loses
+# its middle, and the triangle, its two bands and the side of the post meet in three edges there: +1 face, +4 edges, +3
+# vertices.
+description = "Report 2026-12-21-221902: two posts on a block, chamfered by 9 at one end, the left side and the top of the right post tilted by -20 degrees. The contact lines of the flat corner at the foot of that post meet 0.089 beyond the end face, whose edge cuts the corner off: the end face falls into two and the triangle gets a fourth edge. The volume is the exact integral of the depths of the chamfers over the profile, 618688.582297013."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 19
+edges = 45
+vertices = 28
+genus = 0
+volume = 618688.582297013
+area = 64136.63041987563
+centroid = [62.27138729292584, -21.708024748690175, 28.878010655554633]

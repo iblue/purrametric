@@ -14567,8 +14567,9 @@ impl<'w> Builder<'w> {
     }
 
     /// The record of the blend face of `piece` ([`BlendKind::Section`]): its own section as given
-    /// ([`Chain::recorded`]) and the two faces of its blended edge by their names on the sides of the blend
-    /// ([`BlendEdge`], [`Self::blend_side`]), the faces of the edge whatever faces the ball touches on the way.
+    /// ([`Chain::recorded`]), the two faces of its blended edge by their names on the sides of the blend
+    /// ([`BlendEdge`], [`Self::blend_side`]), the faces of the edge whatever faces the ball touches on the way, and its
+    /// call.
     ///
     /// # Cost
     /// O(log edges of the chain).
@@ -14577,8 +14578,8 @@ impl<'w> Builder<'w> {
         let lanes = support_lanes(self.world.edge(piece.edge), piece.convex);
         let named = |side: usize| lanes[side].face().name().clone();
         let edge = match self.blend_side(piece, 0) {
-            BlendSide::Left => BlendEdge::new(named(0), named(1)),
-            BlendSide::Right => BlendEdge::new(named(1), named(0)),
+            BlendSide::Left => BlendEdge::new(named(0), named(1), self.options.recorded()),
+            BlendSide::Right => BlendEdge::new(named(1), named(0), self.options.recorded()),
         };
         BlendKind::Section(chain.recorded[&piece.edge].clone(), Some(Arc::new(edge)))
     }

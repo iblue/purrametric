@@ -29,6 +29,7 @@ mod band;
 mod blend;
 mod boolean;
 mod chains;
+mod convex;
 mod delete;
 mod draft;
 mod drafted;
@@ -2225,15 +2226,15 @@ pub trait OperationsWorld {
     /// under them come back, the faces of that solid are taken to their images, and each blend is built again on the
     /// edges between the faces that descend from its supports by their names: those that hold the name of the support
     /// ([`pm_naming::Name::holds`]: a face merged with a face beside it holds the names of both) and no other name that
-    /// held it before (a face merged from a piece of the support earlier), with its cross section and its name, the
-    /// larger first.
-    /// A blend that stands on another blend taken out is taken out before it and built again after it, in layers; the
-    /// edges of a chain of blends in the result are its one path, band after band, from an end of the chain.
+    /// held it before (a face merged from a piece of the support earlier), with its cross section and its name. The
+    /// blends that one call built are built again together, with its corners, its policy of overflows and its order,
+    /// and the calls in the order in which they were made ([`pm_topology::BlendCall`]); where the order of a call no
+    /// longer closes, it is arranged anew.
+    /// A blend that stands on another blend taken out is taken out before it, in layers; the edges of a chain of blends
+    /// in the result are its one path, band after band, from an end of the chain.
     /// For a single Face clear of all the lower layers, the operation first rebuilds only the top layer.
     /// The sharp image must respect the neighbours exposed by its removal and the final solid must respect
     /// the original neighbours of each retained blend. A failed trial leaves the full group to be rebuilt.
-    /// When the layers of a single constant round cover every Edge of their support pairs but no longer
-    /// close, the mixed corner order can be chosen anew on the sharp image.
     /// Where no blend is touched, this is [`OperationsWorld::offset_solid`]. The operation of Move Face, Draft, Dome and
     /// the band of a Lip; the offset of a solid by distances from all of its boundary (Hollow, Thicken) is
     /// [`OperationsWorld::offset_solid`], in which a round is offset like every face. The solid given stays as it is.
@@ -3081,6 +3082,20 @@ pub trait OperationsWorld {
     /// over unfinished groups removes at least one Face or stops. No pass over the Bodies.
     fn merge_faces_along(&mut self, edges: &[EdgeId]);
 
+    /// Merges `faces`, the new faces of a blend ([`BlendResult::faces`]), with their neighbours that lie side by side
+    /// with them on one surface ([`OperationsWorld::merge_faces_along`] along their edges): the two rounds of a full
+    /// round whose radius is half the width of the face between them roll about one axis, and their pieces lie on one
+    /// cylinder; the flat corner of three chamfers can lie in the plane of one of them. The last step of a blend, of a
+    /// new one as of one built again by a local operation. A merged face joins the names of its parts, and of `faces`
+    /// the ones merged into another are gone.
+    ///
+    /// # Preconditions
+    /// The faces are faces of the world.
+    ///
+    /// # Cost
+    /// One pair of faces per edge of `faces` and a closed form per pair.
+    fn merge_blended(&mut self, faces: &[FaceId]);
+
     /// Removes every face across `edges` that bounds nothing: one loop of two edges with the same ends that lie on each
     /// other within their tolerances, as far as each may lie from its exact place, its ends included
     /// ([`pm_topology::EdgeRef::largest_tolerance`]). The two edges become one, between the faces beyond them, and that
@@ -3699,6 +3714,10 @@ impl OperationsWorld for World {
 
     fn merge_faces_along(&mut self, edges: &[EdgeId]) {
         merge::merge_faces_along(self, edges);
+    }
+
+    fn merge_blended(&mut self, faces: &[FaceId]) {
+        merge::merge_blended(self, faces);
     }
 
     fn close_empty_faces(&mut self, edges: &[EdgeId]) -> Vec<EdgeId> {

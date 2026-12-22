@@ -374,23 +374,12 @@ impl<'a> Regeneration<'a> {
         });
     }
 
-    /// Merges the new faces of a blend with their neighbours that lie side by side with them on one surface across
-    /// one of their edges ([`OperationsWorld::merge_faces_along`] along the edges of `faces`): the two rounds of a full
-    /// round whose radius is half the width of the face between them roll about one axis, and their pieces lie on
-    /// one cylinder. The merged Face joins the names of both.
+    /// Merges the new faces of a blend with their neighbours on one surface ([`OperationsWorld::merge_blended`]).
     ///
     /// # Cost
-    /// One pair of faces per edge of `faces` and a closed form per pair.
+    /// That of the merge.
     pub(crate) fn merge_blended(&mut self, faces: &[FaceId]) {
-        self.operation(OperationKind::MergeFaces, |world| {
-            let mut edges: Vec<EdgeId> = faces
-                .iter()
-                .flat_map(|&f| world.face(f).edges().map(|e| e.id()))
-                .collect();
-            edges.sort_unstable();
-            edges.dedup();
-            world.merge_faces_along(&edges);
-        });
+        self.operation(OperationKind::MergeFaces, |world| world.merge_blended(faces));
     }
 
     /// Notes that the feature read `bodies` from a file, in the order of the file. The kernel does not build them, so a

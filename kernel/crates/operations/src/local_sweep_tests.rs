@@ -267,7 +267,7 @@ pub(crate) fn rounded<A: Assembled>(
                 Some(Name::created(feature.clone(), Token::Corner, vec![w.vertex_name(v)?]))
             }
         };
-        world
+        let built = world
             .blend(
                 body,
                 &specs,
@@ -278,6 +278,7 @@ pub(crate) fn rounded<A: Assembled>(
                 name,
             )
             .map_err(|error| format!("blend: {error:?}"))?;
+        world.merge_blended(&built.faces);
         name_all(world);
     }
     Ok(any)

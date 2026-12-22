@@ -69,6 +69,8 @@ Do not create memories unless I explicitly ask for it. Rules for the project bel
 
 **Continuing:** Whoever continues after an interruption, a summary of the context or a wakeup first reads the goal and principle in the plan and checks the next open point against them. Continue the work unless the user last said to wait.
 
+**Bug reports:** A report under `bug-reports/` is deleted as soon as its bug is fixed on main and a regression test secures the fix ([doc/development.md](doc/development.md) describes how a report becomes one). The folder is not in git, so check first that the test holds the part of the report. A report that is fixed only in part stays.
+
 Always call `rm` with full paths, e.g. `rm /path/to/repository/kernel/x.log` instead of `rm x.log` or `rm $dir/x.log`. A relative path or a variable makes the user approve the command by hand.
 
 Always call `pgrep -f` with a square bracket in the pattern, e.g. `pgrep -f "[h]f download"` instead of `pgrep -f "hf download"`. Without the bracket the pattern also finds its own command line (e.g. that of a wait loop), and the waiting never ends.

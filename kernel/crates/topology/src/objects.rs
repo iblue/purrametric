@@ -83,9 +83,9 @@ impl Direction {
 /// without recognizing them geometrically.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendKind {
-    /// A round or chamfer along an edge, with its cross section and its courses, shared, and the two faces of the edge
-    /// it was built for ([`BlendEdge`]) where the operation that built it recorded them: none on a face built without
-    /// them, whose supports are read from its lanes alone.
+    /// A round or chamfer along an edge, with its cross section and its courses, shared, and the edge it was built for
+    /// with the call that built it ([`BlendEdge`]) where the operation that built it recorded them: none on a face
+    /// built without them, whose supports are read from its lanes alone.
     Section(Arc<BlendSection>, Option<Arc<BlendEdge>>),
     /// A corner face where three or more blends meet.
     Corner,
@@ -95,6 +95,30 @@ pub enum BlendKind {
 }
 
 impl BlendKind {
+    /// The call that built the blend, [`BlendCall::UNKNOWN`] where a section records none; none for a corner face and
+    /// an end face, which go with the blends they join.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Law};
+    /// use pm_topology::{BlendCall, BlendKind};
+    ///
+    /// let round = Arc::new(BlendSection::circular(Law::Constant(1.0)));
+    /// assert_eq!(BlendKind::Section(round, None).call(), Some(BlendCall::UNKNOWN));
+    /// assert_eq!(BlendKind::Corner.call(), None);
+    /// ```
+    pub fn call(&self) -> Option<BlendCall> {
+        match self {
+            BlendKind::Section(_, edge) => Some(edge.as_ref().map_or(BlendCall::UNKNOWN, |edge| edge.call())),
+            BlendKind::Corner | BlendKind::End => None,
+        }
+    }
+
     /// The same blend read the other way along its edge: what a reversal of the orientation of its face makes of it.
     /// A section exchanges its sides ([`BlendSection::swapped`]) and so does the record of the faces of its edge
     /// ([`BlendEdge::swapped`]); a corner and an end have no sides and stay.
@@ -108,11 +132,12 @@ impl BlendKind {
     ///
     /// use pm_geometry::{BlendSection, Law};
     /// use pm_naming::{Name, Token};
-    /// use pm_topology::{BlendEdge, BlendKind, BlendSide};
+    /// use pm_topology::{BlendCall, BlendEdge, BlendKind, BlendSide};
     ///
     /// let named = |n| Name::numbered(None, Token::Side, n);
     /// let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
-    /// let blend = BlendKind::Section(chamfer, Some(Arc::new(BlendEdge::new(named(1), named(2)))));
+    /// let edge = BlendEdge::new(named(1), named(2), BlendCall::UNKNOWN);
+    /// let blend = BlendKind::Section(chamfer, Some(Arc::new(edge)));
     /// let Some(BlendKind::Section(section, Some(edge))) = Some(blend.swapped()) else { panic!("a section") };
     /// assert_eq!(section.constant_offsets(), Some([2.0, 1.0]));
     /// assert_eq!(edge.face(BlendSide::Left), &named(2));
@@ -131,36 +156,157 @@ impl BlendKind {
     }
 }
 
-/// The two faces of the edge a blend was built for, by their names, on the sides of the blend on which they lie
-/// ([`BlendSide`]): what a band is the blend of, whatever faces its ball touched on the way (it may run over a smooth
-/// edge onto a face its edge never reaches, roll along a cliff edge, or be cut along its length by a third face). Set by
-/// the operation that builds the blend; a renaming of the faces of a body renames the record with them
-/// ([`BlendEdge::renamed`]).
+/// The treatment of a corner at which all edges are blended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CornerStyle {
+    /// A corner face, G1 to all neighbours: a sphere where one fits.
+    Smooth,
+    /// The blends cut each other pairwise, the corner stays sharp.
+    Mitre,
+}
+
+/// The order of the two rounds where chains of different convexity meet at a vertex or their strips overlap: a corner
+/// of mixed convexity has no unique result, and the order decides it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MixedOrder {
+    /// At a vertex with three blended edges first the one of the deviating convexity (the single concave edge at the
+    /// corner of a box, the single convex edge at the foot of a web); where vertices disagree or none has a
+    /// minority, as [`MixedOrder::ConvexFirst`]. A missing closure or an unresolved section at a
+    /// mixed corner allows the other order on the same sharp Edges. A proven size limit stands.
+    #[default]
+    MinorityFirst,
+    /// The convex chains first.
+    ConvexFirst,
+    /// The concave chains first.
+    ConcaveFirst,
+}
+
+impl MixedOrder {
+    /// Whether the convex chains go first where no vertex has a minority: for every order but
+    /// [`MixedOrder::ConcaveFirst`].
+    pub fn convex_first(self) -> bool {
+        self != MixedOrder::ConcaveFirst
+    }
+}
+
+/// The allowed resolutions of an overflow of a contact curve over an edge of its support.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OverflowPolicy {
+    /// Cliff edge allowed: the ball rolls along the overflowed edge, which stays.
+    pub cliff: bool,
+    /// Notch allowed: the blend runs on along the continuation of its support, and the face behind the edge grows or
+    /// shrinks up to it.
+    pub notch: bool,
+    /// Every overflowed edge stays, whatever its convexity: the cliff edge comes before the notch. Where none can be
+    /// built the blend notches if `notch` allows it, and fails otherwise. The end of a
+    /// chain is no overflowed edge: the faces there end the blend, as without this option.
+    pub keep: bool,
+    /// Also a smooth edge to an older round of the opposite convexity stays, onto which the ball could roll on. For the
+    /// caller whose blend does not close with the ball on that round.
+    pub keep_before_rounds: bool,
+}
+
+impl OverflowPolicy {
+    /// Cliff edges and notches allowed, no edge kept.
+    pub const BOTH: OverflowPolicy = OverflowPolicy {
+        cliff: true,
+        notch: true,
+        keep: false,
+        keep_before_rounds: false,
+    };
+}
+
+impl Default for OverflowPolicy {
+    /// [`OverflowPolicy::BOTH`].
+    fn default() -> OverflowPolicy {
+        OverflowPolicy::BOTH
+    }
+}
+
+/// The call of the blend that built a blend face: which blends were built together, when, and how they were to end
+/// where they meet each other and the edges of their supports. With the cross section and the edge it is what the blend
+/// was asked for, so that blends taken out of a body are built again as they were: the blends of one call together, the
+/// calls in their order.
+///
+/// Invariant: a blend that stands on another blend has a number at least as high as that one; equal numbers there are
+/// two rounds of one call. The blend gives a call the number after the highest in its body. Bodies united later may
+/// hold different calls of one number, which their other fields tell apart where they differ.
+///
+/// # Cost
+/// 12 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BlendCall {
+    /// The place of the call among the calls that built the blends of its body, in the order they built them, from 1;
+    /// 0 for a blend whose call is not known ([`BlendCall::UNKNOWN`]).
+    pub number: u32,
+    /// The treatment of a corner where all edges are blended, as given; empty for the default of the cross section.
+    pub corner: Option<CornerStyle>,
+    /// The allowed resolutions of an overflow over a sharp edge, as given.
+    pub overflow: OverflowPolicy,
+    /// The order of the chains of different convexity: the one in which the call built them in two rounds, as given
+    /// where one round built them all.
+    pub order: MixedOrder,
+}
+
+impl BlendCall {
+    /// The call of a blend that records none: a reading of a face, or a record a renaming dropped. Blends of it are
+    /// not known to be of one call.
+    pub const UNKNOWN: BlendCall = BlendCall {
+        number: 0,
+        corner: None,
+        overflow: OverflowPolicy::BOTH,
+        order: MixedOrder::MinorityFirst,
+    };
+}
+
+/// The edge a blend was built for and the call that built it. The edge by the names of its two faces, on the sides of
+/// the blend on which they lie ([`BlendSide`]): what a band is the blend of, whatever faces its ball touched on the way
+/// (it may run over a smooth edge onto a face its edge never reaches, roll along a cliff edge, or be cut along its
+/// length by a third face). Set by the operation that builds the blend; a renaming of the faces of a body renames the
+/// record with them ([`BlendEdge::renamed`]).
 ///
 /// Invariant: two names, one per side. Established by [`BlendEdge::new`].
 ///
 /// # Cost
-/// Two names, shared by the faces of one record.
+/// Two names, shared by the faces of one record, and a [`BlendCall`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlendEdge {
     /// The face on the left and the one on the right of the direction in which the section of the blend reads.
     faces: [Name; 2],
+    /// The call that built the blend.
+    call: BlendCall,
 }
 
 impl BlendEdge {
-    /// The record of the faces `left` and `right` of the edge of a blend, on its left and its right side.
+    /// The record of the faces `left` and `right` of the edge of a blend, on its left and its right side, built by
+    /// `call`.
     ///
     /// # Examples
     /// ```
     /// use pm_naming::{Name, Token};
-    /// use pm_topology::{BlendEdge, BlendSide};
+    /// use pm_topology::{BlendCall, BlendEdge, BlendSide, CornerStyle, MixedOrder, OverflowPolicy};
     ///
     /// let (top, side) = (Name::numbered(None, Token::Side, 1), Name::numbered(None, Token::Side, 2));
-    /// let edge = BlendEdge::new(top.clone(), side.clone());
+    /// let call = BlendCall {
+    ///     number: 1,
+    ///     corner: Some(CornerStyle::Mitre),
+    ///     overflow: OverflowPolicy::default(),
+    ///     order: MixedOrder::MinorityFirst,
+    /// };
+    /// let edge = BlendEdge::new(top.clone(), side.clone(), call);
     /// assert_eq!((edge.face(BlendSide::Left), edge.face(BlendSide::Right)), (&top, &side));
+    /// assert_eq!(edge.call(), call);
     /// ```
-    pub fn new(left: Name, right: Name) -> BlendEdge {
-        BlendEdge { faces: [left, right] }
+    pub fn new(left: Name, right: Name, call: BlendCall) -> BlendEdge {
+        BlendEdge {
+            faces: [left, right],
+            call,
+        }
+    }
+
+    /// The call that built the blend.
+    pub fn call(&self) -> BlendCall {
+        self.call
     }
 
     /// The name of the face of the edge on `side`.
@@ -181,7 +327,7 @@ impl BlendEdge {
     /// O(1), two names shared.
     pub fn swapped(&self) -> BlendEdge {
         let [left, right] = self.faces.clone();
-        BlendEdge::new(right, left)
+        BlendEdge::new(right, left, self.call)
     }
 
     /// The record with each face renamed by `rename`, the new name of the face of each name; empty where `rename` has
@@ -191,7 +337,11 @@ impl BlendEdge {
     /// # Cost
     /// Two calls of `rename`.
     pub fn renamed(&self, rename: impl Fn(&Name) -> Option<Name>) -> Option<BlendEdge> {
-        Some(BlendEdge::new(rename(&self.faces[0])?, rename(&self.faces[1])?))
+        Some(BlendEdge::new(
+            rename(&self.faces[0])?,
+            rename(&self.faces[1])?,
+            self.call,
+        ))
     }
 
     /// The renaming that `renamed` gives per face, (old name, new name), as a function of the old name: the new name
