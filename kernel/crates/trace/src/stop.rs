@@ -4,7 +4,7 @@
 //!
 //! The token hangs on the thread, as the recording does: every layer down to numerics passes a check, and a parameter
 //! would appear in every signature of every layer. It is installed by [`Stop::run`] and handed to the threads of the
-//! pool by the pool itself, with each task, so that a task always checks the token of the request it belongs to.
+//! pool by the pool itself, with each phase, so that a helper checks the token of the request it works for.
 //!
 //! Whoever calls [`Stop::run`] discards what a stopped body computed, so the code between a check and that call needs
 //! no more unwind safety than a bug already requires of it: a lock a check can run under takes the lock past its
@@ -93,7 +93,7 @@ pub struct Stopped;
 pub enum Stop {}
 
 impl Stop {
-    /// Runs `body` with `token` as the token of this thread and of the tasks it hands to the pool, and restores the
+    /// Runs `body` with `token` as the token of this thread and of the helpers its phases call, and restores the
     /// token that was installed before afterwards, also when `body` unwinds.
     ///
     /// `body` need not be unwind safe: the caller discards what it changed when it was stopped, as the boundary of a
@@ -149,11 +149,10 @@ fn check_token() {
     }
 }
 
-/// The token of this thread, to hand to the tasks it gives the pool. Not in WebAssembly, which has no pool.
+/// The token of this thread, to hand to the helpers its phases call.
 ///
 /// # Cost
 /// A clone of the token, if there is one.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn current() -> Option<StopToken> {
     TOKEN.with(|token| {
         let installed = token.take();
@@ -164,8 +163,7 @@ pub(crate) fn current() -> Option<StopToken> {
 }
 
 /// Runs `body` with `token` as the token of this thread and restores the one before afterwards, also when `body`
-/// unwinds. For the pool, which runs a task for the request that handed it over; not in WebAssembly, which has none.
-#[cfg(not(target_arch = "wasm32"))]
+/// unwinds. For the pool, whose threads work for the request that called them.
 pub(crate) fn within<T>(token: Option<StopToken>, body: impl FnOnce() -> T) -> T {
     let _installed = Installed::enter(token);
     body()
@@ -277,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn every_task_of_the_pool_carries_the_token_of_its_request() {
+    fn every_thread_of_the_pool_carries_the_token_of_the_request_that_called_it() {
         let items: Vec<u32> = (0..256).collect();
         let token = StopToken::new();
         let shares = |installed: Option<StopToken>| installed.is_some_and(|t| Arc::ptr_eq(&t.0, &token.0));

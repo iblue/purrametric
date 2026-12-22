@@ -71,6 +71,10 @@ const GAUSS_WEIGHTS: [f64; 4] = [
 /// Number of nodes of the Kronrod rule.
 const KRONROD_POINTS: usize = 2 * KRONROD_NODES.len() - 1;
 
+/// The most columns, and the most nodes of a column, in one block of [`Quadrature::integrate_columns`]: those of the
+/// Kronrod rule.
+pub const BLOCK_NODES: usize = KRONROD_POINTS;
+
 /// The entries of [`KRONROD_NODES`] that, with their mirror images, are the nodes of the lower rule that estimates the
 /// error of the Gauss rule ([`LOWER_WEIGHTS`]): 0, ±0.7415 and ±0.9491, five of the seven Gauss nodes.
 const LOWER_ENTRIES: [usize; 3] = [1, 3, 7];
@@ -362,6 +366,7 @@ impl Quadrature {
         adapt(
             [(a, b)],
             target.into(),
+            QUADRATURE_MAX_INTERVALS,
             |&(lo, hi), stage, sums| {
                 let (half, mid) = ((hi - lo) * 0.5, lo + (hi - lo) * 0.5);
                 let mut added = Sums::ZERO;
@@ -478,16 +483,93 @@ impl Quadrature {
         region: Box2,
         target: impl Into<QuadratureTarget>,
     ) -> Result<T, SolveError> {
-        assert!(
-            !region.is_empty() && region.is_finite(),
-            "integration over a non-empty, finite rectangle"
-        );
-        adapt(
-            [region],
-            target.into(),
-            |cell, stage, sums| tensor_rule(&mut f, cell, stage, sums),
-            Box2::quarters,
+        Quadrature::integrate_columns(
+            |_, xs, ys, values| point_by_point(&mut f, xs, ys, values),
+            &[region],
+            None,
+            QUADRATURE_MAX_INTERVALS,
+            target,
         )
+    }
+
+    /// The sum of the integrals over the rectangles `cells`, each of an integrand of its own, evaluated by blocks of
+    /// columns: the nodes of a rule on a rectangle lie on lines of one x, and an integrand that does part of its work
+    /// per x (a surface at one u) does it once per line. The rectangles are integrated together with the nested rules
+    /// of [`Quadrature::integrate_2d`]: refined until the error estimates of all of them sum to at most what `target`
+    /// allows. E.g. the integral over a face, whose cells are the columns below the pieces of its boundary.
+    ///
+    /// # Parameters
+    /// - `block`: `block(k, xs, ys, values)` writes the value of the integrand of `cells[k]` at (`xs[i]`, `ys[j]`) to
+    ///   `values[i · ys.len() + j]`. At most [`BLOCK_NODES`] xs and as many ys at a time.
+    /// - `cells`: the rectangles.
+    /// - `degree`: where every integrand is a polynomial in y, a bound of its degree: the columns are then integrated by
+    ///   the Gauss–Legendre rule with the fewest nodes exact for it, and only the xs are refined.
+    /// - `most`: the most cells made by subdividing, per rectangle.
+    /// - `target`: what the integral has to reach.
+    ///
+    /// # Returns
+    /// The integral; 0 without a rectangle.
+    ///
+    /// # Preconditions
+    /// Every rectangle is non-empty and finite; `degree` is at most [`COLUMN_EXACT_DEGREE`].
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if more cells would be needed than `most` allows, or if an error estimate is NaN.
+    ///
+    /// # Cost
+    /// Per cell a block of 7 columns of 7 nodes, two more of together 176 nodes for one taken on by the Kronrod rule;
+    /// with a `degree` d 7 columns of ⌊d / 2⌋ + 1 nodes, and 8 more. A queue of the cells; with a `degree` the rule once
+    /// ([`gauss_legendre`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box2, Quadrature, Vec2};
+    ///
+    /// // sin x · y² over [0, 1] × [0, 1] and over [1, 2] × [0, 1], the sine once per column: (1 − cos 2) / 3.
+    /// let cells = [0.0, 1.0].map(|x| Box2::new(Vec2::new(x, 0.0), Vec2::new(x + 1.0, 1.0)));
+    /// let block = |_: usize, xs: &[f64], ys: &[f64], values: &mut [f64]| {
+    ///     for (row, x) in values.chunks_mut(ys.len()).zip(xs) {
+    ///         let sine = pm_numerics::sin(*x);
+    ///         row.iter_mut().zip(ys).for_each(|(value, y)| *value = sine * y * y);
+    ///     }
+    /// };
+    /// let exact = (1.0 - pm_numerics::cos(2.0)) / 3.0;
+    /// for degree in [None, Some(2)] {
+    ///     let integral = Quadrature::integrate_columns(block, &cells, degree, 100, 1e-12).expect("converges");
+    ///     assert!((integral - exact).abs() < 1e-12);
+    /// }
+    /// ```
+    pub fn integrate_columns<T: Integrand>(
+        mut block: impl FnMut(usize, &[f64], &[f64], &mut [T]),
+        cells: &[Box2],
+        degree: Option<usize>,
+        most: usize,
+        target: impl Into<QuadratureTarget>,
+    ) -> Result<T, SolveError> {
+        assert!(
+            cells.iter().all(|cell| !cell.is_empty() && cell.is_finite()),
+            "integration over non-empty, finite rectangles"
+        );
+        let mut rule = match degree {
+            None => TensorRule::nested(),
+            Some(degree) => TensorRule::exact_across(degree),
+        };
+        let first = cells.iter().copied().enumerate();
+        let add = |&(k, cell): &(usize, Box2), stage: Stage, sums: &mut Sums<T>| {
+            rule.add(&mut |xs, ys, values| block(k, xs, ys, values), &cell, stage, sums);
+        };
+        match degree {
+            None => adapt(first, target.into(), most, add, |&(k, cell)| {
+                cell.quarters().map(|quarter| (k, quarter))
+            }),
+            Some(_) => adapt(first, target.into(), most, add, |&(k, cell)| {
+                let middle = cell.center().x;
+                [
+                    (k, Box2::new(cell.min, Vec2::new(middle, cell.max.y))),
+                    (k, Box2::new(Vec2::new(middle, cell.min.y), cell.max)),
+                ]
+            }),
+        }
     }
 
     /// The integral of `f` over the triangle a, b, c, with the sign of its orientation: negative if a, b, c run
@@ -592,17 +674,20 @@ fn integrate_triangles<T: Integrand>(
             Vec2::double_area(a, b, c) != 0.0
         })
         .collect();
+    let mut rule = TensorRule::nested();
     adapt(
         solid.iter().map(|&k| (k, square)),
         target,
+        QUADRATURE_MAX_INTERVALS,
         |&(k, cell), stage, sums| {
             let [a, b, c] = triangles[k];
             let (ab, bc, double_area) = (b - a, c - b, Vec2::double_area(a, b, c));
-            tensor_rule(
-                &mut |xi, eta| {
-                    let p = a + (ab + bc * eta) * xi;
-                    f(p.x, p.y).times(double_area * xi)
-                },
+            let mut mapped = |xi: f64, eta: f64| {
+                let p = a + (ab + bc * eta) * xi;
+                f(p.x, p.y).times(double_area * xi)
+            };
+            rule.add(
+                &mut |xs, ys, values| point_by_point(&mut mapped, xs, ys, values),
                 &cell,
                 stage,
                 sums,
@@ -612,29 +697,117 @@ fn integrate_triangles<T: Integrand>(
     )
 }
 
-/// Adds to `sums` the values of `f` at the nodes of the tensor products of the nested rules over `cell` that `stage`
-/// evaluates and no earlier stage did: at the stage of the Gauss rule the 49 nodes on which both coordinates are Gauss
-/// nodes, at that of the Kronrod rule the 176 others.
-fn tensor_rule<T: Integrand>(f: &mut impl FnMut(f64, f64) -> T, cell: &Box2, stage: Stage, sums: &mut Sums<T>) {
-    let half = (cell.max - cell.min) * 0.5;
-    let mid = cell.center();
-    let mut added = Sums::ZERO;
-    for nx in &NESTED_RULE {
-        for ny in &NESTED_RULE {
-            // A node of the product is a Gauss node exactly where both of its coordinates are.
-            let at = if nx.stage == Stage::Gauss && ny.stage == Stage::Gauss {
-                Stage::Gauss
-            } else {
-                Stage::Kronrod
-            };
-            if at != stage {
-                continue;
-            }
-            let v = f(mid.x + half.x * nx.x, mid.y + half.y * ny.x);
-            added.add(v, (nx.lower * ny.lower, nx.gauss * ny.gauss, nx.kronrod * ny.kronrod));
+/// Writes the value of `f` at (`xs[i]`, `ys[j]`) to `values[i · ys.len() + j]`: a block of
+/// [`Quadrature::integrate_columns`] for an integrand that shares nothing between its nodes.
+fn point_by_point<T>(f: &mut impl FnMut(f64, f64) -> T, xs: &[f64], ys: &[f64], values: &mut [T]) {
+    for (row, &x) in values.chunks_mut(ys.len()).zip(xs) {
+        for (value, &y) in row.iter_mut().zip(ys) {
+            *value = f(x, y);
         }
     }
-    *sums = sums.plus_scaled(added, half.x * half.y);
+}
+
+/// The highest degree of a polynomial in y for which [`Quadrature::integrate_columns`] takes an exact rule across: that
+/// of the Gauss–Legendre rule with [`BLOCK_NODES`] nodes.
+pub const COLUMN_EXACT_DEGREE: usize = 2 * BLOCK_NODES - 1;
+
+/// The tensor product of the nested rules in x with a rule in y, evaluated by blocks of columns
+/// ([`Quadrature::integrate_columns`]).
+///
+/// Invariant: `across` holds the nodes of the rule in y, at most [`KRONROD_POINTS`]; `values` has room for a block of
+/// that many rows. Established by [`TensorRule::nested`] and [`TensorRule::exact_across`].
+struct TensorRule<T> {
+    across: Vec<Node>,
+    values: Vec<T>,
+}
+
+impl<T: Integrand> TensorRule<T> {
+    /// The nested rules in both directions.
+    fn nested() -> TensorRule<T> {
+        TensorRule::new(NESTED_RULE.to_vec())
+    }
+
+    /// In y the Gauss–Legendre rule exact for polynomials of degree `degree`. Its nodes are those of nested rules that
+    /// agree: each has its weight in all three, so that no error is estimated across, and all are evaluated at the
+    /// first stage.
+    ///
+    /// # Preconditions
+    /// `degree` ≤ [`COLUMN_EXACT_DEGREE`].
+    fn exact_across(degree: usize) -> TensorRule<T> {
+        assert!(
+            degree <= COLUMN_EXACT_DEGREE,
+            "an exact rule across is known up to the degree {COLUMN_EXACT_DEGREE}, asked for {degree}"
+        );
+        let (nodes, weights) = gauss_legendre(degree / 2 + 1);
+        let node = |(x, weight): (f64, f64)| Node {
+            x,
+            kronrod: weight,
+            gauss: weight,
+            lower: weight,
+            stage: Stage::Gauss,
+        };
+        TensorRule::new(nodes.into_iter().zip(weights).map(node).collect())
+    }
+
+    fn new(across: Vec<Node>) -> TensorRule<T> {
+        let values = vec![T::ZERO; KRONROD_POINTS * across.len()];
+        TensorRule { across, values }
+    }
+
+    /// Adds to `sums` the values at the nodes over `cell` that `stage` evaluates and no earlier stage did. With the
+    /// nested rules in both directions these are, at the stage of the Gauss rule, the 49 nodes on which both coordinates
+    /// are Gauss nodes, and at that of the Kronrod rule the 176 others: the new nodes of the columns of the Gauss rule,
+    /// and the new columns.
+    fn add(&mut self, block: &mut impl FnMut(&[f64], &[f64], &mut [T]), cell: &Box2, stage: Stage, sums: &mut Sums<T>) {
+        let mut added = Sums::ZERO;
+        match stage {
+            Stage::Gauss => self.add_block(block, cell, Stage::Gauss, Some(Stage::Gauss), &mut added),
+            Stage::Kronrod => {
+                self.add_block(block, cell, Stage::Gauss, Some(Stage::Kronrod), &mut added);
+                self.add_block(block, cell, Stage::Kronrod, None, &mut added);
+            }
+        }
+        let half = (cell.max - cell.min) * 0.5;
+        *sums = sums.plus_scaled(added, half.x * half.y);
+    }
+
+    /// Adds to `added` the weighted values at the nodes over `cell` in the columns of the stage `columns` and the rows of
+    /// the stage `rows`, or all rows; nothing where the rule in y has no such row.
+    fn add_block(
+        &mut self,
+        block: &mut impl FnMut(&[f64], &[f64], &mut [T]),
+        cell: &Box2,
+        columns: Stage,
+        rows: Option<Stage>,
+        added: &mut Sums<T>,
+    ) {
+        let (half, mid) = ((cell.max - cell.min) * 0.5, cell.center());
+        let of_columns = |node: &&Node| node.stage == columns;
+        let of_rows = |node: &&Node| rows.is_none_or(|stage| node.stage == stage);
+        let (mut xs, mut ys) = ([0.0; KRONROD_POINTS], [0.0; KRONROD_POINTS]);
+        let (mut n, mut m) = (0, 0);
+        for node in NESTED_RULE.iter().filter(of_columns) {
+            xs[n] = mid.x + half.x * node.x;
+            n += 1;
+        }
+        for node in self.across.iter().filter(of_rows) {
+            ys[m] = mid.y + half.y * node.x;
+            m += 1;
+        }
+        if m == 0 {
+            return;
+        }
+        let values = &mut self.values[..n * m];
+        block(&xs[..n], &ys[..m], values);
+        for (nx, row) in NESTED_RULE.iter().filter(of_columns).zip(values.chunks(m)) {
+            for (ny, &value) in self.across.iter().filter(of_rows).zip(row) {
+                added.add(
+                    value,
+                    (nx.lower * ny.lower, nx.gauss * ny.gauss, nx.kronrod * ny.kronrod),
+                );
+            }
+        }
+    }
 }
 
 /// A piece of an adaptive integration at its stage of the nested rules, with the sums of its nodes so far, the
@@ -686,8 +859,8 @@ impl<P, T> Ord for Estimate<P, T> {
 /// in inverse proportion to the target instead of to its square root along a line.
 ///
 /// # Errors
-/// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] pieces per piece of `first` would be made by
-/// subdividing, or if an error estimate is NaN.
+/// [`SolveError::NotConverged`] if more than `most` pieces per piece of `first` would be made by subdividing, or if an
+/// error estimate is NaN.
 ///
 /// # Cost
 /// One `add` per piece and stage; a queue of the pieces. The sums of the estimates and of the integrals are kept as
@@ -696,6 +869,7 @@ impl<P, T> Ord for Estimate<P, T> {
 fn adapt<P, T: Integrand, S: IntoIterator<Item = P>>(
     first: impl IntoIterator<Item = P>,
     target: QuadratureTarget,
+    most: usize,
     mut add: impl FnMut(&P, Stage, &mut Sums<T>),
     split: impl Fn(&P) -> S,
 ) -> Result<T, SolveError> {
@@ -732,7 +906,7 @@ fn adapt<P, T: Integrand, S: IntoIterator<Item = P>>(
     for piece in first {
         queue.push(evaluate(piece, Stage::Gauss, Sums::ZERO, fresh())?);
     }
-    let budget = QUADRATURE_MAX_INTERVALS * queue.len();
+    let budget = most * queue.len();
     let (mut error, mut integral) = sums(&queue);
     let mut subdivided = 0;
     loop {
@@ -1059,6 +1233,86 @@ mod tests {
     fn a_singularity_does_not_converge() {
         let r = Quadrature::integrate(|x: f64| 1.0 / x, 0.0, 1.0, 1e-9);
         assert_eq!(r, Err(SolveError::NotConverged));
+    }
+
+    /// The value of `f` at every node of a block, and how many columns and nodes were asked for, added to `asked`.
+    fn block_of<'a>(
+        f: impl Fn(f64, f64) -> f64 + 'a,
+        asked: &'a std::cell::Cell<(usize, usize)>,
+    ) -> impl FnMut(usize, &[f64], &[f64], &mut [f64]) + 'a {
+        move |_, xs, ys, values| {
+            assert_eq!(values.len(), xs.len() * ys.len());
+            asked.set((asked.get().0 + xs.len(), asked.get().1 + values.len()));
+            for (row, &x) in values.chunks_mut(ys.len()).zip(xs) {
+                row.iter_mut().zip(ys).for_each(|(value, &y)| *value = f(x, y));
+            }
+        }
+    }
+
+    #[test]
+    fn columns_give_what_the_rectangles_give_one_by_one() {
+        let asked = std::cell::Cell::new((0, 0));
+        let cells = [
+            Box2::new(Vec2::ZERO, Vec2::new(1.0, 2.0)),
+            Box2::new(Vec2::new(1.0, -1.0), Vec2::new(1.5, 0.0)),
+        ];
+        let f = |x: f64, y: f64| exp(x) * sin(3.0 * y);
+        let one_by_one: f64 = cells
+            .iter()
+            .map(|&cell| Quadrature::integrate_2d(f, cell, 1e-13).expect("converges"))
+            .sum();
+        let together = |degree| {
+            asked.set((0, 0));
+            Quadrature::integrate_columns(block_of(f, &asked), &cells, degree, 100, 1e-12).expect("converges")
+        };
+        assert!((together(None) - one_by_one).abs() < 1e-12);
+        // No polynomial, but a rule across of enough nodes gives it too.
+        assert!((together(Some(COLUMN_EXACT_DEGREE)) - one_by_one).abs() < 1e-12);
+        assert_eq!(asked.get().1, asked.get().0 * KRONROD_POINTS);
+        // Every rectangle has an integrand of its own.
+        let numbered = |k: usize, _: &[f64], _: &[f64], values: &mut [f64]| values.fill(k as f64);
+        let weighted = Quadrature::integrate_columns(numbered, &cells, Some(0), 1, 1e-12).expect("constant");
+        assert!((weighted - 0.5).abs() < 1e-15);
+        assert_eq!(Quadrature::integrate_columns(numbered, &[], None, 1, 1e-12), Ok(0.0));
+    }
+
+    #[test]
+    fn a_polynomial_across_takes_the_fewest_nodes_per_column() {
+        let asked = std::cell::Cell::new((0, 0));
+        let square = [Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))];
+        for (degree, nodes) in [(0, 1), (1, 1), (2, 2), (3, 2), (4, 3), (29, 15)] {
+            // x y^d over the unit square: 1 / (2 (d + 1)).
+            let f = |x: f64, y: f64| x * (0..degree).fold(1.0, |power, _| power * y);
+            asked.set((0, 0));
+            let integral = Quadrature::integrate_columns(block_of(f, &asked), &square, Some(degree), 1, 1e-14);
+            assert!(
+                (integral.expect("exact") - 0.5 / (degree + 1) as f64).abs() < 1e-15,
+                "degree {degree}"
+            );
+            assert_eq!(asked.get(), (7, 7 * nodes), "degree {degree}");
+        }
+        // The nested rules take 7 nodes across, and a rough integrand along x halves the cells along x alone.
+        asked.set((0, 0));
+        Quadrature::integrate_columns(block_of(|x, y| x * y, &asked), &square, None, 1, 1e-14).expect("exact");
+        assert_eq!(asked.get(), (7, 49));
+        let kink = |x: f64, _: f64| (x - 0.3).abs();
+        asked.set((0, 0));
+        let integral = Quadrature::integrate_columns(block_of(kink, &asked), &square, Some(0), 100, 1e-9);
+        assert!((integral.expect("converges") - 0.29).abs() <= 1e-9);
+        assert_eq!(asked.get().0, asked.get().1);
+    }
+
+    #[test]
+    fn columns_stop_at_the_most_cells_asked_for() {
+        let asked = std::cell::Cell::new((0, 0));
+        let square = [Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))];
+        let kink = |x: f64, y: f64| (x + y - 0.7).abs();
+        let given_up = Quadrature::integrate_columns(block_of(kink, &asked), &square, None, 8, 1e-12);
+        assert_eq!(given_up, Err(SolveError::NotConverged));
+        // The first cell and eight more, each of at most 15 × 15 nodes.
+        assert!(asked.get().1 <= 9 * KRONROD_POINTS * KRONROD_POINTS);
+        let nan = Quadrature::integrate_columns(block_of(|_, _| f64::NAN, &asked), &square, None, 8, 1e-12);
+        assert_eq!(nan, Err(SolveError::NotConverged));
     }
 
     #[test]

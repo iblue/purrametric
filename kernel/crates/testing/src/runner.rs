@@ -2,13 +2,23 @@
 //! what the test expects, forms the snapshot, compares it with the approved one and approves changes.
 //!
 //! A test runs its part three times: with the trace at `Spans` (its counters are the result's), at `Off` (its times
-//! are the result's, measured per feature) and at `Full`. All three must give the same shape: the same bodies with
-//! every vertex within [`SHAPE_DISTANCE`] of its counterpart, because the trace must not influence a result. Times
-//! are not kept in the snapshot, which would change with every run: they are judged against the budget of the test,
-//! checked only where the run asks for it ([`Timing::Checked`]), and reported (see [`crate::Budget`]).
+//! are the result's, measured per feature) and at `Full` with the check of the index of names ([`Part::set_index_check`]:
+//! every lookup of a face, an edge or a vertex is compared with relating the reference to every object of that kind, and
+//! an object the index left out fails the feature as a bug). All three must give the same shape behind every feature:
+//! the same bodies with every vertex within [`SHAPE_DISTANCE`] of its counterpart, because neither the trace nor the check
+//! may influence a result. Times are not kept in the snapshot, which would change with every run: they are judged against
+//! the budget of the test, checked only where the run asks for it ([`Timing::Checked`]), and reported (see
+//! [`crate::Budget`]).
 //!
 //! A run over many tests spreads them over threads ([`TestRunner::with_jobs`]), a test on one thread from its start
 //! to its end. The verdicts do not depend on it; the times do, so a run that checks times runs one test at a time.
+//!
+//! **What several parts begin with.** The parts of many tests begin with the same features (a part of a report, and what
+//! was tried on it). A regeneration is a function of the features, so what a feature gives after the same features is
+//! the same in each of them, at every level of the trace: in a run over many tests one of them compares its three runs
+//! ([`Covered`]). Every other test runs the feature once, for its counters, and goes on from there without the trace
+//! and with all of it. So every feature of every part, on every state it is applied to, runs at all three levels and is
+//! compared behind it. A test that budgets a time runs all its features itself.
 //!
 //! **Everything is compared within a tolerance.** Counts, names and outcomes are exact; every measured figure may
 //! deviate:
@@ -21,8 +31,9 @@
 //! | a counter of a feature | [`COUNTER_TOLERANCE`] of it to either side, at least [`COUNTER_SLACK`] counts |
 //! | two runs of one part | [`SHAPE_DISTANCE`] per vertex |
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,9 +41,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pm_analysis::MeasureError;
 use pm_analysis::prelude::*;
 use pm_api::errors::error_view;
-use pm_api::file::{OpenedPart, read_part, write_bug};
+use pm_api::file::{OpenedPart, read_part, write_bug, write_feature};
 use pm_api::names::NameTable;
-use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
+use pm_api::{BugFile, BugId, BugSink, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
 use pm_geometric_algorithms::Flattening;
@@ -102,8 +113,6 @@ pub struct TestRunner {
     bugs: PathBuf,
     timing: Timing,
     jobs: usize,
-    /// Whether every part regenerates with the check of the index of names ([`TestRunner::with_index_check`]).
-    checks_index: bool,
 }
 
 /// The records of the trace of one regeneration.
@@ -158,6 +167,9 @@ struct Regenerated {
     records: Vec<TraceRecord>,
 }
 
+/// A regeneration with the time of every feature it computed.
+type Timed = (Regenerated, Vec<FeatureTime>);
+
 impl TestRunner {
     /// A runner of the tests below `parts` that judges their times by `timing` and runs one test at a time;
     /// reproduction files of bugs go to the temporary directory of the system.
@@ -167,7 +179,6 @@ impl TestRunner {
             bugs: std::env::temp_dir().join(BUG_DIRECTORY),
             timing,
             jobs: 1,
-            checks_index: false,
         }
     }
 
@@ -200,17 +211,6 @@ impl TestRunner {
         self.jobs
     }
 
-    /// The same runner, regenerating every part with the check of the index of names ([`Part::set_index_check`]):
-    /// every lookup of a face, an edge or a vertex is compared with relating the reference to every object of that
-    /// kind, and an object the index left out fails the feature as a bug (`Internal.Inconsistent`). The models and the
-    /// counters are those of the plain run; it costs a relation per object and lookup.
-    pub fn with_index_check(self) -> TestRunner {
-        TestRunner {
-            checks_index: true,
-            ..self
-        }
-    }
-
     /// How the runner judges the times of its tests.
     pub fn timing(&self) -> Timing {
         self.timing
@@ -222,7 +222,10 @@ impl TestRunner {
     }
 
     /// Runs every part test and every test of an intersection that matches `filters` (see [`PartTest::matches`]),
-    /// [`TestRunner::jobs`] of them at a time; the results of each kind in the order of their names.
+    /// [`TestRunner::jobs`] of them at a time; the results of each kind in the order of their names. A feature that
+    /// several of the parts begin with is compared at the three levels of the trace by one of the tests (see the
+    /// module), which reports its time; where the run checks times, by each. The dearest tests start first
+    /// ([`TestRunner::dearest_first`]).
     pub fn run_all(
         &self,
         tests: &[PartTest],
@@ -230,19 +233,63 @@ impl TestRunner {
         filters: &[String],
     ) -> PartTestReport {
         let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
+        // The time of a feature is that of the test it belongs to: a run that checks times computes it in each.
+        let covered = match self.timing {
+            Timing::Reported => Some(Covered::default()),
+            Timing::Checked => None,
+        };
+        let order = self.dearest_first(&matching);
+        let mut results = in_parallel(&order, self.jobs, |&k| {
+            (k, self.run_among(matching[k], covered.as_ref()))
+        });
+        results.sort_by_key(|&(k, _)| k);
         PartTestReport {
-            tests: in_parallel(&matching, self.jobs, |test| self.run(test)),
+            tests: results.into_iter().map(|(_, result)| result).collect(),
             intersections: self.run_intersections(intersections, filters),
         }
     }
 
-    /// Builds the part of the test, checks validity, that the trace changes nothing, the expectations and the budget,
-    /// forms the snapshot and compares it with the approved one.
+    /// The places of `tests` in the order in which a run starts them: the dearest first, so that no long test is left to
+    /// run alone at the end, when the other threads have nothing to do any more. How dear a test is its approved snapshot
+    /// tells, by the evaluations of surfaces and curves its features count; a test without one may be as dear as any and
+    /// comes before them. As dear ones in the order given.
+    ///
+    /// # Cost
+    /// Reading the snapshot of every test.
+    fn dearest_first(&self, tests: &[&PartTest]) -> Vec<usize> {
+        let evaluations = |test: &PartTest| -> u64 {
+            let Ok(Some(snapshot)) = approved::<Snapshot>(&test.snapshot_path(&self.parts)) else {
+                return u64::MAX;
+            };
+            let counted = [Counter::SurfaceEvaluations, Counter::CurveEvaluations].map(Counter::name);
+            snapshot
+                .counters
+                .iter()
+                .flat_map(|feature| counted.iter().filter_map(|&name| feature.counters.get(name)))
+                .sum()
+        };
+        let mut order: Vec<(Reverse<u64>, usize)> = tests
+            .iter()
+            .enumerate()
+            .map(|(k, test)| (Reverse(evaluations(test)), k))
+            .collect();
+        order.sort_unstable();
+        order.into_iter().map(|(_, k)| k).collect()
+    }
+
+    /// Builds the part of the test, checks validity, that the trace changes nothing, that the index of names offers every
+    /// object a reference relates to, the expectations and the budget, forms the snapshot and compares it with the
+    /// approved one.
     ///
     /// # Cost
     /// Three regenerations of the part (the one without a trace [`crate::PERF_RUNS`] times in a release build where
     /// the run checks times and the test has a time budget), the full check and the mass properties of every body.
     pub fn run(&self, test: &PartTest) -> PartTestResult {
+        self.run_among(test, None)
+    }
+
+    /// [`TestRunner::run`] for one of the tests of a run, which take the features their parts begin with from `covered`.
+    fn run_among(&self, test: &PartTest, covered: Option<&Covered>) -> PartTestResult {
         let PartSource::File(path) = &test.source;
         let failed = |reason: String| PartTestResult {
             test: test.name.clone(),
@@ -258,19 +305,39 @@ impl TestRunner {
             Ok(content) => content,
             Err(error) => return failed(format!("cannot read {}: {error}", path.display())),
         };
-        let traced = |level| self.regenerate(test, &content, level);
-        let timed = || -> Result<Vec<(Regenerated, Vec<FeatureTime>)>, String> {
-            (0..test.budget.runs(self.timing))
-                .map(|_| {
-                    let opened = read_part(&content, &pm_font::NoFonts)
-                        .map_err(|r| format!("the part file is refused: {r:?}"))?;
-                    self.regenerate_timed(test, opened)
-                })
-                .collect()
+        let read = || -> Result<Part, String> {
+            let opened =
+                read_part(&content, &pm_font::NoFonts).map_err(|r| format!("the part file is refused: {r:?}"))?;
+            self.restored(test, opened)
         };
-        let (main, quiet, full) = match (traced(TraceLevel::Spans), timed(), traced(TraceLevel::Full)) {
-            (Ok(main), Ok(quiet), Ok(full)) => (main, quiet, full),
-            (Err(reason), ..) | (_, Err(reason), _) | (.., Err(reason)) => return failed(reason),
+        let part = match read() {
+            Ok(part) => part,
+            Err(reason) => return failed(reason),
+        };
+        // A time that is budgeted is that of the test itself.
+        let covered = covered.filter(|_| !test.budget.has_time());
+        let taken = covered.map_or(0, |covered| covered.take(&part.features()[..part.rollback()]));
+        let main = self.regenerate(part, 0, TraceLevel::Spans, false);
+        // The runs without the trace and with all of it: from the start, or from the first feature no other test
+        // compares. None where another test compares every feature that is computed, the one that fails among them.
+        let ends = main
+            .result
+            .as_ref()
+            .map_or_else(|failure| failure.feature + 1, |()| main.part.rollback());
+        let compared = || -> Result<(Vec<Timed>, Option<Regenerated>), String> {
+            if taken > 0 && taken >= ends {
+                return Ok((Vec::new(), None));
+            }
+            let from_there = || read().map(|part| taking_over(part, &main.part, taken));
+            let quiet = (0..test.budget.runs(self.timing))
+                .map(|_| from_there().map(|part| self.regenerate_timed(part, taken)))
+                .collect::<Result<_, _>>()?;
+            let full = self.regenerate(from_there()?, taken, TraceLevel::Full, true);
+            Ok((quiet, Some(full)))
+        };
+        let (quiet, full) = match compared() {
+            Ok(runs) => runs,
+            Err(reason) => return failed(reason),
         };
         let mut failures = Vec::new();
         let outcome = outcome(&main.result);
@@ -278,11 +345,23 @@ impl TestRunner {
             failures.push(failure(format!("{name} aborts with the bug {kind}")));
         }
         let state = main.part.current();
-        let shape = outline(state);
-        let others = quiet.iter().map(|(q, _)| ("Off", q)).chain([("Full", &full)]);
-        for (level, other) in others {
-            if !same_outline(&shape, &outline(other.part.current())) || outcome != self::outcome(&other.result) {
-                failures.push(failure(format!("the trace at {level} changes the result")));
+        let checked = "the trace at Full and the check of the index of names";
+        let others = quiet
+            .iter()
+            .map(|(q, _)| ("the trace off", q))
+            .chain(full.iter().map(|full| (checked, full)));
+        for (how, other) in others {
+            match self::outcome(&other.result) {
+                TestOutcome::Bug { name, kind, .. } if !matches!(outcome, TestOutcome::Bug { .. }) => {
+                    failures.push(failure(format!("{name} aborts with the bug {kind} with {how}")));
+                }
+                found if found != outcome => failures.push(failure(format!("the outcome is another with {how}"))),
+                _ => {
+                    if let Some(at) = first_apart(&main.part, &other.part, taken) {
+                        let name = main.part.features()[at].name().to_text();
+                        failures.push(failure(format!("the bodies behind {name} are others with {how}")));
+                    }
+                }
             }
         }
         let (bodies, invalid) = checked_bodies(state);
@@ -431,7 +510,8 @@ impl TestRunner {
     /// A text for the developer if the part cannot be read or is refused, or has no fillet named `fillet`.
     ///
     /// # Cost
-    /// Per radius one regeneration of the part, the full check and the mass properties of every body.
+    /// One regeneration of the features before the fillet; per radius one of the fillet and the features behind it, the
+    /// full check and the mass properties of every body.
     pub fn sweep_fillet(&self, test: &PartTest, fillet: &str, radii: &[f64]) -> Result<Vec<SweepPoint>, String> {
         let PartSource::File(path) = &test.source;
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -443,6 +523,7 @@ impl TestRunner {
             .iter()
             .position(|f| matches!(f, Feature::Fillet(_)) && f.name().to_text() == fillet)
             .ok_or_else(|| format!("{} has no fillet {fillet}", test.name))?;
+        let common = self.computed_before(test, read()?, at)?;
         let mut points = Vec::with_capacity(radii.len());
         for &radius in radii {
             let mut opened = read()?;
@@ -451,7 +532,7 @@ impl TestRunner {
                 unreachable!("the feature at {at} is the fillet found in the same file");
             };
             opened.features[at] = Feature::Fillet(f.with_size(radius));
-            points.push(self.swept(test, opened, radius)?);
+            points.push(self.swept(test, opened, radius, (&common, at))?);
         }
         Ok(points)
     }
@@ -466,8 +547,9 @@ impl TestRunner {
     /// left it.
     ///
     /// # Cost
-    /// Per value a copy of the file as JSON and its reading, one regeneration of the part, the full check and the mass
-    /// properties of every body.
+    /// One regeneration of the features before the first that `edit` changes at any value; per value a copy of the file as
+    /// JSON and its reading, one regeneration of the features from there on, the full check and the mass properties of
+    /// every body.
     pub fn sweep_file(
         &self,
         test: &PartTest,
@@ -478,91 +560,86 @@ impl TestRunner {
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file: serde_json::Value =
             serde_json::from_str(&content).map_err(|e| format!("{} is no JSON: {e}", path.display()))?;
-        let mut points = Vec::with_capacity(values.len());
-        for &value in values {
-            let mut edited = file.clone();
-            edit(&mut edited, value);
-            let opened = read_part(&edited.to_string(), &pm_font::NoFonts)
-                .map_err(|refusal| format!("the part file edited for {value} is refused: {refusal:?}"))?;
-            points.push(self.swept(test, opened, value)?);
-        }
-        Ok(points)
+        let edited: Vec<serde_json::Value> = values
+            .iter()
+            .map(|&value| {
+                let mut edited = file.clone();
+                edit(&mut edited, value);
+                edited
+            })
+            .collect();
+        let read = |file: &serde_json::Value, value: f64| {
+            read_part(&file.to_string(), &pm_font::NoFonts)
+                .map_err(|refusal| format!("the part file edited for {value} is refused: {refusal:?}"))
+        };
+        let (Some(first), Some(&value)) = (edited.first(), values.first()) else {
+            return Ok(Vec::new());
+        };
+        let same = edited
+            .iter()
+            .map(|other| features_alike(first, other))
+            .min()
+            .unwrap_or_default();
+        let common = self.computed_before(test, read(first, value)?, same)?;
+        edited
+            .iter()
+            .zip(values)
+            .map(|(file, &value)| self.swept(test, read(file, value)?, value, (&common, same)))
+            .collect()
     }
 
-    /// One point of a sweep: the part `opened`, the part of `test` with the parameter at `value`, regenerated from the
-    /// start with the trace off, its bodies checked for what always holds.
+    /// The part `opened` with its features before `at` computed, with the trace off, and nothing behind them: what the
+    /// parts of a sweep have in common, whose first `at` features are the same. A feature before `at` that fails leaves
+    /// the part computed up to it.
     ///
     /// # Errors
     /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
-    fn swept(&self, test: &PartTest, opened: OpenedPart, value: f64) -> Result<SweepPoint, String> {
-        let regenerated = self.regenerate_opened(test, opened, TraceLevel::Off, monotonic_clock)?;
-        let (bodies, failures) = checked_bodies(regenerated.part.current());
+    fn computed_before(&self, test: &PartTest, opened: OpenedPart, at: usize) -> Result<Part, String> {
+        let mut part = self.restored(test, opened)?;
+        part.set_rollback(at.min(part.rollback()));
+        // A failure is that of every part of the sweep, and each finds it again where the computed features end.
+        let _ = part.regenerate(0);
+        Ok(part)
+    }
+
+    /// One point of a sweep: the part `opened`, the part of `test` with the parameter at `value`, regenerated with the
+    /// trace off, its bodies checked for what always holds. Its first features, as many as the second of `common` says,
+    /// are those of the first ([`TestRunner::computed_before`]) and are taken from there as they were computed, as an
+    /// edit in the application takes the features before the one it changes; regenerating them gives the same again.
+    ///
+    /// # Errors
+    /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
+    fn swept(
+        &self,
+        test: &PartTest,
+        opened: OpenedPart,
+        value: f64,
+        common: (&Part, usize),
+    ) -> Result<SweepPoint, String> {
+        let mut part = taking_over(self.restored(test, opened)?, common.0, common.1);
+        let result = part.first_uncomputed().map_or(Ok(()), |from| part.regenerate(from));
+        let (bodies, failures) = checked_bodies(part.current());
         Ok(SweepPoint {
             value,
-            outcome: outcome(&regenerated.result),
+            outcome: outcome(&result),
             bodies,
             failures,
         })
     }
 
-    /// Regenerates the part of `content` from the start with the trace at `level`.
-    ///
-    /// # Errors
-    /// A text for the developer if the file is refused.
-    fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
-        let opened = read_part(content, &pm_font::NoFonts)
-            .map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        self.regenerate_opened(test, opened, level, monotonic_clock)
-    }
-
-    /// Regenerates the part `opened` from the start with the trace off, one feature at a time by moving the rollback
+    /// Regenerates `part` from its feature `from` on with the trace off, one feature at a time by moving the rollback
     /// marker behind it, and returns it with the time of every feature computed, in the order of the part; a
     /// suppressed feature, which computes nothing and has no recording at the other levels, has no time.
     ///
-    /// # Errors
-    /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
+    /// # Preconditions
+    /// The feature before `from` is computed.
     ///
     /// # Cost
-    /// One regeneration of the part, two readings of the clock per feature.
-    fn regenerate_timed(&self, test: &PartTest, opened: OpenedPart) -> Result<(Regenerated, Vec<FeatureTime>), String> {
+    /// One regeneration of the features from `from` on, two readings of the clock per feature.
+    fn regenerate_timed(&self, part: Part, from: usize) -> Timed {
         // What a part lays flat is kept for that part alone: its counters and times are its own work, whatever other
         // tests ran before it in the process.
-        Flattening::with_own_shared(|| self.regenerate_timed_alone(test, opened))
-    }
-
-    /// [`TestRunner::regenerate_timed`] with the flattenings of the calling thread as they are.
-    fn regenerate_timed_alone(
-        &self,
-        test: &PartTest,
-        opened: OpenedPart,
-    ) -> Result<(Regenerated, Vec<FeatureTime>), String> {
-        let rollback = opened.rollback;
-        let mut part = self.restored(test, opened)?;
-        let (mut times, mut result) = (Vec::new(), Ok(()));
-        for at in 0..rollback {
-            part.set_rollback(at + 1);
-            let start = monotonic_clock();
-            result = part.regenerate(at);
-            let nanos = monotonic_clock().saturating_sub(start);
-            let feature = &part.features()[at];
-            if !feature.is_suppressed() {
-                times.push(FeatureTime {
-                    feature: feature.name().to_text(),
-                    time: nanos as f64 / NANOS_PER_MILLI,
-                    budget: None,
-                    check: TimeCheck::Unbudgeted,
-                });
-            }
-            if result.is_err() {
-                break;
-            }
-        }
-        let regenerated = Regenerated {
-            part,
-            result,
-            records: Vec::new(),
-        };
-        Ok((regenerated, times))
+        Flattening::with_own_shared(|| regenerate_timed_alone(part, from))
     }
 
     /// The part of `opened`, nothing computed, writing the reproduction files of its bugs among those of `test`.
@@ -571,18 +648,14 @@ impl TestRunner {
     /// A text for the developer if the variables of the file do not apply ([`Part::restore`]).
     fn restored(&self, test: &PartTest, opened: OpenedPart) -> Result<Part, String> {
         let sink = Arc::new(BugFiles::new(self.bugs.clone(), test.name.clone()));
-        let mut part = Part::restore(
+        Part::restore(
             sink,
             opened.features,
             opened.rollback,
             opened.counters,
             opened.variables,
         )
-        .map_err(|refusal| format!("the variables of the part file do not apply: {refusal:?}"))?;
-        if self.checks_index {
-            part.set_index_check(true);
-        }
-        Ok(part)
+        .map_err(|refusal| format!("the variables of the part file do not apply: {refusal:?}"))
     }
 
     /// Regenerates the part of `test` once with the trace at [`TraceLevel::Calls`] on the monotonic clock, and
@@ -664,40 +737,142 @@ impl TestRunner {
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let opened = read_part(&content, &pm_font::NoFonts)
             .map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
-        self.regenerate_opened(test, opened, level, monotonic_clock)
+        Ok(self.regenerate(self.restored(test, opened)?, 0, level, false))
     }
 
-    /// Regenerates the part `opened` from the start with the trace at `level` on the clock `clock`. What the part lays
-    /// flat is kept for that part alone ([`Flattening::with_own_shared`]): its counters are its own work, whatever
-    /// other tests ran before it in the process.
+    /// Regenerates `part` from its feature `from` on with the trace at `level` on the monotonic clock and, where
+    /// `checks_index`, the check of the index of names ([`Part::set_index_check`]), which changes neither the models nor
+    /// the counters. What the part lays flat is kept for that part alone ([`Flattening::with_own_shared`]): its counters
+    /// are its own work, whatever other tests ran before it in the process.
     ///
-    /// # Errors
-    /// A text for the developer if the variables of the file do not apply ([`TestRunner::restored`]).
-    fn regenerate_opened(
-        &self,
-        test: &PartTest,
-        opened: OpenedPart,
-        level: TraceLevel,
-        clock: Clock,
-    ) -> Result<Regenerated, String> {
-        Flattening::with_own_shared(|| self.regenerate_opened_alone(test, opened, level, clock))
+    /// # Preconditions
+    /// The feature before `from` is computed.
+    fn regenerate(&self, part: Part, from: usize, level: TraceLevel, checks_index: bool) -> Regenerated {
+        Flattening::with_own_shared(|| regenerate_alone(part, from, level, checks_index))
     }
+}
 
-    /// [`TestRunner::regenerate_opened`] with the flattenings of the calling thread as they are.
-    fn regenerate_opened_alone(
-        &self,
-        test: &PartTest,
-        opened: OpenedPart,
-        level: TraceLevel,
-        clock: Clock,
-    ) -> Result<Regenerated, String> {
-        let mut part = self.restored(test, opened)?;
-        let records = Arc::new(Mutex::new(Records::default()));
-        part.set_trace(level, Some(records.clone()), clock);
-        let result = part.regenerate(0);
-        part.set_trace(TraceLevel::Off, None, monotonic_clock);
-        let records = std::mem::take(&mut records.lock().unwrap_or_else(PoisonError::into_inner).0);
-        Ok(Regenerated { part, result, records })
+/// [`TestRunner::regenerate`] with the flattenings of the calling thread as they are.
+fn regenerate_alone(mut part: Part, from: usize, level: TraceLevel, checks_index: bool) -> Regenerated {
+    if checks_index {
+        part.set_index_check(from, true);
+    }
+    let records = Arc::new(Mutex::new(Records::default()));
+    part.set_trace(level, Some(records.clone()), monotonic_clock);
+    let result = part.regenerate(from);
+    part.set_trace(TraceLevel::Off, None, monotonic_clock);
+    let records = std::mem::take(&mut records.lock().unwrap_or_else(PoisonError::into_inner).0);
+    Regenerated { part, result, records }
+}
+
+/// [`TestRunner::regenerate_timed`] with the flattenings of the calling thread as they are.
+fn regenerate_timed_alone(mut part: Part, from: usize) -> Timed {
+    let rollback = part.rollback();
+    let (mut times, mut result) = (Vec::new(), Ok(()));
+    for at in from..rollback {
+        part.set_rollback(at + 1);
+        let start = monotonic_clock();
+        result = part.regenerate(at);
+        let nanos = monotonic_clock().saturating_sub(start);
+        let feature = &part.features()[at];
+        if !feature.is_suppressed() {
+            times.push(FeatureTime {
+                feature: feature.name().to_text(),
+                time: nanos as f64 / NANOS_PER_MILLI,
+                budget: None,
+                check: TimeCheck::Unbudgeted,
+            });
+        }
+        if result.is_err() {
+            break;
+        }
+    }
+    let regenerated = Regenerated {
+        part,
+        result,
+        records: Vec::new(),
+    };
+    (regenerated, times)
+}
+
+/// The part `part` with what `computed` has computed of its first `same` features, as an edit in the application takes
+/// the features before the one it changes; regenerating them gives the same again. The part as it is where `same` is 0.
+///
+/// # Preconditions
+/// The first `same` features of both are the same.
+///
+/// # Cost
+/// O(features): the states are shared.
+fn taking_over(part: Part, computed: &Part, same: usize) -> Part {
+    if same == 0 {
+        return part;
+    }
+    let mut taken = computed.clone();
+    for at in (same..taken.features().len()).rev() {
+        taken.remove(at);
+    }
+    for feature in &part.features()[same..] {
+        taken.set_rollback(taken.features().len());
+        taken.insert(feature.clone());
+    }
+    taken.set_rollback(part.rollback());
+    taken
+}
+
+/// The features the parts of one run begin with, each after the features before it: one of the tests whose parts have
+/// it compares it at the levels of the trace (see the module).
+///
+/// Invariant: `places` is a tree of lists of features. An entry leads from the place of the features before a feature
+/// (0 where there are none) by the text of the feature ([`write_feature`]), which is the same for the same feature of
+/// any part, to the place of the list with it. Established by [`Covered::take`].
+///
+/// # Cost
+/// The text of every feature of the parts, each once per place: about the size of their files.
+#[derive(Default)]
+struct Covered {
+    places: Mutex<BTreeMap<(usize, String), usize>>,
+}
+
+impl Covered {
+    /// How many of `features`, from the first on, a test has taken before; the caller takes the others, and compares
+    /// them.
+    ///
+    /// # Cost
+    /// The text of every feature, and a lookup each.
+    fn take(&self, features: &[Feature]) -> usize {
+        let texts: Vec<String> = features.iter().map(write_feature).collect();
+        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut place, mut taken) = (0, 0);
+        for text in texts {
+            let next = places.len() + 1;
+            place = match places.entry((place, text)) {
+                Entry::Occupied(known) => {
+                    taken += 1;
+                    *known.get()
+                }
+                Entry::Vacant(new) => *new.insert(next),
+            };
+        }
+        taken
+    }
+}
+
+/// How many features at the start of the part files `a` and `b`, as JSON, are the same and mean the same in both: none
+/// where the files differ in anything a feature may refer to, as the names, the groups of a selection and the variables;
+/// the marker and the looks are nothing a feature refers to.
+fn features_alike(a: &serde_json::Value, b: &serde_json::Value) -> usize {
+    /// The keys of a part file besides those a feature may refer to.
+    const APART: [&str; 3] = ["features", "rollback", "appearance"];
+    let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else {
+        return 0;
+    };
+    let referred = |(key, _): &(&String, &serde_json::Value)| !APART.contains(&key.as_str());
+    let lists = [a, b].map(|file| file.get("features").and_then(serde_json::Value::as_array));
+    match lists {
+        [Some(x), Some(y)] if a.iter().filter(referred).eq(b.iter().filter(referred)) => {
+            x.iter().zip(y).take_while(|(x, y)| x == y).count()
+        }
+        _ => 0,
     }
 }
 
@@ -907,6 +1082,22 @@ fn outline(state: &State) -> Vec<(String, Vec<Vec3>)> {
             (body.name().to_text(), body.vertices().map(|v| v.point()).collect())
         })
         .collect()
+}
+
+/// The first feature from `from` on behind which two runs of one part do not have the same shape ([`same_outline`]);
+/// none where they have it behind every feature they computed.
+///
+/// # Preconditions
+/// Both parts have the same features.
+///
+/// # Cost
+/// Two outlines per feature.
+fn first_apart(one: &Part, other: &Part, from: usize) -> Option<usize> {
+    (from..one.rollback()).find(|&at| match (one.state_after(at), other.state_after(at)) {
+        (Some(a), Some(b)) => !same_outline(&outline(a), &outline(b)),
+        (None, None) => false,
+        (Some(_), None) | (None, Some(_)) => true,
+    })
 }
 
 /// Whether two outlines are those of the same shape: the same bodies in the same order, each with as many vertices,
@@ -1404,6 +1595,169 @@ mod tests {
         assert_eq!(runner.approve(&report(vec![more_work]), true).expect("writes"), 1);
         assert!(parts.join(format!("t{}", crate::test::SNAPSHOT_EXTENSION)).is_file());
         fs::remove_dir_all(&parts).expect("removed");
+    }
+
+    /// The part test `name` of the repository.
+    fn repository_test(name: &str) -> PartTest {
+        PartTest::discover(&crate::repository_parts())
+            .expect("the tests of the repository can be read")
+            .into_iter()
+            .find(|t| t.name == name)
+            .expect("the test exists")
+    }
+
+    #[test]
+    fn the_points_of_a_sweep_are_those_of_their_parts_regenerated_from_the_start() {
+        // The special case, the features before the one swept computed once, against the general one: a sweep of one
+        // value, whose part is regenerated as a whole. Everything a point says is the same, to the last bit; a radius
+        // the cube has no room for fails alike.
+        let runner = TestRunner::new(crate::repository_parts(), Timing::Reported);
+        let test = repository_test("fillet/corner-of-a-cube");
+        let radii = [1.0, 2.5, 4.0, 1000.0];
+        let radius = |file: &mut serde_json::Value, radius: f64| {
+            let last = file["features"].as_array_mut().expect("features").last_mut();
+            last.expect("the fillet")["sets"][0]["radius"] = radius.into();
+        };
+        let whole: Vec<String> = radii
+            .iter()
+            .map(|&r| runner.sweep_file(&test, &[r], radius).expect("the part reads"))
+            .map(|points| format!("{points:?}"))
+            .collect();
+        assert!(whole[3].contains("FeatureFailed"), "{}", whole[3]);
+        let one_by_one = |points: Vec<SweepPoint>| -> Vec<String> {
+            points.into_iter().map(|point| format!("{:?}", vec![point])).collect()
+        };
+        assert_eq!(
+            one_by_one(runner.sweep_file(&test, &radii, radius).expect("reads")),
+            whole
+        );
+        let swept = runner.sweep_fillet(&test, "Fillet 1", &radii).expect("a fillet");
+        assert_eq!(one_by_one(swept), whole);
+        assert!(runner.sweep_file(&test, &[], radius).expect("reads").is_empty());
+    }
+
+    /// The part of the repository test `name`, nothing computed.
+    fn repository_part(name: &str) -> Part {
+        let test = repository_test(name);
+        let PartSource::File(path) = &test.source;
+        let content = fs::read_to_string(path).expect("the part file reads");
+        let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
+        let runner = TestRunner::new(crate::repository_parts(), Timing::Reported);
+        runner.restored(&test, opened).expect("the variables apply")
+    }
+
+    #[test]
+    fn the_dearest_tests_start_first() {
+        let tests = [
+            "chamfer/too-big",
+            "bugs/hollow-the-grip-before-drafting",
+            "fillet/corner-of-a-cube",
+        ]
+        .map(repository_test);
+        let tests: Vec<&PartTest> = tests.iter().collect();
+        let runner = TestRunner::new(crate::repository_parts(), Timing::Reported);
+        let order = runner.dearest_first(&tests);
+        assert_eq!(order[0], 1, "the grip before a cube and a chamfer: {order:?}");
+        assert_eq!(runner.dearest_first(&[]), Vec::<usize>::new());
+        // Where no test has a snapshot, each may be the dearest: they keep their order.
+        let elsewhere = TestRunner::new(std::env::temp_dir().join("pm-no-parts-here"), Timing::Reported);
+        assert_eq!(elsewhere.dearest_first(&tests), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn a_feature_is_taken_once_after_the_same_features() {
+        let part = repository_part("fillet/corner-of-a-cube");
+        let features = part.features();
+        let count = features.len();
+        assert!(count >= 3, "a sketch, an extrusion and a fillet");
+        let covered = Covered::default();
+        assert_eq!(covered.take(&features[..2]), 0, "nothing is taken yet");
+        assert_eq!(covered.take(features), 2, "the first two are, the others not");
+        assert_eq!(covered.take(features), count);
+        assert_eq!(covered.take(&[]), 0);
+        // The same features after others are applied to another state.
+        assert_eq!(covered.take(&features[1..]), 0);
+        // Another part with other features first, and one that differs in its last feature only.
+        let other = repository_part("boolean-feature/subtract-keeping-the-tool");
+        assert_eq!(covered.take(&other.features()[..other.rollback()]), 0);
+        let mut changed = features.to_vec();
+        changed[count - 1] = other.features()[0].clone();
+        assert_eq!(covered.take(&changed), count - 1);
+        assert_eq!(covered.take(&changed), count);
+    }
+
+    #[test]
+    fn tests_that_begin_alike_give_in_one_run_what_each_gives_alone() {
+        let runner = TestRunner::new(crate::repository_parts(), Timing::Reported);
+        // A part that builds, one with a feature that fails and one whose budget bounds a time, each twice in the run: the
+        // second of the same tests has every feature of the first.
+        const NAMES: [&str; 3] = ["chamfer/edge-of-a-cube", "chamfer/too-big", "fillet/corner-of-a-cube"];
+        let alone = NAMES.map(|name| runner.run(&repository_test(name)));
+        assert!(matches!(
+            alone[1].snapshot.as_ref().map(|s| &s.outcome),
+            Some(TestOutcome::FeatureFailed { .. })
+        ));
+        let tests: Vec<PartTest> = NAMES.iter().chain(&NAMES).map(|name| repository_test(name)).collect();
+        let together = runner.run_all(&tests, &[], &[]).tests;
+        for (found, alone) in together.iter().zip(alone.iter().chain(&alone)) {
+            assert_eq!(found.test, alone.test);
+            assert_eq!(found.verdict, alone.verdict, "{}", found.test);
+            assert_eq!(found.failures, alone.failures, "{}", found.test);
+            assert_eq!(found.changes, alone.changes, "{}", found.test);
+            assert_eq!(found.snapshot, alone.snapshot, "{}", found.test);
+        }
+        // One of the same tests times its features and the other computes none of them again; a test with a budget of a
+        // time takes its features from nobody.
+        let timed = |results: &[PartTestResult], k: usize| {
+            let mut of_both = [results[k].times.len(), results[k + NAMES.len()].times.len()];
+            of_both.sort_unstable();
+            of_both
+        };
+        let features = |k: usize| alone[k].times.len();
+        assert_eq!(timed(&together, 0), [0, features(0)]);
+        assert_eq!(timed(&together, 1), [0, features(1)]);
+        assert_eq!(timed(&together, 2), [features(2); 2]);
+        // Where the run checks times, each test computes its own.
+        let checked = TestRunner::new(crate::repository_parts(), Timing::Checked).run_all(&tests, &[], &[]);
+        for k in 0..NAMES.len() {
+            assert_eq!(timed(&checked.tests, k), [features(k); 2]);
+        }
+    }
+
+    #[test]
+    fn a_part_goes_on_behind_the_features_it_takes_over() {
+        let part = || repository_part("fillet/corner-of-a-cube");
+        let count = part().features().len();
+        let whole = regenerate_alone(part(), 0, TraceLevel::Spans, false);
+        assert!(whole.result.is_ok());
+        for same in 0..=count {
+            let taken = taking_over(part(), &whole.part, same);
+            assert_eq!(taken.first_uncomputed(), (same < count).then_some(same));
+            let found = regenerate_alone(taken, same, TraceLevel::Full, true);
+            assert!(found.result.is_ok());
+            assert_eq!(found.records.len(), count - same, "only the features behind them run");
+            assert!(same_outline(
+                &outline(whole.part.current()),
+                &outline(found.part.current())
+            ));
+        }
+    }
+
+    #[test]
+    fn files_share_the_features_before_the_first_that_differs_or_refers_to_what_differs() {
+        let file = |features: &[u32], names: &str, rollback: u32| serde_json::json!({ "features": features, "names": [names], "rollback": rollback });
+        let a = file(&[1, 2, 3], "a", 3);
+        assert_eq!(features_alike(&a, &a), 3);
+        assert_eq!(features_alike(&a, &file(&[1, 2, 4], "a", 2)), 2, "the marker is apart");
+        assert_eq!(features_alike(&a, &file(&[1, 3, 2], "a", 3)), 1);
+        assert_eq!(features_alike(&a, &file(&[1, 2], "a", 2)), 2);
+        assert_eq!(
+            features_alike(&a, &file(&[1, 2, 3], "b", 3)),
+            0,
+            "a name may mean another object"
+        );
+        assert_eq!(features_alike(&a, &serde_json::json!({ "features": true })), 0);
+        assert_eq!(features_alike(&a, &serde_json::json!(null)), 0);
     }
 
     #[test]

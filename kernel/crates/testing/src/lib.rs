@@ -89,6 +89,12 @@ pub use test::{
 };
 pub use translator::{FeatureScriptTranslator, Translation, TranslationError};
 
+/// The allocator of every program of this crate, the command line, its tools and the integration tests: the kernel
+/// allocates many small blocks, on every thread of the pool, and one heap per thread without locks serves that faster
+/// than the allocator of the system.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// The directory of the parts of the repository, `kernel/parts`, as this crate was compiled from it.
 pub fn repository_parts() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

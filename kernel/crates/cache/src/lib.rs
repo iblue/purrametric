@@ -10,8 +10,8 @@
 //!
 //! A build that aborts (a panic in the build function) leaves the cache empty, and the next access builds again.
 //!
-//! A build that others wait for runs alone ([`pm_trace::alone`]): a parallel phase it starts runs on the building
-//! thread, which so never waits for the pool, where it could take up a task that waits for the value it builds.
+//! A build that others wait for may start parallel phases: the building thread waits for the threads that help it, and
+//! none of them wants the value it builds, which depends on other values only.
 //!
 //! The crate is a module of its own below numerics: geometry needs caches, so they must lie in numerics or below, but
 //! they have nothing to do with numerics.
@@ -53,16 +53,15 @@ impl<T> Cache<T> {
         }
     }
 
-    /// The value, built with `build` on the first call. A concurrent first call waits for the build, which runs alone
-    /// ([`pm_trace::alone`]).
+    /// The value, built with `build` on the first call. A concurrent first call waits for the build.
     ///
     /// # Preconditions
     /// `build` depends only on the object that owns the cache, so that every call would build the same value.
     ///
     /// # Cost
-    /// One atomic load when built; otherwise what `build` costs, its parallel phases on the calling thread.
+    /// One atomic load when built; otherwise what `build` costs.
     pub fn get_or_build(&self, build: impl FnOnce() -> T) -> &T {
-        self.value.get_or_init(|| pm_trace::alone(build))
+        self.value.get_or_init(build)
     }
 
     /// The value if it is built, without building it.
@@ -129,14 +128,13 @@ impl<T> ChainCache<T> {
     }
 
     /// Link `k`, building every missing link up to it first. `build` gets the predecessor (`None` for the first link)
-    /// and returns the next link, or `None` if the chain ends there. Empty if the chain ends before `k`. Each build runs
-    /// alone ([`pm_trace::alone`]).
+    /// and returns the next link, or `None` if the chain ends there. Empty if the chain ends before `k`.
     ///
     /// # Preconditions
     /// `k` < [`CHAIN_CAPACITY`]. `build` depends only on the owning object and the predecessor.
     ///
     /// # Cost
-    /// O(1) if link `k` is built; otherwise O(k − built) calls of `build`, their parallel phases on the calling thread.
+    /// O(1) if link `k` is built; otherwise O(k − built) calls of `build`.
     pub fn get(&self, k: usize, mut build: impl FnMut(Option<&T>) -> Option<T>) -> Option<&T> {
         assert!(k < CHAIN_CAPACITY, "link {k} exceeds the capacity of a chain");
         if let Some(link) = self.slot(k).get() {
@@ -148,12 +146,11 @@ impl<T> ChainCache<T> {
         }
         for j in first..=k {
             if j == 0 {
-                self.slot(0).get_or_init(|| pm_trace::alone(|| build(None)));
+                self.slot(0).get_or_init(|| build(None));
                 continue;
             }
             let previous = self.slot(j - 1).get().and_then(Option::as_ref);
-            self.slot(j)
-                .get_or_init(|| pm_trace::alone(|| previous.and_then(|p| build(Some(p)))));
+            self.slot(j).get_or_init(|| previous.and_then(|p| build(Some(p))));
         }
         self.slot(k).get().and_then(Option::as_ref)
     }
@@ -516,21 +513,23 @@ mod tests {
 
     use super::*;
 
-    /// A build that starts a parallel phase runs it on the building thread, which so never waits for the pool.
+    /// The items of a phase each want a value whose build starts a phase of its own: on every thread, those that wait
+    /// for a build and those that build, the phases end, and every item has the value.
     #[test]
-    fn a_build_runs_its_parallel_phases_on_the_building_thread() {
-        let caller = thread::current().id();
-        let on = |_: usize, _: &u8| thread::current().id();
-        let cache = Cache::new();
-        assert!(
-            cache
-                .get_or_build(|| pm_trace::map_parallel(&[0; 64], 8, on))
-                .iter()
-                .all(|&t| t == caller)
-        );
+    fn values_whose_builds_start_parallel_phases_are_built_for_the_items_of_a_phase() {
+        let numbers: Vec<u64> = (0..64).collect();
+        let sum = |k: u64| pm_trace::map_parallel(&numbers, 4, |_, &x| x * k).iter().sum::<u64>();
+        let caches: Vec<Cache<u64>> = (0..4).map(|_| Cache::new()).collect();
         let chain = ChainCache::new();
-        let link = chain.get(1, |_| Some(pm_trace::map_parallel(&[0; 64], 8, on)));
-        assert!(link.is_some_and(|threads| threads.iter().all(|&t| t == caller)));
+        let wanted = pm_trace::map_parallel(&numbers, 16, |i, _| {
+            let k = i % caches.len();
+            let link = chain.get(k, |before: Option<&u64>| Some(before.map_or(0, |b| b + sum(1))));
+            (*caches[k].get_or_build(|| sum(k as u64)), link.copied())
+        });
+        for (i, &value) in wanted.iter().enumerate() {
+            let k = (i % caches.len()) as u64;
+            assert_eq!(value, (k * 2016, Some(k * 2016)), "0 + 1 + … + 63 = 2016, {k} times");
+        }
     }
 
     #[test]

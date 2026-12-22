@@ -1163,6 +1163,23 @@ pub fn write_part(part: &Part) -> String {
     serde_json::to_string(&part_file_of(part)).expect("a part file serializes to JSON")
 }
 
+/// The content of `feature` as a part file holds it, with the names and the groups it refers to and nothing of the part
+/// around it: two features are the same, whatever parts they are of, where their texts are. A driven number is written
+/// with its expression and its value.
+///
+/// # Cost
+/// O(objects of its sketch + nodes of its names).
+pub fn write_feature(feature: &Feature) -> String {
+    let file = part_file(
+        std::slice::from_ref(feature),
+        1,
+        &NameCounters::new(),
+        &Appearance::default(),
+        &VariableTable::default(),
+    );
+    serde_json::to_string(&file).expect("a feature serializes to JSON")
+}
+
 /// The file of `part`, as [`write_part`] writes it, to be embedded in another file.
 ///
 /// # Cost

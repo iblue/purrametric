@@ -4,11 +4,11 @@
 //!
 //! The parts are taken in the order of two estimates of their cost known before building, the number of their features
 //! and the size of their file ([`build_order`]), so that a part that takes long does not start when the others are
-//! nearly done: a part that starts last and runs alone is what ends the build late. The parts are the outer items of the
-//! pool of the kernel; the parallel phases inside a part (the questions of the arrangement table, the checks) are tasks
-//! of the same pool, so that threads that have no part left help the parts that are still running.
-//! `RAYON_NUM_THREADS=1` runs all of it on one thread, which keeps a count of instructions
-//! free of the threads of the pool looking for work.
+//! nearly done: a part that starts last and runs alone is what ends the build late. The parts take the threads of the
+//! pool of the kernel; the parallel phases inside a part (the questions of the arrangement table, the checks) call
+//! threads of the same pool once the parts leave some free, so that the parts that are still running at the end have
+//! them. `PM_THREADS=1` runs all of it on one thread, which keeps a count of instructions free of the scheduling of the
+//! threads.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -79,7 +79,7 @@ pub fn build_parts(tests: &[&PartTest], jobs: usize) -> Result<BuildReport, Stri
         .collect();
     let built = in_parallel(&work, jobs, |(_, name, content)| {
         let at = monotonic_clock();
-        let thread = pm_trace::thread_index().unwrap_or(0);
+        let thread = pm_trace::thread_number();
         let sink = Arc::new(BugFiles::new(std::env::temp_dir().join("pm-build"), name.clone()));
         // What a part lays flat is kept for that part alone: no part profits from the work of another.
         let regenerated = Flattening::with_own_shared(|| match open_part(content, &pm_font::NoFonts, sink) {

@@ -22,6 +22,10 @@
 //! makes the whole answer empty: a touch, a section along the line, a meeting at an end of the curve or of the
 //! segment is left to the general way, which decides it. The answer is therefore the same as the general way gives,
 //! within the accuracy of the root, wherever it is given.
+//!
+//! A line of constant u or v asks less: where a coordinate of the curve takes a value ([`coordinate_meeting`]). A piece
+//! on which the coordinate is monotone takes it once or not at all, also at an end of the piece, where a curve fitted
+//! along a surface has its knots on the knot lines of the surface.
 
 use std::cmp::Ordering;
 
@@ -453,6 +457,74 @@ pub(crate) fn clean_crossings(
     })
 }
 
+/// The parameter in [a, b] at which the coordinate `k` of `curve` (0 for u, 1 for v) is `value`, where the curve is one
+/// polynomial over the range and the coordinate is monotone on it by its coefficients: an end of the range where the
+/// coordinate is within `tol` of the value there, else the place where it passes it, and none where it stays on one side.
+/// Empty where this does not decide: for a bend, a stretch that lies within `tol` of the value from end to end, and a
+/// curve that is no polynomial over the range.
+///
+/// # Preconditions
+/// a ≤ b, both finite; `k` < 2; `tol` > 0.
+///
+/// # Returns
+/// Empty if not decided, otherwise whether and where the coordinate takes the value.
+///
+/// # Cost
+/// O(degree) for the coefficients, and a root search ([`root_between`]) where the value is passed inside the range.
+pub(crate) fn coordinate_meeting(
+    curve: &PCurve,
+    (a, b): (f64, f64),
+    k: usize,
+    value: f64,
+    tol: f64,
+) -> Option<Option<f64>> {
+    let (mut pieces, mut met) = (0, None);
+    let complete = curve.bernstein_pieces(a, b, |piece, shift| {
+        pieces += 1;
+        met = piece_meeting(piece, k, value - shift.component(k), tol);
+    });
+    met.filter(|_| complete && pieces == 1)
+}
+
+/// [`coordinate_meeting`] for one piece in Bernstein form.
+fn piece_meeting(piece: &Segment<Vec2>, k: usize, value: f64, tol: f64) -> Option<Option<f64>> {
+    if piece.is_rational() {
+        return None;
+    }
+    let mut above = piece.hull().map(|point| point.component(k) - value);
+    let first = above.next()?;
+    let (mut last, mut rises, mut falls) = (first, false, false);
+    for next in above {
+        match compare_exact(
+            next,
+            last,
+            "coefficients of one polynomial in a row: rounding that turns one round leaves the piece undecided",
+        ) {
+            Ordering::Less => falls = true,
+            Ordering::Greater => rises = true,
+            Ordering::Equal => {}
+        }
+        last = next;
+    }
+    if rises == falls {
+        return None;
+    }
+    let (a, b) = piece.range();
+    match (classify(first, tol), classify(last, tol)) {
+        (Comparison::Within, Comparison::Within) => None,
+        (Comparison::Within, _) => Some(Some(a)),
+        (_, Comparison::Within) => Some(Some(b)),
+        (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => Some(None),
+        (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => {
+            let signed = |t: f64| {
+                let (point, slope) = piece.value_and_derivative(t);
+                (point.component(k) - value, slope.component(k))
+            };
+            root_between(signed, (a, first), (b, last)).map(Some)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -510,6 +582,104 @@ mod tests {
             TOL,
         )
         .expect("converges")
+    }
+
+    #[test]
+    fn a_coordinate_takes_a_value_where_the_general_way_meets_its_line() {
+        // A curve that winds along u and along v: each of its knot intervals against lines of either direction, at the
+        // values the coordinate has at its ends and at places inside, and beyond the interval.
+        let curve = cubic(
+            [
+                (0.0, 0.0),
+                (1.0, 2.0),
+                (2.5, 2.5),
+                (4.0, 0.5),
+                (4.5, -1.0),
+                (3.0, -2.0),
+                (1.0, -1.5),
+                (0.5, 0.5),
+            ]
+            .map(|(x, y)| Vec2::new(x, y))
+            .to_vec(),
+        );
+        let (lo, hi) = range_of(&curve);
+        let (mut decided, mut met_at_an_end, mut passed, mut missed) = (0, 0, 0, 0);
+        for span in curve.spans(lo, hi).windows(2) {
+            let (a, b) = (span[0], span[1]);
+            for k in 0..2 {
+                let at = |share: f64| curve.eval(a + (b - a) * share).component(k);
+                for value in [
+                    at(0.0),
+                    at(0.1),
+                    at(0.5),
+                    at(0.8),
+                    at(1.0),
+                    at(0.0) - 9.0,
+                    at(1.0) + 9.0,
+                ] {
+                    let Some(met) = coordinate_meeting(&curve, (a, b), k, value, TOL) else {
+                        continue;
+                    };
+                    decided += 1;
+                    let (origin, along) = if k == 0 {
+                        (Vec2::new(value, 0.0), Vec2::Y)
+                    } else {
+                        (Vec2::new(0.0, value), Vec2::X)
+                    };
+                    let general = general(&Line2::new(origin, along), (-10.0, 10.0), &curve, (a, b));
+                    assert!(general.overlaps.is_empty());
+                    match met {
+                        None => {
+                            assert!(general.points.is_empty(), "{general:?}");
+                            missed += 1;
+                        }
+                        Some(t) => {
+                            let [point] = general.points[..] else {
+                                panic!("one meeting at {t}: {general:?}");
+                            };
+                            // As far apart as the coordinate moves within the tolerance there.
+                            let gap = (curve.eval(point.s) - curve.eval(t)).component(k).abs();
+                            assert!(gap <= 2.0 * TOL, "{t} against {}", point.s);
+                            if equal_exact(&t, &a, "a copy") || equal_exact(&t, &b, "a copy") {
+                                met_at_an_end += 1;
+                            } else {
+                                passed += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(decided >= 40 && met_at_an_end >= 10 && passed >= 15 && missed >= 10);
+    }
+
+    #[test]
+    fn a_coordinate_that_is_not_proven_monotone_is_left_to_the_general_way() {
+        // v bends back over the range, stays at one value, or belongs to a circle; and a range over a knot has two pieces.
+        let bend = cubic(
+            [(0.0, 0.0), (1.0, 1.0), (2.0, 1.0), (3.0, 0.0)]
+                .map(|(x, y)| Vec2::new(x, y))
+                .to_vec(),
+        );
+        assert_eq!(coordinate_meeting(&bend, (0.0, 1.0), 1, 0.5, TOL), None);
+        assert!(coordinate_meeting(&bend, (0.0, 1.0), 0, 1.5, TOL).is_some_and(|met| met.is_some()));
+        assert!(
+            coordinate_meeting(&bend, (0.0, 0.4), 1, 0.5, TOL).is_some(),
+            "before the bend"
+        );
+        let flat = PCurve::Line2(Line2::new(Vec2::new(0.0, 2.0), Vec2::X));
+        assert_eq!(coordinate_meeting(&flat, (0.0, 1.0), 1, 2.0, TOL), None);
+        assert_eq!(coordinate_meeting(&flat, (0.0, 4.0), 0, 3.0, TOL), Some(Some(3.0)));
+        assert_eq!(
+            coordinate_meeting(&flat, (0.0, 4.0), 0, 4.0 + TOL / 2.0, TOL),
+            Some(Some(4.0))
+        );
+        assert_eq!(coordinate_meeting(&flat, (0.0, 4.0), 0, 5.0, TOL), Some(None));
+        let axes = Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y);
+        let circle = PCurve::Circle2(Circle2::new(axes, 1.0));
+        assert_eq!(coordinate_meeting(&circle, (0.0, 1.0), 1, 0.5, TOL), None);
+        let two = cubic((0..5).map(|k| Vec2::new(f64::from(k), 0.5 * f64::from(k))).collect());
+        assert_eq!(coordinate_meeting(&two, (0.0, 2.0), 0, 2.0, TOL), None);
     }
 
     /// Asserts that the clean way and the general way meet in the same points.

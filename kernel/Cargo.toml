@@ -26,8 +26,6 @@ tiny_http = "=0.12.0"
 zip = { version = "=9.1.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Checks the archives of the library against the checksums of its manifest.
 sha2 = "=0.11.1"
-# The thread pool with work stealing that every parallel phase of the kernel runs on (pm-trace), not on WebAssembly.
-rayon-core = "=1.13.0"
 # The allocator of the native programs (the part tests); small blocks are a large share of what the kernel allocates.
 mimalloc = { version = "=0.1.52", default-features = false }
 

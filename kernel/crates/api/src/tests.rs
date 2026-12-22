@@ -3036,6 +3036,43 @@ fn a_part_file_keeps_the_derivations_of_its_sketches() {
 }
 
 #[test]
+fn the_text_of_a_feature_is_the_same_whatever_part_it_is_of() {
+    use pm_expression::VariableTable;
+    use pm_features::{DeleteBodyFeature, Feature, Part};
+    use pm_naming::{EntityKind, Name, NameCounters, Reference, Token};
+
+    use crate::file::{read_part, write_feature, write_part};
+
+    let delete = |number: u32, body: u32| {
+        let body = Name::numbered(None, Token::Extrude, body);
+        let name = Name::numbered(None, Token::DeleteBody, number);
+        Feature::DeleteBody(DeleteBodyFeature::new(
+            name,
+            vec![Reference::restore(EntityKind::Body, body)],
+        ))
+    };
+    let text = write_feature(&delete(2, 7));
+    assert_eq!(write_feature(&delete(2, 7)), text);
+    assert_ne!(write_feature(&delete(3, 7)), text, "another name");
+    assert_ne!(write_feature(&delete(2, 8)), text, "another body");
+    // Read from the file of a part in which other names come before those it refers to, it is the same feature.
+    let mut counters = NameCounters::new();
+    counters.raise(Token::DeleteBody, 3);
+    let features = vec![delete(1, 5), delete(2, 7)];
+    let part = Part::restore(
+        Arc::new(Count::default()),
+        features,
+        2,
+        counters,
+        VariableTable::default(),
+    )
+    .expect("no variables");
+    let read = read_part(&write_part(&part), &pm_font::NoFonts).expect("the file reads");
+    assert_eq!(write_feature(&read.features[1]), text);
+    assert_ne!(write_feature(&read.features[0]), text);
+}
+
+#[test]
 fn a_sketch_on_a_merged_face_survives_the_part_file() {
     use pm_features::prelude::*;
     use pm_features::{

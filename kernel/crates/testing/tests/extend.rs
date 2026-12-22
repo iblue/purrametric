@@ -2,7 +2,8 @@
 //! a longer distance, as a feature after the last one of its part. Every extension gives a sheet that passes the
 //! check at the end of a feature, or is refused with the failure of the feature; none ends in a bug.
 //!
-//! The parts are built side by side, and then every extension side by side, each on a clone of its built part.
+//! The parts are built side by side, and then every extension side by side, each on a clone of its built part. Which
+//! parts have a sheet is what their approved snapshots say, which the run of the part tests compares with the parts.
 
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use pm_api::file::read_part;
 use pm_features::{ExtendEnd, ExtendShape, ExtendSurfaceFeature, Feature, FeatureError, OperationError, Part};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::ExtendError;
+use pm_protocol::testing::Snapshot;
 use pm_testing::{BugFiles, PartSource, PartTest, in_parallel, processors, repository_parts};
 use pm_topology::BodyKind;
 
@@ -17,16 +19,12 @@ use pm_topology::BodyKind;
 /// which are tens of millimetres, and one of that order, at which sides meet and surfaces end.
 const DISTANCES: [f64; 2] = [1.0, 5.0];
 
-/// What marks a part file that may hold a sheet: the result of a feature that builds one, or a feature that leaves
-/// or changes one.
-const SHEET_MARKS: [&str; 4] = ["\"surface\"", "deleteFace", "trimSurface", "extendSurface"];
-
 /// The fewest boundary edges the part tests of the repository offer: the sheets of the tests of the surface features
 /// alone have more than a hundred. Below it the test would pass without having tried what it is for.
 const MIN_EDGES: usize = 100;
 
-/// A part test that may hold a sheet, built up to its last feature that builds, and the names of the boundary edges
-/// of its sheets.
+/// A part test with a sheet, built up to its last feature that builds, and the names of the boundary edges of its
+/// sheets.
 struct Sheets {
     test: String,
     part: Part,
@@ -37,10 +35,8 @@ struct Sheets {
 fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
     let parts = repository_parts();
     let tests = PartTest::discover(&parts).expect("the tests of the repository can be read");
-    let sheets: Vec<Sheets> = in_parallel(&tests, processors(), sheets)
-        .into_iter()
-        .flatten()
-        .collect();
+    let tests: Vec<&PartTest> = tests.iter().filter(|test| has_sheets(test)).collect();
+    let sheets = in_parallel(&tests, processors(), |test| sheets(test));
     let cases: Vec<(&Sheets, &Name, f64)> = sheets
         .iter()
         .flat_map(|s| {
@@ -71,16 +67,21 @@ fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
     );
 }
 
-/// The sheets of `test`, none if its part file bears no mark of a sheet. A part that is expected to fail still has
-/// the sheets of its features before the failure: the failing feature and what follows it are taken away, so that an
-/// extension can follow the last feature that builds.
-fn sheets(test: &PartTest) -> Option<Sheets> {
+/// Whether the part of `test` has a sheet after its last feature that builds, by its approved snapshot; true for a test
+/// that has none yet, whose part has to be built to tell.
+fn has_sheets(test: &PartTest) -> bool {
+    let Ok(text) = std::fs::read_to_string(test.snapshot_path(&repository_parts())) else {
+        return true;
+    };
+    let snapshot: Snapshot = serde_json::from_str(&text).expect("the snapshot of a part test reads");
+    snapshot.bodies.iter().any(|body| !body.solid)
+}
+
+/// The sheets of `test`. A part that is expected to fail still has the sheets of its features before the failure: the
+/// failing feature and what follows it are taken away, so that an extension can follow the last feature that builds.
+fn sheets(test: &PartTest) -> Sheets {
     let PartSource::File(file) = &test.source;
-    let content = std::fs::read_to_string(file).expect("the part file reads");
-    if !SHEET_MARKS.iter().any(|mark| content.contains(mark)) {
-        return None;
-    }
-    let mut part = opened(&content);
+    let mut part = opened(&std::fs::read_to_string(file).expect("the part file reads"));
     if let Err(failure) = part.regenerate(0) {
         for index in (failure.feature..part.features().len()).rev() {
             part.remove(index);
@@ -98,11 +99,11 @@ fn sheets(test: &PartTest) -> Option<Sheets> {
             .filter_map(|edge| edge.name().cloned())
             .collect()
     };
-    Some(Sheets {
+    Sheets {
         test: test.name.clone(),
         part,
         boundary,
-    })
+    }
 }
 
 /// The part of the part file `content`, not built yet, writing the files of its bugs into the temporary directory.

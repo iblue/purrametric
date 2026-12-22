@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::{Triangulation, TriangulationError};
-use pm_geometry::{PCurveEval, SurfaceEval, periods_between};
-use pm_numerics::{Vec2, smallest_exact, total_order_key};
+use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between};
+use pm_numerics::{Vec2, same_parameter, smallest_exact, total_order_key};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, map_slots};
@@ -31,6 +31,23 @@ pub(crate) struct LaneSide<'w> {
     pub(crate) t: (f64, f64),
     pub(crate) uv: (Vec2, Vec2),
     pub(crate) shift: Vec2,
+}
+
+impl LaneSide<'_> {
+    /// Whether the curve of the side is its chord, so that no region lies between them: a line of the parameter plane
+    /// whose ends are those of the chord within the parameter resolution. The ends may lie apart at a vertex, where the
+    /// chord begins at the point its lanes share.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn is_straight(&self) -> bool {
+        let pcurve = self.lane.pcurve();
+        let same = |t: f64, end: Vec2| {
+            let on_curve = pcurve.eval(t) + self.shift;
+            same_parameter(on_curve.x, end.x) && same_parameter(on_curve.y, end.y)
+        };
+        matches!(pcurve, PCurve::Line2(_)) && same(self.t.0, self.uv.0) && same(self.t.1, self.uv.1)
+    }
 }
 
 /// A face in the parameter plane of its surface (see the module).

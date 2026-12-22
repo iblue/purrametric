@@ -26,6 +26,13 @@
 //! is within its share of [`CORRECTOR_TARGET`] by its length, and the next step is sized by the estimate. The rate is
 //! brought back to unit speed after every step. One step runs a path whose rate is constant.
 //!
+//! **The end of the surface.** A step that leaves the surface does not tell that the path does: one of its inner slopes
+//! may lie beyond where the path passes the end. So half the step is tried, and then the place it aimed at from there.
+//! Where that leaves the surface as well, the end lies most likely before the place: each further step runs half of the
+//! way to the place, which halves what lies between whether it stays on the surface (the path is there) or leaves it
+//! (the place moves there), until it is below the accuracy of the end of a path. If the step over that still leaves the
+//! surface, the path ends there; otherwise it has passed the place and goes on.
+//!
 //! **Kinks.** Across a line on which the first derivatives of the surface jump (a joint of the base of an offset surface)
 //! the path is smooth in space and turns in the parameter plane. No step runs across such a line: one ends at it, all its
 //! slopes taken on its side of it, and the next starts beyond it with the rate the same direction has there.
@@ -33,7 +40,7 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, CORRECTOR_TARGET, Vec2, Vec3, compare_exact, larger_exact, pow, same_parameter, smaller_exact,
+    Box2, CORRECTOR_TARGET, Vec2, Vec3, clamp_exact, compare_exact, larger_exact, pow, same_parameter, smaller_exact,
 };
 
 use crate::derivatives::SurfaceDerivatives;
@@ -104,6 +111,19 @@ const STEP_SAFETY: f64 = 0.9;
 
 /// The least factor by which a rejected step shrinks: a fifth, so that one bad estimate does not stall the path.
 const STEP_SHRINK: f64 = 0.2;
+
+/// The share of the way to the place at which a step left the surface that the next step takes: a half, by which both
+/// outcomes of that step halve what lies between.
+const STEP_TO_AN_END: f64 = 0.5;
+
+/// The place a step aimed at that left the surface ([`Path::integrate`]).
+#[derive(Clone, Copy, Debug)]
+struct Missed {
+    /// What is left of the length of the path there.
+    left: f64,
+    /// Whether a step from closer by has left the surface as well.
+    again: bool,
+}
 
 /// The largest factor by which a step grows after one that was taken: five, so that a step after a smooth stretch
 /// does not overshoot what follows.
@@ -445,6 +465,8 @@ impl Path<'_> {
         // The side of the kinks a step knows of, on which it is integrated.
         let mut cell = Box2::unbounded();
         let mut slope = self.path_slope(at, curvature, &cell)?;
+        // The place the last step that left the surface aimed at, until the path has passed it.
+        let mut missed: Option<Missed> = None;
         let mut steps = 0;
         // What is left is a length as computed: exactly zero once the last step took all of it.
         while compare_exact(left, 0.0, "what is left of a length, zero once a step took all of it") == Ordering::Greater
@@ -453,6 +475,23 @@ impl Path<'_> {
                 return Err(DomainLimit::Singular);
             }
             steps += 1;
+            // Not beyond the place at which a step left the surface; to it at once, or by halves where two steps did.
+            let mut aims_at_missed = false;
+            if let Some(missed) = missed {
+                let way = left - missed.left;
+                let halved = missed.again
+                    && compare_exact(
+                        way,
+                        CORRECTOR_TARGET,
+                        "the way to where a step left the surface against the accuracy of the end, below which it is \
+                         taken whole",
+                    ) == Ordering::Greater;
+                let most = if halved { STEP_TO_AN_END * way } else { way };
+                if compare_exact(h, most, "a step against the way it may take, which bounds it") != Ordering::Less {
+                    h = most;
+                    aims_at_missed = !halved;
+                }
+            }
             let last =
                 compare_exact(h, left, "a step against what is left of the length, which bounds it") != Ordering::Less;
             if last {
@@ -471,7 +510,11 @@ impl Path<'_> {
                     if shortest {
                         return Err(limit);
                     }
-                    h *= STEP_SHRINK;
+                    missed = Some(Missed {
+                        left: left - h,
+                        again: missed.is_some(),
+                    });
+                    h *= STEP_TO_AN_END;
                     continue;
                 }
             };
@@ -533,6 +576,9 @@ impl Path<'_> {
                     return Err(DomainLimit::Singular);
                 }
                 left = remaining;
+                if aims_at_missed {
+                    missed = None;
+                }
                 if let Some(kink) = kink {
                     at = self.basis.refracted(at, kink)?;
                     cell = Box2::unbounded();
@@ -670,33 +716,25 @@ impl Surface {
     }
 
     /// The line nearest to `from` of the kinks from `from` on and before `to`.
+    ///
+    /// # Cost
+    /// The joints over at most one period of each direction, however far `to` lies.
     fn kink_between(&self, from: Vec2, to: Vec2) -> Option<Kink> {
-        let mut nearest: Option<Kink> = None;
-        for line in self.joints_in(Box2::from_point(from).union(&Box2::from_point(to)), KINK_ORDER) {
-            let kink = Kink {
-                line,
-                ahead: to.component(line.across()) - from.component(line.across()),
-            };
-            let order = |p: Vec2| {
-                compare_exact(
-                    (p.component(line.across()) - line.at) * kink.ahead,
-                    0.0,
-                    "a place against a line, whose sign along the way tells whether the way crosses it",
-                )
-            };
-            let crosses = order(from) != Ordering::Greater && order(to) == Ordering::Greater;
-            let nearer = nearest.is_none_or(|other| {
-                compare_exact(
-                    kink.share(from, to),
-                    other.share(from, to),
-                    "shares of a way up to lines, the nearest of which is taken; a tie keeps the first",
-                ) == Ordering::Less
-            });
-            if crosses && nearer {
-                nearest = Some(kink);
-            }
-        }
-        nearest
+        nearest_crossed(self.joints_in(self.within_a_period(from, to), KINK_ORDER), from, to)
+    }
+
+    /// The box of the way from `from` to `to`, held to one period from `from` in each periodic direction. The joints of
+    /// the surface repeat with the period, so the nearest to `from` on the way lies in it. A step around a small cylinder
+    /// can run over millions of periods, and a surface lists the lines of every one it is asked for.
+    fn within_a_period(&self, from: Vec2, to: Vec2) -> Box2 {
+        let (pu, pv) = self.periods();
+        let near = |k: usize, period: Option<f64>| {
+            let (a, b) = (from.component(k), to.component(k));
+            period.map_or(b, |p| {
+                clamp_exact(b, a - p, a + p, "the end of a step, held to a period from its start")
+            })
+        };
+        Box2::from_point(from).union(&Box2::from_point(Vec2::new(near(0, pu), near(1, pv))))
     }
 
     /// Whether `uv` lies at the line `kink` within the accuracy of the end of a path.
@@ -741,6 +779,36 @@ impl Surface {
     }
 }
 
+/// The line of `lines` nearest to `from` that the way from `from` to `to` crosses, from `from` on and before `to`.
+fn nearest_crossed(lines: Vec<Singularity>, from: Vec2, to: Vec2) -> Option<Kink> {
+    let mut nearest: Option<Kink> = None;
+    for line in lines {
+        let kink = Kink {
+            line,
+            ahead: to.component(line.across()) - from.component(line.across()),
+        };
+        let order = |p: Vec2| {
+            compare_exact(
+                (p.component(line.across()) - line.at) * kink.ahead,
+                0.0,
+                "a place against a line, whose sign along the way tells whether the way crosses it",
+            )
+        };
+        let crosses = order(from) != Ordering::Greater && order(to) == Ordering::Greater;
+        let nearer = nearest.is_none_or(|other| {
+            compare_exact(
+                kink.share(from, to),
+                other.share(from, to),
+                "shares of a way up to lines, the nearest of which is taken; a tie keeps the first",
+            ) == Ordering::Less
+        });
+        if crosses && nearer {
+            nearest = Some(kink);
+        }
+    }
+    nearest
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
@@ -750,8 +818,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Circle, Cone, Curve, Cylinder, Frame, LoftBlend, LoftSection, LoftSurface, OffsetSurface, Plane, SectionMap,
-        Sphere,
+        Circle, Cone, Curve, Cylinder, ExtrusionSurface, Frame, KnotVector, LoftBlend, LoftSection, LoftSurface,
+        NurbsCurve, OffsetSurface, Plane, SectionMap, Sphere,
     };
 
     fn frame() -> Frame {
@@ -782,6 +850,43 @@ mod tests {
         let loft = LoftSurface::new(vec![quarter(0.0), quarter(1.0)], LoftBlend::new(&[0.0, 1.0]));
         let wall = Surface::Loft(Arc::new(loft.straight_beyond(Range::new(0.0, 1.0))));
         Surface::Offset(Arc::new(OffsetSurface::on(wall, 0.3).expect("an offset of a loft")))
+    }
+
+    #[test]
+    fn the_nearest_joint_is_found_within_a_period_however_long_the_step() {
+        // The offset of a closed cubic spline extruded along z: a joint at each of its five knots, once per period.
+        const PERIOD: f64 = 5.0;
+        const EVERY_ORDER: usize = usize::MAX;
+        let knots = KnotVector::new(3, vec![0.0, 1.0, 2.5, 3.0, 4.0, PERIOD], true).expect("periodic knots");
+        let corners = [(4.0, 0.0), (3.0, 4.0), (-3.0, 4.0), (-5.0, 0.0), (0.0, -5.0)];
+        let points = corners.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec();
+        let spline = NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a closed spline");
+        let base = ExtrusionSurface::new(Curve::Nurbs(Arc::new(spline)), Vec3::Z);
+        let base = Surface::Extrusion(Arc::new(base));
+        let ring = Surface::Offset(Arc::new(OffsetSurface::on(base, 0.1).expect("an offset")));
+        let nearest = |region: Box2, from: Vec2, to: Vec2| {
+            let found = nearest_crossed(ring.joints_in(region, EVERY_ORDER), from, to);
+            found.map(|kink| (kink.line.at, kink.runs_up()))
+        };
+        let mut found = 0;
+        for start in [-7.2, -5.0, 0.0, 0.4, 1.0, 2.7, 4.999, 11.0] {
+            for way in [0.1, 0.7, 2.0, PERIOD, 7.3, 3.0 * PERIOD] {
+                for way in [way, -way] {
+                    // Against the general case, the search over the whole way.
+                    let (from, to) = (Vec2::new(start, 0.2), Vec2::new(start + way, 0.9));
+                    let whole = Box2::from_point(from).union(&Box2::from_point(to));
+                    let near = nearest(ring.within_a_period(from, to), from, to);
+                    assert_eq!(near, nearest(whole, from, to), "{from:?} to {to:?}");
+                    found += usize::from(near.is_some());
+                }
+            }
+        }
+        assert!(found >= 60, "{found} ways cross a joint");
+        // A way over 10¹² periods, whose lines no memory holds, on this surface and on one with seams alone.
+        let (from, far) = (Vec2::new(0.4, 0.0), Vec2::new(1e12 * PERIOD, 0.0));
+        assert_eq!(nearest(ring.within_a_period(from, far), from, far), Some((1.0, true)));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 1e-3));
+        assert!(cylinder.kink_between(from, far).is_none());
     }
 
     /// The length of the line v = const of `surface` from u0 to u1, by Gauss over many pieces on each side of the
@@ -1086,12 +1191,87 @@ mod tests {
         );
     }
 
+    /// The evaluations of surfaces `work` takes, with what it gives.
+    fn evaluations_of<R>(work: impl FnOnce() -> R) -> (R, u64) {
+        use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+
+        let (given, record) = Trace::record(TraceLevel::Spans, "Path".to_string(), monotonic_clock, work);
+        let counters = record.expect("the work is recorded").counters;
+        (given, counters.get(Counter::SurfaceEvaluations))
+    }
+
     #[test]
     fn a_geodesic_ends_where_the_surface_does() {
-        // Towards the apex of a cone, further than the apex lies.
+        // Towards the apex of a cone along a generator: the apex lies r / sin α from the place.
+        const HALF_ANGLE: f64 = 0.5;
+        let cone = Surface::Cone(Cone::new(frame(), 1.0, HALF_ANGLE));
+        let from = Vec2::new(0.0, 1.0);
+        let towards = -tangent(&cone, from, Vec2::new(0.0, 1.0));
+        let apex = from.y + 1.0 / sin(HALF_ANGLE);
+        // Every length up to the apex arrives, also one that ends the accuracy of a path before it.
+        for short in [1.0, 1e-3, 1e-6, 10.0 * CORRECTOR_TARGET] {
+            let end = cone
+                .geodesic(from, towards, apex - short)
+                .expect("the path ends before the apex");
+            assert!(
+                (end.y - (from.y - (apex - short))).abs() <= CORRECTOR_TARGET,
+                "{short}: {end:?}"
+            );
+        }
+        // Every length beyond it does not, whether by a little or by far.
+        for length in [apex + 1e-3, apex + 1.0, 1e3, 1e6] {
+            assert_eq!(cone.geodesic(from, towards, length), Err(DomainLimit::Pole), "{length}");
+        }
+    }
+
+    #[test]
+    fn a_geodesic_that_leaves_the_surface_closes_in_on_the_end_by_halves() {
+        // Along a generator beyond the apex of a cone. One step runs any part of the generator, so that the steps are
+        // those that look for the end alone.
         let cone = Surface::Cone(Cone::new(frame(), 1.0, 0.5));
         let from = Vec2::new(0.0, 1.0);
         let towards = -tangent(&cone, from, Vec2::new(0.0, 1.0));
-        assert!(cone.geodesic(from, towards, 1e3).is_err());
+        for length in [10.0, 1e3, 1e6] {
+            let (end, evaluations) = evaluations_of(|| cone.geodesic(from, towards, length));
+            assert!(end.is_err());
+            // What lies between the start and the place aimed at halves per step, each of at most a slope per stage
+            // after the first; three steps more for the place aimed at again, and the start.
+            let halvings = pm_numerics::ln(length / CORRECTOR_TARGET) / std::f64::consts::LN_2;
+            let most = (halvings.ceil() as u64 + 3) * (STAGES as u64 - 1) + 4;
+            assert!(
+                evaluations <= most,
+                "{length}: {evaluations} evaluations against {most}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_geodesic_that_passes_an_end_of_the_surface_closely_arrives() {
+        // Past the apex of a cone: a line of the unrolled cone that misses the apex by `miss`. Its first steps aim
+        // beyond the apex, as the path turns only near it.
+        const HALF_ANGLE: f64 = 0.5;
+        let cone = Surface::Cone(Cone::new(frame(), 1.0, HALF_ANGLE));
+        // From the apex along the generators: the slant length of the place v is v + r / sin α, and the angle u unrolls
+        // to u · sin α.
+        let (sine, to_apex) = (sin(HALF_ANGLE), 1.0 / sin(HALF_ANGLE));
+        let from = Vec2::new(0.0, 5.0);
+        let start = from.y + to_apex;
+        for miss in [2.0, 0.5, 0.1, 0.01] {
+            let (across, back) = (miss / start, sqrt(1.0 - (miss / start) * (miss / start)));
+            let around = tangent(&cone, from, Vec2::new(1.0, 0.0));
+            let up = tangent(&cone, from, Vec2::new(0.0, 1.0));
+            let direction = (around * across - up * back).normalized().expect("a direction");
+            let length = 2.0 * start;
+            let end = cone
+                .geodesic(from, direction, length)
+                .expect("the path passes the apex");
+            let unrolled = Vec2::new(start - length * back, length * across);
+            let (slant, angle) = (unrolled.length(), pm_numerics::atan2(unrolled.y, unrolled.x));
+            // The error of the end in the unrolled plane, which a turn about the apex at the distance `miss` magnifies
+            // by the ratio of the distances from it.
+            let at = end.y + to_apex;
+            let apart = Vec2::new(at - slant, (end.x * sine - angle) * slant).length();
+            assert!(apart <= CORRECTOR_TARGET * (start / miss) * 10.0, "{miss}: {apart:e}");
+        }
     }
 }

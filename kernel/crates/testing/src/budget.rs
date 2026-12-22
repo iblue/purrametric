@@ -255,15 +255,13 @@ pub fn median(mut values: Vec<f64>) -> f64 {
     }
 }
 
-/// The time of every feature of the first run as the median of its times over `runs`, in the order of the first run.
-/// A feature missing from a run (which the comparison of the runs reports) counts with the runs that have it.
-///
-/// # Preconditions
-/// `runs` is not empty.
+/// The time of every feature of the first run as the median of its times over `runs`, in the order of the first run;
+/// none without a run. A feature missing from a run (which the comparison of the runs reports) counts with the runs that
+/// have it.
 pub fn median_times(runs: Vec<Vec<FeatureTime>>) -> Vec<FeatureTime> {
-    assert!(!runs.is_empty(), "the median of the times needs a run");
-    runs[0]
-        .iter()
+    runs.first()
+        .into_iter()
+        .flatten()
         .map(|first| {
             let all = runs
                 .iter()
@@ -441,6 +439,7 @@ mod tests {
         let median = median_times(runs);
         assert_eq!((median[0].time, median[1].time), (2.0, 25.0));
         assert_eq!(median[1].feature, "Fillet 1");
+        assert!(median_times(Vec::new()).is_empty(), "no run, no time");
     }
 
     #[test]

@@ -10,11 +10,12 @@ use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse,
     ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsSurface, PCurve, ParameterAxis, Plane,
-    Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
+    Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, QuadratureTarget, Transform, Vec2, Vec3,
+    Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, QuadratureTarget, SolveError, Transform,
+    Vec2, Vec3,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -2923,6 +2924,199 @@ fn a_box_has_the_volume_centroid_and_inertia_of_a_box() {
 }
 
 #[test]
+fn the_area_of_a_plane_face_takes_the_columns_of_the_sides_that_have_any() {
+    // Of the four sides of a rectangle two run along the columns and one lies on their base; the density along the
+    // fourth is a constant, which the seven nodes of the first rule integrate, each with one node across.
+    let mut world = World::new();
+    let (cube, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0));
+    let (area, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+        world.body(cube).area(1e-9).expect("converges")
+    });
+    assert!((area - 52.0).abs() <= 1e-9);
+    let evaluations = record.expect("recorded").counters.get(Counter::SurfaceEvaluations);
+    assert_eq!(evaluations, 6 * 7);
+}
+
+/// A sheet of the one face of `surface` inside the circle of the radius `radius` about `centre` in its parameter plane.
+fn disc_on(surface: Surface, centre: Vec2, radius: f64) -> (World, FaceId) {
+    let mut world = World::new();
+    let shell = sheet(&mut world, 4);
+    let axes = pm_geometry::Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(axes, radius));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
+    let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
+    let lanes = vec![LaneSpec {
+        edge: ring,
+        direction: Direction::Along,
+        pcurve,
+    }];
+    let loops = vec![LoopSpec { lanes }];
+    let face = world.add_face(shell, surface, Facing::Outward, name(13), None, loops);
+    name_all(&mut world);
+    (world, face)
+}
+
+/// The integrals of [`by_triangles_and_columns`].
+type Integrals = Result<[f64; 6], SolveError>;
+
+/// The integrals over `face` of the area and of polynomials of the point and the area vector up to the highest degree
+/// that the mass properties take, in units of the size of its box, by its triangles and by its columns, none if it has no
+/// columns.
+fn by_triangles_and_columns(face: pm_topology::FaceRef<'_>, target: f64) -> (Integrals, Option<Integrals>) {
+    use crate::columns::Columns;
+    use crate::mass::density_by_triangles;
+    use crate::tessellate::PlaneRegion;
+
+    const COARSE: f64 = 1e3;
+    let target = QuadratureTarget::absolute(target);
+    let unit = 1.0 / face.space_box().diagonal();
+    let density = |d: &SurfaceDerivatives, area: f64| {
+        let (p, n) = (d.at(0, 0) * unit, d.at(1, 0).cross(d.at(0, 1)) * (unit * unit));
+        let (xx, yy, zz) = (p.x * p.x, p.y * p.y, p.z * p.z);
+        let area = area * unit * unit;
+        [area, p.dot(n), xx * n.x, xx * p.y * n.x, yy * p.y * n.y, zz * p.x * n.z]
+    };
+    let columns = Columns::new(face, COARSE, FRAC_PI_4).expect("the crossings are found");
+    let by_columns = columns.map(|c| c.integral(3, target, &density));
+    let region = PlaneRegion::new(face, MeshQuality::new(COARSE, FRAC_PI_4));
+    let surface = face.surface();
+    let by_triangles = density_by_triangles(face, &region, target, &|uv: Vec2| {
+        let (d, area) = surface.derivatives_and_area_density(uv.x, uv.y);
+        density(&d, area)
+    });
+    (by_triangles, by_columns)
+}
+
+#[test]
+fn columns_give_what_the_triangles_give_on_every_kind_of_face() {
+    let mut faces: Vec<(&str, World, FaceId)> = Vec::new();
+    let mut add = |what, make: &dyn Fn(&mut World) -> FaceId| {
+        let mut world = World::new();
+        let face = make(&mut world);
+        faces.push((what, world, face));
+    };
+    add("a square with a hole", &square_with_a_hole);
+    add("a disc with a slit", &disc_with_a_slit);
+    add("a ring", &|world| ring_on_tube(world).0);
+    add("the notched mantle of a cylinder", &notched_mantle);
+    add("a quarter of a mantle", &|world| quarter_mantle(world).0);
+    add("a band around a torus", &|world| {
+        band_across_two_pi(world, 5.0, 2.0, 1.5 * PI, 0.5 * PI)
+    });
+    add("a square facing down", &|world| square(world, 3.0, Facing::Inward));
+    let tilted = |z: f64| Frame::new(Vec3::new(1.0, 2.0, z), Vec3::new(1.0, 1.0, 2.0), Vec3::X).expect("a frame");
+    let spline = |points: [Vec3; 6]| {
+        let knots =
+            Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.5, 3.0, 3.0, 3.0, 3.0], false).expect("knots"));
+        Curve::Nurbs(Arc::new(
+            pm_geometry::NurbsCurve::new(knots, points.to_vec(), Vec::new()).expect("a spline"),
+        ))
+    };
+    let profile = spline([0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|x: f64| Vec3::new(x, x * (3.0 - x) * 0.3, 0.1 * x)));
+    let winding = Surface::Nurbs(Arc::new(gently_winding_sheet()));
+    let offset = pm_geometry::OffsetSurface::on(winding.clone(), 0.2).expect("a NURBS carries an offset");
+    for (what, surface, centre, radius) in [
+        (
+            "a disc on a plane",
+            Surface::Plane(Plane::new(tilted(3.0))),
+            Vec2::new(4.0, -3.0),
+            2.0,
+        ),
+        (
+            "a disc on a cylinder",
+            Surface::Cylinder(Cylinder::new(tilted(0.0), 2.0)),
+            Vec2::new(6.0, 1.0),
+            1.2,
+        ),
+        (
+            "a disc on a cone",
+            Surface::Cone(Cone::new(tilted(0.0), 2.0, 0.6)),
+            Vec2::new(6.0, 1.0),
+            1.5,
+        ),
+        (
+            "a disc on a sphere",
+            Surface::Sphere(Sphere::new(tilted(0.0), 3.0)),
+            Vec2::new(6.0, 0.3),
+            1.0,
+        ),
+        (
+            "a disc on a torus",
+            Surface::Torus(Torus::new(tilted(0.0), 4.0, 1.5)),
+            Vec2::new(6.0, 3.0),
+            1.4,
+        ),
+        (
+            "a disc on an extrusion",
+            Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z))),
+            Vec2::new(1.4, 7.0),
+            1.2,
+        ),
+        ("a disc on a spline surface", winding.clone(), Vec2::new(5.5, 2.5), 2.0),
+        (
+            "a disc on an offset",
+            Surface::Offset(Arc::new(offset)),
+            Vec2::new(5.5, 2.5),
+            2.0,
+        ),
+        ("a disc on a round", box_round(), Vec2::new(5.0, 0.0), 0.7),
+    ] {
+        let (world, face) = disc_on(surface, centre, radius);
+        faces.push((what, world, face));
+    }
+    for rest in [false, true] {
+        let (world, face) = notch_of_a_sphere(rest);
+        faces.push((
+            if rest {
+                "the sphere around a notch"
+            } else {
+                "a notch of a sphere"
+            },
+            world,
+            face,
+        ));
+    }
+    let (world, face) = rectangle_on(winding, (0.5, 6.5), (0.5, 4.5));
+    faces.push(("a rectangle of a spline surface", world, face));
+    let sphere = Surface::Sphere(Sphere::new(tilted(1.0), 2.0));
+    let mut world = World::new();
+    let shell = sheet(&mut world, 3);
+    let ball = world.add_face(shell, sphere, Facing::Outward, name(12), None, vec![]);
+    faces.push(("a ball", world, ball));
+    for (what, world, face) in &faces {
+        const TARGET: f64 = 1e-9;
+        let (triangles, columns) = by_triangles_and_columns(world.face(*face), TARGET);
+        let columns = columns.unwrap_or_else(|| panic!("{what} has columns"));
+        let (Ok(triangles), Ok(columns)) = (triangles, columns) else {
+            panic!("{what}: {triangles:?} by triangles, {columns:?} by columns");
+        };
+        for (k, (a, b)) in triangles.iter().zip(columns).enumerate() {
+            assert!(
+                (a - b).abs() <= 2.0 * TARGET,
+                "{what}, integral {k}: {a} by triangles, {b} by columns"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_face_that_closes_along_v_has_no_columns_and_is_measured_by_triangles() {
+    let mut world = World::new();
+    let faces = [
+        (torus_with_a_hole(&mut world, 5.0, 2.0), None),
+        // The band around the tube over an angle of the axis: r · 2π · R · angle.
+        (band_along_an_arc(&mut world, 5.0, 2.0, 1.0, 0.0), Some(TAU * 2.0 * 5.0)),
+    ];
+    for (face, area) in faces {
+        assert_eq!(by_triangles_and_columns(world.face(face), 1e-9).1, None);
+        let measured = world.face(face).area().expect("the triangles converge");
+        if let Some(area) = area {
+            assert!((measured - area).abs() < 1e-6, "{measured} instead of {area}");
+        }
+    }
+}
+
+#[test]
 fn the_areas_of_the_faces_are_per_face_and_add_up_to_the_area() {
     let mut world = World::new();
     let (cube, _) = solid_box(&mut world, Vec3::ZERO, Vec3::new(2.0, 3.0, 4.0));
@@ -3284,26 +3478,7 @@ fn the_area_of_a_face_converges_where_the_regions_of_its_sides_cross_joints_of_i
     let disc = Box2::new(middle - Vec2::new(r, r), middle + Vec2::new(r, r));
     assert!(offset.is_regular_over(disc), "the offset is regular over the disc");
     let surface = Surface::Offset(Arc::new(offset));
-    let mut world = World::new();
-    let shell = sheet(&mut world, 4);
-    let axes = pm_geometry::Frame2::new(middle, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
-    let pcurve = PCurve::Circle2(pm_geometry::Circle2::new(axes, r));
-    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve.clone())));
-    let ring = world.add_edge(curve, 0.0, TAU, None, None, None, None);
-    let lanes = vec![LaneSpec {
-        edge: ring,
-        direction: Direction::Along,
-        pcurve,
-    }];
-    let face = world.add_face(
-        shell,
-        surface.clone(),
-        Facing::Outward,
-        name(13),
-        None,
-        vec![LoopSpec { lanes }],
-    );
-    name_all(&mut world);
+    let (world, face) = disc_on(surface.clone(), middle, r);
     let mut bounds = vec![-FRAC_PI_2];
     bounds.extend([4.0, 5.0, 6.0, 7.0].map(|knot: f64| pm_numerics::asin((knot - c) / r)));
     bounds.push(FRAC_PI_2);

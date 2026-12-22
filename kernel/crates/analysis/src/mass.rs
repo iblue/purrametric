@@ -3,28 +3,36 @@
 //! The divergence theorem turns an integral over the body into one over its boundary: ∫ x^a y^b z^c dV is the
 //! integral over the faces of a polynomial times the normal out of the material. Over a face that is an integral over
 //! its region D in the parameter plane of its surface, with the area vector S_u × S_v (negated where (u, v) is
-//! mirrored, i.e. on an `Inward` face). D is integrated in two parts, on the exact surface, not on flat triangles:
+//! mirrored, i.e. on an `Inward` face), on the exact surface, not on flat triangles. There are two ways
+//! ([`face_integral`]):
+//!
+//! - **By columns** ([`crate::columns`]), along the boundary of D alone: the way of nearly every face.
+//! - **By triangles**, for a face that closes along v, for one whose columns do not converge, and for a density that is
+//!   not smooth where the surface is (that of [`crate::curvature`]). It keeps to D, up to the chords of its boundary,
+//!   and takes D in two parts:
 //!
 //! 1. The triangles of the triangulation of the polygons of its loops ([`PlaneRegion`]: the rim of the tessellation
 //!    without its refinement; on a surface that closes around a period the triangulation closes with it, each
-//!    triangle on the sheets on which its corners are a triangle), each adaptive with the rule for triangles in its parts in the span areas of the surface,
-//!    within which the surface is smooth ([`Quadrature::integrate_triangle_in_cells`]). The triangulation is made in
-//!    a chart of the surface and taken straight in (u, v) by its corners, where a thin triangle can run the other way
-//!    round; each counts with the sign of its orientation, so that they sum to the polygons all the same.
+//!    triangle on the sheets on which its corners are a triangle), each adaptive with the rule for triangles in its parts
+//!    in the span areas of the surface, within which the surface is smooth
+//!    ([`Quadrature::integrate_triangle_in_cells`]). The triangulation is made in a chart of the surface and taken
+//!    straight in (u, v) by its corners, where a thin triangle can run the other way round; each counts with the sign of
+//!    its orientation, so that they sum to the polygons all the same.
 //! 2. Per side of a triangle on a lane, the region between the side (a chord in the parameter plane) and the curve
 //!    of the lane, with sign: the map H(τ, s) = chord(τ) + s · (curve(τ) − chord(τ)) of the unit square, integrated
 //!    with its Jacobian H_s × H_τ, adaptive with the rule for rectangles. By Green's theorem that is the integral
 //!    over the region between chord and curve, positive where the curve bulges away from the face, also where the
 //!    curve crosses the chord. Each column is integrated in its cells between the joints of the surface it crosses,
 //!    and τ in strips between the spans of the curve and the places where an end of a column, on the chord or on the
-//!    curve, passes a joint: every piece of the rule lies where the surface and the curve are smooth.
-//!
-//! Sides that are not on lanes (poles, the ends of the surface of a face without a bounding loop) are straight in the
-//! parameter plane and need no correction. The faces are integrated in parallel and summed in the order of their IDs.
+//!    curve, passes a joint: every piece of the rule lies where the surface and the curve are smooth. A side whose curve
+//!    is a line in the parameter plane is its chord and needs no correction; neither do the sides that are not on lanes
+//!    (poles, the ends of the surface of a face without a bounding loop), which are straight as well.
 //!
 //! The polygons of the loops differ from the region by the sagitta of every chord, which subdividing the triangles
 //! does not change. With the correction of the sides the result is exact up to the quadrature at any sampling, so the
 //! boundary is sampled coarsely ([`MASS_BOUNDARY_ANGLE`]).
+//!
+//! The faces are integrated in parallel and summed in the order of their IDs.
 //!
 //! The integrals of the mass properties are taken relative to the centre of the box of the body and in units of its
 //! diagonal: all ten of them are then of the size of the volume, so one target bounds them all, and the second
@@ -35,7 +43,7 @@ use std::f64::consts::FRAC_PI_4;
 
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::GeometricAlgorithmsPCurve;
-use pm_geometry::{CurveEval, PCurveEval, Singularity, Surface, SurfaceEval};
+use pm_geometry::{CurveEval, PCurveEval, Singularity, Surface, SurfaceDerivatives, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, QuadratureTarget, SolveError, Transform, Vec2, Vec3,
@@ -45,15 +53,16 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef, World};
 use pm_trace::{Module, Span, Trace};
 
+use crate::columns::Columns;
 use crate::mesh::MeshQuality;
 use crate::tessellate::PlaneRegion;
 use pm_trace::map_slots;
 
 /// The largest turn of the tangent between neighbouring sampled points of the boundary of a face for its mass
-/// properties: a circle in eight chords. Every sampling gives the same result within the target thanks to the
-/// correction of the sides; a coarser one means fewer triangles and sides, but each side then spans more of its curve
-/// and needs more cells. An eighth of a turn keeps the integrand between chord and curve nearly polynomial, so that a
-/// cell or two of the rule for rectangles resolve it. Depends on nothing else.
+/// properties: a circle in eight pieces. Every sampling gives the same result within the target, by triangles thanks to
+/// the correction of the sides; a coarser one means fewer pieces, but each then spans more of its curve and needs more
+/// cells. An eighth of a turn keeps the integrand over a piece nearly polynomial, so that a cell or two of the rule for
+/// rectangles resolve it. Depends on nothing else.
 const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
 
 /// How often the turn of the tangent between sampled points is halved for a face whose integral does not converge.
@@ -70,6 +79,16 @@ const EVERY_JOINT_ORDER: usize = usize::MAX;
 
 /// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.
 const MOMENTS: usize = 10;
+
+/// The degree in the point of the density of the area, which is the length of the area vector.
+const AREA_DEGREE: usize = 0;
+
+/// The degree in the point of the densities of the first moments of an area.
+const CENTROID_DEGREE: usize = 1;
+
+/// The degree in the point of the densities of the mass properties: by the divergence theorem a second moment is an
+/// integral of the third powers of the point ([`moments`]).
+const MASS_DEGREE: usize = 3;
 
 /// The number of integrals of the area and the mass properties taken together: the area and the [`MOMENTS`].
 const AREA_AND_MOMENTS: usize = MOMENTS + 1;
@@ -351,8 +370,8 @@ pub(crate) fn area_and_mass_properties(
         let target = mass_target * unit * unit * unit;
         let faces = faces_of(body);
         let (area_share, mass_share) = (area_target / faces.len() as f64, target / faces.len() as f64);
-        let parts = per_face(body.world(), &faces, size, |face, region| {
-            face_area_and_moments(face, region, (area_share, mass_share), centre, unit)
+        let parts = map_slots(Module::Analysis, &faces, |&face| {
+            face_area_and_moments(body.world().face(face), size, (area_share, mass_share), centre, unit)
         });
         let (mut a, mut m) = (0.0, [0.0; MOMENTS]);
         for part in parts {
@@ -364,36 +383,33 @@ pub(crate) fn area_and_mass_properties(
 }
 
 /// The area of one face and the integrals of its [`moments`] about `centre` in units of 1 / `unit`, in one quadrature
-/// ([`face_density_integral`]): per node one evaluation of the first derivatives gives the area density and the area
-/// vector ([`SurfaceEval::derivatives_and_area_density`]). The area is integrated scaled by the ratio of the targets,
-/// so that one target bounds both: as the error of a piece is that of its worst component, the area meets `targets.0`
-/// and every moment `targets.1`.
+/// ([`face_integral`], which takes `chord`): per node one evaluation of the first derivatives gives the area vector and
+/// its length. The area is integrated scaled by the ratio of the targets, so that one target bounds both: as the error
+/// of a piece is that of its worst component, the area meets `targets.0` and every moment `targets.1`.
 ///
 /// # Errors
-/// [`SolveError::NotConverged`] as for [`face_density_integral`].
+/// [`SolveError::NotConverged`] as for [`face_integral`].
 fn face_area_and_moments(
     face: FaceRef<'_>,
-    region: &PlaneRegion<'_>,
+    chord: f64,
     targets: (f64, f64),
     centre: Vec3,
     unit: f64,
 ) -> Result<(f64, [f64; MOMENTS]), SolveError> {
     let (area_target, mass_target) = targets;
     let scale = mass_target / area_target;
-    let surface = face.surface();
     let sign = face.facing().normal_sign();
-    let both: [f64; AREA_AND_MOMENTS] =
-        face_density_integral(face, region, QuadratureTarget::absolute(mass_target), &|uv: Vec2| {
-            let (d, density) = surface.derivatives_and_area_density(uv.x, uv.y);
-            let m = moments(
-                (d.at(0, 0) - centre) * unit,
-                d.at(1, 0).cross(d.at(0, 1)) * (sign * unit * unit),
-            );
-            std::array::from_fn(|k| match k {
-                0 => density * scale,
-                _ => m[k - 1],
-            })
-        })?;
+    let target = QuadratureTarget::absolute(mass_target);
+    let both: [f64; AREA_AND_MOMENTS] = face_integral(face, chord, MASS_DEGREE, target, &|d, area| {
+        let m = moments(
+            (d.at(0, 0) - centre) * unit,
+            d.at(1, 0).cross(d.at(0, 1)) * (sign * unit * unit),
+        );
+        std::array::from_fn(|k| match k {
+            0 => area * scale,
+            _ => m[k - 1],
+        })
+    })?;
     Ok((both[0] / scale, std::array::from_fn(|k| both[k + 1])))
 }
 
@@ -492,8 +508,8 @@ pub(crate) fn face_areas(body: BodyRef<'_>, target: f64) -> Result<Vec<(FaceId, 
         let size = extent(body).diagonal();
         let faces = faces_of(body);
         let share = target / faces.len() as f64;
-        let parts = per_face(body.world(), &faces, size, |face, region| {
-            face_area(face, region, share)
+        let parts = map_slots(Module::Analysis, &faces, |&face| {
+            face_area(body.world().face(face), size, share)
         });
         faces.iter().zip(parts).map(|(&face, area)| Ok((face, area?))).collect()
     })
@@ -518,7 +534,8 @@ fn moments(p: Vec3, n: Vec3) -> [f64; MOMENTS] {
     ]
 }
 
-/// The integral of `g(point, area vector)` over the faces `faces` of `world`, the area vector out of the material;
+/// The integral of `g(point, area vector)`, a polynomial of at most the degree [`MASS_DEGREE`] in the point and linear in
+/// the area vector, over the faces `faces` of `world`, the area vector out of the material;
 /// the boundaries sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], the target
 /// shared equally by the faces.
 fn surface_integral<T: Integrand + Send>(
@@ -529,8 +546,13 @@ fn surface_integral<T: Integrand + Send>(
     g: impl Fn(Vec3, Vec3) -> T + Sync,
 ) -> Result<T, SolveError> {
     let share = target / faces.len() as f64;
-    let parts = per_face(world, faces, chord, |face, region| {
-        face_integral(face, region, share, &g)
+    let parts = map_slots(Module::Analysis, faces, |&face| {
+        let face = world.face(face);
+        let sign = face.facing().normal_sign();
+        let share = QuadratureTarget::absolute(share);
+        face_integral(face, chord, MASS_DEGREE, share, &|d, _| {
+            g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)
+        })
     });
     parts.into_iter().try_fold(T::ZERO, |sum, part| Ok(sum.plus(part?)))
 }
@@ -592,9 +614,8 @@ pub(crate) fn faces_of(body: BodyRef<'_>) -> Vec<FaceId> {
     faces
 }
 
-/// `f` of every face of `faces` (of `world`) with its triangulation for integrals ([`PlaneRegion`], the boundary
-/// sampled with chords of at most `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], finer up to
-/// [`MASS_BOUNDARY_REFINEMENTS`] times where `f` fails on it), in parallel, in the order of `faces`.
+/// `f` of every face of `faces` (of `world`) with its triangulation for integrals ([`with_region`]), in parallel, in the
+/// order of `faces`.
 pub(crate) fn per_face<R: Send>(
     world: &World,
     faces: &[FaceId],
@@ -604,8 +625,9 @@ pub(crate) fn per_face<R: Send>(
     map_slots(Module::Analysis, faces, |&id| with_region(world.face(id), chord, &f))
 }
 
-/// `f` of `face` with its triangulation for integrals, as [`per_face`] makes it for each face: the boundary sampled
-/// with chords of at most `chord`, finer up to [`MASS_BOUNDARY_REFINEMENTS`] times where `f` fails on it.
+/// `f` of `face` with its triangulation for integrals ([`PlaneRegion`]): the boundary sampled with chords of at most
+/// `chord` and turns of at most [`MASS_BOUNDARY_ANGLE`], finer up to [`MASS_BOUNDARY_REFINEMENTS`] times where `f` fails
+/// on it.
 fn with_region<R>(
     face: FaceRef<'_>,
     chord: f64,
@@ -623,12 +645,46 @@ fn with_region<R>(
     result
 }
 
+/// The integral over `face` of `density`, given the first derivatives of the surface at a point and the length of the
+/// area vector S_u × S_v there, per area of the parameter plane: a polynomial of at most the degree `degree` in the point
+/// and linear in the area vector, so that it is smooth where the surface is. By columns ([`Columns`]), and by triangles
+/// ([`density_by_triangles`]) where the face has none or they do not converge. The boundary is sampled with chords of at
+/// most `chord`.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] where neither way reaches the target.
+///
+/// # Cost
+/// That of [`Columns::new`] and [`Columns::integral`]; without columns that of [`PlaneRegion::new`] and
+/// [`density_by_triangles`].
+fn face_integral<T: Integrand>(
+    face: FaceRef<'_>,
+    chord: f64,
+    degree: usize,
+    target: QuadratureTarget,
+    density: &impl Fn(&SurfaceDerivatives, f64) -> T,
+) -> Result<T, SolveError> {
+    if let Ok(Some(columns)) = Columns::new(face, chord, MASS_BOUNDARY_ANGLE) {
+        match columns.integral(degree, target, density) {
+            // Beyond the face its surface may be rougher than in it, where the triangles keep to.
+            Err(SolveError::NotConverged) => {}
+            result => return result,
+        }
+    }
+    let surface = face.surface();
+    with_region(face, chord, &|face, region| {
+        density_by_triangles(face, region, target, &|uv: Vec2| {
+            // Smooth beyond a fold as well, into which the triangles may reach.
+            let (d, area) = surface.derivatives_and_area_density(uv.x, uv.y);
+            density(&d, area)
+        })
+    })
+}
+
 /// See [`crate::AnalysisFaceRef::area`].
 pub(crate) fn single_face_area(face: FaceRef<'_>) -> Result<f64, SolveError> {
     let size = extent_of(face.edges(), std::iter::once(face)).diagonal();
-    with_region(face, size, &|face, region| {
-        face_area(face, region, MEASURE_ACCURACY * size * size)
-    })
+    face_area(face, size, MEASURE_ACCURACY * size * size)
 }
 
 /// See [`crate::AnalysisFaceRef::area_centroid`]. The place of a point is integrated from the centre of the box of
@@ -638,40 +694,22 @@ pub(crate) fn single_face_centroid(face: FaceRef<'_>) -> Result<(f64, Vec3), Sol
     let extent = extent_of(face.edges(), std::iter::once(face));
     let (size, centre) = (extent.diagonal(), extent.center());
     let target = QuadratureTarget::absolute(MEASURE_ACCURACY * size * size);
-    with_region(face, size, &|face, region| {
-        let surface = face.surface();
-        let [area, x, y, z] = face_density_integral(face, region, target, &|uv: Vec2| {
-            let density = surface.area_density(uv.x, uv.y);
-            let from = (surface.eval(uv.x, uv.y) - centre) * (density / size);
-            [density, from.x, from.y, from.z]
-        })?;
-        Ok((area, centre + Vec3::new(x, y, z) * (size / area)))
-    })
+    let [area, x, y, z] = face_integral(face, size, CENTROID_DEGREE, target, &|d, area| {
+        let from = (d.at(0, 0) - centre) * (area / size);
+        [area, from.x, from.y, from.z]
+    })?;
+    Ok((area, centre + Vec3::new(x, y, z) * (size / area)))
 }
 
-/// The integral of `g` over one face: its triangles and the corrections of its sides on lanes (see the module
-/// documentation), the target shared equally by them.
-fn face_integral<T: Integrand>(
-    face: FaceRef<'_>,
-    region: &PlaneRegion<'_>,
-    target: f64,
-    g: &impl Fn(Vec3, Vec3) -> T,
-) -> Result<T, SolveError> {
-    let surface = face.surface();
-    let sign = face.facing().normal_sign();
-    face_density_integral(face, region, QuadratureTarget::absolute(target), &|uv: Vec2| {
-        let d = surface.derivatives(uv.x, uv.y, 1);
-        g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)
-    })
-}
-
-/// The area of one face: the integral of [`SurfaceEval::area_density`], which stays smooth where the triangles of the
-/// face reach into a fold of its surface.
-fn face_area(face: FaceRef<'_>, region: &PlaneRegion<'_>, target: f64) -> Result<f64, SolveError> {
-    let surface = face.surface();
-    face_density_integral(face, region, QuadratureTarget::absolute(target), &|uv: Vec2| {
-        surface.area_density(uv.x, uv.y)
-    })
+/// The area of one face, its boundary sampled with chords of at most `chord`.
+fn face_area(face: FaceRef<'_>, chord: f64, target: f64) -> Result<f64, SolveError> {
+    face_integral(
+        face,
+        chord,
+        AREA_DEGREE,
+        QuadratureTarget::absolute(target),
+        &|_, area| area,
+    )
 }
 
 /// The joints of `surface` of every order strictly inside `region` (farther than the parameter resolution from its
@@ -717,20 +755,19 @@ fn column_bounds(lines: &[Singularity], line: Vec2, across: Vec2, bounds: &mut V
     bounds.push(1.0);
 }
 
-/// The integral over one face of `at`, a density per area of the parameter plane at (u, v) (e.g. g(S, S_u × S_v)
-/// for an integral over the area of the face), as [`face_integral`] takes it: its triangles and the corrections of
-/// its sides on lanes, the absolute part of the target shared equally by them ([`QuadratureTarget::share`]). The
-/// integral of another quantity of the surface than the point and the area vector (the curvature, from the second
-/// derivatives) needs the same region and sides.
+/// The integral over one face of `at`, a density per area of the parameter plane at (u, v), by triangles: those of
+/// `region` and the corrections of its sides on lanes, the absolute part of the target shared equally by them
+/// ([`QuadratureTarget::share`]).
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] where a triangle or a side does not reach its share of the target, or where the
 /// places at which the curve of a side crosses a joint of the surface are not found.
 ///
 /// # Cost
-/// The quadrature of each triangle in its parts in the span areas; per side the joints of the surface over its box,
-/// an intersection of its curve with each, and the quadrature of its strips.
-pub(crate) fn face_density_integral<T: Integrand>(
+/// The quadrature of each triangle in its parts in the span areas; per side whose curve is not straight in the
+/// parameter plane the joints of the surface over its box, an intersection of its curve with each, and the quadrature
+/// of its strips.
+pub(crate) fn density_by_triangles<T: Integrand>(
     face: FaceRef<'_>,
     region: &PlaneRegion<'_>,
     target: QuadratureTarget,
@@ -755,7 +792,7 @@ pub(crate) fn face_density_integral<T: Integrand>(
             share,
         )?);
     }
-    for side in &sides {
+    for side in sides.iter().filter(|side| !side.is_straight()) {
         let pcurve = side.lane.pcurve();
         let (t0, dt) = (side.t.0, side.t.1 - side.t.0);
         let (start, chord) = (side.uv.0, side.uv.1 - side.uv.0);

@@ -3,18 +3,20 @@
 //! of the input, whichever thread computes which slot when. A tree refined in generations ([`refine_slots`]) is a
 //! sequence of such phases, one per generation.
 //!
-//! The threads are those of the pool of the process ([`crate::pool`]), which every phase at every level shares; where
-//! it has one thread (WebAssembly without threads reports no parallelism), the slots run one after the other on the
-//! calling thread, with the same result. An abort in a slot (a bug) is passed on to the caller unchanged when the
+//! The threads are those of the pool of the process ([`crate::pool`]), which every phase at every level shares. A phase
+//! of the kernel ([`map_slots`], [`map_slots_until`], [`refine_slots`]) takes as many of them as its work is worth
+//! ([`pool::as_worth`]): a small one runs on the calling thread. Whoever spreads work it knows to be large names the
+//! number itself ([`map_parallel`], [`map_parallel_until`]). Where the pool has one thread (WebAssembly without threads
+//! reports no parallelism), the slots run one after the other on the calling thread, with the same result. An abort in a slot (a bug) is passed on to the caller unchanged when the
 //! slots are joined, so the boundary at the feature sees it; when several slots abort, the one with the lowest index.
 //! A stop ([`crate::Stop`]) is such an abort.
 //!
 //! An item records into a recording of its own or into none, never into the recording of the thread that happens to
-//! run it: a thread that waits for the items of its phase takes the items of other phases meanwhile, and whatever such
-//! an item counts is no work of the phase the thread waits for.
+//! run it: the thread that starts a phase has one and the threads that help it have none, and what is recorded must not
+//! depend on which of them took an item.
 
 use std::any::Any;
-use std::panic::{self, AssertUnwindSafe};
+use std::panic::{self, AssertUnwindSafe, Location};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -32,13 +34,11 @@ type Outcome<R> = Result<R, Box<dyn Any + Send>>;
 /// those it starts itself (the slots of [`map_slots`] do).
 ///
 /// # Preconditions
-/// `participants` ≥ 1. `f` must not wait for an item of its own phase (the participants may be one thread), nor hold a
-/// lock or build a `OnceLock` while it starts a phase of its own outside [`crate::alone`]: a thread that waits takes
-/// tasks of other phases meanwhile, which may want that lock.
+/// `participants` ≥ 1. `f` must not wait for an item of its own phase: the participants may be one thread.
 ///
 /// # Cost
 /// The work of the items divided over the threads; per item one claim of an index, one lock of its own slot and two
-/// swaps of the recording of the thread, per participant one task of the pool; one allocation for the slots.
+/// swaps of the recording of the thread, per participant beyond the first a thread started; one allocation for the slots.
 pub fn map_parallel<T: Sync, R: Send>(items: &[T], participants: usize, f: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
     map_parallel_until(items, participants, f, |_| false)
 }
@@ -61,32 +61,41 @@ pub fn map_parallel_until<T: Sync, R: Send>(
     ends: impl Fn(&R) -> bool + Sync,
 ) -> Vec<R> {
     assert!(participants >= 1, "work runs on at least one thread");
+    let participants = participants.min(items.len()).max(1);
+    results_until(items, f, ends, |step| pool::together(participants, step))
+}
+
+/// The results of [`map_parallel_until`], the items computed by whatever threads `share` puts to work: it is given the
+/// step of the phase, which computes the next item into its slot ([`pool::Step`]), and returns once that has returned
+/// none on every thread that runs it.
+fn results_until<T: Sync, R: Send>(
+    items: &[T],
+    f: impl Fn(usize, &T) -> R + Sync,
+    ends: impl Fn(&R) -> bool + Sync,
+    share: impl FnOnce(pool::Step<'_>),
+) -> Vec<R> {
     let slots: Vec<Mutex<Option<Outcome<R>>>> = items.iter().map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
     // The lowest index of an item known to end the list, the length of the list while there is none. Relaxed: the
     // counter only hands out indices, `first_end` only lets items behind it be skipped, and every slot has its own lock.
     let first_end = AtomicUsize::new(items.len());
-    let work = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            let Some(item) = items.get(i) else {
-                break;
-            };
-            // Indices are handed out in ascending order: every item that follows is behind it as well.
-            if i > first_end.load(Ordering::Relaxed) {
-                break;
-            }
-            let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-                stop::check();
-                Trace::unrecorded(|| f(i, item))
-            }));
-            if outcome.as_ref().is_ok_and(&ends) {
-                first_end.fetch_min(i, Ordering::Relaxed);
-            }
-            *slots[i].lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+    share(&|| {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        let item = items.get(i)?;
+        // Indices are handed out in ascending order: every item that follows is behind it as well.
+        if i > first_end.load(Ordering::Relaxed) {
+            return None;
         }
-    };
-    pool::together(participants.min(items.len()).max(1), work);
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+            stop::check();
+            Trace::unrecorded(|| f(i, item))
+        }));
+        if outcome.as_ref().is_ok_and(&ends) {
+            first_end.fetch_min(i, Ordering::Relaxed);
+        }
+        *slots[i].lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+        Some(items.len() - i - 1)
+    });
     // Every item up to the first that ends the list was started: one is skipped only behind an item that ended it.
     let kept = first_end.load(Ordering::Relaxed).saturating_add(1).min(items.len());
     let mut results = Vec::with_capacity(kept);
@@ -109,14 +118,17 @@ pub fn map_parallel_until<T: Sync, R: Send>(
     results
 }
 
-/// `f` of every item, in the order of `items`, computed in parallel slots recorded under `module`: on the threads of
-/// the pool, the calling thread among them.
+/// `f` of every item, in the order of `items`, computed in parallel slots recorded under `module`: on the calling thread
+/// and on as many threads of the pool beside it as the work is worth ([`pool::as_worth`]), by what the items of the
+/// phases started at the same place of the code took before and by what those of this phase take.
 ///
 /// # Preconditions
-/// As for [`map_parallel`].
+/// As for [`map_parallel`]: above all, no item waits for another of its phase, which may run on the same thread.
 ///
 /// # Cost
-/// As for [`map_parallel`], plus the trace buffers of the slots.
+/// As for [`map_parallel`], plus the trace buffers of the slots and a reading of the clock per item; a phase of little
+/// work wakes no thread.
+#[track_caller]
 pub fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     map_slots_until(module, items, f, |_| false)
 }
@@ -128,19 +140,21 @@ pub fn map_slots<T: Sync, R: Send>(module: Module, items: &[T], f: impl Fn(&T) -
 /// As for [`map_parallel`].
 ///
 /// # Cost
-/// As for [`map_parallel_until`], plus the trace buffers of the slots.
+/// As for [`map_slots`], less the items behind the first that ends the list that were not started yet.
+#[track_caller]
 pub fn map_slots_until<T: Sync, R: Send>(
     module: Module,
     items: &[T],
     f: impl Fn(&T) -> R + Sync,
     ends: impl Fn(&R) -> bool + Sync,
 ) -> Vec<R> {
+    let place = Location::caller();
     let fork = Trace::fork(module, items.len());
-    let slots = map_parallel_until(
+    let slots = results_until(
         items,
-        pool::threads(),
         |i, item| fork.run_slot(i, || f(item)),
         |(result, _)| ends(result),
+        |step| pool::as_worth(place, items.len(), step),
     );
     let (results, mut buffers): (Vec<R>, Vec<TraceBuffer>) = slots.into_iter().unzip();
     buffers.resize_with(items.len(), TraceBuffer::default);
@@ -171,7 +185,7 @@ struct Node<T> {
 /// of a node before its later siblings, up to the first failure. The result of a node depends only on its item, so the
 /// tree is the same in any order of refinement; the nodes of one generation are refined side by side on the threads of
 /// the pool, each generation a parallel phase recorded under `module`, so that the time goes with the depth of the
-/// tree rather than with its size.
+/// tree rather than with its size. As [`map_slots`], a generation takes as many threads as its work is worth.
 ///
 /// A node that a refinement one after the other would not reach, one behind the first failure known in depth-first
 /// order, is not started in a later generation, and is not started in its own generation once the failure is done
@@ -186,11 +200,13 @@ struct Node<T> {
 /// The work of the nodes up to the first failure, plus that of the nodes behind it that ran before it was known (at
 /// most those of the generations before it and its own). Per generation one parallel phase; per node its path,
 /// O(depth), and its trace buffer until the end.
+#[track_caller]
 pub fn refine_slots<T: Send + Sync, R: Send, E: Send>(
     module: Module,
     root: T,
     refine: impl Fn(&T) -> Refined<T, R, E> + Sync,
 ) -> Result<Vec<R>, E> {
+    let place = Location::caller();
     let mut generation = vec![Node {
         item: root,
         path: Vec::new(),
@@ -201,11 +217,11 @@ pub fn refine_slots<T: Send + Sync, R: Send, E: Send>(
     let mut phases: Vec<(TraceFork, Vec<TraceBuffer>, Vec<Vec<u32>>)> = Vec::new();
     while !generation.is_empty() {
         let fork = Trace::fork(module, generation.len());
-        let slots = map_parallel_until(
+        let slots = results_until(
             &generation,
-            pool::threads(),
             |i, node| fork.run_slot(i, || refine(&node.item)),
             |(refined, _)| matches!(refined, Refined::Fails(_)),
+            |step| pool::as_worth(place, generation.len(), step),
         );
         let paths: Vec<Vec<u32>> = generation.iter().map(|node| node.path.clone()).collect();
         let mut buffers = Vec::with_capacity(generation.len());
@@ -356,20 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn alone_a_tree_is_refined_on_the_calling_thread_with_the_same_outcome() {
-        // The special case (one thread) against the general one (the pool).
-        let caller = thread::current().id();
-        for seed in 0..20 {
-            let shared = refine_slots(Module::Analysis, (0, 0), random_tree(seed, 3));
-            let alone = crate::alone(|| {
-                refine_slots(Module::Analysis, (0, 0), |node| {
-                    assert_eq!(thread::current().id(), caller);
-                    random_tree(seed, 3)(node)
-                })
-            });
-            assert_eq!(alone, shared, "seed {seed}");
-        }
-        // A root that is done at once is the whole tree.
+    fn a_root_that_is_done_at_once_is_the_whole_tree() {
         let one: Result<Vec<u8>, ()> = refine_slots(Module::Analysis, 7u8, |&x| Refined::Done(x));
         assert_eq!(one, Ok(vec![7]));
     }
@@ -400,21 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn alone_every_phase_runs_on_the_calling_thread_and_gives_the_same_results() {
-        // The special case (one thread) against the general one (the pool).
-        let caller = thread::current().id();
-        let items: Vec<u64> = (0..200).collect();
-        let shared = map_slots(Module::Analysis, &items, |&x| x * 3);
-        let alone = crate::alone(|| crate::alone(|| map_parallel(&items, 7, |_, &x| (x * 3, thread::current().id()))));
-        assert!(alone.iter().all(|&(_, t)| t == caller));
-        assert_eq!(alone.iter().map(|&(x, _)| x).collect::<Vec<_>>(), shared);
-        // The scopes end with the outer one, also where the work inside aborts.
-        assert!(!pool::is_alone());
-        let aborted = panic::catch_unwind(|| crate::alone(|| crate::alone(|| panic!("an abort inside"))));
-        assert!(aborted.is_err() && !pool::is_alone());
-    }
-
-    #[test]
     fn participants_share_the_items() {
         // Every item waits until a second thread has taken an item, so one thread alone would never end.
         let participants = pool::threads().min(4);
@@ -436,6 +424,49 @@ mod tests {
             item
         });
         assert_eq!(seen, items);
+    }
+
+    /// The threads that computed the items of a phase of `items` items, each computed by `f`, started at one place for
+    /// every call.
+    fn threads_of_a_phase(items: usize, f: impl Fn() + Sync) -> Vec<ThreadId> {
+        let mut threads = map_slots(Module::Analysis, &vec![(); items], |()| {
+            f();
+            thread::current().id()
+        });
+        threads.sort_unstable_by_key(|id| format!("{id:?}"));
+        threads.dedup();
+        threads
+    }
+
+    #[test]
+    fn a_phase_of_little_work_stays_on_the_calling_thread() {
+        // The items take well below a microsecond. A phase the system interrupts may take long enough for a thread to
+        // be called, so not every one of them has to be alone.
+        const PHASES: usize = 400;
+        let caller = thread::current().id();
+        let alone = (0..PHASES)
+            .filter(|_| threads_of_a_phase(16, || {}) == [caller])
+            .count();
+        assert!(
+            alone > PHASES / 2,
+            "{alone} of {PHASES} phases on the calling thread alone"
+        );
+    }
+
+    #[test]
+    fn a_phase_that_turns_out_long_is_shared_and_so_is_the_next_one_there() {
+        // First phases of nothing, by which an item of this place costs nothing; then items of 2 ms, 100 ms for one
+        // thread alone. The first phase of them calls helpers after its first item, the next one before it.
+        if pool::threads() < 2 {
+            return;
+        }
+        for _ in 0..8 {
+            threads_of_a_phase(16, || {});
+        }
+        for phase in 0..2 {
+            let threads = threads_of_a_phase(50, || thread::sleep(Duration::from_millis(2)));
+            assert!(threads.len() > 1, "phase {phase} of long items on {threads:?}");
+        }
     }
 
     #[test]
@@ -519,10 +550,9 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_that_waits_for_its_phase_counts_the_items_of_other_phases_nowhere() {
+    fn the_phases_of_items_side_by_side_count_each_into_their_own_recording() {
         // Every item records its own phase, and counts some work of its own outside of that recording, as a job that
-        // sets up and checks around the recorded work does. More items than threads, each waiting a little in its
-        // phase, so that threads that wait take the items that are left, inside their recording.
+        // sets up and checks around the recorded work does. More items than threads, each waiting a little in its phase.
         const OUTSIDE: u64 = 1_000_000;
         let items: Vec<u32> = (0..4 * pool::threads().max(2) as u32).collect();
         let slots: Vec<u64> = (1..=8).collect();

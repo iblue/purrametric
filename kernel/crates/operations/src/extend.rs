@@ -63,9 +63,9 @@ use pm_geometry::{
 };
 use pm_naming::Name;
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Newton, Range, Vec2, Vec3, clamp_exact, compare_exact,
-    compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact, larger_tolerance,
-    parameter_resolution_at, smaller_exact,
+    Box2, Comparison, FIT_ACCURACY, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS, Newton, Range, Vec2, Vec3,
+    clamp_exact, compare_exact, compare_parameters, compare_with_tolerance, floored_tolerance, larger_exact,
+    larger_tolerance, parameter_resolution_at, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, LaneId, LaneRef, LaneSpec, VertexId, World};
@@ -287,20 +287,22 @@ fn reaches(curve: &Curve, at: f64, to: f64) -> bool {
     })
 }
 
-/// Newton on a system whose evaluation can fail: the solution within [`FIT_ACCURACY`], which every curve built from
-/// it has as well; otherwise the failure of the last evaluation, where it failed, or none where the system did not
-/// converge.
+/// Newton on a system whose evaluation can fail, each step shrunk at most `shrinks` times: the solution within
+/// [`FIT_ACCURACY`], which every curve built from it has as well; otherwise the failure of the last evaluation, where it
+/// failed, or none where the system did not converge. With fewer shrinkings than Newton takes ([`GN_MAX_SHRINKS`]) a
+/// failure may say no more than that the last step was too long.
 ///
 /// # Cost
-/// That of [`Newton::solve`].
+/// That of [`Newton::solve_within`].
 fn solved<const N: usize>(
     mut system: impl FnMut(&[f64; N]) -> Result<([f64; N], [[f64; N]; N]), ExtendError>,
     start: [f64; N],
     lower: [f64; N],
     upper: [f64; N],
+    shrinks: usize,
 ) -> Result<[f64; N], Option<ExtendError>> {
     let mut failure = None;
-    let found = Newton::solve(
+    let found = Newton::solve_within(
         |x| match system(x) {
             Ok(values) => {
                 failure = None;
@@ -313,9 +315,9 @@ fn solved<const N: usize>(
             }
         },
         start,
-        lower,
-        upper,
+        (lower, upper),
         FIT_ACCURACY,
+        (NEWTON_MAX_STEPS, shrinks),
     );
     found.map_err(|_| failure)
 }
@@ -324,29 +326,37 @@ fn solved<const N: usize>(
 /// the values are.
 type Evaluated<const N: usize> = ([f64; N], [[f64; N]; N], f64);
 
-/// The steps in which a corner is followed from the old vertex to the distance where one solve does not hold
-/// ([`tracked`]), at first: two, the fewest that are more than the one solve.
-const TRACK_STEPS_FIRST: usize = 2;
+/// The parts of the distance in which a corner is followed from the old vertex where one solve does not hold
+/// ([`tracked`]): 64. The least step is one of them: a corner that Newton cannot follow over a 64th of the distance with
+/// all its shrinkings does not exist. A power of two, so that halved steps are whole parts and every share is exact.
+const TRACK_PARTS: usize = 64;
 
-/// The factor by which the steps of [`tracked`] grow per attempt: doubled, so that all attempts together cost at most
-/// twice the last.
-const TRACK_STEPS_GROWTH: usize = 2;
+/// The most shrinkings of a step of Newton where a corner is followed over half of the distance ([`tracked`]): fifteen.
+/// Half of the distance from its start, the solution may lie where the first step of Newton leads far past it, up to
+/// 2¹⁵ times too far.
+const TRACK_SHRINKS_FAR: usize = 15;
 
-/// The most steps in which a corner is followed from the old vertex to the distance ([`tracked`]): 64, each a 64th
-/// of the distance. A corner that Newton cannot follow in such steps does not exist.
-const TRACK_STEPS_MAX: usize = 64;
+/// The most shrinkings of a step of Newton where a corner is followed over less than half of the distance, but more than
+/// the least step ([`tracked`]): three. Such a solve starts near its solution, where Newton takes whole steps; one that
+/// needs more started too far from it, and half the step decides more cheaply. An evaluation is a geodesic, whose cost
+/// grows with how far a step that has to be shrunk led astray.
+const TRACK_SHRINKS_NEAR: usize = 3;
 
 /// The solution of a system that depends on the share of the distance reached, at the whole distance: by one solve
 /// from `start`, and where that fails or ends at a place whose gap in space is not closed (the values are the
 /// coordinates of the gap in a tangent plane, which also vanish for a gap along the normal, e.g. between two places
-/// across a cylinder), followed from `origin`, the solution without distance, in equal steps of the distance: in
-/// [`TRACK_STEPS_FIRST`] steps, then [`TRACK_STEPS_GROWTH`] times as many per attempt up to [`TRACK_STEPS_MAX`].
+/// across a cylinder), followed from `origin`, the solution without distance, in steps of the distance, each solve from
+/// the solution before it: a step begins as half of the distance and is halved where its solve does not hold, down to
+/// one of [`TRACK_PARTS`] parts. The nearer a solve starts to its solution, the less its steps are shrunk
+/// ([`TRACK_SHRINKS_FAR`], [`TRACK_SHRINKS_NEAR`]); over the least step, whose failure ends the search, as often as Newton
+/// does.
 ///
 /// # Errors
-/// As [`solved`], of the last attempt.
+/// As [`solved`], of the solve over the least step, and where that has no reason, of the one over the whole distance.
 ///
 /// # Cost
-/// One solve of [`solved`] where it holds; otherwise up to twice [`TRACK_STEPS_MAX`] of them.
+/// One solve of [`solved`] where it holds; otherwise at most one per part and one per halving. Where there is no
+/// solution beyond a share of the distance, one per halving that fails and at most one that holds before it.
 fn tracked<const N: usize>(
     system: impl Fn(f64, &[f64; N]) -> Result<Evaluated<N>, ExtendError>,
     origin: [f64; N],
@@ -359,12 +369,13 @@ fn tracked<const N: usize>(
         Comparison::Within | Comparison::Less => true,
         Comparison::Greater => false,
     };
-    let at = |share: f64, from: [f64; N]| -> Result<[f64; N], Option<ExtendError>> {
+    let at = |share: f64, from: [f64; N], shrinks: usize| -> Result<[f64; N], Option<ExtendError>> {
         let found = solved(
             |x| system(share, x).map(|(values, jacobian, _)| (values, jacobian)),
             from,
             lower,
             upper,
+            shrinks,
         )?;
         match system(share, &found) {
             Ok((_, _, gap)) if closed(gap) => Ok(found),
@@ -372,23 +383,26 @@ fn tracked<const N: usize>(
             Err(error) => Err(Some(error)),
         }
     };
-    let mut failure = match at(1.0, start) {
+    let failure = match at(1.0, start, GN_MAX_SHRINKS) {
         Ok(found) => return Ok(found),
         Err(failure) => failure,
     };
-    let mut steps = TRACK_STEPS_FIRST;
-    while steps <= TRACK_STEPS_MAX {
-        let mut x = Ok(origin);
-        for step in 1..=steps {
-            x = x.and_then(|from| at(step as f64 / steps as f64, from));
+    // The parts reached and the solution there. The step divides what is left: it is halved only.
+    let (mut reached, mut x, mut step) = (0, origin, TRACK_PARTS / 2);
+    while reached < TRACK_PARTS {
+        let shrinks = match step {
+            1 => GN_MAX_SHRINKS,
+            _ if step < TRACK_PARTS / 2 => TRACK_SHRINKS_NEAR,
+            _ => TRACK_SHRINKS_FAR,
+        };
+        match at((reached + step) as f64 / TRACK_PARTS as f64, x, shrinks) {
+            Ok(found) => (reached, x) = (reached + step, found),
+            Err(now) if step == 1 => return Err(now.or(failure)),
+            // The solve was given up early: what failed in it says nothing about the corner.
+            Err(_) => step /= 2,
         }
-        match x {
-            Ok(found) => return Ok(found),
-            Err(now) => failure = now.or(failure),
-        }
-        steps *= TRACK_STEPS_GROWTH;
     }
-    Err(failure)
+    Ok(x)
 }
 
 /// Where the lane `other`, which joins the chosen lane at its end `end` and is not chosen, lies at the distance from
@@ -578,7 +592,8 @@ fn grown(edge: EdgeRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Gro
                 [[beyond * curve.derivatives(x[0], 1).at(1).length()]],
             ))
         };
-        solved(system, [at + beyond * estimate], [f64::NEG_INFINITY], [f64::INFINITY]).map(|[to]| to)
+        let anywhere = ([f64::NEG_INFINITY], [f64::INFINITY]);
+        solved(system, [at + beyond * estimate], anywhere.0, anywhere.1, GN_MAX_SHRINKS).map(|[to]| to)
     };
     let directly = reached(&current.curve, step);
     let separate = match directly {
@@ -1795,4 +1810,119 @@ fn applied(world: &mut World, plan: Plan, edges: &[EdgeId]) -> Extended {
     all.sort_unstable();
     all.dedup();
     Extended { moved, edges: all }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use pm_numerics::{cos, sin};
+
+    use super::*;
+    use crate::boolean_tests::block;
+
+    const ANYWHERE: ([f64; 2], [f64; 2]) = ([f64::NEG_INFINITY; 2], [f64::INFINITY; 2]);
+
+    /// [`tracked`] as it is defined without a shorter way: in [`TRACK_PARTS`] equal steps, each solve with every
+    /// shrinking Newton has.
+    fn in_equal_steps(
+        system: impl Fn(f64, &[f64; 2]) -> Result<Evaluated<2>, ExtendError>,
+        origin: [f64; 2],
+    ) -> Option<[f64; 2]> {
+        (1..=TRACK_PARTS).try_fold(origin, |from, part| {
+            let share = part as f64 / TRACK_PARTS as f64;
+            let values = |x: &[f64; 2]| system(share, x).map(|(values, jacobian, _)| (values, jacobian));
+            let found = solved(values, from, ANYWHERE.0, ANYWHERE.1, GN_MAX_SHRINKS).ok()?;
+            let (_, _, gap) = system(share, &found).ok()?;
+            (gap <= LINEAR_RESOLUTION).then_some(found)
+        })
+    }
+
+    /// A failure of an evaluation: that the curve of an edge ends.
+    fn edge_ends() -> ExtendError {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        ExtendError::EdgeEnds(world.body(body).edges().next().expect("a block has edges").id())
+    }
+
+    /// The point at the angle x₀ and the radius x₁ against the point that runs on the circle of radius 10 from the
+    /// angle 0 to `turn`.
+    fn around(turn: f64, share: f64, x: &[f64; 2]) -> Evaluated<2> {
+        let (c, s) = (cos(x[0]), sin(x[0]));
+        let to = Vec2::new(10.0 * cos(turn * share), 10.0 * sin(turn * share));
+        let gap = Vec2::new(x[1] * c, x[1] * s) - to;
+        ([gap.x, gap.y], [[-x[1] * s, c], [x[1] * c, s]], gap.length())
+    }
+
+    #[test]
+    fn a_corner_that_one_solve_does_not_reach_is_the_one_followed_in_equal_steps() {
+        let failure = edge_ends();
+        let origin = [0.0, 10.0];
+        for turn in [0.1, 1.0, 2.0, 3.0, 5.0, 6.0] {
+            // The solve over the whole distance begins where the evaluation fails, so that the corner is followed.
+            let nowhere = [0.0, 0.5];
+            let system = |share: f64, x: &[f64; 2]| {
+                if *x == nowhere {
+                    return Err(failure);
+                }
+                Ok(around(turn, share, x))
+            };
+            let found = tracked(system, origin, nowhere, ANYWHERE.0, ANYWHERE.1).expect("the circle is followed");
+            let general = in_equal_steps(system, origin).expect("the circle is followed");
+            // The angle is the same up to whole turns: a solve over half of the distance may go around the circle.
+            let at = |x: [f64; 2]| Vec2::new(x[1] * cos(x[0]), x[1] * sin(x[0]));
+            let apart = (at(found) - at(general)).length();
+            assert!(apart <= LINEAR_RESOLUTION, "{turn}: {found:?} against {general:?}");
+            assert!((general[0] - turn).abs() < 1e-6, "{turn}: {general:?}");
+        }
+    }
+
+    #[test]
+    fn a_corner_that_does_not_exist_is_given_up_for_the_reason_of_its_last_failure() {
+        // x₀² = 1 − share / end has a root up to the share `end` only, where the corner ends: Newton does not converge
+        // beyond it.
+        for end in [0.01, 0.3, 0.77, 0.99] {
+            let system = |share: f64, x: &[f64; 2]| {
+                let value = x[0] * x[0] - (1.0 - share / end);
+                Ok(([value, x[1]], [[2.0 * x[0], 0.0], [0.0, 1.0]], value.abs()))
+            };
+            let origin = [1.0, 0.0];
+            assert_eq!(
+                tracked(system, origin, origin, ANYWHERE.0, ANYWHERE.1),
+                Err(None),
+                "{end}"
+            );
+            assert_eq!(in_equal_steps(system, origin), None, "{end}");
+        }
+    }
+
+    #[test]
+    fn a_corner_that_ends_costs_a_few_solves_however_far_it_was_followed() {
+        let failure = edge_ends();
+        for end in [0.0, 0.3, 0.6, 0.99] {
+            // The shares of the solves, one after the other: every solve has another share than the one before it.
+            let shares = RefCell::new(Vec::new());
+            let system = |share: f64, x: &[f64; 2]| {
+                let mut shares = shares.borrow_mut();
+                if shares.last() != Some(&share) {
+                    shares.push(share);
+                }
+                if share > end {
+                    return Err(failure);
+                }
+                Ok(([x[0] - share, x[1]], [[1.0, 0.0], [0.0, 1.0]], (x[0] - share).abs()))
+            };
+            let origin = [0.0, 0.0];
+            assert_eq!(
+                tracked(system, origin, origin, ANYWHERE.0, ANYWHERE.1),
+                Err(Some(failure)),
+                "{end}"
+            );
+            // One over the whole distance, one per halving that fails, from 1/2 down to one part, and at most one that
+            // holds before each of them.
+            let halvings = TRACK_PARTS.ilog2() as usize;
+            let solves = shares.borrow().len();
+            assert!(solves <= 1 + 2 * halvings, "{end}: solves at {:?}", shares.borrow());
+        }
+    }
 }

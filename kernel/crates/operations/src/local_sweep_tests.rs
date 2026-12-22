@@ -15,9 +15,10 @@
 //! ball, any column, any direction) and runs every face of each over random distances. The tests of this module run a
 //! bounded part of it with every build: the layouts whose cases all pass, over [`GATE_DISTANCES`].
 
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use pm_analysis::prelude::*;
@@ -25,16 +26,16 @@ use pm_errors::BugPayload;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Frame, Law, Surface};
 use pm_naming::{Name, Token};
-use pm_numerics::Vec3;
+use pm_numerics::{Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BlendKind, BlendSide, BodyId, EdgeId, FaceId, World};
+use pm_topology::{BlendKind, BlendSide, BodyId, BodyRef, EdgeId, FaceId, World};
 
 use crate::boolean_tests::{ball_in, column_on, name_all};
 use crate::prelude::*;
 use crate::{BlendCell, BlendChainSpec, BlendOptions, BoolOp, FaceImage, Propagation, SectionCourses, SkinCell};
 
 /// A ball and a column, as they are united.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
     /// The centre of the ball.
     pub centre: Vec3,
@@ -155,7 +156,8 @@ impl Layout {
 /// A solid as a sweep builds it: its parts united, and its faces told apart by what they are ([`Assembled::Face`]).
 /// A layout of this sweep ([`Layout`]) is one, a ball and a column whose faces are told by [`Part`]; the sweep of Edit
 /// Face has a column cut by planes at any angle, and its fuzz solids of any number of pieces.
-pub(crate) trait Assembled {
+/// Two solids are equal exactly where their parts are, number by number: equal solids are built alike.
+pub(crate) trait Assembled: Clone + PartialEq {
     /// What tells a face of the solid apart from its other faces.
     type Face: Copy + PartialEq + std::fmt::Debug;
 
@@ -197,6 +199,135 @@ impl<A: Assembled> Assembled for &A {
 
     fn faces(&self, world: &World, body: BodyId, part: Self::Face) -> Vec<FaceId> {
         (**self).faces(world, body, part)
+    }
+}
+
+/// A solid of a sweep, built: its parts, the world they were united in and the bodies the union gave there.
+#[derive(Clone)]
+pub(crate) struct Built<A> {
+    pub parts: A,
+    pub world: World,
+    pub bodies: Vec<BodyId>,
+}
+
+impl<A: Assembled> Built<A> {
+    /// The solid of `parts`, built in a world of its own ([`Assembled::united`]).
+    ///
+    /// # Errors
+    /// The failure of the Boolean, as text.
+    fn of(parts: &A) -> Result<Built<A>, String> {
+        let mut world = World::new();
+        let bodies = parts.united(&mut world)?;
+        Ok(Built {
+            parts: parts.clone(),
+            world,
+            bodies,
+        })
+    }
+
+    /// Whether any of the bodies has a face that is `part` and no blend.
+    fn has(&self, part: A::Face) -> bool {
+        self.bodies
+            .iter()
+            .any(|&body| !self.parts.faces(&self.world, body, part).is_empty())
+    }
+
+    /// Whether any of the bodies has an edge between the faces of `pair`.
+    fn has_edge_between(&self, pair: [A::Face; 2]) -> bool {
+        self.bodies
+            .iter()
+            .any(|&body| !self.parts.edges_between(&self.world, body, pair).is_empty())
+    }
+}
+
+/// How many solids [`Solids`] keeps of a kind: more than the faces times the distances of a layout of the sweeps, after
+/// which the solid of a case comes again with other rounds.
+const KEPT: usize = 64;
+
+/// A solid with rounds by what it is built from: its parts, the pairs of faces whose edges are rounded, the radius.
+type Rounds<A> = (A, Vec<[<A as Assembled>::Face; 2]>, f64);
+
+/// Values with the keys they were made for, the last ones made, a failure to make one kept like the value.
+type Kept<K, V> = Mutex<VecDeque<(K, Result<V, String>)>>;
+
+/// The solids that the cases of a sweep have in common, each built when a case first asks for it and kept for the cases
+/// after it: the union of the parts of a solid ([`Solids::united`]), and that union with its rounds
+/// ([`Solids::rounded`]). Building a solid is deterministic, so the solid kept is the one that building it again gives; a
+/// case that changes it works on a clone of its world. The failure to build a solid is kept like the solid. An abort is
+/// not kept: it leaves through the case that asked, and the next case that asks builds the solid again and aborts too.
+///
+/// Invariant: each list holds at most [`KEPT`] entries, the last ones built, no two of the same solid unless two threads
+/// built it at the same time.
+///
+/// # Cost
+/// A clone of a kept solid is O(1) for its world ([`World`]) and O(bodies).
+pub(crate) struct Solids<A: Assembled> {
+    united: Kept<A, Built<A>>,
+    rounded: Kept<Rounds<A>, Option<Built<A>>>,
+}
+
+impl<A: Assembled> Default for Solids<A> {
+    fn default() -> Solids<A> {
+        Solids {
+            united: Mutex::default(),
+            rounded: Mutex::default(),
+        }
+    }
+}
+
+/// The value kept under `key` in `kept`, made by `make` and kept where there is none, the oldest dropped beyond
+/// [`KEPT`]. `make` runs without the lock: an abort of it leaves the list as it was, and other threads go on.
+fn kept_or_made<K: PartialEq, V: Clone>(kept: &Mutex<VecDeque<(K, V)>>, key: K, make: impl FnOnce(&K) -> V) -> V {
+    let list = || kept.lock().expect("no thread aborts with the lock");
+    if let Some((_, value)) = list().iter().find(|(of, _)| *of == key) {
+        return value.clone();
+    }
+    let value = make(&key);
+    let mut list = list();
+    if list.len() == KEPT {
+        list.pop_front();
+    }
+    list.push_back((key, value.clone()));
+    value
+}
+
+impl<A: Assembled> Solids<A> {
+    /// The solid of `parts` ([`Assembled::united`]).
+    ///
+    /// # Errors
+    /// The failure of the Boolean, as text.
+    pub(crate) fn united(&self, parts: &A) -> Result<Built<A>, String> {
+        kept_or_made(&self.united, parts.clone(), Built::of)
+    }
+
+    /// The solid of `parts` with every edge between the faces of each pair of `pairs` rounded with `radius`
+    /// ([`rounded`]); none where it has no such edge.
+    ///
+    /// # Errors
+    /// The failure of the Boolean or of the blend, as text.
+    pub(crate) fn rounded(&self, parts: &A, pairs: &[[A::Face; 2]], radius: f64) -> Result<Option<Built<A>>, String> {
+        kept_or_made(
+            &self.rounded,
+            (parts.clone(), pairs.to_vec(), radius),
+            |(parts, pairs, radius)| {
+                let mut solid = self.united(parts)?;
+                let any = rounded(&mut solid.world, parts, &solid.bodies, pairs, *radius)?;
+                Ok(any.then_some(solid))
+            },
+        )
+    }
+
+    /// The solid of `parts` as a case has it before its operation: rounded with `pairs` and `radius` where there are
+    /// pairs ([`Solids::rounded`]), sharp where there are none.
+    ///
+    /// # Errors
+    /// The failure of the Boolean or of the blend, as text; that there is no edge to round.
+    pub(crate) fn before(&self, parts: &A, pairs: &[[A::Face; 2]], radius: f64) -> Result<Built<A>, String> {
+        if pairs.is_empty() {
+            return self.united(parts);
+        }
+        self.rounded(parts, pairs, radius)?
+            .ok_or_else(|| "no edge to round".into())
     }
 }
 
@@ -292,14 +423,64 @@ pub(crate) struct Measure {
     pub counts: (usize, usize, usize),
 }
 
-/// The relative error to which the volume and the area of a solid are measured.
+/// The relative error to which the volume and the area of a solid are measured, a thousandth of what tells two solids
+/// apart ([`SAME`]).
 const MEASURE_TARGET: f64 = 1e-9;
+
+/// The relative error to which [`judged`] measures at first: a tenth of [`SAME`], fine enough to tell the same solids
+/// from others unless they differ by nearly [`SAME`], and a few times cheaper than [`MEASURE_TARGET`].
+const ROUGH_TARGET: f64 = SAME / 10.0;
+
+/// The share of L³ and of L², L the diagonal of the box of a solid, that the volume and the area of a solid of the
+/// sweeps exceed: a cube fills 0.19 of L³ and has 2 of L², a column ten times as long as wide 0.008 and 0.3. The first
+/// quadrature of [`measured`] takes its targets from them; a solid below them is measured again.
+const LEAST_VOLUME: f64 = 0.01;
+
+/// See [`LEAST_VOLUME`].
+const LEAST_AREA: f64 = 0.1;
 
 /// The relative difference up to which two volumes or areas are the same.
 const SAME: f64 = 1e-6;
 
-/// The measures of `bodies`, each passing the full check, ordered by the volume.
+/// The volume and the area of `body`, each to `target` of itself, from one quadrature for both
+/// ([`AnalysisBodyRef::area_and_mass_properties`]) with the targets of a solid of its box that has [`LEAST_VOLUME`] and
+/// [`LEAST_AREA`]. Where those are not fine enough for what it measures, or it does not converge, each of the two alone,
+/// with the target of its rough value.
+///
+/// # Errors
+/// As text, beginning with the measure that does not converge.
+fn measured(body: BodyRef<'_>, target: f64) -> Result<(f64, f64), String> {
+    let size = body.bounding_box(&Transform::IDENTITY).diagonal();
+    let targets = (
+        target * LEAST_AREA * size * size,
+        target * LEAST_VOLUME * size * size * size,
+    );
+    let both = |(area, volume): (f64, f64)| {
+        let (area, mass) = body.area_and_mass_properties(area, volume).ok()?;
+        Some((mass.volume, area))
+    };
+    let fine_enough = |&(volume, area): &(f64, f64)| targets.0 <= target * area && targets.1 <= target * volume;
+    if let Some(found) = both(targets).filter(fine_enough) {
+        return Ok(found);
+    }
+    // Each alone, from a rough value: which of the two does not converge.
+    let rough = body.mass_properties(1.0).map_err(|e| format!("volume: {e:?}"))?.volume;
+    let volume = body
+        .mass_properties(target * rough.abs())
+        .map_err(|e| format!("volume: {e:?}"))?
+        .volume;
+    let rough = body.area(1.0).map_err(|e| format!("area: {e:?}"))?;
+    let area = body.area(target * rough.abs()).map_err(|e| format!("area: {e:?}"))?;
+    Ok((volume, area))
+}
+
+/// The measures of `bodies` to [`MEASURE_TARGET`], each passing the full check, ordered by the volume.
 pub(crate) fn measures(world: &mut World, bodies: &[BodyId]) -> Result<Vec<Measure>, String> {
+    measures_to(world, bodies, MEASURE_TARGET)
+}
+
+/// [`measures`] to the relative error `target`.
+pub(crate) fn measures_to(world: &mut World, bodies: &[BodyId], target: f64) -> Result<Vec<Measure>, String> {
     name_all(world);
     let mut all = Vec::new();
     for &b in bodies {
@@ -308,15 +489,7 @@ pub(crate) fn measures(world: &mut World, bodies: &[BodyId]) -> Result<Vec<Measu
             return Err(format!("the full check: {found:?}"));
         }
         let body = world.body(b);
-        let rough = body.mass_properties(1.0).map_err(|e| format!("volume: {e:?}"))?.volume;
-        let volume = body
-            .mass_properties(MEASURE_TARGET * rough.abs())
-            .map_err(|e| format!("volume: {e:?}"))?
-            .volume;
-        let rough = body.area(1.0).map_err(|e| format!("area: {e:?}"))?;
-        let area = body
-            .area(MEASURE_TARGET * rough.abs())
-            .map_err(|e| format!("area: {e:?}"))?;
+        let (volume, area) = measured(body, target)?;
         all.push(Measure {
             volume,
             area,
@@ -339,6 +512,13 @@ pub(crate) struct Case {
     pub part: Part,
     /// By how far, out of the material.
     pub distance: f64,
+}
+
+impl Case {
+    /// The layout with the face of the case where the case moves it.
+    fn moved(&self) -> Layout {
+        self.layout.moved(self.part, self.distance)
+    }
 }
 
 /// How a case of the sweep ends.
@@ -422,98 +602,93 @@ impl Outcome {
 
 /// The pairs of `pairs` that `before`, the solid before an operation, has an edge between: a round is the round of an
 /// edge that was there, and an edge the operation brings about has none.
-///
-/// # Errors
-/// The failure to build `before`.
-pub(crate) fn rounded_pairs<A: Assembled>(before: A, pairs: &[[A::Face; 2]]) -> Result<Vec<[A::Face; 2]>, String> {
-    let mut world = World::new();
-    let bodies = before.united(&mut world)?;
-    Ok(pairs
+fn rounded_pairs<B: Assembled>(before: &Built<B>, pairs: &[[B::Face; 2]]) -> Vec<[B::Face; 2]> {
+    pairs
         .iter()
         .copied()
-        .filter(|&pair| {
-            bodies
-                .iter()
-                .any(|&body| !before.edges_between(&world, body, pair).is_empty())
-        })
-        .collect())
+        .filter(|&pair| before.has_edge_between(pair))
+        .collect()
 }
 
-/// The general case of an operation on `before`: the solid `after`, built with the face already where the operation
-/// takes it, rounded as `before` is with `pairs` of the radius `radius` ([`rounded_pairs`]); the measures of its
-/// solids.
+/// The general case of an operation on the sharp solid `before`: the solid `after`, built with the face already where
+/// the operation takes it, rounded as `before` is with `pairs` of the radius `radius` ([`rounded_pairs`]); the measures
+/// of its solids to `target`.
 ///
 /// # Errors
-/// The failure to build either solid or the rounds, or of the full check.
+/// The failure to build the rounds, or of the full check.
 pub(crate) fn general_of<B: Assembled, A: Assembled<Face = B::Face>>(
-    before: B,
-    after: A,
+    before: &Built<B>,
+    after: Built<A>,
     pairs: &[[B::Face; 2]],
     radius: f64,
+    target: f64,
 ) -> Result<Vec<Measure>, String> {
-    let rounds = rounded_pairs(before, pairs)?;
-    let mut world = World::new();
-    let bodies = after.united(&mut world)?;
-    rounded(&mut world, &after, &bodies, &rounds, radius)?;
-    measures(&mut world, &bodies)
+    let rounds = rounded_pairs(before, pairs);
+    let Built {
+        parts,
+        mut world,
+        bodies,
+    } = after;
+    rounded(&mut world, &parts, &bodies, &rounds, radius)?;
+    measures_to(&mut world, &bodies, target)
 }
 
-/// The general case of `case`: the solid built with the face moved, rounded alike.
-fn general(case: &Case) -> Result<Vec<Measure>, String> {
+/// The general case of `case`, measured to `target`: the solid built with the face moved, rounded alike.
+fn general(case: &Case, solids: &Solids<Layout>, target: f64) -> Result<Vec<Measure>, String> {
     general_of(
-        case.layout,
-        case.layout.moved(case.part, case.distance),
+        &solids.united(&case.layout)?,
+        solids.united(&case.moved())?,
         &case.rounds,
         case.radius,
+        target,
     )
 }
 
 /// The face of the sharp solid `after` that the sharp solid `before` does not have, if there is one: a face of a part
 /// that is hidden before the operation and shows in the solid built with the face where the operation takes it. The
 /// operation cannot know such a face, and the solid does not determine its result.
-///
-/// # Errors
-/// The failure to build either solid.
 pub(crate) fn shown_anew<B: Assembled, A: Assembled<Face = B::Face>>(
-    before: B,
-    after: A,
-) -> Result<Option<B::Face>, String> {
-    let mut world_before = World::new();
-    let old = before.united(&mut world_before)?;
-    let mut world_after = World::new();
-    let new = after.united(&mut world_after)?;
-    Ok(after.parts().into_iter().find(|&part| {
-        let shown_before = old.iter().any(|&b| !before.faces(&world_before, b, part).is_empty());
-        let shown_after = new.iter().any(|&b| !after.faces(&world_after, b, part).is_empty());
-        !shown_before && shown_after
-    }))
+    before: &Built<B>,
+    after: &Built<A>,
+) -> Option<B::Face> {
+    after
+        .parts
+        .parts()
+        .into_iter()
+        .find(|&part| !before.has(part) && after.has(part))
 }
 
 /// The face of the general case of `case` that the solid before the move does not have, if there is one
 /// ([`shown_anew`]).
-fn brought_to_light(case: &Case) -> Result<Option<Part>, String> {
-    shown_anew(case.layout, case.layout.moved(case.part, case.distance))
+///
+/// # Errors
+/// The failure to build either solid.
+fn brought_to_light(case: &Case, solids: &Solids<Layout>) -> Result<Option<Part>, String> {
+    Ok(shown_anew(
+        &solids.united(&case.layout)?,
+        &solids.united(&case.moved())?,
+    ))
 }
 
-/// The operation of `case`: the solid built, rounded, and the face moved. The outer error is that of building the
-/// solid before the move.
-fn operated(case: &Case) -> Result<Result<Vec<Measure>, String>, String> {
-    let mut world = World::new();
-    let bodies = case.layout.united(&mut world)?;
-    let [body] = bodies[..] else {
+/// The operation of `case`, measured to `target`: the solid built, rounded, and the face moved. The outer error is that
+/// of building the solid before the move.
+fn operated(case: &Case, solids: &Solids<Layout>, target: f64) -> Result<Result<Vec<Measure>, String>, String> {
+    if solids.united(&case.layout)?.bodies.len() != 1 {
         return Err("the ball and the column lie apart".into());
-    };
-    if !case.rounds.is_empty() && !rounded(&mut world, case.layout, &bodies, &case.rounds, case.radius)? {
-        return Err("no edge to round".into());
     }
-    let chosen = case.layout.faces(&world, body, case.part);
+    let mut before = solids.before(&case.layout, &case.rounds, case.radius)?;
+    let body = before.bodies[0];
+    let chosen = case.layout.faces(&before.world, body, case.part);
     if chosen.is_empty() {
         return Err("no such face".into());
     }
     let distance = case.distance;
     Ok(
-        match world.local_operation(body, &chosen, |_| FaceImage::offset(distance), keep) {
-            Ok(result) => measures(&mut world, &result),
+        match before
+            .world
+            .local_operation(body, &chosen, |_| FaceImage::offset(distance), keep)
+        {
+            Ok(result) => measures_to(&mut before.world, &result, target),
             Err(error) => Err(format!("{error:?}")),
         },
     )
@@ -542,13 +717,49 @@ pub(crate) fn same_solids(a: &[Measure], b: &[Measure]) -> bool {
             .all(|(a, b)| near(a.volume, b.volume) && near(a.area, b.area))
 }
 
+/// Whether two lists of measures, each to the relative error `target`, are the same solids whatever their errors are;
+/// none where that depends on them: a volume or an area differs by [`SAME`] within the errors of the two.
+fn surely_same_solids(a: &[Measure], b: &[Measure], target: f64) -> Option<bool> {
+    // The difference is known to the errors of both numbers, the share of it that is the same to that of one of them.
+    let near = |x: f64, y: f64| {
+        let (apart, same, error) = ((x - y).abs(), SAME * y.abs(), target * (x.abs() + 2.0 * y.abs()));
+        if apart + error <= same {
+            Some(true)
+        } else if apart - error > same {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    if a.len() != b.len() {
+        return Some(false);
+    }
+    let all: Vec<Option<bool>> = a
+        .iter()
+        .zip(b)
+        .flat_map(|(a, b)| [near(a.volume, b.volume), near(a.area, b.area)])
+        .collect();
+    if all.contains(&Some(false)) {
+        Some(false)
+    } else if all.contains(&None) {
+        None
+    } else {
+        Some(true)
+    }
+}
+
 /// Runs `case` against its general case.
 pub(crate) fn run(case: &Case) -> Outcome {
+    run_among(case, &Solids::default())
+}
+
+/// [`run`] for one of several cases, which have the solids of `solids` in common.
+pub(crate) fn run_among(case: &Case, solids: &Solids<Layout>) -> Outcome {
     judged(
-        || operated(case),
-        || brought_to_light(case),
-        || general(case),
-        || general_turned(case),
+        |target| operated(case, solids, target),
+        || brought_to_light(case, solids),
+        |target| general(case, solids, target),
+        |target| general_turned(case, solids, target),
     )
 }
 
@@ -557,16 +768,36 @@ pub(crate) fn run(case: &Case) -> Outcome {
 /// have ([`shown_anew`]), `general` the general case, `turned` the general case built in another orientation, where it
 /// builds there. The operation and the general case are each run so that an abort is an outcome
 /// ([`Outcome::Aborts`]).
+///
+/// The solids are measured to the relative error given to each: at first to [`ROUGH_TARGET`], and again to
+/// [`MEASURE_TARGET`] where the outcome depends on the errors of the rough measures ([`surely_same_solids`]), so that the
+/// outcome is that of the fine ones.
 pub(crate) fn judged<F: std::fmt::Debug>(
-    operated: impl FnOnce() -> Result<Result<Vec<Measure>, String>, String>,
-    shown: impl FnOnce() -> Result<Option<F>, String>,
-    general: impl FnOnce() -> Result<Vec<Measure>, String>,
-    turned: impl FnOnce() -> Option<Vec<Measure>>,
+    operated: impl Fn(f64) -> Result<Result<Vec<Measure>, String>, String>,
+    shown: impl Fn() -> Result<Option<F>, String>,
+    general: impl Fn(f64) -> Result<Vec<Measure>, String>,
+    turned: impl Fn(f64) -> Option<Vec<Measure>>,
 ) -> Outcome {
-    let moved = match catch_unwind(AssertUnwindSafe(operated)) {
+    let rough = |a: &[Measure], b: &[Measure]| surely_same_solids(a, b, ROUGH_TARGET);
+    judged_to(ROUGH_TARGET, rough, &operated, &shown, &general, &turned).unwrap_or_else(|| {
+        let fine = |a: &[Measure], b: &[Measure]| Some(same_solids(a, b));
+        judged_to(MEASURE_TARGET, fine, &operated, &shown, &general, &turned).expect("the fine measures decide")
+    })
+}
+
+/// [`judged`] with the solids measured to `target` and compared by `same`; none where `same` does not decide.
+fn judged_to<F: std::fmt::Debug>(
+    target: f64,
+    same: impl Fn(&[Measure], &[Measure]) -> Option<bool>,
+    operated: &impl Fn(f64) -> Result<Result<Vec<Measure>, String>, String>,
+    shown: &impl Fn() -> Result<Option<F>, String>,
+    general: &impl Fn(f64) -> Result<Vec<Measure>, String>,
+    turned: &impl Fn(f64) -> Option<Vec<Measure>>,
+) -> Option<Outcome> {
+    let moved = match catch_unwind(AssertUnwindSafe(|| operated(target))) {
         Ok(Ok(moved)) => moved,
-        Ok(Err(none)) => return Outcome::NoCase(none),
-        Err(payload) => return Outcome::Aborts(format!("the operation: {}", abort_text(payload))),
+        Ok(Err(none)) => return Some(Outcome::NoCase(none)),
+        Err(payload) => return Some(Outcome::Aborts(format!("the operation: {}", abort_text(payload)))),
     };
     let checked = |moved: &Result<Vec<Measure>, String>| match moved {
         Ok(_) => true,
@@ -575,50 +806,54 @@ pub(crate) fn judged<F: std::fmt::Debug>(
     if checked(&moved) {
         let shown = match catch_unwind(AssertUnwindSafe(shown)) {
             Ok(shown) => shown,
-            Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
+            Err(payload) => {
+                return Some(Outcome::Aborts(format!("the general case: {}", abort_text(payload))));
+            }
         };
         if let Ok(Some(part)) = shown {
-            return Outcome::Undetermined(format!("{part:?}"), moved);
+            return Some(Outcome::Undetermined(format!("{part:?}"), moved));
         }
     }
-    let general = match catch_unwind(AssertUnwindSafe(general)) {
+    let general = match catch_unwind(AssertUnwindSafe(|| general(target))) {
         Ok(general) => general,
-        Err(payload) => return Outcome::Aborts(format!("the general case: {}", abort_text(payload))),
+        Err(payload) => return Some(Outcome::Aborts(format!("the general case: {}", abort_text(payload)))),
     };
     // The solids the operation gave against those of the general case.
     let compared = |moved: Vec<Measure>, general: Vec<Measure>| {
-        if !same_solids(&moved, &general) {
+        Some(if !same(&moved, &general)? {
             Outcome::Differs(Ok(moved), general)
         } else if moved.iter().zip(&general).all(|(a, b)| a.counts == b.counts) {
             Outcome::Same
         } else {
             Outcome::OtherCounts(moved, general)
-        }
+        })
     };
-    match (moved, general) {
-        (Ok(moved), Ok(general)) => compared(moved, general),
+    Some(match (moved, general) {
+        (Ok(moved), Ok(general)) => return compared(moved, general),
         (Err(error), Ok(general)) if checked(&Err(error.clone())) => Outcome::Fails(error, general),
         (moved, Ok(general)) => Outcome::Differs(moved, general),
         (Err(error), Err(general)) if !error.starts_with("the full check") => Outcome::BothFail(error, general),
         // The operation gave solids the general case does not build here: against the general case built in another
         // orientation, where there is one.
-        (Ok(moved), Err(general)) => match turned() {
-            Some(turned) => compared(moved, turned),
+        (Ok(moved), Err(general)) => match turned(target) {
+            Some(turned) => return compared(moved, turned),
             None => Outcome::OnlyMoved(Ok(moved), general),
         },
         (moved, Err(general)) => Outcome::OnlyMoved(moved, general),
-    }
+    })
 }
 
 /// The general case of `case` in the first other orientation of the sweep in which it builds: the same solids, turned,
 /// whose volume, area and counts are those of the general case of `case`. None where it builds in none.
-fn general_turned(case: &Case) -> Option<Vec<Measure>> {
+fn general_turned(case: &Case, solids: &Solids<Layout>, target: f64) -> Option<Vec<Measure>> {
     orientations().into_iter().find_map(|(_, axes)| {
         let turned = Case {
             layout: case.layout.turned(axes),
             ..case.clone()
         };
-        catch_unwind(AssertUnwindSafe(|| general(&turned))).ok()?.ok()
+        catch_unwind(AssertUnwindSafe(|| general(&turned, solids, target)))
+            .ok()?
+            .ok()
     })
 }
 
@@ -744,7 +979,7 @@ pub(crate) const GATE_DISTANCES: [f64; 6] = [-31.0, -12.0, -1.0, 1.0, 12.0, 31.0
 pub(crate) fn run_all<T: Sync>(cases: &[T], threads: usize, run: impl Fn(&T) -> Outcome + Sync) -> Vec<(Outcome, f64)> {
     let next = AtomicUsize::new(0);
     let mut results: Vec<Option<(Outcome, f64)>> = vec![None; cases.len()];
-    let slots = std::sync::Mutex::new(&mut results);
+    let slots = Mutex::new(&mut results);
     std::thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
@@ -814,7 +1049,8 @@ fn explore() {
         }
     }
     std::panic::set_hook(Box::new(|_| {}));
-    let results = run_all(&cases, threads, run);
+    let solids = Solids::default();
+    let results = run_all(&cases, threads, |case| run_among(case, &solids));
     for (label, (outcome, seconds)) in labels.iter().zip(&results) {
         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
         println!("SWEEP {:12} {seconds:7.2}s {label} | {detail}", outcome.kind());
@@ -831,18 +1067,20 @@ fn assert_sweep_passes(layout_name: &str, turns: &[&str], rounds: &[&str]) {
         .find(|(name, _)| *name == layout_name)
         .expect("a layout of the sweep")
         .1;
+    let solids = Solids::default();
     let mut failed = Vec::new();
     for (turn_name, axes) in orientations().into_iter().filter(|(name, _)| turns.contains(name)) {
         for (rounds_name, pairs) in round_sets().into_iter().filter(|(name, _)| rounds.contains(name)) {
             for part in [Part::Sphere, Part::Side, Part::Start, Part::End] {
                 for distance in GATE_DISTANCES {
-                    let outcome = run(&Case {
+                    let case = Case {
                         layout: layout.turned(axes),
                         rounds: pairs.clone(),
                         radius: ROUND_RADIUS,
                         part,
                         distance,
-                    });
+                    };
+                    let outcome = run_among(&case, &solids);
                     if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
                         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
                         failed.push(format!(
@@ -1069,6 +1307,45 @@ fn ball_on_side_rounded(layout: Layout, axis: Vec3, x: Vec3) -> Vec<Measure> {
     let pairs = [[Part::Sphere, Part::Side]];
     assert_eq!(rounded(&mut world, layout, &bodies, &pairs, ROUND_RADIUS), Ok(true));
     measures(&mut world, &bodies).expect("solids that pass the full check")
+}
+
+#[test]
+fn rough_measures_decide_as_the_fine_ones_or_not_at_all() {
+    let solid = |volume: f64, area: f64| {
+        [Measure {
+            volume,
+            area,
+            counts: (6, 12, 8),
+        }]
+    };
+    let one = solid(1000.0, 600.0);
+    // Differences in units of what is the same, of the volume or of the area: far below it and far above it the rough
+    // measures decide, near it, where their errors of a tenth of it each could turn the answer, they do not.
+    let mut decided = [0, 0, 0];
+    for step in 0..=40 {
+        let share = f64::from(step) * 0.05;
+        for other in [
+            solid(1000.0 * (1.0 + SAME * share), 600.0),
+            solid(1000.0, 600.0 * (1.0 - SAME * share)),
+        ] {
+            let rough = surely_same_solids(&other, &one, ROUGH_TARGET);
+            match rough {
+                Some(true) => assert!(share < 0.75, "{share}"),
+                Some(false) => assert!(share > 1.25, "{share}"),
+                None => assert!((0.65..1.35).contains(&share), "{share}"),
+            }
+            if let Some(same) = rough {
+                assert_eq!(same, same_solids(&other, &one), "{share}");
+            }
+            decided[rough.map_or(0, |same| 1 + usize::from(same))] += 1;
+        }
+    }
+    assert!(decided.iter().all(|&n| n > 0), "every answer is given, {decided:?}");
+    // Another number of solids is another result whatever the measures are; a difference that is sure decides beside one
+    // that is not.
+    assert_eq!(surely_same_solids(&[], &one, ROUGH_TARGET), Some(false));
+    let both = solid(1000.0 * (1.0 + SAME), 700.0);
+    assert_eq!(surely_same_solids(&both, &one, ROUGH_TARGET), Some(false));
 }
 
 #[test]
@@ -1336,7 +1613,8 @@ fn fuzz() {
         .filter(|(index, _, _)| only.is_none_or(|only| only == *index))
         .map(|(index, rounds, case)| ((index, rounds), case))
         .unzip();
-    let results = run_all(&cases, threads, run);
+    let solids = Solids::default();
+    let results = run_all(&cases, threads, |case| run_among(case, &solids));
     let mut failing: Vec<usize> = Vec::new();
     for ((case, (index, rounds)), (outcome, seconds)) in cases.iter().zip(&told).zip(&results) {
         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
@@ -1381,12 +1659,13 @@ const DRAWN_PASSING: [usize; 169] = [
 /// Asserts that every case drawn from [`DRAWN_SEED`] ([`drawn`]) for the layouts of [`DRAWN_PASSING`] with a number in
 /// `numbers` passes or is no case.
 fn assert_drawn_pass(numbers: std::ops::Range<usize>) {
+    let solids = Solids::default();
     let mut failed = Vec::new();
     let cases = drawn(DRAWN_SEED, FUZZ_LAYOUTS)
         .into_iter()
         .filter(|(index, _, _)| numbers.contains(index) && DRAWN_PASSING.contains(index));
     for (index, rounds, case) in cases {
-        let outcome = run(&case);
+        let outcome = run_among(&case, &solids);
         if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
             let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
             failed.push(format!(

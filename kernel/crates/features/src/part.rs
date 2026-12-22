@@ -343,12 +343,21 @@ impl Part {
         self.clock = clock;
     }
 
-    /// Turns the check of the index of names on or off ([`State::set_index_check`]) and leaves every feature to be
-    /// computed again with it. For tests: every lookup of a face, an edge or a vertex then relates the reference to
-    /// every object of that kind.
-    pub fn set_index_check(&mut self, on: bool) {
-        self.empty.set_index_check(on);
-        self.drop_cache(0);
+    /// Turns the check of the index of names on or off ([`State::set_index_check`]) for the features from `from` on and
+    /// leaves these to be computed again with it. For tests: every lookup of a face, an edge or a vertex then relates the
+    /// reference to every object of that kind.
+    ///
+    /// # Preconditions
+    /// `from` is at most the number of features, and the feature before it is computed.
+    pub fn set_index_check(&mut self, from: usize, on: bool) {
+        self.drop_cache(from);
+        match from.checked_sub(1) {
+            None => self.empty.set_index_check(on),
+            Some(before) => Arc::make_mut(&mut self.states)[before]
+                .as_mut()
+                .expect("the check begins behind a computed feature")
+                .set_index_check(on),
+        }
     }
 
     /// The features in the order of regeneration.

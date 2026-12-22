@@ -10,7 +10,8 @@
 //! with both. Per pair:
 //!
 //! 1. The box of the projected points of the curve piece is tested against the box of those of the patch piece, grown
-//!    by the reach: apart, the pair falls away (both pieces lie in the convex hulls of their points).
+//!    by the reach: apart, the pair falls away (both pieces lie in the convex hulls of their points). A pair that a split
+//!    makes is tested before it is laid out, so that most of the pairs of a split cost no more than their boxes.
 //! 2. **Clipping:** the oriented box of the patch piece ([`Patch::oriented_box`]) bounds it along three directions;
 //!    along each, grown by the reach, it is a slab that holds every point within the reach of the piece. The distance
 //!    of the curve piece from each plane of a slab is a Bernstein polynomial in t (times the positive weight for a
@@ -19,7 +20,8 @@
 //!    the pair falls away.
 //! 3. Where the clip took off at least [`CLIP_PROGRESS`] of the interval, the cut pair is tested again; otherwise the
 //!    larger of both pieces (by the diagonal of the box of its points) is split, the curve piece in halves, the patch
-//!    piece in quarters, each part paired with the other piece.
+//!    piece in quarters, each part paired with the other piece. The quarters are cut from the halves in u, so that two
+//!    quarters share one cut, and a half that is apart from the curve piece gives none.
 //! 4. Where both pieces are no larger than the size asked, the pair is a place ([`Approach`]): the curve comes within
 //!    the reach of the patch somewhere over it, and nowhere outside the places.
 //!
@@ -27,7 +29,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Box3, Range, Vec3, compare_exact, larger_exact, smaller_exact};
+use pm_numerics::{Box2, Box3, OrientedBox, Range, Vec2, Vec3, compare_exact, larger_exact, smaller_exact};
 
 use crate::bernstein::{Patch, SEGMENT_CAPACITY, Segment};
 
@@ -168,17 +170,22 @@ fn clip_to_slab(segment: &Segment<Vec3>, d: Vec3, slab: Range) -> Option<(f64, f
     (compare_exact(lo, hi, "the ends of a meet of two ranges as computed") != Ordering::Greater).then_some((lo, hi))
 }
 
-/// The curve piece `segment` clipped to the patch piece `patch` with the box `patch_box` of its points (steps 1 to 3
-/// of the module): cut to the meet of the ranges in which it may lie in the slabs of the oriented box of the patch,
-/// grown by `reach`, as long as a clip takes off at least [`CLIP_PROGRESS`] of the interval. Empty where the boxes are
-/// apart or a slab is missed.
-fn clipped(mut segment: Segment<Vec3>, patch: &Patch, patch_box: &Box3, reach: f64) -> Option<Segment<Vec3>> {
+/// The curve piece `segment` clipped to the patch piece with the box `patch_box` of its points and the oriented box
+/// `frame` (steps 1 to 3 of the module), with the box of its points: cut to the meet of the ranges in which it may lie in
+/// the slabs of `frame`, grown by `reach`, as long as a clip takes off at least [`CLIP_PROGRESS`] of the interval. Empty
+/// where the boxes are apart after a clip or a slab is missed.
+///
+/// # Preconditions
+/// `segment_box` is the box of the points of `segment`, and it meets `patch_box` grown by `reach`.
+fn clipped(
+    mut segment: Segment<Vec3>,
+    mut segment_box: Box3,
+    patch_box: &Box3,
+    frame: &OrientedBox,
+    reach: f64,
+) -> Option<(Segment<Vec3>, Box3)> {
     let near = patch_box.expanded(reach);
-    let frame = patch.oriented_box();
     loop {
-        if !Box3::from_points(segment.hull()).intersects(&near) {
-            return None;
-        }
         let (mut lo, mut hi) = (0.0, 1.0);
         for (d, range) in frame.axes().into_iter().zip(frame.ranges()) {
             let (a, b) = clip_to_slab(&segment, d, Range::new(range.lo() - reach, range.hi() + reach))?;
@@ -190,7 +197,7 @@ fn clipped(mut segment: Segment<Vec3>, patch: &Patch, patch_box: &Box3, reach: f
         }
         // A range of one parameter (the hull touches a slab in a point) is kept whole: it has no piece to cut to.
         if compare_exact(lo, hi, "the ends of a meet of ranges as computed") == Ordering::Equal {
-            return Some(segment);
+            return Some((segment, segment_box));
         }
         // The clip keeps an end of the piece where it takes nothing off there: no sliver of rounding.
         let (t0, t1) = (segment.t0, segment.t1);
@@ -206,7 +213,7 @@ fn clipped(mut segment: Segment<Vec3>, patch: &Patch, patch_box: &Box3, reach: f
             t0 + width * hi
         };
         if compare_exact(start, end, "the ends of a clipped range as computed") != Ordering::Less {
-            return Some(segment);
+            return Some((segment, segment_box));
         }
         let again = compare_exact(
             1.0 - (hi - lo),
@@ -214,16 +221,24 @@ fn clipped(mut segment: Segment<Vec3>, patch: &Patch, patch_box: &Box3, reach: f
             "the share a clip took off against the share for clipping again, a choice of the search",
         ) != Ordering::Less;
         segment = segment.subdivided(start, end);
+        segment_box = Box3::from_points(segment.hull());
         if !again {
-            return Some(segment);
+            return Some((segment, segment_box));
+        }
+        if !segment_box.intersects(&near) {
+            return None;
         }
     }
 }
 
-/// A pair of the search: a piece of the curve and a piece of the patch ([`Piece`]), shared by the halves of a curve
-/// piece.
+/// A pair of the search: a piece of the curve with the box of its points and a piece of the patch ([`Piece`]), shared
+/// by the halves of a curve piece.
+///
+/// Invariant: `segment_box` is the box of the points of `segment`, and it meets that of the patch piece grown by the
+/// reach of the search. Established by [`Patch::approaches_in`], which lays out no other pair.
 struct Pair {
     segment: Segment<Vec3>,
+    segment_box: Box3,
     patch: Piece,
 }
 
@@ -238,21 +253,42 @@ enum Piece {
 /// holds them and kept by the caller over many searches: a cut writes only the places in use ([`Patch::cut_into`]), so
 /// that a split copies a few coefficients, not the capacity of a patch, and a buffer is made once per caller.
 ///
-/// Invariant: `holders[k]` counts the pairs of the running search that hold the buffer k; a buffer with none is in
-/// `free`. Established by [`Patch::approaches_in`], which frees every buffer when it starts.
+/// Invariant: `patches`, `boxes` and `holders` are as long; `boxes[k]` encloses `patches[k]`; `holders[k]` counts the
+/// pairs of the running search that hold the buffer k; a buffer with none is in `free`. Established by
+/// [`Patch::approaches_in`], which frees every buffer when it starts.
 ///
 /// # Cost
-/// A patch of about 4.6 KB per piece held at once by one search, made once.
+/// A patch of about 4.6 KB and its boxes of about 180 bytes per piece held at once by one search, made once.
 #[derive(Default)]
 pub struct ApproachBuffers {
     patches: Vec<Patch>,
+    boxes: Vec<PieceBoxes>,
     holders: Vec<usize>,
     free: Vec<usize>,
+}
+
+/// The boxes of a piece of the patch: that of its points, and its oriented box once a curve piece was clipped to it,
+/// which the pairs that hold the piece share.
+#[derive(Clone, Copy)]
+struct PieceBoxes {
+    space: Box3,
+    frame: Option<OrientedBox>,
+}
+
+impl PieceBoxes {
+    /// The box of the points of `patch`; its oriented box once it is asked for ([`Pieces::frame`]).
+    fn of(patch: &Patch) -> PieceBoxes {
+        PieceBoxes {
+            space: Box3::from_points(patch.hull()),
+            frame: None,
+        }
+    }
 }
 
 /// The pieces of the patch `whole` of one search in the buffers `buffers`.
 struct Pieces<'p, 'b> {
     whole: &'p Patch,
+    whole_boxes: PieceBoxes,
     buffers: &'b mut ApproachBuffers,
 }
 
@@ -262,7 +298,28 @@ impl<'p, 'b> Pieces<'p, 'b> {
         buffers.free.clear();
         buffers.free.extend((0..buffers.patches.len()).rev());
         buffers.holders.iter_mut().for_each(|h| *h = 0);
-        Pieces { whole, buffers }
+        Pieces {
+            whole,
+            whole_boxes: PieceBoxes::of(whole),
+            buffers,
+        }
+    }
+
+    /// The box of the points of the piece `k`.
+    fn space(&self, k: Piece) -> Box3 {
+        match k {
+            Piece::Whole => self.whole_boxes.space,
+            Piece::Cut(i) => self.buffers.boxes[i].space,
+        }
+    }
+
+    /// The oriented box of the piece `k` ([`Patch::oriented_box`]), computed when it is first asked for.
+    fn frame(&mut self, k: Piece) -> OrientedBox {
+        let (patch, boxes) = match k {
+            Piece::Whole => (self.whole, &mut self.whole_boxes),
+            Piece::Cut(i) => (&self.buffers.patches[i], &mut self.buffers.boxes[i]),
+        };
+        *boxes.frame.get_or_insert_with(|| patch.oriented_box())
     }
 
     /// The patch of the piece `k`.
@@ -273,16 +330,18 @@ impl<'p, 'b> Pieces<'p, 'b> {
         }
     }
 
-    /// The piece `k` cut to `part`, a new piece held by one pair.
+    /// The piece `k` cut to `part`, a new piece held once; none where the box of its points, grown by `reach`, is apart
+    /// from `other`.
     ///
     /// # Cost
-    /// The cut; a copy of a patch only where no buffer is free.
-    fn cut(&mut self, k: Piece, part: Box2) -> Piece {
+    /// The cut and the box of its points; a copy of a patch only where no buffer is free.
+    fn cut_near(&mut self, k: Piece, part: Box2, other: &Box3, reach: f64) -> Option<Piece> {
         let b = &mut *self.buffers;
         let slot = match b.free.pop() {
             Some(slot) => slot,
             None => {
                 b.patches.push(*self.whole);
+                b.boxes.push(self.whole_boxes);
                 b.holders.push(0);
                 b.patches.len() - 1
             }
@@ -298,8 +357,37 @@ impl<'p, 'b> Pieces<'p, 'b> {
                 high[0].cut_into(part, &mut low[slot]);
             }
         }
+        b.boxes[slot] = PieceBoxes::of(&b.patches[slot]);
+        if !b.boxes[slot].space.expanded(reach).intersects(other) {
+            b.free.push(slot);
+            return None;
+        }
         b.holders[slot] = 1;
-        Piece::Cut(slot)
+        Some(Piece::Cut(slot))
+    }
+
+    /// The quarters of the piece `k` whose boxes, grown by `reach`, meet `other`, each a new piece held once, in the
+    /// order of [`Box2::quarters`].
+    ///
+    /// # Cost
+    /// Two cuts in u, and one in v per quarter of a half whose box meets `other`.
+    fn quarters_near(&mut self, k: Piece, other: &Box3, reach: f64) -> [Option<Piece>; 4] {
+        let region = self.get(k).region();
+        let middle = region.center().x;
+        let halves = [
+            Box2::new(region.min, Vec2::new(middle, region.max.y)),
+            Box2::new(Vec2::new(middle, region.min.y), region.max),
+        ]
+        .map(|half| self.cut_near(k, half, other, reach));
+        // The quarters run fastest in u, so the half of each is that of its place in its row.
+        let mut place = 0;
+        let quarters = region.quarters().map(|quarter| {
+            let half = halves[place % halves.len()];
+            place += 1;
+            half.and_then(|half| self.cut_near(half, quarter, other, reach))
+        });
+        halves.into_iter().flatten().for_each(|half| self.release(half));
+        quarters
     }
 
     /// One more pair holds the piece `k`.
@@ -335,9 +423,9 @@ impl Patch {
     /// `reach` ≥ 0 and `size` > 0, both finite; the range of `segment` and the region of the patch have a width.
     ///
     /// # Cost
-    /// Per pair two boxes of points, an oriented box of the patch piece and six clips, O(degree²) each; a split of the
-    /// patch cuts the coefficients in use into a buffer freed by an earlier pair ([`ApproachBuffers`], made for the one
-    /// search), the halves of a curve piece share theirs. About
+    /// Per part of a split its box; per pair whose boxes meet an oriented box of the patch piece and six clips,
+    /// O(degree²) each. A split of the patch cuts the coefficients in use into a buffer freed by an earlier pair
+    /// ([`ApproachBuffers`], made for the one search), the halves of a curve piece share theirs. About
     /// log₂(length / size) levels per place; at most [`APPROACH_MAX_PAIRS`] pairs. No evaluation of a surface.
     pub fn approaches(&self, segment: &Segment<Vec3>, reach: f64, size: f64) -> Vec<Approach> {
         self.approaches_in(segment, reach, size, &mut ApproachBuffers::default())
@@ -367,10 +455,16 @@ impl Patch {
         );
         let mut found = Vec::new();
         let mut pieces = Pieces::of(self, buffers);
-        let mut pairs = vec![Pair {
-            segment: *segment,
-            patch: Piece::Whole,
-        }];
+        let mut pairs = Vec::new();
+        let segment_box = Box3::from_points(segment.hull());
+        if segment_box.intersects(&pieces.space(Piece::Whole).expanded(reach)) {
+            pairs.push(Pair {
+                segment: *segment,
+                segment_box,
+                patch: Piece::Whole,
+            });
+        }
+        // The pairs made, those that fell away by their boxes among them.
         let mut made = 1;
         let fits = |b: &Box3| {
             compare_exact(
@@ -379,17 +473,21 @@ impl Patch {
                 "the size of a piece against the size asked, a bound of the search",
             ) != Ordering::Greater
         };
-        while let Some(Pair { segment, patch: k }) = pairs.pop() {
-            let patch = pieces.get(k);
-            let patch_box = Box3::from_points(patch.hull());
-            let Some(segment) = clipped(segment, patch, &patch_box, reach) else {
+        while let Some(Pair {
+            segment,
+            segment_box,
+            patch: k,
+        }) = pairs.pop()
+        {
+            let (patch_box, frame) = (pieces.space(k), pieces.frame(k));
+            let Some((segment, curve_box)) = clipped(segment, segment_box, &patch_box, &frame, reach) else {
                 pieces.release(k);
                 continue;
             };
-            let curve_box = Box3::from_points(segment.hull());
             if (fits(&curve_box) && fits(&patch_box)) || made >= APPROACH_MAX_PAIRS {
+                let patch = pieces.get(k);
                 let middle = patch.region().center();
-                let (on_patch, ..) = patch.derivatives_at(middle.x, middle.y);
+                let on_patch = patch.value(middle.x, middle.y);
                 let on_curve = segment.value((segment.t0 + segment.t1) / 2.0);
                 found.push(Approach {
                     t0: segment.t0,
@@ -407,20 +505,29 @@ impl Patch {
             ) == Ordering::Greater;
             if split_curve {
                 let middle = (segment.t0 + segment.t1) / 2.0;
-                pieces.hold(k);
-                pairs.push(Pair {
-                    segment: segment.subdivided(middle, segment.t1),
-                    patch: k,
-                });
-                pairs.push(Pair {
-                    segment: segment.subdivided(segment.t0, middle),
-                    patch: k,
-                });
+                let near = patch_box.expanded(reach);
+                for (from, to) in [(middle, segment.t1), (segment.t0, middle)] {
+                    let half = segment.subdivided(from, to);
+                    let segment_box = Box3::from_points(half.hull());
+                    if segment_box.intersects(&near) {
+                        pieces.hold(k);
+                        pairs.push(Pair {
+                            segment: half,
+                            segment_box,
+                            patch: k,
+                        });
+                    }
+                }
+                pieces.release(k);
                 made += 2;
             } else {
-                for quarter in patch.region().quarters().into_iter().rev() {
-                    let cut = pieces.cut(k, quarter);
-                    pairs.push(Pair { segment, patch: cut });
+                let quarters = pieces.quarters_near(k, &curve_box, reach);
+                for patch in quarters.into_iter().rev().flatten() {
+                    pairs.push(Pair {
+                        segment,
+                        segment_box: curve_box,
+                        patch,
+                    });
                 }
                 pieces.release(k);
                 made += 4;
@@ -612,6 +719,89 @@ mod tests {
         for ((lo, hi), root) in r.iter().zip([0.2, 0.5, 0.8]) {
             assert!(*lo <= root + 1e-9 && *hi >= root - 1e-9, "{r:?}");
         }
+    }
+
+    /// The places of the search by its definition (the module), every pair laid out before its boxes are tested, the
+    /// quarters of a patch cut from it one by one, and every box computed where it is asked for: the general case of
+    /// [`Patch::approaches`], with the pairs in the same order, so that the limit of the pairs meets both alike.
+    fn places_by_definition(patch: &Patch, segment: &Segment<Vec3>, reach: f64, size: f64) -> Vec<Approach> {
+        let mut found = Vec::new();
+        let mut pairs = vec![(*segment, *patch)];
+        let mut made = 1;
+        while let Some((segment, patch)) = pairs.pop() {
+            let (segment_box, patch_box) = (Box3::from_points(segment.hull()), Box3::from_points(patch.hull()));
+            if !segment_box.intersects(&patch_box.expanded(reach)) {
+                continue;
+            }
+            let frame = patch.oriented_box();
+            let Some((segment, segment_box)) = clipped(segment, segment_box, &patch_box, &frame, reach) else {
+                continue;
+            };
+            let middle = (segment.t0 + segment.t1) / 2.0;
+            let fits = segment_box.diagonal() <= size && patch_box.diagonal() <= size;
+            if fits || made >= APPROACH_MAX_PAIRS {
+                let uv = patch.region();
+                let on_patch = patch.derivatives_at(uv.center().x, uv.center().y).0;
+                found.push(Approach {
+                    t0: segment.t0,
+                    t1: segment.t1,
+                    uv,
+                    gap: segment.value(middle).dist(on_patch),
+                });
+            } else if segment_box.diagonal() > patch_box.diagonal() {
+                pairs.push((segment.subdivided(middle, segment.t1), patch));
+                pairs.push((segment.subdivided(segment.t0, middle), patch));
+                made += 2;
+            } else {
+                let quarters = patch.region().quarters().into_iter().rev();
+                pairs.extend(quarters.map(|quarter| (segment, patch.subdivided(quarter))));
+                made += 4;
+            }
+        }
+        let key = |p: &Approach| [p.t0, p.t1, p.uv.min.x, p.uv.min.y];
+        found.sort_by(|x, y| key(x).partial_cmp(&key(y)).expect("the places are numbers"));
+        found
+    }
+
+    #[test]
+    fn the_places_are_those_of_the_search_that_lays_out_every_pair() {
+        // Curves that cross, touch and run along a patch, a plane and a curved one, polynomial and rational; the line in
+        // the plane has more places of the smallest size than the limit of the pairs lets through.
+        let mut heavy = bowl();
+        heavy.rational = true;
+        for k in 0..9 {
+            let weight = 1.0 + 0.25 * (k % 3) as f64;
+            heavy.points[k] = heavy.points[k] * weight;
+            heavy.weights[k] = weight;
+        }
+        let line = |a: Vec3, b: Vec3| Segment::polynomial(0.0, 2.0, &[a, b]);
+        let bend = [
+            Vec3::new(-0.8, -0.7, 0.9),
+            Vec3::new(0.1, 0.4, -0.9),
+            Vec3::new(0.2, -0.3, 0.6),
+            Vec3::new(0.7, 0.8, 0.2),
+        ];
+        let curves = [
+            line(Vec3::new(0.3, 0.4, -1.0), Vec3::new(0.5, 0.6, 1.0)),
+            line(Vec3::new(0.0, 0.5, -5e-5), Vec3::new(1.0, 0.5, 5e-5)),
+            line(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            Segment::polynomial(-1.0, 1.0, &bend),
+        ];
+        let mut places = 0;
+        for patch in [square(), bowl(), heavy] {
+            for curve in &curves {
+                for (reach, size) in [(1e-6, 1e-3), (1e-4, 0.02), (0.05, 0.3)] {
+                    let found = patch.approaches(curve, reach, size);
+                    assert_eq!(
+                        found,
+                        places_by_definition(&patch, curve, reach, size),
+                        "{reach} {size}"
+                    );
+                    places += found.len();
+                }
+            }
+        }
+        assert!(places > 100, "the curves come near the patches, {places} places");
     }
 
     #[test]

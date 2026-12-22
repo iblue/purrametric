@@ -196,10 +196,10 @@ def measure_earlier(cache, name, root, file):
 def translate(binary, located):
     """What this kernel makes of the located file: whether it reached its end, where it stopped, what it measures.
 
-    The translation runs on one thread of the kernel's pool (`RAYON_NUM_THREADS`): the files run side by side
+    The translation runs on one thread of the kernel (`PM_THREADS`): the files run side by side
     (`--jobs`), and the results do not depend on the number of threads."""
     command = [binary, "translate-fwpart", "--measure", located]
-    environment = dict(os.environ, RAYON_NUM_THREADS=str(THREADS_PER_FILE))
+    environment = dict(os.environ, PM_THREADS=str(THREADS_PER_FILE))
     done = subprocess.run(limited(TRANSLATE_MEMORY_LIMIT, TRANSLATE_TIMEOUT, command), stdout=subprocess.DEVNULL,
                           stderr=subprocess.PIPE, text=True, env=environment)
     stops, notes, measure = [], [], None

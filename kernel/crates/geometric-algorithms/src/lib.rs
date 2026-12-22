@@ -2396,8 +2396,9 @@ pub trait GeometricAlgorithmsPCurve {
     /// [`SolveError::NotConverged`] if a line intersection fails.
     ///
     /// # Cost
-    /// For s spans and m lines, O(sm) box tests and one
-    /// [`Self::intersect_prepared`] per surviving pair. For k meetings,
+    /// For s spans and m lines, O(sm) box tests; per surviving
+    /// pair a root search on a span along which the coordinate is
+    /// monotone, else one [`Self::intersect_prepared`]. For k meetings,
     /// O(k log k) to unite overlaps and sort. O(s + m + k) storage.
     /// No span computation or result allocation without lines.
     ///
@@ -3395,6 +3396,12 @@ impl GeometricAlgorithmsPCurve for PCurve {
                 if across.holds(at) != Placement::Within {
                     continue;
                 }
+                let tol = parameter_resolution_at(at);
+                // Over a span on which the coordinate is monotone the line is met once or not at all.
+                if let Some(met) = line_crossing::coordinate_meeting(self, (a, b), k, at, tol) {
+                    on_line.extend(met.map(Range::point));
+                    continue;
+                }
                 // A perpendicular crossing can have zero extent
                 // along the line. Enclose its tolerance too.
                 let (origin, along) = if k == 0 {
@@ -3402,7 +3409,6 @@ impl GeometricAlgorithmsPCurve for PCurve {
                 } else {
                     (Vec2::new(0.0, at), Vec2::X)
                 };
-                let tol = parameter_resolution_at(at);
                 let other = 1 - k;
                 let line = PCurve::Line2(Line2::new(origin, along));
                 let from = Range::around(curve.min.component(other), tol).lo();

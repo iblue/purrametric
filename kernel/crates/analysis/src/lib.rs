@@ -18,6 +18,7 @@
 
 mod body_mesh;
 mod check;
+mod columns;
 mod continuity;
 mod curvature;
 mod distance;

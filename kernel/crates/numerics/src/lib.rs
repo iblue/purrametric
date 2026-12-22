@@ -131,7 +131,8 @@ pub use oriented_box::OrientedBox;
 pub use parts::{part_at, part_bound, part_bounds, smoothstep};
 pub use predicates::{crossing_share, in_circle, orient};
 pub use quadrature::{
-    Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature, QuadratureTarget, gauss_legendre,
+    BLOCK_NODES, COLUMN_EXACT_DEGREE, Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature,
+    QuadratureTarget, gauss_legendre,
 };
 pub use quintic_nodes::QuinticNodes;
 pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, dot_of_ranges, product_of_bounds};

@@ -285,8 +285,14 @@ impl SurfaceEval for Surface {
         each!(self, s => s.spans(region))
     }
 
+    /// The surfaces the searches enclose piece by piece keep the boxes per range asked for ([`PieceMemo`]): every
+    /// projection onto a face asks for those over its range.
     fn span_boxes(&self, region: Box2) -> Vec<Box3> {
-        each!(self, s => s.span_boxes(region))
+        let boxes = || each!(self, s => s.span_boxes(region));
+        match self.piece_memo() {
+            Some(memo) => memo.span_boxes(region, boxes),
+            None => boxes(),
+        }
     }
 
     fn span_widths(&self, u: f64, v: f64) -> Vec2 {
@@ -830,8 +836,9 @@ impl Surface {
         }
     }
 
-    /// The memo of the pieces the searches asked of this surface, for the types the searches take by subdivision and
-    /// that have enclosures costly enough to keep: a NURBS, a sweep, a loft, a guided loft and an offset surface.
+    /// The memo of what the searches and projections asked of this surface, piece by piece and range by range, for the
+    /// types the searches take by subdivision and that have enclosures costly enough to keep: a NURBS, a sweep, a loft,
+    /// a guided loft and an offset surface.
     ///
     /// # Cost
     /// O(1).

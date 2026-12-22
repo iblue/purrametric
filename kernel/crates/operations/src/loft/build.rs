@@ -239,7 +239,7 @@ fn ascends(rail: &(Curve, f64, f64, PCurve)) -> bool {
 /// plain one. One allocation per guided piece, beside those of its surface.
 enum General {
     /// Without guides.
-    Loft(LoftSurface),
+    Loft(Box<LoftSurface>),
     /// Moved onto guides.
     Guided(Box<GuidedLoftSurface>),
 }
@@ -839,7 +839,7 @@ fn lofted(
                         }
                     });
                     let general = match &followed {
-                        None => General::Loft(plain.clone()),
+                        None => General::Loft(Box::new(plain.clone())),
                         Some(f) => General::Guided(Box::new(GuidedLoftSurface::new(plain.clone(), f.clone()))),
                     };
                     let region = Box2::new(Vec2::new(0.0, lo), Vec2::new(1.0, hi));

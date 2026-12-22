@@ -12,15 +12,15 @@ pub fn processors() -> usize {
 
 /// `f` of every item, in the order of `items`: each item computed once, on one of `jobs` threads of the pool of the
 /// kernel at a time (fewer where there are fewer items), which take the items in their order as they get free. The
-/// calling thread waits for them. The kernel's own parallel phases inside `f` share the pool, so that threads that
-/// run out of items help the items still running. An abort of `f` is passed on to the caller unchanged once every
+/// calling thread waits for them. The kernel's own parallel phases inside `f` share the pool, so that where threads run
+/// out of items, others help the items still running. An abort of `f` is passed on to the caller unchanged once every
 /// item has run; of several, the one of the first item.
 ///
 /// # Preconditions
 /// `jobs` ≥ 1.
 ///
 /// # Cost
-/// The work of the items divided over the threads, a task of the pool per job, and the results moved once.
+/// The work of the items divided over the threads, a thread started per job, and the results moved once.
 ///
 /// # Examples
 /// ```

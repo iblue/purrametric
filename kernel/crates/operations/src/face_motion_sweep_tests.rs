@@ -22,15 +22,15 @@ use pm_topology::{BodyId, FaceId, World};
 
 use crate::boolean_tests::{ball_in, column_on, extruded_from, name_all};
 use crate::local_sweep_tests::{
-    Assembled, Layout, Measure, Outcome, Part, general_of, judged, keep, layouts, measures, orientations, round_sets,
-    rounded, run_all, shown_anew,
+    Assembled, Layout, Measure, Outcome, Part, Solids, general_of, judged, keep, layouts, measures, measures_to,
+    orientations, round_sets, run_all, shown_anew,
 };
 use crate::prelude::*;
 use crate::tests::segment;
 use crate::{BoolOp, ProfileLoop};
 
 /// A plane that bounds the column: a point of it and its normal out of the column, a unit vector.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct EndPlane {
     pub point: Vec3,
     pub normal: Vec3,
@@ -40,7 +40,7 @@ pub(crate) struct EndPlane {
 /// angle to the axis.
 ///
 /// Invariant: `axis` and `seam` are perpendicular unit vectors; the normals of `start` and `end` are unit vectors.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BallAndColumn {
     /// The centre of the ball.
     pub centre: Vec3,
@@ -284,25 +284,22 @@ pub(crate) struct MotionCase {
     pub distance: f64,
 }
 
-/// The operation of `case`: the solid built, rounded, and the face moved; none moved is the solid unchanged. The outer
-/// error is that of building the solid before the motion.
-fn operated(case: &MotionCase) -> Result<Result<Vec<Measure>, String>, String> {
-    let mut world = World::new();
-    let bodies = case.layout.united(&mut world)?;
-    let [body] = bodies[..] else {
+/// The operation of `case`, measured to `target`: the solid built, rounded, and the face moved; none moved is the solid
+/// unchanged. The outer error is that of building the solid before the motion.
+fn operated(case: &MotionCase, solids: &Solids<Layout>, target: f64) -> Result<Result<Vec<Measure>, String>, String> {
+    if solids.united(&case.layout)?.bodies.len() != 1 {
         return Err("the ball and the column lie apart".into());
-    };
-    if !case.rounds.is_empty() && !rounded(&mut world, case.layout, &bodies, &case.rounds, case.radius)? {
-        return Err("no edge to round".into());
     }
+    let before = solids.before(&case.layout, &case.rounds, case.radius)?;
+    let (mut world, body) = (before.world, before.bodies[0]);
     let chosen = case.layout.faces(&world, body, case.part);
     if chosen.is_empty() {
         return Err("no such face".into());
     }
     Ok(
         match world.move_faces(body, &chosen, &case.motion, case.distance, keep) {
-            Ok(Some(result)) => measures(&mut world, &result),
-            Ok(None) => measures(&mut world, &[body]),
+            Ok(Some(result)) => measures_to(&mut world, &result, target),
+            Ok(None) => measures_to(&mut world, &[body], target),
             Err(error) => Err(format!("{error:?}")),
         },
     )
@@ -318,11 +315,27 @@ fn after(case: &MotionCase) -> BallAndColumn {
 
 /// Runs `case` against its general case.
 pub(crate) fn run(case: &MotionCase) -> Outcome {
+    run_among(case, &Solids::default())
+}
+
+/// [`run`] for one of several cases, which have the solids of `solids` before their motions in common. The solid after
+/// the motion is that of the case alone.
+fn run_among(case: &MotionCase, solids: &Solids<Layout>) -> Outcome {
+    let after = after(case);
+    let moved = Solids::default();
     judged(
-        || operated(case),
-        || shown_anew(case.layout, after(case)),
-        || general_of(case.layout, after(case), &case.rounds, case.radius),
-        || None,
+        |target| operated(case, solids, target),
+        || Ok(shown_anew(&solids.united(&case.layout)?, &moved.united(&after)?)),
+        |target| {
+            general_of(
+                &solids.united(&case.layout)?,
+                moved.united(&after)?,
+                &case.rounds,
+                case.radius,
+                target,
+            )
+        },
+        |_| None,
     )
 }
 
@@ -474,19 +487,23 @@ fn slides(layout: Layout, part: Part) -> Vec<(String, Transform)> {
 }
 
 /// The cases of the sweep for the layout `layout` (turned by `axes`), the rounds `rounds` and the face `part`, each
-/// with the kind of its motion and a label; none where the solid has no such face or cannot be built.
-fn cases_of(layout: Layout, rounds: &[[Part; 2]], radius: f64, part: Part) -> Vec<(&'static str, String, MotionCase)> {
-    let mut world = World::new();
-    let Ok(bodies) = layout.united(&mut world) else {
-        return Vec::new();
-    };
-    let [body] = bodies[..] else {
-        return Vec::new();
-    };
-    if !rounds.is_empty() && !matches!(rounded(&mut world, layout, &bodies, rounds, radius), Ok(true)) {
+/// with the kind of its motion and a label; none where the solid has no such face or cannot be built. The solid is one
+/// of `solids`, for the run of the cases ([`run_among`]).
+fn cases_of(
+    layout: Layout,
+    rounds: &[[Part; 2]],
+    radius: f64,
+    part: Part,
+    solids: &Solids<Layout>,
+) -> Vec<(&'static str, String, MotionCase)> {
+    if !solids.united(&layout).is_ok_and(|sharp| sharp.bodies.len() == 1) {
         return Vec::new();
     }
-    let Some(pivot) = pivot_of(&world, &layout.faces(&world, body, part)) else {
+    let Ok(before) = solids.before(&layout, rounds, radius) else {
+        return Vec::new();
+    };
+    let faces = layout.faces(&before.world, before.bodies[0], part);
+    let Some(pivot) = pivot_of(&before.world, &faces) else {
         return Vec::new();
     };
     motions(layout.along, layout.seam, pivot, &slides(layout, part))
@@ -516,7 +533,7 @@ const ROUND_RADIUS: f64 = 3.0;
 
 /// The cases the environment chooses, with their labels: `FM_LAYOUT`, `FM_TURN`, `FM_ROUNDS`, `FM_PART` and `FM_KIND`
 /// a list of names each, separated by commas (all where unset), `FM_RADIUS` the radius of the rounds.
-fn chosen_cases() -> Vec<(String, MotionCase)> {
+fn chosen_cases(solids: &Solids<Layout>) -> Vec<(String, MotionCase)> {
     let chosen = |key: &str, name: &str| std::env::var(key).map_or(true, |v| v.split(',').any(|w| w == name));
     let radius: f64 = std::env::var("FM_RADIUS").map_or(ROUND_RADIUS, |v| v.parse().expect("a radius"));
     let mut cases = Vec::new();
@@ -531,7 +548,7 @@ fn chosen_cases() -> Vec<(String, MotionCase)> {
                     {
                         continue;
                     }
-                    for (kind, label, case) in cases_of(layout.turned(axes), &rounds, radius, part) {
+                    for (kind, label, case) in cases_of(layout.turned(axes), &rounds, radius, part, solids) {
                         if chosen("FM_KIND", kind) {
                             cases.push((
                                 format!("{layout_name} {turn_name} {rounds_name} {part:?} {kind} | {label}"),
@@ -552,9 +569,10 @@ fn chosen_cases() -> Vec<(String, MotionCase)> {
 #[ignore = "an exploration that prints, chosen by the environment"]
 fn explore() {
     let threads: usize = std::env::var("FM_THREADS").map_or(THREADS, |v| v.parse().expect("a number of threads"));
-    let (labels, cases): (Vec<String>, Vec<MotionCase>) = chosen_cases().into_iter().unzip();
+    let solids = Solids::default();
+    let (labels, cases): (Vec<String>, Vec<MotionCase>) = chosen_cases(&solids).into_iter().unzip();
     std::panic::set_hook(Box::new(|_| {}));
-    let results = run_all(&cases, threads, run);
+    let results = run_all(&cases, threads, |case| run_among(case, &solids));
     for (label, (outcome, seconds)) in labels.iter().zip(&results) {
         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
         println!("FMSWEEP {:12} {seconds:7.2}s {label} | {detail}", outcome.kind());
@@ -566,14 +584,15 @@ fn explore() {
 /// Runs the sharp cases of the layouts `layout_names` as they lie (the orientation `y`), for each of `parts` the
 /// motions of the kinds `kinds` ([`motions`]), and asserts that each that is a case passes ([`Outcome::passes`]).
 fn assert_motions_pass(layout_names: &[&str], parts: &[Part], kinds: &[&str]) {
+    let solids = Solids::default();
     let mut failed = Vec::new();
     for (name, layout) in layouts().into_iter().filter(|(name, _)| layout_names.contains(name)) {
         for &part in parts {
-            for (kind, label, case) in cases_of(layout, &[], ROUND_RADIUS, part) {
+            for (kind, label, case) in cases_of(layout, &[], ROUND_RADIUS, part, &solids) {
                 if !kinds.contains(&kind) {
                     continue;
                 }
-                let outcome = run(&case);
+                let outcome = run_among(&case, &solids);
                 if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
                     let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
                     failed.push(format!("{name} {part:?} {label}: {} {detail}", outcome.kind()));
@@ -644,7 +663,7 @@ fn the_case(layout_name: &str, turn_name: &str, rounds_name: &str, part: Part, l
         .find(|(name, _)| *name == rounds_name)
         .expect("a set of rounds")
         .1;
-    cases_of(layout.turned(axes), &rounds, ROUND_RADIUS, part)
+    cases_of(layout.turned(axes), &rounds, ROUND_RADIUS, part, &Solids::default())
         .into_iter()
         .find(|(_, l, _)| l == label)
         .expect("a motion of the sweep")

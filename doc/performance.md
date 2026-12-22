@@ -139,7 +139,7 @@ Of the first 10,000 parts of the CADFS library (every k-th of the sorted list; 9
 
 ## What was built
 
-- **One pool.** The parts of a run, and the phases inside each (the pairs of faces of the arrangement table, the faces of a check, the stations of the fill), share one work-stealing pool of the process; a thread that waits takes tasks of other phases, so no thread idles while another part has work. Every phase asks all its questions at once and takes the answers in order. An item of a phase records into no recording of the thread that runs it. The parts start in the order of two estimates known before building (number of features, size of the file), which brings the tail down from 450 ms to 20 to 90 ms. `mimalloc` is the allocator of `pm-testing`.
+- **One pool.** The parts of a run, and the phases inside each (the pairs of faces of the arrangement table, the faces of a check, the stations of the fill), share one pool of the process, so that no processor idles while a part has work: as the threads that run out of parts end, the phases of the parts still running call others in their place. Every phase asks all its questions at once and takes the answers in order. An item of a phase records into no recording of the thread that runs it. The parts start in the order of two estimates known before building (number of features, size of the file), which brings the tail down from 450 ms to 20 to 90 ms. `mimalloc` is the allocator of `pm-testing`.
 - **Questions asked once.** A surface keeps the enclosures and approximations of the pieces it was asked for, a NURBS curve the boxes over the ranges it was asked for, a feature the answers of the intersections of surfaces it asked (at most 2,048), a face its lane index; blend sewing asks once per pair of supports and takes the largest edge tolerance of a face once; the check after a feature repeats an edge only where what its check reads has changed.
 - **Questions not asked.** An edge against an edge does not classify the meetings at their end vertices; the probes for a face coincidence at its ring, the curve walk of events at a rim, and the search for places on a sliver of a patch ask less; the blend finds the end of its cross sections from the solutions the march made, and starts a section between two known ones from their cubic interpolant.
 - **Arithmetic.** The product and the quotient of two ranges take two corners named by the signs; small systems of Newton are eliminated unrolled; the Cholesky solution replaces its right side in place; the banded system of the fill is a band of its own; the normals of the supports are oriented once per solve.
@@ -160,7 +160,7 @@ In `kernel/`, with `<names>` the 741 tests:
 
 ```sh
 cargo build --release -p pm-testing --bin pm-testing
-RAYON_NUM_THREADS=1 perf stat -e instructions:u,cycles:u -- target/release/pm-testing build --jobs 1 <names>
+PM_THREADS=1 perf stat -e instructions:u,cycles:u -- target/release/pm-testing build --jobs 1 <names>
 target/release/pm-testing build --jobs 16 <names>          # the wall time, on a quiet machine
 target/release/pm-testing build --json <names> > build.json  # every part with its time, start and thread
 ```

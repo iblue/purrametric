@@ -6,10 +6,12 @@
 //! a surface over the same range splits it in the same pieces, so the many questions about one face (each edge of its
 //! neighbours against it) met the same pieces and enclosed each anew, from the root of the whole face down, at a
 //! cost of up to milliseconds per piece for a NURBS surface of a fill. A surface keeps the enclosures of the pieces
-//! that were asked of it, per piece, until it is dropped.
+//! that were asked of it, per piece, until it is dropped. A projection onto a surface asks likewise for the boxes of all
+//! its spans over a range ([`SurfaceEval::span_boxes`]), the same for every point it projects onto one face: a surface
+//! keeps them per range.
 
 use pm_cache::KeyedCache;
-use pm_numerics::Box2;
+use pm_numerics::{Box2, Box3};
 
 use crate::approximation::Approximation;
 use crate::eval::FirstOrderEnclosures;
@@ -24,8 +26,13 @@ pub(crate) const PIECE_MEMO_ENCLOSURES: usize = 4096;
 /// nodes of a tree take a patch of their own only where it is worth one.
 pub(crate) const PIECE_MEMO_PATCHES: usize = 1024;
 
+/// The most ranges a surface keeps the boxes of its spans for: 64, about 5 MB for a surface of 40 × 40 spans (48 bytes
+/// per box). The ranges a surface is projected onto over are those of its faces and those the searches grow about them,
+/// a few per face.
+pub(crate) const PIECE_MEMO_RANGES: usize = 64;
+
 /// The enclosures and the approximations of the pieces of one surface that were asked for, by the parameter range of
-/// the piece.
+/// the piece, and the boxes of its spans by the range they were asked over.
 ///
 /// Invariant: an entry is what the surface computes for its piece, so a lookup gives the value a computation would;
 /// the memo is no part of the definition of the surface (equal surfaces are equal with different memos). Established
@@ -33,14 +40,16 @@ pub(crate) const PIECE_MEMO_PATCHES: usize = 1024;
 /// the owner, which makes its memo with its definition and keeps none beyond it.
 ///
 /// # Cost
-/// Three locks and maps, initially empty. Per piece about 220 bytes for first order enclosures, 320 for chord
-/// bounds and 4.6 KB for a patch. Each enclosure map keeps up to [`PIECE_MEMO_ENCLOSURES`] pieces, the patches
-/// up to [`PIECE_MEMO_PATCHES`]. A lookup is a read lock and O(log n).
+/// Four locks and maps, initially empty. Per piece about 220 bytes for first order enclosures, 320 for chord
+/// bounds and 4.6 KB for a patch; per range 48 bytes per span area. Each enclosure map keeps up to
+/// [`PIECE_MEMO_ENCLOSURES`] pieces, the patches up to [`PIECE_MEMO_PATCHES`], the boxes of the spans up to
+/// [`PIECE_MEMO_RANGES`] ranges. A lookup is a read lock and O(log n).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PieceMemo {
     enclosures: KeyedCache<[i64; 4], FirstOrderEnclosures>,
     chords: KeyedCache<[i64; 4], Option<(FormBounds, Variation)>>,
     patches: KeyedCache<[i64; 4], Option<Approximation>>,
+    span_boxes: KeyedCache<[i64; 4], Vec<Box3>>,
 }
 
 impl PieceMemo {
@@ -97,6 +106,18 @@ impl PieceMemo {
         build: impl FnOnce() -> Option<Approximation>,
     ) -> Option<Approximation> {
         Self::piece(&self.patches, PIECE_MEMO_PATCHES, region, build)
+    }
+
+    /// The boxes of the span areas of `region`, from the memo or as `build` gives them, which are then kept while the
+    /// memo has room.
+    ///
+    /// # Preconditions
+    /// `build` depends only on the surface that owns the memo and on `region`.
+    ///
+    /// # Cost
+    /// A lookup and a copy of the boxes; on a miss `build` and a write lock.
+    pub(crate) fn span_boxes(&self, region: Box2, build: impl FnOnce() -> Vec<Box3>) -> Vec<Box3> {
+        Self::piece(&self.span_boxes, PIECE_MEMO_RANGES, region, build)
     }
 }
 
@@ -196,6 +217,35 @@ mod tests {
             let (once, again) = (wave.approximate(p), wave.approximate(p));
             assert_eq!(shape(once), shape(again));
         }
+    }
+
+    #[test]
+    fn the_boxes_of_the_spans_are_built_once_per_range_and_are_those_of_the_type() {
+        let Surface::Nurbs(nurbs) = wave() else {
+            unreachable!("the wave is a NURBS surface")
+        };
+        let wave = Surface::Nurbs(nurbs.clone());
+        let offset = Surface::Offset(Arc::new(
+            OffsetSurface::on(wave.clone(), 0.1).expect("a NURBS surface carries an offset"),
+        ));
+        for range in [region(0.0, 1.0, 0.0, 1.0), region(0.1, 0.6, 0.0, 0.5)] {
+            // The knot in the middle of u parts both ranges into two span areas.
+            let boxes = wave.span_boxes(range);
+            assert_eq!(boxes, nurbs.span_boxes(range));
+            assert_eq!(boxes.len(), 2);
+            assert_eq!(wave.span_boxes(range), boxes, "asked again");
+            let areas: Vec<Box3> = offset
+                .span_regions(range)
+                .map(|area| offset.bounding_box(area))
+                .collect();
+            assert_eq!(offset.span_boxes(range), areas);
+            assert_eq!(offset.span_boxes(range), areas, "asked again");
+        }
+        let memo = wave.piece_memo().expect("a NURBS surface keeps what was asked of it");
+        assert_eq!(memo.span_boxes.len(), 2, "an entry per range");
+        memo.span_boxes(region(0.0, 1.0, 0.0, 1.0), || {
+            unreachable!("the boxes of this range are kept")
+        });
     }
 
     #[test]

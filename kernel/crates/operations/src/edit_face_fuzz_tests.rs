@@ -42,7 +42,8 @@ use pm_topology::{BodyId, BodyKind, Direction, FaceId, FaceRef, Facing, World};
 use crate::boolean_tests::{ball_in, block, column_on, name_all};
 use crate::face_motion_sweep_tests::{EndPlane, beyond, pivot_of};
 use crate::local_sweep_tests::{
-    Assembled, Measure, Outcome, Stream, abort_text, general_of, judged, keep, measures, rounded, run_all, shown_anew,
+    Assembled, Built, Measure, Outcome, Solids, Stream, abort_text, general_of, judged, keep, measures, measures_to,
+    rounded, run_all, shown_anew,
 };
 use crate::prelude::*;
 use crate::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -50,7 +51,7 @@ use crate::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
 /// A side of a piece: a surface with the material of the piece on one side of it.
 ///
 /// Invariant: `normal` and `axis` are unit vectors.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Side {
     /// What lies behind the plane through `point` whose normal `normal` points out of the material.
     Plane { point: Vec3, normal: Vec3 },
@@ -242,7 +243,7 @@ impl Side {
 /// places of two planes of a piece on a torus: the planes that end its tube, the first on the half of the tube before
 /// the seam of the torus (against the turn about its axis), the second on the half after it. `cut` tells a piece that
 /// is cut out of the solid: the solid holds what the pieces united hold less the pieces cut out.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Piece {
     pub sides: Vec<Side>,
     pub ends: Option<[usize; 2]>,
@@ -640,7 +641,7 @@ const VOLUME_ACCURACY: f64 = 1e-3;
 const SAME_VOLUME: f64 = 1e-6;
 
 /// A solid built of pieces: their union.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Model {
     pub pieces: Vec<Piece>,
 }
@@ -725,9 +726,8 @@ impl Model {
     ///
     /// # Errors
     /// The failure to build the solid.
-    fn without_hidden_cuts(&self) -> Result<Model, String> {
-        let mut world = World::new();
-        let bodies = self.united(&mut world)?;
+    fn without_hidden_cuts(&self, solids: &Solids<Model>) -> Result<Model, String> {
+        let Built { world, bodies, .. } = solids.united(self)?;
         let [body] = bodies[..] else {
             return Ok(self.clone());
         };
@@ -758,9 +758,8 @@ impl Model {
     ///
     /// # Errors
     /// The failure to build the solid.
-    fn shows_all(&self) -> Result<bool, String> {
-        let mut world = World::new();
-        let bodies = self.united(&mut world)?;
+    fn shows_all(&self, solids: &Solids<Model>) -> Result<bool, String> {
+        let Built { world, bodies, .. } = solids.united(self)?;
         let [body] = bodies[..] else {
             return Ok(false);
         };
@@ -896,31 +895,28 @@ pub(crate) struct FuzzCase {
 ///
 /// # Errors
 /// The failure to build the solid a motion is applied to.
-fn models_after(case: &FuzzCase) -> Result<Vec<Model>, String> {
+fn models_after(case: &FuzzCase, solids: &Solids<Model>) -> Result<Vec<Model>, String> {
     let mut models = vec![case.model.clone()];
     for edit in &case.edits {
         let model = models.last().expect("the model given");
-        let mut world = World::new();
-        let bodies = model.united(&mut world)?;
-        let labels = model.moved_with(&world, &bodies, &edit.faces);
+        let before = solids.united(model)?;
+        let labels = model.moved_with(&before.world, &before.bodies, &edit.faces);
         models.push(model.with_moved(&labels, &edit.motion, edit.distance));
     }
     Ok(models)
 }
 
-/// The operation of `case`: the solid built, rounded, and its motions made one after the other. The outer error is
-/// that of building the solid, of a motion before the last, or of a face that is not there: no case.
-fn operated(case: &FuzzCase) -> Result<Result<Vec<Measure>, String>, String> {
-    let mut world = World::new();
-    let bodies = case.model.united(&mut world)?;
-    let [_] = bodies[..] else {
+/// The operation of `case`, measured to `target`: the solid built, rounded, and its motions made one after the other.
+/// The outer error is that of building the solid, of a motion before the last, or of a face that is not there: no case.
+fn operated(case: &FuzzCase, kept: &Solids<Model>, target: f64) -> Result<Result<Vec<Measure>, String>, String> {
+    if kept.united(&case.model)?.bodies.len() != 1 {
         return Err("the pieces are not one solid".into());
-    };
-    if !case.rounds.is_empty() && !rounded(&mut world, &case.model, &bodies, &case.rounds, case.radius)? {
-        return Err("no edge to round".into());
     }
-    let mut model = case.model.clone();
-    let mut solids = bodies;
+    let Built {
+        parts: mut model,
+        mut world,
+        bodies: mut solids,
+    } = kept.before(&case.model, &case.rounds, case.radius)?;
     for (k, edit) in case.edits.iter().enumerate() {
         let with: Vec<(BodyId, Vec<FaceId>)> = solids
             .iter()
@@ -991,45 +987,51 @@ fn operated(case: &FuzzCase) -> Result<Result<Vec<Measure>, String>, String> {
             return Ok(Err(format!("DIAGNOSED {beyond} faces reach beyond their piece")));
         }
     }
-    Ok(measures(&mut world, &solids))
+    Ok(measures_to(&mut world, &solids, target))
 }
 
 /// Runs `case` against its general case.
 pub(crate) fn run(case: &FuzzCase) -> Outcome {
+    run_among(case, &Solids::default())
+}
+
+/// [`run`] for one of several cases, which have the solids of `solids` in common.
+fn run_among(case: &FuzzCase, solids: &Solids<Model>) -> Outcome {
     // The solid the last motion is applied to, and the solid after it.
-    let ends = || -> Result<(Model, Model), String> {
-        let mut models = models_after(case)?;
-        let after = models.pop().expect("the model given");
-        let before = models.pop().unwrap_or_else(|| after.clone());
-        Ok((before, after))
+    let (before, after) = match models_after(case, solids) {
+        Ok(mut models) => {
+            let after = models.pop().expect("the model given");
+            (models.pop().unwrap_or_else(|| after.clone()), after)
+        }
+        Err(error) => return Outcome::NoCase(error),
     };
     // The solid the last motion is applied to determines its pieces only where it shows every side of them.
-    match ends().and_then(|(before, _)| before.shows_all()) {
+    match before.shows_all(solids) {
         Ok(true) => {}
         Ok(false) => return Outcome::NoCase("the solid before the last motion hides a side of a piece".into()),
         Err(error) => return Outcome::NoCase(error),
     }
     // A piece that its sides no longer bound after the motion (a plane that ends a ring turned off its tube) has no
     // solid built in general: no reference, no case.
-    let unbounded = catch_unwind(AssertUnwindSafe(|| {
-        ends().and_then(|(_, after)| after.united(&mut World::new()).map(|_| ()))
-    }));
+    let unbounded = catch_unwind(AssertUnwindSafe(|| solids.united(&after).map(|_| ())));
     if let Ok(Err(error)) = unbounded
         && (error == UNBOUNDED || error == AMBIGUOUS)
     {
         return Outcome::NoCase(error);
     }
     judged(
-        || operated(case),
-        || {
-            let (before, after) = ends()?;
-            shown_anew(&before, &after)
+        |target| operated(case, solids, target),
+        || Ok(shown_anew(&solids.united(&before)?, &solids.united(&after)?)),
+        |target| {
+            general_of(
+                &solids.united(&case.model)?,
+                solids.united(&after)?,
+                &case.rounds,
+                case.radius,
+                target,
+            )
         },
-        || {
-            let (_, after) = ends()?;
-            general_of(&case.model, &after, &case.rounds, case.radius)
-        },
-        || None,
+        |_| None,
     )
 }
 
@@ -1258,13 +1260,13 @@ impl Stream {
 
     /// The next model of the layout `index`: a union of pieces below [`CUT_LAYOUTS_FROM`] ([`Stream::model`]), a solid
     /// with a piece cut out of it from there on ([`Stream::cut_model`]), the cut piece by the sides the solid shows.
-    fn model_of(&mut self, index: usize) -> (&'static str, Model) {
+    fn model_of(&mut self, index: usize, solids: &Solids<Model>) -> (&'static str, Model) {
         if index < CUT_LAYOUTS_FROM {
             return self.model();
         }
         // What is cut out is bounded by the sides the solid shows of it ([`Model::without_hidden_cuts`]).
         let (family, model) = self.cut_model();
-        let shown = model.without_hidden_cuts().unwrap_or_else(|_| model.clone());
+        let shown = model.without_hidden_cuts(solids).unwrap_or_else(|_| model.clone());
         (family, shown)
     }
 
@@ -1359,12 +1361,11 @@ fn handle(world: &World, model: &Model, bodies: &[BodyId], label: Label) -> Opti
 /// The cases of the layout `index` of `seed` with the family of its model: per face the solid shows,
 /// [`MOTIONS_PER_FACE`] motions, the first of them also with a round on one edge of the solid, and
 /// [`SEQUENCES_PER_LAYOUT`] cases of two motions in a row. Each with a label; none where the pieces are not one solid.
-fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
+fn cases_of(seed: u64, index: usize, solids: &Solids<Model>) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
     let mut stream = stream_of(seed, index);
-    let (family, model) = stream.model_of(index);
+    let (family, model) = stream.model_of(index, solids);
     let mut cases = Vec::new();
-    let mut world = World::new();
-    let Ok(bodies) = model.united(&mut world) else {
+    let Ok(Built { world, bodies, .. }) = solids.united(&model) else {
         return (family, model, cases);
     };
     let [body] = bodies[..] else {
@@ -1445,15 +1446,14 @@ fn cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzC
                 distance,
             }],
         };
-        let Ok(models) = models_after(&one) else {
+        let Ok(models) = models_after(&one, solids) else {
             continue;
         };
         let between = models.last().expect("the model after the motion");
-        let mut after = World::new();
-        let Ok(solids) = between.united(&mut after) else {
+        let Ok(after) = solids.united(between) else {
             continue;
         };
-        let Some((pivot, normal)) = handle(&after, between, &solids, second) else {
+        let Some((pivot, normal)) = handle(&after.world, between, &after.bodies, second) else {
             continue;
         };
         let (then, motion, distance) = stream.motion(pivot, normal);
@@ -1481,12 +1481,11 @@ const PIECE_SEEDS: u64 = 500_009;
 /// solid. The general case moves every side of the piece, and with it every side of another piece that lies on a
 /// moved face ([`Model::moved_with`]). None where the pieces are not one solid that determines them
 /// ([`Model::is_determined_by`]).
-fn piece_cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
-    let (family, model) = stream_of(seed, index).model_of(index);
+fn piece_cases_of(seed: u64, index: usize, solids: &Solids<Model>) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
+    let (family, model) = stream_of(seed, index).model_of(index, solids);
     let mut stream = stream_of(seed.wrapping_add(PIECE_SEEDS), index);
     let mut cases = Vec::new();
-    let mut world = World::new();
-    let Ok(bodies) = model.united(&mut world) else {
+    let Ok(Built { world, bodies, .. }) = solids.united(&model) else {
         return (family, model, cases);
     };
     let [body] = bodies[..] else {
@@ -1546,9 +1545,9 @@ fn piece_cases_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String,
 
 /// Every case of the layout `index` of `seed`, with the family of its model: those of [`cases_of`], then those of
 /// [`piece_cases_of`].
-fn every_case_of(seed: u64, index: usize) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
-    let (family, model, mut cases) = cases_of(seed, index);
-    cases.extend(piece_cases_of(seed, index).2);
+fn every_case_of(seed: u64, index: usize, solids: &Solids<Model>) -> (&'static str, Model, Vec<(String, FuzzCase)>) {
+    let (family, model, mut cases) = cases_of(seed, index, solids);
+    cases.extend(piece_cases_of(seed, index, solids).2);
     (family, model, cases)
 }
 
@@ -1582,6 +1581,7 @@ fn explore() {
     let seed = number("EFUZZ_SEED", 1) as u64;
     let only: Option<usize> = std::env::var("EFUZZ_ONLY").ok().map(|v| v.parse().expect("a number"));
     let threads = number("SWEEP_THREADS", THREADS);
+    let solids = Solids::default();
     let mut told: Vec<(usize, &str, String)> = Vec::new();
     let mut cases: Vec<FuzzCase> = Vec::new();
     let mut models: Vec<(usize, Model)> = Vec::new();
@@ -1592,7 +1592,7 @@ fn explore() {
         .chain(cuts)
         .filter(|index| only.is_none_or(|only| only == *index))
     {
-        match catch_unwind(AssertUnwindSafe(|| every_case_of(seed, index))) {
+        match catch_unwind(AssertUnwindSafe(|| every_case_of(seed, index, &solids))) {
             Ok((family, model, drawn)) => {
                 models.push((index, model));
                 for (label, case) in drawn {
@@ -1606,7 +1606,7 @@ fn explore() {
             }
         }
     }
-    let results = run_all(&cases, threads, run);
+    let results = run_all(&cases, threads, |case| run_among(case, &solids));
     let mut failing: Vec<usize> = Vec::new();
     for ((index, family, label), (outcome, seconds)) in told.iter().zip(&results) {
         let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
@@ -1659,7 +1659,7 @@ const PASSING_CUTS: [usize; 47] = [
 
 /// The cases of a layout of a seed, with the family of its model: [`cases_of`], [`piece_cases_of`] or both
 /// ([`every_case_of`]).
-type CasesOf = fn(u64, usize) -> (&'static str, Model, Vec<(String, FuzzCase)>);
+type CasesOf = fn(u64, usize, &Solids<Model>) -> (&'static str, Model, Vec<(String, FuzzCase)>);
 
 /// Asserts that every case of the layouts of [`PASSING`] with a number in `numbers` passes or is no case.
 fn assert_layouts_pass(numbers: std::ops::Range<usize>) {
@@ -1684,9 +1684,10 @@ fn assert_cuts_pass(numbers: std::ops::Range<usize>) {
 fn assert_cases_pass(numbers: std::ops::Range<usize>, passing: &[usize], cases_of: CasesOf) {
     let mut failed = Vec::new();
     for index in numbers.filter(|index| passing.contains(index)) {
-        let (family, _, cases) = cases_of(GATE_SEED, index);
+        let solids = Solids::default();
+        let (family, _, cases) = cases_of(GATE_SEED, index, &solids);
         for (label, case) in cases {
-            let outcome = run(&case);
+            let outcome = run_among(&case, &solids);
             if !outcome.passes() && !matches!(outcome, Outcome::NoCase(_)) {
                 let detail: String = outcome.detail().chars().take(DETAIL_SHOWN).collect();
                 failed.push(format!(
@@ -1809,7 +1810,7 @@ fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap()
             Piece::column(Vec3::new(10.0, 0.0, 10.0), axis, 6.0, 40.0),
         ],
     };
-    assert_eq!(model.shows_all(), Ok(true));
+    assert_eq!(model.shows_all(&Solids::default()), Ok(true));
     let case = FuzzCase {
         model: model.clone(),
         rounds: Vec::new(),
@@ -1843,12 +1844,13 @@ fn a_column_lengthened_out_of_the_end_of_the_column_it_lies_along_shows_no_cap()
 
 /// Runs the case `label` of the layout `index` drawn from [`GATE_SEED`], as [`explore`] prints it.
 fn outcome_of(index: usize, label: &str) -> Outcome {
-    let (_, _, cases) = every_case_of(GATE_SEED, index);
+    let solids = Solids::default();
+    let (_, _, cases) = every_case_of(GATE_SEED, index, &solids);
     let (_, case) = cases
         .into_iter()
         .find(|(of, _)| of == label)
         .expect("the layout has the case");
-    run(&case)
+    run_among(&case, &solids)
 }
 
 #[test]
@@ -2014,7 +2016,8 @@ fn inspect() {
     let seed = number("EFUZZ_SEED", 1) as u64;
     let index = number("EFUZZ_ONLY", 0);
     let wanted = std::env::var("EFUZZ_CASE").expect("EFUZZ_CASE");
-    let (family, model, cases) = every_case_of(seed, index);
+    let kept = Solids::default();
+    let (family, model, cases) = every_case_of(seed, index, &kept);
     let (label, case) = cases
         .into_iter()
         .find(|(label, _)| *label == wanted)
@@ -2061,7 +2064,7 @@ fn inspect() {
         current = current.with_moved(&labels, &edit.motion, edit.distance);
         print_solids(&mut world, &solids);
     }
-    let after = models_after(&case).expect("the models").pop().expect("a model");
+    let after = models_after(&case, &kept).expect("the models").pop().expect("a model");
     for (k, piece) in after.pieces.iter().enumerate() {
         println!("piece {k} after: {:?}", piece.sides);
     }
@@ -2175,7 +2178,7 @@ fn a_model_shows_its_sides_as_the_faces_of_its_solid_and_a_shared_face_as_a_side
     for label in model.parts() {
         assert!(model.shows(&world, body, label), "{label:?}");
     }
-    assert_eq!(model.shows_all(), Ok(true));
+    assert_eq!(model.shows_all(&Solids::default()), Ok(true));
     // The same column along the middle of the block: its start lies in the side without an edge, and the solid does
     // not show it; the side of the block and every other side are shown.
     let hidden = flush_column(0.0);
@@ -2186,7 +2189,7 @@ fn a_model_shows_its_sides_as_the_faces_of_its_solid_and_a_shared_face_as_a_side
     };
     assert!(!hidden.shows(&world, body, start));
     assert!(hidden.shows(&world, body, side_at_x));
-    assert_eq!(hidden.shows_all(), Ok(false));
+    assert_eq!(hidden.shows_all(&Solids::default()), Ok(false));
     // The shared face moved out by 5: the block and the column both reach to x = −25. The column of radius 5 about
     // the line 3 above the bottom lies outside the block in a segment of its circle of the height 2.
     let moved = model.with_moved(&[side_at_x, start], &Transform::IDENTITY, 5.0);

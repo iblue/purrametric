@@ -1,7 +1,7 @@
 //! The command line of the part tests:
 //!
 //! ```text
-//! pm-testing [run] [--json] [--perf] [--check-index] [--jobs <n>] [--parts <dir>] [<test>…]
+//! pm-testing [run] [--json] [--perf] [--jobs <n>] [--parts <dir>] [<test>…]
 //!                                                                 run the tests named or below the directories named
 //! pm-testing approve [--jobs <n>] [--parts <directory>] [<test>…]
 //!                                                                 run them and write the snapshots that changed
@@ -75,12 +75,7 @@
 //! general case, and a contradiction of the two fails the feature as a bug (`Internal.Inconsistent`). The models are
 //! those of the plain run and the checks count into no counter of a feature, so that every test is expected
 //! unchanged; a counter can come out lower where a check filled a cache the feature reads afterwards. The run is
-//! slower than the plain one and no part of the gate. It also checks the index of names, as `--check-index` does.
-//!
-//! With `--check-index`, `run` and `approve` regenerate every part with the check of the index of names
-//! ([`TestRunner::with_index_check`]): every lookup of a face, an edge or a vertex is compared with relating the
-//! reference to every object of that kind of the state, and an object the index left out that the reference relates to
-//! fails the feature as a bug (`Internal.Inconsistent`). The models and counters are those of the plain run.
+//! slower than the plain one and no part of the gate.
 //!
 //! `calls` regenerates the part of every part test once with the trace at `Calls` (see [`IntersectionCall`]) and
 //! writes, per kind (two surfaces, a curve and a surface), the number of calls, their total, median, 95th percentile
@@ -112,8 +107,8 @@
 //! [`build_parts`]). It writes the wall time, the sum of the times of the parts and the slowest parts; with `--json`
 //! every part with its time. Status 0 once every part was read, [`NOT_RUN`] otherwise. Release builds only, on a
 //! machine on which nothing else runs, are meaningful for the time; instructions counted with `perf stat` are not.
-//! Counted on `--jobs 1` they include the idle threads of the pool of the kernel looking for work whenever a parallel
-//! phase of a part wakes them; `RAYON_NUM_THREADS=1` runs the whole kernel on one thread and counts the work alone.
+//! Counted on `--jobs 1` they include the threads the parallel phases of a part call; `PM_THREADS=1` runs the whole
+//! kernel on one thread and counts the work alone.
 //!
 //! `certify` proves the data of the curves of intersections in every part test (each edge whose curve is data of a
 //! traced branch) and in every test of an intersection (each branch), knot interval by knot interval on each surface,
@@ -171,11 +166,6 @@ use pm_testing::{Phases, feature_kind};
 
 mod library_run;
 
-/// The allocator of the command line: the kernel allocates many small blocks, on every thread of the pool, and one
-/// heap per thread without locks serves that faster than the allocator of the system.
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
 /// The exit status of a command that could not run: a wrong command line, or tests, a part or archives that cannot be
 /// read. Two, as tools such as `grep` and `diff` use it for trouble, so that a script tells it from the status 1 of a
 /// run in which a test or a part failed.
@@ -208,8 +198,6 @@ struct Options {
     jobs: usize,
     /// How often `open` opens every part.
     runs: usize,
-    /// Whether `run` and `approve` regenerate every part with the check of the index of names.
-    checks_index: bool,
 }
 
 /// The number of jobs the option `--jobs` names with `value`.
@@ -283,7 +271,6 @@ fn options() -> Result<Options, String> {
         worst: DEFAULT_WORST,
         jobs: processors(),
         runs: DEFAULT_OPEN_RUNS,
-        checks_index: false,
     };
     let mut jobs = None;
     let mut args = std::env::args().skip(1).peekable();
@@ -329,7 +316,6 @@ fn options() -> Result<Options, String> {
         match arg.as_str() {
             "--json" => options.json = true,
             "--perf" => options.timing = Timing::Checked,
-            "--check-index" => options.checks_index = true,
             "--jobs" => jobs = Some(jobs_of(args.next())?),
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
@@ -349,7 +335,7 @@ fn options() -> Result<Options, String> {
             other if other.starts_with("--") => {
                 return Err(format!(
                     "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|phases|certify|open|build] \
-                     [--json] [--perf] [--check-index] [--jobs <n>] [--parts <directory>] [--description <text>] \
+                     [--json] [--perf] [--jobs <n>] [--parts <directory>] [--description <text>] \
                      [--worst <n>] [--runs <n>] [<test or directory>…]"
                 ));
             }
@@ -1183,11 +1169,6 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let runner = TestRunner::new(options.parts.clone(), options.timing);
-    let runner = if options.checks_index {
-        runner.with_index_check()
-    } else {
-        runner
-    };
     if let Command::Calls = options.command {
         return match calls(&runner, &tests, &options.filters, options.json, options.worst) {
             Ok(()) => ExitCode::SUCCESS,

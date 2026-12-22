@@ -1889,6 +1889,52 @@ impl Patch {
         self.weights[self.index(i, j)]
     }
 
+    /// The point at (u, v), the first of [`Patch::derivatives_at`] bit for bit, without the derivatives: de Casteljau on
+    /// the coefficients, and on the weights of a rational patch only, first along v per row, then along u. Also beyond
+    /// the region, where the polynomial continues.
+    ///
+    /// # Preconditions
+    /// The region has a width in both directions.
+    ///
+    /// # Cost
+    /// O((degree_u + 1) · degree_v² + degree_u²), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{KnotVector, NurbsSurface, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // The bilinear surface (u, v, u · v) over [0, 1]² is its own patch.
+    /// let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+    /// let corner = |u: f64, v: f64| Vec3::new(u, v, u * v);
+    /// let points = vec![corner(0.0, 0.0), corner(0.0, 1.0), corner(1.0, 0.0), corner(1.0, 1.0)];
+    /// let surface = NurbsSurface::new(Arc::clone(&knots), knots, points, Vec::new()).expect("a surface");
+    /// let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// let patch = Surface::Nurbs(Arc::new(surface)).approximate(square).expect("a patch").patch;
+    /// assert!(patch.value(0.5, 0.25).dist(Vec3::new(0.5, 0.25, 0.125)) < 1e-12);
+    /// ```
+    pub fn value(&self, u: f64, v: f64) -> Vec3 {
+        let r = self.region;
+        let (x, y) = ((u - r.min.x) / (r.max.x - r.min.x), (v - r.min.y) / (r.max.y - r.min.y));
+        let (p, q) = (self.degree_u, self.degree_v);
+        let row = |i: usize| self.index(i, 0)..=self.index(i, q);
+        let mut h = [Vec3::ZERO; PATCH_POINTS];
+        for (i, at) in h[..=p].iter_mut().enumerate() {
+            *at = bernstein_value_and_slope(&self.points[row(i)], y).0;
+        }
+        let point = bernstein_value_and_slope(&h[..=p], x).0;
+        if !self.rational {
+            return point;
+        }
+        let mut w = [0.0; PATCH_POINTS];
+        for (i, at) in w[..=p].iter_mut().enumerate() {
+            *at = bernstein_value_and_slope(&self.weights[row(i)], y).0;
+        }
+        point * (1.0 / bernstein_value_and_slope(&w[..=p], x).0)
+    }
+
     /// The point at (u, v) with its first derivatives (S, S_u, S_v), by de Casteljau on the homogeneous coefficients
     /// and the weights, first along v per row, then along u, and the rule of the quotient for a rational patch. Also
     /// beyond the region, where the polynomial continues.

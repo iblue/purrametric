@@ -38,7 +38,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyRef, EdgeRef, LaneRef};
 use pm_trace::{Module, Span, Trace};
 
-use crate::mass::{extent, face_density_integral, faces_of, per_face};
+use crate::mass::{density_by_triangles, extent, faces_of, per_face};
 
 /// See [`crate::AnalysisBodyRef::area_sensitivity`].
 pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: QuadratureTarget) -> Result<f64, SolveError> {
@@ -49,7 +49,7 @@ pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: QuadratureTarget) -> R
         let share = target.share(1.0 / (faces.len() + edges.len()) as f64);
         let parts = per_face(body.world(), &faces, size, |face, region| {
             let surface = face.surface();
-            face_density_integral(face, region, share, &|uv: Vec2| {
+            density_by_triangles(face, region, share, &|uv: Vec2| {
                 let d = surface.derivatives(uv.x, uv.y, 2);
                 match d.fundamental_forms() {
                     Some(forms) => {

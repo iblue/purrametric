@@ -54,6 +54,7 @@ use crate::mesh::MeshQuality;
 
 pub(crate) use edges::{SpanSamples, edge_samples};
 pub(crate) use region::{PlaneRegion, regions_among};
+pub(crate) use rim::{Outline, RimSide};
 pub(crate) use rounds::{Groups, tessellate, tessellate_among, tessellate_some, update};
 
 /// Most points of the mesh of one face. Bounds the memory of a face whose refinement does not converge (a deviation
