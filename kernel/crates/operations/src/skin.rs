@@ -5563,6 +5563,12 @@ struct SideLane<'a> {
 }
 
 impl SideLane<'_> {
+    /// Translation by whole periods that places the start nearest to the end of the preceding Lane.
+    fn shift_after(&self, surface: &Surface, at: Vec2) -> Vec2 {
+        let start = self.pcurve.eval(self.at(0.0));
+        surface.unrolled(start, at) - start
+    }
+
     /// The parameter at the part `part` of the lane in its direction (0 its start, 1 its end).
     fn at(&self, part: f64) -> f64 {
         let (t0, t1) = self.range;
@@ -5571,6 +5577,69 @@ impl SideLane<'_> {
         } else {
             t1 - (t1 - t0) * part
         }
+    }
+}
+
+/// The winding of a complete Loop and the box of all its PCurves on the same unrolling.
+/// No bound for an empty Loop or one whose box is not finite.
+///
+/// # Cost
+/// One PCurve box and two endpoint evaluations per Lane.
+fn winding_box(lanes: &[SideLane<'_>], surface: &Surface) -> Option<((i32, i32), Box2)> {
+    let first = lanes.first()?;
+    let origin = first.pcurve.eval(first.at(0.0));
+    let mut at = origin;
+    let mut bounds = Box2::empty();
+    for lane in lanes {
+        let shift = lane.shift_after(surface, at);
+        let b = lane.pcurve.bounding_box(lane.range.0, lane.range.1);
+        if !b.is_finite() {
+            return None;
+        }
+        bounds = bounds.union(&b.translated(shift));
+        at = lane.pcurve.eval(lane.at(1.0)) + shift;
+    }
+    Some((surface.turns_between(origin, at), bounds))
+}
+
+impl FacePlan {
+    /// Whether two Loops wind once in opposite directions and keep separate strips on the
+    /// offset. Each strip covers the Loop before and after the move. An inconclusive answer
+    /// leaves the comparison to the individual places on the two Loops.
+    ///
+    /// # Preconditions
+    /// Each Loop is complete and the old and new Loops are in corresponding order.
+    ///
+    /// # Cost
+    /// At most one box of each PCurve, with no allocation.
+    fn separate_strips(&self, old: [&[SideLane<'_>]; 2], new: [&[SideLane<'_>]; 2]) -> bool {
+        if !self.on_own || !self.surface.is_periodic() {
+            return false;
+        }
+        let strip = |i: usize| {
+            let (turn, original) = winding_box(old[i], &self.surface)?;
+            let (now, after) = winding_box(new[i], &self.surface)?;
+            if now != turn {
+                return None;
+            }
+            let before = original.translated(self.shift);
+            let by = self.surface.unrolled(after.center(), before.center()) - after.center();
+            Some((turn, before.union(&after.translated(by))))
+        };
+        let (Some((first, a)), Some((second, b))) = (strip(0), strip(1)) else {
+            return false;
+        };
+        if second != (-first.0, -first.1) {
+            return false;
+        }
+        let periods = self.surface.periods();
+        let (axis, period) = match first {
+            (1 | -1, 0) => (1, periods.1),
+            (0, 1 | -1) => (0, periods.0),
+            _ => return false,
+        };
+        let along = |b: Box2| Range::new(b.min.component(axis), b.max.component(axis));
+        pm_geometry::periods_meeting(along(a), along(b), period).is_empty()
     }
 }
 
@@ -5594,8 +5663,7 @@ fn turn_of(lanes: &[SideLane<'_>], surface: &Surface) -> Option<Ordering> {
     // The place reached, twice the area the chords so far enclose with the origin, and their length.
     let (mut at, mut area, mut length) = (origin, 0.0, 0.0);
     for lane in lanes {
-        let start = lane.pcurve.eval(lane.at(0.0));
-        let shift = surface.unrolled(start, at) - start;
+        let shift = lane.shift_after(surface, at);
         for k in 0..=TURN_PARTS {
             let to = lane.pcurve.eval(lane.at(k as f64 / TURN_PARTS as f64)) + shift;
             area += (at - origin).cross(to - at);
@@ -5763,7 +5831,8 @@ const ARC_MIDDLE: f64 = 0.5;
 ///
 /// Its other loops and the rings it keeps then have to keep their sides of each other, else [`LoopSides::Cross`].
 ///
-/// Every other face: every point at [`LOOP_PLACES`] of each lane of one loop against every other loop ([`side_of`]),
+/// Opposite windings that keep separate strips on the same Surface keep their sides ([`FacePlan::separate_strips`]).
+/// Otherwise every point at [`LOOP_PLACES`] of each lane of one loop against every other loop ([`side_of`]),
 /// on the offset and on the face, each against the tolerance of its own edge and that of the nearest lane of the other
 /// loop. Where no point has kept its side, the loops have passed each other only if they do not cross between those
 /// points either: the new curves of the lanes of different loops are intersected ([`lanes_cross`]), and a crossing is
@@ -5902,10 +5971,14 @@ fn loop_sides<'w>(
     };
     // A loop that keeps all its lanes turns around what it encloses as it did, the other way where the image faces
     // the other side of its surface: one that turns against that bounds what was not the face.
+    let whole = |k: usize| {
+        loops.len() == all_loops.len()
+            && loops[k].len() == all_loops[k].len()
+            && !loops[k].iter().any(|lane| gaps.is_met_ring(lane.edge()))
+    };
     if loops.len() == all_loops.len() {
-        for (k, lanes) in loops.iter().enumerate() {
-            let whole = lanes.len() == all_loops[k].len() && !lanes.iter().any(|lane| gaps.is_met_ring(lane.edge()));
-            if !whole {
+        for k in 0..loops.len() {
+            if !whole(k) {
                 continue;
             }
             let (was, is) = (turn_of(&old[k], face.surface()), turn_of(&new[k], &face_plan.surface));
@@ -5931,7 +6004,7 @@ fn loop_sides<'w>(
     };
     let of_pair: Vec<Option<usize>> = loops.iter().map(pair_of).collect();
     let read = |i: usize, j: usize| of_pair[i].is_none() || of_pair[i] != of_pair[j];
-    let (some_kept, some_left) = sides_kept(face, face_plan, &old, &new, read);
+    let (some_kept, some_left) = sides_kept(face, face_plan, &old, &new, read, whole);
     match (some_kept, some_left, pairs.is_empty()) {
         (_, false, _) => kept(LoopSides::Kept),
         // Beside the rings of a met pair the face keeps, every loop keeps its side.
@@ -5957,11 +6030,20 @@ fn sides_kept(
     old: &[Vec<SideLane<'_>>],
     new: &[Vec<SideLane<'_>>],
     read: impl Fn(usize, usize) -> bool,
+    whole: impl Fn(usize) -> bool,
 ) -> (bool, bool) {
     let (sign, new_sign) = (facing_sign(face), sign_of(face_plan.facing));
     let (mut kept, mut left) = (false, false);
     for i in 0..old.len() {
         for j in (0..old.len()).filter(|&j| j != i && read(i, j)) {
+            if face.facing() == face_plan.facing
+                && whole(i)
+                && whole(j)
+                && face_plan.separate_strips([&old[i], &old[j]], [&new[i], &new[j]])
+            {
+                kept = true;
+                continue;
+            }
             for (was, is) in old[j].iter().zip(&new[j]) {
                 for &part in &LOOP_PLACES {
                     let before = side_of(&old[i], face.surface(), sign, was.curve.eval(was.at(part)), was.tol);

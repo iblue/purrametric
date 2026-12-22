@@ -1,0 +1,12 @@
+description = "An inward Shell below the local radius of curvature keeps both winding Loops even when their starting points change."
+
+[[bodies]]
+name = "Subd 9 · Body(Subd 9 / CageFace 1)"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 47.261120321521275
+area = 959.3228692507439
+centroid = [4.691984691821512, -0.07010745102804507, -0.5610460484929779]

@@ -1,0 +1,12 @@
+description = "The outside Shell keeps both openings of the periodic wall when the two intersection Curves begin on the opposite side of the ring."
+
+[[bodies]]
+name = "Subd 9 · Body(Subd 9 / CageFace 1)"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 1358.2742948279556
+area = 1630.1163301615777
+centroid = [4.727360263174921, -0.021621699473806797, -1.3082063041111458]
