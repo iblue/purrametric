@@ -366,16 +366,25 @@ pub(super) fn blend_of_edge(
     let run_outs = chain.run_outs[&edge];
     let range = (e.t0(), e.t1());
     let section = chain.section_along(edge);
-    let blended = edge_blend(world, edge, range, &section, chain.convex, run_outs, along).map_err(|why| match why {
-        BlendSurfaceError::NoSection(_) if run_outs.iter().any(Option::is_some) => {
-            Unblended::NoSection(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
-        }
-        BlendSurfaceError::NoSection(_) => Unblended::NoSection(surface_failure(edge, why)),
-        BlendSurfaceError::TooNarrow(_) | BlendSurfaceError::Unsupported => {
-            Unblended::Fails(surface_failure(edge, why))
-        }
-    })?;
-    edge_blended(world, (edge, chain), blended, (faces, [Vec::new(), Vec::new()]), None).map_err(Unblended::Fails)
+    let (blended, ends) =
+        edge_blend(world, edge, range, &section, chain.convex, run_outs, along).map_err(|why| match why {
+            BlendSurfaceError::NoSection(_) if run_outs.iter().any(Option::is_some) => {
+                Unblended::NoSection(BlendError::Unsupported(BlendUnsupported::RunOut(edge)))
+            }
+            BlendSurfaceError::NoSection(_) => Unblended::NoSection(surface_failure(edge, why)),
+            BlendSurfaceError::TooNarrow(_) | BlendSurfaceError::Unsupported => {
+                Unblended::Fails(surface_failure(edge, why))
+            }
+        })?;
+    edge_blended(
+        world,
+        (edge, chain),
+        blended,
+        ends,
+        (faces, [Vec::new(), Vec::new()]),
+        None,
+    )
+    .map_err(Unblended::Fails)
 }
 
 /// Why the blend of an edge on the faces of the edge failed ([`blend_of_edge`]).
@@ -397,7 +406,7 @@ impl Unblended {
     }
 }
 
-/// The blend `blended` of the edge `edge` of `chain` standing on `supports` and passing `passed`
+/// The blend of `edge` of `chain` with its solved ends `run_outs`, standing on `supports` and passing `passed`
 /// ([`EdgeBlended::supports`], [`EdgeBlended::passed`]) and ending before the ends of the edge as `ends_before` says
 /// ([`EdgeBlended::ends_before`]), with the apex of its band where it folds beyond the axis of its folded blend.
 ///
@@ -411,6 +420,7 @@ fn edge_blended(
     world: &World,
     (edge, chain): (EdgeId, &Chain),
     blended: Blended,
+    run_outs: [Option<RunOut>; 2],
     (supports, passed): ([FaceId; 2], [Vec<FaceId>; 2]),
     ends_before: Option<Arc<UnreachedEnd>>,
 ) -> Result<EdgeBlended, BlendError> {
@@ -424,7 +434,7 @@ fn edge_blended(
         passed,
         apex: None,
         ridge: None,
-        run_outs: chain.run_outs[&edge],
+        run_outs,
         ends_before,
         terminal: [None; 2],
     };
@@ -458,7 +468,9 @@ fn surface_failure(edge: EdgeId, why: BlendSurfaceError) -> BlendError {
 /// part of it for phase A, which asks whether the blend of a part up to a place where it runs out fits before it splits
 /// the edge there. Where the supports become tangent at an end ([`RunOut::Tangent`]) the surface takes the limit of its
 /// cross section there; where a contact curve meets the edge at an end while they still open, its cross section there
-/// is solved as anywhere ([`RunOutEnd::Meets`]).
+/// is solved as anywhere ([`RunOutEnd::Meets`]). Returns the band and the ends it actually reaches. If the march
+/// cannot reach a tangent end and the limiting ball crosses a support there, an open band can instead be trimmed by
+/// the adjacent Faces. Its first section still grows from the interior where the supports open.
 ///
 /// # Preconditions
 /// `range` lies in that of the edge, and that part passed the checks of phase A, which found its opening and
@@ -477,31 +489,87 @@ pub(super) fn edge_blend(
     convex: bool,
     run_outs: [Option<RunOut>; 2],
     along: &Continuations,
-) -> Result<Blended, BlendSurfaceError> {
+) -> Result<(Blended, [Option<RunOut>; 2]), BlendSurfaceError> {
     let e = world.edge(edge);
     let [left, right] = support_lanes(e, convex);
     let support = |lane: LaneRef<'_>| edge_support(lane, convex);
     let seeds = |t: f64| [left.pcurve().eval(t), right.pcurve().eval(t)];
-    let start = if run_outs.iter().all(Option::is_none) {
-        BlendStart::Edge(seeds(t0))
-    } else {
+    let grow = |ends| {
         let middle = (t0 + t1) / 2.0;
         BlendStart::RunOuts(BlendRunOuts {
             start: RunOutStart::Grown(middle, seeds(middle)),
-            ends: run_out_ends(run_outs, seeds, (t0, t1)),
+            ends: run_out_ends(ends, seeds, (t0, t1)),
         })
     };
-    Surface::blend_opening(
-        &support(left),
-        &support(right),
-        section,
-        e.curve(),
-        (t0, t1),
-        true,
-        start,
-        Some(left.inward(t0) + right.inward(t0)),
-        along.of(e),
-    )
+    let build = |start| {
+        Surface::blend_opening(
+            &support(left),
+            &support(right),
+            section,
+            e.curve(),
+            (t0, t1),
+            true,
+            start,
+            Some(left.inward(t0) + right.inward(t0)),
+            along.of(e),
+        )
+    };
+    let mut ends = run_outs;
+    let mut start = if ends.iter().all(Option::is_none) {
+        BlendStart::Edge(seeds(t0))
+    } else {
+        grow(ends)
+    };
+    loop {
+        let (stop, at) = match build(start) {
+            Ok(band) => return Ok((band, ends)),
+            Err(
+                why @ BlendSurfaceError::NoSection(SectionStop {
+                    at,
+                    rejection:
+                        Some(
+                            pm_geometry::SectionRejection::Spine { settled: true, .. }
+                            | pm_geometry::SectionRejection::March { settled: true, .. },
+                        ),
+                }),
+            ) => (why, at),
+            Err(why) => return Err(why),
+        };
+        let Some(k) = [t0, t1].into_iter().position(|end| same_parameter(end, at)) else {
+            return Err(stop);
+        };
+        if ends[k] != Some(RunOut::Tangent)
+            || !section.constant_size().is_some_and(|r| {
+                [left, right]
+                    .into_iter()
+                    .any(|lane| ball_crosses_tip(lane, convex, at, r))
+            })
+        {
+            return Err(stop);
+        }
+        ends[k] = None;
+        start = grow(ends);
+    }
+}
+
+/// Whether the ball at the tangent end `at` lies beyond a centre of curvature of the support of `lane`. In that
+/// principal direction the Surface enters the ball. A singular chart or an unresolved curvature gives no proof.
+///
+/// # Cost
+/// One PCurve evaluation and the second derivatives of the Surface.
+fn ball_crosses_tip(lane: LaneRef<'_>, convex: bool, at: f64, radius: f64) -> bool {
+    let uv = lane.pcurve().eval(at);
+    let face = lane.face();
+    let surface = face.surface();
+    let derivatives = surface.derivatives(uv.x, uv.y, 2);
+    let (Some(normal), Some(forms)) = (derivatives.normal(), derivatives.fundamental_forms()) else {
+        return false;
+    };
+    let distance = centre_side(face.facing(), convex).sign() * radius * surface.normal(uv.x, uv.y).dot(normal);
+    match forms.principal().side_of_centre(distance) {
+        Comparison::Less => true,
+        Comparison::Within | Comparison::Greater => false,
+    }
 }
 
 /// How the blend of an edge over (t0, t1) ends at its ends where it runs out there (`run_outs`, by phase A): where the
@@ -7039,7 +7107,15 @@ fn seeded_at(
         way
     });
     let ends_before = ends_before_other.map(|stop| Arc::new(UnreachedEnd { upper: !at_end, stop }));
-    Ok(edge_blended(world, (edge, chain), blended, (on, passed), ends_before).ok())
+    Ok(edge_blended(
+        world,
+        (edge, chain),
+        blended,
+        chain.run_outs[&edge],
+        (on, passed),
+        ends_before,
+    )
+    .ok())
 }
 
 /// What a ball stands on from the start where its strip overflows a support ([`cliff_from_start`]).

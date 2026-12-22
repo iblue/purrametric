@@ -485,3 +485,17 @@ Choose the knot of maximum curvature κ in the single interval with rκ > 1. Its
 Check the distance to the entire path of centres to exclude a ridge covered by a third ball. Check that the Curve and both PCurves agree at the stations, midpoints and quarter points and that the preimages lie inside the contact interval. At every fit knot where the section fails to advance, intersect both PCurves with the section line. The two cuts must leave positive forward motion over both remaining arcs. At a cusp the exact motion vanishes. Count each shared endpoint once and accept a stationary end only if its fitted backward speed multiplied by the width of the two adjacent spans is within linear resolution. These checks sample along the band. The minimum over each retained arc is evaluated over its full angle range.
 
 With K fit spans and N ridge intervals, divided differences cost O(K) per Newton evaluation in the worst case. The number of iterations and refinements is bounded. Validation also visits the spans for distance queries and tests the reversing sections against the prepared PCurves. The extra storage is O(K + N), including the knot list, stations and interpolants. The solver runs only after a fold was detected and the analytic apex check failed.
+
+### When an open band passes a tangent end
+
+A tangent end of the selected Edge supplies a candidate limiting ball. Let d be the signed radius along the normal of the fundamental forms of one support. At a principal curvature κ towards the centre, the second derivative of half the squared distance to the centre along a unit tangent is 1 − dκ. Beyond the corresponding centre of curvature this is negative. The support enters the limiting ball even though their tangent planes agree. A rolling band can still pass this end and meet the adjoining Faces with separate contacts.
+
+| March towards the limiting ball | Construction |
+|---|---|
+| Reaches the limit | Keep the tangent end |
+| Reaches its minimum step and a support bends inside the ball beyond linear resolution | Release that end and march to the normal plane of the Edge from the interior |
+| No curvature proof, unresolved step budget or other failure | Preserve the failure |
+
+The contact search on the Edge still takes precedence. A contact can meet the Edge before the proposed tangent end and give the band an earlier boundary. The retry uses the same radius and the same two supports. Growing at the interior station avoids starting a section on tangent planes. The spine orders the two contacts through the extension even if one passes the shoulder. The Edge alone cannot establish where the band ends. The adjoining Faces must trim the band into closed Loops, and the band must still pass the fold check. A trial split at a proposed run-out requires that end to be reached.
+
+This adds at most one march per released end and two curvature evaluations to decide each release. A Loft whose limiting curvature radius is about 10.97 mm exercises both regimes. A 10 mm round runs out at the tip. At 20 mm the two adjoining Faces trim the open band.

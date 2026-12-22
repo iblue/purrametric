@@ -386,11 +386,11 @@ fn spine_of(b: &BlendSurface) -> Curve {
 }
 
 #[test]
-fn only_a_run_out_where_the_supports_touch_goes_over_the_spine() {
+fn a_tangent_end_closed_or_passed_from_inside_goes_over_the_spine() {
     let tangent = quarter();
     assert!(spine_guides(&tangent));
     // The same blend with a contact curve that meets the edge at 1 while the supports still open, and without any
-    // run-out: along the edge.
+    // run-out when grown from the Edge: along the Edge. Passing the tip from inside needs the spine.
     let with_ends = |ends: [Option<RunOutEnd>; 2]| {
         let BlendStart::RunOuts(r) = *tangent.start() else {
             unreachable!("the fixture runs out")
@@ -406,6 +406,7 @@ fn only_a_run_out_where_the_supports_touch_goes_over_the_spine() {
         .expect("a circle")
     };
     assert!(!spine_guides(&with_ends([None, Some(RunOutEnd::Meets)])));
+    assert!(spine_guides(&with_ends([None, None])));
     let BlendStart::RunOuts(r) = *tangent.start() else {
         unreachable!("the fixture runs out")
     };

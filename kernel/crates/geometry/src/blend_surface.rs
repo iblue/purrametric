@@ -1199,7 +1199,9 @@ pub struct RunOutSection {
 
 /// The ends of a blend surface where it runs out, with the place where its first cross section is found.
 ///
-/// Invariant: at least one end is given; a start grown from the edge lies strictly inside [t0, t1], where the supports
+/// With both ends open the band passes a tangent end of the Edge for trimming on adjacent Faces.
+///
+/// Invariant: a start grown from the edge lies strictly inside [t0, t1], where the supports
 /// open, and a start at a cross section inside it or at an end where the blend does not run out
 /// ([`RunOutStart`]). Established by the operation, which knows the opening of the edge or the cross section.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -179,7 +179,14 @@ impl Rolls {
             )
             .map_err(|why| surface_failure(edge, why))?;
             let band = Blended::new(fit).map_err(|why| surface_failure(edge, why))?;
-            let result = edge_blended(world, (edge, chain), band, (faces, [Vec::new(), Vec::new()]), None)?;
+            let result = edge_blended(
+                world,
+                (edge, chain),
+                band,
+                chain.run_outs[&edge],
+                (faces, [Vec::new(), Vec::new()]),
+                None,
+            )?;
             if let Some(&i) = index.get(&edge) {
                 blends[i] = result;
             } else {

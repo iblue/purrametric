@@ -1,0 +1,12 @@
+description = "A 20 mm Fillet along the side of a Loft stays open past the tangent end and is trimmed by the cap and the adjoining wall."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 21
+vertices = 14
+genus = 0
+volume = 366308.7443811422
+area = 34973.557099499354
+centroid = [-3.9856117628276952, -0.0349271796338607, 18.74320629880478]

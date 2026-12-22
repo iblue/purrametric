@@ -79,7 +79,8 @@ use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 const SPINE_STEP_GROWTH: f64 = 2.0;
 
 /// Whether the cross sections of `definition` run over its spine ([`BlendGuide::Spine`]): the surface runs out at an
-/// end of its range where its supports become tangent ([`RunOutEnd::Tangent`]), and it is a circle of constant radius
+/// end of its range where its supports become tangent ([`RunOutEnd::Tangent`]) or starts inside to pass such a
+/// place with both ends open. It is a circle of constant radius
 /// along an open edge between two supports of which at least one is a surface, the blend a spine is built for (see
 /// the module). On regular runs the Edge guide is tried first.
 ///
@@ -89,7 +90,7 @@ pub(super) fn spine_guides(definition: &BlendDefinition) -> bool {
     let BlendStart::RunOuts(r) = definition.start() else {
         return false;
     };
-    r.ends.iter().any(|end| matches!(end, Some(RunOutEnd::Tangent(_))))
+    (r.ends.iter().all(Option::is_none) || r.ends.iter().any(|end| matches!(end, Some(RunOutEnd::Tangent(_)))))
         && definition.section().constant_size().is_some()
         && (matches!(definition.left(), BlendSupport::Surface(..))
             || matches!(definition.right(), BlendSupport::Surface(..)))
@@ -1134,7 +1135,7 @@ impl Build<'_> {
         let definition = self.definition;
         assert!(
             spine_guides(definition),
-            "a spine guides a blend that runs out where its supports touch"
+            "the blend has an interior start and supports a spine"
         );
         let BlendStart::RunOuts(run_outs) = *definition.start() else {
             unreachable!("a spine guides a blend that runs out")

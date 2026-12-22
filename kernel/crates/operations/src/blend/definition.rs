@@ -2212,7 +2212,7 @@ fn runs_out_cleanly(
             opening.run_outs,
             &Continuations::new(),
         )
-        .is_ok_and(|b| b.band_folds(range.0, range.1).is_none())
+        .is_ok_and(|(b, ends)| ends == opening.run_outs && b.band_folds(range.0, range.1).is_none())
 }
 
 /// The pieces of `edge` on which a blend of `blended` can be built, each with its opening: `edge` split at every place
