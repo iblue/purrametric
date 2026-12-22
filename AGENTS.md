@@ -133,7 +133,7 @@ We work on main. Subagents work in worktrees.
 
 # Subagents
 
-Fable 5.2 subagents are extremely expensive and may only be started on the user's explicit instruction. Opus 5.5 should be the default for subagents, on either medium or high. Do not start more than 3 subagents unless the user explicitly asks for it. Ideally, do not start subagents when it does not make sense.
+Fable 5.2 subagents are extremely expensive and may only be started on the user's explicit instruction. Opus 5.6 should be the default for subagents, on either medium or high. Do not start more than 3 subagents unless the user explicitly asks for it. Ideally, do not start subagents when it does not make sense.
 
 # userEmail
 
