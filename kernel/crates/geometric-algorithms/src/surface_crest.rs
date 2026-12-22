@@ -1690,16 +1690,7 @@ impl Under {
     /// # Cost
     /// The cubic through the feet at the nodes the rectangle reaches along, per turn; at most nine turns.
     fn holds(&self, piece: Box2) -> bool {
-        let turns = |period: Option<f64>| match period {
-            Some(p) => vec![-p, 0.0, p],
-            None => vec![0.0],
-        };
-        turns(self.periods[0]).into_iter().any(|du| {
-            turns(self.periods[1]).into_iter().any(|dv| {
-                let shift = Vec2::new(du, dv);
-                self.holds_as_given(Box2::new(piece.min + shift, piece.max + shift))
-            })
-        })
+        turns(self.periods).any(|shift| self.holds_as_given(Box2::new(piece.min + shift, piece.max + shift)))
     }
 
     /// [`Under::holds`] for the rectangle at the turn of the periodic directions it is given at.
@@ -2519,18 +2510,8 @@ impl<'s> Crest<'s> {
     /// # Cost
     /// The cubic through the nodes at the nodes the rectangle reaches along, at least three evaluations.
     pub(crate) fn explains(&self, piece: Box2) -> bool {
-        // In a periodic direction the crest was followed without bounds: the rectangle counts at every turn of it,
-        // of which the one before, the one given and the one after reach a crest of at most one period.
-        let turns = |period: Option<f64>| match period {
-            Some(p) => vec![-p, 0.0, p],
-            None => vec![0.0],
-        };
-        turns(self.periods[0]).into_iter().any(|du| {
-            turns(self.periods[1]).into_iter().any(|dv| {
-                let shift = Vec2::new(du, dv);
-                self.explains_as_given(Box2::new(piece.min + shift, piece.max + shift))
-            })
-        })
+        // In a periodic direction the crest was followed without bounds: the rectangle counts at every turn of it.
+        turns(self.periods).any(|shift| self.explains_as_given(Box2::new(piece.min + shift, piece.max + shift)))
     }
 
     /// [`Crest::explains`] for the rectangle at the turn of the periodic directions it is given at.
@@ -2588,14 +2569,9 @@ impl<'s> Crest<'s> {
     /// # Cost
     /// That of [`Crest::explains`] per turn, at most nine.
     pub(crate) fn locate(&self, uv: Vec2) -> Option<(f64, bool)> {
-        let turns = |period: Option<f64>| match period {
-            Some(p) => vec![-p, 0.0, p],
-            None => vec![0.0],
-        };
         let (along, across) = (self.across.other().index(), self.across.index());
-        turns(self.periods[0])
-            .into_iter()
-            .flat_map(|du| turns(self.periods[1]).into_iter().map(move |dv| uv + Vec2::new(du, dv)))
+        turns(self.periods)
+            .map(|shift| uv + shift)
             .find(|&at| self.explains_as_given(Box2::new(at, at)))
             .map(|at| {
                 let s = at.component(along);
@@ -3608,26 +3584,18 @@ impl<'s> Crest<'s> {
     /// # Cost
     /// The cubic through the nodes once per turn, at most nine.
     pub(crate) fn passes(&self, uv: Vec2) -> bool {
-        let turns = |period: Option<f64>| match period {
-            Some(p) => vec![-p, 0.0, p],
-            None => vec![0.0],
-        };
         let (along, across) = (self.across.other().index(), self.across.index());
         let (lo, hi) = self.range();
-        turns(self.periods[0])
-            .into_iter()
-            .flat_map(|du| turns(self.periods[1]).into_iter().map(move |dv| uv + Vec2::new(du, dv)))
-            .any(|at| {
-                let s = at.component(along);
-                compare_exact(s, lo, "a parameter along a crest against the start of its range") != Ordering::Less
-                    && compare_exact(s, hi, "a parameter along a crest against the end of its range")
-                        != Ordering::Greater
-                    && compare_exact(
-                        (at.component(across) - self.place(s).0).abs(),
-                        RIBBON_ZONES * self.zone,
-                        "the distance of a point from a crest across against the least ribbon about it",
-                    ) != Ordering::Greater
-            })
+        turns(self.periods).map(|shift| uv + shift).any(|at| {
+            let s = at.component(along);
+            compare_exact(s, lo, "a parameter along a crest against the start of its range") != Ordering::Less
+                && compare_exact(s, hi, "a parameter along a crest against the end of its range") != Ordering::Greater
+                && compare_exact(
+                    (at.component(across) - self.place(s).0).abs(),
+                    RIBBON_ZONES * self.zone,
+                    "the distance of a point from a crest across against the least ribbon about it",
+                ) != Ordering::Greater
+        })
     }
 
     /// True if the crest runs through the line across the middle of the rectangle `piece` of the parameter plane of P
@@ -3638,36 +3606,28 @@ impl<'s> Crest<'s> {
     /// # Cost
     /// The cubic through the nodes once per turn, at most nine.
     pub(crate) fn runs_by(&self, piece: Box2) -> bool {
-        let turns = |period: Option<f64>| match period {
-            Some(p) => vec![-p, 0.0, p],
-            None => vec![0.0],
-        };
         let (along, across) = (self.across.other().index(), self.across.index());
         let (lo, hi) = self.range();
         let extent = piece.max.component(across) - piece.min.component(across);
-        turns(self.periods[0])
-            .into_iter()
-            .flat_map(|du| turns(self.periods[1]).into_iter().map(move |dv| Vec2::new(du, dv)))
-            .any(|shift| {
-                let s = piece.center().component(along) + shift.component(along);
-                let within = compare_exact(s, lo, "a parameter along a crest against the start of its range")
-                    != Ordering::Less
-                    && compare_exact(s, hi, "a parameter along a crest against the end of its range")
-                        != Ordering::Greater;
-                within && {
-                    let t = self.place(s).0 - shift.component(across);
-                    compare_exact(
+        turns(self.periods).any(|shift| {
+            let s = piece.center().component(along) + shift.component(along);
+            let within = compare_exact(s, lo, "a parameter along a crest against the start of its range")
+                != Ordering::Less
+                && compare_exact(s, hi, "a parameter along a crest against the end of its range") != Ordering::Greater;
+            within && {
+                let t = self.place(s).0 - shift.component(across);
+                compare_exact(
+                    t,
+                    piece.min.component(across) - extent,
+                    "the place of a crest against the lower side of the neighbourhood of a rectangle",
+                ) != Ordering::Less
+                    && compare_exact(
                         t,
-                        piece.min.component(across) - extent,
-                        "the place of a crest against the lower side of the neighbourhood of a rectangle",
-                    ) != Ordering::Less
-                        && compare_exact(
-                            t,
-                            piece.max.component(across) + extent,
-                            "the place of a crest against the upper side of the neighbourhood of a rectangle",
-                        ) != Ordering::Greater
-                }
-            })
+                        piece.max.component(across) + extent,
+                        "the place of a crest against the upper side of the neighbourhood of a rectangle",
+                    ) != Ordering::Greater
+            }
+        })
     }
 
     /// The parts of the band of the least gap as parts of the band of the surfaces.
@@ -3687,6 +3647,18 @@ impl<'s> Crest<'s> {
             })
             .collect()
     }
+}
+
+/// The shifts of a point of a parameter plane with the periods `periods` to the turn before the one it is given at, to
+/// that turn and to the one after, in each periodic direction: these reach whatever runs over at most one period. In
+/// this order, u outermost; no shift in a direction without a period.
+///
+/// # Cost
+/// At most nine shifts, no allocation.
+#[inline]
+fn turns([u, v]: [Option<f64>; 2]) -> impl Iterator<Item = Vec2> {
+    let along = |period: Option<f64>| [period.map(|p| -p), Some(0.0), period].into_iter().flatten();
+    along(u).flat_map(move |du| along(v).map(move |dv| Vec2::new(du, dv)))
 }
 
 /// The least size of a feature at the tolerance `tol` as a length in the parameter along a curve in the parameter plane
@@ -3757,6 +3729,17 @@ mod tests {
         let (gap, across) = Gap::across(surface, Other::Distance(level), start, None).expect("convex across");
         let crest = Crest::follow(gap, across, start, range, [None; 2], ANYWHERE, TOL).expect("a crest");
         (crest.band().expect("decided"), crest.nodes.len())
+    }
+
+    #[test]
+    fn the_turns_run_from_the_one_before_to_the_one_after_in_each_periodic_direction() {
+        let of = |periods| turns(periods).map(|shift| (shift.x, shift.y)).collect::<Vec<_>>();
+        assert_eq!(of([None, None]), [(0.0, 0.0)]);
+        assert_eq!(of([Some(2.0), None]), [(-2.0, 0.0), (0.0, 0.0), (2.0, 0.0)]);
+        assert_eq!(of([None, Some(3.0)]), [(0.0, -3.0), (0.0, 0.0), (0.0, 3.0)]);
+        let both = of([Some(2.0), Some(3.0)]);
+        assert_eq!(both.len(), 9);
+        assert_eq!(both[..4], [(-2.0, -3.0), (-2.0, 0.0), (-2.0, 3.0), (0.0, -3.0)]);
     }
 
     /// The rectangle of what a crest explains over a stretch runs along that stretch and holds every point the crest
