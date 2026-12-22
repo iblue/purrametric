@@ -33,11 +33,11 @@ use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, FIT_ACCURACY, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
     Roots, SolveError, TENTH, Transform, UpperBound, Vec2, Vec3, VectorSpace, binomial, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, is_sliver, larger_exact, largest_exact,
+    compare_parameters, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact, largest_exact,
     parameter_resolution_at, same_parameter, smaller_exact, sqrt, total_order_key,
 };
 
-use crate::analytic_box::box3;
+use crate::analytic_box::{box3, ranges3};
 use crate::bernstein::{Coordinates, SEGMENT_CAPACITY, Segment, cone_of, derivative_coefficient_ranges, length_of};
 use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, PCurveDerivatives};
@@ -45,7 +45,7 @@ use crate::domain::{CurveDomain, DomainLimit};
 use crate::eval::{CurveEval, PCurveEval, derivative_box_from};
 use crate::knots::{KnotVector, NurbsError, with_width};
 use crate::normal_cone::NormalCone;
-use crate::nurbs_axis::{Axis, End, Kind, Place};
+use crate::nurbs_axis::{Axis, End, Kind, Piece, Place};
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between};
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_points};
@@ -1612,6 +1612,18 @@ impl<P: InnerProductSpace> Nurbs<P> {
         t1: f64,
         mut visit: impl FnMut(&Segment<P>, (f64, f64), P, f64),
     ) -> Reach {
+        self.visit_parts(t0, t1, |axis, piece| {
+            let (segment, part) = self.piece_of(axis, piece);
+            match piece.kind {
+                Kind::Interval(_) => visit(&segment, part, self.winding * piece.turn, piece.shift),
+                Kind::Transition(_) | Kind::Ray(_) => visit(&segment, part, P::ZERO, 0.0),
+            }
+        })
+    }
+
+    /// Visits the parts of the axis over [t0, t1] ([`Axis::pieces`]), of a closed curve over a period or more those of
+    /// one period; [`Reach::Unbounded`] where a ray among them has no end.
+    fn visit_parts(&self, t0: f64, t1: f64, mut visit: impl FnMut(&Axis<'_>, &Piece)) -> Reach {
         let axis = self.axis();
         let (t0, t1) = match self.period() {
             Some(period) if covers_period(t0, t1, period) => {
@@ -1622,37 +1634,33 @@ impl<P: InnerProductSpace> Nurbs<P> {
         };
         let mut reach = Reach::Bounded;
         axis.pieces(t0, t1, |piece| {
-            let (a, b) = piece.part();
-            match piece.kind {
-                Kind::Interval(span) => {
-                    visit(&self.extracted(span), (a, b), self.winding * piece.turn, piece.shift);
-                }
-                Kind::Transition(end) => {
-                    let e = self.extension(end);
-                    let q = e.transition();
-                    let s = match end {
-                        End::Min => {
-                            Segment::polynomial(axis.end(end) - e.length, axis.end(end), &[q[3], q[2], q[1], q[0]])
-                        }
-                        End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
-                    };
-                    visit(&s, (a, b), P::ZERO, 0.0);
-                }
-                Kind::Ray(_) => {
-                    if !piece.is_bounded() {
-                        reach = Reach::Unbounded;
-                    }
-                    let (a, b) = piece.representative().part();
-                    visit(
-                        &Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]),
-                        (a, b),
-                        P::ZERO,
-                        0.0,
-                    );
-                }
+            if matches!(piece.kind, Kind::Ray(_)) && !piece.is_bounded() {
+                reach = Reach::Unbounded;
             }
+            visit(&axis, &piece);
         });
         reach
+    }
+
+    /// The curve over a part of its axis in Bernstein form, whole, and the range of the part on it: a knot interval
+    /// extracted, a transition as the cubic of its extension, a ray as a line over its representative.
+    fn piece_of(&self, axis: &Axis<'_>, piece: &Piece) -> (Segment<P>, (f64, f64)) {
+        match piece.kind {
+            Kind::Interval(span) => (self.extracted(span), piece.part()),
+            Kind::Transition(end) => {
+                let e = self.extension(end);
+                let q = e.transition();
+                let segment = match end {
+                    End::Min => Segment::polynomial(axis.end(end) - e.length, axis.end(end), &[q[3], q[2], q[1], q[0]]),
+                    End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
+                };
+                (segment, piece.part())
+            }
+            Kind::Ray(_) => {
+                let (a, b) = piece.representative().part();
+                (Segment::polynomial(a, b, &[self.eval(a), self.eval(b)]), (a, b))
+            }
+        }
     }
 
     /// Visits the points of the hulls of the pieces of the curve over [t0, t1] ([`Nurbs::pieces`]), each moved by its
@@ -1667,65 +1675,30 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// O(degree) per knot interval and a lookup in the store; a piece of the stack per cut interval.
     pub(crate) fn hull_points(&self, t0: f64, t1: f64, mut visit: impl FnMut(P)) -> Reach {
         let rational = !self.weights.is_empty();
-        let axis = self.axis();
-        let (t0, t1) = match self.period() {
-            Some(period) if covers_period(t0, t1, period) => {
-                let (k0, _) = self.knots.range();
-                (k0, k0 + period)
-            }
-            _ => (t0, t1),
-        };
-        let mut reach = Reach::Bounded;
-        axis.pieces(t0, t1, |piece| {
-            let (a, b) = piece.part();
-            if let Kind::Interval(span) = piece.kind {
-                let shift = self.winding * piece.turn;
-                let whole = equal_exact(
-                    &(a, b),
-                    &(self.knots.knot(span as isize), self.knots.knot(span as isize + 1)),
-                    "a part of an interval against its knots, which a whole interval takes as they are",
-                );
-                if whole && !rational {
-                    for &p in self.kept(span).points.iter() {
-                        visit(p + shift);
-                    }
-                } else {
-                    for p in self.extracted(span).subdivided(a, b).hull() {
-                        visit(p + shift);
-                    }
-                }
-                return;
-            }
-            let s = match piece.kind {
-                Kind::Interval(_) => unreachable!("an interval is visited above"),
-                Kind::Transition(end) => {
-                    let e = self.extension(end);
-                    let q = e.transition();
-                    match end {
-                        End::Min => {
-                            Segment::polynomial(axis.end(end) - e.length, axis.end(end), &[q[3], q[2], q[1], q[0]])
+        self.visit_parts(t0, t1, |axis, piece| {
+            let shift = match piece.kind {
+                Kind::Interval(span) => {
+                    let shift = self.winding * piece.turn;
+                    let whole = equal_exact(
+                        &piece.part(),
+                        &(self.knots.knot(span as isize), self.knots.knot(span as isize + 1)),
+                        "a part of an interval against its knots, which a whole interval takes as they are",
+                    );
+                    if whole && !rational {
+                        for &p in self.kept(span).points.iter() {
+                            visit(p + shift);
                         }
-                        End::Max => Segment::polynomial(axis.end(end), axis.end(end) + e.length, &q),
+                        return;
                     }
+                    shift
                 }
-                Kind::Ray(_) => {
-                    if !piece.is_bounded() {
-                        reach = Reach::Unbounded;
-                    }
-                    let (a, b) = piece.representative().part();
-                    Segment::polynomial(a, b, &[self.eval(a), self.eval(b)])
-                }
+                Kind::Transition(_) | Kind::Ray(_) => P::ZERO,
             };
-            let (a, b) = if matches!(piece.kind, Kind::Ray(_)) {
-                piece.representative().part()
-            } else {
-                (a, b)
-            };
-            for p in s.subdivided(a, b).hull() {
-                visit(p);
+            let (segment, (a, b)) = self.piece_of(axis, piece);
+            for p in segment.subdivided(a, b).hull() {
+                visit(p + shift);
             }
-        });
-        reach
+        })
     }
 
     /// A bound of the speed of the curve over [t0, t1] in the seminorm `norm`: the largest
@@ -2331,8 +2304,6 @@ impl NurbsCurve {
     /// bounds of its derivatives up to the third over the range by the rule of Leibniz, two derivatives at its middle
     /// and its tangent cone.
     pub(crate) fn curvature_range_about(&self, t0: f64, t1: f64, normal: Option<Vec3>) -> Option<Range> {
-        let ranges =
-            |b: &Box3| -> [Range; 3] { std::array::from_fn(|k| Range::new(b.min.component(k), b.max.component(k))) };
         let farthest = |b: &Box3| {
             largest_exact(
                 b.corners().into_iter().map(Vec3::length),
@@ -2341,13 +2312,11 @@ impl NurbsCurve {
             )
         };
         let curvature = |d1: Box3, d2: Box3| -> Option<Range> {
-            let (a, b) = (ranges(&d1), ranges(&d2));
-            let cross = |i: usize, j: usize| a[i].times(b[j]).plus(a[j].times(b[i]).scaled(-1.0));
-            let (x, y, z) = (cross(1, 2), cross(2, 0), cross(0, 1));
+            let [x, y, z] = cross_of_ranges(ranges3(&d1), ranges3(&d2));
             let turn = match normal {
                 Some(n) => x.scaled(n.x).plus(y.scaled(n.y)).plus(z.scaled(n.z)),
                 None => {
-                    let product = Box3::new(Vec3::new(x.lo(), y.lo(), z.lo()), Vec3::new(x.hi(), y.hi(), z.hi()));
+                    let product = box3([x, y, z]);
                     Range::new(product.distance_to(Vec3::ZERO), farthest(&product))
                 }
             };

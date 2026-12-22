@@ -511,7 +511,7 @@ impl Surface {
     /// Over the range of `breaks` the curve lies in the domain of the surface: its control points are held at the ends
     /// beyond which the surface is not evaluated ([`Surface::held_at_ends`]: the data of a blend surface, the poles of
     /// a NURBS surface, the ends of the data a surface on curves is built on), and the curve lies in their convex
-    /// hull; the deviation is measured on the held curve ([`Nurbs::fit_held`]). Where `exact` runs along such an end,
+    /// hull; the deviation is measured on the held curve. Where `exact` runs along such an end,
     /// the cubic between exact points could otherwise reach beyond it by its error: the curve of a cliff edge on a
     /// blend whose data end at the end of its edge reached 3.8·10⁻¹⁰ beyond them, and the check of the sheet evaluated
     /// the blend there. Nothing moves on a surface without such ends. Where the curve crosses a line across which the first

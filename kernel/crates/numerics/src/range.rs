@@ -523,6 +523,38 @@ impl Range {
         )
     }
 
+    /// The values of t² for t in the range, rounded outward: not negative, unlike the product of the range with itself
+    /// where it holds 0.
+    ///
+    /// # Cost
+    /// O(1), one product of ranges and two comparisons.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// assert_eq!(Range::new(-0.5, 1.0).squared().lo(), 0.0);
+    /// assert!(Range::new(0.5, 1.0).squared().lo() > 0.2);
+    /// ```
+    pub fn squared(self) -> Range {
+        let product = self.times(self);
+        match (
+            compare_exact(
+                self.lo,
+                0.0,
+                "the lower end of a range against zero, the sign of its values",
+            ),
+            compare_exact(
+                self.hi,
+                0.0,
+                "the upper end of a range against zero, the sign of its values",
+            ),
+        ) {
+            (Ordering::Less, Ordering::Greater) => Range::new(0.0, product.hi()),
+            _ => product,
+        }
+    }
+
     /// The values of `a · b` for a in the range and b in `other`: the hull of the four products of the ends, each
     /// rounded outward and a zero end 0 against an infinite one. The interval product of
     /// interval arithmetic, for bounds assembled from bounded factors, e.g. a coordinate of a rotating frame times a

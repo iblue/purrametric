@@ -1010,9 +1010,33 @@ impl KnotVector {
     /// ```
     pub fn clamped_uniform(degree: usize, spans: usize) -> Result<KnotVector, NurbsError> {
         assert!(spans >= 1, "a knot vector has at least one span");
-        let mut knots = vec![0.0; degree];
-        knots.extend(part_bounds(0.0, 1.0, spans));
-        knots.extend(std::iter::repeat_n(1.0, degree));
+        KnotVector::clamped(degree, &part_bounds(0.0, 1.0, spans).collect::<Vec<f64>>())
+    }
+
+    /// The open knot vector of the degree `degree` with the distinct knots `breaks`, each end repeated to the order: a
+    /// spline over it starts and ends at its first and last control point.
+    ///
+    /// # Errors
+    /// As [`KnotVector::new`].
+    ///
+    /// # Preconditions
+    /// At least two breaks.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::KnotVector;
+    ///
+    /// let knots = KnotVector::clamped(3, &[1.0, 2.5, 4.0]).expect("ascending breaks");
+    /// assert_eq!(knots.knots(), [1.0, 1.0, 1.0, 1.0, 2.5, 4.0, 4.0, 4.0, 4.0]);
+    /// ```
+    pub fn clamped(degree: usize, breaks: &[f64]) -> Result<KnotVector, NurbsError> {
+        let [first, .., last] = breaks else {
+            panic!("a clamped knot vector has at least two breaks, got {breaks:?}");
+        };
+        let mut knots = Vec::with_capacity(breaks.len() + 2 * degree);
+        knots.resize(degree, *first);
+        knots.extend_from_slice(breaks);
+        knots.extend(std::iter::repeat_n(*last, degree));
         KnotVector::new(degree, knots, false)
     }
 

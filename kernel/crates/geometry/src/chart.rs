@@ -210,28 +210,13 @@ impl Chart {
         let [nu, nv] = pieces;
         let (count_u, count_v) = ((nu + 1) as f64, (nv + 1) as f64);
         let (grid_u, grid_v) = (grid(region.min.x, width.x, nu), grid(region.min.y, width.y, nv));
-        let (least_u, least_v) = (least.x, least.y);
-        // The logarithms of |S_u| and of |S_u| / |S_v| of the lengths of a point.
-        let logs = |(su, sv): (f64, f64)| {
-            let lu = ln(larger_exact(
-                su,
-                least_u,
-                "a length of a unit step and the least one the chart takes; a tie changes nothing",
-            ));
-            let lv = ln(larger_exact(
-                sv,
-                least_v,
-                "a length of a unit step and the least one the chart takes; a tie changes nothing",
-            ));
-            (lu, lu - lv)
-        };
         let mut at = vec![(0.0, 0.0); (nu + 1) * (nv + 1)];
         lengths(&grid_u, &grid_v, &mut at);
         let mut sum_log_u = 0.0;
         let mut ratio = vec![vec![0.0; nv + 1]; nu + 1];
         for (i, row) in ratio.iter_mut().enumerate() {
             for (j, r) in row.iter_mut().enumerate() {
-                let (lu, of_point) = logs(at[i * (nv + 1) + j]);
+                let (lu, of_point) = logarithms(at[i * (nv + 1) + j], least);
                 sum_log_u += lu;
                 *r = of_point;
             }
@@ -243,7 +228,8 @@ impl Chart {
         let mean = rows.iter().sum::<f64>() / count_u;
         let mean_log_u = sum_log_u / (count_u * count_v);
         // The mean of the logarithms of the ratio over a line of the grid, its points' lengths in `line`.
-        let mean_over = |line: &[(f64, f64)]| line.iter().map(|&l| logs(l).1).sum::<f64>() / line.len() as f64;
+        let mean_over =
+            |line: &[(f64, f64)]| line.iter().map(|&l| logarithms(l, least).1).sum::<f64>() / line.len() as f64;
         let row_at = |u: f64| {
             let mut line = [(0.0, 0.0); CHART_PIECES + 1];
             lengths(&[u], &grid_v, &mut line[..=nv]);
@@ -286,22 +272,7 @@ impl Chart {
         lengths: impl Fn(f64) -> (f64, f64),
     ) -> Chart {
         let width = checked_width(region, least);
-        let (least_u, least_v) = (least.x, least.y);
-        // The logarithms of |S_u| and of |S_u| / |S_v| where the coordinate of `axis` is t.
-        let logs = |t: f64| {
-            let (su, sv) = lengths(t);
-            let lu = ln(larger_exact(
-                su,
-                least_u,
-                "a length of a unit step and the least one the chart takes; a tie changes nothing",
-            ));
-            let lv = ln(larger_exact(
-                sv,
-                least_v,
-                "a length of a unit step and the least one the chart takes; a tie changes nothing",
-            ));
-            (lu, lu - lv)
-        };
+        let logs = |t: f64| logarithms(lengths(t), least);
         let d = axis.index();
         let nodes = grid(region.min.component(d), width.component(d), CHART_PIECES);
         let count = nodes.len() as f64;
@@ -370,6 +341,21 @@ impl Chart {
     pub fn to_uv(&self, q: Vec2) -> Vec2 {
         Vec2::new(self.u.inverse(q.x), self.v.inverse(q.y))
     }
+}
+
+/// The logarithms of |S_u| and of |S_u| / |S_v| for the lengths (|S_u|, |S_v|) of a unit step, each at least the one of
+/// `least`.
+#[inline]
+fn logarithms((su, sv): (f64, f64), least: Vec2) -> (f64, f64) {
+    let of = |length: f64, least: f64| {
+        ln(larger_exact(
+            length,
+            least,
+            "a length of a unit step and the least one the chart takes; a tie changes nothing",
+        ))
+    };
+    let lu = of(su, least.x);
+    (lu, lu - of(sv, least.y))
 }
 
 /// The width of `region`, after checking the preconditions of a conformal chart over it: bounded with an extent in both

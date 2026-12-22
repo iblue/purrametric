@@ -82,6 +82,26 @@ pub struct GridMap {
     period: Option<(usize, f64, Motion2)>,
 }
 
+/// The cubic Hermite basis at x in [0, 1] for the value and the slope at 0 and at 1, in this order, and its derivative.
+#[inline]
+fn hermite_basis(x: f64) -> [[f64; 4]; 2] {
+    let (x2, x3) = (x * x, x * x * x);
+    [
+        [
+            2.0 * x3 - 3.0 * x2 + 1.0,
+            x3 - 2.0 * x2 + x,
+            -2.0 * x3 + 3.0 * x2,
+            x3 - x2,
+        ],
+        [
+            6.0 * x2 - 6.0 * x,
+            3.0 * x2 - 4.0 * x + 1.0,
+            -6.0 * x2 + 6.0 * x,
+            3.0 * x2 - 2.0 * x,
+        ],
+    ]
+}
+
 impl GridMap {
     /// The map on the lines `us` and `vs` with the data `nodes`, row by row in v; where `period` = (axis, p, motion),
     /// the grid closes around in direction `axis` (0 for u, 1 for v) with the period p, and going once around moves
@@ -190,26 +210,7 @@ impl GridMap {
         let (i, j, s, t) = self.cell(uv);
         let hu = self.us[i + 1] - self.us[i];
         let hv = self.vs[j + 1] - self.vs[j];
-        // The cubic Hermite basis at x for the value and the slope at 0 and at 1, and its derivative.
-        let basis = |x: f64| {
-            let (x2, x3) = (x * x, x * x * x);
-            [
-                2.0 * x3 - 3.0 * x2 + 1.0,
-                x3 - 2.0 * x2 + x,
-                -2.0 * x3 + 3.0 * x2,
-                x3 - x2,
-            ]
-        };
-        let slope = |x: f64| {
-            let x2 = x * x;
-            [
-                6.0 * x2 - 6.0 * x,
-                3.0 * x2 - 4.0 * x + 1.0,
-                -6.0 * x2 + 6.0 * x,
-                3.0 * x2 - 2.0 * x,
-            ]
-        };
-        let (bu, bv, du, dv) = (basis(s), basis(t), slope(s), slope(t));
+        let ([bu, du], [bv, dv]) = (hermite_basis(s), hermite_basis(t));
         let mut weights = [[[0.0; 4]; 4]; 4];
         for (c, corner) in weights.iter_mut().enumerate() {
             let (a, b) = (c % 2, c / 2);
@@ -257,22 +258,12 @@ impl GridMap {
         let (i, j, s, t) = self.cell(uv);
         let hu = self.us[i + 1] - self.us[i];
         let hv = self.vs[j + 1] - self.vs[j];
-        // The bases for the value and the slope at 0 and at 1, and their first and second derivatives, at x.
+        // The bases with their first and second derivatives at x.
         let bases = |x: f64| {
-            let (x2, x3) = (x * x, x * x * x);
+            let [values, slopes] = hermite_basis(x);
             [
-                [
-                    2.0 * x3 - 3.0 * x2 + 1.0,
-                    x3 - 2.0 * x2 + x,
-                    -2.0 * x3 + 3.0 * x2,
-                    x3 - x2,
-                ],
-                [
-                    6.0 * x2 - 6.0 * x,
-                    3.0 * x2 - 4.0 * x + 1.0,
-                    -6.0 * x2 + 6.0 * x,
-                    3.0 * x2 - 2.0 * x,
-                ],
+                values,
+                slopes,
                 [12.0 * x - 6.0, 6.0 * x - 4.0, -12.0 * x + 6.0, 6.0 * x - 2.0],
             ]
         };

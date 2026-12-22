@@ -254,11 +254,7 @@ pub(crate) fn free_end_slopes<P: FitPoint>(nodes: &[f64], values: &[P]) -> [P; 2
 /// That of [`KnotVector::new`].
 fn spline_knots(nodes: &[f64], closed: bool) -> Result<KnotVector, NurbsError> {
     if !closed {
-        let (first, last) = (nodes[0], nodes[nodes.len() - 1]);
-        let mut knots = vec![first; INTERPOLATION_DEGREE + 1];
-        knots.extend_from_slice(&nodes[1..nodes.len() - 1]);
-        knots.extend(std::iter::repeat_n(last, INTERPOLATION_DEGREE + 1));
-        return KnotVector::new(INTERPOLATION_DEGREE, knots, false);
+        return KnotVector::clamped(INTERPOLATION_DEGREE, nodes);
     }
     let mut knots = nodes.to_vec();
     while knots.len() - 1 < PERIODIC_MIN_INTERVALS {

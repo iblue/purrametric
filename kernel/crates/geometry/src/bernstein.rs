@@ -19,6 +19,7 @@ use pm_numerics::{
     equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
+use crate::analytic_box::box3;
 use crate::approximation::HigherDerivativeBounds;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER};
 use crate::domain::SurfaceSide;
@@ -198,7 +199,7 @@ pub(crate) fn cone_of_box(normals: Box3) -> NormalCone {
 /// The cone about the box of the cross products of vectors in the coordinate ranges `su` and `sv`
 /// ([`pm_numerics::cross_of_ranges`], [`cone_of_box`]).
 pub(crate) fn cone_of_ranges(su: [Range; 3], sv: [Range; 3]) -> NormalCone {
-    cone_of_box(crate::analytic_box::box3(pm_numerics::cross_of_ranges(su, sv)))
+    cone_of_box(box3(pm_numerics::cross_of_ranges(su, sv)))
 }
 
 /// [`coefficient_cone_within`] as a cone of directions in space: no statement where it is empty.
@@ -1566,18 +1567,10 @@ impl Segment<Vec3> {
             "the boxes of the derivatives are those of a polynomial piece"
         );
         let n = self.degree;
-        let mut points = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
-        for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
-            *slot = ranges_of(p);
-        }
+        let points = self.point_ranges();
         let mut boxes = [Box3::empty(); K];
         derivative_coefficient_ranges::<3, K>(&points[..=n], (self.t0, self.t1), part, |k, coefficients| {
-            boxes[k] = coefficients.iter().fold(Box3::empty(), |all, c| {
-                all.union(&Box3::new(
-                    Vec3::new(c[0].lo(), c[1].lo(), c[2].lo()),
-                    Vec3::new(c[0].hi(), c[1].hi(), c[2].hi()),
-                ))
-            });
+            boxes[k] = coefficients.iter().fold(Box3::empty(), |all, c| all.union(&box3(*c)));
         });
         boxes
     }
@@ -1598,21 +1591,11 @@ impl Segment<Vec3> {
             "the cone of the derivative is that of a polynomial piece"
         );
         let n = self.degree;
-        let mut points = [[Range::point(0.0); 3]; SEGMENT_CAPACITY];
-        for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
-            *slot = ranges_of(p);
-        }
+        let points = self.point_ranges();
         let mut cone = NormalCone::all();
         derivative_coefficient_ranges::<3, 2>(&points[..=n], (self.t0, self.t1), part, |k, coefficients| {
             if k == 1 {
-                let corners = coefficients.iter().flat_map(|c| {
-                    Box3::new(
-                        Vec3::new(c[0].lo(), c[1].lo(), c[2].lo()),
-                        Vec3::new(c[0].hi(), c[1].hi(), c[2].hi()),
-                    )
-                    .corners()
-                });
-                cone = cone_of(corners);
+                cone = cone_of(coefficients.iter().flat_map(|c| box3(*c).corners()));
             }
         });
         cone
@@ -1620,6 +1603,23 @@ impl Segment<Vec3> {
 }
 
 impl<P: VectorSpace> Segment<P> {
+    /// The coordinates of the points of the piece (projected ones for a rational piece) as ranges, one number each, in
+    /// the first `degree` + 1 places; 0 in the others.
+    ///
+    /// # Cost
+    /// O(degree), no allocation.
+    #[inline]
+    fn point_ranges<const D: usize>(&self) -> [[Range; D]; SEGMENT_CAPACITY]
+    where
+        P: Coordinates<D>,
+    {
+        let mut ranges = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+        for (slot, &p) in ranges.iter_mut().zip(&self.points[..=self.degree]) {
+            *slot = ranges_of(p);
+        }
+        ranges
+    }
+
     /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in each of M seminorms of the
     /// ranges of the coordinates of a vector (entry i of `norms` and of the result), the value moved by `shift`, all
     /// from one set of cuts. A piece that is not rational: the
@@ -1667,10 +1667,7 @@ impl<P: VectorSpace> Segment<P> {
                 b[k] = v;
             }
         };
-        let mut points = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
-        for (slot, &p) in points.iter_mut().zip(&self.points[..=n]) {
-            *slot = ranges_of(p);
-        }
+        let points = self.point_ranges();
         if !self.rational {
             derivative_coefficient_ranges::<D, K>(&points[..=n], span, part, |k, c| {
                 let values = if k == 0 {

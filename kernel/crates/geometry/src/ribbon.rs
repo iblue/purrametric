@@ -149,14 +149,7 @@ impl Ribbon {
         across: Vec2,
         higher: &HigherDerivativeBounds,
     ) -> Option<Ribbon> {
-        let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
-        let partials: &[UpperBound] = if finite(&higher.fourth) {
-            &higher.fourth
-        } else if finite(&higher.third) {
-            &higher.third
-        } else {
-            return None;
-        };
+        let partials = higher.remainder_order()?;
         let order = partials.len() - 1;
         let magnitude = |v: Vec2| Vec2::new(v.x.abs(), v.y.abs());
         let (along_size, across_size) = (magnitude(along), magnitude(across));
@@ -437,7 +430,7 @@ impl Ribbon {
             let mut powers = [Range::point(1.0); RIBBON_POINTS];
             for b in 1..=rest {
                 powers[b] = if b == 2 {
-                    square(across)
+                    across.squared()
                 } else {
                     powers[b - 1].times(across)
                 };
@@ -495,26 +488,6 @@ fn weighted(coefficient: Range, weights: [f64; RIBBON_POINTS], divisor: Range) -
         count += 1;
         term
     })
-}
-
-/// {t² : t ∈ r}: not negative, unlike the product of the range with itself where it holds 0.
-fn square(r: Range) -> Range {
-    let product = r.times(r);
-    match (
-        compare_exact(
-            r.lo(),
-            0.0,
-            "the lower end of a range against zero, the sign of its values",
-        ),
-        compare_exact(
-            r.hi(),
-            0.0,
-            "the upper end of a range against zero, the sign of its values",
-        ),
-    ) {
-        (Ordering::Less, Ordering::Greater) => Range::new(0.0, product.hi()),
-        _ => product,
-    }
 }
 
 #[cfg(test)]
@@ -689,7 +662,7 @@ mod tests {
                 let mut power = Range::point(1.0);
                 for (b, factorial) in FACTORIALS.iter().enumerate().take(rest - a + 1) {
                     if b > 0 {
-                        power = if b == 2 { square(across) } else { power.times(across) };
+                        power = if b == 2 { across.squared() } else { power.times(across) };
                     }
                     let term = ribbon.derivatives[a + i][b + j];
                     for (c, value) in slot.iter_mut().zip(term) {
@@ -940,9 +913,9 @@ mod tests {
 
     #[test]
     fn a_square_of_a_range_about_zero_is_not_negative() {
-        let r = square(Range::new(-0.5, 1.0));
+        let r = Range::new(-0.5, 1.0).squared();
         assert!(r.lo() == 0.0 && r.hi() >= 1.0);
-        let r = square(Range::new(0.5, 1.0));
+        let r = Range::new(0.5, 1.0).squared();
         assert!(r.lo() <= 0.25 && r.lo() > 0.24 && r.hi() >= 1.0);
     }
 }

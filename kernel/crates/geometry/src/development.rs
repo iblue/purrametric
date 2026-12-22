@@ -712,6 +712,14 @@ struct State {
     point: Vec2,
 }
 
+impl State {
+    /// The state at the node the integration starts from: the image of e₁ along x at the origin.
+    const START: State = State {
+        angle: 0.0,
+        point: Vec2::ZERO,
+    };
+}
+
 /// The rates along a parameter line at a parameter point: (ω, a, b) with the step (a, b) in the frame (e₁, e₂) per
 /// unit of the parameter. On a pole of the surface, a line of parameters that is one point, the step along it is zero
 /// and the frame turns about the limit of the normal there ([`SurfaceEval::normal`]): on a line of v as S_u turns;
@@ -1006,32 +1014,12 @@ impl ComputedDevelopment {
         // tenth of the accuracy the grid is refined to.
         let tol = LINEAR_RESOLUTION / TENTH / (nu + nv) as f64;
         let fail = DevelopmentError::NotComputed;
-        let start = State {
-            angle: 0.0,
-            point: Vec2::ZERO,
-        };
         let v0 = vs[mid_v];
         let base_uv = Vec2::new(us[mid_u], v0);
-        let mut row: Vec<State> = vec![start; nu];
-        for i in (mid_u + 1)..nu {
-            row[i] = integrate(surface, Vec2::new(us[i - 1], v0), 0, us[i], &row[i - 1], tol, lever).ok_or(fail)?;
-        }
-        for i in (0..mid_u).rev() {
-            row[i] = integrate(surface, Vec2::new(us[i + 1], v0), 0, us[i], &row[i + 1], tol, lever).ok_or(fail)?;
-        }
-        let mut states = vec![start; nu * nv];
-        for (i, &first) in row.iter().enumerate() {
-            states[i * nv + mid_v] = first;
-            for j in (mid_v + 1)..nv {
-                let from = states[i * nv + j - 1];
-                states[i * nv + j] =
-                    integrate(surface, Vec2::new(us[i], vs[j - 1]), 1, vs[j], &from, tol, lever).ok_or(fail)?;
-            }
-            for j in (0..mid_v).rev() {
-                let from = states[i * nv + j + 1];
-                states[i * nv + j] =
-                    integrate(surface, Vec2::new(us[i], vs[j + 1]), 1, vs[j], &from, tol, lever).ok_or(fail)?;
-            }
+        let row = states_along(surface, 0, (&us, mid_u), v0, State::START, (tol, lever)).ok_or(fail)?;
+        let mut states = Vec::with_capacity(nu * nv);
+        for (&u, first) in us.iter().zip(row) {
+            states.extend(states_along(surface, 1, (&vs, mid_v), u, first, (tol, lever)).ok_or(fail)?);
         }
         let mut nodes = Vec::with_capacity(states.len());
         for (i, &u) in us.iter().enumerate() {
@@ -1071,80 +1059,58 @@ impl ComputedDevelopment {
         let (mid_u, mid_v) = self.base;
         let tol = LINEAR_RESOLUTION / TENTH / (nu + nv) as f64;
         let fail = DevelopmentError::NotComputed;
-        let mut column: Vec<State> = vec![
-            State {
-                angle: 0.0,
-                point: Vec2::ZERO
-            };
-            nv
-        ];
-        let u0 = self.grid.us()[mid_u];
-        for j in (mid_v + 1)..nv {
-            column[j] = integrate(
-                surface,
-                Vec2::new(u0, self.grid.vs()[j - 1]),
-                1,
-                self.grid.vs()[j],
-                &column[j - 1],
-                tol,
-                lever,
-            )
-            .ok_or(fail)?;
-        }
-        for j in (0..mid_v).rev() {
-            column[j] = integrate(
-                surface,
-                Vec2::new(u0, self.grid.vs()[j + 1]),
-                1,
-                self.grid.vs()[j],
-                &column[j + 1],
-                tol,
-                lever,
-            )
-            .ok_or(fail)?;
-        }
+        let (us, vs) = (self.grid.us(), self.grid.vs());
+        let column = states_along(surface, 1, (vs, mid_v), us[mid_u], State::START, (tol, lever)).ok_or(fail)?;
         let mut largest: f64 = 0.0;
-        for (j, &start) in column.iter().enumerate() {
-            let v = self.grid.vs()[j];
-            let mut state = start;
-            let mut measure = |i: usize, s: &State| {
-                let uv = Vec2::new(self.grid.us()[i], v);
-                if inside(uv) {
-                    let d = (self.grid.nodes()[self.grid.index(i, j)].point - s.point).length();
+        for (j, (&v, first)) in vs.iter().zip(column).enumerate() {
+            let row = states_along(surface, 0, (us, mid_u), v, first, (tol, lever)).ok_or(fail)?;
+            for (i, (&u, state)) in us.iter().zip(row).enumerate() {
+                if inside(Vec2::new(u, v)) {
+                    let d = (self.grid.nodes()[self.grid.index(i, j)].point - state.point).length();
                     largest = larger_exact(largest, d, "distances, the largest of which is asked for");
                 }
-            };
-            measure(mid_u, &state);
-            for i in (mid_u + 1)..nu {
-                state = integrate(
-                    surface,
-                    Vec2::new(self.grid.us()[i - 1], v),
-                    0,
-                    self.grid.us()[i],
-                    &state,
-                    tol,
-                    lever,
-                )
-                .ok_or(fail)?;
-                measure(i, &state);
-            }
-            state = start;
-            for i in (0..mid_u).rev() {
-                state = integrate(
-                    surface,
-                    Vec2::new(self.grid.us()[i + 1], v),
-                    0,
-                    self.grid.us()[i],
-                    &state,
-                    tol,
-                    lever,
-                )
-                .ok_or(fail)?;
-                measure(i, &state);
             }
         }
         Ok(largest)
     }
+}
+
+/// The states of the development at the nodes of a line of the grid along the parameter `axis` (0 for u, 1 for v), at
+/// `across` in the other one: integrated from the node `base` of `nodes`, where the state is `start`, towards both
+/// ends, from node to node. Empty where a step does not converge ([`integrate`]).
+///
+/// # Parameters
+/// - `(nodes, base)`: the parameters of the nodes along the line, ascending, and the index of the first one.
+/// - `(tol, lever)`: the tolerance of a step and the lever of its angle.
+///
+/// # Cost
+/// One [`integrate`] per node but the first; one allocation.
+fn states_along(
+    surface: &Surface,
+    axis: usize,
+    (nodes, base): (&[f64], usize),
+    across: f64,
+    start: State,
+    (tol, lever): (f64, f64),
+) -> Option<Vec<State>> {
+    let place = |t: f64| {
+        if axis == 0 {
+            Vec2::new(t, across)
+        } else {
+            Vec2::new(across, t)
+        }
+    };
+    let step = |from: usize, to: usize, state: &State| {
+        integrate(surface, place(nodes[from]), axis, nodes[to], state, tol, lever)
+    };
+    let mut states = vec![start; nodes.len()];
+    for i in (base + 1)..nodes.len() {
+        states[i] = step(i - 1, i, &states[i - 1])?;
+    }
+    for i in (0..base).rev() {
+        states[i] = step(i + 1, i, &states[i + 1])?;
+    }
+    Some(states)
 }
 
 /// The node at `uv` with the integrated `state`: its point, and the derivatives of the map from the frame there; on a

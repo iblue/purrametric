@@ -725,7 +725,7 @@ enum Layout<P> {
     Periodic(P),
 }
 
-/// The fit of [`Nurbs::fit_held`], [`Nurbs::fit_with_ends`] and [`Nurbs::fit_closed_held`]: start knots at `breaks`
+/// The fit of [`Nurbs::fit_over`] and [`Nurbs::fit_with_ends`]: start knots at `breaks`
 /// without one that bounds a piece within the accuracy ([`fit_breaks`]), laid out by `layout`, refined until it meets
 /// [`FIT_ACCURACY`] with its free control points held by `hold`; with the largest deviation measured on the held
 /// spline.
@@ -895,7 +895,7 @@ pub(crate) fn refinement_failed(error: NurbsError) -> SolveError {
 /// # Errors
 /// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
 fn open_points<P: FitPoint>(ts: &[f64]) -> Result<Option<Laid<P>>, SolveError> {
-    let knots = clamped_knots(ts)?;
+    let knots = Arc::new(KnotVector::clamped(FIT_DEGREE, ts).map_err(refinement_failed)?);
     let free = knots.count();
     let laid = (0..free).map(Affine::free).collect();
     Ok(Some((knots, laid, 0, free)))
@@ -912,7 +912,7 @@ fn open_points<P: FitPoint>(ts: &[f64]) -> Result<Option<Laid<P>>, SolveError> {
 /// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
 fn ended_points<P: FitPoint>(ts: &[f64], ends: [[P; 2]; 2]) -> Result<Option<Laid<P>>, SolveError> {
     let n = ts.len() - 1;
-    let knots = clamped_knots(ts)?;
+    let knots = Arc::new(KnotVector::clamped(FIT_DEGREE, ts).map_err(refinement_failed)?);
     let count = knots.count();
     let degree = FIT_DEGREE as f64;
     let [[start, start_derivative], [end, end_derivative]] = ends;
@@ -924,20 +924,6 @@ fn ended_points<P: FitPoint>(ts: &[f64], ends: [[P; 2]; 2]) -> Result<Option<Lai
     laid.push(Affine::held(end - end_derivative * ((ts[n] - ts[n - 1]) / degree)));
     laid.push(Affine::held(end));
     Ok(Some((knots, laid, 0, free)))
-}
-
-/// The clamped knot vector of the degree [`FIT_DEGREE`] at the knots `ts`: each end repeated to the order.
-///
-/// # Errors
-/// [`SolveError::NotConverged`] if two knots come within the parameter resolution.
-fn clamped_knots(ts: &[f64]) -> Result<Arc<KnotVector>, SolveError> {
-    let n = ts.len() - 1;
-    let mut knots = vec![ts[0]; FIT_DEGREE];
-    knots.extend_from_slice(ts);
-    knots.extend(std::iter::repeat_n(ts[n], FIT_DEGREE));
-    Ok(Arc::new(
-        KnotVector::new(FIT_DEGREE, knots, false).map_err(refinement_failed)?,
-    ))
 }
 
 /// The periodic knot vector at the knots `ts` of one period and its control points: point i is the free point i
@@ -988,30 +974,7 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        Nurbs::fit_held(breaks, |p| p, exact, deviation)
-    }
-
-    /// [`Nurbs::fit`] with every control point held by `hold` before the deviation is measured, e.g. into the domain
-    /// of the surface in whose parameter plane the curve lies: the curve lies in the convex hull of its control points,
-    /// so it stays where they are held, and the deviation measured, the error of the fit, holds the move. The special
-    /// case `hold` = identity is [`Nurbs::fit`].
-    ///
-    /// # Preconditions
-    /// As for [`Nurbs::fit`]; `hold` maps every point into a convex set and leaves the points of the set as they are,
-    /// and `exact` gives points of the set.
-    ///
-    /// # Errors
-    /// As for [`Nurbs::fit`].
-    ///
-    /// # Cost
-    /// As for [`Nurbs::fit`], and `hold` per control point and round.
-    pub fn fit_held(
-        breaks: Vec<f64>,
-        hold: impl Fn(P) -> P,
-        exact: impl Fn(f64) -> Result<P, SolveError>,
-        deviation: impl Fn(f64, P, P) -> f64,
-    ) -> Result<(Nurbs<P>, f64), SolveError> {
-        Self::fit_over(breaks, None, hold, exact, deviation, None)
+        Self::fit_over(breaks, None, |p| p, exact, deviation, None)
     }
 
     /// [`Nurbs::fit`] with the point and the first derivative of the spline held at both ends of the range of
@@ -1076,33 +1039,25 @@ impl<P: FitPoint> Nurbs<P> {
         exact: impl Fn(f64) -> Result<P, SolveError>,
         deviation: impl Fn(f64, P, P) -> f64,
     ) -> Result<(Nurbs<P>, f64), SolveError> {
-        Nurbs::fit_closed_held(breaks, winding, |p| p, exact, deviation)
+        Self::fit_over(breaks, Some(winding), |p| p, exact, deviation, None)
     }
 
-    /// [`Nurbs::fit_closed`] with the free control points held by `hold` before the deviation is measured, see
-    /// [`Nurbs::fit_held`]; the points of the other periods are those moved by the winding.
+    /// [`Nurbs::fit`], or with a `winding` [`Nurbs::fit_closed`], with every control point held by `hold` before the
+    /// deviation is measured, e.g. into the domain of the surface in whose parameter plane the curve lies: the curve
+    /// lies in the convex hull of its control points, so it stays where they are held, and the deviation measured, the
+    /// error of the fit, holds the move. An optional batch computes the same points as `exact` in groups of new
+    /// parameters for each round.
     ///
     /// # Preconditions
-    /// As for [`Nurbs::fit_held`]; the set `hold` maps onto is unbounded along the winding, so that the points moved by
+    /// As for [`Nurbs::fit`]; `hold` maps every point into a convex set and leaves the points of the set as they are,
+    /// and `exact` gives points of the set; with a `winding` the set is unbounded along it, so that the points moved by
     /// it stay in the set.
     ///
     /// # Errors
     /// As for [`Nurbs::fit`].
     ///
     /// # Cost
-    /// As for [`Nurbs::fit_held`].
-    pub fn fit_closed_held(
-        breaks: Vec<f64>,
-        winding: P,
-        hold: impl Fn(P) -> P,
-        exact: impl Fn(f64) -> Result<P, SolveError>,
-        deviation: impl Fn(f64, P, P) -> f64,
-    ) -> Result<(Nurbs<P>, f64), SolveError> {
-        Self::fit_over(breaks, Some(winding), hold, exact, deviation, None)
-    }
-
-    /// Open or periodic fit with held controls. An optional batch computes the same points as `exact`
-    /// in groups of new parameters for each round.
+    /// As for [`Nurbs::fit`], and `hold` per control point and round.
     pub(crate) fn fit_over(
         breaks: Vec<f64>,
         winding: Option<P>,
@@ -2153,7 +2108,8 @@ mod tests {
         let along = |t: f64| Vec2::new(1.0 - cos(t), 0.3 + 0.2 * t);
         let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
         let half_plane = |p: Vec2| Vec2::new(p.x.max(0.0), p.y);
-        let (held, error) = Nurbs::fit_held(breaks(2, 1.0), half_plane, |t| Ok(along(t)), measure).expect("smooth");
+        let (held, error) =
+            Nurbs::fit_over(breaks(2, 1.0), None, half_plane, |t| Ok(along(t)), measure, None).expect("smooth");
         assert!(error <= FIT_ACCURACY, "{error}");
         assert!(held.points().iter().all(|p| p.x >= 0.0), "{:?}", held.points());
         let (free, _) = Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure).expect("smooth");
@@ -2185,14 +2141,14 @@ mod tests {
         };
         let far = |p: Vec2| Vec2::new(p.x.max(-100.0), p.y);
         same_fit(
-            Nurbs::fit_held(breaks(2, 1.0), far, |t| Ok(along(t)), measure),
+            Nurbs::fit_over(breaks(2, 1.0), None, far, |t| Ok(along(t)), measure, None),
             Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure),
         );
         let plane = |t: f64| Vec2::new(t, 0.4 * sin(2.0 * t));
         let winding = Vec2::new(TAU, 0.0);
         let below = |p: Vec2| Vec2::new(p.x, p.y.max(-100.0));
         same_fit(
-            Nurbs::fit_closed_held(breaks(4, TAU), winding, below, |t| Ok(plane(t)), measure),
+            Nurbs::fit_over(breaks(4, TAU), Some(winding), below, |t| Ok(plane(t)), measure, None),
             Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure),
         );
     }
