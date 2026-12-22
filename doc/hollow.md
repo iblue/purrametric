@@ -503,3 +503,11 @@ At h = 0 use the derivative along the band. Subtracting the initial section canc
 The Edge follows three parameter intervals. The outer intervals slow cubically towards the cusps. On the middle interval a quintic smoothstep advances through a half sine from zero separation up to the tangency and back. This makes the intended position and its first two derivatives agree at each join. Interpolate the two PCurves together and lift the planar PCurve to obtain the Curve. Check the fitted Curve against the band and the distance to the swept balls, including between stations, and check its direction along the opening.
 
 The extra search considers only an Edge with the plane and the band on opposite sides and a single section parameter at the known stations. It scans at most K fit knots before a bracketed solve. With M intervals in the fit, the sampled visibility check costs O(MK) in the worst case and the Curve and PCurves use O(M) space. The regular section needs no interpolation.
+
+## A joint along a common intersection
+
+Two successive sharp Edges can separate the same pair of Faces. Offsetting the Faces determines the new intersection Curve, but two Faces alone leave its joint free to slide. Both corners at the Vertex need the same transverse plane to pick that Point.
+
+At the original Vertex let a and b be the unit tangents of the arriving and departing Lanes in traversal order. Use the plane through the Vertex normal to a + b. Reversing the traversal gives −b − a and preserves the plane. Normalizing the tangents before adding them removes dependence on the two parameter speeds. At a complete reversal there is no bisector and the section remains unresolved. Across a removed gap the Lanes end at different Vertices, so each section still uses the tangent at its own end.
+
+This costs one extra first derivative per such corner. In a mirrored Loft the two one-sided sections of a 2 mm Shell otherwise disagree by about 0.0094 mm, although both projected Points are on the same intersection.

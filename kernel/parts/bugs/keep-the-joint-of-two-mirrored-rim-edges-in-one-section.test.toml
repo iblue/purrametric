@@ -1,0 +1,12 @@
+description = "On a 2.01 mm Shell the two Faces along the mirrored rim must agree on one Vertex at the change of tangent."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 19
+edges = 50
+vertices = 34
+genus = 0
+volume = 63266.566764591706
+area = 64038.287697743064
+centroid = [0.00000121241651852661, 0.14166197717107823, 10.655214328173066]

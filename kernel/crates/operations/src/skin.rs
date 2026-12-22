@@ -2613,7 +2613,7 @@ struct CornerPoint {
 /// | both keep an image on the face, across a gap ([`Gaps`]), with different faces beyond | where each image reaches the distance of the face beyond the other edge: the two places are one point |
 /// | both keep an image on the face, across a gap, with one face beyond both | the middle of the run of the curve of the two edges through the gap: the second runs on along the curve of the first beyond the gap ([`merge::across_gap`]), or the edge into itself around a closed curve; the two faces alone lie around the gap, the point carries no shape, and the two edges are one ([`merged_at`]) |
 /// | one keeps an image, the other is sharp | where the image of the first reaches the distance of the face beyond the second ([`LiftedCurve::reaching`]) |
-/// | both sharp, with one face beyond both | the point at the distances of the two faces in the plane across the edge that arrives |
+/// | both sharp, with one face beyond both | the section across the bisector of the two directed tangents, or across the arriving Edge at a gap |
 /// | both sharp, with different faces beyond | the point of the three faces: the face of the corner and the two beyond |
 ///
 /// The point of three faces lies on the new curve of every edge at the vertex that joins two of them: the two edges
@@ -2828,7 +2828,14 @@ fn corner_point(
                 of(second).side_at(second.pcurve().eval(at_second)),
             ];
             if faces[1] == faces[2] || of(first).is_one_with(of(second)) {
-                let along = lanes[0].edge().curve().derivatives(at_vertex(0), 1).at(1);
+                // Both corners must use the same section across a continuing intersection. Reversing
+                // the traversal exchanges the two unit tangents and reverses the normal of this plane.
+                let into = lanes[0].tangent(at_vertex(0)).normalized()?;
+                let along = if across_gap {
+                    into
+                } else {
+                    into + lanes[1].tangent(at_vertex(1)).normalized()?
+                };
                 let across = plane_across(vertex.point(), along, normal_at(lanes[0].face(), here))?;
                 let in_plane = AtDistance {
                     surface: &across,
