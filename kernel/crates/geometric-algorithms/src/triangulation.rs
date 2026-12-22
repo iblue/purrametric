@@ -1984,6 +1984,20 @@ impl Triangulation {
         Err(TriangulationError::Crossing)
     }
 
+    /// The other diagonal of the quadrilateral about side `i` of triangle `t`: the corner of `t` opposite the side and
+    /// that of the triangle across, each on its sheet among the corners of `t` moved by `by`.
+    ///
+    /// # Preconditions
+    /// A triangle lies across the side.
+    fn diagonal_across(&self, t: u32, i: usize, by: Sheet) -> (OnSheet, OnSheet) {
+        let (n, j, step) = self.across_side(t, i);
+        let far = against(self.sheets[n as usize][j], step);
+        (
+            (self.corners[t as usize][i], moved(self.sheets[t as usize][i], by)),
+            (self.corners[n as usize][j], moved(far, by)),
+        )
+    }
+
     /// Makes the segment from corner `k` of triangle `t` towards the vertex `b` (on its sheet among the corners of
     /// `t`) a side, up to `b` or the first vertex on the segment, which it returns on its sheet among the corners of
     /// `t`: every side the segment crosses is flipped out of its way, one whose two triangles are no convex
@@ -2050,12 +2064,7 @@ impl Triangulation {
             let Some((u, i, by)) = self.side_from(x, y) else {
                 continue;
             };
-            let (n, j, step) = self.across_side(u, i);
-            let p: OnSheet = (self.corners[u as usize][i], moved(self.sheets[u as usize][i], by));
-            let d: OnSheet = (
-                self.corners[n as usize][j],
-                moved(against(self.sheets[n as usize][j], step), by),
-            );
+            let (p, d) = self.diagonal_across(u, i, by);
             let (pp, px, py, pd) = (
                 self.at(p.0, p.1),
                 self.at(x.0, x.1),
@@ -2111,12 +2120,7 @@ impl Triangulation {
                 if self.constraints[u as usize][i].count > 0 || !self.far_corner_in_circle(u, i) {
                     continue;
                 }
-                let (n, j, step) = self.across_side(u, i);
-                let p: OnSheet = (self.corners[u as usize][i], moved(self.sheets[u as usize][i], by));
-                let d: OnSheet = (
-                    self.corners[n as usize][j],
-                    moved(against(self.sheets[n as usize][j], step), by),
-                );
+                let (p, d) = self.diagonal_across(u, i, by);
                 self.flip(u, i);
                 *side = (p, d);
                 flipped = true;
@@ -2256,6 +2260,16 @@ impl Triangulation {
         Some(self.across_side(t, i))
     }
 
+    /// The triangle across side `i` of triangle `t`, and whether it lies inside by the side of `t`: on the same side of
+    /// the region where the polygons contain the side an even number of times, on the other where an odd number; none
+    /// at the rim of the triangulation.
+    #[inline]
+    fn region_across(&self, t: u32, i: usize) -> Option<(u32, bool)> {
+        let link = self.links[t as usize][i];
+        let odd = self.constraints[t as usize][i].count % 2 == 1;
+        (link != NONE).then(|| (placed_at(link).0, self.inside[t as usize] != odd))
+    }
+
     /// Sets `inside` of every triangle: outside at the points beyond the input, and from there across every side that
     /// the polygons contain an odd number of times changed. Where there is no point beyond the input (a plane that
     /// closes along both axes), inside left of the first of `sides` (each from a vertex to a vertex on a sheet against
@@ -2294,13 +2308,9 @@ impl Triangulation {
         }
         while let Some(t) = queue.pop_front() {
             for i in 0..3 {
-                let link = self.links[t as usize][i];
-                if link == NONE {
+                let Some((u, inside)) = self.region_across(t, i) else {
                     continue;
-                }
-                let (u, _) = placed_at(link);
-                let odd = self.constraints[t as usize][i].count % 2 == 1;
-                let inside = self.inside[t as usize] != odd;
+                };
                 if seen[u as usize] {
                     if self.inside[u as usize] != inside {
                         return Err(TriangulationError::Open);
@@ -2348,13 +2358,9 @@ impl Triangulation {
         queue.push_back(seed);
         while let Some(t) = queue.pop_front() {
             for i in 0..3 {
-                let link = self.links[t as usize][i];
-                if link == NONE {
+                let Some((u, side)) = self.region_across(t, i) else {
                     continue;
-                }
-                let (u, _) = placed_at(link);
-                let odd = self.constraints[t as usize][i].count % 2 == 1;
-                let side = self.inside[t as usize] != odd;
+                };
                 match open.binary_search(&u) {
                     Ok(k) if settled[k] => continue,
                     Ok(k) => settled[k] = true,

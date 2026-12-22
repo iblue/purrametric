@@ -9,9 +9,10 @@
 //! common piece is a region where the surfaces lie on each other. E.g. the side faces of the pieces of a twisted sweep
 //! that runs through itself, which meet on the same surfaces.
 
-use pm_geometry::{CurveEval, Line2, PCurve, ParameterAxis, Surface, SurfaceEval, SweepSurface, covers_period};
-use pm_numerics::{Box2, Range, Vec2, equal_exact};
+use pm_geometry::{CurveEval, Line2, PCurve, ParameterAxis, Surface, SurfaceEval, SweepSurface};
+use pm_numerics::{Range, Vec2, equal_exact};
 
+use crate::surface_straight::u_range;
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, GeometricAlgorithmsCurve, SearchRegion};
 
@@ -31,16 +32,6 @@ fn same_motion(a: &SweepSurface, b: &SweepSurface) -> bool {
         &b.twist(),
         "stored twists of two sweep surfaces: one motion has the same values in both",
     )
-}
-
-/// The range of u of `uv` on a profile with the period `period`: one period from 0 where the range is unbounded, one
-/// period from its start where it covers one, otherwise the range itself.
-fn u_range(uv: Box2, period: Option<f64>) -> (f64, f64) {
-    match period {
-        Some(p) if !(uv.min.x.is_finite() && uv.max.x.is_finite()) => (0.0, p),
-        Some(p) if covers_period(uv.min.x, uv.max.x, p) => (uv.min.x, uv.min.x + p),
-        _ => (uv.min.x, uv.max.x),
-    }
 }
 
 /// The family of the common motion for a pair of sweep surfaces; empty for every other pair, and for two sweep surfaces
@@ -72,8 +63,8 @@ pub(crate) fn common_motion(
     let middle = (v0 + v1) / 2.0;
     let section = |s: &SweepSurface| s.parameter_line(ParameterAxis::U, middle).expect("a moved profile");
     let (ca, cb) = (section(x), section(y));
-    let (a0, a1) = u_range(region.uv_a, x.profile().period());
-    let (b0, b1) = u_range(region.uv_b, y.profile().period());
+    let (a0, a1, _) = u_range(region.uv_a, x.profile().period());
+    let (b0, b1, _) = u_range(region.uv_b, y.profile().period());
     let crossing = ca.intersect_curve(&cb, a0, a1, b0, b1, tol)?;
     let along = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
     let mut geometry = Geometry::default();

@@ -98,6 +98,27 @@ pub(crate) fn parallel(
     }
 }
 
+/// The range of u of `uv` on a profile with the period `period`, and whether it is a whole period: one period from its
+/// start, or from 0 where it has none, where it covers one ([`covers_period`]), otherwise the range itself.
+///
+/// # Preconditions
+/// The range is bounded where the profile is not periodic.
+pub(crate) fn u_range(uv: Box2, period: Option<f64>) -> (f64, f64, bool) {
+    match period {
+        Some(p) if covers_period(uv.min.x, uv.max.x, p) => {
+            let start = if uv.min.x.is_finite() { uv.min.x } else { 0.0 };
+            (start, start + p, true)
+        }
+        _ => {
+            assert!(
+                uv.min.x.is_finite() && uv.max.x.is_finite(),
+                "the search region is bounded in u on a surface that is not periodic, got {uv:?}"
+            );
+            (uv.min.x, uv.max.x, false)
+        }
+    }
+}
+
 /// The curve a straight surface cuts out of the plane perpendicular to d through `origin`, with the range of its
 /// parameter within the search region.
 struct Section {
@@ -123,7 +144,7 @@ fn section(
     region: &SearchRegion,
     tol: f64,
 ) -> Result<Option<Section>, Unclosed> {
-    let u_range = |period: Option<f64>| match period {
+    let bounded = |period: Option<f64>| match period {
         Some(p) if !(uv.min.x.is_finite() && uv.max.x.is_finite()) => (0.0, p),
         _ => {
             assert!(
@@ -170,7 +191,7 @@ fn section(
         Surface::Cylinder(c) => {
             let f = c.frame();
             let centre = f.origin() + f.z() * (origin - f.origin()).dot(f.z());
-            let (s0, s1) = u_range(Some(TAU));
+            let (s0, s1) = bounded(Some(TAU));
             Ok(Some(Section {
                 curve: Curve::Circle(Circle::new(Frame::from_axes(centre, f.x(), f.y(), f.z()), c.radius())),
                 s0,
@@ -178,7 +199,7 @@ fn section(
             }))
         }
         Surface::Extrusion(e) => {
-            let (s0, s1) = u_range(e.profile().period());
+            let (s0, s1) = bounded(e.profile().period());
             let moved = moved_profile(e, origin, region, tol)?;
             Ok(Some(Section { curve: moved, s0, s1 }))
         }
@@ -323,20 +344,7 @@ fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> 
     let d = e.direction();
     let curve = moved_profile(e, p0, region, tol)?;
     let v = (p0 - e.profile().eval(0.0)).dot(n) / d.dot(n);
-    let period = e.profile().period();
-    let (t0, t1, closed) = match period {
-        Some(p) if covers_period(uv.min.x, uv.max.x, p) => {
-            let start = if uv.min.x.is_finite() { uv.min.x } else { 0.0 };
-            (start, start + p, true)
-        }
-        _ => {
-            assert!(
-                uv.min.x.is_finite() && uv.max.x.is_finite(),
-                "the search region is bounded in u on a straight surface that is not periodic, got {uv:?}"
-            );
-            (uv.min.x, uv.max.x, false)
-        }
-    };
+    let (t0, t1, closed) = u_range(uv, e.profile().period());
     let Some((pcurve_a, shift)) = in_plane(&curve, plane, t0, t1) else {
         return Err(Unclosed::Traced);
     };
