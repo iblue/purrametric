@@ -761,11 +761,57 @@ impl SymmetricEnvelope {
         self.values[self.start[i] + j - self.first[i]] += value;
     }
 
-    /// The Cholesky decomposition A = L·Lᵀ within the envelope: L fills nothing outside it. Every entry of L is a sum in
-    /// the order of its columns, the same in every bit as for the dense decomposition: every term left out, and every
-    /// term added by the zeros that complete a panel, is a product with zero, ±0, and subtracting it changes no sum
-    /// but −0.0. No sum is −0.0: it begins at an entry of A, which [`SymmetricEnvelope::add`] begins at +0.0 and
-    /// which so is never −0.0, and in rounding to nearest a difference is −0.0 only where its first term is.
+    /// Divides every entry (i, j) by `by[i]` · `by[j]`: the matrix D⁻¹ A D⁻¹ of the diagonal matrix D of `by`, e.g. the
+    /// normal equations in unknowns scaled to a unit diagonal.
+    ///
+    /// # Preconditions
+    /// `by` has the size of the matrix and only positive entries.
+    ///
+    /// # Cost
+    /// One multiplication and one division per entry of the envelope, no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::SymmetricEnvelope;
+    ///
+    /// let mut a = SymmetricEnvelope::zeros(vec![0, 0]);
+    /// a.add(0, 0, 4.0);
+    /// a.add(1, 0, 6.0);
+    /// a.add(1, 1, 9.0);
+    /// a.scale_down(&[2.0, 3.0]);
+    /// assert_eq!([a.at(0, 0), a.at(1, 0), a.at(1, 1)], [1.0, 1.0, 1.0]);
+    /// ```
+    pub fn scale_down(&mut self, by: &[f64]) {
+        assert!(
+            by.len() == self.size() && by.iter().all(|&x| x > 0.0),
+            "a positive scale per row of the matrix"
+        );
+        for (i, &of_row) in by.iter().enumerate() {
+            let row = &mut self.values[self.start[i]..self.start[i + 1]];
+            for (x, &of_column) in row.iter_mut().zip(&by[self.first[i]..=i]) {
+                *x /= of_row * of_column;
+            }
+        }
+    }
+
+    /// The Cholesky decomposition A = L·Lᵀ of the matrix ([`SymmetricEnvelope::cholesky_raised`] by nothing).
+    ///
+    /// # Errors
+    /// Those of [`SymmetricEnvelope::cholesky_raised`].
+    ///
+    /// # Cost
+    /// That of [`SymmetricEnvelope::cholesky_raised`].
+    pub fn cholesky(self) -> Result<Cholesky, SolveError> {
+        self.cholesky_raised(0.0)
+    }
+
+    /// The Cholesky decomposition A + μ I = L·Lᵀ of the matrix A with every diagonal entry raised by μ = `by`, e.g.
+    /// the damped normal equations, which are tried with one μ after the other. L lies within the envelope of A: it
+    /// fills nothing outside it. Every entry of L is a sum in the order of its columns, the same in every bit as for
+    /// the dense decomposition: every term left out, and every term added by the zeros that complete a panel, is a
+    /// product with zero, ±0, and subtracting it changes no sum but −0.0. No sum is −0.0: it begins at an entry of A,
+    /// which [`SymmetricEnvelope::add`] begins at +0.0 and which so is never −0.0, and in rounding to nearest a
+    /// difference is −0.0 only where its first term is.
     ///
     /// L is computed panel by panel ([`PANEL_ROWS`] rows), and within a panel one block of [`PANEL_ROWS`] columns at a
     /// time: the sums of the entries of a block do not depend on each other as far as the columns before the block, so
@@ -778,9 +824,9 @@ impl SymmetricEnvelope {
     /// # Cost
     /// O(Σ (envelope of row i)²), for a banded matrix O(n · b²) and at most O(n³ / 3); one allocation of L, as large as
     /// the envelope completed to panels, and three of one entry per panel.
-    pub fn cholesky(self) -> Result<Cholesky, SolveError> {
+    pub fn cholesky_raised(&self, by: f64) -> Result<Cholesky, SolveError> {
         let n = self.size();
-        let largest = (0..n).fold(0.0, |m: f64, i| m.max(self.at(i, i).abs()));
+        let largest = (0..n).fold(0.0, |m: f64, i| m.max((self.at(i, i) + by).abs()));
         let mut l = Cholesky::zeros(&self.first);
         for p in 0..l.first.len() {
             let from = l.first[p];
@@ -793,6 +839,7 @@ impl SymmetricEnvelope {
                 for k in 0..row.len() {
                     columns[k][r] = row[k];
                 }
+                columns[row.len() - 1][r] += by;
             }
             // The blocks of columns before the diagonal, each with the finished panel q of the rows of its columns.
             for q in from / PANEL_ROWS..p {
@@ -2055,6 +2102,44 @@ mod tests {
             assert_eq!(matrix_rounds(|| outcome = Some(a.cholesky())), bad as u64 + 1);
             assert_eq!(outcome.expect("ran").err(), Some(SolveError::Singular));
         }
+    }
+
+    #[test]
+    fn a_matrix_scaled_or_raised_in_place_is_the_one_written_entry_by_entry() {
+        for wraps in [false, true] {
+            let a = ragged(23, 6, wraps);
+            let n = a.size();
+            let by: Vec<f64> = (0..n).map(|i| 0.5 + 0.3 * i as f64).collect();
+            let mut scaled = a.clone();
+            scaled.scale_down(&by);
+            let mut written = SymmetricEnvelope::zeros(a.first.clone());
+            for i in 0..n {
+                for j in a.first(i)..=i {
+                    written.add(i, j, a.at(i, j) / (by[i] * by[j]));
+                }
+            }
+            assert_eq!(scaled, written);
+            // Raised by μ: the decomposition of the matrix with μ added to its diagonal, in every bit.
+            for raised in [0.0, 1e-6, 3.0] {
+                let mut added = scaled.clone();
+                for i in 0..n {
+                    added.add(i, i, raised);
+                }
+                let of = |l: Result<Cholesky, SolveError>| l.expect("positive definite").columns;
+                assert_eq!(of(scaled.cholesky_raised(raised)), of(added.cholesky()));
+            }
+        }
+        // A matrix that is not positive becomes so where it is raised enough.
+        let mut indefinite = SymmetricEnvelope::zeros(vec![0, 0]);
+        indefinite.add(1, 0, 1.0);
+        assert!(indefinite.cholesky_raised(0.5).is_err());
+        assert!(indefinite.cholesky_raised(1.5).is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "a positive scale per row of the matrix")]
+    fn a_scale_of_zero_is_a_bug() {
+        SymmetricEnvelope::zeros(vec![0, 0]).scale_down(&[1.0, 0.0]);
     }
 
     #[test]

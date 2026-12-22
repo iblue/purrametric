@@ -1,4 +1,4 @@
-description = "A Surface Sketch on the whole side of a lofted belly with the openings of a spout and a tail: a Face of double curvature that the least strain lays flat on grids of up to 79 × 75 control points, 11 853 unknowns. Most of the 16 s that creating the sketch took went into the Cholesky decompositions of its normal equations, whose sums ran one term after the other; they now run in panels of four rows, 16 sums side by side, each in its own order, with the same factor in every bit."
+description = "A Surface Sketch on the whole side of a lofted belly with the openings of a spout and a tail (report 2026-12-19-183835-2): a Face of double curvature that the least strain lays flat on six grids of up to 79 × 75 control points, 11 853 unknowns. The large grids start near their least and take one or two steps each, because the flat is held in the plane by two control points far apart; with the second beside the first they took five to seven, most of which only turned the flat."
 
 # Checked: a Surface Sketch changes no Body. With the sketch suppressed the part has the same Body in every value below;
 # the Body is the belly the features before the sketch build.
@@ -14,5 +14,8 @@ volume = 91422.57666930849
 area = 73667.76732512444
 centroid = [-13.779568986470736, 0.000511576738980486, 50.74825882128486]
 
+[budget]
+matrix_rounds = 100000
+
 [budget.time_ms]
-"SurfaceSketch 1" = 6100
+"SurfaceSketch 1" = 900

@@ -63,19 +63,20 @@
 //!    their results join in the order of the items ([`map_slots`]), so that the solve is the same on any number of
 //!    threads. Where H + μ I is not positive, μ grows by [`POSITIVE_GROWTH`]; a step is kept where E falls, and μ follows its
 //!    gain ratio ρ, the fall of E against the one its model predicts (Nielsen's update, falling by at most
-//!    [`DAMPING_FALL`]). After a step that lowers E, the next is first taken as a chord step, the gradient through the
-//!    factor of the step before, which near the least is the Newton step to first order: where it moves the maps by
-//!    less than the accuracy below, the solve ends there without assembling H anew. The step holds the ties to first
-//!    order. Where a tie is not linear in the unknowns, through an
-//!    angle (of R, which a tie across a turn compares by exp(σξ), or of a rigid component), it misses by its terms of
-//!    higher order, which a stiff tie weighs far above the strain: along a soft direction, such as the opening of a ring
-//!    whose R is solved, they would hold every step to a small turn. So each step takes its second-order correction:
-//!    what the ties miss after it beyond their linear prediction, taken back through the same factored equations; E is
-//!    compared at the corrected state, and ρ may exceed 1 where the correction lowers E beyond the model. E does not
-//!    change under rigid motions of the plane: the first rigid piece keeps its motion, or without one the control point
-//!    nearest the middle of the first bent patch keeps its place and its neighbour across the period it winds around
-//!    (along u where it does not wind) the coordinate across the direction between them; a rigid motion turns about the
-//!    middle of its extent. The solve ends where a step, corrected, moves the maps by less than a tenth of
+//!    [`DAMPING_FALL`]). After a step that lowers E follows a chord step, the gradient through the factor of the step
+//!    before, which near the least is the Newton step to first order and costs a fraction of it: without ties it is
+//!    taken where it lowers E, and where it shows that the maps lie within a tenth of their accuracy (below) of the
+//!    least, the solve ends there without assembling H anew ([`Factored::is_near`]). The step holds the ties to first
+//!    order. Where a tie is not linear in the unknowns, through an angle (of R, which a tie across a turn compares by
+//!    exp(σξ), or of a rigid component), it misses by its terms of higher order, which a stiff tie weighs far above the
+//!    strain: along a soft direction, such as the opening of a ring whose R is solved, they would hold every step to a
+//!    small turn. So each step takes its second-order correction: what the ties miss after it beyond their linear
+//!    prediction, taken back through the same factored equations; E is compared at the corrected state, and ρ may
+//!    exceed 1 where the correction lowers E beyond the model. E does not change under rigid motions of the plane: the
+//!    first rigid piece keeps its motion, or without one the first bent patch is held at two of its control points
+//!    ([`gauge`]), as far from each other as the patch allows, so that a turn of the whole flat is no soft direction,
+//!    which the damping would let through only little by little; a rigid motion turns about the middle of its extent.
+//!    The solve ends at the latest where a step, corrected, moves the maps by less than a tenth of
 //!    [`LINEAR_RESOLUTION`], taken where it lowers E and left where it does not, since at the least E changes within
 //!    its rounding.
 //! 4. **Refinement.** Each bent patch starts as the bicubic spline through the points of its start
@@ -160,9 +161,11 @@ const QUADRATURE_COARSER: u32 = (STRAIN_FINEST_CELLS / STRAIN_QUADRATURE_CELLS).
 /// whole span has, so that they determine its control points. Depends on nothing else.
 pub const SPAN_HALVINGS: u32 = 2;
 
-/// The Gauss–Newton steps per solve at most. From a start one refinement away, a few steps converge; from the first
-/// grid, tens. Depends on nothing else.
-pub const STRAIN_MAX_STEPS: usize = 60;
+/// The steps of Newton per solve at most, which end a solve that does not converge. From a start one refinement away, a
+/// few steps converge; from the first grid about ten; pieces tied into a ring whose R is solved, whose least lies
+/// along a narrow curved valley, take some sixty, by which path depends on small things. Three times as many, so that a
+/// solve on its way is not cut off. Depends on [`TIE_STIFFNESS`], which makes the valley narrow.
+pub const STRAIN_MAX_STEPS: usize = 200;
 
 /// The strain a first grid of a bent patch may add to its start (step 4 of the module doc): the most by which the
 /// derivatives of the map of the spline through the start on the first grid differ from those of the initial spline,
@@ -329,6 +332,12 @@ impl Problem<'_> {
             LINEAR_RESOLUTION,
             "an accuracy, at least the linear resolution",
         )
+    }
+
+    /// How near to the least a solve has to bring the maps: a tenth of their accuracy, so that the change of the maps
+    /// from one grid to the next, which the accuracy judges, is that of the grids and not of what the solves left.
+    fn solve_accuracy(&self) -> f64 {
+        self.accuracy() / TENTH
     }
 }
 
@@ -2267,6 +2276,121 @@ fn energy(
     strain + held
 }
 
+/// The unknowns a solve from `state` keeps, because E does not change with them: a rigid motion of the whole flat, and
+/// where a patch winds around its pole the centre of R, on which its pole row lies.
+///
+/// - With a rigid component, the motion of the first one.
+/// - Without, the first bent patch is held at two points: the first keeps its place, the second the coordinate across
+///   the direction between them, which holds the turn. The first is the centre of R where the patch winds around its
+///   pole, otherwise the control point the patch holds best ([`shares_on_patch`]), of those it holds alike the nearest
+///   to the middle of what it holds, the mean of the control points by their shares: the lines of a grid lie as the
+///   surface asks for them, so that the middle one can lie at the edge of the patch or in an opening of it. The second
+///   is the control point with the longest lever about the first, its distance times its share.
+///
+/// The lever decides how fast the solve converges: a turn of the flat about the first point by δ moves the far end of
+/// the flat by δ times its size, but is resisted only by the strain that keeping the second point in place costs, of
+/// the order of δ times the lever. With a lever of one span, which halves with every refinement, that is so little
+/// that the damping holds the turn back, and the solve takes step after step that only turn the flat.
+///
+/// # Preconditions
+/// `samples` are the points of the quadrature of the bent patches of `state`.
+///
+/// # Cost
+/// O(samples of the first bent patch) and O(its control points).
+fn gauge(problem: &Problem<'_>, state: &State, unknowns: &Unknowns, samples: &[Sample]) -> Vec<usize> {
+    let mut gauge: Vec<usize> = Vec::new();
+    for (p, bent) in problem.bent.iter().enumerate() {
+        if bent.window.is_none() {
+            continue;
+        }
+        let (nu, nv) = state.splines[p].count();
+        for row in &unknowns.poles[p] {
+            let at = match (row.axis, row.last) {
+                (0, last) => (0, if last { nv - 1 } else { 0 }),
+                (_, last) => (if last { nu - 1 } else { 0 }, 0),
+            };
+            let k = state.splines[p].index(at.0, at.1);
+            gauge.extend([0, 1].map(|c| unknowns.of_point(p, k, c)));
+        }
+    }
+    if !state.places.is_empty() {
+        gauge.extend(unknowns.of_rigid(0));
+        return gauge;
+    }
+    let spline = &state.splines[0];
+    let points = spline.points();
+    let shares = shares_on_patch(0, spline, samples);
+    let greatest = |value: &dyn Fn(usize) -> f64| {
+        (1..points.len()).fold(0, |best, k| {
+            match compare_exact(
+                value(k),
+                value(best),
+                "measures of one rule, the first of the greatest counts",
+            ) {
+                Ordering::Greater => k,
+                Ordering::Less | Ordering::Equal => best,
+            }
+        })
+    };
+    let first = if gauge.is_empty() {
+        let held: f64 = shares.iter().sum();
+        let weighed = shares
+            .iter()
+            .zip(points)
+            .fold(Vec2::ZERO, |sum, (&share, &point)| sum + point * share);
+        let middle = weighed * (1.0 / held);
+        let best = shares[greatest(&|k| shares[k])];
+        let off_middle =
+            |k: usize| match compare_exact(shares[k], best, "shares of one rule, one for all of the support") {
+                Ordering::Equal => -(points[k] - middle).length(),
+                Ordering::Less | Ordering::Greater => f64::NEG_INFINITY,
+            };
+        let first = greatest(&off_middle);
+        gauge.extend([0, 1].map(|c| unknowns.of_point(0, first, c)));
+        points[first]
+    } else {
+        in_map(state.turn, problem.bent[0].mirrored)
+            .center()
+            .expect("a patch that winds turns")
+    };
+    let second = greatest(&|k| shares[k] * (points[k] - first).length());
+    let between = points[second] - first;
+    let across = match compare_exact(between.x.abs(), between.y.abs(), "the larger coordinate of a vector") {
+        Ordering::Less => 0,
+        Ordering::Greater | Ordering::Equal => 1,
+    };
+    gauge.push(unknowns.of_point(0, second, across));
+    gauge
+}
+
+/// Per control point of `spline`, the map of bent patch `p`, how much of its support lies on the patch: the
+/// integral of its basis function over the patch against that over the whole support, 1 where all of it does and 0
+/// where none does. Beyond the patch the map is held to it by [`STRAIN_BEYOND_WEIGHT`] alone.
+///
+/// # Preconditions
+/// `samples` holds the points of the quadrature of that patch.
+///
+/// # Cost
+/// O(samples of the patch), each with its 16 control points.
+fn shares_on_patch(p: usize, spline: &SplineMap, samples: &[Sample]) -> Vec<f64> {
+    let count = spline.points().len();
+    let (mut on, mut all) = (vec![0.0; count], vec![0.0; count]);
+    for sample in samples.iter().filter(|sample| sample.patch == p) {
+        for (a, b, k) in acting(spline, &sample.weights) {
+            let part = sample.weights.at(a, b)[0] * sample.area;
+            all[k] += part;
+            if sample.linv.is_some() {
+                on[k] += part;
+            }
+        }
+    }
+    let share = |(on, all): (f64, f64)| match compare_exact(all, 0.0, "a sum of areas, zero only without any") {
+        Ordering::Greater => on / all,
+        Ordering::Less | Ordering::Equal => 0.0,
+    };
+    on.into_iter().zip(all).map(share).collect()
+}
+
 /// `state` solved for least strain under the ties of `problem`, the levels of the spans of its bent patches `levels`
 /// (steps 2 and 3 of the module doc), with the points of the quadrature it was solved over.
 ///
@@ -2282,64 +2406,7 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
     let free = matches!(problem.holonomy, Holonomy::Free(_));
     let unknowns = Unknowns::of(problem, &state, free);
     let n = unknowns.count;
-    // The gauge: the first rigid component keeps its motion; without one, the control point nearest the middle of the
-    // first bent patch, and its neighbour across the period the patch winds around (along u where it does not wind)
-    // across the direction between them. Along a period the control points can lie nearly on each other, as Ψ of a ring
-    // of revolution hardly changes along it, and would fix no direction.
-    // A pole row of a patch that winds keeps the centre of R: held, and the gauge then the turn about it only.
-    let mut poles_held: Vec<usize> = Vec::new();
-    for (p, bent) in problem.bent.iter().enumerate() {
-        if bent.window.is_none() {
-            continue;
-        }
-        let (nu, nv) = state.splines[p].count();
-        for row in &unknowns.poles[p] {
-            let at = match (row.axis, row.last) {
-                (0, last) => (0, if last { nv - 1 } else { 0 }),
-                (_, last) => (if last { nu - 1 } else { 0 }, 0),
-            };
-            let k = state.splines[p].index(at.0, at.1);
-            poles_held.extend([0, 1].map(|c| unknowns.of_point(p, k, c)));
-        }
-    }
-    let gauge: Vec<usize> = if !poles_held.is_empty() && state.places.is_empty() {
-        let spline = &state.splines[0];
-        let (nu, nv) = spline.count();
-        let middle = spline.index(nu / 2, nv / 2);
-        let pole = in_map(state.turn, problem.bent[0].mirrored)
-            .center()
-            .expect("a patch that winds turns");
-        let between = spline.points()[middle] - pole;
-        let across = match compare_exact(between.x.abs(), between.y.abs(), "the larger coordinate of a vector") {
-            Ordering::Less => 0,
-            Ordering::Greater | Ordering::Equal => 1,
-        };
-        let mut gauge = poles_held.clone();
-        gauge.push(unknowns.of_point(0, middle, across));
-        gauge
-    } else if state.places.is_empty() {
-        let spline = &state.splines[0];
-        let (nu, nv) = spline.count();
-        let (di, dj) = match problem.bent[0].window {
-            Some(winding) if winding.axis == 0 => (0, 1),
-            Some(_) | None => (1, 0),
-        };
-        let (middle, beside) = (spline.index(nu / 2, nv / 2), spline.index(nu / 2 + di, nv / 2 + dj));
-        let between = spline.points()[beside] - spline.points()[middle];
-        let across = match compare_exact(between.x.abs(), between.y.abs(), "the larger coordinate of a vector") {
-            Ordering::Less => 0,
-            Ordering::Greater | Ordering::Equal => 1,
-        };
-        vec![
-            unknowns.of_point(0, middle, 0),
-            unknowns.of_point(0, middle, 1),
-            unknowns.of_point(0, beside, across),
-        ]
-    } else {
-        let mut gauge = unknowns.of_rigid(0).to_vec();
-        gauge.extend(&poles_held);
-        gauge
-    };
+    let gauge = gauge(problem, &state, &unknowns, &samples);
     let held = |unknown: usize| gauge.contains(&unknown);
     // The envelope: each row reaches back to the first unknown any residual couples it with.
     let mut first: Vec<usize> = (0..n).collect();
@@ -2422,40 +2489,44 @@ fn minimized(
     held: &dyn Fn(usize) -> bool,
 ) -> Result<State, StrainError> {
     let n = unknowns.count;
+    // A step this short ends the solve whatever led to it.
+    let at_rest = |moved: f64| compare_with(moved, LINEAR_RESOLUTION / TENTH) != Comparison::Greater;
     let mut current = energy(problem, &state, unknowns, quadrature, ties);
     let mut damping = DAMPING_START;
     let mut growth = DAMPING_GROWTH;
-    // The factor of the last step that lowered E, with the scale of the unknowns it was solved in.
-    let mut kept: Option<(Cholesky, Vec<f64>)> = None;
+    // The factor of the last step that lowered E, with the scale of the unknowns it was solved in, its damping and how
+    // far the step moved the maps.
+    let mut kept: Option<Factored> = None;
     for _ in 0..STRAIN_MAX_STEPS {
         Trace::count(Counter::FlatteningSteps, 1);
         // The chord step: the gradient here through the factor of the step that led here, the Newton step to first
-        // order near the least. Where it moves the maps by less than the accuracy, the solve ends without assembling
-        // H anew, taken where it lowers E and left where it does not.
-        if let Some((factor, scale)) = &kept {
+        // order near the least. Where it shows that the maps are near enough to the least, the solve ends without
+        // assembling H anew. It has no second-order correction of the ties, without which a step leaves them: with
+        // ties it is taken only where it ends the solve.
+        if let Some(last) = &kept {
             let gradient = gradient_at(problem, &state, unknowns, quadrature, ties, held);
-            let solution = factor.solve(&Vector::from_values((0..n).map(|i| -gradient[i] / scale[i]).collect()));
-            let chord = |i: usize| solution.values()[i] / scale[i];
+            let rhs = (0..n).map(|i| -gradient[i] / last.scale[i]).collect();
+            let solution = last.factor.solve(&Vector::from_values(rhs));
+            let chord = |i: usize| solution.values()[i] / last.scale[i];
             let trial = stepped(&state, unknowns, &chord);
-            if compare_with(
-                moved_by(problem, &state, &trial, unknowns, quadrature, &chord),
-                LINEAR_RESOLUTION / TENTH,
-            ) != Comparison::Greater
-            {
-                let trial_energy = energy(problem, &trial, unknowns, quadrature, ties);
-                return Ok(
-                    match compare_exact(
-                        trial_energy,
-                        current,
-                        "energies of one rule, the lower of which is kept",
-                    ) {
-                        Ordering::Less => trial,
-                        Ordering::Equal | Ordering::Greater => state,
-                    },
-                );
+            let moved = moved_by(problem, &state, &trial, unknowns, quadrature, &chord);
+            let trial_energy = energy(problem, &trial, unknowns, quadrature, ties);
+            let lower = compare_exact(
+                trial_energy,
+                current,
+                "energies of one rule, the lower of which is kept",
+            ) == Ordering::Less;
+            let ended = at_rest(moved) || (lower && ties.is_empty() && last.is_near(moved, problem.solve_accuracy()));
+            if lower && (ended || ties.is_empty()) {
+                state = trial;
+                current = trial_energy;
+            }
+            if ended {
+                return Ok(state);
             }
         }
-        let (normal, gradient, squares, linear) = assembled(problem, &state, unknowns, quadrature, ties, first, held);
+        let (mut scaled, gradient, squares, linear) =
+            assembled(problem, &state, unknowns, quadrature, ties, first, held);
         // Solved in unknowns scaled to a unit diagonal: those beyond the patches weigh many orders less than those on
         // them, and the decomposition judges a pivot against the largest. An unknown nothing depends on, and the gauge,
         // keep their value.
@@ -2471,24 +2542,17 @@ fn minimized(
                 }
             })
             .collect();
-        let mut scaled = SymmetricEnvelope::zeros(first.to_vec());
+        scaled.scale_down(&scale);
         for i in 0..n {
-            for j in normal.first(i)..=i {
-                scaled.add(i, j, normal.at(i, j) / (scale[i] * scale[j]));
-            }
             if compare_exact(scaled.at(i, i), 0.0, "a scaled diagonal, one or zero") == Ordering::Equal {
                 scaled.add(i, i, 1.0);
             }
         }
         let rhs = Vector::from_values((0..n).map(|i| -gradient[i] / scale[i]).collect());
-        let factor = loop {
-            let mut damped = scaled.clone();
-            for i in 0..n {
-                damped.add(i, i, damping);
-            }
+        let (factor, taken, moved) = loop {
             // Where H is not positive, the damping grows by a constant factor until it is, which finds the least
             // damping that makes it positive within that factor.
-            let Ok(factor) = damped.cholesky() else {
+            let Ok(factor) = scaled.cholesky_raised(damping) else {
                 damping *= POSITIVE_GROWTH;
                 match compare_exact(damping, DAMPING_LIMIT, "a damping against its limit") {
                     Ordering::Greater => return Err(StrainError::NotComputed),
@@ -2514,7 +2578,7 @@ fn minimized(
             ) == Ordering::Less;
             // A step that moves the maps by less than the accuracy ends the solve, taken where it lowers E and left
             // where it does not: at the least, E changes within its rounding.
-            if compare_with(moved, LINEAR_RESOLUTION / TENTH) != Comparison::Greater {
+            if at_rest(moved) {
                 return Ok(if lower { trial } else { state });
             }
             if !lower {
@@ -2531,6 +2595,7 @@ fn minimized(
                 .sum();
             let ratio = (current - trial_energy) / predicted;
             let bent = 2.0 * ratio - 1.0;
+            let taken = damping;
             damping *= larger_exact(
                 DAMPING_FALL,
                 1.0 - bent * bent * bent,
@@ -2539,11 +2604,41 @@ fn minimized(
             growth = DAMPING_GROWTH;
             state = trial;
             current = trial_energy;
-            break factor;
+            break (factor, taken, moved);
         };
-        kept = Some((factor, scale));
+        kept = Some(Factored {
+            factor,
+            scale,
+            damping: taken,
+            moved,
+        });
     }
     Err(StrainError::NotComputed)
+}
+
+/// The factored equations of a step of Newton that lowered E, for the chord step after it ([`minimized`]).
+struct Factored {
+    factor: Cholesky,
+    /// The scale of the unknowns the equations were solved in.
+    scale: Vec<f64>,
+    /// The damping they were raised by.
+    damping: f64,
+    /// How far the step moved the maps.
+    moved: f64,
+}
+
+impl Factored {
+    /// Whether a chord step through this factor that moves the maps by `moved` shows that they lie within `accuracy` of
+    /// the least: it is no longer than that and at most half as long as the step before it, so that the steps that
+    /// would follow, each at most half as long as the one before, add up to no more than its own length. That holds
+    /// where the damping has fallen to [`DAMPING_START`], too little to keep the steps short by itself, and where no
+    /// ties act: under stiff ties that turn with an angle the least lies along a narrow curved valley, in which steps
+    /// are short far from it.
+    fn is_near(&self, moved: f64, accuracy: f64) -> bool {
+        let free = compare_exact(self.damping, DAMPING_START, "a damping against its start") != Ordering::Greater;
+        free && compare_with(moved, accuracy) != Comparison::Greater
+            && compare_with(2.0 * moved, self.moved) != Comparison::Greater
+    }
 }
 
 /// How far the step `step` from `state` to `trial` moves the maps: at the points of the quadrature on the bent patches,
@@ -3028,3 +3123,7 @@ mod levels_tests;
 #[cfg(test)]
 #[path = "strain_start_tests.rs"]
 mod start_tests;
+
+#[cfg(test)]
+#[path = "strain_solve_tests.rs"]
+mod solve_tests;
