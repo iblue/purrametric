@@ -13,6 +13,7 @@ use pm_topology::EdgeId;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::plane_choice::PlaneChoice;
 use crate::reference::Need;
@@ -41,6 +42,11 @@ pub enum ExtendEnd {
     UpToSurface(PlaneChoice),
 }
 
+holds_references!(ExtendEnd:
+    ExtendEnd::Distance(_) => [],
+    ExtendEnd::UpToSurface(plane) => [plane],
+);
+
 /// Boundary edges of sheets extended outward.
 ///
 /// Invariant: at least one reference to an edge. Established by [`ExtendSurfaceFeature::new`]. That the distance is
@@ -55,6 +61,11 @@ pub struct ExtendSurfaceFeature {
     shape: ExtendShape,
     end: ExtendEnd,
 }
+
+feature_accessors!(
+    /// The references: the edges, then the face or construction plane of an end up to one ([`PlaneChoice::On`]).
+    ExtendSurfaceFeature { edges, end }
+);
 
 impl ExtendSurfaceFeature {
     /// The feature named `name` (e.g. ExtendSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -92,16 +103,6 @@ impl ExtendSurfaceFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write: the distance of an end at a distance.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         match &mut self.end {
@@ -123,32 +124,6 @@ impl ExtendSurfaceFeature {
     /// Where the extension ends.
     pub fn end(&self) -> &ExtendEnd {
         &self.end
-    }
-
-    /// The references: the edges, then the face or construction plane of an end up to one ([`PlaneChoice::On`]).
-    pub fn references(&self) -> Vec<&Reference> {
-        let target = match &self.end {
-            ExtendEnd::UpToSurface(plane) => plane.reference(),
-            ExtendEnd::Distance(_) => None,
-        };
-        self.edges.iter().chain(target).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`ExtendSurfaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let edges = self.edges.len();
-        let slot = if index < edges {
-            self.edges.get_mut(index)
-        } else {
-            match &mut self.end {
-                ExtendEnd::UpToSurface(plane) if index == edges => plane.reference_mut(),
-                ExtendEnd::UpToSurface(_) | ExtendEnd::Distance(_) => None,
-            }
-        };
-        *slot.unwrap_or_else(|| panic!("the extend surface feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

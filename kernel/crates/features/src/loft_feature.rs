@@ -27,6 +27,7 @@ use pm_topology::{BodyId, Direction, EdgeChain, EdgeId, FaceId, VertexId, World}
 use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::plane_choice::PointChoice;
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
@@ -49,6 +50,8 @@ pub struct LoftPoints {
     /// The point after the last section.
     pub last: Option<PointChoice>,
 }
+
+holds_references!(LoftPoints { first, last });
 
 impl LoftPoints {
     /// No point at either end.
@@ -80,6 +83,8 @@ pub struct ProfilePoint {
     pub at: f64,
 }
 
+holds_references!(ProfilePoint { entity });
+
 /// A connection of a loft: per section, in the order of the sections, a point on the outer loop of its profile, through
 /// all of which the loft runs a side edge, whatever the matching would match them to ([`SheetConnection`]).
 ///
@@ -91,6 +96,8 @@ pub struct LoftConnection {
     /// Per section its point.
     pub points: Vec<ProfilePoint>,
 }
+
+holds_references!(LoftConnection { points });
 
 /// A place on the contour of a section of a loft, for an application: the entity or the edge and the fraction of its
 /// range as a connection names it ([`ProfilePoint`]), and the point in space.
@@ -177,6 +184,13 @@ pub struct LoftFeature {
     result: ProfileResult,
 }
 
+feature_accessors!(
+    /// The references in this order: the profile, the start if there is one, the entities of the points of the
+    /// connections (connection by connection, section by section), the guides, the points the loft begins and ends in
+    /// that are no origin, then the scope of a solid.
+    LoftFeature { profile, start, connections, guides, points, result }
+);
+
 impl LoftFeature {
     /// The kinds a reference of a guide resolves to: an entity of a sketch, an edge, a construction curve.
     pub const GUIDE_KINDS: [EntityKind; 3] = [EntityKind::SketchEntity, EntityKind::Edge, EntityKind::Curve];
@@ -260,16 +274,6 @@ impl LoftFeature {
         self
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references of the profile, each resolved with [`Need::Many`], in the order the user chose them: to
     /// regions, and for a surface also to curves, entities of a sketch, and to edges.
     pub fn profile(&self) -> &[Reference] {
@@ -308,50 +312,6 @@ impl LoftFeature {
     /// What the loft builds: a solid and what happens to it, or sheets.
     pub fn result(&self) -> &ProfileResult {
         &self.result
-    }
-
-    /// The references in this order: the profile, the start if there is one, the entities of the points of the
-    /// connections (connection by connection, section by section), the guides, the points the loft begins and ends in
-    /// that are no origin, then the scope of a solid.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.profile
-            .iter()
-            .chain(&self.start)
-            .chain(self.connections.iter().flat_map(|c| c.points.iter().map(|p| &p.entity)))
-            .chain(&self.guides)
-            .chain(self.points.chosen().filter_map(PointChoice::reference))
-            .chain(self.result.scope())
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`LoftFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let references: Vec<&mut Reference> = self
-            .profile
-            .iter_mut()
-            .chain(&mut self.start)
-            .chain(
-                self.connections
-                    .iter_mut()
-                    .flat_map(|c| c.points.iter_mut().map(|p| &mut p.entity)),
-            )
-            .chain(&mut self.guides)
-            .chain(
-                self.points
-                    .first
-                    .iter_mut()
-                    .chain(&mut self.points.last)
-                    .filter_map(PointChoice::reference_mut),
-            )
-            .chain(self.result.scope_mut())
-            .collect();
-        *references
-            .into_iter()
-            .nth(index)
-            .expect("the index of a reference is below their number") = reference;
     }
 
     /// Regenerates the loft:

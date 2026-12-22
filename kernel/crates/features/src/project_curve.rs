@@ -27,6 +27,7 @@ use pm_topology::{Direction, FaceId};
 use crate::curves::{CurveEntry, CurveFailure, CurveFit, PieceOnFace, curve_piece_names};
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::plane_choice::PlaneChoice;
 use crate::reference::{Located, Need};
@@ -42,6 +43,11 @@ pub enum FaceScope {
     /// The Faces the references resolve to, each with [`Need::Many`].
     Chosen(Vec<Reference>),
 }
+
+holds_references!(FaceScope:
+    FaceScope::Every => [],
+    FaceScope::Chosen(faces) => [faces],
+);
 
 /// Which heights over the plane of a projection count: the sense of the direction against the normal of the plane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,13 +106,17 @@ impl CurveReport {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectCurveFeature {
     header: FeatureHeader,
-    hidden: bool,
     source: Vec<Reference>,
     along: Option<PlaneChoice>,
     faces: FaceScope,
     sense: ProjectionSense,
     rebuild: Option<Rebuild>,
 }
+
+feature_accessors!(
+    /// The references, in the order of the fields: the source, the plane (where it is a reference), the chosen Faces.
+    ProjectCurveFeature { source, along, faces }
+);
 
 impl ProjectCurveFeature {
     /// The kinds of objects the source takes: entities of sketches and construction curves.
@@ -145,7 +155,6 @@ impl ProjectCurveFeature {
         assert!(!source.is_empty(), "a projection has a source");
         ProjectCurveFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             source,
             along,
             faces,
@@ -188,26 +197,6 @@ impl ProjectCurveFeature {
             );
         }
         ProjectCurveFeature { rebuild, ..self }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
-    /// True if the curve is hidden: the views of the application do not show it. Hiding changes no state.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the curve or shows it again.
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
     }
 
     /// The references to the curves to project.
@@ -291,38 +280,6 @@ impl ProjectCurveFeature {
             (FeatureParameter::Degree, NumberSlot::Count(&mut rebuild.degree)),
             (FeatureParameter::Tolerance, NumberSlot::length(tolerance)),
         ]
-    }
-
-    /// The references, in the order of the fields: the source, the plane (where it is a reference), the chosen Faces.
-    pub fn references(&self) -> Vec<&Reference> {
-        let faces: &[Reference] = match &self.faces {
-            FaceScope::Every => &[],
-            FaceScope::Chosen(faces) => faces,
-        };
-        self.source
-            .iter()
-            .chain(self.along.as_ref().and_then(PlaneChoice::reference))
-            .chain(faces)
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`ProjectCurveFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let faces: &mut [Reference] = match &mut self.faces {
-            FaceScope::Every => &mut [],
-            FaceScope::Chosen(faces) => faces,
-        };
-        let slot = self
-            .source
-            .iter_mut()
-            .chain(self.along.as_mut().and_then(PlaneChoice::reference_mut))
-            .chain(faces)
-            .nth(index)
-            .unwrap_or_else(|| panic!("a Project Curve has no reference {index}"));
-        *slot = reference;
     }
 
     /// The index of the first reference of the chosen Faces.

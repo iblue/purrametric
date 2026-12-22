@@ -5,6 +5,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::sketch_feature::faces_in_input;
@@ -19,6 +20,11 @@ pub struct SplitLineFeature {
     header: FeatureHeader,
     sketch: Reference,
 }
+
+feature_accessors!(
+    /// The references: the sketch.
+    SplitLineFeature { sketch }
+);
 
 impl SplitLineFeature {
     /// The feature named `name` (e.g. Split Line 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -47,33 +53,9 @@ impl SplitLineFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The reference to the Surface Sketch, resolved with [`Need::One`].
     pub fn sketch(&self) -> &Reference {
         &self.sketch
-    }
-
-    /// The references: the sketch.
-    pub fn references(&self) -> Vec<&Reference> {
-        vec![&self.sketch]
-    }
-
-    /// Replaces reference number `index` in the order of [`SplitLineFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is 0.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        assert_eq!(index, 0, "the split line feature has one reference, the sketch");
-        self.sketch = reference;
     }
 
     /// Regenerates the feature:

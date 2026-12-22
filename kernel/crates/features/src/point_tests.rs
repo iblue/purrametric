@@ -110,9 +110,10 @@ fn a_point_is_found_by_its_name_hidden_and_refreshed() {
         panic!("a point feature");
     };
     let mut feature = feature.clone();
-    assert!(!feature.is_hidden());
-    feature.set_hidden(true);
-    assert!(feature.is_hidden() && Feature::Point(feature.clone()).is_hideable());
+    let mut hidden = Feature::Point(feature.clone());
+    assert!(hidden.is_hideable() && !hidden.is_hidden());
+    hidden.set_hidden(true);
+    assert!(hidden.is_hidden());
     assert_eq!(feature.references(), vec![&line]);
     feature.set_reference(0, other.clone());
     assert_eq!(feature.references(), vec![&other]);

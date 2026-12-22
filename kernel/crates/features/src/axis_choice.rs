@@ -9,6 +9,7 @@ use pm_numerics::{Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify};
 use pm_sketch::DimensionGeometry;
 
 use crate::error::{FeatureError, ParameterError};
+use crate::held_references::holds_references;
 use crate::reference::{Located, Resolution};
 use crate::state::State;
 
@@ -125,6 +126,11 @@ pub enum AxisChoice {
     Dimension(Name),
 }
 
+holds_references!(AxisChoice:
+    AxisChoice::Base(_) | AxisChoice::Dimension(_) => [],
+    AxisChoice::On(reference) => [reference],
+);
+
 impl AxisChoice {
     /// The kinds of objects [`AxisChoice::On`] takes.
     pub const KINDS: [EntityKind; 5] = [
@@ -148,14 +154,6 @@ impl AxisChoice {
         match self {
             AxisChoice::Dimension(dimension) => Some(dimension),
             AxisChoice::Base(_) | AxisChoice::On(_) => None,
-        }
-    }
-
-    /// The reference of [`AxisChoice::On`] to write, when it is refreshed; none for a base axis.
-    pub(crate) fn reference_mut(&mut self) -> Option<&mut Reference> {
-        match self {
-            AxisChoice::Base(_) | AxisChoice::Dimension(_) => None,
-            AxisChoice::On(reference) => Some(reference),
         }
     }
 

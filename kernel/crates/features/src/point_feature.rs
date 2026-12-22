@@ -11,6 +11,7 @@ use pm_numerics::{Vec3, compare_exact};
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
@@ -31,6 +32,10 @@ pub enum PointDefinition {
     },
 }
 
+holds_references!(PointDefinition:
+    PointDefinition::OnCurve { curve, .. } => [curve],
+);
+
 impl PointDefinition {
     /// The kinds of objects [`PointDefinition::OnCurve`] takes.
     pub const CURVE_KINDS: [EntityKind; 3] = [EntityKind::Edge, EntityKind::SketchEntity, EntityKind::Curve];
@@ -46,9 +51,13 @@ impl PointDefinition {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PointFeature {
     header: FeatureHeader,
-    hidden: bool,
     definition: PointDefinition,
 }
+
+feature_accessors!(
+    /// The references, in the order the fields of the definition name them.
+    PointFeature { definition }
+);
 
 impl PointFeature {
     /// A point feature named `name` (e.g. ConstructionPoint 1, drawn with [`crate::Part::new_feature_name`]), not
@@ -56,19 +65,8 @@ impl PointFeature {
     pub fn new(name: Name, definition: PointDefinition) -> PointFeature {
         PointFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             definition,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the point has, to read or write: the share of the length of its curve, a share.
@@ -80,39 +78,9 @@ impl PointFeature {
         }
     }
 
-    /// True if the point is hidden: the views of the application do not show it. As for a plane, hiding changes no
-    /// state, so a hidden point regenerates and planes can pass through it as before.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the point or shows it again.
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
-    }
-
     /// How the point is made.
     pub fn definition(&self) -> &PointDefinition {
         &self.definition
-    }
-
-    /// The references, in the order the fields of the definition name them.
-    pub fn references(&self) -> Vec<&Reference> {
-        match &self.definition {
-            PointDefinition::OnCurve { curve, .. } => vec![curve],
-        }
-    }
-
-    /// Replaces reference number `index` in the order of [`PointFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = match (&mut self.definition, index) {
-            (PointDefinition::OnCurve { curve, .. }, 0) => curve,
-            _ => panic!("a point feature has no reference {index}"),
-        };
-        *slot = reference;
     }
 
     /// The point of the definition in the input.

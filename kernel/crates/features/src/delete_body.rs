@@ -5,6 +5,7 @@ use pm_naming::{Name, Reference};
 
 use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::regeneration::Regeneration;
 
 /// Bodies removed from the part.
@@ -15,6 +16,11 @@ pub struct DeleteBodyFeature {
     header: FeatureHeader,
     bodies: Vec<Reference>,
 }
+
+feature_accessors!(
+    /// The references: the bodies.
+    DeleteBodyFeature { bodies }
+);
 
 impl DeleteBodyFeature {
     /// The feature named `name` (e.g. DeleteBody 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -48,36 +54,10 @@ impl DeleteBodyFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to the bodies to remove, each resolved with [`crate::Need::Many`] (the pieces of a body split
     /// later go together).
     pub fn bodies(&self) -> &[Reference] {
         &self.bodies
-    }
-
-    /// The references: the bodies.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.bodies.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`DeleteBodyFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .bodies
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the delete body feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature: the bodies resolved by the common rules ([`Regeneration::resolve_bodies`]) and removed

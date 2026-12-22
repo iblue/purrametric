@@ -21,6 +21,7 @@ use crate::copies::CopyOf;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::Feature;
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot, OfTwo};
 use crate::plane_choice::{PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
@@ -174,26 +175,9 @@ pub struct LinearDirection {
     pub vary_sketch: bool,
 }
 
-impl LinearDirection {
-    /// The references of the direction, in their order: the object of the direction if it is no base axis, then
-    /// the reference it reaches up to and the point of the seed it is measured from, where given.
-    fn references(&self) -> Vec<&Reference> {
-        let up_to = self
-            .up_to
-            .iter()
-            .flat_map(|u| std::iter::once(&u.reference).chain(&u.from));
-        self.direction.reference().into_iter().chain(up_to).collect()
-    }
+holds_references!(LinearDirection { direction, up_to });
 
-    /// The references of the direction to write, in the order of [`LinearDirection::references`].
-    fn references_mut(&mut self) -> Vec<&mut Reference> {
-        let up_to = self
-            .up_to
-            .iter_mut()
-            .flat_map(|u| std::iter::once(&mut u.reference).chain(u.from.as_mut()));
-        self.direction.reference_mut().into_iter().chain(up_to).collect()
-    }
-}
+impl LinearDirection {}
 
 /// Which number of a direction up to a reference the user gives; the other follows from the reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +212,8 @@ pub struct UpTo {
     /// none for the centre of the box of the seed.
     pub from: Option<Reference>,
 }
+
+holds_references!(UpTo { reference, from });
 
 impl UpTo {
     /// The kinds of objects a reference takes: a point (vertex, point of a sketch) or a plane (face, construction
@@ -322,35 +308,17 @@ pub enum PatternLayout {
     },
 }
 
+holds_references!(PatternLayout:
+    PatternLayout::Linear { first, second, .. } => [first, second],
+    PatternLayout::Circular { axis, .. } => [axis],
+);
+
 impl PatternLayout {
     /// The kind of the feature: [`Token::LinearPattern`] or [`Token::CircularPattern`].
     pub fn kind(&self) -> Token {
         match self {
             PatternLayout::Linear { .. } => Token::LinearPattern,
             PatternLayout::Circular { .. } => Token::CircularPattern,
-        }
-    }
-
-    /// The references of the layout, in their order: per linear direction those of [`LinearDirection::references`],
-    /// or the object of the axis if it is no base axis.
-    fn references(&self) -> Vec<&Reference> {
-        match self {
-            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
-                .chain(second)
-                .flat_map(LinearDirection::references)
-                .collect(),
-            PatternLayout::Circular { axis, .. } => axis.reference().into_iter().collect(),
-        }
-    }
-
-    /// The references of the layout to write, in the order of [`PatternLayout::references`].
-    fn references_mut(&mut self) -> Vec<&mut Reference> {
-        match self {
-            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
-                .chain(second.as_mut())
-                .flat_map(LinearDirection::references_mut)
-                .collect(),
-            PatternLayout::Circular { axis, .. } => axis.reference_mut().into_iter().collect(),
         }
     }
 
@@ -695,6 +663,12 @@ pub struct PatternFeature {
     vary: Vary,
 }
 
+feature_accessors!(
+    /// The references: the objects of the directions or the axis that are no base axes, in the order of the layout,
+    /// then the bodies of the seed.
+    PatternFeature { layout, seed }
+);
+
 impl PatternFeature {
     /// The feature named `name` (e.g. LinearPattern 1, drawn with [`crate::Part::new_feature_name`] for the kind of
     /// `layout`), not suppressed.
@@ -726,7 +700,7 @@ impl PatternFeature {
     /// assert_eq!(pattern.header().name(), &name);
     /// assert_eq!(pattern.layout().kind(), Token::LinearPattern);
     /// assert_eq!(pattern.skip(), &[(3, 1)]);
-    /// assert!(pattern.seed().references().is_empty() && pattern.references().is_empty());
+    /// assert!(pattern.references().is_empty());
     /// ```
     pub fn new(
         name: Name,
@@ -796,16 +770,6 @@ impl PatternFeature {
     /// Whether the copies take the looks and the cosmetic threads of their originals.
     pub fn propagate(&self) -> bool {
         self.propagate
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the pattern has as it is, to read or write, per direction of a linear pattern or arm of a circular
@@ -878,31 +842,6 @@ impl PatternFeature {
     /// The indices of the instances not to make.
     pub fn skip(&self) -> &[(u32, u32)] {
         &self.skip
-    }
-
-    /// The references: the objects of the directions or the axis that are no base axes, in the order of the layout,
-    /// then the bodies of the seed.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.layout
-            .references()
-            .into_iter()
-            .chain(self.seed.references())
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`PatternFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = self
-            .layout
-            .references_mut()
-            .into_iter()
-            .chain(self.seed.references_mut())
-            .nth(index)
-            .unwrap_or_else(|| panic!("the pattern has no reference at {index}"));
-        *slot = reference;
     }
 
     /// The name of the instance `index` of this feature: `<feature> / Instance i / Instance j`.

@@ -27,6 +27,7 @@ use crate::blend_targets::{
 };
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{HoldsReferences, feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterLocation};
 use crate::reference::{Need, ReferenceError};
 use crate::regeneration::Regeneration;
@@ -79,6 +80,12 @@ pub enum ControlPlace {
         fraction: f64,
     },
 }
+
+holds_references!(ControlPlace:
+    ControlPlace::Vertex(vertex) => [vertex],
+    ControlPlace::Along { edge, from, .. } => [edge, from],
+);
+holds_references!(FilletControl { place });
 
 /// The fraction of a new control place inside an edge: the middle of the edge.
 pub const DEFAULT_CONTROL_FRACTION: f64 = 0.5;
@@ -338,6 +345,40 @@ pub(crate) fn propagation_of(propagate: bool) -> Propagation {
     }
 }
 
+impl HoldsReferences for FilletFeature {
+    fn visit<'a, F: FnMut(&'a Reference)>(&'a self, visit: &mut F) {
+        for set in &self.sets {
+            set.targets.visit(visit);
+        }
+        for set in &self.sets {
+            set.controls.visit(visit);
+        }
+    }
+
+    fn replace(&mut self, index: usize, reference: Reference) -> Result<(), (usize, Reference)> {
+        let mut rest = (index, reference);
+        for set in &mut self.sets {
+            rest = match set.targets.replace(rest.0, rest.1) {
+                Ok(()) => return Ok(()),
+                Err(rest) => rest,
+            };
+        }
+        for set in &mut self.sets {
+            rest = match set.controls.replace(rest.0, rest.1) {
+                Ok(()) => return Ok(()),
+                Err(rest) => rest,
+            };
+        }
+        Err(rest)
+    }
+}
+
+feature_accessors!(
+    /// The targets of all sets, set by set, then the references of the control places, set by set and control by
+    /// control: a vertex, or an edge and the vertex its fraction is measured from.
+    FilletFeature
+);
+
 impl FilletFeature {
     /// A fillet named `name` (e.g. Fillet 1), not suppressed, with `sets`; with `propagate`, edges that continue a
     /// chosen edge tangentially are rounded with it, on the body as the rounds of the fillet leave it
@@ -430,16 +471,6 @@ impl FilletFeature {
         changed
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the fillet has as it is, to read or write: the size of every set by its index; per control,
     /// addressed by the index of its set and its own index, its size where it gives one, its rho where it gives one
     /// on a conic cross section (a share) and the fraction of a place inside an edge (a share), each kind for all
@@ -511,37 +542,6 @@ impl FilletFeature {
     pub fn with_propagation(mut self, propagation: Propagation) -> FilletFeature {
         self.propagation = propagation;
         self
-    }
-
-    /// The targets of all sets, set by set, then the references of the control places, set by set and control by
-    /// control: a vertex, or an edge and the vertex its fraction is measured from.
-    pub fn references(&self) -> Vec<&Reference> {
-        let targets = self.sets.iter().flat_map(|s| &s.targets);
-        let places = self.sets.iter().flat_map(|s| &s.controls).flat_map(|c| match &c.place {
-            ControlPlace::Vertex(v) => vec![v],
-            ControlPlace::Along { edge, from, .. } => std::iter::once(edge).chain(from).collect(),
-        });
-        targets.chain(places).collect()
-    }
-
-    /// Replaces the reference at `index` (in the order of [`FilletFeature::references`]).
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let (targets, controls): (Vec<_>, Vec<_>) =
-            self.sets.iter_mut().map(|s| (&mut s.targets, &mut s.controls)).unzip();
-        let places = controls.into_iter().flatten().flat_map(|c| match &mut c.place {
-            ControlPlace::Vertex(v) => vec![v],
-            ControlPlace::Along { edge, from, .. } => std::iter::once(edge).chain(from).collect(),
-        });
-        let slot = targets
-            .into_iter()
-            .flatten()
-            .chain(places)
-            .nth(index)
-            .unwrap_or_else(|| panic!("the fillet has no reference at {index}"));
-        *slot = reference;
     }
 
     /// The checks of the values of the controls (step 1 of [`FilletFeature::regenerate`]): at least one value per

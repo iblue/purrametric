@@ -10,6 +10,7 @@ use pm_topology::World;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::regeneration::Regeneration;
 
 /// The Faces of Bodies within a radius of chosen Edges, and of the Edges of chosen Faces, removed.
@@ -26,6 +27,11 @@ pub struct PipeCutFeature {
     faces: Vec<Reference>,
     radius: f64,
 }
+
+feature_accessors!(
+    /// The references: the Edges, then the Faces.
+    PipeCutFeature { edges, faces }
+);
 
 impl PipeCutFeature {
     /// The feature named `name` (e.g. Pipe Cut 1, drawn with [`crate::Part::new_feature_name`] for
@@ -61,16 +67,6 @@ impl PipeCutFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to the Edges, each resolved with [`crate::Need::Many`].
     pub fn edges(&self) -> &[Reference] {
         &self.edges
@@ -84,23 +80,6 @@ impl PipeCutFeature {
     /// The radius of the zone, in mm.
     pub fn radius(&self) -> f64 {
         self.radius
-    }
-
-    /// The references: the Edges, then the Faces.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.edges.iter().chain(&self.faces).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`PipeCutFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = match index.checked_sub(self.edges.len()) {
-            None => self.edges.get_mut(index),
-            Some(face) => self.faces.get_mut(face),
-        };
-        *slot.unwrap_or_else(|| panic!("the pipe cut feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

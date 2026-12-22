@@ -11,6 +11,7 @@ use pm_topology::{BodyId, BodyKind, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 
@@ -38,6 +39,11 @@ pub struct KnitFeature {
     result: KnitResult,
     tolerance: Option<f64>,
 }
+
+feature_accessors!(
+    /// The references: the sheets.
+    KnitFeature { sheets }
+);
 
 impl KnitFeature {
     /// The feature named `name` (e.g. Knit 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -94,16 +100,6 @@ impl KnitFeature {
         self
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to the sheets, each resolved with [`crate::Need::Many`] to bodies.
     pub fn sheets(&self) -> &[Reference] {
         &self.sheets
@@ -125,22 +121,6 @@ impl KnitFeature {
             Some(tolerance) => vec![(FeatureParameter::Tolerance, NumberSlot::length(tolerance))],
             None => Vec::new(),
         }
-    }
-
-    /// The references: the sheets.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.sheets.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`KnitFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .sheets
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the knit feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

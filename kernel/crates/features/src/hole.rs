@@ -27,6 +27,7 @@ use pm_trace::Module;
 use crate::copies::Creator;
 use crate::error::{FeatureError, HoleMeasure, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
@@ -138,6 +139,11 @@ struct Reach {
     far: f64,
 }
 
+feature_accessors!(
+    /// The references in this order: the locations, then the scope.
+    HoleFeature { locations, scope }
+);
+
 impl HoleFeature {
     /// Holes named `name` (e.g. Hole 1), not suppressed: at every point `locations` resolve to (points of sketches,
     /// each resolved with [`Need::Many`]), into the bodies `scope` resolves to. The axis of a hole runs against the
@@ -168,16 +174,6 @@ impl HoleFeature {
             scope,
             thread,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the holes have as they are, to read or write, in this order: the diameter of the bore, the depth of
@@ -270,29 +266,10 @@ impl HoleFeature {
         self.thread.as_ref()
     }
 
-    /// The references in this order: the locations, then the scope.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.locations.iter().chain(&self.scope).collect()
-    }
-
     /// What the holes do with their tools, the removal from the bodies of the scope, and the index of the first
     /// reference of the scope among [`HoleFeature::references`].
     pub(crate) fn tool_operation(&self) -> (ToolOperation, usize) {
         (ToolOperation::Remove(self.scope.clone()), self.locations.len())
-    }
-
-    /// Replaces reference number `index` in the order of [`HoleFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = self
-            .locations
-            .iter_mut()
-            .chain(&mut self.scope)
-            .nth(index)
-            .expect("the index of a reference is below their number");
-        *slot = reference;
     }
 
     /// Regenerates the holes:

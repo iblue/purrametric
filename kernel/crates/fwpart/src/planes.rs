@@ -322,15 +322,16 @@ impl Builder {
             .ok_or_else(|| unsupported("a plane through objects without three points that span it"))?
             .clone();
         let name = self.part.new_feature_name(Token::ConstructionPoint);
-        let mut start = PointFeature::new(
+        let start = PointFeature::new(
             name.clone(),
             PointDefinition::OnCurve {
                 curve: circle.clone(),
                 share: CURVE_START,
             },
         );
+        let mut start = Feature::Point(start);
         start.set_hidden(true);
-        if let Err(failure) = self.add(Feature::Point(start)) {
+        if let Err(failure) = self.add(start) {
             return Ok(Err(failure));
         }
         let definition = PlaneDefinition::NormalToLine {

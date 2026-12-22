@@ -286,9 +286,9 @@ impl Builder {
         let degree = f.driven_number("degree", OLD_PROJECTION_DEGREE, NumberKind::Count, values)?;
         let tolerance = f.driven_number("tolerance", OLD_PROJECTION_TOLERANCE, NumberKind::Length, values)?;
         let rebuild = ProjectCurveFeature::rebuild_within(degree.count(), tolerance.real());
-        let mut feature = ProjectCurveFeature::new(name, source, along, faces, sense).with_rebuild(Some(rebuild));
-        feature.set_hidden(!shown(f));
+        let feature = ProjectCurveFeature::new(name, source, along, faces, sense).with_rebuild(Some(rebuild));
         let mut feature = Feature::ProjectCurve(feature);
+        feature.set_hidden(!shown(f));
         let drivers = [
             degree.driver(FeatureParameter::Degree),
             tolerance.driver(FeatureParameter::Tolerance),
@@ -442,9 +442,9 @@ impl Builder {
                     .with_active(entry.get("disabled").and_then(Value::as_bool) != Some(true)),
             );
         }
-        let mut feature = EditCurveFeature::new(name, inputs, rebuild, moves, flatten_onto);
-        feature.set_hidden(!shown(f));
+        let feature = EditCurveFeature::new(name, inputs, rebuild, moves, flatten_onto);
         let mut feature = Feature::EditCurve(feature);
+        feature.set_hidden(!shown(f));
         feature.set_drivers(drivers);
         Ok(self.add(feature))
     }

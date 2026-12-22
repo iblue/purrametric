@@ -17,6 +17,7 @@ use pm_sketch::SketchError;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
 use crate::tool::{EdgeNames, profile_loops};
@@ -32,6 +33,11 @@ pub struct PlanarSurfaceFeature {
     header: FeatureHeader,
     boundary: Vec<Reference>,
 }
+
+feature_accessors!(
+    /// The references: the boundary.
+    PlanarSurfaceFeature { boundary }
+);
 
 impl PlanarSurfaceFeature {
     /// The kinds a reference of the boundary resolves to: regions and curves of sketches, edges of bodies and
@@ -78,36 +84,10 @@ impl PlanarSurfaceFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to what bounds the faces, each resolved with [`Need::Many`] to one of
     /// [`PlanarSurfaceFeature::KINDS`].
     pub fn boundary(&self) -> &[Reference] {
         &self.boundary
-    }
-
-    /// The references: the boundary.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.boundary.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`PlanarSurfaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .boundary
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the planar surface feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

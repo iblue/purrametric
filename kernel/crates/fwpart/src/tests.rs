@@ -1689,7 +1689,7 @@ fn an_old_projection_of_the_curves_of_a_sketch_lies_on_the_faces_it_names() {
     };
     assert!(matches!(feature.faces(), FaceScope::Chosen(faces) if faces.len() == 1));
     assert_eq!(
-        (feature.along(), feature.sense(), feature.is_hidden()),
+        (feature.along(), feature.sense(), feature.header().is_hidden()),
         (None, ProjectionSense::Both, false)
     );
     // The line moved up onto the top: one piece of 16 between its ends.
@@ -1722,7 +1722,7 @@ fn an_old_projection_of_the_curves_of_a_sketch_lies_on_the_faces_it_names() {
     let Feature::ProjectCurve(feature) = &translation.part.features()[3] else {
         panic!("a projection of curves");
     };
-    assert!(matches!(feature.faces(), FaceScope::Every) && feature.is_hidden());
+    assert!(matches!(feature.faces(), FaceScope::Every) && feature.header().is_hidden());
     assert_eq!(feature.sense(), ProjectionSense::Along);
 }
 
@@ -1886,7 +1886,7 @@ fn an_old_edit_of_a_curve_moves_the_control_points_of_its_entries_at_their_share
     let Feature::EditCurve(feature) = &translation.part.features()[1] else {
         panic!("an Edit Curve");
     };
-    assert!(feature.is_hidden());
+    assert!(feature.header().is_hidden());
     assert_eq!(feature.inputs().len(), 1);
     let rebuild = feature.rebuild();
     assert_eq!(

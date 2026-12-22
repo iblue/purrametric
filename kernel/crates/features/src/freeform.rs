@@ -24,6 +24,7 @@ use pm_topology::EdgeId;
 
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{Coordinate, FeatureParameter, NumberSlot};
 use crate::plane_choice::PlaneChoice;
 use crate::reference::{Located, Need};
@@ -52,6 +53,11 @@ pub enum FreeformFrame {
     Plane(PlaneChoice),
 }
 
+holds_references!(FreeformFrame:
+    FreeformFrame::World | FreeformFrame::Surface => [],
+    FreeformFrame::Plane(plane) => [plane],
+);
+
 /// An entry of a Freeform: control points of a net picked and moved together, with a falloff around them.
 ///
 /// Invariant: none beyond its fields; the space, the points and the radius are checked when the feature regenerates,
@@ -77,6 +83,8 @@ pub struct FreeformEntry {
     pub enabled: bool,
 }
 
+holds_references!(FreeformEntry { frame, symmetric });
+
 /// The condition asked for the Edges a reference resolves to.
 ///
 /// Invariant: none beyond its fields.
@@ -87,6 +95,8 @@ pub struct FreeformCondition {
     /// The order of continuity they keep to what lies beside them; none for free (open Edges only).
     pub condition: Option<Continuity>,
 }
+
+holds_references!(FreeformCondition { edge });
 
 /// Faces rebuilt as nets, their control points moved (see the module).
 ///
@@ -149,6 +159,12 @@ fn check_space(space: NetSpace) -> Result<(), ParameterError> {
     Ok(())
 }
 
+feature_accessors!(
+    /// The references, in the order of the fields: the Faces, the direction (where there is one), the Edges of the
+    /// conditions, then per entry the plane of its frame and the plane of its mirror (where they are references).
+    FreeformFeature { faces, direction, edges, edits }
+);
+
 impl FreeformFeature {
     /// The kinds of the planes of the frames and mirrors of the entries.
     pub const PLANE_KINDS: [EntityKind; 2] = PlaneChoice::KINDS;
@@ -202,16 +218,6 @@ impl FreeformFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to the Faces, each resolved with [`Need::Many`].
     pub fn faces(&self) -> &[Reference] {
         &self.faces
@@ -260,51 +266,6 @@ impl FreeformFeature {
             ));
         }
         numbers
-    }
-
-    /// The references, in the order of the fields: the Faces, the direction (where there is one), the Edges of the
-    /// conditions, then per entry the plane of its frame and the plane of its mirror (where they are references).
-    pub fn references(&self) -> Vec<&Reference> {
-        self.faces
-            .iter()
-            .chain(&self.direction)
-            .chain(self.edges.iter().map(|c| &c.edge))
-            .chain(self.edits.iter().flat_map(|e| {
-                let frame = match &e.frame {
-                    FreeformFrame::Plane(plane) => plane.reference(),
-                    FreeformFrame::World | FreeformFrame::Surface => None,
-                };
-                frame
-                    .into_iter()
-                    .chain(e.symmetric.as_ref().and_then(PlaneChoice::reference))
-            }))
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`FreeformFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let mut slots: Vec<&mut Reference> = self
-            .faces
-            .iter_mut()
-            .chain(&mut self.direction)
-            .chain(self.edges.iter_mut().map(|c| &mut c.edge))
-            .chain(self.edits.iter_mut().flat_map(|e| {
-                let frame = match &mut e.frame {
-                    FreeformFrame::Plane(plane) => plane.reference_mut(),
-                    FreeformFrame::World | FreeformFrame::Surface => None,
-                };
-                frame
-                    .into_iter()
-                    .chain(e.symmetric.as_mut().and_then(PlaneChoice::reference_mut))
-            }))
-            .collect();
-        let slot = slots
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the Freeform feature has no reference at {index}"));
-        **slot = reference;
     }
 
     /// Regenerates the feature:

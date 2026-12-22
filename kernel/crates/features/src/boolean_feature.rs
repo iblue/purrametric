@@ -7,6 +7,7 @@ use pm_topology::BodyId;
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::regeneration::Regeneration;
 
 /// What a boolean feature does with which bodies. The forms follow what the user means: in a union and an
@@ -28,6 +29,11 @@ pub enum BooleanSpec {
     Intersect(Vec<Reference>),
 }
 
+holds_references!(BooleanSpec:
+    BooleanSpec::Unite(bodies) | BooleanSpec::Intersect(bodies) => [bodies],
+    BooleanSpec::Subtract { targets, tools, .. } => [targets, tools],
+);
+
 /// A boolean of bodies of the part.
 ///
 /// Invariant: none beyond its fields; the counts of the bodies are checked when it regenerates.
@@ -36,6 +42,11 @@ pub struct BooleanFeature {
     header: FeatureHeader,
     spec: BooleanSpec,
 }
+
+feature_accessors!(
+    /// The references: the bodies, or first the targets, then the tools.
+    BooleanFeature { spec }
+);
 
 impl BooleanFeature {
     /// The feature named `name` with `spec`.
@@ -46,46 +57,9 @@ impl BooleanFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// What it does with which bodies.
     pub fn spec(&self) -> &BooleanSpec {
         &self.spec
-    }
-
-    /// The references: the bodies, or first the targets, then the tools.
-    pub fn references(&self) -> Vec<&Reference> {
-        match &self.spec {
-            BooleanSpec::Unite(bodies) | BooleanSpec::Intersect(bodies) => bodies.iter().collect(),
-            BooleanSpec::Subtract { targets, tools, .. } => targets.iter().chain(tools).collect(),
-        }
-    }
-
-    /// Replaces the reference at `index` (in the order of [`BooleanFeature::references`]).
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = match &mut self.spec {
-            BooleanSpec::Unite(bodies) | BooleanSpec::Intersect(bodies) => bodies.get_mut(index),
-            BooleanSpec::Subtract { targets, tools, .. } => {
-                let n = targets.len();
-                if index < n {
-                    targets.get_mut(index)
-                } else {
-                    tools.get_mut(index - n)
-                }
-            }
-        };
-        *slot.unwrap_or_else(|| panic!("the boolean has no reference at {index}")) = reference;
     }
 
     /// Regenerates the boolean:

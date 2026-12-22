@@ -14,6 +14,7 @@ use pm_topology::{BodyId, EdgeId, FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::local_face::{local_failure, solids_of};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
@@ -44,6 +45,11 @@ pub struct LipFeature {
     height: f64,
     propagate: bool,
 }
+
+feature_accessors!(
+    /// The references: the rim faces, then the edges.
+    LipFeature { rim, edges }
+);
 
 impl LipFeature {
     /// The feature named `name` (e.g. Lip 1, drawn with [`crate::Part::new_feature_name`] for [`Token::Lip`], one
@@ -95,16 +101,6 @@ impl LipFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write, in the order of their variants: the height, then the width.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         vec![
@@ -141,23 +137,6 @@ impl LipFeature {
     /// Whether the chain propagates through smooth vertices of the boundary of its rim.
     pub fn propagate(&self) -> bool {
         self.propagate
-    }
-
-    /// The references: the rim faces, then the edges.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.rim.iter().chain(&self.edges).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`LipFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = match index.checked_sub(self.rim.len()) {
-            None => self.rim.get_mut(index),
-            Some(edge) => self.edges.get_mut(edge),
-        };
-        *slot.unwrap_or_else(|| panic!("the lip feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

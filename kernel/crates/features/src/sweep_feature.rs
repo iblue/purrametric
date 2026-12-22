@@ -25,6 +25,7 @@ use crate::axis_choice::AxisChoice;
 use crate::curves::ChainFailure;
 use crate::error::{FeatureError, FeatureWarning, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
@@ -49,6 +50,12 @@ pub struct SweepFeature {
     result: ProfileResult,
     direction: Option<AxisChoice>,
 }
+
+feature_accessors!(
+    /// The references in this order: the profile, the entities of the path, the object of the direction, then the
+    /// scope of a solid.
+    SweepFeature { profile, path, direction, result }
+);
 
 impl SweepFeature {
     /// The kinds of objects the path takes: sketch entities, construction Curves and Edges.
@@ -95,16 +102,6 @@ impl SweepFeature {
         SweepFeature { direction, ..self }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the sweep has, to read or write: the angle of its twist, and the thicknesses of a wall
     /// ([`crate::ThinWall`]).
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
@@ -147,37 +144,6 @@ impl SweepFeature {
     /// None for the frame that does not turn about the path there. A segment in a plane or a helix keeps its own.
     pub fn direction(&self) -> Option<&AxisChoice> {
         self.direction.as_ref()
-    }
-
-    /// The references in this order: the profile, the entities of the path, the object of the direction, then the
-    /// scope of a solid.
-    pub fn references(&self) -> Vec<&Reference> {
-        let direction = self.direction.as_ref().and_then(AxisChoice::reference);
-        self.profile
-            .iter()
-            .chain(&self.path)
-            .chain(direction)
-            .chain(self.result.scope())
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`SweepFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let direction = self.direction.as_mut().and_then(AxisChoice::reference_mut);
-        let references: Vec<&mut Reference> = self
-            .profile
-            .iter_mut()
-            .chain(&mut self.path)
-            .chain(direction)
-            .chain(self.result.scope_mut())
-            .collect();
-        *references
-            .into_iter()
-            .nth(index)
-            .expect("the index of a reference is below their number") = reference;
     }
 
     /// Regenerates the sweep:

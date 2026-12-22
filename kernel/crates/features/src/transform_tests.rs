@@ -9,6 +9,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_topology::BodyId;
 
+use crate::held_references::HoldsReferences;
 use crate::prelude::*;
 use crate::tests::{block, body_reference, face_reference, sketch_on};
 use crate::{

@@ -15,6 +15,7 @@ use pm_sketch::EntityGeometry;
 use crate::curves::CurveEntry;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::Regeneration;
@@ -98,7 +99,6 @@ impl HelixSize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct HelixFeature {
     header: FeatureHeader,
-    hidden: bool,
     circle: Reference,
     size: HelixSize,
     taper: f64,
@@ -116,6 +116,11 @@ struct BaseCircle {
     /// The unit direction from the centre to where the start angle is counted from.
     x: Vec3,
 }
+
+feature_accessors!(
+    /// The references, in the order of the fields: the circle.
+    HelixFeature { circle }
+);
 
 impl HelixFeature {
     /// The kinds of objects the circle takes: an entity of a sketch (a circle or an arc of a planar sketch) or an edge
@@ -144,7 +149,6 @@ impl HelixFeature {
         );
         HelixFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             circle,
             size,
             taper,
@@ -152,16 +156,6 @@ impl HelixFeature {
             start_angle,
             reverse,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the helix has as it is, to read or write: the two of its pitch, its height and its revolutions its
@@ -185,17 +179,6 @@ impl HelixFeature {
         numbers.push((FeatureParameter::Taper, NumberSlot::angle(&mut self.taper)));
         numbers.push((FeatureParameter::StartAngle, NumberSlot::angle(&mut self.start_angle)));
         numbers
-    }
-
-    /// True if the curve is hidden: the views of the application do not show it. As for a plane, hiding changes no
-    /// state, so a hidden helix regenerates and a sweep can run along it as before.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the curve or shows it again.
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
     }
 
     /// The circle the helix starts on.
@@ -226,20 +209,6 @@ impl HelixFeature {
     /// True if the helix rises against the normal of its circle.
     pub fn is_reversed(&self) -> bool {
         self.reverse
-    }
-
-    /// The references, in the order of the fields: the circle.
-    pub fn references(&self) -> Vec<&Reference> {
-        vec![&self.circle]
-    }
-
-    /// Replaces reference number `index` in the order of [`HelixFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        assert_eq!(index, 0, "a helix feature has one reference, the circle");
-        self.circle = reference;
     }
 
     /// Regenerates the helix:

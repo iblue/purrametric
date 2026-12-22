@@ -23,6 +23,7 @@ use pm_numerics::Transform;
 
 use crate::error::{FeatureError, OperationKind};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::regeneration::Regeneration;
 use crate::transform::image_failure;
 
@@ -60,6 +61,11 @@ pub struct ImportFeature {
     motion: Option<Transform>,
 }
 
+feature_accessors!(
+    /// None: an import takes nothing of the model.
+    ImportFeature {}
+);
+
 impl ImportFeature {
     /// An import feature named `name` (e.g. Import 1, drawn with [`crate::Part::new_feature_name`]) of the STEP file
     /// `file` with the content `text`, not suppressed.
@@ -90,16 +96,6 @@ impl ImportFeature {
             text,
             motion: None,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The name of the file the text was read from.

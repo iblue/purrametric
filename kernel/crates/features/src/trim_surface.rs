@@ -13,6 +13,7 @@ use pm_topology::{BodyId, BodyKind, FaceId, Facing, World};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{HoldsReferences, feature_accessors, holds_references};
 use crate::plane_choice::{ChosenPlane, PlaneChoice};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
@@ -27,6 +28,11 @@ pub enum TrimTool {
     /// to.
     Plane(PlaneChoice),
 }
+
+holds_references!(TrimTool:
+    TrimTool::Bodies(bodies) => [bodies],
+    TrimTool::Plane(plane) => [plane],
+);
 
 /// Which pieces of a trimmed sheet, or which part of a cut solid, remain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +58,8 @@ pub(crate) struct AtTool {
     keep: TrimKeep,
 }
 
+holds_references!(AtTool { tool, targets });
+
 impl AtTool {
     /// The bodies `targets` trimmed at `tool`, `keep` remaining.
     pub(crate) fn new(targets: Vec<Reference>, tool: TrimTool, keep: TrimKeep) -> AtTool {
@@ -71,37 +79,6 @@ impl AtTool {
     /// What of them remains.
     pub(crate) fn keep(&self) -> TrimKeep {
         self.keep
-    }
-
-    /// The references of the tool: its bodies, or the face or construction plane of [`PlaneChoice::On`].
-    fn tool_references(&self) -> Vec<&Reference> {
-        match &self.tool {
-            TrimTool::Bodies(bodies) => bodies.iter().collect(),
-            TrimTool::Plane(plane) => plane.reference().into_iter().collect(),
-        }
-    }
-
-    /// The references: those of the tool (its bodies, or the face or construction plane of [`PlaneChoice::On`]), then
-    /// the bodies to trim.
-    pub(crate) fn references(&self) -> Vec<&Reference> {
-        self.tool_references().into_iter().chain(&self.targets).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`AtTool::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let of_tool = self.tool_references().len();
-        let slot = if index < of_tool {
-            match &mut self.tool {
-                TrimTool::Bodies(bodies) => bodies.get_mut(index),
-                TrimTool::Plane(plane) => plane.reference_mut(),
-            }
-        } else {
-            self.targets.get_mut(index - of_tool)
-        };
-        *slot.unwrap_or_else(|| panic!("the trim has no reference at {index}")) = reference;
     }
 
     /// Regenerates the trim of bodies of the kind `kind`, sheets for Trim Surface, solids for Cut With Surface:
@@ -134,7 +111,7 @@ impl AtTool {
     /// The resolutions; per body a copy of every body of the tool, or a sheet of one face, a boolean per tool, and a
     /// pass over the edges or faces of the body before and after it.
     pub(crate) fn regenerate(&self, ctx: &mut Regeneration<'_>, kind: BodyKind) -> Result<(), FeatureError> {
-        let of_tool = self.tool_references().len();
+        let of_tool = self.tool.references().len();
         let tool = match &self.tool {
             TrimTool::Bodies(_) => {
                 let bodies = ctx.resolve_bodies(0..of_tool)?;
@@ -268,6 +245,12 @@ pub struct TrimSurfaceFeature {
     trim: AtTool,
 }
 
+feature_accessors!(
+    /// The references: those of the tool (its bodies, or the face or construction plane of [`PlaneChoice::On`]), then
+    /// the sheets to trim.
+    TrimSurfaceFeature { trim }
+);
+
 impl TrimSurfaceFeature {
     /// The feature named `name` (e.g. TrimSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
     ///
@@ -299,16 +282,6 @@ impl TrimSurfaceFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The sheets to trim.
     pub fn targets(&self) -> &[Reference] {
         self.trim.targets()
@@ -322,20 +295,6 @@ impl TrimSurfaceFeature {
     /// Which pieces of them remain.
     pub fn keep(&self) -> TrimKeep {
         self.trim.keep()
-    }
-
-    /// The references: those of the tool (its bodies, or the face or construction plane of [`PlaneChoice::On`]), then
-    /// the sheets to trim.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.trim.references()
-    }
-
-    /// Replaces reference number `index` in the order of [`TrimSurfaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        self.trim.set_reference(index, reference);
     }
 
     /// Regenerates the trim by the steps of [`AtTool::regenerate`], of sheets: a sheet keeps the pieces in front of

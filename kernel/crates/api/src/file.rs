@@ -3899,7 +3899,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
                 drivers: drivers_file(feature),
-                hidden: f.is_hidden(),
+                hidden: feature.is_hidden(),
                 placement: choice_file(choice, table),
                 flip: *flip,
                 sketch: sketch_file(f.sketch(), table),
@@ -3908,14 +3908,14 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
                 drivers: drivers_file(feature),
-                hidden: f.is_hidden(),
+                hidden: feature.is_hidden(),
                 sketch: sketch_file(f.sketch(), table),
             },
             SketchPlacement::Faces { faces, origin } => FeatureFile::SurfaceSketch {
                 name: table.name(f.header().name()),
                 suppressed: f.header().is_suppressed(),
                 drivers: drivers_file(feature),
-                hidden: f.is_hidden(),
+                hidden: feature.is_hidden(),
                 faces: faces.iter().map(|r| reference(r, table)).collect(),
                 origin: surface_place_file(origin),
                 sketch: sketch_file(f.sketch(), table),
@@ -3925,7 +3925,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
-            hidden: f.is_hidden(),
+            hidden: feature.is_hidden(),
             source: reference(f.source(), table),
             result: match f.result() {
                 SketchResult::Move => SketchResultFile::Move,
@@ -4165,7 +4165,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
-            hidden: f.is_hidden(),
+            hidden: feature.is_hidden(),
             definition: definition_file(f.definition(), table),
             flip: f.flip(),
         },
@@ -4173,7 +4173,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
-            hidden: f.is_hidden(),
+            hidden: feature.is_hidden(),
             definition: match f.definition() {
                 PointDefinition::OnCurve { curve, share } => PointDefinitionFile::OnCurve {
                     curve: reference_file(curve, table),
@@ -4185,7 +4185,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
-            hidden: f.is_hidden(),
+            hidden: feature.is_hidden(),
             circle: reference_file(f.circle(), table),
             size: match f.size() {
                 HelixSize::PitchRevolutions { pitch, revolutions } => {
@@ -4205,7 +4205,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
-            hidden: f.is_hidden(),
+            hidden: feature.is_hidden(),
             source: f.source().iter().map(|r| reference_file(r, table)).collect(),
             along: f.along().map(|choice| choice_file(choice, table)),
             faces: match f.faces() {
@@ -4225,7 +4225,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             drivers: drivers_file(feature),
-            hidden: f.is_hidden(),
+            hidden: feature.is_hidden(),
             inputs: f.inputs().iter().map(|r| reference_file(r, table)).collect(),
             rebuild: RebuildFile::of(f.rebuild()),
             moves: f.moves().iter().map(|m| ControlMoveFile::of(m, table)).collect(),
@@ -6050,18 +6050,20 @@ impl<'f> NameReader<'f> {
                 let name = self.at(*name)?;
                 let placement = self.choice(placement)?;
                 let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Plane)?;
-                let mut feature = SketchFeature::new(name, placement, *flip, sketch);
+                let feature = SketchFeature::new(name, placement, *flip, sketch);
+                let mut feature = Feature::Sketch(feature);
                 feature.set_hidden(*hidden);
-                Feature::Sketch(feature)
+                feature
             }
             FeatureFile::SpatialSketch {
                 name, hidden, sketch, ..
             } => {
                 let name = self.at(*name)?;
                 let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Space)?;
-                let mut feature = SketchFeature::spatial(name, sketch);
+                let feature = SketchFeature::spatial(name, sketch);
+                let mut feature = Feature::Sketch(feature);
                 feature.set_hidden(*hidden);
-                Feature::Sketch(feature)
+                feature
             }
             FeatureFile::SurfaceSketch {
                 name,
@@ -6074,9 +6076,10 @@ impl<'f> NameReader<'f> {
                 let name = self.at(*name)?;
                 let (faces, origin) = self.faces_placement(&name, faces, origin)?;
                 let sketch = self.sketch(name.clone(), sketch, SketchKindFile::Faces)?;
-                let mut feature = SketchFeature::placed(name, SketchPlacement::Faces { faces, origin }, sketch);
+                let feature = SketchFeature::placed(name, SketchPlacement::Faces { faces, origin }, sketch);
+                let mut feature = Feature::Sketch(feature);
                 feature.set_hidden(*hidden);
-                Feature::Sketch(feature)
+                feature
             }
             FeatureFile::TransformSketch {
                 name,
@@ -6145,16 +6148,17 @@ impl<'f> NameReader<'f> {
                     axis: motion.axis.coordinate(),
                     angle: motion.angle,
                 };
-                let mut feature = TransformSketchFeature::new(name, source, result, placement, origin, axes, motion);
-                if feature.makes_sketch() {
+                let feature = TransformSketchFeature::new(name, source, result, placement, origin, axes, motion);
+                let mut feature = Feature::TransformSketch(feature);
+                if feature.is_hideable() {
                     feature.set_hidden(*hidden);
                 } else if *hidden {
                     return Err(Refusal::BadRequest(format!(
                         "the Transform Sketch {} moves its sketch and has nothing of its own to hide",
-                        feature.header().name().to_text()
+                        feature.name().to_text()
                     )));
                 }
-                Feature::TransformSketch(feature)
+                feature
             }
             FeatureFile::Extrude {
                 name,
@@ -6416,9 +6420,10 @@ impl<'f> NameReader<'f> {
                 ..
             } => {
                 let definition = self.definition(definition)?;
-                let mut feature = PlaneFeature::new(self.at(*name)?, definition, *flip);
+                let feature = PlaneFeature::new(self.at(*name)?, definition, *flip);
+                let mut feature = Feature::Plane(feature);
                 feature.set_hidden(*hidden);
-                Feature::Plane(feature)
+                feature
             }
             FeatureFile::Point {
                 name,
@@ -6432,9 +6437,10 @@ impl<'f> NameReader<'f> {
                         share: *share,
                     },
                 };
-                let mut feature = PointFeature::new(self.at(*name)?, definition);
+                let feature = PointFeature::new(self.at(*name)?, definition);
+                let mut feature = Feature::Point(feature);
                 feature.set_hidden(*hidden);
-                Feature::Point(feature)
+                feature
             }
             FeatureFile::Helix {
                 name,
@@ -6461,7 +6467,7 @@ impl<'f> NameReader<'f> {
                         "the start angle {start_angle} of a helix of the file"
                     )));
                 }
-                let mut feature = HelixFeature::new(
+                let feature = HelixFeature::new(
                     self.at(*name)?,
                     self.reference(circle)?,
                     size,
@@ -6470,8 +6476,9 @@ impl<'f> NameReader<'f> {
                     *start_angle,
                     *reverse,
                 );
+                let mut feature = Feature::Helix(feature);
                 feature.set_hidden(*hidden);
-                Feature::Helix(feature)
+                feature
             }
             FeatureFile::ProjectCurve {
                 name,
@@ -6512,10 +6519,11 @@ impl<'f> NameReader<'f> {
                         ))
                     })
                     .transpose()?;
-                let mut feature =
+                let feature =
                     ProjectCurveFeature::new(self.at(*name)?, source, along, faces, sense).with_rebuild(rebuild);
+                let mut feature = Feature::ProjectCurve(feature);
                 feature.set_hidden(*hidden);
-                Feature::ProjectCurve(feature)
+                feature
             }
             FeatureFile::EditCurve {
                 name,
@@ -6532,10 +6540,11 @@ impl<'f> NameReader<'f> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let moves = moves.iter().map(|m| self.control_move(m)).collect::<Result<_, _>>()?;
                 let flatten_onto = flatten_onto.as_ref().map(|choice| self.choice(choice)).transpose()?;
-                let mut feature =
+                let feature =
                     EditCurveFeature::new(self.at(*name)?, inputs, rebuild.rebuild()?, moves, flatten_onto);
+                let mut feature = Feature::EditCurve(feature);
                 feature.set_hidden(*hidden);
-                Feature::EditCurve(feature)
+                feature
             }
             FeatureFile::Mirror {
                 name,

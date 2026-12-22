@@ -12,6 +12,7 @@ use pm_topology::{BodyId, FaceId};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::local_face::{offset_failure, solids_of};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
@@ -40,6 +41,11 @@ pub struct HollowFeature {
     thickness: f64,
     side: HollowSide,
 }
+
+feature_accessors!(
+    /// The references: the faces, then the bodies.
+    HollowFeature { faces, bodies }
+);
 
 impl HollowFeature {
     /// The feature named `name` (e.g. Hollow 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -89,16 +95,6 @@ impl HollowFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write: the thickness of the walls.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         vec![(FeatureParameter::Thickness, NumberSlot::length(&mut self.thickness))]
@@ -122,25 +118,6 @@ impl HollowFeature {
     /// On which side of the faces the walls lie.
     pub fn side(&self) -> HollowSide {
         self.side
-    }
-
-    /// The references: the faces, then the bodies.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.faces.iter().chain(&self.bodies).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`HollowFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let faces = self.faces.len();
-        let slot = if index < faces {
-            self.faces.get_mut(index)
-        } else {
-            self.bodies.get_mut(index - faces)
-        };
-        *slot.unwrap_or_else(|| panic!("the hollow feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

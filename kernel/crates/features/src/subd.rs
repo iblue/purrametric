@@ -29,6 +29,7 @@ use crate::CopyOf;
 use crate::curves::ChainFailure;
 use crate::error::{FeatureError, OperationKind};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::subd_geometry::{SUBD_CURVE_KINDS, SurfaceTargets};
@@ -126,6 +127,8 @@ pub struct SubdMatch {
     pub continuity: MatchContinuity,
 }
 
+holds_references!(SubdMatch { target });
+
 /// A control cage converted into bodies.
 ///
 /// Invariant: `cage` meets its invariants ([`Cage::check`]): the application checks a cage it reads from a file and
@@ -142,6 +145,11 @@ pub struct SubdFeature {
     faces: SubdFaces,
     matches: Vec<SubdMatch>,
 }
+
+feature_accessors!(
+    /// The references of the feature: the targets of its matches, those of the first match first.
+    SubdFeature { matches }
+);
 
 impl SubdFeature {
     /// A Subd feature named `name` (e.g. Subd 1, drawn with [`crate::Part::new_feature_name`]) with the cage `cage`
@@ -189,16 +197,6 @@ impl SubdFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The cage.
     pub fn cage(&self) -> &Arc<Cage> {
         &self.cage
@@ -220,27 +218,6 @@ impl SubdFeature {
     /// `cage` meets its invariants ([`Cage::check`]).
     pub fn with_cage(&self, cage: Arc<Cage>) -> SubdFeature {
         SubdFeature { cage, ..self.clone() }
-    }
-
-    /// The references of the feature: the targets of its matches, those of the first match first.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.matches.iter().flat_map(|m| &m.target).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`SubdFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let mut rest = index;
-        for stored in &mut self.matches {
-            if rest < stored.target.len() {
-                stored.target[rest] = reference;
-                return;
-            }
-            rest -= stored.target.len();
-        }
-        panic!("the Subd feature has no reference at {index} beyond its matches");
     }
 
     /// The feature with its cage moved by `motion`, a rigid motion or a reflection ([`Cage::moved`]): the position of

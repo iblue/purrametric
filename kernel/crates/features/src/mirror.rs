@@ -2,12 +2,13 @@
 //! (e.g. united with their originals), or of features, regenerated again in the mirror image ([`crate::Seed`]). Every face of an image is named after the
 //! face it is the image of.
 
-use pm_naming::{Name, Reference};
+use pm_naming::Name;
 use pm_numerics::Transform;
 
 use crate::copies::CopyOf;
 use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::plane_choice::PlaneChoice;
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
@@ -28,6 +29,12 @@ pub struct MirrorFeature {
     seed: Seed,
     propagate: bool,
 }
+
+feature_accessors!(
+    /// The references: the face or construction plane of [`PlaneChoice::On`], then those of the seed
+    /// (the bodies and the scope of their operation, or the planes).
+    MirrorFeature { plane, seed }
+);
 
 impl MirrorFeature {
     /// The feature named `name` (e.g. Mirror 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -55,7 +62,7 @@ impl MirrorFeature {
     /// let mirror = MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, false);
     /// assert_eq!(mirror.header().name(), &name);
     /// assert_eq!(mirror.plane(), &PlaneChoice::Base(BasePlane::Right));
-    /// assert!(mirror.seed().references().is_empty());
+    /// assert!(mirror.references().is_empty());
     /// ```
     pub fn new(name: Name, plane: PlaneChoice, seed: Seed, propagate: bool) -> MirrorFeature {
         MirrorFeature {
@@ -71,16 +78,6 @@ impl MirrorFeature {
         self.propagate
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The mirror plane.
     pub fn plane(&self) -> &PlaneChoice {
         &self.plane
@@ -89,37 +86,6 @@ impl MirrorFeature {
     /// What to mirror.
     pub fn seed(&self) -> &Seed {
         &self.seed
-    }
-
-    /// The references: the face or construction plane of [`PlaneChoice::On`], then those of the seed
-    /// ([`Seed::references`]).
-    pub fn references(&self) -> Vec<&Reference> {
-        self.plane
-            .reference()
-            .into_iter()
-            .chain(self.seed.references())
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`MirrorFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let body = match self.plane.reference_mut() {
-            Some(plane) if index == 0 => {
-                *plane = reference;
-                return;
-            }
-            Some(_) => index - 1,
-            None => index,
-        };
-        *self
-            .seed
-            .references_mut()
-            .into_iter()
-            .nth(body)
-            .unwrap_or_else(|| panic!("the mirror has no reference at {index}")) = reference;
     }
 
     /// Regenerates the mirror:

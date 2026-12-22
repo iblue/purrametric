@@ -26,6 +26,7 @@ use pm_sketch::SketchError;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -41,6 +42,8 @@ pub struct MeowBoundary {
     /// The continuity with the face beside the piece; above G0 it holds only along a boundary edge of a sheet.
     pub continuity: Continuity,
 }
+
+holds_references!(MeowBoundary { piece });
 
 /// A meowNURBS fill through chosen edges and curves.
 ///
@@ -58,6 +61,11 @@ pub struct MeowNurbsFeature {
     strength: f64,
     fairing: Fairing,
 }
+
+feature_accessors!(
+    /// The references: the pieces of the boundary, then the guides.
+    MeowNurbsFeature { boundary, guides }
+);
 
 impl MeowNurbsFeature {
     /// The kinds a reference of the boundary or of a guide resolves to: curves of sketches, pieces of them, edges of
@@ -138,16 +146,6 @@ impl MeowNurbsFeature {
         self.fairing
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write: the strength of the fairing, a share.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         vec![(
@@ -169,27 +167,6 @@ impl MeowNurbsFeature {
     /// How strongly the guides draw the fill, 0 to 1.
     pub fn strength(&self) -> f64 {
         self.strength
-    }
-
-    /// The references: the pieces of the boundary, then the guides.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.boundary.iter().map(|b| &b.piece).chain(&self.guides).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`MeowNurbsFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let pieces = self.boundary.len();
-        let slot = match index.checked_sub(pieces) {
-            None => &mut self.boundary[index].piece,
-            Some(guide) => self
-                .guides
-                .get_mut(guide)
-                .unwrap_or_else(|| panic!("the meowNURBS feature has no reference at {index}")),
-        };
-        *slot = reference;
     }
 
     /// Regenerates the feature:

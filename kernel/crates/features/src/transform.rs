@@ -14,6 +14,7 @@ use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::{CopyOf, copy_threads, image};
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{Coordinate, FeatureParameter, NumberSlot};
 use crate::plane_choice::PointChoice;
 use crate::reference::Need;
@@ -64,32 +65,14 @@ pub enum Motion {
     },
 }
 
+holds_references!(Motion:
+    Motion::Translate(_) => [],
+    Motion::Along { direction: axis, .. } | Motion::Rotate { axis, .. } => [axis],
+    Motion::Between { from, to } => [from, to],
+    Motion::Scale { centre, .. } => [centre],
+);
+
 impl Motion {
-    /// The references of the motion, in their order: the object of the direction or of the axis if it is no base axis,
-    /// or the points that are no origin; none for a vector.
-    pub fn references(&self) -> Vec<&Reference> {
-        match self {
-            Motion::Translate(_) => Vec::new(),
-            Motion::Along { direction: axis, .. } | Motion::Rotate { axis, .. } => {
-                axis.reference().into_iter().collect()
-            }
-            Motion::Between { from, to } => from.reference().into_iter().chain(to.reference()).collect(),
-            Motion::Scale { centre, .. } => centre.reference().into_iter().collect(),
-        }
-    }
-
-    /// The references of the motion to write, in the order of [`Motion::references`].
-    fn references_mut(&mut self) -> Vec<&mut Reference> {
-        match self {
-            Motion::Translate(_) => Vec::new(),
-            Motion::Along { direction: axis, .. } | Motion::Rotate { axis, .. } => {
-                axis.reference_mut().into_iter().collect()
-            }
-            Motion::Between { from, to } => from.reference_mut().into_iter().chain(to.reference_mut()).collect(),
-            Motion::Scale { centre, .. } => centre.reference_mut().into_iter().collect(),
-        }
-    }
-
     /// The similarity in the input of `ctx`, its references from number `first` of the feature on, each resolved with
     /// [`Need::One`]:
     ///
@@ -223,6 +206,12 @@ pub struct TransformFeature {
     copy: bool,
 }
 
+feature_accessors!(
+    /// The references: the bodies, then those of the motion: the object of its direction or axis, or its points; a base
+    /// axis and the origin have none.
+    TransformFeature { bodies, motion }
+);
+
 impl TransformFeature {
     /// The feature named `name` (e.g. Transform 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
     ///
@@ -255,16 +244,6 @@ impl TransformFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to the bodies to move, each resolved with [`Need::Many`] (the pieces of a body split later go
     /// together).
     pub fn bodies(&self) -> &[Reference] {
@@ -279,25 +258,6 @@ impl TransformFeature {
     /// Whether the bodies stay and their images are copies.
     pub fn copy(&self) -> bool {
         self.copy
-    }
-
-    /// The references: the bodies, then those of the motion ([`Motion::references`]).
-    pub fn references(&self) -> Vec<&Reference> {
-        self.bodies.iter().chain(self.motion.references()).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`TransformFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = self
-            .bodies
-            .iter_mut()
-            .chain(self.motion.references_mut())
-            .nth(index)
-            .unwrap_or_else(|| panic!("the transform has no reference at {index}"));
-        *slot = reference;
     }
 
     /// The numbers the transform has as it is, to read or write: the coordinates of the vector of a translation, the

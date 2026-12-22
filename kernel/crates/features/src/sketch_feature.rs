@@ -11,6 +11,7 @@ use pm_topology::FaceId;
 
 use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
+use crate::held_references::{HoldsReferences, feature_accessors, holds_references};
 use crate::plane_choice::PlaneChoice;
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, resolve_parameter};
@@ -43,26 +44,13 @@ pub enum SketchPlacement {
     },
 }
 
+holds_references!(SketchPlacement:
+    SketchPlacement::Plane { choice, .. } => [choice],
+    SketchPlacement::Space => [],
+    SketchPlacement::Faces { faces, .. } => [faces],
+);
+
 impl SketchPlacement {
-    /// The references of the placement: the face or construction plane of [`PlaneChoice::On`], the Faces of a Surface
-    /// Sketch; none for a base plane and the space.
-    pub fn references(&self) -> Vec<&Reference> {
-        match self {
-            SketchPlacement::Plane { choice, .. } => choice.reference().into_iter().collect(),
-            SketchPlacement::Space => Vec::new(),
-            SketchPlacement::Faces { faces, .. } => faces.iter().collect(),
-        }
-    }
-
-    /// The references to write, when they are refreshed, in the order of [`SketchPlacement::references`].
-    fn references_mut(&mut self) -> Vec<&mut Reference> {
-        match self {
-            SketchPlacement::Plane { choice, .. } => choice.reference_mut().into_iter().collect(),
-            SketchPlacement::Space => Vec::new(),
-            SketchPlacement::Faces { faces, .. } => faces.iter_mut().collect(),
-        }
-    }
-
     /// The space of the sketch it places: planar in a plane and on Faces, spatial in the space.
     pub fn space(&self) -> SketchSpace {
         match self {
@@ -89,10 +77,15 @@ impl SketchPlacement {
 #[derive(Clone, Debug)]
 pub struct SketchFeature {
     header: FeatureHeader,
-    hidden: bool,
     placement: SketchPlacement,
     sketch: Arc<Sketch>,
 }
+
+feature_accessors!(
+    /// The references: those of the placement (its plane or its Faces), then the sources of the derivations
+    /// of the sketch ([`Sketch::sources`]).
+    SketchFeature { placement, sketch }
+);
 
 impl SketchFeature {
     /// A sketch feature named `name` (e.g. Sketch 1, drawn with [`crate::Part::new_feature_name`]), not suppressed
@@ -150,32 +143,9 @@ impl SketchFeature {
         }
         SketchFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             placement,
             sketch: Arc::new(sketch),
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
-    /// True if the sketch is hidden: the views of the application do not show it. Fills a gap: hiding is a setting
-    /// of the part the user saves with it, like suppressing, but it changes no state, so a hidden sketch regenerates
-    /// and its regions can be extruded as before.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the sketch or shows it again.
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
     }
 
     /// Where the sketch lies.
@@ -199,30 +169,6 @@ impl SketchFeature {
             self.header.name().to_text()
         );
         self.sketch = sketch;
-    }
-
-    /// The references: those of the placement ([`SketchPlacement::references`]), then the sources of the derivations
-    /// of the sketch ([`Sketch::sources`]).
-    pub fn references(&self) -> Vec<&Reference> {
-        self.placement
-            .references()
-            .into_iter()
-            .chain(self.sketch.sources())
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`SketchFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let mut placement = self.placement.references_mut();
-        let count = placement.len();
-        if let Some(slot) = placement.get_mut(index) {
-            **slot = reference;
-            return;
-        }
-        Arc::make_mut(&mut self.sketch).set_source(index - count, reference);
     }
 
     /// Regenerates the sketch:

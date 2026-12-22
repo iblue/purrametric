@@ -13,6 +13,7 @@ use pm_oriented_geometry::prelude::*;
 
 use crate::axis_choice::{AxisChoice, BaseAxis};
 use crate::error::{FeatureError, ParameterError};
+use crate::held_references::holds_references;
 use crate::reference::{Located, Resolution};
 use crate::state::State;
 
@@ -359,6 +360,11 @@ pub enum PointChoice {
     On(Reference),
 }
 
+holds_references!(PointChoice:
+    PointChoice::Origin => [],
+    PointChoice::On(reference) => [reference],
+);
+
 impl PointChoice {
     /// The kinds of objects [`PointChoice::On`] takes.
     pub const KINDS: [EntityKind; 4] = [
@@ -370,14 +376,6 @@ impl PointChoice {
 
     /// The reference of [`PointChoice::On`]; none for the origin.
     pub fn reference(&self) -> Option<&Reference> {
-        match self {
-            PointChoice::Origin => None,
-            PointChoice::On(reference) => Some(reference),
-        }
-    }
-
-    /// The reference of [`PointChoice::On`] to write, when it is refreshed; none for the origin.
-    pub(crate) fn reference_mut(&mut self) -> Option<&mut Reference> {
         match self {
             PointChoice::Origin => None,
             PointChoice::On(reference) => Some(reference),
@@ -428,20 +426,17 @@ pub enum PlaneChoice {
     On(Reference),
 }
 
+holds_references!(PlaneChoice:
+    PlaneChoice::Base(_) => [],
+    PlaneChoice::On(reference) => [reference],
+);
+
 impl PlaneChoice {
     /// The kinds of objects [`PlaneChoice::On`] takes.
     pub const KINDS: [EntityKind; 2] = [EntityKind::Face, EntityKind::Plane];
 
     /// The reference of [`PlaneChoice::On`]; none for a base plane.
     pub fn reference(&self) -> Option<&Reference> {
-        match self {
-            PlaneChoice::Base(_) => None,
-            PlaneChoice::On(reference) => Some(reference),
-        }
-    }
-
-    /// The reference of [`PlaneChoice::On`] to write, when it is refreshed; none for a base plane.
-    pub(crate) fn reference_mut(&mut self) -> Option<&mut Reference> {
         match self {
             PlaneChoice::Base(_) => None,
             PlaneChoice::On(reference) => Some(reference),

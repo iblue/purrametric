@@ -25,6 +25,7 @@ use pm_sketch::{CopyLoss, FacesLaidFlat, Sketch, SketchContent, SketchError, Ske
 
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::{Feature, FeatureHeader};
+use crate::held_references::{HoldsReferences, feature_accessors, holds_references};
 use crate::parameter::{Coordinate, FeatureParameter, NumberSlot};
 use crate::plane_choice::{PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
@@ -44,6 +45,11 @@ pub enum SketchResult {
     /// A linked copy, named after the feature: the content of the source as the input has it, at every regeneration.
     Link,
 }
+
+holds_references!(SketchResult:
+    SketchResult::Move | SketchResult::Link => [],
+    SketchResult::Copy(sketch) => [sketch],
+);
 
 /// Where a copy lies before the motion: the frame F₀ the motion starts from.
 ///
@@ -71,6 +77,12 @@ pub enum TransformPlacement {
     Space,
 }
 
+holds_references!(TransformPlacement:
+    TransformPlacement::Source | TransformPlacement::Space => [],
+    TransformPlacement::Plane { choice, .. } => [choice],
+    TransformPlacement::Faces { faces, .. } => [faces],
+);
+
 impl TransformPlacement {
     /// The placement as a sketch feature has it, for one that is no [`TransformPlacement::Source`].
     fn as_sketch(&self) -> Option<SketchPlacement> {
@@ -85,24 +97,6 @@ impl TransformPlacement {
                 origin: *origin,
             }),
             TransformPlacement::Space => Some(SketchPlacement::Space),
-        }
-    }
-
-    /// The references: the face or construction plane of a plane, the Faces; none where the source lies and in space.
-    fn references(&self) -> Vec<&Reference> {
-        match self {
-            TransformPlacement::Source | TransformPlacement::Space => Vec::new(),
-            TransformPlacement::Plane { choice, .. } => choice.reference().into_iter().collect(),
-            TransformPlacement::Faces { faces, .. } => faces.iter().collect(),
-        }
-    }
-
-    /// The references to write, when they are refreshed, in the order of [`TransformPlacement::references`].
-    fn references_mut(&mut self) -> Vec<&mut Reference> {
-        match self {
-            TransformPlacement::Source | TransformPlacement::Space => Vec::new(),
-            TransformPlacement::Plane { choice, .. } => choice.reference_mut().into_iter().collect(),
-            TransformPlacement::Faces { faces, .. } => faces.iter_mut().collect(),
         }
     }
 }
@@ -195,7 +189,6 @@ impl SketchMotion {
 #[derive(Clone, Debug)]
 pub struct TransformSketchFeature {
     header: FeatureHeader,
-    hidden: bool,
     source: Reference,
     result: SketchResult,
     placement: TransformPlacement,
@@ -203,6 +196,12 @@ pub struct TransformSketchFeature {
     axes: MotionAxes,
     motion: SketchMotion,
 }
+
+feature_accessors!(
+    /// The references: the source, those of the placement, the point of the origin, then the sources of the
+    /// derivations of a copy ([`Sketch::sources`]).
+    TransformSketchFeature { source, placement, origin, result }
+);
 
 impl TransformSketchFeature {
     /// The Transform Sketch named `name` (e.g. TransformSketch 1, drawn with [`crate::Part::new_feature_name`]), not
@@ -257,7 +256,6 @@ impl TransformSketchFeature {
         }
         TransformSketchFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             source,
             result,
             placement,
@@ -265,34 +263,6 @@ impl TransformSketchFeature {
             axes,
             motion,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
-    /// True if the copy is hidden: the views do not show it; it regenerates and its regions can be used as before.
-    /// False for a move, which shows nothing of its own.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the copy or shows it again.
-    ///
-    /// # Preconditions
-    /// The feature makes a copy or a linked copy ([`TransformSketchFeature::makes_sketch`]).
-    pub fn set_hidden(&mut self, hidden: bool) {
-        assert!(
-            self.makes_sketch(),
-            "a move of a sketch shows nothing of its own to hide"
-        );
-        self.hidden = hidden;
     }
 
     /// Whether the feature makes a sketch of its own, named after it: a copy or a linked copy; not a move.
@@ -353,37 +323,6 @@ impl TransformSketchFeature {
             self.header.name().to_text()
         );
         *copy = sketch;
-    }
-
-    /// The references: the source, those of the placement, the point of the origin, then the sources of the
-    /// derivations of a copy ([`Sketch::sources`]).
-    pub fn references(&self) -> Vec<&Reference> {
-        std::iter::once(&self.source)
-            .chain(self.placement.references())
-            .chain(self.origin.as_ref().and_then(PointChoice::reference))
-            .chain(self.copy().into_iter().flat_map(|sketch| sketch.sources()))
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`TransformSketchFeature::references`], when it is
-    /// refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let mut own: Vec<&mut Reference> = std::iter::once(&mut self.source)
-            .chain(self.placement.references_mut())
-            .chain(self.origin.as_mut().and_then(PointChoice::reference_mut))
-            .collect();
-        let count = own.len();
-        if let Some(slot) = own.get_mut(index) {
-            **slot = reference;
-            return;
-        }
-        let SketchResult::Copy(sketch) = &mut self.result else {
-            panic!("the Transform Sketch has no reference at {index}");
-        };
-        Arc::make_mut(sketch).set_source(index - count, reference);
     }
 
     /// The number of references before the sources of the derivations of a copy.

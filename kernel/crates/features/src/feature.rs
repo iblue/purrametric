@@ -21,6 +21,7 @@ use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::{ControlMarker, FilletFeature, Springs};
 use crate::freeform::FreeformFeature;
+use crate::held_references::HoldsReferences;
 use crate::helix_feature::HelixFeature;
 use crate::hole::HoleFeature;
 use crate::hollow::HollowFeature;
@@ -55,18 +56,20 @@ use crate::transform::TransformFeature;
 use crate::transform_sketch::TransformSketchFeature;
 use crate::trim_surface::TrimSurfaceFeature;
 
-/// What every feature has apart from its parameters: its name, whether it is suppressed, and the drivers of its
-/// numbers.
+/// What every feature has apart from its parameters: its name, whether it is suppressed, whether the views hide it, and
+/// the drivers of its numbers.
 ///
-/// Invariant: the drivers are sorted by their number, each number once. Established by [`Feature::set_drivers`]. Not
-/// suppressed and without drivers when a feature is created.
+/// Invariants: the drivers are sorted by their number, each number once, established by [`Feature::set_drivers`]; only a
+/// feature that shows something of its own is hidden, established by [`Feature::set_hidden`]. Neither suppressed nor
+/// hidden and without drivers when a feature is created.
 ///
 /// # Cost
-/// The name, a flag and a vector of drivers, each a number and a pointer to its expression (24 bytes).
+/// The name, two flags and a vector of drivers, each a number and a pointer to its expression (24 bytes).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeatureHeader {
     name: Name,
     suppressed: bool,
+    hidden: bool,
     drivers: Vec<(FeatureParameter, Expression)>,
 }
 
@@ -76,6 +79,7 @@ impl FeatureHeader {
         FeatureHeader {
             name,
             suppressed: false,
+            hidden: false,
             drivers: Vec::new(),
         }
     }
@@ -120,6 +124,11 @@ impl FeatureHeader {
     /// True if the feature is suppressed: it acts like a feature that does nothing.
     pub fn is_suppressed(&self) -> bool {
         self.suppressed
+    }
+
+    /// True if the views leave out what the feature shows of its own, see [`Feature::is_hidden`].
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
     }
 
     /// Suppresses the feature or brings it back.
@@ -216,49 +225,56 @@ pub enum Feature {
     Import(ImportFeature),
 }
 
+/// Evaluates an expression on the parameters of a feature, whatever its kind: `of_every_kind!(self, f => f.header())`.
+macro_rules! of_every_kind {
+    ($feature:expr, $f:ident => $value:expr) => {
+        match $feature {
+            Feature::Sketch($f) => $value,
+            Feature::TransformSketch($f) => $value,
+            Feature::Extrude($f) => $value,
+            Feature::Revolve($f) => $value,
+            Feature::Sweep($f) => $value,
+            Feature::Loft($f) => $value,
+            Feature::Boolean($f) => $value,
+            Feature::Fillet($f) => $value,
+            Feature::Chamfer($f) => $value,
+            Feature::Hole($f) => $value,
+            Feature::Plane($f) => $value,
+            Feature::Point($f) => $value,
+            Feature::Helix($f) => $value,
+            Feature::ProjectCurve($f) => $value,
+            Feature::EditCurve($f) => $value,
+            Feature::Mirror($f) => $value,
+            Feature::Pattern($f) => $value,
+            Feature::DeleteFace($f) => $value,
+            Feature::DeleteBody($f) => $value,
+            Feature::TrimSurface($f) => $value,
+            Feature::CutWithSurface($f) => $value,
+            Feature::ExtendSurface($f) => $value,
+            Feature::OffsetSurface($f) => $value,
+            Feature::PlanarSurface($f) => $value,
+            Feature::MeowNurbs($f) => $value,
+            Feature::Freeform($f) => $value,
+            Feature::Knit($f) => $value,
+            Feature::Thicken($f) => $value,
+            Feature::Transform($f) => $value,
+            Feature::Hollow($f) => $value,
+            Feature::Rib($f) => $value,
+            Feature::MoveFace($f) => $value,
+            Feature::Lip($f) => $value,
+            Feature::PipeCut($f) => $value,
+            Feature::Draft($f) => $value,
+            Feature::SplitLine($f) => $value,
+            Feature::Subd($f) => $value,
+            Feature::Import($f) => $value,
+        }
+    };
+}
+
 impl Feature {
     /// The name and whether the feature is suppressed.
     pub fn header(&self) -> &FeatureHeader {
-        match self {
-            Feature::Sketch(f) => f.header(),
-            Feature::TransformSketch(f) => f.header(),
-            Feature::Extrude(f) => f.header(),
-            Feature::Revolve(f) => f.header(),
-            Feature::Sweep(f) => f.header(),
-            Feature::Loft(f) => f.header(),
-            Feature::Boolean(f) => f.header(),
-            Feature::Fillet(f) => f.header(),
-            Feature::Chamfer(f) => f.header(),
-            Feature::Hole(f) => f.header(),
-            Feature::Plane(f) => f.header(),
-            Feature::Point(f) => f.header(),
-            Feature::Helix(f) => f.header(),
-            Feature::ProjectCurve(f) => f.header(),
-            Feature::EditCurve(f) => f.header(),
-            Feature::Mirror(f) => f.header(),
-            Feature::Pattern(f) => f.header(),
-            Feature::DeleteFace(f) => f.header(),
-            Feature::DeleteBody(f) => f.header(),
-            Feature::TrimSurface(f) => f.header(),
-            Feature::CutWithSurface(f) => f.header(),
-            Feature::ExtendSurface(f) => f.header(),
-            Feature::OffsetSurface(f) => f.header(),
-            Feature::PlanarSurface(f) => f.header(),
-            Feature::MeowNurbs(f) => f.header(),
-            Feature::Freeform(f) => f.header(),
-            Feature::Knit(f) => f.header(),
-            Feature::Thicken(f) => f.header(),
-            Feature::Transform(f) => f.header(),
-            Feature::Hollow(f) => f.header(),
-            Feature::Rib(f) => f.header(),
-            Feature::MoveFace(f) => f.header(),
-            Feature::Lip(f) => f.header(),
-            Feature::PipeCut(f) => f.header(),
-            Feature::Draft(f) => f.header(),
-            Feature::SplitLine(f) => f.header(),
-            Feature::Subd(f) => f.header(),
-            Feature::Import(f) => f.header(),
-        }
+        of_every_kind!(self, f => f.header())
     }
 
     /// The name, e.g. Extrude 1.
@@ -326,46 +342,7 @@ impl Feature {
 
     /// The header to write.
     pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        match self {
-            Feature::Sketch(f) => f.header_mut(),
-            Feature::TransformSketch(f) => f.header_mut(),
-            Feature::Extrude(f) => f.header_mut(),
-            Feature::Revolve(f) => f.header_mut(),
-            Feature::Sweep(f) => f.header_mut(),
-            Feature::Loft(f) => f.header_mut(),
-            Feature::Boolean(f) => f.header_mut(),
-            Feature::Fillet(f) => f.header_mut(),
-            Feature::Chamfer(f) => f.header_mut(),
-            Feature::Hole(f) => f.header_mut(),
-            Feature::Plane(f) => f.header_mut(),
-            Feature::Point(f) => f.header_mut(),
-            Feature::Helix(f) => f.header_mut(),
-            Feature::ProjectCurve(f) => f.header_mut(),
-            Feature::EditCurve(f) => f.header_mut(),
-            Feature::Mirror(f) => f.header_mut(),
-            Feature::Pattern(f) => f.header_mut(),
-            Feature::DeleteFace(f) => f.header_mut(),
-            Feature::DeleteBody(f) => f.header_mut(),
-            Feature::TrimSurface(f) => f.header_mut(),
-            Feature::CutWithSurface(f) => f.header_mut(),
-            Feature::ExtendSurface(f) => f.header_mut(),
-            Feature::OffsetSurface(f) => f.header_mut(),
-            Feature::PlanarSurface(f) => f.header_mut(),
-            Feature::MeowNurbs(f) => f.header_mut(),
-            Feature::Freeform(f) => f.header_mut(),
-            Feature::Knit(f) => f.header_mut(),
-            Feature::Thicken(f) => f.header_mut(),
-            Feature::Transform(f) => f.header_mut(),
-            Feature::Hollow(f) => f.header_mut(),
-            Feature::Rib(f) => f.header_mut(),
-            Feature::MoveFace(f) => f.header_mut(),
-            Feature::Lip(f) => f.header_mut(),
-            Feature::PipeCut(f) => f.header_mut(),
-            Feature::Draft(f) => f.header_mut(),
-            Feature::SplitLine(f) => f.header_mut(),
-            Feature::Subd(f) => f.header_mut(),
-            Feature::Import(f) => f.header_mut(),
-        }
+        of_every_kind!(self, f => f.header_mut())
     }
 
     /// True if the feature builds construction geometry and changes no body: a sketch, a construction plane, point or
@@ -397,46 +374,7 @@ impl Feature {
     /// True if the feature is hidden: its sketch, its plane, its point or its curve is left out of the views. False for
     /// a feature that cannot be hidden ([`Feature::is_hideable`]).
     pub fn is_hidden(&self) -> bool {
-        match self {
-            Feature::Sketch(f) => f.is_hidden(),
-            Feature::TransformSketch(f) => f.is_hidden(),
-            Feature::Plane(f) => f.is_hidden(),
-            Feature::Point(f) => f.is_hidden(),
-            Feature::Helix(f) => f.is_hidden(),
-            Feature::ProjectCurve(f) => f.is_hidden(),
-            Feature::EditCurve(f) => f.is_hidden(),
-            Feature::Extrude(_)
-            | Feature::Revolve(_)
-            | Feature::Sweep(_)
-            | Feature::Loft(_)
-            | Feature::Boolean(_)
-            | Feature::Fillet(_)
-            | Feature::Chamfer(_)
-            | Feature::Hole(_)
-            | Feature::Mirror(_)
-            | Feature::Pattern(_)
-            | Feature::DeleteFace(_)
-            | Feature::DeleteBody(_)
-            | Feature::TrimSurface(_)
-            | Feature::CutWithSurface(_)
-            | Feature::ExtendSurface(_)
-            | Feature::OffsetSurface(_)
-            | Feature::PlanarSurface(_)
-            | Feature::MeowNurbs(_)
-            | Feature::Freeform(_)
-            | Feature::Thicken(_)
-            | Feature::Transform(_)
-            | Feature::Hollow(_)
-            | Feature::Rib(_)
-            | Feature::MoveFace(_)
-            | Feature::Lip(_)
-            | Feature::PipeCut(_)
-            | Feature::Draft(_)
-            | Feature::SplitLine(_)
-            | Feature::Subd(_)
-            | Feature::Import(_)
-            | Feature::Knit(_) => false,
-        }
+        self.header().is_hidden()
     }
 
     /// Hides the sketch, the plane, the point or the curve of the feature, or shows it again.
@@ -444,19 +382,12 @@ impl Feature {
     /// # Preconditions
     /// The feature can be hidden ([`Feature::is_hideable`]).
     pub fn set_hidden(&mut self, hidden: bool) {
-        match self {
-            Feature::Sketch(f) => f.set_hidden(hidden),
-            Feature::TransformSketch(f) => f.set_hidden(hidden),
-            Feature::Plane(f) => f.set_hidden(hidden),
-            Feature::Point(f) => f.set_hidden(hidden),
-            Feature::Helix(f) => f.set_hidden(hidden),
-            Feature::ProjectCurve(f) => f.set_hidden(hidden),
-            Feature::EditCurve(f) => f.set_hidden(hidden),
-            other => panic!(
-                "{} is a sketch, a plane, a point or a helix feature, which can be hidden",
-                other.name().to_text()
-            ),
-        }
+        assert!(
+            self.is_hideable(),
+            "{} has nothing of its own to hide",
+            self.name().to_text()
+        );
+        self.header_mut().hidden = hidden;
     }
 
     /// Takes over what the user set on `old` apart from its parameters: whether it is suppressed and, between two
@@ -526,94 +457,15 @@ impl Feature {
     /// # Cost
     /// One allocation of a pointer per reference.
     pub fn references(&self) -> Vec<&Reference> {
-        match self {
-            Feature::Sketch(f) => f.references(),
-            Feature::TransformSketch(f) => f.references(),
-            Feature::Extrude(f) => f.references(),
-            Feature::Revolve(f) => f.references(),
-            Feature::Sweep(f) => f.references(),
-            Feature::Loft(f) => f.references(),
-            Feature::Boolean(f) => f.references(),
-            Feature::Fillet(f) => f.references(),
-            Feature::Chamfer(f) => f.references(),
-            Feature::Hole(f) => f.references(),
-            Feature::Plane(f) => f.references(),
-            Feature::Point(f) => f.references(),
-            Feature::Helix(f) => f.references(),
-            Feature::ProjectCurve(f) => f.references(),
-            Feature::EditCurve(f) => f.references(),
-            Feature::Mirror(f) => f.references(),
-            Feature::Pattern(f) => f.references(),
-            Feature::DeleteFace(f) => f.references(),
-            Feature::DeleteBody(f) => f.references(),
-            Feature::TrimSurface(f) => f.references(),
-            Feature::CutWithSurface(f) => f.references(),
-            Feature::ExtendSurface(f) => f.references(),
-            Feature::OffsetSurface(f) => f.references(),
-            Feature::PlanarSurface(f) => f.references(),
-            Feature::MeowNurbs(f) => f.references(),
-            Feature::Freeform(f) => f.references(),
-            Feature::Knit(f) => f.references(),
-            Feature::Thicken(f) => f.references(),
-            Feature::Transform(f) => f.references(),
-            Feature::Hollow(f) => f.references(),
-            Feature::Rib(f) => f.references(),
-            Feature::MoveFace(f) => f.references(),
-            Feature::Lip(f) => f.references(),
-            Feature::PipeCut(f) => f.references(),
-            Feature::Draft(f) => f.references(),
-            Feature::SplitLine(f) => f.references(),
-            Feature::Subd(f) => f.references(),
-            Feature::Import(_) => Vec::new(),
-        }
+        of_every_kind!(self, f => f.references())
     }
 
-    /// Replaces reference number `index` in the order of [`Feature::references`], when it is refreshed. Fills a gap:
-    /// the references of a sketch feature lie partly in its sketch, which hands out no writable borrows of them.
+    /// Replaces reference number `index` in the order of [`Feature::references`], when it is refreshed.
     ///
     /// # Preconditions
     /// `index` is below the number of references.
     pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        match self {
-            Feature::Sketch(f) => f.set_reference(index, reference),
-            Feature::TransformSketch(f) => f.set_reference(index, reference),
-            Feature::Extrude(f) => f.set_reference(index, reference),
-            Feature::Revolve(f) => f.set_reference(index, reference),
-            Feature::Sweep(f) => f.set_reference(index, reference),
-            Feature::Loft(f) => f.set_reference(index, reference),
-            Feature::Boolean(f) => f.set_reference(index, reference),
-            Feature::Fillet(f) => f.set_reference(index, reference),
-            Feature::Chamfer(f) => f.set_reference(index, reference),
-            Feature::Hole(f) => f.set_reference(index, reference),
-            Feature::Plane(f) => f.set_reference(index, reference),
-            Feature::Point(f) => f.set_reference(index, reference),
-            Feature::Helix(f) => f.set_reference(index, reference),
-            Feature::ProjectCurve(f) => f.set_reference(index, reference),
-            Feature::EditCurve(f) => f.set_reference(index, reference),
-            Feature::Mirror(f) => f.set_reference(index, reference),
-            Feature::Pattern(f) => f.set_reference(index, reference),
-            Feature::DeleteFace(f) => f.set_reference(index, reference),
-            Feature::DeleteBody(f) => f.set_reference(index, reference),
-            Feature::TrimSurface(f) => f.set_reference(index, reference),
-            Feature::CutWithSurface(f) => f.set_reference(index, reference),
-            Feature::ExtendSurface(f) => f.set_reference(index, reference),
-            Feature::OffsetSurface(f) => f.set_reference(index, reference),
-            Feature::PlanarSurface(f) => f.set_reference(index, reference),
-            Feature::MeowNurbs(f) => f.set_reference(index, reference),
-            Feature::Freeform(f) => f.set_reference(index, reference),
-            Feature::Knit(f) => f.set_reference(index, reference),
-            Feature::Thicken(f) => f.set_reference(index, reference),
-            Feature::Transform(f) => f.set_reference(index, reference),
-            Feature::Hollow(f) => f.set_reference(index, reference),
-            Feature::Rib(f) => f.set_reference(index, reference),
-            Feature::MoveFace(f) => f.set_reference(index, reference),
-            Feature::Lip(f) => f.set_reference(index, reference),
-            Feature::PipeCut(f) => f.set_reference(index, reference),
-            Feature::Draft(f) => f.set_reference(index, reference),
-            Feature::SplitLine(f) => f.set_reference(index, reference),
-            Feature::Subd(f) => f.set_reference(index, reference),
-            Feature::Import(f) => panic!("{} has no references, none at {index}", f.header().name().to_text()),
-        }
+        of_every_kind!(self, f => f.set_reference(index, reference));
     }
 
     /// The feature with every reference whose name `mapped` changes naming that name instead, of the same kind; the
@@ -1134,46 +986,7 @@ impl Feature {
     /// # Errors
     /// The failure of the feature, see the variants.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        match self {
-            Feature::Sketch(f) => f.regenerate(ctx),
-            Feature::TransformSketch(f) => f.regenerate(ctx),
-            Feature::Extrude(f) => f.regenerate(ctx),
-            Feature::Revolve(f) => f.regenerate(ctx),
-            Feature::Sweep(f) => f.regenerate(ctx),
-            Feature::Loft(f) => f.regenerate(ctx),
-            Feature::Boolean(f) => f.regenerate(ctx),
-            Feature::Fillet(f) => f.regenerate(ctx),
-            Feature::Chamfer(f) => f.regenerate(ctx),
-            Feature::Hole(f) => f.regenerate(ctx),
-            Feature::Plane(f) => f.regenerate(ctx),
-            Feature::Point(f) => f.regenerate(ctx),
-            Feature::Helix(f) => f.regenerate(ctx),
-            Feature::ProjectCurve(f) => f.regenerate(ctx),
-            Feature::EditCurve(f) => f.regenerate(ctx),
-            Feature::Mirror(f) => f.regenerate(ctx),
-            Feature::Pattern(f) => f.regenerate(ctx),
-            Feature::DeleteFace(f) => f.regenerate(ctx),
-            Feature::DeleteBody(f) => f.regenerate(ctx),
-            Feature::TrimSurface(f) => f.regenerate(ctx),
-            Feature::CutWithSurface(f) => f.regenerate(ctx),
-            Feature::ExtendSurface(f) => f.regenerate(ctx),
-            Feature::OffsetSurface(f) => f.regenerate(ctx),
-            Feature::PlanarSurface(f) => f.regenerate(ctx),
-            Feature::MeowNurbs(f) => f.regenerate(ctx),
-            Feature::Freeform(f) => f.regenerate(ctx),
-            Feature::Knit(f) => f.regenerate(ctx),
-            Feature::Thicken(f) => f.regenerate(ctx),
-            Feature::Transform(f) => f.regenerate(ctx),
-            Feature::Hollow(f) => f.regenerate(ctx),
-            Feature::Rib(f) => f.regenerate(ctx),
-            Feature::MoveFace(f) => f.regenerate(ctx),
-            Feature::Lip(f) => f.regenerate(ctx),
-            Feature::PipeCut(f) => f.regenerate(ctx),
-            Feature::Draft(f) => f.regenerate(ctx),
-            Feature::SplitLine(f) => f.regenerate(ctx),
-            Feature::Subd(f) => f.regenerate(ctx),
-            Feature::Import(f) => f.regenerate(ctx),
-        }
+        of_every_kind!(self, f => f.regenerate(ctx))
     }
 
     /// Where an application draws a mark for each length and angle of the parameters in `input`, the state before the

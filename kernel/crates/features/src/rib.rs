@@ -35,6 +35,7 @@ use pm_topology::BodyId;
 
 use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
 use crate::state::State;
@@ -59,6 +60,11 @@ pub struct RibFeature {
     flip: bool,
     scope: Vec<Reference>,
 }
+
+feature_accessors!(
+    /// The references: the curves, then the bodies of the scope.
+    RibFeature { profile, scope }
+);
 
 impl RibFeature {
     /// The feature named `name` (e.g. Rib 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -102,16 +108,6 @@ impl RibFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references of the curves, each resolved with [`crate::Need::Many`] to entities of a sketch.
     pub fn profile(&self) -> &[Reference] {
         &self.profile
@@ -138,29 +134,10 @@ impl RibFeature {
         self.wall.numbers()
     }
 
-    /// The references: the curves, then the bodies of the scope.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.profile.iter().chain(&self.scope).collect()
-    }
-
     /// What the ribs do with their tools, the addition to the bodies of the scope, and the index of the first
     /// reference of the scope among [`RibFeature::references`].
     pub(crate) fn tool_operation(&self) -> (ToolOperation, usize) {
         (ToolOperation::Add(self.scope.clone()), self.profile.len())
-    }
-
-    /// Replaces reference number `index` in the order of [`RibFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let curves = self.profile.len();
-        let slot = if index < curves {
-            self.profile.get_mut(index)
-        } else {
-            self.scope.get_mut(index - curves)
-        };
-        *slot.unwrap_or_else(|| panic!("the rib has no reference at {index}")) = reference;
     }
 
     /// Takes the feature into a mirror image, for its copy under a reflection: the sketch moves into the mirror image

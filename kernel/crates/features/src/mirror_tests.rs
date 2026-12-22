@@ -14,6 +14,7 @@ use pm_operations::prelude::*;
 use pm_operations::{ProfileLoop, ProfileSegment};
 use pm_topology::{BodyKind, Direction, Facing};
 
+use crate::held_references::HoldsReferences;
 use crate::prelude::*;
 use crate::regeneration::Regeneration;
 use crate::tests::{

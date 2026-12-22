@@ -27,6 +27,7 @@ use crate::blend_targets::{
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::fillet::Overflow;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::Located;
 use crate::regeneration::Regeneration;
@@ -323,6 +324,8 @@ pub struct ChamferSet {
     pub measure: ChamferMeasure,
 }
 
+holds_references!(ChamferSet { targets });
+
 /// What a chamfer builds at a vertex where three of its chamfers of one convexity end and every sharp edge at it is cut:
 /// a flat face, or the bands cut against each other. At every other vertex where chamfers end together they cut each
 /// other pairwise, whatever the choice.
@@ -358,6 +361,11 @@ pub struct ChamferFeature {
     propagation: Propagation,
     corner: ChamferCorner,
 }
+
+feature_accessors!(
+    /// The targets of all sets, set by set.
+    ChamferFeature { sets }
+);
 
 impl ChamferFeature {
     /// A chamfer named `name` (e.g. Chamfer 1), not suppressed, with `sets`.
@@ -411,16 +419,6 @@ impl ChamferFeature {
         self.corner
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the chamfer has as it is, to read or write, per set by its index: the width or the first offset
     /// ([`FeatureParameter::ChamferFirst`]), the second offset and the angle where its measure has them.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
@@ -453,11 +451,6 @@ impl ChamferFeature {
         self.propagation.follows_tangents()
     }
 
-    /// The targets of all sets, set by set.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.sets.iter().flat_map(|s| &s.targets).collect()
-    }
-
     /// The chamfer with the measure of every set scaled to `size` ([`ChamferMeasure::with_size`]) and everything else
     /// kept (its name, targets, propagation and whether it is suppressed), e.g. for a sweep of the size, as
     /// [`crate::FilletFeature::with_radius`] for a fillet.
@@ -473,20 +466,6 @@ impl ChamferFeature {
             set.measure = set.measure.with_size(size);
         }
         changed
-    }
-
-    /// Replaces the reference at `index` (in the order of [`ChamferFeature::references`]).
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = self
-            .sets
-            .iter_mut()
-            .flat_map(|s| &mut s.targets)
-            .nth(index)
-            .unwrap_or_else(|| panic!("the chamfer has no reference at {index}"));
-        *slot = reference;
     }
 
     /// Regenerates the chamfer:

@@ -21,6 +21,7 @@ use pm_topology::{BodyId, FaceId, ImageError, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::local_face::{local_failure, solids_of};
 use crate::parameter::{Coordinate, FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::regeneration::Regeneration;
@@ -144,6 +145,11 @@ pub struct MoveFaceFeature {
     motion: FaceMotion,
 }
 
+feature_accessors!(
+    /// The references: the faces.
+    MoveFaceFeature { faces }
+);
+
 impl MoveFaceFeature {
     /// The feature named `name` (e.g. MoveFace 1, drawn with [`crate::Part::new_feature_name`]), not suppressed, with
     /// the motion that moves nothing ([`FaceMotion::NEUTRAL`]).
@@ -201,16 +207,6 @@ impl MoveFaceFeature {
         MoveFaceFeature { motion, ..self }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write: the distance the faces move, then those of the motion (the
     /// components of its shift, its angle, its factor).
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
@@ -255,22 +251,6 @@ impl MoveFaceFeature {
     /// The motion of the faces before they move by the distance.
     pub fn motion(&self) -> &FaceMotion {
         &self.motion
-    }
-
-    /// The references: the faces.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.faces.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`MoveFaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .faces
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the move face feature has no reference at {index}")) = reference;
     }
 
     /// The frame of the motion in `world` for the faces `chosen`, in the order chosen: its origin the pivot, the

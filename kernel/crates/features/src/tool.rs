@@ -30,6 +30,7 @@ use pm_topology::{BodyId, BodyKind, Direction, EdgeChain, EdgeId, FaceId, FaceRe
 use crate::copies::Creator;
 use crate::curves::CurveEntry;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::held_references::holds_references;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need, ReferenceError};
 use crate::regeneration::{Regeneration, impossible};
@@ -49,19 +50,16 @@ pub enum ToolOperation {
     Intersect(Vec<Reference>),
 }
 
+holds_references!(ToolOperation:
+    ToolOperation::NewBody => [],
+    ToolOperation::Add(scope) | ToolOperation::Remove(scope) | ToolOperation::Intersect(scope) => [scope],
+);
+
 impl ToolOperation {
     /// The references of the scope, empty for a new body.
     pub fn scope(&self) -> &[Reference] {
         match self {
             ToolOperation::NewBody => &[],
-            ToolOperation::Add(scope) | ToolOperation::Remove(scope) | ToolOperation::Intersect(scope) => scope,
-        }
-    }
-
-    /// The references of the scope, writable.
-    pub(crate) fn scope_mut(&mut self) -> &mut [Reference] {
-        match self {
-            ToolOperation::NewBody => &mut [],
             ToolOperation::Add(scope) | ToolOperation::Remove(scope) | ToolOperation::Intersect(scope) => scope,
         }
     }
@@ -166,6 +164,11 @@ pub enum ProfileResult {
     Surface,
 }
 
+holds_references!(ProfileResult:
+    ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => [operation],
+    ProfileResult::Surface => [],
+);
+
 impl ProfileResult {
     /// The references of the scope of a solid or a wall ([`ToolOperation::scope`]); empty for a surface.
     ///
@@ -183,14 +186,6 @@ impl ProfileResult {
         match self.operation() {
             Some(operation) => operation.scope(),
             None => &[],
-        }
-    }
-
-    /// The references of the scope, writable.
-    pub(crate) fn scope_mut(&mut self) -> &mut [Reference] {
-        match self {
-            ProfileResult::Solid(operation) | ProfileResult::Thin { operation, .. } => operation.scope_mut(),
-            ProfileResult::Surface => &mut [],
         }
     }
 

@@ -13,6 +13,7 @@ use pm_topology::{BodyId, FaceId};
 
 use crate::error::{FeatureError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::local_face::{local_failure, solids_of};
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::plane_choice::PlaneChoice;
@@ -35,6 +36,11 @@ pub struct DraftFeature {
     flip: bool,
     propagate: bool,
 }
+
+feature_accessors!(
+    /// The references: the face or construction plane of the neutral plane ([`PlaneChoice::On`]), then the faces.
+    DraftFeature { neutral, faces }
+);
 
 impl DraftFeature {
     /// The feature named `name` (e.g. Draft 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -85,16 +91,6 @@ impl DraftFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The neutral plane.
     pub fn neutral(&self) -> &PlaneChoice {
         &self.neutral
@@ -123,30 +119,6 @@ impl DraftFeature {
     /// The numbers the feature has, to read or write: the draft angle.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         vec![(FeatureParameter::Draft, NumberSlot::angle(&mut self.angle))]
-    }
-
-    /// The references: the face or construction plane of the neutral plane ([`PlaneChoice::On`]), then the faces.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.neutral.reference().into_iter().chain(&self.faces).collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`DraftFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        let face = match self.neutral.reference_mut() {
-            Some(plane) if index == 0 => {
-                *plane = reference;
-                return;
-            }
-            Some(_) => index - 1,
-            None => index,
-        };
-        *self
-            .faces
-            .get_mut(face)
-            .unwrap_or_else(|| panic!("the draft feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

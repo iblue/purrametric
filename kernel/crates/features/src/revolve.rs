@@ -16,6 +16,7 @@ use pm_numerics::{
 use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
@@ -56,6 +57,11 @@ pub struct RevolveFeature {
     result: ProfileResult,
 }
 
+feature_accessors!(
+    /// The references in this order: the profile, the axis, then the scope of a solid.
+    RevolveFeature { profile, axis, result }
+);
+
 impl RevolveFeature {
     /// A revolution named `name` (e.g. Revolve 1), not suppressed. `axis` is an object that gives a line, as an axis of
     /// a pattern ([`AxisChoice::chosen`]): a line of a sketch (often a construction line of the same sketch) or a
@@ -85,16 +91,6 @@ impl RevolveFeature {
             flip,
             result,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the revolution has as it is, to read or write: its angle ([`FeatureParameter::Extent`] of one side
@@ -145,32 +141,6 @@ impl RevolveFeature {
     /// What the revolution builds: solids and what happens to them, or sheets.
     pub fn result(&self) -> &ProfileResult {
         &self.result
-    }
-
-    /// The references in this order: the profile, the axis, then the scope of a solid.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.profile
-            .iter()
-            .chain([&self.axis])
-            .chain(self.result.scope())
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`RevolveFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let references: Vec<&mut Reference> = self
-            .profile
-            .iter_mut()
-            .chain([&mut self.axis])
-            .chain(self.result.scope_mut())
-            .collect();
-        *references
-            .into_iter()
-            .nth(index)
-            .expect("the index of a reference is below their number") = reference;
     }
 
     /// Regenerates the revolution:

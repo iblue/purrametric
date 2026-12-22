@@ -10,6 +10,7 @@ use pm_topology::FaceId;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::offset_surface::skin_objects;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -32,6 +33,11 @@ pub struct DeleteFaceFeature {
     faces: Vec<Reference>,
     option: DeleteFaceOption,
 }
+
+feature_accessors!(
+    /// The references: the faces.
+    DeleteFaceFeature { faces }
+);
 
 impl DeleteFaceFeature {
     /// The feature named `name` (e.g. DeleteFace 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -73,35 +79,9 @@ impl DeleteFaceFeature {
         self.option
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The references to the faces to remove, each resolved with [`Need::Many`].
     pub fn faces(&self) -> &[Reference] {
         &self.faces
-    }
-
-    /// The references: the faces.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.faces.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`DeleteFaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .faces
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the delete face feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

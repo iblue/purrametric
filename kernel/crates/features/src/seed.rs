@@ -26,6 +26,7 @@ use crate::copies::{CopyOf, Creator, copy_threads, image};
 use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::Feature;
 use crate::geometry_seed::GeometrySeeds;
+use crate::held_references::holds_references;
 use crate::parameter::FeatureParameter;
 use crate::plane_choice::{ChosenPlane, PlanePlace};
 use crate::reference::{Located, Need};
@@ -63,6 +64,12 @@ pub enum Seed {
     Planes(Vec<Reference>),
 }
 
+holds_references!(Seed:
+    Seed::Bodies { bodies, operation } => [bodies, operation],
+    Seed::Planes(planes) => [planes],
+    Seed::Features(_) | Seed::Geometry(_) => [],
+);
+
 impl Seed {
     /// Bodies as the seed, each copy a body of its own ([`ToolOperation::NewBody`]).
     ///
@@ -96,25 +103,6 @@ impl Seed {
         Seed::Bodies {
             operation: ToolOperation::Add(bodies.clone()),
             bodies,
-        }
-    }
-
-    /// The references of the seed: the bodies and then the scope of their operation, or the planes; none for features,
-    /// which are no objects of a state.
-    pub fn references(&self) -> Vec<&Reference> {
-        match self {
-            Seed::Bodies { bodies, operation } => bodies.iter().chain(operation.scope()).collect(),
-            Seed::Planes(references) => references.iter().collect(),
-            Seed::Features(_) | Seed::Geometry(_) => Vec::new(),
-        }
-    }
-
-    /// The references of the seed in the order of [`Seed::references`], writable.
-    pub(crate) fn references_mut(&mut self) -> Vec<&mut Reference> {
-        match self {
-            Seed::Bodies { bodies, operation } => bodies.iter_mut().chain(operation.scope_mut()).collect(),
-            Seed::Planes(references) => references.iter_mut().collect(),
-            Seed::Features(_) | Seed::Geometry(_) => Vec::new(),
         }
     }
 

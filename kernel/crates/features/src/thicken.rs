@@ -9,6 +9,7 @@ use pm_topology::{BodyId, BodyKind};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::offset_surface::skin_objects;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::regeneration::Regeneration;
@@ -38,6 +39,11 @@ pub struct ThickenFeature {
     thickness: f64,
     side: ThickenSide,
 }
+
+feature_accessors!(
+    /// The references: the sheets.
+    ThickenFeature { sheets }
+);
 
 impl ThickenFeature {
     /// The feature named `name` (e.g. Thicken 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -76,16 +82,6 @@ impl ThickenFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write: the thickness.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         vec![(FeatureParameter::Thickness, NumberSlot::length(&mut self.thickness))]
@@ -104,22 +100,6 @@ impl ThickenFeature {
     /// On which side of the sheets the thickness lies.
     pub fn side(&self) -> ThickenSide {
         self.side
-    }
-
-    /// The references: the sheets.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.sheets.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`ThickenFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .sheets
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the thicken feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:

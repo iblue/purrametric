@@ -31,6 +31,7 @@ use pm_numerics::{
 use crate::curves::{CurveEntry, CurveFailure, CurveFit, curve_piece_names};
 use crate::error::{FeatureError, FeatureWarning};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{Coordinate, FeatureParameter, NumberSlot};
 use crate::plane_choice::{PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
@@ -64,6 +65,8 @@ pub struct ControlMove {
     weight: Option<f64>,
     active: bool,
 }
+
+holds_references!(ControlMove { to });
 
 impl ControlMove {
     /// A move of the control point `index` of a base of `of` control points, whose share of the curve was `share`
@@ -193,7 +196,6 @@ impl ControlMove {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EditCurveFeature {
     header: FeatureHeader,
-    hidden: bool,
     inputs: Vec<Reference>,
     rebuild: Rebuild,
     moves: Vec<ControlMove>,
@@ -246,6 +248,12 @@ pub struct EditCurveReport {
     pub reached: bool,
 }
 
+feature_accessors!(
+    /// The references, in the order of the fields: the inputs, the reference point of every move that has one, the
+    /// plane of the flattening (where it is a reference).
+    EditCurveFeature { inputs, moves, flatten_onto }
+);
+
 impl EditCurveFeature {
     /// The kinds of objects the inputs take: Edges and their pieces, entities of sketches and their pieces, and
     /// construction curves.
@@ -296,32 +304,11 @@ impl EditCurveFeature {
     ) -> EditCurveFeature {
         EditCurveFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             inputs,
             rebuild,
             moves,
             flatten_onto,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
-    /// True if the curve is hidden: the views of the application do not show it. Hiding changes no state.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the curve or shows it again.
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
     }
 
     /// The references to the input curves.
@@ -376,31 +363,6 @@ impl EditCurveFeature {
         }
         numbers.extend(weights);
         numbers
-    }
-
-    /// The references, in the order of the fields: the inputs, the reference point of every move that has one, the
-    /// plane of the flattening (where it is a reference).
-    pub fn references(&self) -> Vec<&Reference> {
-        self.inputs
-            .iter()
-            .chain(self.moves.iter().filter_map(|m| m.to.as_ref()))
-            .chain(self.flatten_onto.as_ref().and_then(PlaneChoice::reference))
-            .collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`EditCurveFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let slot = self
-            .inputs
-            .iter_mut()
-            .chain(self.moves.iter_mut().filter_map(|m| m.to.as_mut()))
-            .chain(self.flatten_onto.as_mut().and_then(PlaneChoice::reference_mut))
-            .nth(index)
-            .unwrap_or_else(|| panic!("an Edit Curve has no reference {index}"));
-        *slot = reference;
     }
 
     /// Regenerates the curve:

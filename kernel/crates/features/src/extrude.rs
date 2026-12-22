@@ -30,6 +30,7 @@ use pm_topology::{BodyId, BodyKind, FaceId, Facing, World};
 use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::offset_surface::skin_objects;
 use crate::parameter::{FeatureParameter, NumberSlot, OfTwo, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
@@ -71,6 +72,11 @@ pub enum EndCondition {
     ThroughAll,
 }
 
+holds_references!(EndCondition:
+    EndCondition::UpTo { object, .. } => [object],
+    EndCondition::Blind(_) | EndCondition::ThroughAll => [],
+);
+
 /// The object an end of a side goes up to ([`EndCondition::UpTo`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum EndObject {
@@ -99,6 +105,12 @@ pub enum EndObject {
     Body(Reference),
 }
 
+holds_references!(EndObject:
+    EndObject::Vertex(reference) | EndObject::Body(reference) => [reference],
+    EndObject::Face(choice) => [choice],
+    EndObject::Next => [],
+);
+
 impl EndObject {
     /// The reference of the object: the vertex, the face or construction plane, the body; none for the next body
     /// and a base plane.
@@ -115,15 +127,6 @@ impl EndObject {
         match self {
             EndObject::Vertex(reference) | EndObject::Body(reference) => Some(reference),
             EndObject::Face(choice) => choice.reference(),
-            EndObject::Next => None,
-        }
-    }
-
-    /// The reference of the object to write, when it is refreshed; none where [`EndObject::reference`] has none.
-    fn reference_mut(&mut self) -> Option<&mut Reference> {
-        match self {
-            EndObject::Vertex(reference) | EndObject::Body(reference) => Some(reference),
-            EndObject::Face(choice) => choice.reference_mut(),
             EndObject::Next => None,
         }
     }
@@ -163,14 +166,6 @@ impl EndCondition {
         }
     }
 
-    /// The reference of the end to write, when it is refreshed; none where [`EndCondition::reference`] has none.
-    fn reference_mut(&mut self) -> Option<&mut Reference> {
-        match self {
-            EndCondition::UpTo { object, .. } => object.reference_mut(),
-            EndCondition::Blind(_) | EndCondition::ThroughAll => None,
-        }
-    }
-
     /// True for a blind end: the only end whose length the user gives, so the only one with a location to drag it.
     fn is_blind(&self) -> bool {
         matches!(self, EndCondition::Blind(_))
@@ -192,6 +187,12 @@ pub enum ExtrudeExtent {
     /// The total length in mm, half of it on each side of the sketch.
     Symmetric(f64),
 }
+
+holds_references!(ExtrudeExtent:
+    ExtrudeExtent::OneSide(end) => [end],
+    ExtrudeExtent::TwoSides { first, second } => [first, second],
+    ExtrudeExtent::Symmetric(_) => [],
+);
 
 /// Where an extrusion starts: the plane its profile is moved into before it is extruded. Every length, every end and
 /// the cap at the start are measured from there, as if the sketch lay in that plane.
@@ -313,6 +314,13 @@ pub struct ExtrudeFeature {
     direction: Option<AxisChoice>,
 }
 
+feature_accessors!(
+    /// The references in this order: the profile, then the references of the end conditions (the vertex, the face
+    /// or construction plane, the body; first `end` or `first`, then `second`), then the object of the direction, then
+    /// the scope of a solid.
+    ExtrudeFeature { profile, extent, direction, result }
+);
+
 impl ExtrudeFeature {
     /// An extrusion named `name` (e.g. Extrude 1, drawn with [`crate::Part::new_feature_name`]), not suppressed, from
     /// the plane of the sketch ([`ExtrudeFeature::with_start`] moves the start), without drafts
@@ -379,16 +387,6 @@ impl ExtrudeFeature {
     /// normal of the sketch.
     pub fn with_direction(self, direction: Option<AxisChoice>) -> ExtrudeFeature {
         ExtrudeFeature { direction, ..self }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the extrusion has as it is, to read or write, in this order: the length of a blind end
@@ -536,48 +534,9 @@ impl ExtrudeFeature {
         }
     }
 
-    /// The references in this order: the profile, then the references of the end conditions (the vertex, the face
-    /// or construction plane, the body; first `end` or `first`, then `second`), then the object of the direction, then
-    /// the scope of a solid.
-    pub fn references(&self) -> Vec<&Reference> {
-        let ends = self.ends().into_iter().filter_map(EndCondition::reference);
-        let direction = self.direction.as_ref().and_then(AxisChoice::reference);
-        self.profile
-            .iter()
-            .chain(ends)
-            .chain(direction)
-            .chain(self.result.scope())
-            .collect()
-    }
-
     /// The index of the first reference of the scope in the order of [`ExtrudeFeature::references`].
     pub(crate) fn first_scope(&self) -> usize {
         self.references().len() - self.result.scope().len()
-    }
-
-    /// Replaces reference number `index` in the order of [`ExtrudeFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self.references_mut().swap_remove(index) = reference;
-    }
-
-    /// The references, writable; the same order as [`ExtrudeFeature::references`].
-    fn references_mut(&mut self) -> Vec<&mut Reference> {
-        let ends: Vec<&mut EndCondition> = match &mut self.extent {
-            ExtrudeExtent::OneSide(end) => vec![end],
-            ExtrudeExtent::TwoSides { first, second } => vec![first, second],
-            ExtrudeExtent::Symmetric(_) => Vec::new(),
-        };
-        let ends = ends.into_iter().filter_map(EndCondition::reference_mut);
-        let direction = self.direction.as_mut().and_then(AxisChoice::reference_mut);
-        self.profile
-            .iter_mut()
-            .chain(ends)
-            .chain(direction)
-            .chain(self.result.scope_mut())
-            .collect()
     }
 
     /// Regenerates the extrusion:

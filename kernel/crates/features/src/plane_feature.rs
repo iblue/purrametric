@@ -18,6 +18,7 @@ use pm_topology::FaceId;
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::{feature_accessors, holds_references};
 use crate::parameter::{FeatureParameter, NumberSlot, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{BasePlane, ChosenPlane, PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
@@ -94,6 +95,17 @@ pub enum PlaneDefinition {
     },
 }
 
+holds_references!(PlaneDefinition:
+    PlaneDefinition::Offset { base, .. } => [base],
+    PlaneDefinition::ThroughPoint { base, point } => [base, point],
+    PlaneDefinition::ThreePoints { points } => [points],
+    PlaneDefinition::NormalToLine { line, point } => [line, point],
+    PlaneDefinition::NormalToCurve { curve, point } => [curve, point],
+    PlaneDefinition::Middle { of } => [of],
+    PlaneDefinition::AtAngle { line, from, .. } => [line, from],
+    PlaneDefinition::Fixed { .. } => [],
+);
+
 /// What a construction plane lies in the middle of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaneMiddle {
@@ -120,6 +132,12 @@ pub enum PlaneMiddle {
     },
 }
 
+holds_references!(PlaneMiddle:
+    PlaneMiddle::Planes { first, second, .. } => [first, second],
+    PlaneMiddle::Line { line } => [line],
+    PlaneMiddle::Points { first, second } => [first, second],
+);
+
 /// What the angle of a plane about a line is measured from, which gives the plane at the angle 0.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AngleFrom {
@@ -133,6 +151,12 @@ pub enum AngleFrom {
     /// second.
     Line(Reference),
 }
+
+holds_references!(AngleFrom:
+    AngleFrom::Plane(plane) => [plane],
+    AngleFrom::Point(point) => [point],
+    AngleFrom::Line(line) => [line],
+);
 
 /// A line in space with where it lies: the place the construction takes on it, its unit direction, and how far it
 /// reaches about that place, by which a mark of an angle gets its size.
@@ -489,10 +513,14 @@ fn undetermined() -> FeatureError {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaneFeature {
     header: FeatureHeader,
-    hidden: bool,
     definition: PlaneDefinition,
     flip: bool,
 }
+
+feature_accessors!(
+    /// The references, in the order the fields of the definition name them; a base plane and the origin have none.
+    PlaneFeature { definition }
+);
 
 impl PlaneFeature {
     /// The kinds of objects the curve of a plane normal to a curve takes: an Edge, an entity of a sketch, a
@@ -505,20 +533,9 @@ impl PlaneFeature {
     pub fn new(name: Name, definition: PlaneDefinition, flip: bool) -> PlaneFeature {
         PlaneFeature {
             header: FeatureHeader::new(name),
-            hidden: false,
             definition,
             flip,
         }
-    }
-
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The header, to suppress the feature or bring it back.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
     }
 
     /// The numbers the plane has as it is, to read or write: the distance of an offset plane, the angle of a plane at
@@ -538,17 +555,6 @@ impl PlaneFeature {
         }
     }
 
-    /// True if the plane is hidden: the views of the application do not show it. As for a sketch, hiding changes no
-    /// state, so a hidden plane regenerates and sketches can lie on it as before.
-    pub fn is_hidden(&self) -> bool {
-        self.hidden
-    }
-
-    /// Hides the plane or shows it again.
-    pub fn set_hidden(&mut self, hidden: bool) {
-        self.hidden = hidden;
-    }
-
     /// How the plane is made.
     pub fn definition(&self) -> &PlaneDefinition {
         &self.definition
@@ -557,85 +563,6 @@ impl PlaneFeature {
     /// True if the normal is reversed.
     pub fn flip(&self) -> bool {
         self.flip
-    }
-
-    /// The references, in the order the fields of the definition name them; a base plane and the origin have none.
-    pub fn references(&self) -> Vec<&Reference> {
-        match &self.definition {
-            PlaneDefinition::Offset { base, .. } => base.reference().into_iter().collect(),
-            PlaneDefinition::ThroughPoint { base, point } => {
-                base.reference().into_iter().chain(point.reference()).collect()
-            }
-            PlaneDefinition::ThreePoints { points } => points.iter().filter_map(PointChoice::reference).collect(),
-            PlaneDefinition::NormalToLine { line, point } => [line].into_iter().chain(point.reference()).collect(),
-            PlaneDefinition::NormalToCurve { curve, point } => [curve].into_iter().chain(point.reference()).collect(),
-            PlaneDefinition::Middle { of } => match of {
-                PlaneMiddle::Planes { first, second, .. } => {
-                    first.reference().into_iter().chain(second.reference()).collect()
-                }
-                PlaneMiddle::Line { line } => vec![line],
-                PlaneMiddle::Points { first, second } => {
-                    first.reference().into_iter().chain(second.reference()).collect()
-                }
-            },
-            PlaneDefinition::AtAngle { line, from, .. } => {
-                let other = match from {
-                    None => None,
-                    Some(AngleFrom::Plane(plane)) => plane.reference(),
-                    Some(AngleFrom::Point(point)) => point.reference(),
-                    Some(AngleFrom::Line(second)) => Some(second),
-                };
-                line.reference().into_iter().chain(other).collect()
-            }
-            PlaneDefinition::Fixed { .. } => Vec::new(),
-        }
-    }
-
-    /// Replaces reference number `index` in the order of [`PlaneFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub fn set_reference(&mut self, index: usize, reference: Reference) {
-        let references: Vec<&mut Reference> = match &mut self.definition {
-            PlaneDefinition::Offset { base, .. } => base.reference_mut().into_iter().collect(),
-            PlaneDefinition::ThroughPoint { base, point } => {
-                base.reference_mut().into_iter().chain(point.reference_mut()).collect()
-            }
-            PlaneDefinition::ThreePoints { points } => {
-                points.iter_mut().filter_map(PointChoice::reference_mut).collect()
-            }
-            PlaneDefinition::NormalToLine { line, point } => [line].into_iter().chain(point.reference_mut()).collect(),
-            PlaneDefinition::NormalToCurve { curve, point } => {
-                [curve].into_iter().chain(point.reference_mut()).collect()
-            }
-            PlaneDefinition::Middle { of } => match of {
-                PlaneMiddle::Planes { first, second, .. } => first
-                    .reference_mut()
-                    .into_iter()
-                    .chain(second.reference_mut())
-                    .collect(),
-                PlaneMiddle::Line { line } => vec![line],
-                PlaneMiddle::Points { first, second } => first
-                    .reference_mut()
-                    .into_iter()
-                    .chain(second.reference_mut())
-                    .collect(),
-            },
-            PlaneDefinition::AtAngle { line, from, .. } => {
-                let other = match from {
-                    None => None,
-                    Some(AngleFrom::Plane(plane)) => plane.reference_mut(),
-                    Some(AngleFrom::Point(point)) => point.reference_mut(),
-                    Some(AngleFrom::Line(second)) => Some(second),
-                };
-                line.reference_mut().into_iter().chain(other).collect()
-            }
-            PlaneDefinition::Fixed { .. } => Vec::new(),
-        };
-        *references
-            .into_iter()
-            .nth(index)
-            .unwrap_or_else(|| panic!("a plane feature has no reference {index}")) = reference;
     }
 
     /// The plane of the definition in the input, before `flip`; `inputs`, of which nothing is read yet, then holds the

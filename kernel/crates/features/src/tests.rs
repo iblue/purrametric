@@ -636,7 +636,7 @@ fn a_replacement_adopts_suppression_and_hiding() {
     let Feature::Sketch(adopted) = &new else {
         panic!("built as a sketch feature");
     };
-    assert!(adopted.is_hidden() && adopted.header().is_suppressed());
+    assert!(adopted.header().is_hidden() && adopted.header().is_suppressed());
 
     let mut extrusion = block.part.features()[1].clone();
     extrusion.adopt_settings(&block.part.features()[0]);

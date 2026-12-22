@@ -7,6 +7,7 @@ use pm_topology::BodyKind;
 
 use crate::error::FeatureError;
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::regeneration::Regeneration;
 use crate::trim_surface::{AtTool, TrimKeep, TrimTool};
 
@@ -22,6 +23,12 @@ pub struct CutWithSurfaceFeature {
     header: FeatureHeader,
     cut: AtTool,
 }
+
+feature_accessors!(
+    /// The references: those of the tool (its bodies, or the face or construction plane of
+    /// [`crate::PlaneChoice::On`]), then the solids to cut.
+    CutWithSurfaceFeature { cut }
+);
 
 impl CutWithSurfaceFeature {
     /// The feature named `name` (e.g. CutWithSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -54,16 +61,6 @@ impl CutWithSurfaceFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The solids to cut.
     pub fn targets(&self) -> &[Reference] {
         self.cut.targets()
@@ -77,20 +74,6 @@ impl CutWithSurfaceFeature {
     /// Which part of them remains.
     pub fn keep(&self) -> TrimKeep {
         self.cut.keep()
-    }
-
-    /// The references: those of the tool (its bodies, or the face or construction plane of
-    /// [`crate::PlaneChoice::On`]), then the solids to cut.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.cut.references()
-    }
-
-    /// Replaces reference number `index` in the order of [`CutWithSurfaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        self.cut.set_reference(index, reference);
     }
 
     /// Regenerates the cut by the steps of a trim at a tool, of solids: every solid keeps what lies in front of or

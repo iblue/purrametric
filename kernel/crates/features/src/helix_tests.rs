@@ -323,8 +323,9 @@ fn a_helix_is_found_by_its_name_hidden_and_refreshed() {
     );
     assert_eq!(feature.references(), vec![&circle]);
     feature.set_reference(0, circle.clone());
+    let mut feature = Feature::Helix(feature);
     feature.set_hidden(true);
-    let at = part.insert(Feature::Helix(feature));
+    let at = part.insert(feature);
     part.regenerate(at).expect("a hidden helix regenerates");
     let state = part.state_after(at).expect("computed");
     let Some(found @ Located::Curve(c)) = state.locate(&name) else {
@@ -333,11 +334,9 @@ fn a_helix_is_found_by_its_name_hidden_and_refreshed() {
     assert_eq!(state.curve_at(c).name(), &name);
     assert_eq!(state.candidates(&name, EntityKind::Curve), vec![found]);
     assert_eq!(state.curves().count(), 1);
-    let Feature::Helix(feature) = &part.features()[at] else {
-        panic!("a helix feature");
-    };
-    assert!(feature.is_hidden() && Feature::Helix(feature.clone()).is_hideable());
-    assert_eq!(Feature::Helix(feature.clone()).kind(), Token::Helix);
+    let feature = &part.features()[at];
+    assert!(feature.is_hidden() && feature.is_hideable());
+    assert_eq!(feature.kind(), Token::Helix);
     let reference = Reference::new(state, name).expect("the curve can be referred to");
     assert_eq!(reference.kind(), EntityKind::Curve);
 }

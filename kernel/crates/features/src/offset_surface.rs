@@ -9,6 +9,7 @@ use pm_topology::{FaceId, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::held_references::feature_accessors;
 use crate::parameter::{FeatureParameter, NumberSlot};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -27,6 +28,11 @@ pub struct OffsetSurfaceFeature {
     distance: f64,
     flip: bool,
 }
+
+feature_accessors!(
+    /// The references: the faces.
+    OffsetSurfaceFeature { faces }
+);
 
 impl OffsetSurfaceFeature {
     /// The feature named `name` (e.g. OffsetSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
@@ -64,16 +70,6 @@ impl OffsetSurfaceFeature {
         }
     }
 
-    /// The name and whether the feature is suppressed.
-    pub fn header(&self) -> &FeatureHeader {
-        &self.header
-    }
-
-    /// The writing access to the header.
-    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
-        &mut self.header
-    }
-
     /// The numbers the feature has, to read or write: the distance of the offset.
     pub(crate) fn numbers(&mut self) -> Vec<(FeatureParameter, NumberSlot<'_>)> {
         vec![(FeatureParameter::Distance, NumberSlot::length(&mut self.distance))]
@@ -92,22 +88,6 @@ impl OffsetSurfaceFeature {
     /// Whether the new sheet lies behind the faces instead of on the side they face.
     pub fn flip(&self) -> bool {
         self.flip
-    }
-
-    /// The references: the faces.
-    pub fn references(&self) -> Vec<&Reference> {
-        self.faces.iter().collect()
-    }
-
-    /// Replaces reference number `index` in the order of [`OffsetSurfaceFeature::references`], when it is refreshed.
-    ///
-    /// # Preconditions
-    /// `index` is below the number of references.
-    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
-        *self
-            .faces
-            .get_mut(index)
-            .unwrap_or_else(|| panic!("the offset surface feature has no reference at {index}")) = reference;
     }
 
     /// Regenerates the feature:
