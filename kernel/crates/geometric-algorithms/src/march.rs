@@ -3143,10 +3143,7 @@ impl TracedBranch {
         let [n0, n1] = piece;
         let crossed = lines.iter().filter(move |(side, line)| {
             let at = |n: &GuideNode| compare_parameters(n.point().uv(*side).component(line.across()), line.at);
-            matches!(
-                (at(n0), at(n1)),
-                (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less)
-            )
+            at(n0).is_opposite(at(n1))
         });
         crossed.filter_map(move |&(side, line)| {
             let quintic = piece_polynomial(n0, n1);

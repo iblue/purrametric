@@ -136,10 +136,7 @@ impl RimLine {
         let (Comparison::Within, y) = sample(b) else {
             return None;
         };
-        if !matches!(
-            (classify(x, tol), classify(y, tol)),
-            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less)
-        ) {
+        if !classify(x, tol).is_opposite(classify(y, tol)) {
             return None;
         }
         // Bisect the change of transverse slope. Scaling by the parameter width gives a length.

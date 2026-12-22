@@ -3232,24 +3232,10 @@ impl<'s> Search<'s> {
             // round on the crest, whose other side lies beyond the rim: it leaves the range in that point, where the
             // surfaces cross too flatly for a guide to reach it.
             let turn_stop = |s: f64, border: f64| {
-                found.crest.on_rim_at(s).then(|| {
-                    let point = guide(found.crest.at(s));
-                    let reach = largest_exact(
-                        found
-                            .crest
-                            .crossings(border)
-                            .into_iter()
-                            .map(|uv| surface.eval(uv.x, uv.y).dist(point.position)),
-                        0.0,
-                        "distances of the branches from the zero of a turn at its border, the largest of which sets \
-                         the zone",
-                    );
-                    CrestStop {
-                        point,
-                        reach,
-                        joined: false,
-                    }
-                })
+                found
+                    .crest
+                    .on_rim_at(s)
+                    .then(|| self.crest_stop(found, s, border, false))
             };
             // The turn within the range whose zone borders a stretch at `border`, for a branch whose guide does not
             // pass it ([`BesideCrest::turns`]): the place of its zero along the crest, and the border.
@@ -3395,24 +3381,7 @@ impl<'s> Search<'s> {
                 };
                 let stop = |border: f64| {
                     touch_at(border)
-                        .map(|_| {
-                            let point = guide(found.crest.at(border));
-                            let reach = largest_exact(
-                                found
-                                    .crest
-                                    .crossings(border)
-                                    .into_iter()
-                                    .map(|uv| surface.eval(uv.x, uv.y).dist(point.position)),
-                                0.0,
-                                "distances of the branches from the crest at a border, the largest of which sets the \
-                                 zone",
-                            );
-                            CrestStop {
-                                point,
-                                reach,
-                                joined: true,
-                            }
-                        })
+                        .map(|_| self.crest_stop(found, border, border, true))
                         .or_else(|| {
                             turns
                                 .iter()
@@ -3443,15 +3412,7 @@ impl<'s> Search<'s> {
                 let along = found.crest.across().other();
                 let period = found.crest.periods()[along.index()];
                 let before = starts.len();
-                let on_rims: Vec<GuidePoint> = explained
-                    .iter()
-                    .copied()
-                    .filter(|p| {
-                        self.at_rim(Side::A, Box2::new(p.uv_a, p.uv_a))
-                            || self.at_rim(Side::B, Box2::new(p.uv_b, p.uv_b))
-                    })
-                    .chain(self.rim_crossings_beside(found, (a, b))?)
-                    .collect();
+                let on_rims = self.on_rims_beside(found, explained, (a, b))?;
                 for above in [false, true] {
                     // Where the branch of this side crosses a rim of a range, along the crest.
                     let mut cuts: Vec<f64> = on_rims
@@ -3525,16 +3486,7 @@ impl<'s> Search<'s> {
                 } else {
                     continue;
                 };
-                let at_rims: Vec<GuidePoint> = explained
-                    .iter()
-                    .copied()
-                    .filter(|p| {
-                        self.at_rim(Side::A, Box2::new(p.uv_a, p.uv_a))
-                            || self.at_rim(Side::B, Box2::new(p.uv_b, p.uv_b))
-                    })
-                    .chain(self.rim_crossings_beside(found, zone)?)
-                    .collect();
-                for start in at_rims {
+                for start in self.on_rims_beside(found, explained, zone)? {
                     let uv = if found.side == Side::A { start.uv_a } else { start.uv_b };
                     let Some((_, above)) = found
                         .crest
@@ -3560,6 +3512,51 @@ impl<'s> Search<'s> {
             }
         }
         Ok(points)
+    }
+
+    /// The stop of the branches beside the crest `found` at its place `at`, for branches that come to it over the border
+    /// `border` of a part of the crest: the point of the crest there, with the largest distance of the branches at that
+    /// border from it as the reach; `joined` as in [`CrestStop`].
+    ///
+    /// # Cost
+    /// A point of the crest on both surfaces and the two root searches across at the border.
+    fn crest_stop(&self, found: &FoundCrest<'_>, at: f64, border: f64, joined: bool) -> CrestStop {
+        let surface = self.surface_of(found.side);
+        let point = self.beside(found, found.crest.at(at));
+        let reach = largest_exact(
+            found
+                .crest
+                .crossings(border)
+                .into_iter()
+                .map(|uv| surface.eval(uv.x, uv.y).dist(point.position)),
+            0.0,
+            "distances of the branches at a border from the point they end in, the largest of which sets the zone",
+        );
+        CrestStop { point, reach, joined }
+    }
+
+    /// The places where a branch beside the crest `found` may cross a rim of a range over the stretch `stretch` along
+    /// it: those among `explained`, the start points in the parts the crests explain, that lie on a rim, then those of
+    /// the rims through the part this crest explains there ([`Search::rim_crossings_beside`]).
+    ///
+    /// # Errors
+    /// Those of [`Search::rim_crossings_beside`].
+    ///
+    /// # Cost
+    /// That of [`Search::rim_crossings_beside`], and the rims of both ranges per point of `explained`.
+    fn on_rims_beside(
+        &self,
+        found: &FoundCrest<'_>,
+        explained: &[GuidePoint],
+        stretch: (f64, f64),
+    ) -> Result<Vec<GuidePoint>, IntersectionError> {
+        let on_rim = |p: &&GuidePoint| {
+            [Side::A, Side::B]
+                .into_iter()
+                .any(|side| self.at_rim(side, Box2::new(p.uv(side), p.uv(side))))
+        };
+        let crossings = self.rim_crossings_beside(found, stretch)?;
+        Ok(explained.iter().filter(on_rim).copied().chain(crossings).collect())
     }
 
     /// The points where the rims of the ranges of both surfaces cross the other surface in the part of its ribbon

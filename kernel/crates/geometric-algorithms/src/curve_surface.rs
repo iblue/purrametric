@@ -2153,13 +2153,8 @@ impl<'g> Job<'g> {
             };
             let lever = (tb - ta).abs();
             let (ra, rb) = (a.approach_rate_side(lever), b.approach_rate_side(lever));
-            let turns = match (ra, rb) {
-                (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
-                // A rate within its tolerance: the extremum of the gap at that end, which takes it.
-                (Comparison::Within, _) | (_, Comparison::Within) => false,
-                (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
-            };
-            if turns && !self.stays_away((ta, &a), (tb, &b)) {
+            // Where a rate lies within its tolerance, the extremum of the gap lies at that end, which takes it.
+            if ra.is_opposite(rb) && !self.stays_away((ta, &a), (tb, &b)) {
                 // Towards the surface: the distance falls from the first start value, a minimum of it (a maximum lies
                 // above both ends).
                 let towards = ra == Comparison::Less;

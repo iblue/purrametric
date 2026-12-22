@@ -54,6 +54,33 @@ impl Comparison {
             Comparison::Greater => Comparison::Less,
         }
     }
+
+    /// True if the two answers are opposite sides, one `Less` and the other `Greater`: e.g. a function measured at two
+    /// parameters changes its side between them. An answer `Within` has no side, so it is opposite to none.
+    ///
+    /// # Parameters
+    /// - `other`: the other answer; the order of the two changes nothing.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Comparison, classify};
+    ///
+    /// let side = |value: f64| classify(value, 0.1);
+    /// assert!(side(-1.0).is_opposite(side(2.0)));
+    /// // 0.05 lies within the tolerance of 0: it has no side.
+    /// assert!(!side(-1.0).is_opposite(side(0.05)));
+    /// ```
+    #[inline]
+    pub fn is_opposite(self, other: Comparison) -> bool {
+        match (self, other) {
+            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
+            (Comparison::Within, _) | (_, Comparison::Within) => false,
+            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
+        }
+    }
 }
 
 /// Compares the measured quantities `a` and `b` with the tolerance `tol`: `Within` exactly if |a − b| ≤ tol,
@@ -587,6 +614,17 @@ mod tests {
         assert!(!equal_exact(&Some(1.5), &None, reason));
         assert!(equal_exact(&[1.0, 2.0][..], &[1.0, 2.0][..], reason));
         assert!(!equal_exact(&[1.0, 2.0][..], &[1.0, 2.5][..], reason));
+    }
+
+    #[test]
+    fn only_less_and_greater_are_opposite() {
+        let all = [Comparison::Less, Comparison::Within, Comparison::Greater];
+        for a in all {
+            for b in all {
+                let sides = a != Comparison::Within && b != Comparison::Within;
+                assert_eq!(a.is_opposite(b), sides && a != b, "{a:?} against {b:?}");
+            }
+        }
     }
 
     #[test]

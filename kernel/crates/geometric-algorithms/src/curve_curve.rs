@@ -3139,13 +3139,8 @@ fn line_values(
         // The interval as monotone pieces: split at the extremum of g where g′ changes its side beyond its tolerance.
         let mut pieces = [(values[i], g), (values[i + 1], h), (values[i + 1], h)];
         let lever = gap(i, i + 1);
-        let turns = match (slope_side(slope, lever), slope_side(next_slope, lever)) {
-            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
-            // A slope within its tolerance: the extremum of the interval at that value, a candidate there.
-            (Comparison::Within, _) | (_, Comparison::Within) => false,
-            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
-        };
-        if turns {
+        // Where a slope lies within its tolerance, the extremum lies at that value, a candidate there.
+        if slope_side(slope, lever).is_opposite(slope_side(next_slope, lever)) {
             let m = Roots::find_in(
                 |x| {
                     let [_, d, dd] = signed(x);
@@ -3168,12 +3163,7 @@ fn line_values(
             let ascending =
                 compare_exact(x, y, "the ends of the pieces of an interval, ordered by the split") == Ordering::Less;
             // A root between ends on opposite sides of the line; an end on it is a candidate already.
-            let crosses = match (side(gx), side(gy)) {
-                (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
-                (Comparison::Within, _) | (_, Comparison::Within) => false,
-                (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
-            };
-            if ascending && crosses {
+            if ascending && side(gx).is_opposite(side(gy)) {
                 let s = Roots::find_in(
                     |x| {
                         let [v, d, _] = signed(x);
