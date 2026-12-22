@@ -1,0 +1,84 @@
+{
+  "test": "bugs/a-trimmed-ring-has-no-exposed-inner-offset-below-the-opening",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Hollow 2",
+    "error": "Parameter.NoRoomForWalls"
+  },
+  "bodies": [
+    {
+      "name": "Subd 9 · Body(Subd 9 / CageFace 1)",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 478.14406492661305,
+      "area": 693.3130305038524,
+      "centroid": [
+        5.7164573709578015,
+        0.007395730098529228,
+        -0.16417074522581943
+      ],
+      "min": [
+        -7.870639432973729,
+        -12.124365653120863,
+        -1.9980527022671328
+      ],
+      "max": [
+        18.90424781289146,
+        12.124365652927663,
+        3.4103199367584507
+      ],
+      "faceNames": [
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)",
+        "Subd 9 · Patch(Subd 9 / CageVertex 1, Subd 9 / CageFace 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Subd 9",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 1,
+        "Classifications": 8,
+        "CurveEvaluations": 2025,
+        "FaceIntersections": 1,
+        "LeafCopies": 5,
+        "MarchingSteps": 266,
+        "NewtonSolves": 502,
+        "NewtonSteps": 745,
+        "Projections": 268,
+        "RootSteps": 182,
+        "SubdivisionPairs": 137,
+        "SurfaceEvaluations": 6355,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Hollow 2",
+      "counters": {
+        "CurveEvaluations": 20,
+        "NewtonSolves": 58,
+        "NewtonSteps": 116,
+        "SurfaceEvaluations": 3043
+      }
+    }
+  ]
+}

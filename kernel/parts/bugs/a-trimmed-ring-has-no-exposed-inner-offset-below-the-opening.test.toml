@@ -1,0 +1,16 @@
+description = "Every piece of the inward offset of the closed ring lies beyond the opening plane or strictly within the wall thickness of another point of the ring."
+
+[fails]
+feature = "Hollow 2"
+error = "Parameter.NoRoomForWalls"
+
+[[bodies]]
+name = "Subd 9 · Body(Subd 9 / CageFace 1)"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 478.14406492661305
+area = 693.3130305038524
+centroid = [5.7164573709578015, 0.007395730098529228, -0.16417074522581943]

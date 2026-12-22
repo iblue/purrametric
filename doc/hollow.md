@@ -243,6 +243,21 @@ Part of this is the rebuild that report 222920 demands ("should use the same alg
 
 ## Faces that vanish
 
+### When the entire inner offset disappears
+
+Consider a closed wall periodic in both parameters, cut by one planar opening. The wall is the full Surface continued to the new intersection with that plane. If the inward offset folds, the fold alone does not determine whether another piece can still enclose a cavity. An exposed point of an inner wall at thickness d must be at least d from every point of the base Surface and must lie in the retained half-space.
+
+Enclose the signed offset over a parameter rectangle by adding the scaled normal cone to the box of the base. Test the whole period in each direction, starting span by span. A spatial tree indexes points of the base as possible witnesses. Their density affects the chance of finding a proof. The proof covers complete rectangles.
+
+| Position of the offset box | Decision |
+|---|---|
+| Entirely on the discarded side of the opening plane beyond tolerance | Discard this rectangle |
+| Every corner strictly closer than d minus tolerance to the same witness | Discard this rectangle by convexity of the ball |
+| Neither test succeeds and subdivision remains | Quarter the parameter rectangle and check every child |
+| An undecided rectangle remains at the work limit | Preserve the offset failure |
+
+Only if all rectangles are discarded is the inner solid empty. In [the cut ring](../kernel/parts/bugs/a-trimmed-ring-has-no-exposed-inner-offset-below-the-opening.test.toml) the 2 mm inward wall leaves no cavity. The Shell feature keeps the input solid and reports insufficient room. The 0.1 mm inward wall still encloses a cavity.
+
 A two-sided Face between a round and a plane can vanish even when the adjacent Edges do not collapse. The plane can remain at an opening or move inward with the round. The side of the original contact is measured against the original plane. Both displaced Edges must lie strictly beyond the **displaced** plane. The normal cone must also exclude both directions of the plane normal so the height cannot have an interior extremum. Otherwise the ordinary corner and Loop checks still decide.
 
 Once the plane has passed the whole Face, the two Edges yield one intersection between the round and the plane. Both sides retreat to it. In the [rounded slot](../kernel/parts/bugs/a-moving-floor-passes-the-lens-at-the-end-of-a-rounded-slot.test.toml) the inner floor passes the end Face between 1.76 and 1.77 mm. The change removes one inner Face and preserves the opening and both references of the following Fillet.

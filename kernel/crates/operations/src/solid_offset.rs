@@ -40,8 +40,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, EnclosedFace};
 use pm_geometric_algorithms::Hints;
+use pm_geometry::{Surface, SurfaceEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, Comparison, DisjointSets, MAX_LOCAL_TOL, compare_exact, floored_tolerance, touch_zone};
+use pm_numerics::{
+    Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, classify, compare_exact, floored_tolerance,
+    touch_zone,
+};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -1468,6 +1472,13 @@ fn regularized(
         }
         Err(error) => error,
     };
+    if let SkinError::SurfaceEnds(wall) = failure
+        && reading == Reading::Boundary
+        && caps.is_empty()
+        && covered_wall(world, wall, images)
+    {
+        return Ok(Vec::new());
+    }
     if let Some(result) = decomposed(world, body, caps, images, name, reading, extent)? {
         return Ok(result);
     }
@@ -1477,6 +1488,47 @@ fn regularized(
         return Ok(result);
     }
     Err(SolidOffsetError::Skin(failure))
+}
+
+/// Whether an inward offset of a closed wall trimmed by one fixed plane leaves no cavity.
+/// The wall extends through the plane to the new rim. The entire periodic Surface over one
+/// period in both directions includes this continuation, even beyond the old trim.
+///
+/// # Preconditions
+/// The images cover the Faces of one solid and include `wall`.
+///
+/// # Cost
+/// Constant outside the two-Face case, otherwise at most one offset coverage test.
+fn covered_wall(world: &World, wall: FaceId, images: &BTreeMap<FaceId, FaceImage>) -> bool {
+    let image = &images[&wall];
+    if images.len() != 2 || image.base().is_some() {
+        return false;
+    }
+    match classify(image.distance(), LINEAR_RESOLUTION) {
+        Comparison::Less => {}
+        Comparison::Greater | Comparison::Within => return false,
+    }
+    let Some((&other, _)) = images.iter().find(|(_, i)| i.is_identity()) else {
+        return false;
+    };
+    let cap = world.face(other);
+    let Surface::Plane(plane) = cap.surface() else {
+        return false;
+    };
+    let face = world.face(wall);
+    let surface = face.surface();
+    let (Some(u), Some(v)) = surface.periods() else {
+        return false;
+    };
+    let start = face.uv_box().min;
+    let region = pm_numerics::Box2::new(start, start + pm_numerics::Vec2::new(u, v));
+    surface.offset_hidden_behind(
+        region,
+        image.distance() * face.facing().normal_sign(),
+        plane.frame().origin(),
+        plane.frame().z() * cap.facing().normal_sign(),
+        LINEAR_RESOLUTION,
+    )
 }
 
 /// The solid `body`, a skin as it is built, with its shells combined: itself where it has one shell. The skin keeps

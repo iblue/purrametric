@@ -1,10 +1,13 @@
-//! A lower bound on the normal reach of one rectangle of a Surface, covering all pairs of its parameters.
+//! Bounds on normal reach and certificates that no exposed offset remains on a Surface.
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, LowerBound, Range, UpperBound, Vec3, compare_exact, dot_of_ranges};
+use pm_numerics::{
+    Box2, Box3, BoxTree, Comparison, LowerBound, Range, UpperBound, Vec3, compare_exact, compare_with_tolerance,
+    dot_of_ranges,
+};
 
-use super::{FormBounds, Variation};
+use super::{FormBounds, OFFSET_BOUND_QUARTERINGS, OFFSET_REGULARITY_HALVINGS, Variation};
 use crate::analytic_box::ranges3;
 use crate::approximation::half_widths;
 use crate::eval::SurfaceEval;
@@ -67,6 +70,97 @@ impl Piece {
 }
 
 impl Surface {
+    /// Whether the offset along the Surface normal by `distance` over `region` is proved to have
+    /// no exposed point behind the plane through `origin` with outward unit normal `normal`.
+    /// Each enclosure of the offset must either lie beyond the plane or lie strictly inside
+    /// a ball of radius |`distance`| centred on the base in `region`, with clearance `tol`.
+    /// A negative answer is inconclusive, including exhaustion of the subdivision or witness budget.
+    ///
+    /// # Preconditions
+    /// The region is finite, nonempty and in the regular domain of the Surface. The distance,
+    /// origin and tolerance are finite, the tolerance is nonnegative and the normal has unit length.
+    ///
+    /// # Cost
+    /// With n spans, a tree of up to 64 witnesses per span, O(n log n) construction and O(n) storage.
+    /// Each visited rectangle needs one box and one normal cone, and at most one tree search.
+    /// At most 4,096 leaves per span, the budget for checking local offset regularity.
+    pub fn offset_hidden_behind(&self, region: Box2, distance: f64, origin: Vec3, normal: Vec3, tol: f64) -> bool {
+        assert!(
+            region.is_finite() && !region.is_empty(),
+            "a finite nonempty region is required"
+        );
+        assert!(
+            origin.is_finite() && normal.is_unit(),
+            "the clipping plane needs a finite origin and unit normal"
+        );
+        assert!(
+            distance.is_finite()
+                && tol.is_finite()
+                && compare_exact(tol, 0.0, "nonnegative input tolerance") != Ordering::Less,
+            "an offset needs a finite distance and nonnegative tolerance"
+        );
+        // Use the centres of the same subregions as the derivative bounds. Each is a witness
+        // only for boxes entirely within its ball. Missing a closer point can only lose a proof.
+        // Bound storage for a dense patch net. At 2¹⁶ points the coordinates and their
+        // boxes take 4.5 MiB before the tree nodes. Coarser sampling can only lose a proof.
+        const MAX_WITNESSES: usize = 1 << 16;
+        let spans = self.span_regions(region).len();
+        if spans == 0 || spans > MAX_WITNESSES {
+            return false;
+        }
+        let depth = OFFSET_BOUND_QUARTERINGS.min((MAX_WITNESSES / spans).ilog2() as usize / 2);
+        let mut points = Vec::with_capacity(spans << (depth * 2));
+        let mut stack = Vec::new();
+        for span in self.span_regions(region) {
+            stack.push((span, 0));
+            while let Some((piece, level)) = stack.pop() {
+                if level == depth {
+                    let p = piece.center();
+                    points.push(self.eval(p.x, p.y));
+                } else {
+                    stack.extend(piece.quarters().map(|q| (q, level + 1)));
+                }
+            }
+        }
+        let tree = BoxTree::new(points.iter().copied().map(Box3::from_point).collect());
+        let radius = distance.abs();
+        let hidden = |bounds: Box3| {
+            match compare_with_tolerance(bounds.extent_along(normal).0, origin.dot(normal), tol) {
+                Comparison::Greater => return true,
+                Comparison::Less | Comparison::Within => {}
+            }
+            let mut covered = false;
+            tree.visit_near(bounds.center(), radius, |i| {
+                if !covered {
+                    covered = bounds.corners().iter().all(|&p| {
+                        match compare_with_tolerance((p - points[i]).length(), radius, tol) {
+                            Comparison::Less => true,
+                            Comparison::Greater | Comparison::Within => false,
+                        }
+                    });
+                }
+                if covered { 0.0 } else { radius }
+            });
+            covered
+        };
+        for span in self.span_regions(region) {
+            stack.push((span, 0));
+            while let Some((piece, level)) = stack.pop() {
+                let image = self
+                    .normal_cone(piece)
+                    .offset_box(self.bounding_box(piece), Range::point(distance));
+                if image.is_finite() && hidden(image) {
+                    continue;
+                }
+                if level == OFFSET_REGULARITY_HALVINGS / 2 {
+                    return false;
+                }
+                stack.extend(piece.quarters().map(|q| (q, level + 1)));
+            }
+        }
+        true
+    }
+
     /// The local chord inequality on one rectangle. The signed distance enters only when testing the forms.
     fn chord_bounds(&self, region: Box2) -> Option<(FormBounds, Variation)> {
         let build = || {

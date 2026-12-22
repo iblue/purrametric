@@ -74,6 +74,30 @@ fn within_a_piece() -> Box2 {
 /// The normal at (10, 0) on (u cos v, u sin v, v) points almost along z. After a full turn the base
 /// enters the ball of radius 4 tangent there, although the offset is regular on each turn.
 #[test]
+fn an_offset_must_be_hidden_everywhere_behind_the_plane() {
+    use std::f64::consts::TAU;
+    let cylinder = extruded_circle(1.0);
+    let region = Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0));
+    let hidden = |d, level| {
+        cylinder.offset_hidden_behind(
+            region,
+            d,
+            frame().origin() + Vec3::Z * level,
+            Vec3::Z,
+            pm_numerics::LINEAR_RESOLUTION,
+        )
+    };
+    // Past the axis, the other side is nearer everywhere. On the axis all distances tie.
+    assert!(hidden(-1.5, 1.0));
+    assert!(!hidden(-1.0, 1.0));
+    assert!(!hidden(-0.5, 1.0));
+    assert!(!hidden(0.5, 1.0));
+    // A plane wholly below the cylinder excludes even an exposed offset. Contact does not.
+    assert!(hidden(0.5, -1.0));
+    assert!(!hidden(0.5, 0.0));
+}
+
+#[test]
 fn normal_reach_checks_distant_chords_even_on_a_regular_offset() {
     use std::f64::consts::TAU;
 
