@@ -511,3 +511,17 @@ Two successive sharp Edges can separate the same pair of Faces. Offsetting the F
 At the original Vertex let a and b be the unit tangents of the arriving and departing Lanes in traversal order. Use the plane through the Vertex normal to a + b. Reversing the traversal gives −b − a and preserves the plane. Normalizing the tangents before adding them removes dependence on the two parameter speeds. At a complete reversal there is no bisector and the section remains unresolved. Across a removed gap the Lanes end at different Vertices, so each section still uses the tangent at its own end.
 
 This costs one extra first derivative per such corner. In a mirrored Loft the two one-sided sections of a 2 mm Shell otherwise disagree by about 0.0094 mm, although both projected Points are on the same intersection.
+
+## A shallow seam between offset walls
+
+An intersection can be regular over the length of an Edge and still be returned in two pieces at the seed, where the normal directions almost agree. The two pieces each contain the seed. Neither one alone determines the new Edge.
+
+| Result of tracing from the middle | Selection |
+|---|---|
+| A unique branch | Keep the ordinary trace and its checks |
+| No unique branch on an open Edge with one set of samples | Consider the interior sample with the largest sine between the normals |
+| Tie within angular resolution, repeated seed or no transverse sample | Leave the branch unresolved |
+| New trace misses any known Point including an end | Reject the branch |
+| New trace covers every known Point | Project the original seed onto it and apply the ordinary direction and extent checks |
+
+The cross product of the normals gives the tangent for the second seed. Its length measures the conditioning of this section without depending on parameter speeds. The ordering uses only interior samples because an end may already lie in a junction. This costs at most one extra trace and one Curve projection per known sample on an unresolved Edge. Rings and merged runs with two sets of samples retain their own selection rules.

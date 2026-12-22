@@ -3435,6 +3435,52 @@ fn edge_plan(
     let mut found = match trace(&through).map_err(|_| lost)? {
         Some(found) => found,
         None if ring => return Ok(Vec::new()),
+        None if !closes && drawn.is_empty() => {
+            // At a shallow crossing the search can split the branch at the seed itself. Trace from
+            // the best conditioned interior section and require the complete set of known Points.
+            let crossing = |p: &Beside| {
+                let [u, v] = p.uv;
+                a.normal(u + a.shift).cross(b.normal(v + b.shift))
+            };
+            let interior = || places.iter().take(EDGE_PLACES).skip(1).flatten().filter(|p| !p.tangent);
+            let best = interior().map(|p| crossing(p).length()).fold(0.0, |best, sine| {
+                larger_exact(
+                    best,
+                    sine,
+                    "the largest sine is only the reference for comparing the candidates",
+                )
+            });
+            let mut candidates = interior().filter(|p| {
+                pm_numerics::compare_with_tolerance(crossing(p).length(), best, ANGULAR_RESOLUTION)
+                    == Comparison::Within
+            });
+            let (Some(next), None) = (candidates.next(), candidates.next()) else {
+                return Err(lost);
+            };
+            if next.position.coincides(from.position, tol) {
+                return Err(lost);
+            }
+            let seed = BranchGuess {
+                point: next.position,
+                along: crossing(next).normalized().ok_or(lost)?,
+                uv_a: next.uv[0] + a.shift,
+                uv_b: next.uv[1] + b.shift,
+            };
+            let mut other = a
+                .surface
+                .branch_near(&b.surface, &region, &seed, &through, tol)
+                .map_err(|_| lost)?
+                .ok_or(lost)?;
+            let branch = &other.branch;
+            for place in places.iter().flatten() {
+                let (_, off) = branch.curve.project(place.position, branch.t0, branch.t1);
+                if classify(off, tol + branch.tolerance()) == Comparison::Greater {
+                    return Err(lost);
+                }
+            }
+            other.at = branch.curve.project(from.position, branch.t0, branch.t1).0;
+            other
+        }
         None => return Err(lost),
     };
     // A transverse branch can end at an interior crossing of the two offsets. Ask for the

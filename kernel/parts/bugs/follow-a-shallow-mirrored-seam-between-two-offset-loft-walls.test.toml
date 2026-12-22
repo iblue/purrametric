@@ -1,0 +1,12 @@
+description = "A 2 mm Shell follows the shallow seam of two mirrored Loft walls through the points of the whole seam."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 19
+edges = 50
+vertices = 34
+genus = 0
+volume = 62962.35848030188
+area = 64043.454773004334
+centroid = [0.0000012120215262411818, 0.14145830261927123, 10.652133054360197]
