@@ -51,6 +51,37 @@ impl Line {
         self.direction
     }
 
+    /// The line from `from` towards `to`, and the distance of the two points: the line at 0 is `from`, at that distance
+    /// `to`.
+    ///
+    /// # Parameters
+    /// - `from`: the point at t = 0.
+    /// - `to`: the point the line runs towards.
+    ///
+    /// # Returns
+    /// The line and |to − from|, the parameter of `to` on it. None where the two are the same point, which gives no
+    /// direction; points that lie closer than a tolerance but apart give one.
+    ///
+    /// # Preconditions
+    /// Both points are finite.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::Line;
+    /// use pm_numerics::Vec3;
+    ///
+    /// let (line, length) = Line::from_to(Vec3::X, Vec3::new(1.0, 4.0, 0.0)).expect("two points apart");
+    /// assert_eq!((line.origin(), line.direction(), length), (Vec3::X, Vec3::Y, 4.0));
+    /// assert!(Line::from_to(Vec3::X, Vec3::X).is_none());
+    /// ```
+    pub fn from_to(from: Vec3, to: Vec3) -> Option<(Line, f64)> {
+        let along = to - from;
+        Some((Line::new(from, along.normalized()?), along.length()))
+    }
+
     /// The line laid through `points`: through the first, towards the point farthest from it, the first of equally far
     /// ones. Whether every point lies on it is the caller's to check ([`Plane::through_points`](crate::Plane) checks
     /// whether they span a plane).
@@ -254,6 +285,21 @@ mod tests {
         assert_eq!(line().length(-2.0, 5.0), Ok(7.0));
         assert_eq!(line().spans(-2.0, 5.0), vec![-2.0, 5.0]);
         assert_eq!(line().period(), None);
+    }
+
+    #[test]
+    fn the_line_from_a_point_to_another_has_the_second_at_their_distance() {
+        let (p, q) = (Vec3::new(1.0, -2.0, 0.5), Vec3::new(-3.0, 1.0, 12.5));
+        let (l, length) = Line::from_to(p, q).expect("apart");
+        assert_eq!((l.origin(), length), (p, 13.0));
+        assert!(l.eval(length).dist(q) < 1e-14, "{:?}", l.eval(length));
+        // The other way round the same length to the bit, the direction turned about.
+        let (back, same) = Line::from_to(q, p).expect("apart");
+        assert_eq!((back.direction(), same.to_bits()), (-l.direction(), length.to_bits()));
+        // Points far closer than any tolerance still give a direction, the same point gives none.
+        let (near, short) = Line::from_to(Vec3::ZERO, Vec3::Z * 1e-30).expect("apart");
+        assert_eq!((near.direction(), short), (Vec3::Z, 1e-30));
+        assert_eq!(Line::from_to(p, p), None);
     }
 
     #[test]

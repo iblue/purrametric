@@ -1048,13 +1048,9 @@ fn loft_rail(general: &LoftSurface, u: f64) -> Rail3 {
     let (v0, vn) = (nodes[0], nodes[nodes.len() - 1]);
     match general.sections() {
         [a, b] => {
-            let (p, q) = (a.point(u), b.point(u));
-            let length = p.dist(q);
-            let direction = (q - p)
-                .normalized()
-                .expect("the points of the sections at an end of u lie apart, the precondition");
+            let (line, length) = side_line(a, b, u);
             let pcurve = PCurve::Line2(Line2::new(Vec2::new(u, v0), Vec2::new(0.0, (vn - v0) / length)));
-            (Curve::Line(Line::new(p, direction)), 0.0, length, pcurve)
+            (Curve::Line(line), 0.0, length, pcurve)
         }
         _ => {
             let curve = general
@@ -1063,6 +1059,15 @@ fn loft_rail(general: &LoftSurface, u: f64) -> Rail3 {
             (curve, v0, vn, PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::Y)))
         }
     }
+}
+
+/// The line from the point of the section `a` at the end `u` of its piece to that of `b`, and its length.
+///
+/// # Preconditions
+/// The two points lie apart.
+fn side_line(a: &LoftSection, b: &LoftSection, u: f64) -> (Line, f64) {
+    Line::from_to(a.point(u), b.point(u))
+        .expect("the points of the sections at an end of u lie apart, the precondition")
 }
 
 /// The analytic surface of the loft of two sections, see [`loft`]; empty where it is none.
@@ -1093,20 +1098,14 @@ fn plane_of_lines(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftPart
         Some(Curve::Line(line)) => Some(plane.line_on_plane(line)),
         _ => None,
     };
-    let (p00, p01, p10, p11) = (a.point(0.0), a.point(1.0), b.point(0.0), b.point(1.0));
-    let side = |p: Vec3, q: Vec3| {
-        let line = Line::new(
-            p,
-            (q - p)
-                .normalized()
-                .expect("the ends of a side lie apart, the precondition"),
-        );
-        (Curve::Line(line), 0.0, p.dist(q), plane.line_on_plane(&line))
+    let side = |u: f64| {
+        let (line, length) = side_line(a, b, u);
+        (Curve::Line(line), 0.0, length, plane.line_on_plane(&line))
     };
     Some((
         Surface::Plane(plane),
         vec![on_plane(a), on_plane(b)],
-        [side(p00, p10), side(p01, p11)],
+        [side(0.0), side(1.0)],
     ))
 }
 
@@ -1202,6 +1201,48 @@ fn translated(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
     ))
 }
 
+/// The sense in which a piece of a circle under `map` turns about the z axis of its frame as u grows: 1 or −1.
+fn turn_sense(map: &SectionMap) -> f64 {
+    if map.is_increasing() { 1.0 } else { -1.0 }
+}
+
+/// The line between the points of two sections at u = 0 turned about the axis of `circle`, a section of the two or the
+/// circle of one, by the angle and in the sense of its piece under `map` ([`revolve`]), with the side edges at u = 0
+/// and u = 1. Empty where [`revolve`] is.
+fn revolved_between(
+    a: &LoftSection,
+    b: &LoftSection,
+    circle: &Circle,
+    map: &SectionMap,
+    tol: f64,
+) -> Option<(Revolved, [Rail3; 2])> {
+    let sense = turn_sense(map);
+    let axis = Line::new(circle.frame().origin(), circle.frame().z() * sense);
+    let (line, length) = side_line(a, b, 0.0);
+    let generator = Curve::Line(line);
+    // A whole turn a rounding beyond is a whole turn.
+    let turn = smaller_exact(
+        (map.t_end() - map.t_start()) * sense,
+        TAU,
+        "an angle of a piece and the whole turn; a tie changes nothing",
+    );
+    let revolved = revolve(&generator, 0.0, length, &axis, turn, tol)?;
+    let (far, far_length) = side_line(a, b, 1.0);
+    let rails = [
+        (generator, 0.0, length, revolved.start.clone()),
+        (Curve::Line(far), 0.0, far_length, revolved.end.clone()),
+    ];
+    Some((revolved, rails))
+}
+
+/// The circle through the point at `at` of the line that sweeps `revolved` ([`revolved_between`]), as the edge of the
+/// piece under `map`: a line of constant v, its angle u from the start of the piece in the sense of the turn.
+fn circle_on(revolved: &Revolved, map: &SectionMap, at: f64) -> PCurve {
+    let sense = turn_sense(map);
+    let v = revolved.start.eval(at).y;
+    PCurve::Line2(Line2::new(Vec2::new(-sense * map.t_start(), v), Vec2::new(sense, 0.0)))
+}
+
 /// The revolution of the line between the starts of two circular pieces about the axis of the first (see [`loft`]):
 /// each circle a line of constant v on the cylinder or cone, its angle u from the start of its piece in the sense of
 /// the turn.
@@ -1209,8 +1250,7 @@ fn coaxial(a: &LoftSection, x: &Circle, b: &LoftSection, y: &Circle, tol: f64) -
     let (Some(map_a), Some(map_b)) = (a.map(), b.map()) else {
         return None;
     };
-    let sense = |map: &SectionMap| if map.is_increasing() { 1.0 } else { -1.0 };
-    let (sa, sb) = (sense(map_a), sense(map_b));
+    let (sa, sb) = (turn_sense(map_a), turn_sense(map_b));
     // The axes about which the pieces turn as u grows.
     let (ea, eb) = (x.frame().z() * sa, y.frame().z() * sb);
     if compare_exact(
@@ -1243,42 +1283,14 @@ fn coaxial(a: &LoftSection, x: &Circle, b: &LoftSection, y: &Circle, tol: f64) -
     if !within(offset + tilt + angle * radius, tol) {
         return None;
     }
-    let length = pa.dist(pb);
-    let generator = Curve::Line(Line::new(
-        pa,
-        (pb - pa)
-            .normalized()
-            .expect("the points of the sections at u = 0 lie apart, the precondition"),
-    ));
-    // A whole turn a rounding beyond is a whole turn.
-    let turn = smaller_exact(da, TAU, "an angle of a piece and the whole turn; a tie changes nothing");
-    let revolved = revolve(&generator, 0.0, length, &Line::new(oa, ea), turn, tol)?;
+    let (revolved, rails) = revolved_between(a, b, x, map_a, tol)?;
     if matches!(revolved.surface, Surface::Plane(_)) {
         // The sections lie in one plane: no cylinder or cone between them.
         return None;
     }
-    let circle_on = |map: &SectionMap, sense: f64, at: f64| {
-        let v = revolved.start.eval(at).y;
-        Some(PCurve::Line2(Line2::new(
-            Vec2::new(-sense * map.t_start(), v),
-            Vec2::new(sense, 0.0),
-        )))
-    };
-    let (p1, q1) = (a.point(1.0), b.point(1.0));
-    let far = Curve::Line(Line::new(
-        p1,
-        (q1 - p1)
-            .normalized()
-            .expect("the points of the sections at u = 1 lie apart, the precondition"),
-    ));
-    Some((
-        revolved.surface.clone(),
-        vec![circle_on(map_a, sa, 0.0), circle_on(map_b, sb, length)],
-        [
-            (generator, 0.0, length, revolved.start.clone()),
-            (far, 0.0, p1.dist(q1), revolved.end.clone()),
-        ],
-    ))
+    let length = rails[0].2;
+    let circles = [(map_a, 0.0), (map_b, length)].map(|(map, at)| Some(circle_on(&revolved, map, at)));
+    Some((revolved.surface, circles.to_vec(), rails))
 }
 
 /// The cone of a circular piece and a point within `tol` of the axis of its circle (see [`loft`]): the line from the
@@ -1296,53 +1308,22 @@ fn cone_to_point(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts
     let (Some(Curve::Circle(circle)), Some(map)) = (piece.curve(), piece.map()) else {
         return None;
     };
-    let sense = if map.is_increasing() { 1.0 } else { -1.0 };
-    let axis = circle.frame().z() * sense;
+    let axis = circle.frame().z() * turn_sense(map);
     let centre = circle.frame().origin();
     if !within((apex - centre).perpendicular_to(axis).length(), tol) {
         return None;
     }
-    let line_between = |p: Vec3, q: Vec3| {
-        Curve::Line(Line::new(
-            p,
-            (q - p)
-                .normalized()
-                .expect("the points of the sections at an end of u lie apart, the precondition"),
-        ))
-    };
-    let (p0, q0) = (a.point(0.0), b.point(0.0));
-    let length = p0.dist(q0);
-    let generator = line_between(p0, q0);
-    // A whole turn a rounding beyond is a whole turn.
-    let turn = smaller_exact(
-        (map.t_end() - map.t_start()) * sense,
-        TAU,
-        "an angle of a piece and the whole turn; a tie changes nothing",
-    );
-    let revolved = revolve(&generator, 0.0, length, &Line::new(centre, axis), turn, tol)?;
+    let (revolved, rails) = revolved_between(a, b, circle, map, tol)?;
     if !matches!(revolved.surface, Surface::Cone(_)) {
         // The point lies in the plane of the circle: no cone between them.
         return None;
     }
-    let v = revolved.start.eval(if first { 0.0 } else { length }).y;
-    let on_cone = Some(PCurve::Line2(Line2::new(
-        Vec2::new(-sense * map.t_start(), v),
-        Vec2::new(sense, 0.0),
-    )));
     let sections = if first {
-        vec![on_cone, None]
+        vec![Some(circle_on(&revolved, map, 0.0)), None]
     } else {
-        vec![None, on_cone]
+        vec![None, Some(circle_on(&revolved, map, rails[0].2))]
     };
-    let (p1, q1) = (a.point(1.0), b.point(1.0));
-    Some((
-        revolved.surface.clone(),
-        sections,
-        [
-            (generator, 0.0, length, revolved.start.clone()),
-            (line_between(p1, q1), 0.0, p1.dist(q1), revolved.end.clone()),
-        ],
-    ))
+    Some((revolved.surface, sections, rails))
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::extrude`]. A line gives a plane through it. A circle gives a cylinder on its
@@ -1455,11 +1436,10 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
     (surface, rim(0.0), rim(height), Vec2::Y)
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::is_meridian`]: the deviation of the curve from the plane through the axis
-/// and its point farthest from it among its ends and its middle, against `tol`: of both ends for a line, which may
-/// instead run across the axis (its height changes by at most `tol`); of the centre and of the normal times the radius
-/// for a circle; of the control points of the piece for a NURBS curve. Every other curve lies in no such plane here.
-pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64) -> bool {
+/// The frame of `axis` with z along it and x towards the half plane of the curve over [t0, t1]: the direction from the
+/// axis to the point of the curve farthest from it among its ends and its middle, the first of equally far ones. Empty
+/// where all three lie on the axis.
+fn meridian_frame(curve: &Curve, (t0, t1): (f64, f64), axis: &Line) -> Option<Frame> {
     let (a, o) = (axis.direction(), axis.origin());
     let farthest = [t0, (t0 + t1) / 2.0, t1]
         .into_iter()
@@ -1472,7 +1452,15 @@ pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64
             ) == Ordering::Greater;
             if farther { d } else { best }
         });
-    let Some(frame) = Frame::new(o, a, farthest) else {
+    Frame::new(o, a, farthest)
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::is_meridian`]: the deviation of the curve from the plane through the axis
+/// and its point farthest from it among its ends and its middle, against `tol`: of both ends for a line, which may
+/// instead run across the axis (its height changes by at most `tol`); of the centre and of the normal times the radius
+/// for a circle; of the control points of the piece for a NURBS curve. Every other curve lies in no such plane here.
+pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64) -> bool {
+    let Some(frame) = meridian_frame(curve, (t0, t1), axis) else {
         return false;
     };
     // The distance from the plane through the axis and the farthest point against the tolerance: within it a point lies
@@ -1484,7 +1472,7 @@ pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64
     match curve {
         Curve::Line(line) => {
             // The change of the height along the line against the tolerance: within it the line runs across the axis.
-            let across = classify(line.direction().dot(a) * (t1 - t0), tol) == Comparison::Within;
+            let across = classify(line.direction().dot(axis.direction()) * (t1 - t0), tol) == Comparison::Within;
             across || (on(line.eval(t0)) && on(line.eval(t1)))
         }
         Curve::Circle(circle) => {
@@ -1501,8 +1489,7 @@ pub(crate) fn is_meridian(curve: &Curve, t0: f64, t1: f64, axis: &Line, tol: f64
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::revolve`]. In the frame of the axis with x towards the half plane of the
-/// curve (the direction from the axis to the point of the curve farthest from it among its ends and its middle), a
-/// point has the distance ρ from the axis and the height h along it:
+/// curve ([`meridian_frame`]), a point has the distance ρ from the axis and the height h along it:
 ///
 /// - A line along which ρ changes by at most `tol` sweeps a cylinder, one along which h changes by at most `tol` a
 ///   plane perpendicular to the axis (with its origin on the axis, so that the circles of the turn are centred at
@@ -1552,18 +1539,7 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
     let a = axis.direction();
     let o = axis.origin();
     let middle = (t0 + t1) / 2.0;
-    let farthest = [t0, middle, t1]
-        .into_iter()
-        .map(|t| (curve.eval(t) - o).perpendicular_to(a))
-        .fold(Vec3::ZERO, |best, d| {
-            let farther = compare_exact(
-                d.length(),
-                best.length(),
-                "distances of candidates from the axis, the farthest of which wins; a tie keeps the first",
-            ) == Ordering::Greater;
-            if farther { d } else { best }
-        });
-    let Some(frame) = Frame::new(o, a, farthest) else {
+    let Some(frame) = meridian_frame(curve, (t0, t1), axis) else {
         panic!("a curve revolved about an axis does not lie on the axis");
     };
     let meridian = |p: Vec3| {
@@ -2344,15 +2320,20 @@ pub(crate) fn pcurve_on_with(
         let winding = closed.then(|| {
             let (_, first) = table[0];
             let (_, last) = table[table.len() - 1];
-            let (pu, pv) = surface.periods();
-            let turns =
-                |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
-            Vec2::new(turns(first.x, last.x, pu), turns(first.y, last.y, pv))
+            periods_to(surface, first, last)
         });
         surface
             .fit_pcurve(breaks, winding, exact)
             .map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
     })
+}
+
+/// The move by whole periods of `surface` that brings `from` nearest to `to` in its parameter plane
+/// ([`periods_between`]); 0 in a direction that is not periodic.
+fn periods_to(surface: &Surface, from: Vec2, to: Vec2) -> Vec2 {
+    let (pu, pv) = surface.periods();
+    let along = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
+    Vec2::new(along(from.x, to.x, pu), along(from.y, to.y, pv))
 }
 
 /// How a fit of a curve over a range lays its ends ([`fitted_curve`]).
@@ -2521,10 +2502,7 @@ pub(crate) fn continued_pcurve(
         }
     }
     let (fitted, _) = pcurve_on(curve, surface, t0, t1, false)?;
-    let (pu, pv) = surface.periods();
-    let (held, got) = (pcurve.eval(at), fitted.eval(at));
-    let turns = |from: f64, to: f64, period: Option<f64>| period.map_or(0.0, |p| periods_between(from, to, p) * p);
-    let moved = fitted.shifted(Vec2::new(turns(got.x, held.x, pu), turns(got.y, held.y, pv)));
+    let moved = fitted.shifted(periods_to(surface, fitted.eval(at), pcurve.eval(at)));
     let deviation = check::deviation_on_surface(curve, surface, &moved, t0, t1);
     Ok((moved, deviation))
 }
