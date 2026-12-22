@@ -1803,6 +1803,18 @@ impl Boundary<'_> {
                     }
                     None
                 }
+                SheetCurveKind::Extension(_) | SheetCurveKind::ExtensionAcross(..) => {
+                    // The faces that grow along the continuation of an edge meet there as their surfaces do: a smooth
+                    // edge between two faces of a wall stays smooth where the wall grows, also merged with its
+                    // continuation, which is smooth only if both parts are.
+                    for e in pieces_of(&split_pieces, curve_edges[i]) {
+                        if let Some(edge) = world.edges().try_get(e).map(|_| world.edge(e)) {
+                            let smooth = edge.joins_smoothly_along(super::CONVEXITY_SAMPLES);
+                            world.edge_mut(e).set_smooth(smooth);
+                        }
+                    }
+                    None
+                }
                 SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::RunOut(..) => Some(true),
                 SheetCurveKind::Cap(..) => Some(false),
                 SheetCurveKind::OnEdge(edge)

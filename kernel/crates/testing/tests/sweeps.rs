@@ -1311,6 +1311,32 @@ fn the_end_wall_of_a_round_can_cross_a_smooth_seam_before_either_contact() {
 }
 
 #[test]
+fn the_round_of_an_ankle_closes_over_the_faces_of_the_paw_until_the_ball_spans_the_groove_between_the_toes() {
+    // The contact of the round of the exposed rim passes from the Face at the Vertex to the one behind it between
+    // 1.25 and 1.4 mm. A ball of 2.43 mm still reaches the bottom of the groove in front of the cylinder, one of
+    // 2.45 mm rests on both of its flanks.
+    const FITS: [f64; 10] = [0.25, 0.75, 1.0, 1.25, 1.4, 1.5, 1.75, 2.0, 2.25, 2.4];
+    const SPANS: [f64; 3] = [2.45, 2.5, 3.0];
+    let test = part_test("bugs/round-r1-5-of-the-foot-of-a-leaning-cylinder-whose-end-face-leaves-a-subd-paw");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = |radii: &[f64]| {
+        runner
+            .sweep_fillet(&test, "Fillet 1", radii)
+            .expect("the round of the ankle")
+    };
+    assert_builds_following(&sweep(&FITS), 1, Volume::Rises);
+    for point in sweep(&SPANS) {
+        assert!(
+            matches!(&point.outcome, TestOutcome::FeatureFailed { error, .. } if error == "Operation.Blend.TooBig"),
+            "r = {}: {:?}",
+            point.value,
+            point.outcome
+        );
+        assert!(point.failures.is_empty(), "r = {}: {:?}", point.value, point.failures);
+    }
+}
+
+#[test]
 fn the_cap_must_cross_the_seams_of_a_spherical_corner_in_order() {
     // At 17 mm the intervening arc on the sphere is short but still runs forward.
     // From 18 mm the extensions meet in reverse order and the wall cannot close.

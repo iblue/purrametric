@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 6,
     "name": "Fillet 17",
-    "error": "Operation.Blend.IntersectionFailed"
+    "error": "Operation.Blend.TooBig"
   },
   "bodies": [
     {
@@ -126,23 +126,21 @@
     {
       "feature": "Fillet 17",
       "counters": {
-        "BlendSections": 12519,
-        "Classifications": 51,
-        "CurveEvaluations": 95200,
-        "CurveSurfaceIntersections": 56,
-        "Fits": 44,
-        "IsolationParts": 537,
-        "LeafCopies": 33,
-        "MarchingSteps": 578,
-        "MatrixRounds": 12145,
-        "NewtonSolves": 28418,
-        "NewtonSteps": 11618,
-        "NotConverged": 9,
-        "Projections": 4039,
-        "RootSteps": 1750,
-        "SurfaceEvaluations": 51017,
-        "SurfaceIntersections": 5,
-        "UncertainRegions": 1
+        "BlendSections": 879,
+        "Classifications": 70,
+        "CurveEvaluations": 15107,
+        "CurveSurfaceIntersections": 88,
+        "Fits": 18,
+        "IsolationParts": 548,
+        "LeafCopies": 46,
+        "MarchingSteps": 420,
+        "MatrixRounds": 523,
+        "NewtonSolves": 3966,
+        "NewtonSteps": 3576,
+        "Projections": 2079,
+        "RootSteps": 2584,
+        "SurfaceEvaluations": 21212,
+        "SurfaceIntersections": 6
       }
     }
   ]
