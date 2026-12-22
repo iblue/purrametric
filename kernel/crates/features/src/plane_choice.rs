@@ -6,7 +6,7 @@ use pm_analysis::prelude::*;
 use pm_geometry::{Frame, Surface};
 use pm_naming::{EntityKind, Reference};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify, compare_with_tolerance,
+    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec2, Vec3, classify, compare_with_tolerance,
     equal_exact, larger_exact, largest_exact,
 };
 use pm_oriented_geometry::prelude::*;
@@ -142,6 +142,23 @@ pub struct ChosenPlane {
     pub parallel_to_z: bool,
 }
 
+/// Where a construction plane is drawn: about the objects it is made of, not about the origin of its frame, which lies
+/// where the origin of the world falls on it and may be far off the part. For display alone: no sketch and no feature
+/// depends on it.
+///
+/// Invariants: `centre` lies in the plane within the linear resolution; `reach` is at least 0. Established by
+/// [`ChosenPlane::place_about`].
+///
+/// # Cost
+/// 32 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlanePlace {
+    /// The middle of the objects, as they lie on the plane.
+    pub centre: Vec3,
+    /// How far the objects reach from the centre along the plane, in mm; 0 for a single point.
+    pub reach: f64,
+}
+
 impl ChosenPlane {
     /// The plane of a face or a construction plane of `input`: of a face the normal out of the material and the origin
     /// projected from a point of its plane, parallel to Z by the rule for directions (|Z × n| times the diagonal of the
@@ -271,6 +288,34 @@ impl ChosenPlane {
             origin: self.origin + self.normal * distance,
             ..*self
         }
+    }
+
+    /// The foot of `point` on the plane.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn foot(&self, point: Vec3) -> Vec3 {
+        point - self.normal * (point - self.origin).dot(self.normal)
+    }
+
+    /// The place of the plane about `points`, points of the objects it is made of: the middle of the box about their
+    /// feet on the plane, and the distance of the farthest foot from it; none without points.
+    ///
+    /// # Cost
+    /// O(points).
+    pub fn place_about(&self, points: &[Vec3]) -> Option<PlanePlace> {
+        if points.is_empty() {
+            return None;
+        }
+        let feet = || points.iter().map(|&point| self.foot(point));
+        // The box lies along the axes of the world, so its middle may lie off a tilted plane.
+        let centre = self.foot(Box3::from_points(feet()).center());
+        let reach = largest_exact(
+            feet().map(|foot| foot.dist(centre)),
+            0.0,
+            "the distances from the centre, of which the largest is the reach; a tie changes nothing",
+        );
+        Some(PlanePlace { centre, reach })
     }
 
     /// The frame of a sketch on the plane, the normal reversed if `flip`:
@@ -588,6 +633,39 @@ mod tests {
             assert!(middle.normal.dist(normal) < 1e-12, "{middle:?}");
             assert!((on_line - middle.origin).dot(middle.normal).abs() < 1e-12, "{middle:?}");
             assert!(!middle.parallel_to_z);
+        }
+    }
+
+    #[test]
+    fn the_place_of_a_plane_is_the_middle_of_the_feet_of_its_objects() {
+        let plane = ChosenPlane::free(Vec3::new(0.0, 0.0, 4.0), Vec3::Z);
+        assert_eq!(plane.place_about(&[]), None);
+        assert_eq!(
+            plane.place_about(&[Vec3::new(7.0, 8.0, 9.0)]),
+            Some(PlanePlace {
+                centre: Vec3::new(7.0, 8.0, 4.0),
+                reach: 0.0
+            }),
+            "a single point"
+        );
+        let corners = [Vec3::new(10.0, 20.0, 0.0), Vec3::new(16.0, 28.0, 50.0)];
+        let place = plane.place_about(&corners).expect("points");
+        assert!(place.centre.dist(Vec3::new(13.0, 24.0, 4.0)) < 1e-12, "{place:?}");
+        assert!((place.reach - 5.0).abs() < 1e-12, "{place:?}");
+    }
+
+    #[test]
+    fn the_place_of_a_tilted_plane_lies_in_it() {
+        let normal = Vec3::new(1.0, 2.0, 3.0).normalized().expect("not zero");
+        let plane = ChosenPlane::free(Vec3::new(1.0, 1.0, 1.0), normal);
+        let points = [Vec3::ZERO, Vec3::new(9.0, -4.0, 2.0), Vec3::new(-3.0, 5.0, 40.0)];
+        let place = plane.place_about(&points).expect("points");
+        assert!((place.centre - plane.origin).dot(normal).abs() < 1e-12, "{place:?}");
+        for point in points {
+            let foot = plane.foot(point);
+            assert!((foot - plane.origin).dot(normal).abs() < 1e-12);
+            assert!((foot - point).cross(normal).length() < 1e-12, "along the normal");
+            assert!(foot.dist(place.centre) <= place.reach);
         }
     }
 

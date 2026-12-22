@@ -49,6 +49,7 @@ import {
   type NumberKindView,
   type OccurrenceSolidView,
   type PartView,
+  type PlaneDefinition,
   type SnapPointView,
   type ReplyBody,
   type RequestBody,
@@ -87,7 +88,16 @@ import {
   withoutIndex,
 } from './drivers';
 import type { Font, FontLibrary } from './fonts';
-import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewMode, type Spec } from './mode';
+import {
+  type DraftPick,
+  type DraftPicks,
+  type FeatureDraft,
+  isDecided,
+  type Mode,
+  MODEL_MODE,
+  type PreviewMode,
+  type Spec,
+} from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
@@ -575,7 +585,8 @@ export interface AppActions {
   /**
    * Opens the page of a feature with a draft that awaits the fields `awaiting` (none if not given); previews it if
    * `preview` is set and it awaits no field. The draft holds `expressions` for numbers of `spec`; without them the
-   * drivers of the feature `target` (none for a new feature).
+   * drivers of the feature `target` (none for a new feature). With `picks` the kernel makes its parameters of these
+   * objects (see `FeatureDraft.picks`); `spec` stands until it did.
    */
   beginFeature(
     spec: Spec,
@@ -584,6 +595,7 @@ export interface AppActions {
     awaiting?: readonly string[],
     previewMode?: PreviewMode,
     expressions?: readonly Revived<DriverView>[],
+    picks?: readonly DraftPick[],
   ): void;
   /**
    * Sets the expression of the number `number` of the draft to `text`, or removes it with none, and previews the
@@ -623,10 +635,12 @@ export interface AppActions {
   /** Changes the display mode of the current edit. None drops queued previews locally and sends no request. */
   setPreviewMode(mode: PreviewMode): void;
   /**
-   * Changes the draft of the open page, and the fields it awaits if `awaiting` is given; previews it if `preview` is
-   * set and it awaits no field, else ends the preview.
+   * Changes the draft of the open page, the fields it awaits if `awaiting` is given and the picked objects if `picks` is
+   * given (none for a page whose fields the user fills one by one); previews it if `preview` is set and it is decided
+   * (see `isDecided`), else ends the preview. While the kernel has not answered what it makes of the picks, the preview
+   * shown stays.
    */
-  updateDraft(spec: Spec, preview: boolean, awaiting?: readonly string[]): void;
+  updateDraft(spec: Spec, preview: boolean, awaiting?: readonly string[], picks?: DraftPicks | null): void;
   /**
    * Changes the draft as `updateDraft` does, but the change stands only if the kernel previews it: if the kernel refuses
    * the preview, the draft returns to the parameters of the last preview it showed (if there was one), and the refusal
@@ -691,6 +705,18 @@ export interface AppActions {
    * copy keeps everything. None if the kernel refused (e.g. the source is not there) or did not answer.
    */
   copyLosses(source: NameId, link: boolean): Promise<readonly Revived<CopyLossView>[] | null>;
+  /**
+   * The ways to make a construction plane of the objects `picks`, the one meant first in front, in the input of the
+   * plane `feature` (none for a new one), at `distance` in millimetres or `angle` in radians where a way leaves it free;
+   * empty if they make no plane together or the kernel refused them. None if it did not answer: a later question
+   * replaced this one, or the session ended. Changes nothing.
+   */
+  planeWays(
+    feature: NameId | null,
+    picks: readonly DraftPick[],
+    distance: number,
+    angle: number,
+  ): Promise<readonly Revived<PlaneDefinition>[] | null>;
   /**
    * The Faces of the open Surface Sketch at the stage `stage` (from 0 on the Faces to 1 in the flat) of the movement
    * Unwrap and Wrap show, as the kernel bends them. None if the kernel refused, did not answer, or a later stage asked
@@ -899,6 +925,7 @@ function heldMode(mode: Mode): HeldMode {
         preview: mode.draft.previewable,
         previewMode: mode.draft.previewMode,
         expressions: mode.draft.expressions,
+        ...(mode.draft.picks && { picks: mode.draft.picks.objects }),
       };
     case 'assembly':
       return { kind: 'model' };
@@ -1537,14 +1564,31 @@ export function createApp(dependencies: AppDependencies): App {
    * Changes the draft of the open page and previews it; with `decided`, the kernel decides whether the change stands
    * (see `tryDraft`).
    */
-  const changeDraft = (spec: Spec, wanted: boolean, awaiting: readonly string[] | undefined, decided: boolean) => {
+  const changeDraft = (
+    spec: Spec,
+    wanted: boolean,
+    awaiting: readonly string[] | undefined,
+    picks: DraftPicks | null | undefined,
+    decided: boolean,
+  ) => {
     const draft = currentDraft();
     if (!draft) {
       return;
     }
     const expressions = withNumbers(draft.expressions, dependencies.specNumbers(spec));
-    const next = { ...draft, spec, expressions, previewable: wanted, awaiting: awaiting ?? draft.awaiting };
+    const next: FeatureDraft = {
+      ...draft,
+      spec,
+      expressions,
+      previewable: wanted,
+      awaiting: awaiting ?? draft.awaiting,
+      ...(picks !== undefined && { picks }),
+    };
     setDraft(next);
+    if (next.picks && next.picks.offered === null) {
+      // The answer to the picks changes the draft again and previews it then.
+      return;
+    }
     void preview(next, wanted, decided);
   };
 
@@ -1582,7 +1626,7 @@ export function createApp(dependencies: AppDependencies): App {
       }
       return;
     }
-    if (!wanted || draft.awaiting.length > 0) {
+    if (!wanted || !isDecided(draft)) {
       if (draft.preview.status !== 'none') {
         setDraft({ ...draft, preview: { status: 'none' } });
       }
@@ -1983,7 +2027,7 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
-    beginFeature(spec, target, wanted, awaiting = [], previewMode = 'ghost', expressions) {
+    beginFeature(spec, target, wanted, awaiting = [], previewMode = 'ghost', expressions, picks) {
       const drivers =
         target === null ? [] : (store.getState().part?.features.find((f) => f.name === target)?.drivers ?? []);
       const draft: FeatureDraft = {
@@ -1996,6 +2040,8 @@ export function createApp(dependencies: AppDependencies): App {
         preview: { status: 'none' },
         accepted: null,
         expressions: expressions ?? drivers,
+        // Without objects there is nothing to ask the kernel: the parameters given stand.
+        ...(picks && { picks: { objects: picks, offered: picks.length === 0 ? [] : null } }),
       };
       const page = ++featurePageNumber;
       setDraft(draft);
@@ -2016,12 +2062,12 @@ export function createApp(dependencies: AppDependencies): App {
       }
     },
 
-    updateDraft(spec, wanted, awaiting) {
-      changeDraft(spec, wanted, awaiting, false);
+    updateDraft(spec, wanted, awaiting, picks) {
+      changeDraft(spec, wanted, awaiting, picks, false);
     },
 
     tryDraft(spec, wanted, awaiting) {
-      changeDraft(spec, wanted, awaiting, true);
+      changeDraft(spec, wanted, awaiting, undefined, true);
     },
 
     setExpression(number, text) {
@@ -2116,14 +2162,15 @@ export function createApp(dependencies: AppDependencies): App {
       } else if (mode.kind === 'subd') {
         await openSubd(mode.feature);
       } else if (mode.kind === 'editFeature') {
-        actions.beginFeature(mode.spec, mode.target, mode.preview, mode.awaiting, mode.previewMode, mode.expressions);
+        const { spec, target, preview: wanted, awaiting, previewMode, expressions, picks } = mode;
+        actions.beginFeature(spec, target, wanted, awaiting, previewMode, expressions, picks);
       }
       store.setState({ selection: renamed.selection });
     },
 
     async commitFeature() {
       const draft = currentDraft();
-      if (!draft || draft.awaiting.length > 0) {
+      if (!draft || !isDecided(draft)) {
         return false;
       }
       draftNumber++;
@@ -2332,6 +2379,25 @@ export function createApp(dependencies: AppDependencies): App {
     async copyLosses(source, link) {
       const outcome = await send({ type: 'sketchCopyLosses', source, link });
       return outcome.kind === 'ok' && outcome.body.type === 'sketchCopyLosses' ? outcome.body.losses : null;
+    },
+
+    async planeWays(feature, picks, distance, angle) {
+      const outcome = await send(
+        { type: 'planeWays', feature, picks: [...picks], distance, angle },
+        { replace: 'planeWays' },
+        false,
+      );
+      switch (outcome.kind) {
+        case 'ok':
+          return outcome.body.type === 'planeWays' ? outcome.body.ways : null;
+        case 'failed':
+        case 'cancelled':
+          return [];
+        case 'lost':
+        case 'superseded':
+        case 'unavailable':
+          return null;
+      }
     },
 
     async unwrapStage(stage) {

@@ -13,6 +13,7 @@ import type {
   LoftConnectorsView,
   NameId,
   ParameterView,
+  PlanePick,
   RequestError,
   Revived,
   ViewKind,
@@ -66,8 +67,31 @@ export type PreviewState =
   | { readonly status: 'pending'; readonly previous: PreviewAnswer | null }
   | PreviewAnswer;
 
+/** An object picked for a draft without saying which part it plays: a base plane, the origin, or an object by name. */
+export type DraftPick = Revived<PlanePick>;
+
+/**
+ * The objects picked for a draft in any order, and what the kernel makes of them.
+ *
+ * Invariant: `offered` answers for exactly `objects`; a change of the objects empties it until the kernel answers.
+ */
+export interface DraftPicks {
+  /** The objects in the order they were picked, each once. */
+  readonly objects: readonly DraftPick[];
+  /**
+   * The parameters the kernel makes of the objects, those meant first in front; empty if it makes none of them, none
+   * until it answered.
+   */
+  readonly offered: readonly Spec[] | null;
+}
+
 /** A feature being edited on its page. */
 export interface FeatureDraft {
+  /**
+   * The objects picked for the draft where the kernel makes the parameters of them (see `DraftPicks`); none where the
+   * user says which object fills which field, as on most pages.
+   */
+  readonly picks?: DraftPicks | null;
   /** The feature edited, or none for a new feature. */
   readonly target: NameId | null;
   /** The parameters as the page shows them. */
@@ -95,6 +119,19 @@ export interface FeatureDraft {
    * with the preview and the edit, which take precedence over the value in `spec`.
    */
   readonly expressions: readonly Revived<DriverView>[];
+}
+
+/**
+ * Whether the parameters of `draft` are what its page shows, so that they can be previewed and applied: it awaits no
+ * field, and the kernel made them of the picked objects, if any are picked.
+ *
+ * # Preconditions
+ * None.
+ */
+export function isDecided(draft: FeatureDraft): boolean {
+  const { awaiting, picks } = draft;
+  const made = !picks || picks.objects.length === 0 || (picks.offered !== null && picks.offered.length > 0);
+  return awaiting.length === 0 && made;
 }
 
 /**

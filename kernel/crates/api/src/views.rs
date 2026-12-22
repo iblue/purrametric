@@ -14,14 +14,14 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
-use pm_features::{Appearance, CurveEntry, PointEntry, State};
+use pm_features::{Appearance, CurveEntry, PlaneEntry, PointEntry, State};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CurveEval, Surface};
 use pm_naming::Name;
 use pm_numerics::{Box3, Transform, Vec3};
 use pm_protocol::model::{
     BodyView, BoundsView, CurveDisplay, EdgePieceView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView,
-    PlaneDisplay, PointDisplay, ThreadHoleView, ThreadView, ViewKind,
+    PlaneDisplay, PlanePlaceView, PointDisplay, ThreadHoleView, ThreadView, ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, FaceId, World};
@@ -181,10 +181,7 @@ impl ViewCache {
         let planes = state
             .planes()
             .filter(|p| !hidden.contains(&&p.name))
-            .map(|p| PlaneDisplay {
-                name: names.id(&p.name),
-                frame: frame_view(&p.frame),
-            })
+            .map(|p| plane_display(p, names))
             .collect();
         let points = state
             .points()
@@ -427,13 +424,7 @@ pub(crate) fn reference_view(
             .sketches()
             .map(|sketch| sketch_display(sketch, quality, names, writer))
             .collect(),
-        planes: state
-            .planes()
-            .map(|plane| PlaneDisplay {
-                name: names.id(&plane.name),
-                frame: frame_view(&plane.frame),
-            })
-            .collect(),
+        planes: state.planes().map(|plane| plane_display(plane, names)).collect(),
         points: state.points().map(|point| point_display(point, names)).collect(),
         curves: state
             .curves()
@@ -444,6 +435,18 @@ pub(crate) fn reference_view(
         looks: Vec::new(),
         face_looks: Vec::new(),
         bounds: None,
+    }
+}
+
+/// A construction plane as the model view shows it.
+fn plane_display(plane: &PlaneEntry, names: &mut NameTable) -> PlaneDisplay {
+    PlaneDisplay {
+        name: names.id(&plane.name),
+        frame: frame_view(&plane.frame),
+        place: plane.place.map(|place| PlanePlaceView {
+            centre: place.centre.into(),
+            reach: place.reach,
+        }),
     }
 }
 

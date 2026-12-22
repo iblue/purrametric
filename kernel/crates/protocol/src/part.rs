@@ -18,7 +18,7 @@ use crate::envelope::U8Buffer;
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{
     BasePlane, CurvePreviewView, FeatureSpec, FilletPreviewView, FreeformView, InstanceMarkerView, LoftConnectorsView,
-    ParameterView, SeedParameterView,
+    ParameterView, PlaneDefinition, PlanePick, SeedParameterView,
 };
 use crate::interference::{AssemblyInterferenceView, BodyInterferenceView, InterferenceRegionView};
 use crate::measure::{
@@ -371,6 +371,19 @@ pub enum RequestBody {
         feature: Option<NameId>,
         /// The Faces of the sketch.
         faces: Vec<NameId>,
+    },
+    /// The ways to make a construction plane of the objects `picks`, picked in any order without saying which plays
+    /// which part: in the input of the plane `feature`, or of a plane inserted at the marker for a new one. Changes
+    /// nothing. The reply is [`ReplyBody::PlaneWays`].
+    PlaneWays {
+        /// The plane that is edited; none for a new one.
+        feature: Option<NameId>,
+        /// The objects, each once, in the order the user picked them.
+        picks: Vec<PlanePick>,
+        /// The distance of a way at a distance, in millimetres.
+        distance: f64,
+        /// The angle of a way whose angle the objects leave free, in radians.
+        angle: f64,
     },
     /// The direction of a planar face, a straight edge, a construction plane, a line of a sketch or a base plane, e.g.
     /// the light of the zebra stripes or the pull direction of a draft analysis. Changes nothing. The reply is
@@ -907,6 +920,12 @@ pub enum ReplyBody {
         /// Every Face joined to the Faces asked through a chain of smooth Edges, nearest first: `adjacent`, then the
         /// Faces one Edge farther, and so on.
         reachable: Vec<NameId>,
+    },
+    /// The answer to [`RequestBody::PlaneWays`].
+    PlaneWays {
+        /// Every way, complete and making a plane, at most one of each kind, the one meant first in front; empty if the
+        /// objects determine no plane together.
+        ways: Vec<PlaneDefinition>,
     },
     /// The answer to [`RequestBody::Direction`].
     Direction {

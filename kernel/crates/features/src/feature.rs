@@ -1176,6 +1176,24 @@ impl Feature {
         }
     }
 
+    /// Where an application draws a mark for each length and angle of the parameters in `input`, the state before the
+    /// feature: where the number lies ([`Feature::parameter_locations`]), except where a parallel line shows it nearer
+    /// to the objects of the feature (the distance of a construction plane, [`PlaneFeature::parameter_marks`]). A value
+    /// lies equally far along both.
+    ///
+    /// # Errors
+    /// Those of [`Feature::parameter_locations`].
+    ///
+    /// # Cost
+    /// That of [`Feature::parameter_locations`].
+    pub fn parameter_marks(&self, input: &State) -> Result<Vec<ParameterLocation>, FeatureError> {
+        let Feature::Plane(plane) = self else {
+            return self.parameter_locations(input);
+        };
+        let operation = Cell::new(None);
+        plane.parameter_marks(&mut Regeneration::new(self, input, &[], &[], &operation))
+    }
+
     /// Where the lengths and angles of the parameters lie in `input`, the state before the feature, so that an
     /// application can draw a mark for each and let the user drag it: the lengths of an extrusion
     /// ([`ExtrudeFeature::parameter_locations`]), the angles of a revolution

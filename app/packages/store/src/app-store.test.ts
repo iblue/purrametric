@@ -10,6 +10,7 @@ import {
   type NameNode,
   type ParameterView,
   type PartView,
+  type PlaneDefinition,
   PROTOCOL_VERSION,
   type Request,
   type SketchDisplay,
@@ -98,6 +99,8 @@ class FakeKernel {
   smoothNeighbours: { adjacent: NameId[]; reachable: NameId[] } = { adjacent: [], reachable: [] };
   /** What a copy of a sketch would not keep, as `sketchCopyLosses` answers. */
   copyLosses: CopyLossView[] = [];
+  /** The planes the kernel makes of any picked objects. */
+  planeWays: PlaneDefinition[] = [];
   /** The points to snap to. */
   readonly snapPoints: SnapPointView[] = [
     { position: [1, 2, 0], seen: [1, 2, 0], kind: { type: 'tangent', curve: 3 }, turn: 0 },
@@ -432,6 +435,8 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'dimensionCandidates', candidates: [] } };
       case 'tangentChain':
         return { kind: 'ok', body: { type: 'tangentChain', objects: [body.object] } };
+      case 'planeWays':
+        return { kind: 'ok', body: { type: 'planeWays', ways: [...this.planeWays] } };
       case 'smoothNeighbours':
         return { kind: 'ok', body: { type: 'smoothNeighbours', ...this.smoothNeighbours } };
       case 'sketchCopyLosses':
@@ -446,6 +451,13 @@ class FakeKernel {
     }
   };
 }
+
+/** The parameters of a plane 10 above Top. */
+const PLANE_ABOVE_TOP = {
+  type: 'plane',
+  definition: { type: 'offset', base: { type: 'base', plane: 'Top' }, distance: 10, reverse: false },
+  flip: false,
+} as const;
 
 /** The autosave in memory: the kept part, none before one is stored. */
 class MemoryAutosave implements AutosaveStorage {
@@ -1135,6 +1147,67 @@ describe('createApp', () => {
     const stage = { stage: 0.5, turns: [], faces: [] };
     transport.setScript(() => ({ kind: 'ok', body: { type: 'unwrapStage', stage } }));
     expect(await app.actions.unwrapStage(0.5)).toEqual(stage);
+  });
+
+  it('asks which planes picked objects make, none if they are refused, and does not tell the user', async () => {
+    const { app, transport, kernel } = await started();
+    const before = app.store.getState().notices.length;
+    kernel.planeWays = [PLANE_ABOVE_TOP.definition];
+    const picks = [{ type: 'base', plane: 'Top' }, { type: 'origin' }] as const;
+    expect(await app.actions.planeWays(4, picks, 10, 1.5)).toEqual([PLANE_ABOVE_TOP.definition]);
+    expect(transport.requestsOf('planeWays')).toEqual([
+      { type: 'planeWays', feature: 4, picks: [...picks], distance: 10, angle: 1.5 },
+    ]);
+    transport.setScript(() => ({ kind: 'failed', error: { type: 'badRequest', detail: 'no object' } }));
+    expect(await app.actions.planeWays(null, picks, 10, 1.5)).toEqual([]);
+    expect(app.store.getState().notices).toHaveLength(before);
+  });
+
+  it('neither previews nor applies a draft until the kernel made parameters of its picks, and not where it makes none', async () => {
+    const { app, transport } = await started();
+    const objects = [{ type: 'on', reference: 7 }] as const;
+    app.actions.beginFeature(PLANE_ABOVE_TOP, null, true, [], 'ghost', undefined, objects);
+    await settle();
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft : null;
+    };
+    expect(draft()?.picks).toEqual({ objects, offered: null });
+    expect(transport.requestsOf('preview')).toEqual([]);
+    expect(await app.actions.commitFeature()).toBe(false);
+    app.actions.updateDraft(PLANE_ABOVE_TOP, true, undefined, { objects, offered: [] });
+    await settle();
+    expect(draft()?.preview).toEqual({ status: 'none' });
+    expect(await app.actions.commitFeature()).toBe(false);
+    app.actions.updateDraft(PLANE_ABOVE_TOP, true, undefined, { objects, offered: [PLANE_ABOVE_TOP] });
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    // Another pick leaves the preview where it is until the answer.
+    const more = [...objects, { type: 'origin' }] as const;
+    app.actions.updateDraft(PLANE_ABOVE_TOP, true, undefined, { objects: more, offered: null });
+    await settle();
+    expect(draft()?.preview.status).toBe('shown');
+    expect(transport.requestsOf('endPreview')).toEqual([]);
+    expect(await app.actions.commitFeature()).toBe(false);
+    app.actions.updateDraft(PLANE_ABOVE_TOP, true, undefined, null);
+    await settle();
+    expect(await app.actions.commitFeature()).toBe(true);
+  });
+
+  it('takes a draft without any picked object as it is, and holds the picked objects for a new session', async () => {
+    const { app, transport } = await started();
+    app.actions.beginFeature(PLANE_ABOVE_TOP, null, true, [], 'ghost', undefined, []);
+    await settle();
+    expect(transport.requestsOf('preview')).toHaveLength(1);
+    const objects = [{ type: 'origin' }, { type: 'base', plane: 'Front' }] as const;
+    app.actions.updateDraft(PLANE_ABOVE_TOP, true, undefined, { objects, offered: [PLANE_ABOVE_TOP] });
+    const held = app.actions.held();
+    expect(held.mode).toMatchObject({ kind: 'editFeature', picks: objects });
+    await app.actions.cancelFeature();
+    await app.actions.restore(held);
+    const { mode } = app.store.getState();
+    // The new session is asked again.
+    expect(mode.kind === 'editFeature' && mode.draft.picks).toEqual({ objects, offered: null });
   });
 
   it('neither previews nor applies a draft while it awaits a field, and keeps them when not given', async () => {

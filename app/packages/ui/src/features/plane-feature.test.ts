@@ -1,19 +1,22 @@
 // Tests of the plane page: the fields of each way to make a plane, what they take, and when the plane is complete.
-import type { Revived, PlaneDefinition } from '@purrametric/protocol';
-import { createApp, memoryFonts, memoryLibrary } from '@purrametric/store';
+import { composeView, EMPTY_VIEW, type PlaneDefinition, type Revived } from '@purrametric/protocol';
+import { change } from '@purrametric/protocol/testing';
+import { type AppState, createApp, type DraftPick, memoryFonts, memoryLibrary } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
 import type { PickedObject } from './feature-module';
-import { DEFAULT_POINT_CHOICE, pickedPoint } from './plane-choice';
+import { DEFAULT_PLANE_CHOICE, DEFAULT_POINT_CHOICE, pickedPoint } from './plane-choice';
 import {
   DEFAULT_PLANE_ANGLE,
   PLANE_FEATURE,
   PLANE_MEASURES,
   planeComplete,
   type PlaneKind,
+  withChosenKind,
   withMiddleKind,
   withPlaneKind,
+  withSettingsOf,
 } from './plane-feature';
 import { SPEC_NAMES, SPEC_NUMBERS } from './registry';
 
@@ -43,6 +46,21 @@ const STATE = createApp({
   specNumbers: SPEC_NUMBERS,
   earlier: null,
 }).store.getState();
+
+/** The state with a construction plane and a construction point in the view. */
+const SHOWN: AppState = {
+  ...STATE,
+  views: {
+    ...STATE.views,
+    Main: composeView(
+      EMPTY_VIEW,
+      change({
+        planes: [{ name: PLANE, frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
+        points: [{ name: POINT, position: [1, 2, 3] }],
+      }),
+    ),
+  },
+};
 
 /** The parameters after `hit` was picked into the field `id` of `definition`. */
 function picked(definition: Definition, id: string, hit: PickedObject) {
@@ -262,6 +280,128 @@ describe('the fields of a plane', () => {
     for (const [definition, renamed] of definitions) {
       expect(SPEC_NAMES.renamed(specOf(definition), plus)).toEqual(specOf(renamed));
     }
+  });
+});
+
+const offsetBy = (distance: number, reverse: boolean) =>
+  specOf({ type: 'offset', base: RIGHT, distance, reverse } satisfies Definition);
+const angle = (from: Extract<Definition, { type: 'atAngle' }>['from'], value: number) =>
+  specOf({ type: 'atAngle', line: { type: 'on', reference: LINE }, from, angle: value, reverse: value < 1 });
+
+const middle = (otherBisector: boolean) =>
+  specOf({ type: 'middle', of: { type: 'planes', first: RIGHT, second: DEFAULT_PLANE_CHOICE, otherBisector } });
+
+const vacant = (definition: Definition) => {
+  const spec = specOf(definition);
+  return PLANE_FEATURE.fields(spec)
+    .filter((field) => field.vacant?.(spec))
+    .map((field) => field.id);
+};
+
+describe('withSettingsOf', () => {
+  it('keeps the distance, the angle, the direction and the side of the normal of the same way', () => {
+    expect(withSettingsOf({ ...offsetBy(4, true), flip: true }, offsetBy(10, false))).toEqual({
+      ...offsetBy(4, true),
+      flip: true,
+    });
+    const fromPlane = { type: 'plane', plane: RIGHT } as const;
+    expect(withSettingsOf(angle(null, 0.5), angle(fromPlane, 1.5))).toEqual({
+      ...angle(fromPlane, 0.5),
+    });
+  });
+
+  it('takes the angle 0 of the plane through a line and a point as the kernel gives it', () => {
+    const fromPoint = { type: 'point', point: ON_POINT } as const;
+    expect(withSettingsOf(angle(null, 1.5), angle(fromPoint, 0))).toEqual(angle(fromPoint, 0));
+    expect(withSettingsOf(angle(fromPoint, 0), angle(null, 1.5))).toEqual(angle(null, 1.5));
+  });
+
+  it('keeps which of two planes lies in the middle, and nothing of another way', () => {
+    expect(withSettingsOf(middle(true), middle(false))).toEqual(middle(true));
+    expect(withSettingsOf(offsetBy(4, true), middle(false))).toEqual(middle(false));
+  });
+});
+
+describe('withChosenKind', () => {
+  const onPoint = { type: 'on', reference: POINT } as const;
+  const onPlane = { type: 'on', reference: PLANE } as const;
+  const normal = specOf({ type: 'normalToLine', line: LINE, point: ON_POINT });
+  const through = specOf({
+    type: 'atAngle',
+    line: { type: 'on', reference: LINE },
+    from: { type: 'point', point: ON_POINT },
+    angle: 0,
+    reverse: false,
+  });
+  const picksOf = (objects: readonly DraftPick[], offered: readonly ReturnType<typeof specOf>[]) => ({
+    objects,
+    offered,
+  });
+
+  it('takes the way the kernel offers for the picks as it is', () => {
+    const picks = picksOf([{ type: 'on', reference: LINE }, onPoint], [normal, through]);
+    expect(withChosenKind(normal, picks, 'atAngle', SHOWN)).toEqual(through);
+    expect(withChosenKind(through, picks, 'normalToLine', SHOWN)).toEqual(normal);
+  });
+
+  it('puts the picks that fit into the fields of another way, and leaves out the parameters of picks before', () => {
+    const picks = picksOf([onPoint, onPlane], []);
+    const before = specOf({ type: 'offset', base: RIGHT, distance: 4, reverse: false });
+    expect(withChosenKind(before, picks, 'throughPoint', SHOWN).definition).toEqual({
+      type: 'throughPoint',
+      base: { type: 'on', reference: PLANE },
+      point: ON_POINT,
+    });
+    expect(withChosenKind(before, picks, 'offset', SHOWN).definition).toMatchObject({
+      base: { type: 'on', reference: PLANE },
+    });
+    expect(withChosenKind(before, picks, 'normalToLine', SHOWN).definition).toEqual({
+      type: 'normalToLine',
+      line: null,
+      point: ON_POINT,
+    });
+  });
+
+  it('keeps the points of the fields when the way is changed, and proposes nothing the user did not pick', () => {
+    expect(withChosenKind(normal, null, 'threePoints', SHOWN).definition).toEqual({
+      type: 'threePoints',
+      points: [ON_POINT, DEFAULT_POINT_CHOICE, DEFAULT_POINT_CHOICE],
+    });
+    const between = specOf({ type: 'middle', of: withMiddleKind('planes') });
+    // Top and Front only stand in the fields: neither becomes the plane of the offset by way of the picks.
+    expect(withChosenKind(between, null, 'offset', SHOWN).definition).toMatchObject({ base: DEFAULT_PLANE_CHOICE });
+    expect(withChosenKind(normal, null, 'atAngle', SHOWN).definition).toMatchObject({ from: null });
+  });
+
+  it('lies in the middle of what can hold the most of the picks', () => {
+    const two = picksOf([onPoint, { type: 'origin' }], []);
+    expect(withChosenKind(normal, two, 'middle', SHOWN).definition).toMatchObject({ of: { type: 'points' } });
+    expect(withChosenKind(normal, picksOf([onPlane], []), 'middle', SHOWN).definition).toMatchObject({
+      of: { type: 'planes', first: { type: 'on', reference: PLANE } },
+    });
+    expect(withChosenKind(normal, picksOf([], []), 'middle', SHOWN).definition).toMatchObject({
+      of: { type: 'planes' },
+    });
+  });
+});
+
+describe('the vacant fields of a plane', () => {
+  it('are those that hold nothing or only what a pick replaces', () => {
+    expect(vacant(withPlaneKind(OFFSET, 'threePoints'))).toEqual(['point0', 'point1', 'point2']);
+    expect(vacant({ type: 'threePoints', points: [ON_POINT, DEFAULT_POINT_CHOICE, ON_VERTEX] })).toEqual(['point1']);
+    expect(vacant(OFFSET)).toEqual([]);
+    expect(vacant({ type: 'middle', of: withMiddleKind('planes') })).toEqual(['middleFirstPlane', 'middleSecondPlane']);
+    expect(vacant({ type: 'middle', of: withMiddleKind('line') })).toEqual(['middleLine']);
+    expect(vacant(withPlaneKind(OFFSET, 'atAngle'))).toEqual(['angleLine', 'angleFrom']);
+  });
+
+  it('fall back to what they propose when their object is removed', () => {
+    const of = { type: 'planes', first: RIGHT, second: RIGHT, otherBisector: false } as const;
+    const spec = specOf({ type: 'middle', of });
+    const [first, second] = PLANE_FEATURE.fields(spec);
+    const item = { kind: 'basePlane', plane: 'Right' } as const;
+    expect(first?.remove(spec, item).definition).toMatchObject({ of: { first: DEFAULT_PLANE_CHOICE } });
+    expect(second?.remove(spec, item).definition).toMatchObject({ of: { second: { type: 'base', plane: 'Front' } } });
   });
 });
 

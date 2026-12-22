@@ -26,8 +26,8 @@ use pm_features::{
     MoveFrame as KernelMoveFrame, OfTwo as KernelOfTwo, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow,
     ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout, PipeCutFeature, PlanarSurfaceFeature,
     PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
-    PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint,
-    ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
+    PlanePick as KernelPick, PointChoice as KernelPoint, PointDefinition as KernelPointDefinition, PointFeature,
+    ProfilePoint, ProfileResult as KernelResult, ProjectCurveFeature, ProjectionSense as KernelSense, ReferenceError,
     RevolveExtent as KernelRevolveExtent, RevolveFeature, RibFeature, Seed as KernelSeed, SizeKind, SketchFeature,
     SketchMotion as KernelSketchMotion, SketchPlacement, SketchResult as KernelSketchResult, SplitLineFeature, State,
     SubdFeature, SurfacePlacement, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, ThinWall,
@@ -57,8 +57,8 @@ use pm_protocol::feature::{
     HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult,
     LinearDirection, LipKind, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, MeowPieceSpec,
     ModifiedInstance, Motion, MotionAxes, MotionSpace, MoveFrame, MoveTargetView, OfTwo, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
+    ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick,
+    PointChoice, PointDefinition, ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver,
     RebuildMethod, RevolveExtent, Seed, SeedParameterView, SketchMotion, SketchResult, SpringView,
     SubdFaces as WireSubdFaces, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadDesignation, ThreadExtent,
     ThreadStandard, ToolOperation, TransformPlacement, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
@@ -2319,6 +2319,48 @@ fn kernel_definition(
     })
 }
 
+/// The ways to make a construction plane of the objects `picks` ([`KernelDefinition::of_picks`],
+/// [`RequestBody::PlaneWays`]), in the input of the plane feature `feature` of `part` or, for a new plane, of a feature
+/// inserted at the marker. A way with a free number takes it from `distance` (in mm) or `angle` (in rad).
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a feature the part does not have, a number the session never gave or an object picked
+/// twice; those of [`Input::state`] and of [`reference`].
+///
+/// # Cost
+/// That of [`KernelDefinition::of_picks`] and of [`Input::state`].
+///
+/// [`RequestBody::PlaneWays`]: pm_protocol::RequestBody::PlaneWays
+pub fn plane_ways(
+    part: &Part,
+    feature: Option<NameId>,
+    picks: &[PlanePick],
+    (distance, angle): (f64, f64),
+    names: &mut NameTable,
+) -> Result<Vec<PlaneDefinition>, Refusal> {
+    let twice = (1..picks.len()).any(|i| picks[..i].contains(&picks[i]));
+    if twice {
+        return Err(Refusal::BadRequest("an object is picked twice for a plane".to_string()));
+    }
+    let at = match feature {
+        Some(feature) => feature_at(part, feature, names)?,
+        None => part.rollback(),
+    };
+    let mut input = Input::new(part, at);
+    let picks = picks
+        .iter()
+        .map(|pick| {
+            Ok(match pick {
+                PlanePick::Base { plane } => KernelPick::Base(kernel_plane(*plane)),
+                PlanePick::Origin => KernelPick::Origin,
+                PlanePick::On { reference: on } => KernelPick::On(reference(*on, &mut input, names)?),
+            })
+        })
+        .collect::<Result<Vec<KernelPick>, Refusal>>()?;
+    let ways = KernelDefinition::of_picks(input.state()?, &picks, distance, angle);
+    Ok(ways.iter().map(|way| definition_view(way, names)).collect())
+}
+
 /// What a construction plane, point or curve lacks without the object it is built on.
 const CONSTRUCTION_REFERENCE: &str = "a construction object needs its line or curve";
 
@@ -2969,16 +3011,16 @@ pub fn feature_at(part: &Part, id: NameId, names: &NameTable) -> Result<usize, R
 }
 
 /// The lengths and angles of the feature that `edit` inserts or replaces in `part` (the part with the edit applied and
-/// regenerated), with where they lie in the state before it ([`Feature::parameter_locations`]), for the reply to a
+/// regenerated), with where their marks stand in the state before it ([`Feature::parameter_marks`]), for the reply to a
 /// preview. Empty for other edits, if the state before the feature is not computed (a feature before it fails), and
 /// if the references the locations need do not resolve: the status of the feature tells the user why then.
 ///
 /// # Cost
-/// That of [`Feature::parameter_locations`]; finding a replaced feature is O(features).
+/// That of [`Feature::parameter_marks`]; finding a replaced feature is O(features).
 pub fn parameter_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<ParameterView> {
     let locations = edited_at(part, edit, names)
         .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
-        .and_then(|(feature, input)| feature.parameter_locations(input).ok())
+        .and_then(|(feature, input)| feature.parameter_marks(input).ok())
         .unwrap_or_default();
     locations.iter().map(parameter_view).collect()
 }

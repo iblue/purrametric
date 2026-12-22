@@ -16,6 +16,6 @@ plane: PlaneChoice, } | { "type": "point",
  */
 point: PointChoice, } | { "type": "line", 
 /**
- * A straight edge or line of a sketch, or a circle or an arc for its axis.
+ * A straight edge or line of a sketch, or a circle, an arc or a face of revolution for its axis.
  */
 line: NameId, };

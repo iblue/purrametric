@@ -5,6 +5,7 @@ import {
   type BasePlaneView,
   type ModelViews,
   type NameId,
+  type PlaneDisplay,
   type Revived,
   VIEW_KINDS,
   type ViewKind,
@@ -163,11 +164,13 @@ export class Scene {
 
   /** The planes that can be picked: those of the picked view, without the planes of a ghost. */
   pickingPlaneShapes(): readonly PlaneShape[] {
-    const geometry = this.pickingGeometry();
-    const halfSize = planeHalfSize(geometry.faceBounds);
+    const { planes, faceBounds } = this.pickingGeometry();
+    const halfSize = planeHalfSize(faceBounds);
     return [
       ...this.planes.map((view) => basePlaneShape(view, halfSize)),
-      ...(this.constructionPlanesShown ? geometry.planes.map((plane) => constructionPlaneShape(plane, halfSize)) : []),
+      ...(this.constructionPlanesShown
+        ? planes.map((plane) => constructionPlaneShape(plane, halfSize, faceBounds))
+        : []),
     ];
   }
 
@@ -548,11 +551,13 @@ export class Scene {
    */
   planeShapes(): readonly PlaneShape[] {
     const halfSize = this.planeHalfSize();
+    const { faceBounds } = this.activeGeometry();
+    const shape = (display: Revived<PlaneDisplay>) => constructionPlaneShape(display, halfSize, faceBounds);
     const construction = this.constructionPlanesShown ? this.activeGeometry().planes : [];
     return [
-      ...(this.ghostGeometry()?.planes ?? []).map((display) => constructionPlaneShape(display, halfSize)),
+      ...(this.ghostGeometry()?.planes ?? []).map(shape),
       ...this.planes.map((view) => basePlaneShape(view, halfSize)),
-      ...construction.map((display) => constructionPlaneShape(display, halfSize)),
+      ...construction.map(shape),
     ];
   }
 

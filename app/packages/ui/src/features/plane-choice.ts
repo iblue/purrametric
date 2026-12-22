@@ -139,7 +139,7 @@ export function planeChoiceField<S>(
 }
 
 /** Whether the choice `a`, if any, is the plane `b`: the same base plane, or the same Face or construction plane. */
-function samePlane(a: Choice | null, b: Choice): boolean {
+export function samePlane(a: Choice | null, b: Choice): boolean {
   return (
     a !== null &&
     (a.type === 'base' ? b.type === 'base' && a.plane === b.plane : b.type === 'on' && a.reference === b.reference)

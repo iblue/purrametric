@@ -2,7 +2,7 @@
 // `withFeature`, which pairs the parameters with the module of their kind, or through the lists and questions here,
 // which collect what the modules declare: their commands, where they are placed, how an existing one opens.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
-import type { App, AppState, Spec, SpecNames, SpecNumbers } from '@purrametric/store';
+import type { App, AppState, FeatureDraft, Spec, SpecNames, SpecNumbers } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import type { Command } from '../commands/command';
@@ -30,6 +30,7 @@ import {
   type PickedObject,
   type SpecOf,
 } from './feature-module';
+import { pickNames } from './picks';
 import { FILLET_FEATURE } from './fillet-feature';
 import { HELIX_FEATURE } from './helix-feature';
 import { HOLE_FEATURE } from './hole-feature';
@@ -326,6 +327,29 @@ export function openFeature(app: App, ui: StoreApi<UiState>, feature: Revived<Fe
       module.open(app, ui, feature.name);
     }
   });
+}
+
+/**
+ * The names of the objects on the page of `draft`, which the 3D view shows as selected: those picked in any order (see
+ * `DraftPicks` of the store) while there are any, else those of its fields.
+ *
+ * # Preconditions
+ * None.
+ */
+export function draftNames({ picks, spec }: FeatureDraft): readonly NameId[] {
+  return picks && picks.objects.length > 0 ? pickNames(picks.objects) : SPEC_NAMES.names(spec);
+}
+
+/**
+ * The base planes on the page of `draft`, as `draftNames` has the names.
+ *
+ * # Preconditions
+ * None.
+ */
+export function draftBasePlanes({ picks, spec }: FeatureDraft): readonly BasePlane[] {
+  return picks && picks.objects.length > 0
+    ? picks.objects.flatMap((pick) => (pick.type === 'base' ? [pick.plane] : []))
+    : fieldBasePlanes(spec);
 }
 
 /**

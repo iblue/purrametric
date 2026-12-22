@@ -1123,6 +1123,11 @@ button {
   border-color: #ff8a00;
   background: #fff1dc;
 }
+/* What stands in a field until a pick replaces it. */
+.pm-selitem.proposed {
+  border-style: dashed;
+  color: var(--text-2);
+}
 .pm-selitem > span {
   flex: 1;
   overflow: hidden;

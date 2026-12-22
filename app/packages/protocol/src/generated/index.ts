@@ -220,6 +220,8 @@ export * from './PlaneChoice';
 export * from './PlaneDefinition';
 export * from './PlaneDisplay';
 export * from './PlaneMiddle';
+export * from './PlanePick';
+export * from './PlanePlaceView';
 export * from './PointChoice';
 export * from './PointDefinition';
 export * from './PointDisplay';

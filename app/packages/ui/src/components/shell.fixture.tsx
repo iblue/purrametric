@@ -591,6 +591,14 @@ export function answer(request: Request): ScriptedAnswer {
     }
     case 'snapPoints':
       return { kind: 'ok', body: { type: 'snapPoints', points: [] } };
+    case 'planeWays': {
+      // One plane is what the new one is offset from; what other objects make only the kernel knows.
+      const [pick, ...others] = body.picks;
+      const base = pick === undefined || pick.type === 'origin' ? null : pick;
+      const offset = { type: 'offset', distance: body.distance, reverse: false } as const;
+      const ways = base === null || others.length > 0 ? [] : [{ ...offset, base }];
+      return { kind: 'ok', body: { type: 'planeWays', ways } };
+    }
     case 'smoothNeighbours':
       return { kind: 'ok', body: { type: 'smoothNeighbours', ...smoothNeighbours(body.faces) } };
     case 'sketchCopyLosses':

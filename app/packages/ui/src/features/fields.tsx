@@ -708,6 +708,8 @@ export function FileField({ label, hint, accept, shown, read }: FileFieldProps) 
 export interface ChoiceOption<T extends string> {
   readonly value: T;
   readonly label: MessageKey;
+  /** The heading the option is listed under with its neighbours of the same one; absent for none. */
+  readonly group?: MessageKey;
 }
 
 /**
@@ -729,6 +731,8 @@ export interface ChoiceFieldProps<T extends string> {
   readonly leading?: ReactNode;
   /** Whether the chosen option is why the feature failed: the field is marked, as an invalid entry is. */
   readonly invalid?: boolean;
+  /** Whether the label stands above the list, so that options with long names have the whole width of the page. */
+  readonly stacked?: boolean;
 }
 
 /** One of several options. */
@@ -739,12 +743,13 @@ export function ChoiceField<T extends string>({
   change,
   leading,
   invalid = false,
+  stacked = false,
 }: ChoiceFieldProps<T>) {
   const t = useTranslate();
   // Not a wrapping label: a click on the label would also press a button in front of the list.
   const id = useId();
   return (
-    <div className="pm-row">
+    <div className={`pm-row${stacked ? ' stacked' : ''}`}>
       <label className="pm-label" htmlFor={id}>
         {t(label)}
       </label>
@@ -762,15 +767,41 @@ export function ChoiceField<T extends string>({
             }
           }}
         >
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {'code' in option ? option.code : t(option.label)}
-            </option>
-          ))}
+          {groupedOptions(options).map(({ group, members }) => {
+            const listed = members.map((option) => (
+              <option key={option.value} value={option.value}>
+                {'code' in option ? option.code : t(option.label)}
+              </option>
+            ));
+            return group === null ? (
+              listed
+            ) : (
+              <optgroup key={group} label={t(group)}>
+                {listed}
+              </optgroup>
+            );
+          })}
         </select>
       </span>
     </div>
   );
+}
+
+/** The options in their order, neighbours under the same heading together (see `ChoiceOption.group`). */
+function groupedOptions<T extends string>(
+  options: ChoiceFieldProps<T>['options'],
+): readonly { readonly group: MessageKey | null; readonly members: ChoiceFieldProps<T>['options'] }[] {
+  const groups: { group: MessageKey | null; members: ChoiceFieldProps<T>['options'][number][] }[] = [];
+  for (const option of options) {
+    const group = 'code' in option ? null : (option.group ?? null);
+    const last = groups.at(-1);
+    if (last?.group === group) {
+      last.members.push(option);
+    } else {
+      groups.push({ group, members: [option] });
+    }
+  }
+  return groups;
 }
 
 /** An option of a choice shown as an icon. */
@@ -947,6 +978,11 @@ export interface SelectionBoxProps<S> {
   readonly field: SpecField<S>;
   readonly spec: S;
   readonly change: (spec: S) => void;
+  /**
+   * Whether an object that only stands in the field until a pick replaces it (see `SpecField.vacant`) shows as a
+   * proposal; by default it does. Not where it is what the user chose earlier, e.g. of an existing feature.
+   */
+  readonly proposes?: boolean;
 }
 
 /** The text of an item: the short label of an object, the name of a base plane. */
@@ -999,10 +1035,12 @@ interface ListItemProps {
   readonly inInput: boolean;
   /** Removes the item from its list; none for a list the page only shows. */
   readonly remove: (() => void) | null;
+  /** Whether the item stands there until a pick replaces it (see `SpecField.vacant`), which it shows. */
+  readonly proposed?: boolean;
 }
 
 /** An item of a list of objects: its text, and hovering it emphasizes its object. */
-function ListItem({ item, inInput, remove }: ListItemProps) {
+function ListItem({ item, inInput, remove, proposed = false }: ListItemProps) {
   const t = useTranslate();
   const { ui, app } = useUiContext();
   const hover = useAppState((state) => state.hover);
@@ -1012,7 +1050,7 @@ function ListItem({ item, inInput, remove }: ListItemProps) {
   const hovered = (name !== null && name === hover) || (item.kind === 'basePlane' && item.plane === hoverPlane);
   return (
     <div
-      className={`pm-selitem${hovered ? ' hover' : ''}`}
+      className={`pm-selitem${hovered ? ' hover' : ''}${proposed ? ' proposed' : ''}`}
       role="option"
       aria-selected="true"
       onPointerEnter={() => {
@@ -1047,14 +1085,16 @@ function ListItem({ item, inInput, remove }: ListItemProps) {
 /**
  * The objects of a selection field. Clicking the box makes it the active field, which receives the picks of the 3D
  * view; hovering an item emphasizes its object. An item whose removal leaves the parameters as they are (e.g. the Face
- * of the origin of a Surface Sketch) has no button that removes it.
+ * of the origin of a Surface Sketch) has no button that removes it, nor has one that only stands there until a pick
+ * replaces it (see `SpecField.vacant`), above which the hint says what to pick.
  */
-export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
+export function SelectionBox<S>({ field, spec, change, proposes = true }: SelectionBoxProps<S>) {
   const t = useTranslate();
   const { ui } = useUiContext();
   const active = useUi((state) => state.activeField === field.id);
   useHoverEndsWithList();
   const items = field.items(spec);
+  const vacant = proposes && (field.vacant?.(spec) ?? false);
   return (
     <div className="pm-selwrap">
       <div className="pm-label">{t(field.label)}</div>
@@ -1064,14 +1104,15 @@ export function SelectionBox<S>({ field, spec, change }: SelectionBoxProps<S>) {
         aria-label={t(field.label)}
         onClick={() => ui.setState({ activeField: field.id })}
       >
-        {items.length === 0 && <div className="pm-selhint">{t(field.hint)}</div>}
+        {(items.length === 0 || vacant) && <div className="pm-selhint">{t(field.hint)}</div>}
         {items.map((item) => {
-          const removed = field.remove(spec, item);
+          const removed = vacant ? spec : field.remove(spec, item);
           return (
             <ListItem
               key={itemKey(item)}
               item={item}
               inInput
+              proposed={vacant}
               remove={removed === spec ? null : () => change(removed)}
             />
           );

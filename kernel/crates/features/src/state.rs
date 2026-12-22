@@ -20,6 +20,7 @@ use crate::curves::CurveEntry;
 use crate::error::{FeatureError, FeatureWarning};
 use crate::freeform::FreeformFeatureReport;
 use crate::index::{IndexEntry, NameIndex};
+use crate::plane_choice::PlanePlace;
 use crate::reference::Located;
 use crate::surface_placement::{ImagePiece, SurfacePlacement};
 use crate::surface_regions::SurfaceRegions;
@@ -500,7 +501,7 @@ impl SketchEntry {
 /// the normal of the plane; `parallel_to_z` is the decision that rule took for it. Established by the plane feature.
 ///
 /// # Cost
-/// A name, a frame and a flag, about 100 bytes, shared by the states after the feature.
+/// A name, a frame, a flag and a place, about 140 bytes, shared by the states after the feature.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaneEntry {
     /// The name of the plane feature, e.g. Plane 1.
@@ -515,6 +516,9 @@ pub struct PlaneEntry {
     /// both give X. Taking it over keeps a sketch on a plane at offset 0 exactly where the same sketch on the source
     /// lies, flipped or not.
     pub parallel_to_z: bool,
+    /// Where the plane is drawn; none for a plane made of no object with a place (e.g. offset from a base plane), which
+    /// is drawn about the origin of its frame as a base plane is.
+    pub place: Option<PlanePlace>,
 }
 
 /// A construction point in a state: a point of its own with a name, through which construction planes pass as through

@@ -306,6 +306,22 @@ pub struct PlaneDisplay {
     /// The plane's coordinate system: z its normal, the origin the foot of the world's origin on it; the plane is
     /// z = 0.
     pub frame: FrameView,
+    /// Where the plane is drawn; none for a plane made of no object with a place (e.g. offset from a base plane), which
+    /// is drawn about the origin of its frame as the base planes are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<PlanePlaceView>,
+}
+
+/// Where a construction plane is drawn: about the objects it is made of. For display alone.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlanePlaceView {
+    /// The middle of the objects as they lie on the plane, in world coordinates.
+    pub centre: [f64; 3],
+    /// How far the objects reach from the centre along the plane, in millimetres; 0 for a single point.
+    pub reach: f64,
 }
 
 /// A construction point of the state, as the model view shows it.

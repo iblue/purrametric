@@ -70,6 +70,7 @@ mod pipe_cut;
 mod planar_surface;
 mod plane_choice;
 mod plane_feature;
+mod plane_picks;
 mod point_feature;
 mod project_curve;
 mod reference;
@@ -145,8 +146,9 @@ pub use pattern::{
 };
 pub use pipe_cut::PipeCutFeature;
 pub use planar_surface::PlanarSurfaceFeature;
-pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
+pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PlanePlace, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
+pub use plane_picks::PlanePick;
 pub use pm_geometric_algorithms::Fairing;
 pub use pm_oriented_geometry::SmoothNeighbours;
 pub use point_feature::{PointDefinition, PointFeature};
@@ -249,6 +251,8 @@ mod piece_tests;
 mod pipe_cut_tests;
 #[cfg(test)]
 mod planar_tests;
+#[cfg(test)]
+mod plane_picks_tests;
 #[cfg(test)]
 mod plane_tests;
 #[cfg(test)]

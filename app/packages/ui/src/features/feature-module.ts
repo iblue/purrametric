@@ -9,6 +9,7 @@ import {
   type App,
   type AppState,
   bodyOfFace,
+  type DraftPick,
   type PreviewMode,
   type Spec,
   toggled,
@@ -69,6 +70,12 @@ export interface SpecField<S> {
    * fit the field. A field that always holds one item replaces it instead.
    */
   pick(spec: S, hit: PickedObject, state: AppState): S | null;
+  /**
+   * Whether the field holds nothing the user picked: it is empty, or holds what stands there until a pick replaces it
+   * (e.g. the origin). The page shows such an item as a proposal, and after a pick into another field of the page the
+   * next vacant one takes the next pick (see `fieldAfterPick`). Absent on a page whose fields the user activates.
+   */
+  vacant?(spec: S): boolean;
   /** The parameters without an item. */
   remove(spec: S, item: PickedItem): S;
   /**
@@ -161,6 +168,24 @@ export interface FeatureManipulator<S> {
    * `spec` has the box (see `numbers`).
    */
   scaled(spec: S, factor: number): S;
+}
+
+/**
+ * How a page lets the kernel make the parameters of type `S` of objects picked in any order (see `DraftPicks` of the
+ * store), instead of asking which object fills which field.
+ */
+export interface FeatureFromPicks<S> {
+  /** The list that takes the objects. */
+  readonly field: SpecField<readonly DraftPick[]>;
+  /** The parameters while no object is picked: complete, so that a new feature can be confirmed as it opens. */
+  readonly withoutPicks: S;
+  /**
+   * Asks the kernel for the parameters it can make of `objects` for the feature `target` (none for a new one), those
+   * meant first in front; none if it did not answer.
+   */
+  ask(app: App, target: NameId | null, objects: readonly DraftPick[]): Promise<readonly S[] | null>;
+  /** The parameters `made` with what the user set in `before` and both have, e.g. a distance typed before a pick. */
+  adopted(before: S, made: S): S;
 }
 
 /** A selection field of a page of features of kind `K`. */
@@ -283,6 +308,11 @@ export interface FeatureModule<K extends FeatureKind> {
    */
   complete(spec: SpecOf<K>): boolean;
   readonly Page: ComponentType<FeaturePageProps<K>>;
+  /**
+   * How the kernel makes the parameters of objects picked in any order; absent for a feature whose page asks for each
+   * object in a field of its own.
+   */
+  readonly fromPicks?: FeatureFromPicks<SpecOf<K>>;
   /** Its lengths or angles that the 3D view shows as marks to drag, or none if it has no such numbers. */
   readonly measures: FeatureMeasures<SpecOf<K>> | null;
   /**
@@ -336,7 +366,8 @@ export interface FeaturePlacement<K extends FeatureKind> {
 /**
  * Opens the page of a feature of `module`'s kind: a new one (`target` none) or an existing one, with the first
  * selection field active and in the display mode of the module for the parameters, and previews the draft if the
- * module can.
+ * module can. With `picks` the page has the list of `FeatureModule.fromPicks`, active and holding them, and `spec`
+ * stands until the kernel made parameters of them.
  *
  * # Preconditions
  * No page or sketch is open.
@@ -347,9 +378,32 @@ export function openPage<K extends FeatureKind>(
   module: FeatureModule<K>,
   spec: SpecOf<K>,
   target: NameId | null,
+  picks?: readonly DraftPick[],
 ): void {
-  ui.setState({ activeField: module.fields(spec)[0]?.id ?? null, offered: [] });
-  app.actions.beginFeature(spec, target, module.previewable(spec), [], module.defaultPreview(spec));
+  const list = picks === undefined ? undefined : module.fromPicks?.field;
+  ui.setState({ activeField: (list ?? module.fields(spec)[0])?.id ?? null, offered: [] });
+  const preview = module.defaultPreview(spec);
+  app.actions.beginFeature(spec, target, module.previewable(spec), [], preview, undefined, picks);
+}
+
+/**
+ * The field of `fields` that takes the next pick after one filled the field `active` and gave the parameters `spec`:
+ * the next vacant one below it, else, while the parameters are not `complete`, the first vacant one, else the same. A
+ * field that does not tell whether it is vacant (see `SpecField.vacant`) keeps the picks, and so does one the pick
+ * emptied (a repeated one).
+ *
+ * # Preconditions
+ * None.
+ */
+export function fieldAfterPick<S>(fields: readonly SpecField<S>[], spec: S, active: string, complete: boolean): string {
+  const at = fields.findIndex((field) => field.id === active);
+  const vacant = (field: SpecField<S>) => field.vacant?.(spec) ?? false;
+  const filled = fields[at];
+  if (filled?.vacant === undefined || filled.items(spec).length === 0) {
+    return active;
+  }
+  const next = fields.slice(at + 1).find(vacant) ?? (complete ? undefined : fields.find(vacant));
+  return next?.id ?? active;
 }
 
 /**

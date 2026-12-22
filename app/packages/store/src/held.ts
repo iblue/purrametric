@@ -5,7 +5,7 @@
 // The names in the draft of a feature come from the feature's fields in the UI (`SpecNames`).
 import type { DriverView, NameId, NameNode, Revived } from '@purrametric/protocol';
 
-import type { PreviewMode, Spec } from './mode';
+import type { DraftPick, PreviewMode, Spec } from './mode';
 import type { NameTable } from './names';
 
 /** What the mode holds by name. */
@@ -28,6 +28,11 @@ export type HeldMode =
        * state, which opens with the drivers of the edited feature.
        */
       readonly expressions?: readonly Revived<DriverView>[];
+      /**
+       * The objects picked for the draft where the kernel makes its parameters of them (see `FeatureDraft.picks`), which
+       * a new session asks for again; absent for every other page.
+       */
+      readonly picks?: readonly DraftPick[];
     };
 
 /**
@@ -66,7 +71,11 @@ function modeNames(mode: HeldMode, specs: SpecNames): NameId[] {
     case 'subd':
       return [mode.feature];
     case 'editFeature':
-      return [...(mode.target === null ? [] : [mode.target]), ...specs.names(mode.spec)];
+      return [
+        ...(mode.target === null ? [] : [mode.target]),
+        ...specs.names(mode.spec),
+        ...(mode.picks ?? []).flatMap((pick) => (pick.type === 'on' ? [pick.reference] : [])),
+      ];
   }
 }
 
@@ -135,6 +144,11 @@ export function renamedHeld(held: Held, rename: (name: NameId) => NameId, specs:
             ...held.mode,
             spec: specs.renamed(held.mode.spec, rename),
             target: held.mode.target === null ? null : rename(held.mode.target),
+            ...(held.mode.picks && {
+              picks: held.mode.picks.map((pick) =>
+                pick.type === 'on' ? { ...pick, reference: rename(pick.reference) } : pick,
+              ),
+            }),
           }
         : held.mode;
   return { mode, selection: held.selection.map(rename), nodes: [] };

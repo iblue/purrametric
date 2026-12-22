@@ -146,7 +146,10 @@ export {
   worldAmong,
 } from './debug-drawing';
 export {
+  type DraftPick,
+  type DraftPicks,
   type FeatureDraft,
+  isDecided,
   type Mode,
   MODEL_MODE,
   type PreviewAnswer,

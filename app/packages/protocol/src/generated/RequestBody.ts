@@ -13,6 +13,7 @@ import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
 import type { NamedBody } from "./NamedBody";
 import type { NumberKindView } from "./NumberKindView";
+import type { PlanePick } from "./PlanePick";
 import type { SketchOp } from "./SketchOp";
 import type { StlAccuracyView } from "./StlAccuracyView";
 import type { StlFormatView } from "./StlFormatView";
@@ -286,7 +287,23 @@ feature: NameId | null,
 /**
  * The Faces of the sketch.
  */
-faces: Array<NameId>, } | { "type": "direction", 
+faces: Array<NameId>, } | { "type": "planeWays", 
+/**
+ * The plane that is edited; none for a new one.
+ */
+feature: NameId | null, 
+/**
+ * The objects, each once, in the order the user picked them.
+ */
+picks: Array<PlanePick>, 
+/**
+ * The distance of a way at a distance, in millimetres.
+ */
+distance: number, 
+/**
+ * The angle of a way whose angle the objects leave free, in radians.
+ */
+angle: number, } | { "type": "direction", 
 /**
  * The view whose state the object is taken from: `main` or `preview`.
  */

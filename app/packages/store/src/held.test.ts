@@ -61,6 +61,25 @@ describe('heldIds', () => {
   });
 });
 
+describe('the objects picked for a draft', () => {
+  const picks = [{ type: 'origin' }, { type: 'on', reference: 4 }, { type: 'base', plane: 'Top' }] as const;
+
+  it('are held with their nodes and renamed with the parameters', () => {
+    const held = heldNames({ ...EDITING, picks }, [], TABLE, REGION_NAMES);
+    expect(heldIds(held, REGION_NAMES)).toEqual([2, 4]);
+    expect(held.nodes.map((node) => node.id).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+    expect(renamedHeld(held, (name) => name + 10, REGION_NAMES).mode).toMatchObject({
+      spec: { profile: [12] },
+      picks: [{ type: 'origin' }, { type: 'on', reference: 14 }, { type: 'base', plane: 'Top' }],
+    });
+  });
+
+  it('make the page the model where one is not known any more', () => {
+    const lost = [{ type: 'on', reference: MISSING }] as const;
+    expect(heldNames({ ...EDITING, picks: lost }, [], TABLE, REGION_NAMES).mode).toEqual({ kind: 'model' });
+  });
+});
+
 describe('renamedHeld', () => {
   it('replaces every name of the mode, the draft and the selection', () => {
     const held = heldNames({ ...EDITING, target: 1 }, [3], TABLE, REGION_NAMES);

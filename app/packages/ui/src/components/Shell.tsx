@@ -8,7 +8,9 @@ import type { StoreApi } from 'zustand/vanilla';
 
 import type { AppBuild } from '../build-info';
 import type { UiEnvironment } from '../commands/command';
-import { UiProvider, useTranslate, useUi, useUiContext, type ViewerFactory } from '../context';
+import { UiProvider, useAppState, useTranslate, useUi, useUiContext, type ViewerFactory } from '../context';
+import { answerPicks } from '../features/pages';
+import { draftPicks } from '../features/picks';
 import { currentView, keepView, recallView, restoreView } from '../view-memory';
 import {
   createUiStore,
@@ -43,6 +45,19 @@ function DocumentLanguage() {
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+  return null;
+}
+
+/**
+ * Asks the kernel what it makes of the objects picked on the page of a feature whenever they change, also while the
+ * page is hidden behind the tree (see `answerPicks`).
+ */
+function AnsweredPicks() {
+  const { app } = useUiContext();
+  const picks = useAppState(draftPicks);
+  useEffect(() => {
+    void answerPicks(app, picks);
+  }, [app, picks]);
   return null;
 }
 
@@ -172,6 +187,7 @@ export function Shell({
       bugReporter={bugReporter}
     >
       <DocumentLanguage />
+      <AnsweredPicks />
       <Frame>
         <TitleBar preferences={preferences} />
         <CommandToolbar />

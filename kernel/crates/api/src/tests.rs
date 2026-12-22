@@ -15,9 +15,9 @@ use pm_protocol::feature::{
     FreeformEntrySpec, FreeformFrame, GuideInfluence, HelixSize, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide,
     InstanceIndex, KnitResult, LinearDirection, LipKind, LoftConnectionSpec, MeowPieceSpec, ModifiedInstance, Motion,
     MotionSpace, MoveFrame, MoveTargetView, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue,
-    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition, ProfilePointSpec,
-    ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent, Seed,
-    SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PlanePick, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, ProjectionRebuild, ProjectionSense, PropagatesOver, RebuildMethod, RevolveExtent,
+    Seed, SeedParameterView, SurfaceOrigin, ThickenSide, ThinWallSpec, Thread, ThreadExtent, ToolOperation, TrimKeep,
     TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::interference::{BodyInterferenceView, ContactView, MeetingView};
@@ -9686,6 +9686,133 @@ fn the_preview_of_a_hidden_plane_shows_the_plane_while_it_is_edited() {
     let (ended, views) = part(ui.send(RequestBody::EndPreview));
     assert!(ended.features[0].hidden);
     assert!(views.is_empty(), "ending the preview leaves the main view as it was");
+}
+
+/// The ways to make a plane of `picks` in the input of `feature`, at the distance 7 and the angle 0.5 where they have
+/// one.
+fn plane_ways(ui: &mut Ui, feature: Option<NameId>, picks: Vec<PlanePick>) -> Vec<PlaneDefinition> {
+    let request = RequestBody::PlaneWays {
+        feature,
+        picks,
+        distance: 7.0,
+        angle: 0.5,
+    };
+    match ui.send(request) {
+        ReplyBody::PlaneWays { ways } => ways,
+        other => panic!("not the ways: {other:?}"),
+    }
+}
+
+#[test]
+fn the_ways_to_make_a_plane_of_picked_objects_can_be_inserted_as_they_are() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = face_named(&ui, &views[0], "· End(");
+    let on = |reference: NameId| PlanePick::On { reference };
+    let ways = plane_ways(&mut ui, None, vec![on(lid)]);
+    assert_eq!(
+        ways,
+        [PlaneDefinition::Offset {
+            base: PlaneChoice::On { reference: lid },
+            distance: 7.0,
+            reverse: false
+        }]
+    );
+    let edge = &views[0].faces[0].edges[0];
+    let ways = plane_ways(&mut ui, None, vec![on(edge.edge), PlanePick::Origin]);
+    assert!(!ways.is_empty());
+    for definition in ways {
+        let (inserted, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: FeatureSpec::Plane {
+                    definition,
+                    flip: false,
+                },
+                expressions: Vec::new(),
+            },
+            quality: None,
+        }));
+        let made = inserted.features.last().expect("the plane");
+        assert_eq!(made.status, FeatureStatus::Ok);
+        assert!(matches!(&made.spec, FeatureSpec::Plane { definition: held, .. } if *held == definition));
+    }
+    assert_eq!(plane_ways(&mut ui, None, vec![PlanePick::Origin]), []);
+    assert_eq!(plane_ways(&mut ui, None, Vec::new()), []);
+}
+
+#[test]
+fn the_objects_picked_for_a_plane_are_those_of_its_input_each_once() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = face_named(&ui, &views[0], "· End(");
+    let top = PlanePick::Base { plane: BasePlane::Top };
+    let (inserted, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(PlaneChoice::On { reference: lid }, 3.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let plane = inserted.features[2].name;
+    let on = |reference: NameId| PlanePick::On { reference };
+    // A plane is not in its own input, but in that of the next one.
+    assert_eq!(plane_ways(&mut ui, None, vec![on(plane), top]).len(), 1);
+    assert_eq!(plane_ways(&mut ui, Some(plane), vec![on(lid), top]).len(), 1);
+    let ask = |feature: Option<NameId>, picks: Vec<PlanePick>| RequestBody::PlaneWays {
+        feature,
+        picks,
+        distance: 7.0,
+        angle: 0.5,
+    };
+    let RequestError::Refused { error } = ui.refused(ask(Some(plane), vec![on(plane)])) else {
+        panic!("the plane is not in its own input");
+    };
+    assert_eq!(error.code, "Reference.NotInInput");
+    assert!(matches!(
+        ui.refused(ask(None, vec![top, top])),
+        RequestError::BadRequest { .. }
+    ));
+    assert!(matches!(
+        ui.refused(ask(Some(lid), vec![top])),
+        RequestError::BadRequest { .. }
+    ));
+}
+
+#[test]
+fn a_plane_offset_from_a_face_is_drawn_about_the_face_and_its_distance_with_it() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = face_named(&ui, &views[0], "· End(");
+    let (_, views, parameters) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(PlaneChoice::On { reference: lid }, 3.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    let shown = views[0].planes[0];
+    assert_eq!(
+        shown.frame.origin,
+        [0.0, 0.0, 13.0],
+        "the frame stays at the foot of the origin"
+    );
+    let place = shown.place.expect("a face has a place");
+    let ParameterGeometryView::Linear { frame, .. } = parameters[0].geometry else {
+        panic!("a distance is a length: {parameters:?}");
+    };
+    let middle = |x: f64, y: f64| pm_numerics::Vec3::new(10.0, 5.0, 0.0).dist(pm_numerics::Vec3::new(x, y, 0.0));
+    assert!(middle(place.centre[0], place.centre[1]) < 1e-9, "{place:?}");
+    assert!((place.centre[2] - 13.0).abs() < 1e-9 && (place.reach - pm_numerics::sqrt(125.0)).abs() < 1e-9);
+    assert!(middle(frame.origin[0], frame.origin[1]) < 1e-9, "{frame:?}");
+    // A plane offset from a base plane is drawn as the base plane is.
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: offset_plane(PlaneChoice::Base { plane: BasePlane::Top }, 3.0, false),
+            expressions: Vec::new(),
+        },
+        quality: None,
+    }));
+    assert_eq!(views[0].planes[0].place, None);
 }
 
 #[test]

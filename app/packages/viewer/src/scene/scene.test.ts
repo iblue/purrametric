@@ -29,7 +29,9 @@ import {
   EMPTY_PLANE_HALF_SIZE,
   MIN_PLANE_HALF_SIZE,
   planeCorners,
+  placedPlaneHalfSize,
   planeHalfSize,
+  PLANE_OBJECTS_SHARE,
   PLANE_REACH_SHARE,
 } from './plane-shapes';
 import {
@@ -614,6 +616,21 @@ describe('planes', () => {
     expect(shape.owner).toEqual({ kind: 'plane', name: 70 });
     const base = planeCorners(basePlaneShape(basePlaneView('Front'), 10));
     expect(planeCorners(shape)).toEqual(base.map(([x, y, z]) => [x, y - 7, z]));
+  });
+
+  it('draw a construction plane around its objects, large enough to hold them, sized to the model where it lies', () => {
+    const frame = { origin: [0, -7, 0], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] } as const;
+    const far = { min: [1000, 0, 0], max: [1200, 0, 150] } as const;
+    const at = (reach: number) => ({ name: 70, frame, place: { centre: [1100, -7, 75] as const, reach } });
+    const small = constructionPlaneShape(at(0), 10, far);
+    // The model reaches 125 from its middle, not 1200 from the origin.
+    expect(small.halfSize).toBeCloseTo(125 * PLANE_REACH_SHARE);
+    expect(small.frame).toEqual({ ...frame, origin: [1100, -7, 75] });
+    const h = small.halfSize;
+    expect(planeCorners(small)[0]).toEqual([1100 - h, -7, 75 - h]);
+    expect(constructionPlaneShape(at(500), 10, far).halfSize).toBeCloseTo(500 * PLANE_OBJECTS_SHARE);
+    expect(placedPlaneHalfSize({ min: [0, 0, 0], max: [1, 1, 1] }, 0)).toBe(MIN_PLANE_HALF_SIZE);
+    expect(placedPlaneHalfSize(null, 0)).toBe(EMPTY_PLANE_HALF_SIZE);
   });
 });
 

@@ -34,7 +34,7 @@ use crate::evaluate::{
 use crate::export::{step_file, stl_file};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, curve_preview_view, feature_at, fillet_preview_view,
-    freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view,
+    freeform_preview_view, manipulator_view, marker_views, names_in_edit, parameter_views, part_view, plane_ways,
     seed_parameter_views, shown_in_edit, sketch_feature,
 };
 use crate::file::{FileFormat, open_part, write_part};
@@ -708,6 +708,17 @@ impl SessionState {
                 };
                 let (adjacent, reachable) = smooth_neighbours_view(input, faces, &mut self.names)?;
                 Ok(ReplyBody::SmoothNeighbours { adjacent, reachable })
+            }
+            RequestBody::PlaneWays {
+                feature,
+                picks,
+                distance,
+                angle,
+            } => {
+                self.closed()?;
+                let step = self.step();
+                let ways = plane_ways(&step.part, *feature, picks, (*distance, *angle), &mut self.names)?;
+                Ok(ReplyBody::PlaneWays { ways })
             }
             RequestBody::Direction { view, target } => {
                 let (state, _) = self.shown(*view)?;

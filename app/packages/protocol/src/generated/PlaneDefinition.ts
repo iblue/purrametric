@@ -35,7 +35,8 @@ point: PointChoice, } | { "type": "threePoints",
  */
 points: [PointChoice, PointChoice, PointChoice], } | { "type": "normalToLine", 
 /**
- * A straight edge or line of a sketch, or a circle or an arc for its axis. None while a draft awaits it.
+ * A straight edge or line of a sketch, or a circle, an arc or a face of revolution for its axis. None while a
+ * draft awaits it.
  */
 line: NameId | null, 
 /**

@@ -929,7 +929,8 @@ pub enum PlaneDefinition {
     },
     /// Perpendicular to a line, through a point.
     NormalToLine {
-        /// A straight edge or line of a sketch, or a circle or an arc for its axis. None while a draft awaits it.
+        /// A straight edge or line of a sketch, or a circle, an arc or a face of revolution for its axis. None while a
+        /// draft awaits it.
         line: Option<NameId>,
         /// The point it passes through.
         point: PointChoice,
@@ -965,6 +966,25 @@ pub enum PlaneDefinition {
         point: [f64; 3],
         /// The unit normal of the plane.
         normal: [f64; 3],
+    },
+}
+
+/// An object picked for a construction plane, before it is known which part it plays in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PlanePick {
+    /// A base plane.
+    Base {
+        /// Which plane.
+        plane: BasePlane,
+    },
+    /// The origin of the world.
+    Origin,
+    /// An object of the model, of any kind.
+    On {
+        /// The object.
+        reference: NameId,
     },
 }
 
@@ -1013,7 +1033,7 @@ pub enum AngleFrom {
     },
     /// From a second line.
     Line {
-        /// A straight edge or line of a sketch, or a circle or an arc for its axis.
+        /// A straight edge or line of a sketch, or a circle, an arc or a face of revolution for its axis.
         line: NameId,
     },
 }

@@ -27,7 +27,7 @@ use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::Feature;
 use crate::geometry_seed::GeometrySeeds;
 use crate::parameter::FeatureParameter;
-use crate::plane_choice::ChosenPlane;
+use crate::plane_choice::{ChosenPlane, PlanePlace};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::state::{PlaneEntry, State};
@@ -530,6 +530,10 @@ impl Seeds<'_> {
                             name: instance.copy.copied(&entry.name),
                             frame: image.frame(false),
                             parallel_to_z: image.parallel_to_z,
+                            place: entry.place.map(|place| PlanePlace {
+                                centre: image.foot(instance.motion.apply_point(place.centre)),
+                                reach: place.reach,
+                            }),
                         };
                         ctx.state_mut().push_plane(copied);
                     }

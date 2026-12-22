@@ -33,6 +33,7 @@ import type { NameId } from "./NameId";
 import type { OccurrenceView } from "./OccurrenceView";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
+import type { PlaneDefinition } from "./PlaneDefinition";
 import type { RequestError } from "./RequestError";
 import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
@@ -309,7 +310,12 @@ adjacent: Array<NameId>,
  * Every Face joined to the Faces asked through a chain of smooth Edges, nearest first: `adjacent`, then the
  * Faces one Edge farther, and so on.
  */
-reachable: Array<NameId>, } | { "type": "direction", 
+reachable: Array<NameId>, } | { "type": "planeWays", 
+/**
+ * Every way, complete and making a plane, at most one of each kind, the one meant first in front; empty if the
+ * objects determine no plane together.
+ */
+ways: Array<PlaneDefinition>, } | { "type": "direction", 
 /**
  * The direction.
  */

@@ -41,7 +41,7 @@ import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } f
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import type { PickedObject } from '../features/feature-module';
-import { fieldBasePlanes, focusOf, placementCommands, SPEC_NAMES } from '../features/registry';
+import { draftBasePlanes, draftNames, focusOf, placementCommands } from '../features/registry';
 import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import { SketchComb } from '../modes/sketch/sketch-comb';
@@ -226,14 +226,14 @@ function useViewerState(viewer: Viewer | null) {
   // the source view of the draft where the result shown no longer has them, see the reference overlays of the viewer.
   // In a 3D sketch the planes of its frame are the base planes: selected there, they show as selected.
   const placedOn = useMemo(
-    () => (mode.kind === 'editFeature' ? fieldBasePlanes(mode.draft.spec) : framePlanesAsBase(sketch, selection)),
+    () => (mode.kind === 'editFeature' ? draftBasePlanes(mode.draft) : framePlanesAsBase(sketch, selection)),
     [mode, sketch, selection],
   );
   const hoveredPlanes = useMemo(
     () => (hoverPlane === null ? framePlanesAsBase(sketch, hover === null ? [] : [hover]) : [hoverPlane]),
     [hoverPlane, sketch, hover],
   );
-  const inFields = useMemo(() => (mode.kind === 'editFeature' ? SPEC_NAMES.names(mode.draft.spec) : []), [mode]);
+  const inFields = useMemo(() => (mode.kind === 'editFeature' ? draftNames(mode.draft) : []), [mode]);
   // The objects a mode works on show as they are and the rest of the model fades: those of a page, the Faces of an
   // open Surface Sketch, and in the model those an Evaluate tool looks at. What the field of a page offers is outlined.
   const offered = useUi((state) => state.offered);
