@@ -252,8 +252,8 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
     Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within,
-    is_sliver, larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, solve_small,
-    sqrt, total_order_key, touch_zone,
+    is_sliver, larger_exact, largest_exact, proven_sign, same_parameter, second_order_reach, sign_of_bound, sin_cos,
+    smaller_exact, solve_small, sqrt, total_order_key, touch_zone,
 };
 
 pub(crate) mod implicit;
@@ -360,15 +360,6 @@ fn facing_sign(na: Vec3, nb: Vec3) -> f64 {
         Comparison::Within => 1.0,
         Comparison::Less => -1.0,
     }
-}
-
-/// The sign of a certified bound against zero: the bound is the decision.
-fn sign_of_bound(bound: f64) -> Ordering {
-    compare_exact(
-        bound,
-        0.0,
-        "a certified bound against zero: the bound is the decision, and a bound of zero decides nothing",
-    )
 }
 
 /// A parameter line that bounds a piece of the subdivision: on the surface of `side`, along `axis` at the value `at`
@@ -2974,11 +2965,7 @@ impl<'s> Search<'s> {
             Banded::Unknown => return Flat::Open,
             Banded::Within => true,
             // The surfaces may cross over the piece: its rims are searched for the branch.
-            Banded::Open(range)
-                if sign_of_bound(range.lo()) != Ordering::Greater && sign_of_bound(range.hi()) != Ordering::Less =>
-            {
-                return Flat::Open;
-            }
+            Banded::Open(range) if proven_sign(range.lo(), range.hi()) == Ordering::Equal => return Flat::Open,
             Banded::Open(_) => false,
         };
         let places = [
@@ -4657,7 +4644,7 @@ impl<'s> Search<'s> {
             found += 1;
             // The band about the point in which the rim stays within the reach of the other surface.
             let d = surface.derivatives(own_uv.x, own_uv.y, 1);
-            let tangent = if axis == 0 { d.at(1, 0) } else { d.at(0, 1) };
+            let tangent = d.along(line).at(1);
             let rate = tangent.dot(other_surface.normal(other_uv.x, other_uv.y)).abs();
             let band = RIM_BAND_FACTOR * reach / rate;
             let outside = |x: &Approach| {
@@ -5129,10 +5116,7 @@ impl<'s> Search<'s> {
                 (0..RIM_TOUCH_PLACES).all(|k| {
                     let uv = uv(side, at(k));
                     let d = self.surface_of(side).derivatives(uv.x, uv.y, 1);
-                    let speed = match across {
-                        ParameterAxis::U => d.at(1, 0).length(),
-                        ParameterAxis::V => d.at(0, 1).length(),
-                    };
+                    let speed = d.along(across).at(1).length();
                     match classify(
                         ((uv.component(across.index()) - line.at) * speed).abs(),
                         self.min_size(),

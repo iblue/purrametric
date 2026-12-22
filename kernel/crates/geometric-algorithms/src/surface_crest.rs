@@ -82,8 +82,8 @@ use pm_geometry::{
 use pm_numerics::{
     Band, BandBounds, BandError, BandPart, Box2, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range,
     Roots, Vec2, Vec3, Verdict, clamp_exact, compare_exact, cross_of_ranges, is_regular_within,
-    is_same_curvature_within, is_same_normal_within, larger_exact, largest_exact, parameter_resolution_at,
-    same_parameter, second_order_reach, smaller_exact, smallest_exact, sqrt,
+    is_same_curvature_within, is_same_normal_within, larger_exact, largest_exact, parameter_resolution_at, proven_sign,
+    same_parameter, second_order_reach, sign_of_bound, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::{PROJECTION_TARGET, surface_distance};
@@ -199,15 +199,6 @@ const WIDTH_RESOLUTIONS: f64 = 2.0;
 /// tolerances.
 fn held_dip(tol: f64) -> f64 {
     HELD_ZONES * HELD_ZONES * tol
-}
-
-/// The sign of a certified bound against zero: the bound is the decision.
-fn sign(bound: f64) -> Ordering {
-    compare_exact(
-        bound,
-        0.0,
-        "a certified bound against zero: the bound is the decision, and a bound of zero decides nothing",
-    )
 }
 
 /// The surface from which a gap is measured: by its signed distance in closed form, or any surface by the distance
@@ -374,7 +365,7 @@ impl<'s> Gap<'s> {
                 for (k, d) in [(principal.k1, principal.d1), (principal.k2, principal.d2)] {
                     // Beyond the centre of curvature the foot is no nearest point, and the distance not smooth.
                     let room = 1.0 - distance * k;
-                    if sign(room) != Ordering::Greater {
+                    if sign_of_bound(room) != Ordering::Greater {
                         return None;
                     }
                     let e = su * d.x + sv * d.y;
@@ -428,7 +419,7 @@ impl<'s> Gap<'s> {
             Ordering::Less => ParameterAxis::V,
             Ordering::Equal | Ordering::Greater => ParameterAxis::U,
         };
-        let side = match sign(curvature(axis)) {
+        let side = match sign_of_bound(curvature(axis)) {
             Ordering::Greater => 1.0,
             Ordering::Less => -1.0,
             Ordering::Equal => return None,
@@ -511,7 +502,7 @@ impl<'s> Gap<'s> {
                 ParameterAxis::V => (jet.second[2], jet.second[0]),
             };
             let g_st = jet.second[1];
-            if sign(g_tt) != Ordering::Greater {
+            if sign_of_bound(g_tt) != Ordering::Greater {
                 return None;
             }
             let step = -g_t / g_tt;
@@ -539,9 +530,9 @@ impl<'s> Gap<'s> {
             let on = |limit: f64| {
                 compare_exact(t, limit, "a place across against a limit it was held to") == Ordering::Equal
             };
-            let held = if on(limits.0) && sign(step) == Ordering::Less {
+            let held = if on(limits.0) && sign_of_bound(step) == Ordering::Less {
                 Held::Lower
-            } else if on(limits.1) && sign(step) == Ordering::Greater {
+            } else if on(limits.1) && sign_of_bound(step) == Ordering::Greater {
                 Held::Upper
             } else {
                 Held::Free
@@ -626,8 +617,8 @@ impl<'s> Gap<'s> {
                     let n = level.level_over(&patch, offset, &mut coefficients)?;
                     let all = |keep: fn(&Range) -> bool| coefficients[..n].iter().all(keep);
                     Some((
-                        all(|c| sign(c.hi()) == Ordering::Less),
-                        all(|c| sign(c.lo()) == Ordering::Greater),
+                        all(|c| sign_of_bound(c.hi()) == Ordering::Less),
+                        all(|c| sign_of_bound(c.lo()) == Ordering::Greater),
                     ))
                 };
                 let (below_upper, above_upper) = signs(tol)?;
@@ -700,20 +691,10 @@ impl<'s> Gap<'s> {
         let Some((range, _)) = self.distance_bounds(piece) else {
             return Banded::Unknown;
         };
-        let (lo, hi) = range.ends();
-        let against = |bound: f64, level: f64| {
-            compare_exact(
-                bound,
-                level,
-                "a certified bound of the gap against a side of the band: the bound decides",
-            )
-        };
-        if against(lo, -tol) != Ordering::Less && against(hi, tol) != Ordering::Greater {
-            Banded::Within
-        } else if against(lo, tol) == Ordering::Greater || against(hi, -tol) == Ordering::Less {
-            Banded::Beyond
-        } else {
-            Banded::Open(range)
+        match Verdict::of(range, tol) {
+            Some(Verdict::Within(_)) => Banded::Within,
+            Some(Verdict::Above | Verdict::Below) => Banded::Beyond,
+            Some(Verdict::Monotone | Verdict::Curved(_) | Verdict::Open) | None => Banded::Open(range),
         }
     }
 
@@ -758,7 +739,7 @@ impl<'s> Gap<'s> {
         // The first fundamental form of P: lengths and curvatures by arc length from derivatives by (u, v).
         let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
         let det = e * g - f * f;
-        if sign(det) != Ordering::Greater {
+        if sign_of_bound(det) != Ordering::Greater {
             return None;
         }
         // The angle between the normals: the length of the gradient of the gap by arc length.
@@ -813,8 +794,8 @@ impl<'s> Gap<'s> {
         let gradient = ((g * gu - f * gv) / det, (e * gv - f * gu) / det);
         let along = [across, gradient]
             .into_iter()
-            .find(|&v| sign(squared(v)) == Ordering::Greater);
-        let critical = (sign(bend) == Ordering::Greater).then(|| match along {
+            .find(|&v| sign_of_bound(squared(v)) == Ordering::Greater);
+        let critical = (sign_of_bound(bend) == Ordering::Greater).then(|| match along {
             Some(v) => {
                 let k = -(gu * v.0 + gv * v.1) / (lambda * squared(v));
                 Vec2::new(k * v.0, k * v.1)
@@ -888,7 +869,7 @@ impl<'s> Gap<'s> {
         DIRECTIONS.iter().all(|&(du, dv)| {
             // The step of the parameters that moves the point by the reach along this direction, to the first order.
             let speed = (su * du + sv * dv).length();
-            if sign(speed) != Ordering::Greater {
+            if sign_of_bound(speed) != Ordering::Greater {
                 return true;
             }
             let whole = Vec2::new(du, dv) * (reach / speed);
@@ -1106,7 +1087,7 @@ impl Matched {
         let normal = cross_of_ranges(s, t);
         let length = dot(normal, normal).root();
         let area = e.times(g).minus(f.times(f));
-        if sign(length.lo()) != Ordering::Greater || sign(area.lo()) != Ordering::Greater {
+        if sign_of_bound(length.lo()) != Ordering::Greater || sign_of_bound(area.lo()) != Ordering::Greater {
             return None;
         }
         let second = |i: usize, j: usize| dot(longer.over(i, j, whole), normal).over(length);
@@ -1284,7 +1265,7 @@ impl Missed {
         let outer = b.plus(c).scaled(2.0);
         let convexity = Range::point(convexity);
         let rest = convexity.minus(Range::point(self.curvature).scaled(2.0).times(outer).times(outer));
-        (sign(rest.lo()) == Ordering::Greater).then(|| {
+        (sign_of_bound(rest.lo()) == Ordering::Greater).then(|| {
             Range::point(self.curvature)
                 .times(inner)
                 .times(inner)
@@ -1425,28 +1406,36 @@ impl Certificate {
         Some(self.along(1, 0).plus(Range::around(0.0, spread)))
     }
 
-    /// A lower bound of m″ = ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g at a crest that lies within `reach` of the middle line (in half
-    /// widths of the ribbon), where g is convex across with ∂ₜₜ g ≥ `convexity` over the ribbon, and an upper bound of
-    /// ∂ₛₛ g there, which m″ does not exceed: the derivatives on the middle line, each widened by the reach times its
-    /// derivative across over the ribbon; `bent` is the largest |∂ₛₛₜ g| over the ribbon.
+    /// Ranges that hold ∂ₛₛ g and ∂ₛₜ g at a crest that lies within `reach` of the middle line (in half widths of the
+    /// ribbon): the derivatives on the middle line, each widened by the reach times its derivative across over the
+    /// ribbon; `bent` is the largest |∂ₛₛₜ g| over the ribbon.
+    ///
+    /// # Preconditions
+    /// The order of the certificate is at least [`BENT_ORDER`].
+    fn second_order(&self, reach: f64, bent: f64) -> (Range, Range) {
+        let reach = Range::point(reach);
+        let around = |spread: f64| Range::around(0.0, reach.times(Range::point(spread)).hi());
+        (
+            self.along(2, 0).plus(around(bent)),
+            self.along(1, 1).plus(around(self.over(1, 2).largest_magnitude())),
+        )
+    }
+
+    /// The sign of m″ at a crest anywhere across the ribbon, where g is convex across with ∂ₜₜ g ≥ `convexity` over the
+    /// ribbon, as far as it is proven whether the crest is free or held at a rim: convex by the lower bound of
+    /// ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g there ([`schur_floor`]), concave by the upper bound of ∂ₛₛ g, which m″ does not exceed;
+    /// `Equal` where neither proves it. `bent` is the largest |∂ₛₛₜ g| over the ribbon.
     ///
     /// # Preconditions
     /// The order of the certificate is at least [`BENT_ORDER`]; `convexity` > 0.
-    fn curvature_within(&self, reach: f64, convexity: f64, bent: f64) -> (f64, f64) {
-        let reach = Range::point(reach);
-        let around = |spread: f64| Range::around(0.0, reach.times(Range::point(spread)).hi());
-        let direct = self.along(2, 0).plus(around(bent));
-        let mixed = self.along(1, 1).plus(around(self.over(1, 2).largest_magnitude()));
-        let largest = Range::point(mixed.largest_magnitude());
-        let lower = Range::point(direct.lo())
-            .minus(largest.times(largest).over(Range::point(convexity)))
-            .lo();
-        (lower, direct.hi())
+    fn curvature_anywhere(&self, convexity: f64, bent: f64) -> Ordering {
+        let (direct, mixed) = self.second_order(1.0, bent);
+        proven_sign(schur_floor(direct, mixed, convexity), direct.hi())
     }
 
-    /// The sign of m″, ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g at the crest, where it is proven, `Equal` where it is not: the
-    /// derivatives on the middle line, each widened by the reach of the crest times its derivative across over the
-    /// ribbon; `bent` is the largest |∂ₛₛₜ g| over the ribbon.
+    /// The sign of m″, ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g at the crest, where it is proven, `Equal` where it is not, from the
+    /// derivatives within the reach of the crest ([`Certificate::second_order`]); `bent` is the largest |∂ₛₛₜ g| over
+    /// the ribbon.
     ///
     /// # Preconditions
     /// The order of the certificate is at least [`BENT_ORDER`].
@@ -1454,26 +1443,24 @@ impl Certificate {
         let (Some(reach), Some(convexity)) = (proof.reach(), proof.convexity()) else {
             return Ordering::Equal;
         };
-        let reach = Range::point(reach);
-        let around = |spread: f64| Range::around(0.0, reach.times(Range::point(spread)).hi());
-        let direct = self.along(2, 0).plus(around(bent));
-        let mixed = self.along(1, 1).plus(around(self.over(1, 2).largest_magnitude()));
-        let largest = Range::point(mixed.largest_magnitude());
+        let (direct, mixed) = self.second_order(reach, bent);
         let least = Range::point(mixed.distance_to(0.0));
-        let lower = Range::point(direct.lo())
-            .minus(largest.times(largest).over(Range::point(convexity)))
-            .lo();
         let upper = Range::point(direct.hi())
             .minus(least.times(least).over(Range::point(proof.bend.hi())))
             .hi();
-        if sign(lower) == Ordering::Greater {
-            Ordering::Greater
-        } else if sign(upper) == Ordering::Less {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
+        proven_sign(schur_floor(direct, mixed, convexity), upper)
     }
+}
+
+/// A lower bound of ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g where ∂ₛₛ g lies in `direct`, ∂ₛₜ g in `mixed` and ∂ₜₜ g ≥ `convexity`.
+///
+/// # Preconditions
+/// `convexity` > 0.
+fn schur_floor(direct: Range, mixed: Range, convexity: f64) -> f64 {
+    let largest = Range::point(mixed.largest_magnitude());
+    Range::point(direct.lo())
+        .minus(largest.times(largest).over(Range::point(convexity)))
+        .lo()
 }
 
 /// What a certificate proves of the gap g across its ribbon, in the coordinates of the ribbon.
@@ -1490,7 +1477,7 @@ struct Proof {
 impl Proof {
     /// Λ, the lower bound of ∂ₜₜ g over the ribbon, where g is proven convex across; empty otherwise.
     fn convexity(&self) -> Option<f64> {
-        (sign(self.bend.lo()) == Ordering::Greater).then_some(self.bend.lo())
+        (sign_of_bound(self.bend.lo()) == Ordering::Greater).then_some(self.bend.lo())
     }
 
     /// How far from the middle line the crest lies at most, |∂ₜ g| / Λ, where g is proven convex across and that is
@@ -1519,7 +1506,7 @@ impl Proof {
             "a certified lower bound of a curvature against a bound of a slope: where the least of their parabola \
              lies, of which both sides give its value",
         ) != Ordering::Less
-            && sign(self.bend.lo()) == Ordering::Greater;
+            && sign_of_bound(self.bend.lo()) == Ordering::Greater;
         let below = if inside {
             tilt.times(tilt).over(bend.scaled(2.0)).hi()
         } else {
@@ -1917,7 +1904,7 @@ impl<'s> Crest<'s> {
                 CREST_FAR * tol,
                 "the least gap on a crest against the distance at which the crest ends, a choice of the search",
             ) == Ordering::Greater
-                && sign(v.gap * v.slope * direction) == Ordering::Greater
+                && sign_of_bound(v.gap * v.slope * direction) == Ordering::Greater
         };
         let mut nodes = vec![Node::at(s0, &first)];
         // The points of the crest at which the cubics between the nodes were measured.
@@ -2126,12 +2113,7 @@ impl<'s> Crest<'s> {
         crest.margin = [0, last].map(|k| {
             let node = crest.nodes[k];
             let at = crest.uv(node.s, node.t);
-            let d = crest.gap.surface.derivatives(at.x, at.y, 1);
-            let (ahead, aside) = match crest.across {
-                ParameterAxis::U => (d.at(0, 1), d.at(1, 0)),
-                ParameterAxis::V => (d.at(1, 0), d.at(0, 1)),
-            };
-            MIN_FEATURE_FACTOR * tol / (ahead + aside * node.turn).length()
+            margin_at(crest.gap.surface, at, crest.across, node.turn, tol)
         });
         Some(crest)
     }
@@ -2237,10 +2219,7 @@ impl<'s> Crest<'s> {
         let middle = self.nodes[steps / 2];
         let at = self.uv(middle.s, middle.t);
         let d = self.gap.surface.derivatives(at.x, at.y, 1);
-        let speed = match self.across {
-            ParameterAxis::U => d.at(1, 0).length(),
-            ParameterAxis::V => d.at(0, 1).length(),
-        };
+        let speed = d.along(self.across).at(1).length();
         for side in 0..2 {
             let direction = if side == 0 { -1.0 } else { 1.0 };
             let left = Cell::new(SPREAD_CERTIFICATES * steps + 2 * SPREAD_STRIPS);
@@ -2370,12 +2349,12 @@ impl<'s> Crest<'s> {
                             ) != Ordering::Greater
                             && {
                                 let slope = enclosure.certificate.across(0, 1);
-                                let away = if sign(direction) == Ordering::Greater {
+                                let away = if sign_of_bound(direction) == Ordering::Greater {
                                     slope.lo()
                                 } else {
                                     slope.hi()
                                 };
-                                sign(direction * away) == Ordering::Greater
+                                sign_of_bound(direction * away) == Ordering::Greater
                             })
                 }),
         };
@@ -2428,7 +2407,7 @@ impl<'s> Crest<'s> {
         // The strip against the chord: from its side nearer to the crest to its far side, cut where P ends.
         let across = self.across.index();
         let (lo, hi) = (domain.min.component(across), domain.max.component(across));
-        let (from, to) = if sign(direction) == Ordering::Greater {
+        let (from, to) = if sign_of_bound(direction) == Ordering::Greater {
             let far = smaller_exact(
                 outer + bow.1 + slack,
                 hi - larger_exact(
@@ -2915,7 +2894,7 @@ impl<'s> Crest<'s> {
             })
             .filter(|&(a, b)| {
                 self.valley(a + (b - a) / 2.0)
-                    .is_some_and(|v| sign(v.gap) == Ordering::Less)
+                    .is_some_and(|v| sign_of_bound(v.gap) == Ordering::Less)
             })
             .collect()
     }
@@ -2948,7 +2927,7 @@ impl<'s> Crest<'s> {
         let Some(valley) = self.valley(s) else {
             return Vec::new();
         };
-        if sign(valley.gap) != Ordering::Less {
+        if sign_of_bound(valley.gap) != Ordering::Less {
             return Vec::new();
         }
         let across = self.across.index();
@@ -3006,7 +2985,7 @@ impl<'s> Crest<'s> {
                 let Some(jet) = self.gap.jet(self.uv(s, t), foot) else {
                     break None;
                 };
-                if sign(jet.value) == Ordering::Greater {
+                if sign_of_bound(jet.value) == Ordering::Greater {
                     break Some((below, t, foot));
                 }
                 let at_rim = compare_exact(
@@ -3028,7 +3007,7 @@ impl<'s> Crest<'s> {
                     .jet(self.uv(s, t), foot)
                     .map_or((f64::NAN, f64::NAN), |jet| (jet.value, jet.first.component(across)))
             };
-            let (a, b) = if sign(direction) == Ordering::Greater {
+            let (a, b) = if sign_of_bound(direction) == Ordering::Greater {
                 (below, above)
             } else {
                 (above, below)
@@ -3232,8 +3211,8 @@ impl<'s> Crest<'s> {
         let tilt = enclosure.certificate.along(0, 1);
         let rises = match chord.rim {
             Held::Free => false,
-            Held::Lower => sign(tilt.lo()) != Ordering::Less,
-            Held::Upper => sign(tilt.hi()) != Ordering::Greater,
+            Held::Lower => sign_of_bound(tilt.lo()) != Ordering::Less,
+            Held::Upper => sign_of_bound(tilt.hi()) != Ordering::Greater,
         };
         rises && enclosure.certificate.proof().convexity().is_some()
     }
@@ -3296,33 +3275,38 @@ impl<'s> Crest<'s> {
             Range::point(floor).minus(Range::point(missed)).lo()
         };
         let ceiling = Range::point(proof.middle.hi()).plus(Range::point(on_line)).hi();
-        let tau = self.tol;
-        let beyond = |bound: f64, level: f64| {
-            compare_exact(
-                bound,
-                level,
-                "a certified bound of the gap against a side of the band: the bound decides",
-            )
-        };
-        if beyond(floor, tau) == Ordering::Greater {
-            return Verdict::Above;
-        }
-        if beyond(ceiling, -tau) == Ordering::Less {
-            return Verdict::Below;
-        }
-        if beyond(floor, -tau) != Ordering::Less && beyond(ceiling, tau) != Ordering::Greater {
-            return Verdict::Within(Range::new(floor, ceiling));
-        }
         // m′ is ∂ₛ g at the crest, free or held: on the middle line itself where the gap rises from a rim there.
-        let slope = if from_rim {
-            Some(enclosure.certificate.along(1, 0))
-        } else {
-            enclosure.certificate.slope(&proof)
+        let slope = || {
+            if from_rim {
+                Some(enclosure.certificate.along(1, 0))
+            } else {
+                enclosure.certificate.slope(&proof)
+            }
         };
-        if slope.is_some_and(|slope| sign(slope.lo()) == Ordering::Greater || sign(slope.hi()) == Ordering::Less) {
+        self.verdict_of(Range::new(floor, ceiling), slope, || {
+            self.curvature(&chord, &ribbon, &enclosure)
+        })
+    }
+
+    /// The verdict of a part of the crest from what is proven of the least gap m over it, the first that decides: the
+    /// range `gap` that holds m against the band ([`Verdict::of`]), the range of m′ that `slope` gives (empty where
+    /// nothing is known of it) and the sign of m″ that `curvature` gives, `Equal` where it is not proven.
+    ///
+    /// # Cost
+    /// That of `slope` where the range does not decide, and that of `curvature` where neither does.
+    fn verdict_of(
+        &self,
+        gap: Range,
+        slope: impl FnOnce() -> Option<Range>,
+        curvature: impl FnOnce() -> Ordering,
+    ) -> Verdict {
+        if let Some(verdict) = Verdict::of(gap, self.tol) {
+            return verdict;
+        }
+        if slope().is_some_and(|slope| proven_sign(slope.lo(), slope.hi()) != Ordering::Equal) {
             return Verdict::Monotone;
         }
-        match self.curvature(&chord, &ribbon, &enclosure) {
+        match curvature() {
             Ordering::Equal => Verdict::Open,
             bend => Verdict::Curved(bend),
         }
@@ -3349,31 +3333,11 @@ impl<'s> Crest<'s> {
             .plus(certificate.along(0, 1).times(at))
             .plus(proof.bend.times(at.times(at)).scaled(0.5));
         let ceiling = Range::point(on_crest.hi()).plus(missed).hi();
-        let tau = self.tol;
-        let beyond = |bound: f64, level: f64| {
-            compare_exact(
-                bound,
-                level,
-                "a certified bound of the gap against a side of the band: the bound decides",
-            )
-        };
-        if beyond(floor, tau) == Ordering::Greater {
-            return Verdict::Above;
-        }
-        if beyond(ceiling, -tau) == Ordering::Less {
-            return Verdict::Below;
-        }
-        if beyond(floor, -tau) != Ordering::Less && beyond(ceiling, tau) != Ordering::Greater {
-            return Verdict::Within(Range::new(floor, ceiling));
-        }
-        let slope = certificate.across(1, 0);
-        if sign(slope.lo()) == Ordering::Greater || sign(slope.hi()) == Ordering::Less {
-            return Verdict::Monotone;
-        }
-        match self.clipped_curvature(ribbon, enclosure) {
-            Ordering::Equal => Verdict::Open,
-            bend => Verdict::Curved(bend),
-        }
+        self.verdict_of(
+            Range::new(floor, ceiling),
+            || Some(certificate.across(1, 0)),
+            || self.clipped_curvature(ribbon, enclosure),
+        )
     }
 
     /// The sign of m″ over a ribbon cut to the domain of P where its certificate proves it: convex by the lower bound
@@ -3384,14 +3348,7 @@ impl<'s> Crest<'s> {
         let (Some(convexity), Some(bent)) = (proof.convexity(), self.gap.bent(ribbon, enclosure)) else {
             return Ordering::Equal;
         };
-        let (lower, direct) = enclosure.certificate.curvature_within(1.0, convexity, bent);
-        if sign(lower) == Ordering::Greater {
-            Ordering::Greater
-        } else if sign(direct) == Ordering::Less {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
+        enclosure.certificate.curvature_anywhere(convexity, bent)
     }
 
     /// The sign of m″ over the ribbon about `chord` where its certificate proves it.
@@ -3409,13 +3366,7 @@ impl<'s> Crest<'s> {
         }
         if self.rises_from_rim(chord, enclosure) {
             let direct = enclosure.certificate.along(2, 0);
-            return if sign(direct.lo()) == Ordering::Greater {
-                Ordering::Greater
-            } else if sign(direct.hi()) == Ordering::Less {
-                Ordering::Less
-            } else {
-                Ordering::Equal
-            };
+            return proven_sign(direct.lo(), direct.hi());
         }
         let proof = enclosure.certificate.proof();
         let free = proof.reach().is_some_and(|reach| self.is_free(chord, reach));
@@ -3459,10 +3410,7 @@ impl<'s> Crest<'s> {
             "magnitudes of the ends of a range, the larger of which sets its resolution",
         );
         let d = self.gap.surface.derivatives(self.at(lo).x, self.at(lo).y, 1);
-        let speed = match self.across {
-            ParameterAxis::U => d.at(0, 1).length(),
-            ParameterAxis::V => d.at(1, 0).length(),
-        };
+        let speed = d.along(self.across.other()).at(1).length();
         let width = larger_exact(
             WIDTH_RESOLUTIONS * parameter_resolution_at(magnitude),
             MIN_FEATURE_FACTOR * self.tol / speed,
@@ -3576,10 +3524,7 @@ impl<'s> Crest<'s> {
                 let foot = node.foot?;
                 let on = self.uv(node.s, node.t);
                 let d = self.gap.surface.derivatives(on.x, on.y, 1);
-                let (ahead, aside) = match self.across {
-                    ParameterAxis::U => (d.at(0, 1), d.at(1, 0)),
-                    ParameterAxis::V => (d.at(1, 0), d.at(0, 1)),
-                };
+                let (ahead, aside) = (d.along(self.across.other()).at(1), d.along(self.across).at(1));
                 let at = other.derivatives(foot.x, foot.y, 2);
                 let along = at.foot_rate(d.at(0, 0), ahead + aside * node.turn)?;
                 let across = at.foot_rate(d.at(0, 0), aside)?;
@@ -3606,12 +3551,12 @@ impl<'s> Crest<'s> {
                 let ahead = along.component(i);
                 // The rate across the feet, at a fixed parameter along them, per unit across the crest.
                 let rate = (ahead * aside.component(j) - along.component(j) * aside.component(i)) / ahead;
-                let reach = match sign(rate) {
+                let reach = match sign_of_bound(rate) {
                     Ordering::Greater => [explained[0] * rate, explained[1] * rate],
                     Ordering::Less => [explained[1] * -rate, explained[0] * -rate],
                     Ordering::Equal => return None,
                 };
-                (sign(ahead.abs()) == Ordering::Greater).then_some(UnderNode {
+                (sign_of_bound(ahead.abs()) == Ordering::Greater).then_some(UnderNode {
                     s: foot.component(i),
                     t: foot.component(j),
                     turn: along.component(j) / ahead,
@@ -3645,12 +3590,7 @@ impl<'s> Crest<'s> {
         let margin = [0, nodes.len() - 1].map(|k| {
             let node = nodes[k];
             let at = Vec2::ZERO.with_component(i, node.s).with_component(j, node.t);
-            let d = other.derivatives(at.x, at.y, 1);
-            let (ahead, aside) = match across {
-                ParameterAxis::U => (d.at(0, 1), d.at(1, 0)),
-                ParameterAxis::V => (d.at(1, 0), d.at(0, 1)),
-            };
-            MIN_FEATURE_FACTOR * self.tol / (ahead + aside * node.turn).length()
+            margin_at(other, at, across, node.turn, self.tol)
         });
         let periods = other.periods();
         Some(Under {
@@ -3739,7 +3679,7 @@ impl<'s> Crest<'s> {
                 BandPart::Crossing { t, zone } => CrestPart::Turn { s: t, zone },
                 BandPart::Touch { t, zone, gap } => {
                     let bend = self.valley(t).map_or(0.0, |v| v.bend);
-                    match sign(bend) {
+                    match sign_of_bound(bend) {
                         Ordering::Less => CrestPart::Saddle { s: t, zone, gap },
                         Ordering::Equal | Ordering::Greater => CrestPart::Touch { s: t, zone, gap },
                     }
@@ -3747,6 +3687,18 @@ impl<'s> Crest<'s> {
             })
             .collect()
     }
+}
+
+/// The least size of a feature at the tolerance `tol` as a length in the parameter along a curve in the parameter plane
+/// of `surface`, at its point `at`: that size over the speed in space of the curve there, which moves across, in the
+/// parameter `across`, by `turn` per unit of the other one.
+///
+/// # Cost
+/// The first derivatives of the surface.
+fn margin_at(surface: &Surface, at: Vec2, across: ParameterAxis, turn: f64, tol: f64) -> f64 {
+    let d = surface.derivatives(at.x, at.y, 1);
+    let (ahead, aside) = (d.along(across.other()).at(1), d.along(across).at(1));
+    MIN_FEATURE_FACTOR * tol / (ahead + aside * turn).length()
 }
 
 /// The value and the slope at `x` of the cubic through (x0, y0) with the slope m0 and (x1, y1) with the slope m1.

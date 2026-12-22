@@ -135,6 +135,80 @@ pub fn compare_exact(a: f64, b: f64, reason: &'static str) -> Ordering {
     }
 }
 
+/// The sign of a certified bound of a quantity, exactly: the bound is the decision, and a bound of 0 decides nothing. A
+/// lower bound that is `Greater` proves the quantity positive, an upper bound that is `Less` proves it negative
+/// ([`proven_sign`] for both at once).
+///
+/// # Parameters
+/// - `bound`: the bound, with its rounding already counted in.
+///
+/// # Returns
+/// The side of zero the bound lies on; `Equal` for −0 and +0.
+///
+/// # Preconditions
+/// `bound` is not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use std::cmp::Ordering;
+///
+/// use pm_numerics::sign_of_bound;
+///
+/// // A lower bound above zero proves the quantity positive, one at zero does not.
+/// assert_eq!(sign_of_bound(1e-300), Ordering::Greater);
+/// assert_eq!(sign_of_bound(0.0), Ordering::Equal);
+/// ```
+#[inline]
+pub fn sign_of_bound(bound: f64) -> Ordering {
+    compare_exact(
+        bound,
+        0.0,
+        "a certified bound against zero: the bound is the decision, and a bound of zero decides nothing",
+    )
+}
+
+/// The sign of a quantity between two certified bounds, where they prove it: `Greater` where the lower one is positive,
+/// `Less` where the upper one is negative, `Equal` where neither is, so that the quantity may be zero.
+///
+/// # Parameters
+/// - `lower`: a certified lower bound of the quantity.
+/// - `upper`: a certified upper bound of the quantity.
+///
+/// # Returns
+/// The proven sign, `Equal` where nothing is proven.
+///
+/// # Preconditions
+/// The bounds are not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use std::cmp::Ordering;
+///
+/// use pm_numerics::proven_sign;
+///
+/// assert_eq!(proven_sign(0.5, 2.0), Ordering::Greater);
+/// assert_eq!(proven_sign(-2.0, -0.5), Ordering::Less);
+/// // The quantity may be zero: at an end of the bounds as between them.
+/// assert_eq!(proven_sign(-0.5, 2.0), Ordering::Equal);
+/// assert_eq!(proven_sign(0.0, 2.0), Ordering::Equal);
+/// ```
+#[inline]
+pub fn proven_sign(lower: f64, upper: f64) -> Ordering {
+    if sign_of_bound(lower) == Ordering::Greater {
+        Ordering::Greater
+    } else if sign_of_bound(upper) == Ordering::Less {
+        Ordering::Less
+    } else {
+        Ordering::Equal
+    }
+}
+
 /// The smaller of `a` and `b`, compared exactly ([`compare_exact`]); `a` where they are equal. Instead of `f64::min`,
 /// with the reason why they are exactly comparable at the call.
 ///
@@ -513,6 +587,19 @@ mod tests {
         assert!(!equal_exact(&Some(1.5), &None, reason));
         assert!(equal_exact(&[1.0, 2.0][..], &[1.0, 2.0][..], reason));
         assert!(!equal_exact(&[1.0, 2.0][..], &[1.0, 2.5][..], reason));
+    }
+
+    #[test]
+    fn a_bound_proves_a_sign_only_beyond_zero() {
+        assert_eq!(sign_of_bound(f64::MIN_POSITIVE), Ordering::Greater);
+        assert_eq!(sign_of_bound(-f64::MIN_POSITIVE), Ordering::Less);
+        assert_eq!(sign_of_bound(-0.0), Ordering::Equal);
+        assert_eq!(proven_sign(f64::MIN_POSITIVE, f64::INFINITY), Ordering::Greater);
+        assert_eq!(proven_sign(f64::NEG_INFINITY, -f64::MIN_POSITIVE), Ordering::Less);
+        // Zero at either bound, between them and as both.
+        for (lower, upper) in [(0.0, 1.0), (-1.0, 0.0), (-1.0, 1.0), (0.0, 0.0)] {
+            assert_eq!(proven_sign(lower, upper), Ordering::Equal);
+        }
     }
 
     #[test]

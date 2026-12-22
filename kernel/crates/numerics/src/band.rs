@@ -39,7 +39,7 @@ use std::cmp::Ordering;
 
 use pm_trace::{Counter, Trace};
 
-use crate::compare::{Comparison, classify};
+use crate::compare::{Comparison, classify, compare_exact};
 use crate::range::Range;
 use crate::roots::Roots;
 
@@ -60,6 +60,56 @@ pub enum Verdict {
     Curved(Ordering),
     /// Nothing proven: the part is halved.
     Open,
+}
+
+impl Verdict {
+    /// What an enclosure of g over a part proves by itself against the band [−τ, τ]: `Above`, `Below` or `Within` the
+    /// band as a whole. A bound of the enclosure at ±τ counts as within.
+    ///
+    /// # Parameters
+    /// - `enclosure`: a range that holds g over the whole part.
+    /// - `tau`: τ, half the width of the band, in the unit of g.
+    ///
+    /// # Returns
+    /// The verdict, `Within` with the enclosure; empty where the enclosure reaches over a side of the band, so that only
+    /// the derivatives of g may decide the part.
+    ///
+    /// # Preconditions
+    /// `tau` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1), at most four comparisons.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, Verdict};
+    ///
+    /// assert_eq!(Verdict::of(Range::new(0.2, 0.3), 0.1), Some(Verdict::Above));
+    /// let inside = Range::new(-0.05, 0.1);
+    /// assert_eq!(Verdict::of(inside, 0.1), Some(Verdict::Within(inside)));
+    /// // Partly above the band and partly within it.
+    /// assert_eq!(Verdict::of(Range::new(0.0, 0.3), 0.1), None);
+    /// ```
+    #[inline]
+    pub fn of(enclosure: Range, tau: f64) -> Option<Verdict> {
+        let against = |bound: f64, side: f64| {
+            compare_exact(
+                bound,
+                side,
+                "a certified bound of g against a side of the band: the bound is the decision",
+            )
+        };
+        let (lo, hi) = enclosure.ends();
+        if against(lo, tau) == Ordering::Greater {
+            Some(Verdict::Above)
+        } else if against(hi, -tau) == Ordering::Less {
+            Some(Verdict::Below)
+        } else if against(lo, -tau) != Ordering::Less && against(hi, tau) != Ordering::Greater {
+            Some(Verdict::Within(enclosure))
+        } else {
+            None
+        }
+    }
 }
 
 /// The result of a connected part of the band, see the module. A zone is the part of the band that holds the point,
@@ -817,6 +867,29 @@ mod tests {
                 Verdict::Open
             }
         }
+    }
+
+    #[test]
+    fn an_enclosure_decides_the_band_where_it_lies_on_one_side_of_it_or_in_it() {
+        let tau = 0.5;
+        let of = |lo: f64, hi: f64| Verdict::of(Range::new(lo, hi), tau);
+        let within = |lo: f64, hi: f64| Some(Verdict::Within(Range::new(lo, hi)));
+        assert_eq!(of(0.75, 1.0), Some(Verdict::Above));
+        assert_eq!(of(-1.0, -0.75), Some(Verdict::Below));
+        assert_eq!(of(-0.25, 0.25), within(-0.25, 0.25));
+        // A bound on a side of the band is within it, a point on it as well.
+        assert_eq!(of(-0.5, 0.5), within(-0.5, 0.5));
+        assert_eq!(of(0.5, 0.5), within(0.5, 0.5));
+        assert_eq!(of(-0.5, -0.5), within(-0.5, -0.5));
+        // Over one side, the other and both.
+        assert_eq!(of(0.5, 1.0), None);
+        assert_eq!(of(-1.0, -0.5), None);
+        assert_eq!(of(-1.0, 1.0), None);
+        // A band without a width holds zero alone.
+        assert_eq!(
+            Verdict::of(Range::point(0.0), 0.0),
+            Some(Verdict::Within(Range::point(0.0)))
+        );
     }
 
     /// The bounds of most tests: τ = 10⁻³, an accuracy far below it and a fine width.

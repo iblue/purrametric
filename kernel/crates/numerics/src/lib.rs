@@ -106,7 +106,8 @@ pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use compare::{
     Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, first_of_least,
-    larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, smaller_exact, smallest_exact,
+    larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, proven_sign, sign_of_bound,
+    smaller_exact, smallest_exact,
 };
 pub use conjugate::{CgSolution, ConjugateGradient};
 pub use constrained::{ConstrainedAccuracy, ConstrainedLeastSquares, ConstrainedSolution, LinearInequality};

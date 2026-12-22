@@ -27,7 +27,8 @@ use crate::march::{GuidePoint, Side};
 
 use pm_numerics::{
     Box2, Box3, Comparison, Enclosure, Isolated, Lipschitz, Range, Roots, SolveError, Vec2, Vec3, classify,
-    compare_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, smaller_exact, smallest_exact,
+    compare_exact, is_sliver, larger_exact, largest_exact, parameter_resolution_at, proven_sign, smaller_exact,
+    smallest_exact,
 };
 
 use super::{
@@ -124,10 +125,7 @@ impl RimLine {
             let uv = self.uv_at(t);
             let jet = surface.derivatives(uv.x, uv.y, 1);
             let (gap, gradient) = distance.signed_distance(jet.at(0, 0));
-            let step = match self.axis {
-                ParameterAxis::U => jet.at(0, 1),
-                ParameterAxis::V => jet.at(1, 0),
-            };
+            let step = jet.along(self.axis.other()).at(1);
             (classify(gap, tol), gradient.dot(step) * width)
         };
         let a = piece.min.component(along);
@@ -1421,16 +1419,7 @@ fn keeps_sign(cone: &NormalCone, coefficients: impl Iterator<Item = Vec3> + Clon
         "lengths of coefficients, the largest of which bounds the vector; a tie changes nothing",
     );
     let slack = cone.half_angle() * speed + slope_deviation;
-    compare_exact(
-        along.lo() - slack,
-        0.0,
-        "a certified bound of the slope against zero: the bound is the decision",
-    ) == Ordering::Greater
-        || compare_exact(
-            along.hi() + slack,
-            0.0,
-            "a certified bound of the slope against zero: the bound is the decision",
-        ) == Ordering::Less
+    proven_sign(along.lo() - slack, along.hi() + slack) != Ordering::Equal
 }
 
 /// The band of the piece `leaf` along its side `at` over [lo, hi] of the parameter along it (of index `axis`), with a

@@ -44,7 +44,7 @@ use std::cmp::Ordering;
 use pm_geometry::{Curve, CurveApproximation, CurveEval, Implicit, LEVEL_POINTS};
 use pm_numerics::{
     Band, BandBounds, BandError, BandPart, Box3, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, Verdict,
-    compare_exact, is_sliver, largest_exact, parameter_resolution_at,
+    compare_exact, is_sliver, largest_exact, parameter_resolution_at, proven_sign, sign_of_bound,
 };
 
 use super::Job;
@@ -242,23 +242,12 @@ impl Gap<'_> {
     /// the proof of the curvature where nothing else decides. No allocation.
     fn verdict(&self, a: f64, b: f64) -> Verdict {
         if self.holds_joint(a, b) {
-            // Over several pieces the order zero alone: the box of the curve against the distance of the surface.
+            // Over several pieces the order zero alone, and only beyond the band: the box of the curve against the
+            // distance of the surface.
             let enclosure = self.implicit.distance_over(&self.curve.bounding_box(a, b));
-            return match (
-                compare_exact(
-                    enclosure.lo(),
-                    self.tol,
-                    "a certified lower bound of g against τ: the bound decides",
-                ),
-                compare_exact(
-                    enclosure.hi(),
-                    -self.tol,
-                    "a certified upper bound of g against −τ: the bound decides",
-                ),
-            ) {
-                (Ordering::Greater, _) => Verdict::Above,
-                (_, Ordering::Less) => Verdict::Below,
-                _ => Verdict::Open,
+            return match Verdict::of(enclosure, self.tol) {
+                Some(Verdict::Within(_)) | None => Verdict::Open,
+                Some(beyond) => beyond,
             };
         }
         let Some(piece) = self.curve.approximate(a, b) else {
@@ -269,40 +258,12 @@ impl Gap<'_> {
         // d is 1-Lipschitz: g lies within δ of d over the box of the Taylor piece.
         let hull = Box3::from_points(piece.segment.hull());
         let enclosure = self.implicit.distance_over(&hull).plus(Range::around(0.0, deviation));
-        let (lo, hi) = (
-            compare_exact(
-                enclosure.lo(),
-                tau,
-                "a certified lower bound of g against τ: the bound is the decision",
-            ),
-            compare_exact(
-                enclosure.hi(),
-                -tau,
-                "a certified upper bound of g against −τ: the bound is the decision",
-            ),
-        );
-        if lo == Ordering::Greater {
-            return Verdict::Above;
-        }
-        if hi == Ordering::Less {
-            return Verdict::Below;
-        }
-        let band = Range::new(-tau, tau);
-        let inside = compare_exact(
-            enclosure.lo(),
-            -tau,
-            "a certified lower bound of g against −τ: the bound is the decision",
-        ) != Ordering::Less
-            && compare_exact(
-                enclosure.hi(),
-                tau,
-                "a certified upper bound of g against τ: the bound is the decision",
-            ) != Ordering::Greater;
-        if inside {
-            return Verdict::Within(enclosure);
+        if let Some(verdict) = Verdict::of(enclosure, tau) {
+            return verdict;
         }
         // The enclosure meets the band (it is neither above nor below it); cut to it, it holds g where the levels put
         // g within the band.
+        let band = Range::new(-tau, tau);
         if let Some(verdict) = self.by_levels(&piece, enclosure.meet_exact(band).unwrap_or(band)) {
             return verdict;
         }
@@ -332,23 +293,18 @@ impl Gap<'_> {
             Some(level[..n].iter().all(|&c| keep(c)))
         };
         let outer = (UpperBound::new(tau) + UpperBound::new(deviation)).value();
-        if all(outer, |c| sign(c.lo()) == Ordering::Greater)? {
+        if all(outer, |c| sign_of_bound(c.lo()) == Ordering::Greater)? {
             return Some(Verdict::Above);
         }
-        if all(-outer, |c| sign(c.hi()) == Ordering::Less)? {
+        if all(-outer, |c| sign_of_bound(c.hi()) == Ordering::Less)? {
             return Some(Verdict::Below);
         }
         let inner = LowerBound::new(tau).minus(UpperBound::new(deviation)).value();
-        if compare_exact(
-            inner,
-            0.0,
-            "a certified lower bound of the room left in the band, against zero",
-        ) != Ordering::Greater
-        {
+        if sign_of_bound(inner) != Ordering::Greater {
             return None;
         }
-        let high = all(inner, |c| sign(c.hi()) != Ordering::Greater)?;
-        (high && all(-inner, |c| sign(c.lo()) != Ordering::Less)?).then_some(Verdict::Within(within))
+        let high = all(inner, |c| sign_of_bound(c.hi()) != Ordering::Greater)?;
+        (high && all(-inner, |c| sign_of_bound(c.lo()) != Ordering::Less)?).then_some(Verdict::Within(within))
     }
 
     /// The sign of g″ where it is proven over [a, b], see the module; `Equal` where it is not, or the surface has no
@@ -384,34 +340,8 @@ impl Gap<'_> {
         let magnitude = UpperBound::new(c2.length()) + UpperBound::length(c1) * UpperBound::length(c1) * k2;
         let rounding = UpperBound::new(CURVED_ROUNDINGS * f64::EPSILON / 2.0) * magnitude;
         let spread = (third * h + rounding).value();
-        if compare_exact(
-            value - spread,
-            0.0,
-            "a certified lower bound of g″ against zero: the bound is the decision",
-        ) == Ordering::Greater
-        {
-            Ordering::Greater
-        } else if compare_exact(
-            value + spread,
-            0.0,
-            "a certified upper bound of g″ against zero: the bound is the decision",
-        ) == Ordering::Less
-        {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
+        proven_sign(value - spread, value + spread)
     }
-}
-
-/// The sign of a bound of a coefficient of a level: the bound is the decision, and a bound of 0 lets the piece reach
-/// the offset surface.
-fn sign(bound: f64) -> Ordering {
-    compare_exact(
-        bound,
-        0.0,
-        "a bound of a coefficient of a level, against zero: the bound is the decision",
-    )
 }
 
 /// The least width of a part of the band, in parameter resolutions at the larger magnitude of the ends of the range:
