@@ -449,3 +449,39 @@ The two rolls at a joint must admit the same cross Curve within local tolerance.
 | An explicit cliff, no eligible contact, multiple constrained contacts or a failed retry | Preserve the first failure. |
 
 Identifying a single constrained contact takes constant time and one optional Edge ID per builder. Each retry adds one distinct Edge to the exclusion list and costs another trace of the chains. The new trace must satisfy the same section and sewing checks.
+
+## A ridge inside a closed band
+
+The contacts of a rolling ball may both advance while the arc between them turns back. The boundary of the swept volume then omits a region strictly inside the band. The two sides of this region map to the same Edge between two cusps. One more Loop on the Face uses that Edge twice in opposite directions, each Lane with its own PCurve. Both contact Loops and the genus of the Body stay unchanged.
+
+| Shape of the band | Treatment |
+| --- | --- |
+| The whole section advances at every fit knot | Keep the band. |
+| A folded analytic band has a known apex | Use the axis trim and its checks at the adjoining bands. |
+| A constant circular section on a ring has one interior fold | Solve for a common ridge and verify both sides before inserting the Loop. |
+| A fold reaches a contact, crosses the seam, needs multiple ridges or cannot be resolved | Reject the section. |
+| The ring is subsequently opened by another cut | Reject the folded piece until the new trim can be intersected with the ridge. |
+
+### Two stations of the same ball path
+
+Let C be the path of the centre and r the radius. A Point X on the ridge is at distance r from C at two stations a = m − h and b = m + h. At both stations X − C is perpendicular to C′. Equations written directly for the two stations become identical at a cusp. Instead set
+
+- D = (C(b) − C(a)) / (2h)
+- A = (C′(b) − C′(a)) / (2h)
+- J = ((C′(a) + C′(b)) / 2 − D) / h²
+- q = X − (C(a) + C(b)) / 2
+
+The two balls meet in a circle perpendicular to D, with radius √(r² − h²|D|²). Measure the angle θ of q on the circle from the projection of A into its plane. Adding and subtracting the two tangency equations, cancelling powers of h, leaves
+
+- q · A = D · (C′(a) + C′(b)) / 2
+- q · J = D · A
+
+At h = 0 the three differences become C′, C″ and C‴ / 3. To preserve accuracy near zero, integrate C′ / 2, C″ / 2 and (1 − t²) C‴ / 4 at m + ht over −1 ≤ t ≤ 1. Splitting at the fit knots and using three Gauss points on each span integrates the quartics of a quintic fit exactly up to roundoff.
+
+Choose the knot of maximum curvature κ in the single interval with rκ > 1. Its speed defines a parameter scale s = r / |C′|. Follow rays (h / s, θ) = z (sin α, cos α) from α = 0 to π, solving for m and z. The initial angle is acos(1 / (rκ)). The two limiting rays solve for the cusps. A common cubic interpolation of X and its two preimages uses α as the Edge parameter. At each cusp X is stationary in α. The fitted Curve gets a nonzero tangent along the end chord with at most one fitting tolerance of travel over one interval.
+
+### Acceptance and cost
+
+Check the distance to the entire path of centres to exclude a ridge covered by a third ball. Check that the Curve and both PCurves agree at the stations, midpoints and quarter points and that the preimages lie inside the contact interval. At every fit knot where the section fails to advance, intersect both PCurves with the section line. The two cuts must leave positive forward motion over both remaining arcs. At a cusp the exact motion vanishes. Count each shared endpoint once and accept a stationary end only if its fitted backward speed multiplied by the width of the two adjacent spans is within linear resolution. These checks sample along the band. The minimum over each retained arc is evaluated over its full angle range.
+
+With K fit spans and N ridge intervals, divided differences cost O(K) per Newton evaluation in the worst case. The number of iterations and refinements is bounded. Validation also visits the spans for distance queries and tests the reversing sections against the prepared PCurves. The extra storage is O(K + N), including the knot list, stations and interpolants. The solver runs only after a fold was detected and the analytic apex check failed.

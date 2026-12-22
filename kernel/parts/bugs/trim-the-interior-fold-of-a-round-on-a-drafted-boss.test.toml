@@ -1,0 +1,12 @@
+description = "A two millimetre Fillet between the drafted boss and the inner wall rolls back over its own band. Two distinct arcs in parameter space must meet on one internal Edge, leaving both contact curves intact."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 121
+edges = 286
+vertices = 170
+genus = 5
+volume = 57853.69079197017
+area = 59104.820803427014
+centroid = [-0.2665555179691914, -22.35932833072114, 18.669617144066592]

@@ -68,8 +68,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BLEND_MARCH_HALVINGS, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError,
-    PreparedCurve, SearchRegion, SupportSearch, SurfaceIntersection,
+    BLEND_MARCH_HALVINGS, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch,
+    IntersectionError, PreparedCurve, SearchRegion, SupportSearch, SurfaceIntersection,
 };
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
@@ -308,6 +308,8 @@ pub(super) struct EdgeBlended {
     /// Where the band crosses the axis of its folded blend, beyond which it folds: the band is trimmed there where
     /// the chain goes on at both ends of the edge ([`trimmed_folds`]).
     pub apex: Option<BandApex>,
+    /// The two preimages of an internal ridge of a closed ring, if the band rolls back over itself.
+    ridge: Option<Arc<BlendRidge>>,
     /// Per end of the edge, how the blend runs out there ([`Chain::run_outs`]), none where it does not.
     pub run_outs: [Option<RunOut>; 2],
     /// The end that a change of support must carry the blend to ([`walk_beyond`]),
@@ -421,18 +423,23 @@ fn edge_blended(
         supports,
         passed,
         apex: None,
+        ridge: None,
         run_outs: chain.run_outs[&edge],
         ends_before,
         terminal: [None; 2],
     };
     let (t0, t1) = edge_blended.holds(e);
     if let Some(t) = edge_blended.blended.band_folds(t0, t1) {
-        edge_blended.apex = Some(
-            edge_blended
-                .blended
-                .apex()
-                .ok_or(BlendError::NoSection(edge, SectionStop::limit(t)))?,
-        );
+        if let Some(apex) = edge_blended.blended.apex() {
+            edge_blended.apex = Some(apex);
+        } else if e.is_ring()
+            && let Surface::Blend(b) = &edge_blended.blended.surface
+            && let Some(ridge) = b.inner_ridge()
+        {
+            edge_blended.ridge = Some(Arc::new(ridge));
+        } else {
+            return Err(BlendError::NoSection(edge, SectionStop::limit(t)));
+        }
     }
     Ok(edge_blended)
 }
@@ -836,6 +843,8 @@ pub(super) struct TracedPiece {
     /// ([`trimmed_folds`]): the band ends at the apex on its side, which has no contact curve, and its cross curves
     /// meet there as at a pole.
     pub apex: Option<BandApex>,
+    /// The two preimages of an internal ridge of a closed ring, if the band rolls back over itself.
+    ridge: Option<Arc<BlendRidge>>,
     /// Per end of the range (0 at its start, 1 at its end) the cap that ends the piece there ([`PieceEnd::Cap`]):
     /// the piece lies behind the face of the cap, and the contact curve of each side ends at its cap point.
     pub caps: [Option<PieceCap>; 2],
@@ -5931,6 +5940,7 @@ fn change_supports(
             convex: piece.convex,
             contacts: piece.contacts.clone(),
             apex: piece.apex,
+            ridge: piece.ridge.clone(),
             caps: [None, None],
             // The part kept reaches the change, where the walk beyond goes on: only its other end may lie short.
             zones: None,
@@ -6685,6 +6695,7 @@ fn rolled_part(
         radius: piece.radius,
         convex: piece.convex,
         apex: None,
+        ridge: None,
         caps: [None, None],
         zones: None,
         unreached: None,
@@ -9523,6 +9534,7 @@ impl<'w> Builder<'w> {
             convex: self.chains[c].convex,
             contacts,
             apex: blend.apex,
+            ridge: blend.ridge.clone(),
             caps: [None, None],
             zones: None,
             unreached: blend.ends_before.clone(),
@@ -9559,6 +9571,9 @@ impl<'w> Builder<'w> {
             if matches!(ends[i][0], PieceEnd::Around) {
                 pieces.push(self.ring_loops((i, piece), meets)?);
                 continue;
+            }
+            if piece.ridge.is_some() {
+                return Err(BlendError::Unsupported(BlendUnsupported::Fold(piece.edge)));
             }
             let mut corners = [[0usize; 2]; 2];
             let mut closings: [Vec<SheetUse>; 2] = [Vec::new(), Vec::new()];
@@ -12021,6 +12036,7 @@ impl<'w> Builder<'w> {
             convex: piece.convex,
             contacts: [Some(contact(SupportSide::Left)?), Some(contact(SupportSide::Right)?)],
             apex: None,
+            ridge: None,
             caps: [None, None],
             zones: None,
             unreached: None,
@@ -12146,6 +12162,41 @@ impl<'w> Builder<'w> {
             } else {
                 loops.push(aligned);
             }
+        }
+        if let Some(ridge) = &piece.ridge {
+            // The low-u side runs from low v to high v, clockwise about the hole in parameter space.
+            let ends = [0.0, std::f64::consts::PI].map(|t| {
+                let corner = self
+                    .corners
+                    .add(ridge.curve.eval(t), LINEAR_RESOLUTION, CornerOn::Nothing);
+                (t, corner)
+            });
+            if ends[0].1 == ends[1].1 {
+                return Err(BlendError::Unsupported(BlendUnsupported::Fold(piece.edge)));
+            }
+            let curve = self.curves.len();
+            self.curves.push(SheetCurve::between(
+                ridge.curve.clone(),
+                ends,
+                LINEAR_RESOLUTION,
+                SheetCurveKind::Cross,
+            ));
+            let uses: Vec<_> = ridge
+                .sides
+                .iter()
+                .zip([Direction::Along, Direction::Against])
+                .map(|(pcurve, direction)| SheetUse {
+                    curve,
+                    direction,
+                    pcurve: pcurve.clone(),
+                    proven: None,
+                })
+                .collect();
+            loops.push(if chain.convex != piece.blended.normal_reversed {
+                uses
+            } else {
+                reversed(&uses)
+            });
         }
         Ok(SheetPiece {
             cell: BlendCell::Blend(piece.edge),
@@ -16867,6 +16918,7 @@ mod tests {
             convex: piece.convex,
             contacts: piece.contacts.clone(),
             apex: None,
+            ridge: None,
             caps: [None, None],
             zones: None,
             unreached: None,
@@ -16903,6 +16955,7 @@ mod tests {
             unreached: None,
             passed: piece.passed.clone(),
             walls: piece.walls.clone(),
+            ridge: piece.ridge.clone(),
             ..*piece
         };
         let step = (t1 - t0) / 8.0;
@@ -17101,6 +17154,7 @@ mod tests {
             convex: piece.convex,
             contacts: piece.contacts.clone(),
             apex: piece.apex,
+            ridge: piece.ridge.clone(),
             caps: [None, None],
             zones: None,
             unreached: None,
@@ -17879,6 +17933,7 @@ mod tests {
             convex: true,
             contacts: [None, None],
             apex: None,
+            ridge: None,
             caps: [None, None],
             zones: None,
             unreached: None,
@@ -17931,6 +17986,7 @@ mod tests {
             convex: false,
             contacts: [None, None],
             apex: None,
+            ridge: None,
             caps: [None, None],
             zones: None,
             unreached: None,

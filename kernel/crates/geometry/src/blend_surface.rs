@@ -2045,6 +2045,24 @@ impl BlendSurface {
         }
     }
 
+    /// World position of the fitted section centre and its first three derivatives by u.
+    /// At a knot the third derivative belongs to the same span as [`SurfaceEval::derivatives`].
+    ///
+    /// # Preconditions
+    /// The parameter lies within [`Self::data_range`].
+    ///
+    /// # Cost
+    /// One evaluation of the fitted section with derivatives, without allocation.
+    pub fn centre_jet(&self, u: f64) -> [Vec3; 4] {
+        let [point, first, second, third] = self.shaped(u, 3);
+        [
+            self.placement.apply_point(point.centre),
+            self.placement.apply_vector(first.centre),
+            self.placement.apply_vector(second.centre),
+            self.placement.apply_vector(third.centre),
+        ]
+    }
+
     /// Arc length of the path of the fitted section centre M in space. For circular sections of
     /// constant radius this is the distance travelled by the rolling centre.
     ///
@@ -2288,6 +2306,23 @@ impl BlendSurface {
             .ok_or(SectionThroughError::Solve(error))
     }
 
+    /// Coefficients of the fitted velocity along the normal of the section plane.
+    /// Use them with [`SectionProfile::least_motion`] on each retained part of the section.
+    /// Returns none where the plane is undefined.
+    ///
+    /// # Preconditions
+    /// The parameter is in [`Self::data_range`]. The two axes describe the section at u
+    /// in the frame of the definition, before applying [`Self::placement`].
+    ///
+    /// # Cost
+    /// One evaluation of the fitted first derivatives, without allocation.
+    pub fn section_motion(&self, u: f64, x: Vec3, y: Vec3) -> Option<(f64, f64, f64)> {
+        // On a circle X × Y points against the advance. On a chord and a conic it points along it.
+        let a = (x.cross(y) * self.profile().along_motion()).normalized()?;
+        let rate = self.shaped(u, 1)[1];
+        Some((rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a)))
+    }
+
     /// The first knot of the fit in [u0, u1] at which the band between the contact points does not move forward
     /// everywhere: a point of the cross section between them whose derivative by u has no positive component along
     /// the direction a in which the cross section moves, the normal of its plane. There the band folds over itself
@@ -2336,14 +2371,10 @@ impl BlendSurface {
             let Ok(c) = section(u) else {
                 return false;
             };
-            // On a circle x = ρ·e and y = ρ·(e × a), so x × y = −ρ²·a; on a chord and a conic x along e × a and y
-            // along e, so x × y along a.
             let profile = self.profile();
-            let Some(a) = (c.x.cross(c.y) * profile.along_motion()).normalized() else {
+            let Some(motion) = self.section_motion(u,c.x,c.y) else {
                 return false;
             };
-            let rate = self.shaped(u, 1)[1];
-            let motion = (rate.centre.dot(a), rate.x.dot(a), rate.y.dot(a));
             let (vl, vr) = (c.contacts[0].v, c.contacts[1].v);
             let forward =
                 if matches!(self.definition.start, BlendStart::RunOuts(r) if r.touches().iter().all(Option::is_some)) {
@@ -4599,6 +4630,36 @@ mod tests {
         for k in [-1.0, 0.0, 2.0] {
             let section = closed.section_through(p, 1.2 + k * period).expect("a cross section");
             assert!((section - (1.0 + k * period)).abs() < tol, "period {k}: {section}");
+        }
+    }
+
+    #[test]
+    fn section_motion_projects_the_velocity_in_the_plane_normal_at_each_profile_point() {
+        let surface = fixtures::rim_round();
+        let (lo, hi) = surface.range();
+        let u = (lo + hi) / 2.0;
+        let c = surface.local_circle(u);
+        let motion = surface.section_motion(u, c.x, c.y).unwrap();
+        let along = surface.placement().apply_vector(c.y.cross(c.x).normalized().unwrap());
+        for v in [-0.5, 0.0, 0.5] {
+            let forward = surface.derivatives(u, v, 1).at(1, 0).dot(along);
+            assert!((forward - surface.profile().least_motion(motion, v, v)).abs() < ANGULAR_RESOLUTION);
+        }
+        assert!(surface.section_motion(u, Vec3::X, Vec3::X).is_none());
+    }
+
+    #[test]
+    fn the_centre_jet_is_the_midpoint_jet_of_opposite_stations_even_at_knots() {
+        for surface in [fixtures::rim_round(), fixtures::growing()] {
+            let (a, b) = surface.range();
+            for u in surface.knots(a, b).into_iter().chain([(a + b) / 2.0]) {
+                let left = surface.derivatives(u, 0.0, 3);
+                let right = surface.derivatives(u, std::f64::consts::PI, 3);
+                for (i, d) in surface.centre_jet(u).into_iter().enumerate() {
+                    let mean = (left.at(i, 0) + right.at(i, 0)) * 0.5;
+                    assert!(d.coincides(mean, LINEAR_RESOLUTION), "order {i} at {u}");
+                }
+            }
         }
     }
 

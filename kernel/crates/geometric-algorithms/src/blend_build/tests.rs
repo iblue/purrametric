@@ -3184,3 +3184,72 @@ pub(super) fn tangent_sections(
     }
     Ok(spans)
 }
+
+/// A rolling band between two cylinders with skew axes. Changing the ball radius leaves
+/// the spine fixed and moves the contacts along the cylinders.
+fn eccentric_tubes(radius: f64) -> BlendSurface {
+    // The spine has x² + y² = 6² and (y − 1.95)² + z² = 8². It comes closest to the
+    // equator of the second cylinder at y = −6, z = √(8² − 7.95²). There the radius of
+    // curvature is 6z/8, below one, and symmetry pairs stations on opposite sides of x = 0.
+    let (a, b, shift) = (6.0, 8.0, 1.95);
+    let z = sqrt((b + radius) * (b + radius) - (a - radius - shift) * (a - radius - shift));
+    let up = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::Y).expect("orthogonal");
+    let across = Frame::new(Vec3::Y * shift, Vec3::X, Vec3::Y).expect("orthogonal");
+    let n = 128;
+    let times: Vec<_> = (0..=n).map(|i| i as f64 * TAU / (n as f64)).collect();
+    let points: Vec<_> = times[..n]
+        .iter()
+        .map(|&t| {
+            let ring = a - radius;
+            let top = b + radius;
+            let (sin, cos) = sin_cos(t);
+            let y = ring * cos;
+            Vec3::new(ring * sin, y, sqrt(top * top - (y - shift) * (y - shift)))
+        })
+        .collect();
+    let guide = Curve::Nurbs(Arc::new(
+        Nurbs::interpolating(&times, &points, CubicEnds::Closed).unwrap(),
+    ));
+    let wall = Surface::Cylinder(Cylinder::new(up, a - radius));
+    let roof = Surface::Cylinder(Cylinder::new(across, b + radius));
+    BlendSurface::new(
+        BlendSupport::Surface(wall, NormalSide::Positive),
+        BlendSupport::Surface(roof, NormalSide::Negative),
+        Arc::new(BlendSection::circular(Law::Constant(radius))),
+        guide,
+        0.0,
+        TAU,
+        BlendStart::Edge([Vec2::new(0.0, z), Vec2::new(atan2(z, a - radius - shift), 0.0)]),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_hidden_belt_of_a_closed_round_ends_on_the_symmetry_plane() {
+    assert!(box_round().inner_ridge().is_none());
+    let regular = eccentric_tubes(0.5);
+    assert!(regular.band_folds(0.0, TAU).is_none());
+    assert!(regular.inner_ridge().is_none());
+    let b = eccentric_tubes(1.0);
+    assert!(b.band_folds(0.0, TAU).is_some());
+    let ridge = b.inner_ridge().unwrap();
+    let n = 200;
+    for i in 0..=n {
+        let t = PI * i as f64 / n as f64;
+        let x = ridge.curve.eval(t);
+        assert!(x.x.abs() < LINEAR_RESOLUTION, "{x:?}");
+        let d = b.tube_distance(x, Range::new(0.0, TAU)).0;
+        assert!(d.abs() < LINEAR_RESOLUTION, "{d} at {t}");
+        let [a, c] = ridge.sides.each_ref().map(|s| s.eval(t));
+        if i == 0 || i == n {
+            assert!(a.coincides(c, LINEAR_RESOLUTION));
+        } else {
+            assert!(a.x < c.x);
+        }
+        for p in [a, c] {
+            let [l, r] = b.section_at(p.x).unwrap().contacts.map(|c| c.v);
+            assert!(l < p.y && p.y < r);
+            assert!(b.eval(p.x, p.y).coincides(x, LINEAR_RESOLUTION));
+        }
+    }
+}

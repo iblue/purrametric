@@ -3361,3 +3361,27 @@ fn the_chamfer_of_a_rail_with_two_creases_builds_alike_in_both_selection_orders(
         assert_eq!(a.bodies, b.bodies, "width = {}", a.value);
     }
 }
+
+/// The fitted band first folds internally between the two smallest radii.
+/// The two new cusps and their shared Edge leave the genus and the contacts unchanged.
+#[test]
+fn the_rolling_band_of_a_drafted_boss_keeps_both_contacts_when_its_interior_folds() {
+    let test = part_test("bugs/trim-the-interior-fold-of-a-round-on-a-drafted-boss");
+    let radii = [1.575, 1.6, 1.99, 2.0, 2.01];
+    let sweep = TestRunner::new(repository_parts(), Timing::Reported)
+        .sweep_fillet(&test, "Fillet 3", &radii)
+        .expect("round on the drafted boss");
+    assert_eq!(sweep.len(), radii.len());
+    assert_builds_following(&sweep, 1, Volume::Rises);
+    for (i, p) in sweep.iter().enumerate() {
+        let body = &p.bodies[0];
+        let (edges, vertices) = if i == 0 { (285, 168) } else { (286, 170) };
+        assert!(body.solid && body.shells == 1);
+        assert_eq!(
+            (body.faces, body.edges, body.vertices, body.genus),
+            (121, edges, vertices, 5),
+            "r = {}",
+            p.value
+        );
+    }
+}
