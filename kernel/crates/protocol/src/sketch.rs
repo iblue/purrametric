@@ -657,10 +657,16 @@ pub enum ShapeSpec<R> {
     },
 }
 
-/// A constraint on references `R` to points and entities (names in views, [`SketchRef`]s in operations), one variant
-/// per constraint of the kernel's sketch.
+/// A constraint on references `R` to points and entities (names in views, [`SketchRef`]s in operations, indices of names
+/// in a file), one variant per constraint of the kernel's sketch. What files written before a field existed leave out has
+/// a default.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 #[ts(export)]
 pub enum ConstraintSpec<R> {
     /// A line parallel to the sketch's x axis.
@@ -789,7 +795,8 @@ pub enum ConstraintSpec<R> {
     Midpoint {
         /// The point.
         point: R,
-        /// The curve.
+        /// The curve; read also as `line`, its name in files written while the middle was that of a line only.
+        #[serde(alias = "line")]
         curve: R,
     },
     /// Two points mirrored at a line.
@@ -876,6 +883,7 @@ pub enum ConstraintSpec<R> {
         /// The angle in radians.
         value: f64,
         /// Whether it is the angle to the reverse direction of `line_b`: the other pair of sectors between the lines.
+        #[serde(default)]
         supplementary: bool,
     },
     /// The radius of a circle or arc.

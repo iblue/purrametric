@@ -60,11 +60,12 @@ use pm_naming::{
 };
 use pm_numerics::{ANGULAR_RESOLUTION, Box3, Motion2, Vec2, Vec3, compare_exact};
 use pm_operations::{GuideInfluence, Propagation};
+use pm_protocol::sketch::ConstraintSpec;
 use pm_sketch::{
-    ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces,
-    ContentPoint, ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry,
-    FixedCurveEntity, FixedPlaneEntity, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, PointEntity,
-    PointPlace, Sketch, SketchContent, SketchSpace, SurfacePlace, TextEntity, TurnCopy, ValueConstraint as V,
+    ArcEntity, CircleEntity, ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint,
+    ControlPointSplineEntity, DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
+    FixedPlaneEntity, InterpolatingSplineEntity, LineEntity, PointEntity, PointPlace, Sketch, SketchContent,
+    SketchSpace, SurfacePlace, TextEntity, TurnCopy,
 };
 use pm_subd::{
     Cage, CageContent, EdgeContent, FaceContent, MatchContinuity, Sharpness, SubdFaces, Symmetry, SymmetryKind,
@@ -74,7 +75,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::errors::Refusal;
 use crate::features::carried_parameters;
-use crate::sketch::{label_of, text_content};
+use crate::sketch::{constraint_of, constraint_spec, label_of, text_content};
 
 pub mod assembly;
 
@@ -3469,7 +3470,7 @@ fn sketch_vector(coordinates: &[f64], space: SketchSpace) -> Result<Vec3, Refusa
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ConstraintFile {
     name: NameIndex,
-    condition: ConditionFile,
+    condition: ConstraintSpec<NameIndex>,
     /// Where its label is, relative to the anchor of the dimension, in the coordinates of its sketch
     /// ([`sketch_coordinates`]); missing for a label never placed, and in files written before labels were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3478,168 +3479,6 @@ struct ConstraintFile {
     /// written before parts had variables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expression: Option<String>,
-}
-
-/// The condition of a constraint, one variant per constraint of the kernel's sketch, on indices of names.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-enum ConditionFile {
-    HorizontalLine {
-        line: NameIndex,
-    },
-    HorizontalPoints {
-        a: NameIndex,
-        b: NameIndex,
-    },
-    VerticalLine {
-        line: NameIndex,
-    },
-    VerticalPoints {
-        a: NameIndex,
-        b: NameIndex,
-    },
-    DepthLine {
-        line: NameIndex,
-    },
-    DepthPoints {
-        a: NameIndex,
-        b: NameIndex,
-    },
-    /// Added without a new version of the format, as the plane it refers to.
-    PointOnPlane {
-        point: NameIndex,
-        plane: NameIndex,
-    },
-    /// Added without a new version of the format, as the plane it refers to.
-    LineOnPlane {
-        line: NameIndex,
-        plane: NameIndex,
-    },
-    Parallel {
-        line_a: NameIndex,
-        line_b: NameIndex,
-    },
-    Perpendicular {
-        line_a: NameIndex,
-        line_b: NameIndex,
-    },
-    Collinear {
-        line_a: NameIndex,
-        line_b: NameIndex,
-    },
-    Tangent {
-        curve_a: NameIndex,
-        curve_b: NameIndex,
-    },
-    CurvatureContinuous {
-        curve_a: NameIndex,
-        curve_b: NameIndex,
-    },
-    G3 {
-        curve_a: NameIndex,
-        curve_b: NameIndex,
-    },
-    Concentric {
-        a: NameIndex,
-        b: NameIndex,
-    },
-    EqualLength {
-        line_a: NameIndex,
-        line_b: NameIndex,
-    },
-    EqualRadius {
-        a: NameIndex,
-        b: NameIndex,
-    },
-    /// Read also with `line` for the curve, its name while the middle was that of a line only.
-    Midpoint {
-        point: NameIndex,
-        #[serde(alias = "line")]
-        curve: NameIndex,
-    },
-    Symmetric {
-        a: NameIndex,
-        b: NameIndex,
-        line: NameIndex,
-    },
-    PointOnCurve {
-        point: NameIndex,
-        curve: NameIndex,
-    },
-    Fix {
-        point: NameIndex,
-    },
-    PointPointDistance {
-        a: NameIndex,
-        b: NameIndex,
-        value: f64,
-    },
-    PointLineDistance {
-        point: NameIndex,
-        line: NameIndex,
-        value: f64,
-    },
-    LineLineDistance {
-        line_a: NameIndex,
-        line_b: NameIndex,
-        value: f64,
-    },
-    HorizontalDistance {
-        a: NameIndex,
-        b: NameIndex,
-        value: f64,
-    },
-    VerticalDistance {
-        a: NameIndex,
-        b: NameIndex,
-        value: f64,
-    },
-    DepthDistance {
-        a: NameIndex,
-        b: NameIndex,
-        value: f64,
-    },
-    Angle {
-        line_a: NameIndex,
-        line_b: NameIndex,
-        value: f64,
-        /// Missing in files written before the supplementary angle existed, which have none.
-        #[serde(default)]
-        supplementary: bool,
-    },
-    Radius {
-        circle: NameIndex,
-        value: f64,
-    },
-    Diameter {
-        circle: NameIndex,
-        value: f64,
-    },
-    ArcAngle {
-        arc: NameIndex,
-        value: f64,
-    },
-    /// Added without a new version of the format, as the spline by control points: |b − a| over a `parts`-th of
-    /// |d − c|.
-    DistanceRatio {
-        a: NameIndex,
-        b: NameIndex,
-        c: NameIndex,
-        d: NameIndex,
-        parts: u32,
-        value: f64,
-    },
-    /// Added without a new version of the format, as the spline by control points: a point at a fraction of a curve.
-    CurveFraction {
-        point: NameIndex,
-        curve: NameIndex,
-        value: f64,
-    },
 }
 
 /// A reproduction file of a bug: everything to build the model from the start and run the failed feature again.
@@ -5125,153 +4964,11 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
             .iter()
             .map(|c| ConstraintFile {
                 name: table.name(&c.name),
-                condition: condition_file(&c.constraint, &mut |n| table.name(n)),
+                condition: constraint_spec(&c.constraint, |n| table.name(n)),
                 label: c.label.map(|l| sketch_coordinates(l, content.space)),
                 expression: c.expression.as_ref().map(|e| e.text().to_string()),
             })
             .collect(),
-    }
-}
-
-/// The file form of a condition.
-fn condition_file(c: &Constraint<Name, Name>, r: &mut impl FnMut(&Name) -> NameIndex) -> ConditionFile {
-    use ConditionFile as F;
-    match c {
-        Constraint::Geometric(g) => match g {
-            G::HorizontalLine { line } => F::HorizontalLine { line: r(line) },
-            G::HorizontalPoints { a, b } => F::HorizontalPoints { a: r(a), b: r(b) },
-            G::VerticalLine { line } => F::VerticalLine { line: r(line) },
-            G::VerticalPoints { a, b } => F::VerticalPoints { a: r(a), b: r(b) },
-            G::DepthLine { line } => F::DepthLine { line: r(line) },
-            G::DepthPoints { a, b } => F::DepthPoints { a: r(a), b: r(b) },
-            G::PointOnPlane { point, plane } => F::PointOnPlane {
-                point: r(point),
-                plane: r(plane),
-            },
-            G::LineOnPlane { line, plane } => F::LineOnPlane {
-                line: r(line),
-                plane: r(plane),
-            },
-            G::Parallel { line_a, line_b } => F::Parallel {
-                line_a: r(line_a),
-                line_b: r(line_b),
-            },
-            G::Perpendicular { line_a, line_b } => F::Perpendicular {
-                line_a: r(line_a),
-                line_b: r(line_b),
-            },
-            G::Collinear { line_a, line_b } => F::Collinear {
-                line_a: r(line_a),
-                line_b: r(line_b),
-            },
-            G::Tangent { curve_a, curve_b } => F::Tangent {
-                curve_a: r(curve_a),
-                curve_b: r(curve_b),
-            },
-            G::CurvatureContinuous { curve_a, curve_b } => F::CurvatureContinuous {
-                curve_a: r(curve_a),
-                curve_b: r(curve_b),
-            },
-            G::G3 { curve_a, curve_b } => F::G3 {
-                curve_a: r(curve_a),
-                curve_b: r(curve_b),
-            },
-            G::Concentric { a, b } => F::Concentric { a: r(a), b: r(b) },
-            G::EqualLength { line_a, line_b } => F::EqualLength {
-                line_a: r(line_a),
-                line_b: r(line_b),
-            },
-            G::EqualRadius { a, b } => F::EqualRadius { a: r(a), b: r(b) },
-            G::Midpoint { point, curve } => F::Midpoint {
-                point: r(point),
-                curve: r(curve),
-            },
-            G::Symmetric { a, b, line } => F::Symmetric {
-                a: r(a),
-                b: r(b),
-                line: r(line),
-            },
-            G::PointOnCurve { point, curve } => F::PointOnCurve {
-                point: r(point),
-                curve: r(curve),
-            },
-            G::Fix { point } => F::Fix { point: r(point) },
-        },
-        Constraint::Value(v) => match v {
-            V::PointPointDistance { a, b, value } => F::PointPointDistance {
-                a: r(a),
-                b: r(b),
-                value: *value,
-            },
-            V::PointLineDistance { point, line, value } => F::PointLineDistance {
-                point: r(point),
-                line: r(line),
-                value: *value,
-            },
-            V::LineLineDistance { line_a, line_b, value } => F::LineLineDistance {
-                line_a: r(line_a),
-                line_b: r(line_b),
-                value: *value,
-            },
-            V::HorizontalDistance { a, b, value } => F::HorizontalDistance {
-                a: r(a),
-                b: r(b),
-                value: *value,
-            },
-            V::VerticalDistance { a, b, value } => F::VerticalDistance {
-                a: r(a),
-                b: r(b),
-                value: *value,
-            },
-            V::DepthDistance { a, b, value } => F::DepthDistance {
-                a: r(a),
-                b: r(b),
-                value: *value,
-            },
-            V::Angle {
-                line_a,
-                line_b,
-                value,
-                supplementary,
-            } => F::Angle {
-                line_a: r(line_a),
-                line_b: r(line_b),
-                value: *value,
-                supplementary: *supplementary,
-            },
-            V::Radius { circle, value } => F::Radius {
-                circle: r(circle),
-                value: *value,
-            },
-            V::Diameter { circle, value } => F::Diameter {
-                circle: r(circle),
-                value: *value,
-            },
-            V::ArcAngle { arc, value } => F::ArcAngle {
-                arc: r(arc),
-                value: *value,
-            },
-            V::CurveFraction { point, curve, value } => F::CurveFraction {
-                point: r(point),
-                curve: r(curve),
-                value: *value,
-            },
-            V::DistanceRatio {
-                a,
-                b,
-                c,
-                d,
-                parts,
-                value,
-            } => F::DistanceRatio {
-                a: r(a),
-                b: r(b),
-                c: r(c),
-                d: r(d),
-                parts: *parts,
-                value: *value,
-            },
-        },
     }
 }
 
@@ -6540,8 +6237,7 @@ impl<'f> NameReader<'f> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let moves = moves.iter().map(|m| self.control_move(m)).collect::<Result<_, _>>()?;
                 let flatten_onto = flatten_onto.as_ref().map(|choice| self.choice(choice)).transpose()?;
-                let feature =
-                    EditCurveFeature::new(self.at(*name)?, inputs, rebuild.rebuild()?, moves, flatten_onto);
+                let feature = EditCurveFeature::new(self.at(*name)?, inputs, rebuild.rebuild()?, moves, flatten_onto);
                 let mut feature = Feature::EditCurve(feature);
                 feature.set_hidden(*hidden);
                 feature
@@ -7460,7 +7156,7 @@ impl<'f> NameReader<'f> {
                     .transpose()?;
                 Ok(ContentConstraint {
                     name: unique(self.at(c.name)?)?,
-                    constraint: self.condition(&c.condition)?,
+                    constraint: constraint_of(&c.condition, |i| self.at(*i))?,
                     label,
                     expression: c.expression.as_deref().map(expression).transpose()?,
                 })
@@ -7529,145 +7225,6 @@ impl<'f> NameReader<'f> {
         };
         Sketch::from_content(name, BasePlane::Top.frame(false), content)
             .map_err(|e| Refusal::BadRequest(format!("a sketch does not build: {e:?}")))
-    }
-
-    /// A condition.
-    fn condition(&self, c: &ConditionFile) -> Result<Constraint<Name, Name>, Refusal> {
-        use ConditionFile as F;
-        let r = |i: &NameIndex| self.at(*i);
-        Ok(match c {
-            F::HorizontalLine { line } => Constraint::Geometric(G::HorizontalLine { line: r(line)? }),
-            F::HorizontalPoints { a, b } => Constraint::Geometric(G::HorizontalPoints { a: r(a)?, b: r(b)? }),
-            F::VerticalLine { line } => Constraint::Geometric(G::VerticalLine { line: r(line)? }),
-            F::VerticalPoints { a, b } => Constraint::Geometric(G::VerticalPoints { a: r(a)?, b: r(b)? }),
-            F::DepthLine { line } => Constraint::Geometric(G::DepthLine { line: r(line)? }),
-            F::DepthPoints { a, b } => Constraint::Geometric(G::DepthPoints { a: r(a)?, b: r(b)? }),
-            F::PointOnPlane { point, plane } => Constraint::Geometric(G::PointOnPlane {
-                point: r(point)?,
-                plane: r(plane)?,
-            }),
-            F::LineOnPlane { line, plane } => Constraint::Geometric(G::LineOnPlane {
-                line: r(line)?,
-                plane: r(plane)?,
-            }),
-            F::Parallel { line_a, line_b } => Constraint::Geometric(G::Parallel {
-                line_a: r(line_a)?,
-                line_b: r(line_b)?,
-            }),
-            F::Perpendicular { line_a, line_b } => Constraint::Geometric(G::Perpendicular {
-                line_a: r(line_a)?,
-                line_b: r(line_b)?,
-            }),
-            F::Collinear { line_a, line_b } => Constraint::Geometric(G::Collinear {
-                line_a: r(line_a)?,
-                line_b: r(line_b)?,
-            }),
-            F::Tangent { curve_a, curve_b } => Constraint::Geometric(G::Tangent {
-                curve_a: r(curve_a)?,
-                curve_b: r(curve_b)?,
-            }),
-            F::CurvatureContinuous { curve_a, curve_b } => Constraint::Geometric(G::CurvatureContinuous {
-                curve_a: r(curve_a)?,
-                curve_b: r(curve_b)?,
-            }),
-            F::G3 { curve_a, curve_b } => Constraint::Geometric(G::G3 {
-                curve_a: r(curve_a)?,
-                curve_b: r(curve_b)?,
-            }),
-            F::Concentric { a, b } => Constraint::Geometric(G::Concentric { a: r(a)?, b: r(b)? }),
-            F::EqualLength { line_a, line_b } => Constraint::Geometric(G::EqualLength {
-                line_a: r(line_a)?,
-                line_b: r(line_b)?,
-            }),
-            F::EqualRadius { a, b } => Constraint::Geometric(G::EqualRadius { a: r(a)?, b: r(b)? }),
-            F::Midpoint { point, curve } => Constraint::Geometric(G::Midpoint {
-                point: r(point)?,
-                curve: r(curve)?,
-            }),
-            F::Symmetric { a, b, line } => Constraint::Geometric(G::Symmetric {
-                a: r(a)?,
-                b: r(b)?,
-                line: r(line)?,
-            }),
-            F::PointOnCurve { point, curve } => Constraint::Geometric(G::PointOnCurve {
-                point: r(point)?,
-                curve: r(curve)?,
-            }),
-            F::Fix { point } => Constraint::Geometric(G::Fix { point: r(point)? }),
-            F::PointPointDistance { a, b, value } => Constraint::Value(V::PointPointDistance {
-                a: r(a)?,
-                b: r(b)?,
-                value: *value,
-            }),
-            F::PointLineDistance { point, line, value } => Constraint::Value(V::PointLineDistance {
-                point: r(point)?,
-                line: r(line)?,
-                value: *value,
-            }),
-            F::LineLineDistance { line_a, line_b, value } => Constraint::Value(V::LineLineDistance {
-                line_a: r(line_a)?,
-                line_b: r(line_b)?,
-                value: *value,
-            }),
-            F::HorizontalDistance { a, b, value } => Constraint::Value(V::HorizontalDistance {
-                a: r(a)?,
-                b: r(b)?,
-                value: *value,
-            }),
-            F::VerticalDistance { a, b, value } => Constraint::Value(V::VerticalDistance {
-                a: r(a)?,
-                b: r(b)?,
-                value: *value,
-            }),
-            F::DepthDistance { a, b, value } => Constraint::Value(V::DepthDistance {
-                a: r(a)?,
-                b: r(b)?,
-                value: *value,
-            }),
-            F::Angle {
-                line_a,
-                line_b,
-                value,
-                supplementary,
-            } => Constraint::Value(V::Angle {
-                line_a: r(line_a)?,
-                line_b: r(line_b)?,
-                value: *value,
-                supplementary: *supplementary,
-            }),
-            F::Radius { circle, value } => Constraint::Value(V::Radius {
-                circle: r(circle)?,
-                value: *value,
-            }),
-            F::Diameter { circle, value } => Constraint::Value(V::Diameter {
-                circle: r(circle)?,
-                value: *value,
-            }),
-            F::ArcAngle { arc, value } => Constraint::Value(V::ArcAngle {
-                arc: r(arc)?,
-                value: *value,
-            }),
-            F::CurveFraction { point, curve, value } => Constraint::Value(V::CurveFraction {
-                point: r(point)?,
-                curve: r(curve)?,
-                value: *value,
-            }),
-            F::DistanceRatio {
-                a,
-                b,
-                c,
-                d,
-                parts,
-                value,
-            } => Constraint::Value(V::DistanceRatio {
-                a: r(a)?,
-                b: r(b)?,
-                c: r(c)?,
-                d: r(d)?,
-                parts: *parts,
-                value: *value,
-            }),
-        })
     }
 }
 

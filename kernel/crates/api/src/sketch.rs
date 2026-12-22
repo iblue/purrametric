@@ -1379,7 +1379,7 @@ fn entity_spec<Q, R>(
 }
 
 /// The kernel's constraint of a constraint of the wire, with `r` translating each reference to a point or entity.
-fn constraint_of<R, Q: Clone, X>(
+pub fn constraint_of<R, Q: Clone, X>(
     spec: &ConstraintSpec<R>,
     mut r: impl FnMut(&R) -> Result<Q, X>,
 ) -> Result<Constraint<Q, Q>, X> {
