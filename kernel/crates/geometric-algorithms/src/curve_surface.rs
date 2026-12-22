@@ -1490,6 +1490,24 @@ impl<'g> Job<'g> {
         Ok(section(t0, t1, pcurve, deviation))
     }
 
+    /// The section over [t0, t1] where the curve lies within the tolerance of the surface ([`Job::fitted`]), with the
+    /// distances up to `largest`, the largest of the curve from the surface there, on either side as its origin.
+    ///
+    /// # Preconditions
+    /// As for [`Job::fitted`]; `largest` ≥ 0.
+    ///
+    /// # Errors
+    /// As for [`Job::fitted`].
+    ///
+    /// # Cost
+    /// That of [`Job::fitted`].
+    fn lying(&self, t0: f64, t1: f64, largest: f64) -> Result<CurveSurfaceSection, IntersectionError> {
+        self.fitted(t0, t1, largest).map(|section| CurveSurfaceSection {
+            origin: Origin::Within(Range::new(-largest, largest)),
+            ..section
+        })
+    }
+
     /// The place on the surface where the fit of a section over [t0, t1] starts: the inverse of the surface at the point
     /// at t0 ([`Inverse::at`]), sought from its foot over `uv` ([`Job::projected`]), unrolled to the representative
     /// nearest 0 in a periodic direction, where the point lies within the tolerance of that foot. Where the surface
@@ -1809,11 +1827,7 @@ impl<'g> Job<'g> {
                 kept.push(p);
                 continue;
             }
-            let section = self.fitted(part.t0, part.t1, part.largest)?;
-            sections.push(CurveSurfaceSection {
-                origin: Origin::Within(Range::new(-part.largest, part.largest)),
-                ..section
-            });
+            sections.push(self.lying(part.t0, part.t1, part.largest)?);
         }
         Ok((kept, sections))
     }
@@ -2536,12 +2550,7 @@ impl<'g> Job<'g> {
         } else {
             return Ok(None);
         };
-        self.fitted(self.t0, self.t1, largest).map(|section| {
-            Some(CurveSurfaceSection {
-                origin: Origin::Within(Range::new(-largest, largest)),
-                ..section
-            })
-        })
+        self.lying(self.t0, self.t1, largest).map(Some)
     }
 
     /// The whole range as a section on a surface the probes take over the whole curve ([`Job::probes_whole_curve`]):
@@ -2570,12 +2579,7 @@ impl<'g> Job<'g> {
             0.0,
             "distances at the start values, the largest of which is the deviation",
         );
-        self.fitted(self.t0, self.t1, largest).map(|section| {
-            Some(CurveSurfaceSection {
-                origin: Origin::Within(Range::new(-largest, largest)),
-                ..section
-            })
-        })
+        self.lying(self.t0, self.t1, largest).map(Some)
     }
 
     /// True if the curve stays within the tolerance of the surface at the start values of [lo, hi]. A start value

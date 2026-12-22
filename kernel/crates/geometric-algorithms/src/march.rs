@@ -1213,21 +1213,13 @@ impl SurfacePair {
         condition: Condition,
         (within, sheet, budget): ([Box2; 2], Option<Sheets>, (usize, usize)),
     ) -> Result<GuidePoint, SolveError> {
-        let (ra, rb) = (
-            self.bounds_near(Side::A, start.uv_a).intersection(&within[0]),
-            self.bounds_near(Side::B, start.uv_b).intersection(&within[1]),
+        let (x0, bounds) = newton_start(
+            &start,
+            [
+                self.bounds_near(Side::A, start.uv_a).intersection(&within[0]),
+                self.bounds_near(Side::B, start.uv_b).intersection(&within[1]),
+            ],
         );
-        let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
-        let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
-        let x0: [f64; 4] = std::array::from_fn(|i| {
-            let uv = if i < 2 { start.uv_a } else { start.uv_b };
-            clamp_exact(
-                uv.component(i % 2),
-                lower[i],
-                upper[i],
-                "a start value clamped into the bounds of Newton, whose ends are the bounds",
-            )
-        });
         let target = self.target(GuidePoint {
             position: start.position,
             uv_a: Vec2::new(x0[0], x0[1]),
@@ -1261,7 +1253,7 @@ impl SurfacePair {
                 (value, jacobian, held)
             },
             x0,
-            (lower, upper),
+            bounds,
             target,
             budget,
         )?;
@@ -1377,19 +1369,10 @@ impl SurfacePair {
             within[0].contains(start.uv_a) && within[1].contains(start.uv_b),
             "the start of a critical point lies in its windows, got {start:?} and {within:?}"
         );
-        let [ra, rb] =
-            [(Side::A, within[0]), (Side::B, within[1])].map(|(side, window)| self.surface(side).bounds_within(window));
-        let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
-        let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
-        let x0: [f64; 4] = std::array::from_fn(|i| {
-            let uv = if i < 2 { start.uv_a } else { start.uv_b };
-            clamp_exact(
-                uv.component(i % 2),
-                lower[i],
-                upper[i],
-                "a start value clamped into the bounds of Newton, whose ends are the bounds",
-            )
-        });
+        let (x0, (lower, upper)) = newton_start(
+            &start,
+            [self.a.bounds_within(within[0]), self.b.bounds_within(within[1])],
+        );
         let x = Newton::solve(
             |x: &[f64; 4]| {
                 let da = self.a.derivatives(x[0], x[1], 2);
@@ -1987,6 +1970,27 @@ fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
         Side::A => axis.index(),
         Side::B => 2 + axis.index(),
     }
+}
+
+/// The start of Newton with the four unknowns (u_a, v_a, u_b, v_b) at the parameters of `start`, held in the rectangles
+/// `bounds` (on a, on b), and those bounds as Newton takes them, the lower ones and the upper ones.
+///
+/// # Preconditions
+/// Neither rectangle is empty.
+#[inline]
+fn newton_start(start: &GuidePoint, [ra, rb]: [Box2; 2]) -> ([f64; 4], ([f64; 4], [f64; 4])) {
+    let lower = [ra.min.x, ra.min.y, rb.min.x, rb.min.y];
+    let upper = [ra.max.x, ra.max.y, rb.max.x, rb.max.y];
+    let given = [start.uv_a.x, start.uv_a.y, start.uv_b.x, start.uv_b.y];
+    let x0 = std::array::from_fn(|i| {
+        clamp_exact(
+            given[i],
+            lower[i],
+            upper[i],
+            "a start value clamped into the bounds of Newton, whose ends are the bounds",
+        )
+    });
+    (x0, (lower, upper))
 }
 
 /// A chunk of the guide: the nodes of up to `steps` steps, at most [`GUIDE_CHUNK_STEPS`].
@@ -2799,12 +2803,30 @@ impl TracedBranch {
             let uv_b = self.pair.foot(Side::B, position, near.uv_b)?;
             return Ok(GuidePoint { position, uv_a, uv_b });
         }
+        self.corrected(&near, chord, |uv_a, uv_b| {
+            self.pair.correct(near.position, tangent, uv_a, uv_b)
+        })
+    }
+
+    /// The point `near` of the guide pulled onto both surfaces by `correct`, a corrector from start values on a and on
+    /// b: from the inverse of its position on an analytic surface, unrolled next to `chord`, the point of the chord of
+    /// the nodes about it on that surface, and from its own parameters on every other. At a pole the parameter that
+    /// does not determine the point is that of the guide ([`SurfacePair::off_pole`]).
+    ///
+    /// # Errors
+    /// That of `correct`.
+    #[inline]
+    fn corrected(
+        &self,
+        near: &GuidePoint,
+        chord: [Vec2; 2],
+        correct: impl FnOnce(Vec2, Vec2) -> Result<GuidePoint, SolveError>,
+    ) -> Result<GuidePoint, SolveError> {
         let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
-        let (uv_a, uv_b) = (
+        let exact = correct(
             inverse(&self.pair.a, near.uv_a, chord[0]),
             inverse(&self.pair.b, near.uv_b, chord[1]),
-        );
-        let exact = self.pair.correct(near.position, tangent, uv_a, uv_b)?;
+        )?;
         Ok(GuidePoint {
             uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
             uv_b: self.pair.off_pole(Side::B, exact.uv_b, near.uv_b),
@@ -3239,22 +3261,10 @@ impl TracedBranch {
         // `exact_on`) where it lies on the sheet, otherwise the chord, which lies on it by its definition; Newton held
         // on the sheet from either. Whether the predicted point lies on it the held corrector tells without a step
         // (`SolveError::Unheld`).
-        let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
-        let start = (
-            inverse(&self.pair.a, near.uv_a, chord[0]),
-            inverse(&self.pair.b, near.uv_b, chord[1]),
-        );
-        let exact = match self.pair.correct_on_sheets(near.position, tangent, start, sheet) {
-            Err(SolveError::Unheld) => self
-                .pair
-                .correct_on_sheets(near.position, tangent, (chord[0], chord[1]), sheet),
+        let from = |start: (Vec2, Vec2)| self.pair.correct_on_sheets(near.position, tangent, start, sheet);
+        self.corrected(&near, chord, |uv_a, uv_b| match from((uv_a, uv_b)) {
+            Err(SolveError::Unheld) => from((chord[0], chord[1])),
             other => other,
-        };
-        let exact = exact?;
-        Ok(GuidePoint {
-            uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
-            uv_b: self.pair.off_pole(Side::B, exact.uv_b, near.uv_b),
-            ..exact
         })
     }
 
@@ -3910,17 +3920,7 @@ impl TracedBranch {
     /// # Cost
     /// O(1) once the ranges are found; finding them traces the guide to its ends ([`TracedBranch::zone_border`]).
     pub(crate) fn in_touch_zone(&self, direction: Direction, t: f64) -> bool {
-        self.zone_ranges()[direction.index()].is_some_and(|(lo, hi)| {
-            let above_lo = match compare_parameters(t, lo) {
-                Comparison::Greater | Comparison::Within => true,
-                Comparison::Less => false,
-            };
-            let below_hi = match compare_parameters(t, hi) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            };
-            above_lo && below_hi
-        })
+        self.zone_ranges()[direction.index()].is_some_and(|(lo, hi)| Range::new(lo, hi).holds(t) == Placement::Within)
     }
 
     /// The point of the pieces at t.
