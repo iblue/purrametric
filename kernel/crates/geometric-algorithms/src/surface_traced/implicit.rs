@@ -104,6 +104,52 @@ impl Level for Implicit<'_> {
     }
 }
 
+impl RimLine {
+    /// Check for a crossing on the rim. Both endpoints must meet the implicit
+    /// Surface. Moving across the rim must lead to opposite sides at its ends.
+    /// This selects starts for the critical point search. Only a verified ball
+    /// around a crossing can exclude any pieces from subdivision.
+    fn rim_crossing(
+        &self,
+        surface: &Surface,
+        distance: Implicit<'_>,
+        piece: Box2,
+        range: Box2,
+        tol: f64,
+    ) -> Option<Vec2> {
+        let along = self.axis.index();
+        let across = self.axis.other().index();
+        let width = range.max.component(across) - range.min.component(across);
+        let sample = |t: f64| {
+            let uv = self.uv_at(t);
+            let jet = surface.derivatives(uv.x, uv.y, 1);
+            let (gap, gradient) = distance.signed_distance(jet.at(0, 0));
+            let step = match self.axis {
+                ParameterAxis::U => jet.at(0, 1),
+                ParameterAxis::V => jet.at(1, 0),
+            };
+            (classify(gap, tol), gradient.dot(step) * width)
+        };
+        let a = piece.min.component(along);
+        let b = piece.max.component(along);
+        let (Comparison::Within, x) = sample(a) else {
+            return None;
+        };
+        let (Comparison::Within, y) = sample(b) else {
+            return None;
+        };
+        if !matches!(
+            (classify(x, tol), classify(y, tol)),
+            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less)
+        ) {
+            return None;
+        }
+        // Bisect the change of transverse slope. Scaling by the parameter width gives a length.
+        let t = Roots::find_in(|t| (sample(t).1, 0.0), a, b, pm_numerics::CORRECTOR_TARGET).ok()?;
+        Some(self.uv_at(t))
+    }
+}
+
 impl Search<'_> {
     /// The start points of the implicit way with the side `implicit`, the candidates for singular points from its
     /// suspicious leaves, and the touches along rims to `touches`, see the module. The nodes of a tree of the other
@@ -257,7 +303,8 @@ impl Search<'_> {
             };
             // Both sides nearly flat there: the piece, and the other surface over its box (not about an apex or an
             // axis, where the gradients of its distance turn all the way round).
-            let flat = narrow(&bounds.cone) && narrow(&distance.gradient_cone(&bounds.space));
+            let gradients = narrow(&bounds.cone).then(|| distance.gradient_cone(&bounds.space));
+            let flat = gradients.as_ref().is_some_and(narrow);
             let due = asked[i].is_none_or(|last| {
                 compare_exact(
                     piece.diagonal(),
@@ -266,8 +313,34 @@ impl Search<'_> {
                      is the decision",
                 ) != Ordering::Greater
             });
+            let start_at = |centre, uv| {
+                let foot = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).0;
+                let start = GuidePoint {
+                    position: centre,
+                    uv_a: uv,
+                    uv_b: foot,
+                };
+                if side == Side::A { start } else { swapped(start) }
+            };
             if flat && due {
                 asked[i] = Some(piece.diagonal());
+                // When both normal fields turn together the cones can overlap down to the
+                // minimum size all along a rim crossing. Resolve the junction on the rim.
+                if let Some(cone) = gradients
+                    && classify(cone.half_angle(), pm_numerics::ANGULAR_RESOLUTION) == Comparison::Greater
+                    && self.range_rims(side).filter(|line| line.borders(piece)).any(|line| {
+                        let Some(uv) = line.rim_crossing(surface, distance, piece, self.uv(side), self.tol) else {
+                            return false;
+                        };
+                        let p = start_at(surface.eval(uv.x, uv.y), uv);
+                        self.meets(&p)
+                            && !self.crossing_directions(&p).is_empty()
+                            && self.record_ball(p, found).is_some_and(|b| b.holds(&bounds.space))
+                    })
+                {
+                    note(PieceOutcome::Away);
+                    continue;
+                }
                 if self.seek_crest(side, piece, None) && self.in_crest(side, piece) {
                     note(PieceOutcome::Away);
                     continue;
@@ -293,14 +366,7 @@ impl Search<'_> {
                 // The search for the critical point starts from the centre of the exact box, as in the general way: at
                 // a degenerate corner (a plane through the end line of a twisted ruled loft) the classification of the
                 // candidates depends on where they start, and the box of the patch is no image of the piece.
-                let centre = surface.bounding_box(piece).center();
-                let foot = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).0;
-                let start = GuidePoint {
-                    position: centre,
-                    uv_a: piece.center(),
-                    uv_b: foot,
-                };
-                if let Some(c) = self.suspicious(if side == Side::A { start } else { swapped(start) }) {
+                if let Some(c) = self.suspicious(start_at(surface.bounding_box(piece).center(), piece.center())) {
                     self.bottom_touch(&c.point, hints, zones, touches, found)?;
                     candidates.push(c);
                 }

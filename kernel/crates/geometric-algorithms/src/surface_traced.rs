@@ -381,6 +381,20 @@ struct RimLine {
 }
 
 impl RimLine {
+    /// Whether this rim bounds the piece on the same Surface.
+    fn borders(&self, piece: Box2) -> bool {
+        let across = self.axis.other().index();
+        [piece.min.component(across), piece.max.component(across)]
+            .into_iter()
+            .any(|x| {
+                compare_exact(
+                    x,
+                    self.at,
+                    "a side of a piece against a rim line of its range, the same value where it lies on it",
+                ) == Ordering::Equal
+            })
+    }
+
     /// The line at `bound` of the parameter rectangle `range`.
     fn at_bound(side: Side, range: Box2, bound: SurfaceSide) -> Self {
         let (line, at) = match bound {
@@ -4812,23 +4826,25 @@ impl<'s> Search<'s> {
             uv_b: pieces[1].center(),
         });
         self.overlap_ends_at(pieces, candidate.as_ref().map(|c| &c.point))?;
-        let Some(candidate) = candidate else {
-            return Ok(false);
-        };
-        let c = candidate.point;
+        Ok(candidate
+            .and_then(|c| self.record_ball(c.point, found))
+            .is_some_and(|ball| bounds.iter().all(|node| ball.holds(&node.space))))
+    }
+
+    /// Keep a singular point and its verified neighbourhood for tracing the branches through it.
+    /// Return the ball only when it is new. Its caller may discard pieces wholly inside it.
+    fn record_ball(&self, c: GuidePoint, found: &mut FoundTouches) -> Option<Ball> {
         if !self.may_be_singular(&c)
             || found
                 .balls
                 .iter()
                 .any(|(_, ball)| ball.holds(&Box3::from_point(c.position)))
         {
-            return Ok(false);
+            return None;
         }
-        let Some(ball) = self.verified_ball(&c, self.region.space.diagonal() / 2.0) else {
-            return Ok(false);
-        };
+        let ball = self.verified_ball(&c, self.region.space.diagonal() / 2.0)?;
         found.balls.push((c, ball));
-        Ok(ball.holds(&bounds[0].space) && ball.holds(&bounds[1].space))
+        Some(ball)
     }
 
     /// Ends the search where the pieces `pieces` (a, b) of a pair meet with parallel normals at a point of both pieces,
@@ -5333,18 +5349,7 @@ impl<'s> Search<'s> {
     /// True if the rectangle `piece` of the parameter plane of the surface of `side` lies against a rim line of the
     /// range of that surface ([`Search::range_rims`]).
     fn at_rim(&self, side: Side, piece: Box2) -> bool {
-        self.range_rims(side).any(|line| {
-            let across = line.axis.other().index();
-            [piece.min.component(across), piece.max.component(across)]
-                .into_iter()
-                .any(|x| {
-                    compare_exact(
-                        x,
-                        line.at,
-                        "a side of a piece against a rim line of its range, the same value where it lies on it",
-                    ) == Ordering::Equal
-                })
-        })
+        self.range_rims(side).any(|line| line.borders(piece))
     }
 
     /// The parameter lines that bound the range of the surface of `side` in the directions in which it bounds a

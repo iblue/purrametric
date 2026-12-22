@@ -1,0 +1,12 @@
+description = "Join a swept strip to a bent tube along the projected section. On both long sides a transverse branch of the extended Surfaces meets the section at a shallow crossing. Keep the two original section Edges."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 14
+edges = 20
+vertices = 8
+genus = 0
+volume = 8275.996432391077
+area = 4243.747653718052
+centroid = [-31.840457521503474, 27.549887183512908, -0.0000000011133797263803]
