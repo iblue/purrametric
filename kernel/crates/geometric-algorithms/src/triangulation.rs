@@ -292,6 +292,9 @@ impl Constraint {
 /// A vertex on a sheet.
 type OnSheet = (u32, Sheet);
 
+/// The vertices of a polygon or of a row of points in their order, each with the sheet of its point.
+type Row = Vec<(u32, [i32; 2])>;
+
 /// Where a point lies relative to a triangle that contains it.
 enum Location {
     /// At this corner.
@@ -499,9 +502,14 @@ impl Triangulation {
         }
         t.number_as_given(&mut vertex_of);
         let mut next = vertex_of.iter().copied();
-        let vertices: Vec<Vec<u32>> = rings
+        let rings: Vec<Row> = rings
             .iter()
-            .map(|ring| next.by_ref().take(ring.len()).collect())
+            .map(|ring| {
+                ring.iter()
+                    .zip(next.by_ref())
+                    .map(|(&(_, sheet), v)| (v, sheet))
+                    .collect()
+            })
             .collect();
         // The sides in the direction of their polygons, each from a vertex to a vertex on a sheet against it.
         let mut sides: Vec<(u32, u32, Sheet)> = Vec::new();
@@ -516,7 +524,7 @@ impl Triangulation {
                         .expect("a side of a polygon spans a few periods at most")
                 };
                 let sheet = [between(0), between(1)];
-                let (a, b) = (vertices[k][i], vertices[k][j]);
+                let (a, b) = (ring[i].0, ring[j].0);
                 if a == b && sheet == [0, 0] {
                     continue;
                 }
@@ -528,17 +536,24 @@ impl Triangulation {
                 sides.push((a, b, sheet));
             }
         }
-        t.input = vertices
-            .iter()
-            .map(|ring| ring.iter().map(|&v| v - t.beyond).collect())
-            .collect();
-        t.input_sheets = rings
-            .iter()
-            .map(|ring| ring.iter().map(|&(_, sheet)| sheet).collect())
-            .collect();
+        t.keep_input(&rings);
         t.classify(&sides)?;
         t.recorded = true;
         Ok(t)
+    }
+
+    /// Keeps the vertices of the polygons of the input and the sheets of their points, `rings` one list per polygon
+    /// ([`Triangulation::input_vertices`], [`Triangulation::input_sheets`]).
+    fn keep_input(&mut self, rings: &[Row]) {
+        let beyond = self.beyond;
+        self.input = rings
+            .iter()
+            .map(|ring| ring.iter().map(|&(v, _)| v - beyond).collect())
+            .collect();
+        self.input_sheets = rings
+            .iter()
+            .map(|ring| ring.iter().map(|&(_, sheet)| sheet).collect())
+            .collect();
     }
 
     /// The triangulation without a point or a triangle, in a plane that closes with `periods`.
@@ -595,13 +610,11 @@ impl Triangulation {
         let mut periods = [None, None];
         periods[along] = Some(period);
         let mut t = Triangulation::without_triangles(periods);
-        let period = t.periods[along];
         let forwards = usize::from(rims[0].turns[along] != 1);
         assert!(
             rims[forwards].turns[along] == 1 && rims[1 - forwards].turns[along] == -1,
             "one rim turns once forwards around the period, the other once backwards"
         );
-        // The points beyond the rims: two rings, as for a strip found by search.
         let level = |points: &[Vec2]| {
             assert!(!points.is_empty(), "a row has a point");
             let level = points[0].component(across);
@@ -618,39 +631,17 @@ impl Triangulation {
             );
             level
         };
+        // The points beyond the rims: two rings, as for a strip found by search. The strip lies left of the rim that
+        // runs forwards.
         let (first, last) = (level(&rims[forwards].points), level(&rims[1 - forwards].points));
-        let size = larger_exact(
-            larger_exact(
-                (last - first).abs(),
-                period,
-                "the extent of the input across the strip and the period, of which the larger sizes the distance of \
-                 the rings; a tie changes nothing",
-            ),
-            1.0,
-            "an extent of the input against the unit, the floor of the distance of the points beyond it; a tie \
-             changes nothing",
-        ) * ENCLOSING_FACTOR;
-        // The strip lies left of the rim that runs forwards: above it along x, towards smaller x along y.
-        let outwards = if along == 0 { -size } else { size };
-        t.beyond = 2 * RING as u32;
-        let mut ring_rows: Vec<Vec<(u32, [i32; 2])>> = Vec::with_capacity(2);
-        for level in [first + outwards, last - outwards] {
-            let mut ring = Vec::with_capacity(RING);
-            for k in 0..RING {
-                let at = t.on_grid(Vec2::ZERO.with_component(along, period * (k as f64 / RING as f64)));
-                t.points.push(at.with_component(across, level));
-                t.at_vertex.push(NONE);
-                ring.push(((t.points.len() - 1) as u32, [0, 0]));
-            }
-            ring_rows.push(ring);
-        }
+        t.push_rings(along, [first, last]);
         // The vertices of the input, numbered in the order of the rims as given and of the rows, each with the sheet
         // its point lies on.
         let take = |t: &mut Triangulation, p: Vec2, given: [i32; 2]| -> (u32, [i32; 2]) {
             let (v, k) = t.push_point(p);
             (v, [given[0] + i32::from(k[0]), given[1] + i32::from(k[1])])
         };
-        let mut rim_rows: Vec<Vec<(u32, [i32; 2])>> = Vec::with_capacity(2);
+        let mut rim_rows: Vec<Row> = Vec::with_capacity(2);
         for rim in rims {
             assert_eq!(
                 rim.points.len(),
@@ -665,18 +656,12 @@ impl Triangulation {
                 .collect();
             rim_rows.push(row);
         }
-        t.input = rim_rows
-            .iter()
-            .map(|row| row.iter().map(|&(v, _)| v - t.beyond).collect())
-            .collect();
-        t.input_sheets = rim_rows
-            .iter()
-            .map(|row| row.iter().map(|&(_, sheet)| sheet).collect())
-            .collect();
+        t.keep_input(&rim_rows);
         // The rows from the ring beyond the rim that runs forwards to the ring beyond the other, each ascending along
         // the axis: the rim that runs backwards the other way round.
-        let mut all: Vec<Vec<(u32, [i32; 2])>> = Vec::with_capacity(rows.len() + 4);
-        all.push(ring_rows[0].clone());
+        let ring = |k: u32| (0..RING as u32).map(|v| (k * RING as u32 + v, [0, 0])).collect();
+        let mut all: Vec<Row> = Vec::with_capacity(rows.len() + 4);
+        all.push(ring(0));
         all.push(rim_rows[forwards].clone());
         for row in rows.iter().filter(|row| !row.is_empty()) {
             level(row);
@@ -685,7 +670,7 @@ impl Triangulation {
         let mut backwards = rim_rows[1 - forwards].clone();
         backwards.reverse();
         all.push(backwards);
-        all.push(ring_rows[1].clone());
+        all.push(ring(1));
         let count = all.len();
         // The sides of the triangles along each row: the one of the triangle below the row and the one of the
         // triangle above it, per point of the row for the side from it to the next.
@@ -718,15 +703,14 @@ impl Triangulation {
             }
         }
         // The sides along the rows between the rims are checked against the Delaunay criterion, and with every flip
-        // the sides around it.
-        let mut waiting: Vec<(u32, usize, u32)> = Vec::new();
+        // the four sides around the two triangles it makes.
         for row in above.iter().take(count.saturating_sub(2)).skip(2) {
             for &side in row {
                 let (k, at) = placed_at(side);
-                waiting.push((k, at, t.versions[k as usize]));
+                t.stack.push((k, at, t.versions[k as usize]));
             }
         }
-        t.settle(waiting);
+        t.settle(|_, is_diagonal| !is_diagonal);
         t.recorded = true;
         t
     }
@@ -819,27 +803,6 @@ impl Triangulation {
         let ((last, side), (first, back)) = (placed_at(front), placed_at(first_back));
         self.join(last, side, first, back);
         self.last = first;
-    }
-
-    /// Restores the Delaunay property at the sides `waiting` (each a triangle, the index of its side and the version
-    /// of the triangle): a side that is no side of a polygon and whose triangle has the far corner of the triangle
-    /// across inside its circle is flipped, and the four sides around the two triangles this makes are checked in
-    /// turn.
-    fn settle(&mut self, mut waiting: Vec<(u32, usize, u32)>) {
-        while let Some((t, i, version)) = waiting.pop() {
-            if !self.alive[t as usize] || self.versions[t as usize] != version {
-                continue;
-            }
-            if self.constraints[t as usize][i].count > 0 || self.links[t as usize][i] == NONE {
-                continue;
-            }
-            if self.far_corner_in_circle(t, i) {
-                let (first, second) = self.flip(t, i);
-                for (triangle, side) in [(first, 0), (first, 2), (second, 0), (second, 1)] {
-                    waiting.push((triangle, side, self.versions[triangle as usize]));
-                }
-            }
-        }
     }
 
     /// The periods along x and y as the triangulation takes them ([`Triangulation::rounded_period`]); empty along an
@@ -1289,15 +1252,9 @@ impl Triangulation {
     }
 
     /// The point of the internal vertex `v` on the sheet `sheet`.
+    #[inline]
     fn at(&self, v: u32, sheet: Sheet) -> Vec2 {
-        let p = self.points[v as usize];
-        if !self.wraps {
-            return p;
-        }
-        Vec2::new(
-            p.x + f64::from(sheet[0]) * self.periods[0],
-            p.y + f64::from(sheet[1]) * self.periods[1],
-        )
+        self.at_sheet(self.points[v as usize], sheet)
     }
 
     /// The corners of triangle `t` as points, each on its sheet.
@@ -1396,6 +1353,43 @@ impl Triangulation {
         (q, sheet)
     }
 
+    /// The distance from an input of the extent `extent` at which the points beyond it lie.
+    fn beyond_extent(extent: f64) -> f64 {
+        larger_exact(
+            extent,
+            1.0,
+            "an extent of the input against the unit, the floor of the distance of the points beyond it; a tie \
+             changes nothing",
+        ) * ENCLOSING_FACTOR
+    }
+
+    /// The points beyond an input in a plane that closes along the axis `along` (0 for x, 1 for y) and along no other:
+    /// two rings around the period, of [`RING`] vertices each, the first beyond the end `right` of the input across
+    /// the axis, which lies right of its direction, the second beyond the end `left`.
+    ///
+    /// # Preconditions
+    /// The triangulation has no point yet.
+    fn push_rings(&mut self, along: usize, [right, left]: [f64; 2]) {
+        let across = 1 - along;
+        let period = self.periods[along];
+        let size = Triangulation::beyond_extent(larger_exact(
+            (left - right).abs(),
+            period,
+            "the extent of the input across the strip and the period, of which the larger sizes the distance of the \
+             rings; a tie changes nothing",
+        ));
+        // Right of the direction of the axis: towards smaller y of x, towards larger x of y.
+        let outwards = if along == 0 { -size } else { size };
+        self.beyond = 2 * RING as u32;
+        for level in [right + outwards, left - outwards] {
+            for k in 0..RING {
+                let at = self.on_grid(Vec2::ZERO.with_component(along, period * (k as f64 / RING as f64)));
+                self.points.push(at.with_component(across, level));
+                self.at_vertex.push(NONE);
+            }
+        }
+    }
+
     /// The first triangles, around `points`, which lie in their periods: the enclosing triangle of a plane, the band
     /// between two rings of a plane that closes along one axis, the two triangles at the first point of one that
     /// closes along both.
@@ -1407,17 +1401,9 @@ impl Triangulation {
             (bounds.min, bounds.max)
         };
         let closes = self.periods().map(|p| p.is_some());
-        let far = |extent: f64| {
-            larger_exact(
-                extent,
-                1.0,
-                "an extent of the input against the unit, the floor of the distance of the points beyond it; a tie \
-                 changes nothing",
-            ) * ENCLOSING_FACTOR
-        };
         match closes {
             [false, false] => {
-                let size = far(larger_exact(
+                let size = Triangulation::beyond_extent(larger_exact(
                     hi.x - lo.x,
                     hi.y - lo.y,
                     "extents of the box of the input, of which the larger sizes the enclosing triangle; a tie changes \
@@ -1450,29 +1436,9 @@ impl Triangulation {
             }
             _ => {
                 let d = if closes[0] { 0 } else { 1 };
-                let o = 1 - d;
-                let period = self.periods[d];
-                let size = far(larger_exact(
-                    hi.component(o) - lo.component(o),
-                    period,
-                    "the extent of the input across the strip and the period, of which the larger sizes the distance \
-                     of the rings; a tie changes nothing",
-                ));
                 // The first ring lies right of the direction of the period, so that the band between the rings runs
                 // counterclockwise: below a period along x, beyond the largest x for one along y.
-                let (first, second) = if d == 0 {
-                    (lo.y - size, hi.y + size)
-                } else {
-                    (hi.x + size, lo.x - size)
-                };
-                self.beyond = 2 * RING as u32;
-                for across in [first, second] {
-                    for k in 0..RING {
-                        let along = self.on_grid(Vec2::ZERO.with_component(d, period * (k as f64 / RING as f64)));
-                        self.points.push(along.with_component(o, across));
-                        self.at_vertex.push(NONE);
-                    }
-                }
+                self.push_rings(d, if d == 0 { [lo.y, hi.y] } else { [hi.x, lo.x] });
                 let on = |k: usize| -> (u32, Sheet) {
                     let mut sheet = [0, 0];
                     sheet[d] = (k / RING) as i8;
@@ -1624,6 +1590,7 @@ impl Triangulation {
     }
 
     /// The point `p` of the first period moved onto the sheet `sheet`.
+    #[inline]
     fn at_sheet(&self, p: Vec2, sheet: Sheet) -> Vec2 {
         if !self.wraps {
             return p;
@@ -1645,9 +1612,7 @@ impl Triangulation {
         let [a, b, c] = self.corners[t as usize];
         let [sa, sb, sc] = self.sheets[t as usize];
         let inside = self.inside[t as usize];
-        let around = self.links[t as usize];
-        let kept = self.constraints[t as usize];
-        let numbers = self.numbers[t as usize];
+        let around = [2, 0, 1].map(|side| self.side_as_kept(t, side));
         self.retire(t);
         let t0 = self.create([a, b, v], [sa, sb, sheet], inside);
         let t1 = self.create([b, c, v], [sb, sc, sheet], inside);
@@ -1657,29 +1622,7 @@ impl Triangulation {
         self.join(t0, 0, t1, 1);
         self.join(t1, 0, t2, 1);
         self.join(t2, 0, t0, 1);
-        self.keep(&[
-            Kept {
-                old: place(t, 2),
-                new: place(t0, 2),
-                across: around[2],
-                constraint: kept[2],
-                number: numbers[2],
-            },
-            Kept {
-                old: place(t, 0),
-                new: place(t1, 2),
-                across: around[0],
-                constraint: kept[0],
-                number: numbers[0],
-            },
-            Kept {
-                old: place(t, 1),
-                new: place(t2, 2),
-                across: around[1],
-                constraint: kept[1],
-                number: numbers[1],
-            },
-        ]);
+        self.keep(around, [t0, t1, t2].map(|new| place(new, 2)));
         for new in [t0, t1, t2] {
             self.stack.push((new, 2, self.versions[new as usize]));
         }
@@ -1720,13 +1663,9 @@ impl Triangulation {
         for new in [t0, t1, t2, t3] {
             self.constraints[new as usize][0] = constraint;
         }
-        let new = [place(t0, 2), place(t1, 1), place(t2, 2), place(t3, 1)];
-        let kept = [0, 1, 2, 3].map(|k| Kept {
-            new: new[k],
-            ..around[k]
-        });
-        self.keep(&kept);
-        for (new, side) in [(t0, 2), (t1, 1), (t2, 2), (t3, 1)] {
+        let new = [(t0, 2), (t1, 1), (t2, 2), (t3, 1)];
+        self.keep(around, new.map(|(new, side)| place(new, side)));
+        for (new, side) in new {
             self.stack.push((new, side, self.versions[new as usize]));
         }
         self.last = t0;
@@ -1760,11 +1699,7 @@ impl Triangulation {
         let second = self.create([v, d, r], [sv, sd, sr], inside);
         self.join(first, 1, second, 2);
         let new = [place(first, 0), place(first, 2), place(second, 0), place(second, 1)];
-        let kept = [0, 1, 2, 3].map(|k| Kept {
-            new: new[k],
-            ..around[k]
-        });
-        self.keep(&kept);
+        self.keep(around, new);
         self.last = first;
         (first, second)
     }
@@ -1781,11 +1716,14 @@ impl Triangulation {
         }
     }
 
-    /// Gives every side of `kept` that takes the place of a former side its constraint, its number and the side
+    /// Gives every side of `new` the constraint and the number of the side of `kept` whose place it takes, and the side
     /// across it: the side that lay across the former one, or, where that is itself a former side of `kept` (the
     /// triangles replaced met along more than one side), the side that takes its place.
-    fn keep(&mut self, kept: &[Kept]) {
-        for side in kept {
+    fn keep<const N: usize>(&mut self, mut kept: [Kept; N], new: [u32; N]) {
+        for (side, new) in kept.iter_mut().zip(new) {
+            side.new = new;
+        }
+        for side in &kept {
             let (t, i) = placed_at(side.new);
             self.constraints[t as usize][i] = side.constraint;
             self.numbers[t as usize][i] = side.number;
@@ -1857,6 +1795,15 @@ impl Triangulation {
     /// flip joined the vertex to itself a period on, the side opposite each of its two corners there. Sides of
     /// polygons are never flipped.
     fn legalize(&mut self) {
+        self.settle(|is_opposite, _| is_opposite);
+    }
+
+    /// Restores the Delaunay property at the sides waiting on the stack: one that is no side of a polygon and whose
+    /// triangle has the far corner of the triangle across inside its circle is flipped, and of the sides of the two
+    /// triangles this makes those `waits` names are checked in turn. It is called with whether the side lies opposite
+    /// the vertex that the side flipped lay opposite of, and whether it is the diagonal the flip made.
+    #[inline]
+    fn settle(&mut self, waits: impl Fn(bool, bool) -> bool) {
         while let Some((t, i, version)) = self.stack.pop() {
             if !self.alive[t as usize] || self.versions[t as usize] != version {
                 continue;
@@ -1867,9 +1814,9 @@ impl Triangulation {
             if self.far_corner_in_circle(t, i) {
                 let vertex = self.corners[t as usize][i];
                 let (first, second) = self.flip(t, i);
-                for made in [first, second] {
+                for (made, diagonal) in [(first, 1), (second, 2)] {
                     for k in 0..3 {
-                        if self.corners[made as usize][k] == vertex {
+                        if waits(self.corners[made as usize][k] == vertex, k == diagonal) {
                             self.stack.push((made, k, self.versions[made as usize]));
                         }
                     }
