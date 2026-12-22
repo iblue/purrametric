@@ -1525,7 +1525,8 @@ impl<'g> Job<'g> {
 
     /// The whole range as a section with the curve of a carrier, where the general way would decide: the first of the
     /// carriers of the curve ([`Curve::carriers`]) and those the caller knows whose surface is the surface of the job
-    /// with its parameters moved ([`Surface::parameter_shift_onto`]) and whose curve, moved with it, lies within the
+    /// with its parameters moved ([`Surface::parameter_shift_onto`]) and whose curve, moved with it, stays within
+    /// the available data of the Surface over the requested range and lies within the
     /// tolerance of the curve at its start values ([`Job::distance_from`]). The curve moved by whole periods of the
     /// surface to where the fit of the general way starts, the inverse of the surface at t0 ([`Job::fitted`]); empty
     /// where no carrier serves.
@@ -1535,7 +1536,8 @@ impl<'g> Job<'g> {
     /// fit ([`Job::fitted`]).
     ///
     /// # Cost
-    /// Per carrier a comparison of the surfaces; for one whose surface shifts onto that of the job, an evaluation of
+    /// Per carrier a comparison of the surfaces; for one whose surface shifts onto that of the job, the held ranges
+    /// of both, one PCurve box where the target covers less than the source, an evaluation of
     /// the curve, of the curve of the carrier and of the surface per start value, and on a periodic surface one inverse
     /// of the surface.
     fn carried(&self) -> Option<CurveSurfaceSection> {
@@ -1543,6 +1545,14 @@ impl<'g> Job<'g> {
         carriers.find_map(|carrier| {
             let shift = carrier.surface.parameter_shift_onto(self.surface)?;
             let pcurve = self.unrolled_as_fitted(carrier.pcurve.shifted(shift));
+            // Equal Surface definitions can have data over different ranges. A Curve held on one copy is
+            // reusable on the other where it too holds the PCurve, possibly only over this request.
+            let held = self.surface.held_at_ends(Box2::unbounded());
+            if !held.contains_box(&carrier.surface.held_at_ends(Box2::unbounded()).translated(shift))
+                && !held.contains_box(&pcurve.bounding_box(self.t0, self.t1))
+            {
+                return None;
+            }
             let deviation = self.distance_from(&pcurve, self.t0, self.t1);
             match classify(deviation, self.tol) {
                 Comparison::Less | Comparison::Within => Some(self.whole(pcurve, deviation)),
@@ -3667,6 +3677,33 @@ mod tests {
             }
             fitted_on_both(&oblique, &surface, s);
         }
+    }
+
+    #[test]
+    fn reusing_a_curve_on_a_blend_requires_the_target_to_hold_the_requested_range() {
+        use crate::GeometricAlgorithmsBlendSurface;
+
+        let short = growing_blend();
+        let Surface::Blend(band) = &short else { unreachable!() };
+        let (lo, hi) = band.data_range();
+        let past = hi + (hi - lo) / 2.0;
+        let long = Surface::Blend(Arc::new(band.extended(lo, past)));
+        assert_eq!(short, long);
+        let on = |s: &Surface| {
+            Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
+                s.clone(),
+                PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)),
+            )))
+        };
+        let uv = |end: f64| Box2 {
+            min: Vec2::new(lo, -1.0),
+            max: Vec2::new(end, 1.0),
+        };
+        let (here, there) = (on(&short), on(&long));
+        assert!(job(&here, &long, (lo, hi), uv(past)).carried().is_some());
+        assert!(job(&there, &short, (lo, hi), uv(hi)).carried().is_some());
+        assert!(job(&there, &long, (lo, past), uv(past)).carried().is_some());
+        assert!(job(&there, &short, (lo, past), uv(hi)).carried().is_none());
     }
 
     #[test]

@@ -67,7 +67,8 @@ impl ContactContinuation {
         }
         let range = data.range?;
         let ends = [range.lo(), range.hi()];
-        if !ends.iter().all(|u| u.is_finite()) {
+        // The PCurve can run beyond the data of the Surface carrying the space Curve.
+        if !ends.iter().all(|&u| u.is_finite() && curve.evaluated_at(u)) {
             return None;
         }
         let found = (0..2).find_map(|on_blend| {

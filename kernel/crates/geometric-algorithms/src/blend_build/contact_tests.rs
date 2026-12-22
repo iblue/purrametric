@@ -121,6 +121,23 @@ fn the_contact_curve_of_a_blend_has_a_continuation_and_other_curves_have_none() 
 }
 
 #[test]
+fn the_end_of_a_contact_pcurve_can_lie_outside_the_surface_of_the_space_curve() {
+    let band = growing();
+    let (lo, hi) = band.data_range();
+    let past = hi + (hi - lo) / 2.0;
+    let longer = band.extended(lo, past);
+    let (whole, carriers) = contact_edge(&longer, SupportSide::Left, lo, past);
+    assert!(ContactContinuation::of(&whole, carriers.clone(), LINEAR_RESOLUTION).is_some());
+    let short = Curve::Surface(Arc::new(SurfaceCurve::new(
+        Surface::Blend(Arc::new(band)),
+        carriers[0].1.clone(),
+    )));
+    assert!(short.evaluated_at(hi));
+    assert!(!short.evaluated_at(past));
+    assert!(ContactContinuation::of(&short, carriers, LINEAR_RESOLUTION).is_none());
+}
+
+#[test]
 fn beyond_the_end_of_its_data_a_contact_curve_goes_on_as_the_blend_defines_it() {
     let b = growing();
     for side in [SupportSide::Left, SupportSide::Right] {

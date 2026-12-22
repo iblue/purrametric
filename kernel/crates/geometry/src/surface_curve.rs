@@ -140,17 +140,6 @@ struct Piece {
 }
 
 /// Two curves are the same if surface and curve in the parameter plane are; what is kept follows from them.
-/// True if `inner` lies in `outer`, its sides on or within the sides of `outer`: the sides of a part of a surface that
-/// is evaluated are the decision, and a box on them lies in it.
-fn within(inner: Box2, outer: Box2) -> bool {
-    let not_before =
-        |a: f64, b: f64| compare_exact(a, b, "a side of a box against a held side, the decision") != Ordering::Less;
-    not_before(inner.min.x, outer.min.x)
-        && not_before(inner.min.y, outer.min.y)
-        && not_before(outer.max.x, inner.max.x)
-        && not_before(outer.max.y, inner.max.y)
-}
-
 impl PartialEq for SurfaceCurve {
     fn eq(&self, o: &SurfaceCurve) -> bool {
         self.surface == o.surface && self.pcurve == o.pcurve
@@ -1187,7 +1176,7 @@ impl SurfaceCurve {
                 .clip_line(line.origin(), line.direction())
                 .and_then(|on| held.meet_exact(on));
         }
-        let inside = |t0: f64, t1: f64| within(self.pcurve.bounding_box(t0, t1), bounds);
+        let inside = |t0: f64, t1: f64| bounds.contains_box(&self.pcurve.bounding_box(t0, t1));
         let (mut lo, mut hi) = held.ends();
         if !lo.is_finite() || !hi.is_finite() {
             let core = self.pcurve.core();

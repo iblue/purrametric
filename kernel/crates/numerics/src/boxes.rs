@@ -200,6 +200,17 @@ impl Box2 {
         self.min.x <= p.x && p.x <= self.max.x && self.min.y <= p.y && p.y <= self.max.y
     }
 
+    /// True if every point of `other` lies in this box, boundary included. Every box contains the empty box.
+    ///
+    /// # Preconditions
+    /// None.
+    ///
+    /// # Errors
+    /// None.
+    pub fn contains_box(&self, other: &Box2) -> bool {
+        other.is_empty() || (self.contains(other.min) && self.contains(other.max))
+    }
+
     /// The four corners: corner k takes `max` in the coordinates whose bit is set in k (x = 1, y = 2), `min` in the
     /// others.
     ///
@@ -880,6 +891,19 @@ mod tests {
             Box2::new(Vec2::new(-2.0, 1.0), Vec2::new(4.0, 2.0)).center(),
             Vec2::new(1.0, 1.5)
         );
+    }
+
+    #[test]
+    fn box_containment_includes_the_rim_and_the_empty_set() {
+        let b = Box2::new(Vec2::ZERO, Vec2::X + Vec2::Y);
+        let half = Box2::new(Vec2::ZERO, b.max * 0.5);
+        let empty = Box2::empty();
+        assert!(b.contains_box(&half) && b.contains_box(&b));
+        assert!(!half.contains_box(&b));
+        assert!(Box2::unbounded().contains_box(&b));
+        assert!(!b.contains_box(&Box2::unbounded()));
+        assert!(b.contains_box(&empty) && empty.contains_box(&empty));
+        assert!(!empty.contains_box(&b));
     }
 
     #[test]
