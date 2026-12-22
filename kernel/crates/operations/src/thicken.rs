@@ -48,6 +48,7 @@ use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, rule
 use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError, SkinFace};
 
 mod centres;
+mod turns;
 
 /// Why a sheet has no solid of a thickness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -684,7 +685,7 @@ fn between(
         );
         made.push((face, source));
     }
-    if let Some((a, b)) = world.body(solid).crossing_faces() {
+    let crossing = world.body(solid).crossing_faces().map(|(a, b)| {
         let source = |face| {
             made.iter()
                 .find(|(id, _)| *id == face)
@@ -692,16 +693,30 @@ fn between(
                 .or_else(|| skins.iter().flatten().find_map(|skin| skin.source(face)))
                 .unwrap_or(SkinFace::Image(face))
         };
-        let error = SkinError::Crosses(source(a), source(b));
-        *world = before;
-        return Err(ThickenError::Skin(error));
-    }
+        SkinError::Crosses(source(a), source(b))
+    });
     // The bodies the faces came from are empty now, or, where both skins are new, hold the sheet that is used up.
     for skin in skins.iter().flatten() {
         world.remove_body(skin.body);
     }
     world.remove_body(sheet);
     world.regroup_shells(solid);
+    if let Some(error) = crossing {
+        if faces.len() == 1
+            && let Some(body) = turns::unite(world, solid)
+        {
+            return Ok(Thickened {
+                body,
+                edges: between
+                    .into_iter()
+                    .map(|(_, edge)| edge)
+                    .filter(|&edge| world.edges().try_get(edge).is_some())
+                    .collect(),
+            });
+        }
+        *world = before;
+        return Err(ThickenError::Skin(error));
+    }
     Ok(Thickened {
         body: solid,
         edges: between.into_iter().map(|(_, edge)| edge).collect(),

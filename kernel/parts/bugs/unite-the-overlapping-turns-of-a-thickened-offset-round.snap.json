@@ -1,0 +1,171 @@
+{
+  "test": "bugs/unite-the-overlapping-turns-of-a-thickened-offset-round",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 48,
+      "vertices": 40,
+      "genus": 1,
+      "volume": 436361.35390036996,
+      "area": 104339.10830034497,
+      "centroid": [
+        45.990057158372956,
+        -74.99999999612166,
+        -6.782303222464387e-10
+      ],
+      "min": [
+        -39.56018282910201,
+        -177.43219650634424,
+        -87.2429743693792
+      ],
+      "max": [
+        131.07450618474283,
+        27.432196524842453,
+        87.24297433890324
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))",
+        "Thicken 1 · Front(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6)))))",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 1›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 2›)",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 3›) ‹Thicken 1: Twin, Around(Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 1›))›",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 3›) ‹Thicken 1: Twin, Around(Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 2›))›",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 4›) ‹Thicken 1: Twin, Around(Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 1›))›",
+        "Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 4›) ‹Thicken 1: Twin, Around(Thicken 1 · Side(Edge(OffsetSurface 1 · Face(Fillet 1 · Blend(Edge(Sweep 1 · Side(Helix 1, Sketch 1 / Line 1), Sweep 1 · Side(Helix 1, Sketch 1 / Line 6))))) ‹OffsetSurface 1: Twin, Rank 2›))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 74,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Helix 1",
+      "counters": {
+        "CurveEvaluations": 2,
+        "SurfaceEvaluations": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 199548,
+        "CurveSurfaceIntersections": 1,
+        "NewtonSolves": 3602,
+        "NewtonSteps": 9741,
+        "Projections": 2244,
+        "RootSteps": 134,
+        "SurfaceEvaluations": 318081
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 42,
+        "BlendSections": 1635,
+        "Classifications": 18,
+        "CurveEvaluations": 158561,
+        "CurveSurfaceIntersections": 35,
+        "Fits": 5,
+        "IsolationParts": 200,
+        "LeafCopies": 32,
+        "MarchingSteps": 80,
+        "MatrixRounds": 1069,
+        "NewtonSolves": 8755,
+        "NewtonSteps": 13452,
+        "NotConverged": 8,
+        "Projections": 4151,
+        "RootSteps": 5016,
+        "SurfaceEvaluations": 135544,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "DeleteFace 1",
+      "counters": {
+        "CurveEvaluations": 489,
+        "LeafCopies": 25,
+        "NewtonSolves": 26,
+        "NewtonSteps": 47,
+        "Projections": 61,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 297
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 483,
+        "LeafCopies": 25,
+        "NewtonSolves": 26,
+        "NewtonSteps": 47,
+        "Projections": 61,
+        "RootSteps": 6,
+        "SurfaceEvaluations": 335
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "BlendSections": 2156,
+        "CurveEvaluations": 59559,
+        "Fits": 3,
+        "MatrixRounds": 995,
+        "NewtonSolves": 4360,
+        "NewtonSteps": 1836,
+        "Projections": 118,
+        "QuadratureIntervals": 556,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 68024
+      }
+    },
+    {
+      "feature": "DeleteFace 4",
+      "counters": {
+        "LeafCopies": 7
+      }
+    },
+    {
+      "feature": "Thicken 1",
+      "counters": {
+        "BandParts": 341,
+        "BlendSections": 2624,
+        "CandidatePairs": 3759,
+        "Classifications": 1900,
+        "CurveEvaluations": 821939,
+        "CurveSurfaceIntersections": 1645,
+        "FaceIntersections": 582,
+        "Fits": 215,
+        "IsolationParts": 27696,
+        "LeafCopies": 13,
+        "MarchingSteps": 2488,
+        "MatrixRounds": 8730,
+        "NewtonSolves": 57606,
+        "NewtonSteps": 38017,
+        "NotConverged": 49,
+        "Projections": 75638,
+        "QuadratureIntervals": 556,
+        "RootSteps": 16478,
+        "SubdivisionPairs": 13222,
+        "SurfaceEvaluations": 1085857,
+        "SurfaceIntersections": 582
+      }
+    }
+  ]
+}

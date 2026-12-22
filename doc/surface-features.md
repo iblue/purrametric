@@ -941,8 +941,28 @@ The complete boundary is checked before the sheet is consumed. A helical strip c
 | --- | --- |
 | The Faces share an Edge or a Vertex | The local construction governs the join. The pair check cannot distinguish a second crossing from the shared boundary. |
 | The enclosures separate, or intersection finds no Curve in both trimmed Faces | This pair supplies no crossing. Isolated contacts and inconclusive intersections give no proof of separation. |
-| Two images of the same source meet along a Curve | Restore the sheet and identify the source once. |
+| Two skins or sides of a single circular band cross | Try to unite its turns as described below. Keep the solid only when every temporary cap disappears, the boundary closes and the crossing check passes. |
+| Two images of the same source still meet along a Curve | Restore the sheet and identify the source once. |
 | Other Faces meet along a Curve | Restore the sheet and identify both sources. Side Faces refer to their rim Edges. A cone at a split Vertex refers to the Face it continues. |
+
+#### Overlapping turns of a thickened band
+
+The goal is the boundary of the union of the material swept between the two skins. A circular section can remain regular while another turn of the same band cuts it. Use the two original skins and the ruled side Surfaces throughout. Building shorter bands independently would fit each side on a different interval and leave the subdivisions in the model.
+
+For a round of radius r the length of the section derivative Sᵥ is r. A bound for the turn of its unit tangent on a station interval of length h is `h · max |Sᵤᵥ| / r`. Bisect any interval where either skin reaches a quarter turn within angular resolution. Two adjacent panels then span at most half a turn. This partition controls local turning. It does not certify separation in space.
+
+| Stage | Requirement |
+|---|---|
+| Input | One sheet Face, two opposite circular blend Surfaces on the same open station range, with four rim Edges each |
+| Interior station | A single arc on each skin, with both ends strictly inside the longitudinal Edges and on the same two side Faces across the skins |
+| Side | The line between the two images follows a ruling within linear resolution |
+| Separation | The four cuts form one ring, split into two copies by disconnecting the Lanes and separating the fans at their Vertices |
+| Temporary closure | Each ring lies in a plane. Its two caps have opposite orientations and close different Shells |
+| Assembly | Each panel passes the crossing check. Their Boolean union has one solid. Merge along the temporary subdivisions and check the topology and the remaining crossings |
+
+The [intersection search](surface-junctions.md#disjoint-pieces-of-one-surface) must consider collisions of different windows on the same Surface. This includes an Edge of the first window that pierces the second one. The Boolean removes covered material and gives the exposed meeting Curves their Edges. An unsuccessful decomposition restores the input and preserves the original crossing diagnosis.
+
+For n panels the construction adds O(n) Edges and Faces before the Boolean. Its candidate pairs cost O(n²) in the worst case. Only a detected crossing incurs this work.
 
 The World checkpoint shares its arenas until a write. The check stores the boundary incidence and enclosures in linear space, considers at most a quadratic number of pairs and intersects only the remaining candidates until the first crossing in Body order. The result is a refusal when a crossing is found. Resolving intersecting turns into a different boundary would additionally require trimming the two patches and classifying the intervening material.
 

@@ -1,0 +1,12 @@
+description = "Unite the overlapping turns of a thickened helical band and keep their shared Edges."
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 8
+edges = 48
+vertices = 40
+genus = 1
+volume = 436361.35390036996
+area = 104339.10830034497
+centroid = [45.990057158372956, -74.99999999612166, -0.0000000006782303222464387]

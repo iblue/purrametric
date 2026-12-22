@@ -1,0 +1,12 @@
+description = "Unite the overlapping turns of a thickened helical band and keep their shared Edges."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 10
+edges = 54
+vertices = 44
+genus = 1
+volume = 542782.1930604263
+area = 91961.9540527645
+centroid = [47.183590692947696, -74.99999999950784, -0.000000000971139653399507]
