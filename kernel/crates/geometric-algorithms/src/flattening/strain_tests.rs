@@ -10,8 +10,9 @@ use pm_numerics::{Box2, LINEAR_RESOLUTION, Motion2, Twist2, Vec2, Vec3};
 
 use super::FlatLane;
 use super::FlatPatch;
+use super::folds::folds;
 use super::region::PatchRegion;
-use super::strain::{Bent, Holonomy, Problem, STRAIN_RULE_POINTS, Solution, StrainError, Winding, folds, solve};
+use super::strain::{Bent, Holonomy, Problem, STRAIN_RULE_POINTS, Solution, StrainError, Winding, solve};
 use super::tests::{lane, patch, segment};
 
 /// The map of least strain of `surface` over the patch `region` alone, from `start`.

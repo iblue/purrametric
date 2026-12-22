@@ -102,12 +102,10 @@
 //!    a span is halved no finer than the extent of its patch over [`STRAIN_FINEST_CELLS`] ([`Levels`]). The flat takes
 //!    a map that winds on the knot lines of Ψ with its spans along the period halved until its Hermite cells follow the
 //!    turn within a tenth of the accuracy ([`flat_maps`]).
-//! 5. **Folds.** On every cell of a bent patch that meets it, det J is a polynomial of degree 5 in u and in v. Its
-//!    Bernstein coefficients prove it positive; where they do not, the cell is halved, down to [`FOLD_HALVINGS`] times,
-//!    and a part whose corner has det J ≤ 0 on the patch folds the flat there. The map of every grid is proven so
-//!    before it is refined, and the solve ends at the first that folds: where a patch is curved so strongly that
-//!    turning over strains it less than lying flat, the least strain has a crease, along which no grid resolves it,
-//!    so the refinement would not end.
+//! 5. **Folds.** The map of every grid is proven to keep its orientation on its patch, det J positive by its Bernstein
+//!    coefficients ([`folds`]), before it is refined, and the solve ends at the first that folds: where a patch is
+//!    curved so strongly that turning over strains it less than lying flat, the least strain has a crease, along which
+//!    no grid resolves it, so the refinement would not end.
 //! 6. **The largest strain**: the largest |λ − 1| over the points of the quadrature on the bent patches, λ the
 //!    principal stretches (the square roots of the eigenvalues of L⁻¹ JᵀJ L⁻ᵀ).
 
@@ -120,12 +118,13 @@ use pm_geometry::{
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Cholesky, Comparison, LINEAR_RESOLUTION, Motion2, SymmetricEnvelope, TENTH, Twist2, Vec2,
-    Vector, bernstein_product_over, bernstein_split_left, bernstein_split_right, classify, compare_exact,
-    gauss_legendre, larger_exact, larger_tolerance, parameter_resolution_at, same_parameter, sqrt,
+    Vector, classify, compare_exact, gauss_legendre, larger_exact, larger_tolerance, parameter_resolution_at,
+    same_parameter, sqrt,
 };
 
 use pm_trace::{Counter, Module, Trace, map_slots};
 
+use super::folds::folds;
 use super::region::{PatchRegion, RegionNear};
 use super::{LargestChange, PatchMap};
 
@@ -181,10 +180,6 @@ pub const START_STRAIN: f64 = 0.01;
 /// control point, banded by three rows of them) factor in seconds. Patches that need more are not smooth enough to be
 /// flattened within the accuracy.
 pub const STRAIN_MAX_POINTS: usize = 160 * 160;
-
-/// The halvings of a cell at most where the Bernstein coefficients of det J do not prove it positive: a part 1/64 of a
-/// cell wide, far below the curvature a grid of the accuracy resolves. Depends on nothing else.
-pub const FOLD_HALVINGS: u32 = 6;
 
 /// The weight of the continuation beyond the patch against the strain on it (module doc): small enough that it does not
 /// shape the flat on the patch within the accuracy, the bending of the flat of a patch costing about as much as its
@@ -534,8 +529,8 @@ struct State {
 /// stands for all, its image of the pole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PoleRow {
-    axis: usize,
-    last: bool,
+    pub(super) axis: usize,
+    pub(super) last: bool,
 }
 
 impl PoleRow {
@@ -811,7 +806,7 @@ pub(super) fn solve(problem: &Problem<'_>) -> Result<Solution, StrainError> {
         }
         for (k, &(p, a, b)) in nodes.iter().enumerate() {
             let moved = (onto.apply(after[k]) - before[k]).length();
-            if compare_with(moved, problem.accuracy()) == Comparison::Greater {
+            if classify(moved, problem.accuracy()) == Comparison::Greater {
                 converged = false;
                 mark(&finer.splines[p], a, b, &mut marked[p]);
             }
@@ -1101,7 +1096,7 @@ fn holds_start(bent: &Bent<'_>, turn: Twist2, held: &[Held], spline: &SplineMap)
     held.iter().all(|place| {
         let [_, by_u, by_v, _] = flat_of(bent, spline, turn, place.uv);
         let [xx, _, yy] = metric(place.linv, products([by_u - place.along[0], by_v - place.along[1]]));
-        compare_with(sqrt(xx + yy), START_STRAIN) != Comparison::Greater
+        classify(sqrt(xx + yy), START_STRAIN) != Comparison::Greater
     })
 }
 
@@ -1167,7 +1162,7 @@ fn flat_maps(problem: &Problem<'_>, state: &State) -> Vec<GridMap> {
                         );
                         let hermite = (a[0] + b[0]) * 0.5 + (a[derivative] - b[derivative]) * (h / 8.0);
                         let exact = flat_derivatives(problem, state, p, at(middle, c))[0];
-                        compare_with((hermite - exact).length(), problem.accuracy() / TENTH) == Comparison::Greater
+                        classify((hermite - exact).length(), problem.accuracy() / TENTH) == Comparison::Greater
                     });
                     if leaves {
                         finer.push(middle);
@@ -1276,11 +1271,6 @@ fn unresolved(spline: &SplineMap, a: usize, b: usize) -> Option<usize> {
         Ordering::Less => Some(1),
         Ordering::Equal => None,
     }
-}
-
-/// `value` against zero within `tol`.
-fn compare_with(value: f64, tol: f64) -> Comparison {
-    classify(value, tol)
 }
 
 /// The rule of `points` Gauss–Legendre points on [0, 1]: (point, weight).
@@ -1900,6 +1890,12 @@ fn element_equations(
     }
 }
 
+/// Adds `value` to the entry of H in `normal` for the unknowns `x` and `y`, in either order.
+#[inline]
+fn add_pair(normal: &mut SymmetricEnvelope, x: usize, y: usize, value: f64) {
+    normal.add(x.max(y), x.min(y), value);
+}
+
 /// Adds the equations `local` of `element` to H in `normal`, Jᵀr in `gradient` and the diagonal of JᵀJ in `squares`,
 /// leaving out the unknowns `held`.
 fn scatter(
@@ -1925,8 +1921,7 @@ fn scatter(
                 continue;
             }
             // The slots hold distinct unknowns: each pair once.
-            let (hi, lo) = if x >= y { (x, y) } else { (y, x) };
-            normal.add(hi, lo, local.normal[ElementEquations::at(s, t)]);
+            add_pair(normal, x, y, local.normal[ElementEquations::at(s, t)]);
         }
     }
 }
@@ -2428,20 +2423,23 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
         tie_residuals(problem, &state, &unknowns, point, Some(&mut rows), None);
         couple(&mut rows.iter().map(|(u, _)| *u), &mut first);
     }
-    // The ties hold within a tenth of the resolution.
-    let tol = LINEAR_RESOLUTION / TENTH;
+    // A tie holds within a tenth of the resolution: true for the misses of a point of one that misses by more, in the
+    // place or in the derivative across.
+    let is_open = |misses: [f64; 4]| {
+        let miss = larger_exact(
+            Vec2::new(misses[0], misses[1]).length(),
+            Vec2::new(misses[2], misses[3]).length(),
+            "two misses, the larger of which counts",
+        );
+        classify(miss, LINEAR_RESOLUTION / TENTH) == Comparison::Greater
+    };
     for _ in 0..TIE_ROUNDS {
         state = minimized(problem, state, &unknowns, &quadrature, &ties, &first, &held)?;
         // The ties as they hold now; where one misses by more than that, its multipliers move.
         let mut holding = true;
         for point in &mut ties {
             let misses = tie_misses(problem, &state, &unknowns, point);
-            let miss = larger_exact(
-                Vec2::new(misses[0], misses[1]).length(),
-                Vec2::new(misses[2], misses[3]).length(),
-                "two misses, the larger of which counts",
-            );
-            if compare_with(miss, tol) == Comparison::Greater {
+            if is_open(misses) {
                 holding = false;
             }
             for (multiplier, c) in point.multipliers.iter_mut().zip(misses) {
@@ -2454,15 +2452,7 @@ fn solved(problem: &Problem<'_>, mut state: State, levels: &[Levels]) -> Result<
     }
     let mut missing: Vec<usize> = ties
         .iter()
-        .filter(|point| {
-            let misses = tie_misses(problem, &state, &unknowns, point);
-            let miss = larger_exact(
-                Vec2::new(misses[0], misses[1]).length(),
-                Vec2::new(misses[2], misses[3]).length(),
-                "two misses, the larger of which counts",
-            );
-            compare_with(miss, tol) == Comparison::Greater
-        })
+        .filter(|point| is_open(tie_misses(problem, &state, &unknowns, point)))
         .map(|point| point.tie)
         .collect();
     missing.dedup();
@@ -2490,7 +2480,7 @@ fn minimized(
 ) -> Result<State, StrainError> {
     let n = unknowns.count;
     // A step this short ends the solve whatever led to it.
-    let at_rest = |moved: f64| compare_with(moved, LINEAR_RESOLUTION / TENTH) != Comparison::Greater;
+    let at_rest = |moved: f64| classify(moved, LINEAR_RESOLUTION / TENTH) != Comparison::Greater;
     let mut current = energy(problem, &state, unknowns, quadrature, ties);
     let mut damping = DAMPING_START;
     let mut growth = DAMPING_GROWTH;
@@ -2636,8 +2626,8 @@ impl Factored {
     /// are short far from it.
     fn is_near(&self, moved: f64, accuracy: f64) -> bool {
         let free = compare_exact(self.damping, DAMPING_START, "a damping against its start") != Ordering::Greater;
-        free && compare_with(moved, accuracy) != Comparison::Greater
-            && compare_with(2.0 * moved, self.moved) != Comparison::Greater
+        free && classify(moved, accuracy) != Comparison::Greater
+            && classify(2.0 * moved, self.moved) != Comparison::Greater
     }
 }
 
@@ -2786,8 +2776,7 @@ fn assembled(
             if held(*i) || held(*j) {
                 continue;
             }
-            let (hi, lo) = if i >= j { (*i, *j) } else { (*j, *i) };
-            normal.add(hi, lo, dot(&residuals, curvature));
+            add_pair(&mut normal, *i, *j, dot(&residuals, curvature));
         }
     }
     (normal, gradient, squares, linear)
@@ -2862,8 +2851,7 @@ fn accumulate(
         squares[ix] += dot(&dx, &dx);
         for &(iy, dy) in &rows[..=x] {
             // Every unknown occurs once among the rows: each pair, and the diagonal, once.
-            let (hi, lo) = if ix >= iy { (ix, iy) } else { (iy, ix) };
-            normal.add(hi, lo, dot(&dx, &dy));
+            add_pair(normal, ix, iy, dot(&dx, &dy));
         }
     }
 }
@@ -2915,201 +2903,6 @@ fn largest_change(problem: &Problem<'_>, state: &State, samples: &[Sample]) -> L
             LargestChange::of_stretches(SymmetricForm2 { xx, xy, yy }.stretches(&SymmetricForm2::IDENTITY))
         })
         .fold(LargestChange::NONE, LargestChange::with)
-}
-
-/// The Bézier control points of the cell (i, j) of `map`, 4 by 4, row by row in u: from the Hermite data of its
-/// corners, a point and its neighbours along u and v at a third of the scaled derivatives, and the twist.
-fn bezier_net(map: &GridMap, i: usize, j: usize) -> [Vec2; 16] {
-    let hu = map.us()[i + 1] - map.us()[i];
-    let hv = map.vs()[j + 1] - map.vs()[j];
-    let mut net = [Vec2::ZERO; 16];
-    for a in 0..2 {
-        for b in 0..2 {
-            let node = map.nodes()[map.index(i + a, j + b)];
-            let (su, sv) = (if a == 0 { 1.0 } else { -1.0 }, if b == 0 { 1.0 } else { -1.0 });
-            let (du, dv, duv) = (node.du * (hu / 3.0), node.dv * (hv / 3.0), node.duv * (hu * hv / 9.0));
-            let (ia, jb) = (3 * a, 3 * b);
-            let (inner_u, inner_v) = ((ia as f64 + su) as usize, (jb as f64 + sv) as usize);
-            net[4 * ia + jb] = node.point;
-            net[4 * inner_u + jb] = node.point + du * su;
-            net[4 * ia + inner_v] = node.point + dv * sv;
-            net[4 * inner_u + inner_v] = node.point + du * su + dv * sv + duv * (su * sv);
-        }
-    }
-    net
-}
-
-/// The Bernstein coefficients of det J of `map` over the cell (i, j), 6 by 6, row by row in u, in the parameters of
-/// the cell (times hu · hv, which does not change the sign).
-fn det_coefficients(map: &GridMap, i: usize, j: usize) -> [f64; 36] {
-    let net = bezier_net(map, i, j);
-    // The nets of the derivatives by the cell's coordinates: by s 3 rows of 4, by t 4 rows of 3.
-    let mut by_s = [[0.0; 12]; 2];
-    let mut by_t = [[0.0; 12]; 2];
-    for r in 0..3 {
-        for c in 0..4 {
-            let d = (net[4 * (r + 1) + c] - net[4 * r + c]) * 3.0;
-            by_s[0][4 * r + c] = d.x;
-            by_s[1][4 * r + c] = d.y;
-        }
-    }
-    for r in 0..4 {
-        for c in 0..3 {
-            let d = (net[4 * r + c + 1] - net[4 * r + c]) * 3.0;
-            by_t[0][3 * r + c] = d.x;
-            by_t[1][3 * r + c] = d.y;
-        }
-    }
-    let (mut xy, mut yx) = ([0.0; 36], [0.0; 36]);
-    bernstein_product_over(&by_s[0], 4, &by_t[1], 3, &mut xy);
-    bernstein_product_over(&by_s[1], 4, &by_t[0], 3, &mut yx);
-    let mut det = [0.0; 36];
-    for (k, d) in det.iter_mut().enumerate() {
-        *d = xy[k] - yx[k];
-    }
-    det
-}
-
-/// True if `map` folds the patch: on a cell that meets it, det J is not positive at a point of the patch, or its
-/// Bernstein coefficients do not prove it positive after [`FOLD_HALVINGS`] halvings (step 4 of the module doc). On a
-/// side of a cell on a pole row of `poles` the map is one point, so det J vanishes there by the coordinates: its linear
-/// factor is divided out ([`without_pole`]), and the quotient proved positive keeps the orientation up to the pole.
-pub(super) fn folds(map: &GridMap, region: &PatchRegion, poles: &[PoleRow]) -> bool {
-    let (us, vs) = (map.us(), map.vs());
-    let (last_u, last_v) = (us.len() - 2, vs.len() - 2);
-    for i in 0..us.len() - 1 {
-        // The region near the column of cells, which tells the cells and their parts.
-        let column = region.near(&Box2::new(
-            Vec2::new(us[i], vs[0]),
-            Vec2::new(us[i + 1], vs[vs.len() - 1]),
-        ));
-        for j in 0..vs.len() - 1 {
-            let cell = (Vec2::new(us[i], vs[j]), Vec2::new(us[i + 1], vs[j + 1]));
-            if !meets(cell, &column) {
-                continue;
-            }
-            let mut c = det_coefficients(map, i, j);
-            for row in poles {
-                let (index, last_cell) = if row.axis == 0 { (j, last_v) } else { (i, last_u) };
-                if index == if row.last { last_cell } else { 0 } {
-                    c = without_pole(c, row.axis == 0, row.last);
-                }
-            }
-            if !positive(c, cell, region, &column, FOLD_HALVINGS) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// The Bernstein coefficients of det J over a cell with a side on a pole line (6 by 6, row by row in u) divided by the
-/// linear factor that vanishes there, raised back to degree 5: along v where `along_v`, else along u; the factor 1 − t
-/// at the upper side (`upper`), t at the lower. With B = (1 − t) Q, Q has the coefficients q_k = 5 b_k / (5 − k) for
-/// k < 5; with B = t Q, q_(k−1) = 5 b_k / k for k > 0; the coefficient of B on the side, which vanishes but for
-/// rounding, is dropped. Raised: e_k = k/5 q_(k−1) + (5 − k)/5 q_k.
-fn without_pole(c: [f64; 36], along_v: bool, upper: bool) -> [f64; 36] {
-    let degree = 5.0;
-    let divided = |b: [f64; 6]| -> [f64; 6] {
-        let q: [f64; 5] = std::array::from_fn(|k| {
-            if upper {
-                b[k] * degree / (degree - k as f64)
-            } else {
-                b[k + 1] * degree / (k + 1) as f64
-            }
-        });
-        std::array::from_fn(|k| {
-            let before = if k == 0 { 0.0 } else { q[k - 1] * k as f64 / degree };
-            let here = if k == 5 {
-                0.0
-            } else {
-                q[k] * (degree - k as f64) / degree
-            };
-            before + here
-        })
-    };
-    let mut out = c;
-    for line in 0..6 {
-        let at = |k: usize| if along_v { 6 * line + k } else { 6 * k + line };
-        let b: [f64; 6] = std::array::from_fn(|k| c[at(k)]);
-        for (k, value) in divided(b).into_iter().enumerate() {
-            out[at(k)] = value;
-        }
-    }
-    out
-}
-
-/// True if the part `part` (its corners in the parameters) meets the patch, as the region near it `near` tells: the
-/// boundary crosses it, or it lies wholly on the patch.
-fn meets(part: (Vec2, Vec2), near: &RegionNear) -> bool {
-    let part = Box2::new(part.0, part.1);
-    near.crosses(&part) || near.covers(&part)
-}
-
-/// True if the polynomial with the Bernstein coefficients `c` (6 by 6, row by row in u) over `part` is positive where
-/// the part meets the patch `region`, seen near the part in `near`: all coefficients positive, or after halving in
-/// both directions each quarter that meets the patch is; false where a corner of a part on the patch is not positive,
-/// or `halvings` run out.
-fn positive(c: [f64; 36], part: (Vec2, Vec2), region: &PatchRegion, near: &RegionNear, halvings: u32) -> bool {
-    let sign = |value: f64| compare_exact(value, 0.0, "a coefficient of det J, whose sign proves orientation");
-    if c.iter().all(|&value| sign(value) == Ordering::Greater) {
-        return true;
-    }
-    let (lo, hi) = part;
-    // A corner coefficient is the value there.
-    for (k, corner) in [
-        (0, lo),
-        (5, Vec2::new(lo.x, hi.y)),
-        (30, Vec2::new(hi.x, lo.y)),
-        (35, hi),
-    ] {
-        if sign(c[k]) != Ordering::Greater && region.holds(corner) {
-            return false;
-        }
-    }
-    if halvings == 0 {
-        return false;
-    }
-    let middle = (lo + hi) * 0.5;
-    let quarters = [
-        (lo, middle, false, false),
-        (Vec2::new(middle.x, lo.y), Vec2::new(hi.x, middle.y), true, false),
-        (Vec2::new(lo.x, middle.y), Vec2::new(middle.x, hi.y), false, true),
-        (middle, hi, true, true),
-    ];
-    quarters.into_iter().all(|(qlo, qhi, upper_u, upper_v)| {
-        if !meets((qlo, qhi), near) {
-            return true;
-        }
-        positive(half(c, upper_u, upper_v), (qlo, qhi), region, near, halvings - 1)
-    })
-}
-
-/// The Bernstein coefficients of the quarter of `c` (6 by 6, row by row in u) on the upper half in u where `upper_u`
-/// and in v where `upper_v`.
-fn half(c: [f64; 36], upper_u: bool, upper_v: bool) -> [f64; 36] {
-    let mut out = c;
-    // Along v: each row.
-    for row in out.as_chunks_mut::<6>().0 {
-        if upper_v {
-            bernstein_split_right(row, 0.5);
-        } else {
-            bernstein_split_left(row, 0.5);
-        }
-    }
-    // Along u: each column.
-    for col in 0..6 {
-        let mut column: [f64; 6] = std::array::from_fn(|r| out[6 * r + col]);
-        if upper_u {
-            bernstein_split_right(&mut column, 0.5);
-        } else {
-            bernstein_split_left(&mut column, 0.5);
-        }
-        for (r, value) in column.into_iter().enumerate() {
-            out[6 * r + col] = value;
-        }
-    }
-    out
 }
 
 #[cfg(test)]

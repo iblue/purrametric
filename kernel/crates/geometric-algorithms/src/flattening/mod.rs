@@ -51,6 +51,7 @@ mod bending;
 #[cfg(test)]
 mod bending_tests;
 mod boundary;
+mod folds;
 mod laid;
 mod layout;
 #[cfg(test)]
