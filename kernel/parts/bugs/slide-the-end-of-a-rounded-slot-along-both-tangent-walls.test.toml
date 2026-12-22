@@ -1,0 +1,12 @@
+description = "Move the rounded end of a slot by 2 mm. Both tangent walls keep the moved contact and both rim rounds remain on the pipe."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 34
+edges = 76
+vertices = 44
+genus = 1
+volume = 9557.441419225725
+area = 8040.191214185653
+centroid = [60.938491232855675, 0.0000000028900120140967275, 1.3880810866493603]

@@ -1836,24 +1836,49 @@ fn rounding_both_sides_of_a_helical_notch_leaves_one_band_in_either_order() {
     }
 }
 
+/// Move the last selection along its local normal, optionally before the preceding edge treatment.
+fn shift_selection(runner: &TestRunner, test: &PartTest, values: &[f64], move_first: bool) -> Vec<SweepPoint> {
+    runner
+        .sweep_file(test, values, |file, shift| {
+            let features = file["features"].as_array_mut().expect("features in order");
+            let end = features.len();
+            features[end - 1]["motion"]["shift"][2] = shift.into();
+            if move_first {
+                features.swap(end - 2, end - 1);
+            }
+        })
+        .expect("the last selection shifts along its normal")
+}
+
+/// Equal increments along the pipe restore equal volumes of material. Each slice of
+/// the straight part of the slot has the same section, including the two rounds.
+#[test]
+fn the_end_of_a_slot_slides_along_both_walls_without_a_step() {
+    const SHIFTS: [f64; 3] = [1.0, 2.0, 3.0];
+    const FACES: u32 = 34;
+    let test = part_test("bugs/slide-the-end-of-a-rounded-slot-along-both-tangent-walls");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let points = shift_selection(&runner, &test, &SHIFTS, false);
+    assert_builds_following(&points, 1, Volume::Rises);
+    assert_faces(&points, |_| FACES);
+    let [a, b, c] = points.as_slice() else {
+        panic!("one measurement per shift")
+    };
+    let added = |first: &SweepPoint, last: &SweepPoint| last.bodies[0].volume - first.bodies[0].volume;
+    let accuracy = volume_accuracy(a) + 2.0 * volume_accuracy(b) + volume_accuracy(c);
+    assert!((added(a, b) - added(b, c)).abs() <= accuracy);
+    for point in points {
+        assert_eq!(point.bodies[0].genus, 1);
+    }
+}
+
 /// Shift a Face before and after the preceding edge treatment. Both selections refer to the sharp solid.
 fn shifts_in_both_orders(
     runner: &TestRunner,
     test: &PartTest,
     shifts: &[f64],
 ) -> impl Iterator<Item = [SweepPoint; 2]> {
-    let sweep = |move_first: bool| {
-        runner
-            .sweep_file(test, shifts, |file, shift| {
-                let features = file["features"].as_array_mut().expect("features in order");
-                let end = features.len();
-                features[end - 1]["motion"]["shift"][2] = shift.into();
-                if move_first {
-                    features.swap(end - 2, end - 1);
-                }
-            })
-            .expect("both operations refer to the sharp solid")
-    };
+    let sweep = |move_first| shift_selection(runner, test, shifts, move_first);
     sweep(false).into_iter().zip(sweep(true)).map(|(a, b)| [a, b])
 }
 

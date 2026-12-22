@@ -1574,6 +1574,8 @@ enum EdgeKind {
     /// curves hold the new edge ([`edge_kinds`]); or across a crease between two faces offset by one distance that
     /// closes at its ends, where the plan holds it ([`crease_kind`]).
     Image,
+    /// The image of the Lane that moves, sliding tangentially on the stationary Face.
+    Slide(LaneId),
     /// An image on each image of its two faces, whose images of it differ and whose normals there agree: an offset of
     /// two faces tangent along it by different distances.
     Step,
@@ -1842,6 +1844,7 @@ fn free_crease_end(
 /// | agree at every place | the image surfaces touch at every place ([`PlaceImages::touch`]) | [`EdgeKind::Image`] |
 /// | agree at every place | the image surfaces cross at a place | [`EdgeKind::Sharp`]; [`EdgeKind::Image`] where the stored curves hold the new edge (below) |
 /// | differ at a crease | – | the ends decide for a closing crease or one touching throughout its interior; otherwise [`EdgeKind::Sharp`] ([`crease_kind`]) |
+/// | the moved Lane slides on the stationary Face | agree along both the old and new contact | [`EdgeKind::Slide`] |
 /// | differ at a place | agree at every place, the same direction over the lever of the edge ([`PlaceImages::along`]) | [`EdgeKind::Step`] |
 /// | differ at a place | differ at a place | [`EdgeKind::Sharp`] |
 ///
@@ -1910,7 +1913,30 @@ fn kind_along(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Movi
         let (na, nb) = (a.normal_of(place.uv[0]), b.normal_of(place.uv[1]));
         na.is_same_direction_within(nb, lever, LINEAR_RESOLUTION)
     });
-    Some(if normals_agree { EdgeKind::Step } else { EdgeKind::Sharp })
+    if !normals_agree {
+        return Some(EdgeKind::Sharp);
+    }
+    // A tangent rim can move on the neighbouring Face without sweeping out a step.
+    // The full Curve still has to hold on both Faces when its PCurves are made.
+    if edge.is_smooth() && a.identity != b.identity {
+        let i = usize::from(a.identity);
+        let [carrier, held] = [[a, b], [b, a]][i];
+        let slides = |place: &PlaceImages| {
+            let p = place.points[i];
+            let origin = place.uv[1 - i];
+            let Ok(uv) = held.surface.foot(p, origin, held.own, PROJECTION_TARGET) else {
+                return false;
+            };
+            p.coincides(held.surface.eval(uv.x, uv.y), edge.tolerance())
+                && held
+                    .normal_of(uv)
+                    .is_same_direction_within(carrier.normal_of(place.uv[i]), lever, LINEAR_RESOLUTION)
+        };
+        if places.iter().all(slides) {
+            return Some(EdgeKind::Slide([first, second][i].id()));
+        }
+    }
+    Some(EdgeKind::Step)
 }
 
 /// Whether `edge` is a crease of the skin: an edge between two faces, `a` and `b`, offset on their own surfaces by one
@@ -2897,7 +2923,7 @@ fn corner_point(
                             feet: vec![(faces[i], foot(lane, found.t)), (faces[k], found.foot)],
                         });
                     }
-                    EdgeKind::Step => {}
+                    EdgeKind::Step | EdgeKind::Slide(_) => {}
                 }
             }
             // No curve is known through the image of the vertex: the point at the three distances, sought from the
@@ -3255,12 +3281,18 @@ fn edge_plan(
                 })
                 .collect());
         }
-        EdgeKind::Image => {
+        EdgeKind::Image | EdgeKind::Slide(_) => {
             // The image on the offset of the face of the first lane; on the offset of a second face tangent along the
             // edge it is the same curve within what the edge holds, and so is it on that of a second face across a
             // crease: there its curve is that of the feet of the image, where the image of the edge under the second
             // face lies beside it by the distance times the angle of the crease.
-            let first = lanes[0];
+            let first = match kind {
+                EdgeKind::Slide(id) => *lanes
+                    .iter()
+                    .find(|l| l.id() == id)
+                    .expect("a sliding Edge keeps its moving Lane"),
+                _ => lanes[0],
+            };
             let plan = plan_of(first.face().id());
             let on_offset = moved(&first);
             let (curve, mut deviation) = image(edge.curve(), range, first.face().surface(), plan, &on_offset);
@@ -3268,8 +3300,8 @@ fn edge_plan(
             for lane in lanes {
                 let there = plan_of(lane.face().id());
                 let mut pcurve = moved(lane);
-                // On a face whose image is the identity, the edge lies on its surface within its own tolerance already.
-                if !there.identity {
+                // A stationary Face keeps its PCurve unless the contact has slid along it.
+                if !there.identity || matches!(kind, EdgeKind::Slide(_)) {
                     let mut off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
                     if classify(off, LINEAR_RESOLUTION) == Comparison::Greater {
                         (pcurve, off) = feet_of(&curve, range, there, &pcurve).ok_or(SkinError::EdgeLost(edge.id()))?;
@@ -3832,11 +3864,20 @@ fn passes(plan: &EdgePlan, off: f64, tol: f64) -> bool {
     }
 }
 
+/// An image shared by all Edges at a Vertex. A sliding end follows the moving Face
+/// and can trim the Edges on the stationary Faces. Established by [`vertex_points`].
+#[derive(Clone, Copy)]
+struct VertexImage {
+    point: Vec3,
+    tolerance: f64,
+    slides: bool,
+}
+
 /// The corners of the faces of a skin at a vertex with the points they end at, found before any new edge.
 struct VertexPoints<'w> {
     /// The common image of the Vertex and its tolerance, where every new Edge runs
     /// through it and no corner needs a Point of its own.
-    image: Option<(Vec3, f64)>,
+    image: Option<VertexImage>,
     /// The corners, in the order of [`corners_at`].
     corners: Vec<Corner<'w>>,
     /// The faces around the vertex as its split reads them: a fan or an annulus; none where they are neither.
@@ -3975,7 +4016,36 @@ fn vertex_points<'w>(
         let (id, point) = free_crease_end(node, &corners, &images, index, moving)?;
         (kinds.get(&id) == Some(&EdgeKind::Image)).then_some(point)
     };
-    if let Some(image) = common.or_else(free) {
+    // At a sliding contact all moving Faces must take the Vertex to one place.
+    // The stationary Edges there must still pass through it within tolerance.
+    let sliding = || {
+        let at_slide = corners.iter().any(|c| {
+            [c.into, c.out]
+                .iter()
+                .any(|l| matches!(kinds.get(&l.edge().id()),Some(EdgeKind::Slide(id)) if l.id()==*id))
+        });
+        if !at_slide {
+            return None;
+        }
+        let moved = corners
+            .iter()
+            .zip(&images)
+            .filter_map(|(c, &(p, _))| (!moving[index[&c.face]].identity).then_some(p));
+        one_image(node, moved).map(|point| VertexImage {
+            point,
+            tolerance: node.tolerance(),
+            slides: true,
+        })
+    };
+    if let Some(image) = common
+        .or_else(free)
+        .map(|(point, tolerance)| VertexImage {
+            point,
+            tolerance,
+            slides: false,
+        })
+        .or_else(sliding)
+    {
         return VertexPoints {
             image: Some(image),
             points: corners.iter().map(|_| None).collect(),
@@ -4542,7 +4612,12 @@ fn vertex_plan(
     }) {
         return step_vertex_plan(vertex, at, index, faces, edges, steps, gaps);
     }
-    if let Some((image, tol)) = at.image {
+    if let Some(VertexImage {
+        point: image,
+        tolerance: tol,
+        slides,
+    }) = at.image
+    {
         // Every curve at the vertex is an image, with the parameter of the old one, or a branch, which has to run
         // through the image: there the foot of the image, within the tolerances of both.
         let mut on = BTreeMap::new();
@@ -4553,6 +4628,13 @@ fn vertex_plan(
                 }
                 let plan = edges[&key.0];
                 let t = match plan.span {
+                    None if slides && !plan.curve.eval(plan.at[key.1]).coincides(image, tol + plan.tol) => {
+                        let (t, off) = plan.curve.project(image, plan.at[0], plan.at[1]);
+                        if !passes(plan, off, tol) {
+                            return Err(SkinError::EdgeLost(key.0.edge()));
+                        }
+                        t
+                    }
                     None => plan.at[key.1],
                     Some(_) => {
                         let lost = SkinError::EdgeLost(key.0.edge());

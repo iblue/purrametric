@@ -723,6 +723,8 @@ fn edge_meets(
     let (image, at_end) = lane_end(lane, false, &none, gaps);
     let here = of(before).image_of(lane.pcurve().eval(t));
     match known.kinds[&image.edge()] {
+        // A sliding contact needs a single shared end on the moving Face.
+        EdgeKind::Slide(_) => None,
         EdgeKind::Image => {
             let lifted = LiftedCurve {
                 carrier: Carrier {

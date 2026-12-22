@@ -119,6 +119,19 @@ There is no choice among branches, because only the one arises.
 
 The search remains the general case against which `branch_near` is tested. Offset Surface and Thicken use the same `skin`.
 
+### Sliding contacts
+
+On the [rounded end of a slot](../kernel/parts/bugs/slide-the-end-of-a-rounded-slot-along-both-tangent-walls.test.toml), a motion along the pipe shortens both walls. The old and new contact Curves bound a strip of the stationary wall. Closing that strip with a separate step would duplicate part of the wall.
+
+| Contact on a smooth Edge | Construction |
+|---|---|
+| Both images coincide and remain tangent | Keep the common image |
+| One Face moves, and its image still lies tangent to the stationary Face at all measured places | Carry the Edge with the moving Lane and fit the stationary PCurve to the moved Curve |
+| The images separate with equal normals and the contact cannot slide | Keep the two images and close the step |
+| The normals separate | Follow the intersection |
+
+The location of a sliding Vertex comes from the common image under all moving Faces. A stationary Edge incident there can be shortened to the foot of the new Vertex. The complete contact Curve must agree with the PCurves on both Faces and every incident Curve must pass through the Vertex within the local tolerances.
+
 ### The plane across an edge that its faces carry
 
 A point of the new edge needs a third condition beside the two images of its faces: a plane that the new curve crosses. For an offset the plane across the old edge at the place is that plane: an offset moves the place along the normals of the two faces, which lie in it, and keeps the direction of the edge. An image of another kind does not: the walls of a slot turned in its plate by a quarter turn turn their edges with the top of the plate with them, and the plane across the old edge then runs along the new one and holds no point of it (`EdgeLost`); a torus shifted by more than its small radius moves its circle on a cap that stays, and the planes across the old circle, through its old axis, miss the new one.
