@@ -45,6 +45,12 @@ The validity check proves that a face does not fold from the normal cones of its
 - **A range of slivers.** A range that takes in a knot by a rounding to either side consisted of slivers only, which were all left out: it visited no piece. They are now visited where nothing else holds their points.
 - **The box of a loft.** It summed the ranges of the weights apart, as if they did not sum to 1: between two upright segments half their length beyond each end. Split into positive and negative parts, the weights give the union of the boxes of the pieces widened by M times its width, M the negative part over the region: the union itself between the nodes of two sections, widened by a rounding where a face reaches a rounding beyond a node.
 
+## Intersecting a narrow strip at a section end
+
+The region of a ruled side can reach just beyond the end of one of its section Curves. Splitting at that end leaves a narrow strip. Its patch can have a small positional error and a persistent angular error because the derivative across the strip is measured over a short interval.
+
+The general Surface intersection compares conservative normal cones. When the patch cones separate and the enclosing cones still overlap, split the piece with larger angular uncertainty. For a piece with a patch use the error bound on its normals. For a piece without a patch use the full half angle of its normal cone. Its patch error is zero by convention even when it spans nearly all possible normal directions. Refining only the strip in that case spends the pair budget along its length. Equal priorities retain the first piece, and a piece below the minimum size yields to the other. The separation test and subdivision budget stay unchanged.
+
 ## Cost
 
 Per side: the loft (two sections moved in, no allocation beyond the blend), four lines, two distances at the ends. The special cases as before, but for the extrusion. No fit of a surface and no fit of a curve for the general case.

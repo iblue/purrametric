@@ -1,0 +1,12 @@
+description = "Cut a Surface Sketch into the thickened Surface. At the end of the lofted side a sliver of its domain faces the entire offset Surface. Refining the wider cone resolves the transverse cut."
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 12
+edges = 33
+vertices = 22
+genus = 1
+volume = 269571.1166673977
+area = 67070.51234296997
+centroid = [5.06877503302184, -6.493280437660971, 16.821283202550127]

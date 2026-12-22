@@ -4147,11 +4147,11 @@ impl<'s> Search<'s> {
     ///   of its size than [`crate::patch_tree::NODE_APPROXIMATION_SHARE`], or without a patch because a line of a jump
     ///   runs through it), which is split first (the one with the larger deviation), so that the rims of a leaf are
     ///   searched on patches, with a reach small against its nodes;
-    /// - the deviations decide which node is split where a test is undecided only because of them: where the boxes or
-    ///   the oriented boxes of the patches part without the widening by the deviations and not with it, the node with
-    ///   the larger deviation; where the cones of the patches are separated without the widening by the angles of the
-    ///   normals and not with it, the node with the larger angle (in both cases the other where that one is below the
-    ///   minimum size);
+    /// - where only the positional error bounds keep the boxes or oriented boxes together, split the node
+    ///   with the larger deviation. Where only the angular error bounds keep the cones together, split the node
+    ///   with the larger angular uncertainty. Use the angular deviation for a patched piece and the full
+    ///   normal cone half angle for a piece without a patch. When the first node is below the minimum size
+    ///   split the other one instead;
     /// - it is a suspicious leaf where both pieces are below the minimum size: its candidate from the middles
     ///   ([`Search::suspicious`]), classified at once where it lies on a touch along a curve
     ///   ([`Search::bottom_touch`]);
@@ -4249,7 +4249,7 @@ impl<'s> Search<'s> {
                     let k = match compare_exact(
                         of(&bounds_a),
                         of(&bounds_b),
-                        "bounds of deviations of the patches of a pair, the larger of which is split; a tie takes a",
+                        "refinement priorities of a pair, the larger of which is split, with a first on ties",
                     ) {
                         Ordering::Less => 1,
                         Ordering::Equal | Ordering::Greater => 0,
@@ -4279,8 +4279,8 @@ impl<'s> Search<'s> {
                     }
                     refine
                 } else if bounds_a.core_cone.is_separated(&bounds_b.core_cone) {
-                    // Separated without the widening of the cones, not with it: undecided only for the angles.
-                    larger(|b| b.angle)
+                    // A piece without a patch can narrow its cone only by subdivision.
+                    larger(|b| if b.patched { b.angle } else { b.cone.half_angle() })
                 } else {
                     None
                 };
