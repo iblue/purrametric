@@ -72,8 +72,7 @@ fn area_degree_along_v(surface: &Surface) -> Option<usize> {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_)
-        | Surface::Straight(_) => None,
+        | Surface::Offset(_) => None,
     }
 }
 

@@ -167,7 +167,6 @@ impl Surface {
     /// so two continuations of one definition from different ranges are one map over ranges that lie each inside the
     /// range its surface continues from. Per pair, true where the condition holds:
     /// - equal values: always.
-    /// - a straight surface ([`crate::StraightSurface`]) over a range inside its box: as its base.
     /// - two NURBS surfaces: one map within `tol` over all their parameters, as [`Surface::coincidence`] decides it.
     /// - two lofts: one blend, and per section one piece of a curve or one point, where every section run straight on
     ///   ([`crate::LoftSurface::straight_beyond`]) holds the range in u of its side between the ends of its rays.
@@ -237,8 +236,6 @@ impl Surface {
         }
         let along_u = |b: Box2| Range::new(b.min.x, b.max.x);
         match (self, other) {
-            (Surface::Straight(s), _) if s.holds(own) => s.base().equals_within_over(other, ranges, tol),
-            (_, Surface::Straight(s)) if s.holds(theirs) => self.equals_within_over(s.base(), ranges, tol),
             (Surface::Nurbs(a), Surface::Nurbs(b)) => nurbs_surfaces(a, b, tol) == Coincidence::Same,
             (Surface::Loft(a), Surface::Loft(b)) => a.is_one_map_over(b, [along_u(own), along_u(theirs)]),
             (Surface::Offset(a), Surface::Offset(b)) => {
@@ -592,7 +589,6 @@ mod tests {
     use crate::loft_surface::{LoftBlend, LoftSection, LoftSurface, SectionMap};
     use crate::nurbs_surface::NurbsSurface;
     use crate::offset_surface::OffsetSurface;
-    use crate::straight_surface::StraightSurface;
     use crate::sweep_surface::Twist;
 
     const TOL: f64 = LINEAR_RESOLUTION;
@@ -1071,27 +1067,6 @@ mod tests {
             &other(0.0),
             uv((0.0, 0.6), (0.0, 1.0)),
             uv((0.0, 0.6), (0.0, 1.0))
-        ));
-    }
-
-    #[test]
-    fn a_straight_surface_over_a_range_inside_its_box_is_its_base_and_beyond_it_is_not() {
-        let patch = bumped_patch(0.5);
-        let over = uv((0.25, 0.75), (0.25, 0.75));
-        let straight = Surface::Straight(Arc::new(
-            StraightSurface::beside(patch.clone(), over).expect("a patch runs on"),
-        ));
-        assert!(one_map(
-            &straight,
-            &patch,
-            uv((0.4, 0.6), (0.4, 0.6)),
-            uv((0.0, 1.0), (0.0, 1.0))
-        ));
-        assert!(!one_map(
-            &straight,
-            &patch,
-            uv((0.5, 1.5), (0.4, 0.6)),
-            uv((0.0, 1.0), (0.0, 1.0))
         ));
     }
 

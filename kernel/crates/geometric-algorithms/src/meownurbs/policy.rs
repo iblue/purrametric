@@ -3,8 +3,6 @@
 //! Ported as they were from an earlier implementation; most of them are measured values, to be replaced by rules
 //! derived from the tolerances.
 
-#![allow(dead_code, reason = "ported thresholds: some serve the fills still to be ported")]
-
 /// The thresholds of the fill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Policy {
@@ -28,29 +26,10 @@ pub struct Policy {
     /// meowNURBS: a derivative laid at an angle below this (rad) off the
     /// face keeps its length (the arc over its chord is the chord).
     pub arc_from: f64,
-    /// A height field's continuation (`spline_ls::Continuation`): its
-    /// conjugate gradients stop where their correction to the heights (their
-    /// error) is within this share of the fill's tolerance.
-    pub pcg_correction: f64,
-    /// The continuation's costs in iterations of its conjugate gradients
-    /// (`spline_ls::Costs`): a banded factorization this much per unit of
-    /// its band (measured: 0.19 for systems of n b² below 1e8, 12 to 30
-    /// iterations at bands of 66 to 156; 0.10 to 0.15 above, where it runs
-    /// in blocks), and a solve by conjugate gradients this much more than
-    /// a direct one before its first iteration (a direct solve is 0.55 to
-    /// 0.78 of an iteration).
-    pub factor_cost: f64,
-    pub pcg_start: f64,
     /// Parameters (a band's round the ring) and lengths (of a stretch of
     /// the chain) within this are the same: one knot, a stretch of no
     /// length (kept whole over any plane).
     pub same_knot: f64,
-    /// A band's vertices within this of a turn are at one x (a break of both
-    /// rims); a guide's foot within this of a rim is at the rim.
-    pub same_x: f64,
-    /// A piece of a band's rim turning less than this in all (rad) is no
-    /// round (a sliver's rounding): it asks for no spans of its own.
-    pub turning: f64,
     // the fill and its driver, the full fill, height fields, domes (`fair.rs`)
     /// Spans across the domain's shorter side at least, at first (growing
     /// with the others).
@@ -134,11 +113,8 @@ pub struct Policy {
     /// The share of rows the weight is raised for (the rest: data the splines
     /// cannot follow).
     pub rows_met: f64,
-    /// A full fill folds where its parameters over the plane keep less than
-    /// this share of their area; it is then a height field over the plane,
-    /// unless a face beside it asked for tangency turns its normal past this
-    /// cosine of the plane's (a wall).
-    pub fold_kept: f64,
+    /// A full fill that folds is a height field over the plane, unless a face beside it asked for tangency turns its
+    /// normal past this cosine of the plane's (a wall).
     pub height_cos: f64,
     /// Control points outside the rim (a height field's spline covers the
     /// rim's rectangle) cost next to no energy and are thrown about
@@ -150,24 +126,6 @@ pub struct Policy {
     /// there: the inside is not biased, as it would be by an energy of its own
     /// outside).
     pub outside_smooth: f64,
-    /// Where the rim runs on (turning less than `corner_turn`) from one piece to
-    /// the next and its curvature jumps (a line into a round), a fill with
-    /// continuous curvature holds it only tangent to the round's plane there;
-    /// forced onto it, it twists to that plane within a span and buckles. Its
-    /// position rows within `jump_spans` spans of such a joint are held to this
-    /// share of the jump times the span squared instead (falling off to the
-    /// tolerance), about what the spline can follow. The rim's curvature
-    /// either side: over this share of the fill's size.
-    pub jump_tol: f64,
-    pub jump_spans: f64,
-    pub jump_step: f64,
-    /// Variation fairing: the plate's share beside the third derivatives (at
-    /// the fill's size: both then curvatures squared), keeping the heights
-    /// determined where the rim's rows weigh little.
-    pub variation_plate: f64,
-    /// Curvature fairing: settled once the heights move less than this
-    /// share of the tolerance per round.
-    pub fair_settled: f64,
     /// Domes: every edge asked for tangency has its wall standing round the gap
     /// (so no height field), the wall leaving it (away from the face: −into_face)
     /// within `dome_tilt` (rad) of the plane's normal, toward the fill's outward
@@ -268,64 +226,9 @@ pub struct Policy {
     /// the slope rises over).
     pub ramp_round: f64,
     // meowNURBS over a band (`band.rs`)
-    /// Spans round the ring: one for every so much (rad) a
-    /// piece of a rim turns (a quarter round: four), no shorter than this share
-    /// of the band's width (a round with four spans of a 760th of the width
-    /// each, 0.2 on a band 60 wide, drew the band in position only 6 past the
-    /// other rim along its corner's line: the energy is of the parameters, and
-    /// the corner's few spans outweigh the rest of the turn).
-    pub span_turn: f64,
-    pub span_finest: f64,
-    /// From short spans to long ones (round the ring away from a tight piece,
-    /// across away from a rim that holds rows) each is this many times the one
-    /// before.
-    pub grade: f64,
-    /// A rim's row is fitted within this (its edges' pcurves are lines of the
-    /// grid within ten times that), a row of derivatives within this share of
-    /// the first span across at its rim (what it is off by, it is off by from
-    /// one span along to the next: a share of the width, 6e-4 of 60, showed as
-    /// stripes in the curvature of a corner round of 0.2, its spans 0.08).
-    pub rim_fit: f64,
-    pub row_fit: f64,
-    /// A vertex's rule reaches this many spans into the pieces held either side
-    /// (half of a piece at the most).
-    pub vertex_spans: f64,
-    /// Faces beside two pieces whose normals differ by more than this (rad) at
-    /// their vertex meet in a corner.
-    pub corner_faces: f64,
-    /// The normal's rate of turning along the rim jumps at a joint when the two
-    /// rates differ by more than this over the shorter piece's length.
-    pub joint_jump: f64,
-    /// Targets either side of a vertex agree within this share of their size.
-    pub same_target: f64,
-    /// A derivative across leaves its rim away from the face beside by at least
-    /// this share of its length (the other rim behind the face: the band would
-    /// fold back over it).
-    pub away_min: f64,
-    pub away_round: f64,
-    /// Away from its guides the band is held to what it is without them: free
-    /// within this share of its reach (see `stay_of`) of a guide's nearest
-    /// points, held in full from this share on, by a spring that lets a shift
-    /// die out over this share of the reach.
-    pub stay_near: f64,
-    pub stay_far: f64,
-    pub stay_length: f64,
     /// A face whose first fundamental form's determinant is within this has
     /// no jet (`height_jet`: its parameters collapse there).
     pub metric_min: f64,
-    /// The fill's edges' curves over it are fitted within this share of its
-    /// tolerance.
-    pub pcurve_fit: f64,
-    /// A band's derivative laid at less than this sine off the face: the arc
-    /// over its chord by its series.
-    pub arc_series: f64,
-    /// A band's corner between two faces: along the edge they meet in where
-    /// that leans this share at least along the faces' ways off the rim;
-    /// else the mean of the two targets.
-    pub corner_lean: f64,
-    /// A band's short spans at a rim that holds rows reach this share of
-    /// its width at most.
-    pub rim_spans: f64,
 }
 
 impl Policy {
@@ -338,12 +241,7 @@ impl Policy {
         fit_rate: 1e-3 * 10.0,
         relief_from: 1e-9,
         arc_from: 1e-6,
-        pcg_correction: 1e-3,
-        factor_cost: 0.2,
-        pcg_start: 0.25,
         same_knot: 1e-12,
-        same_x: 1e-9,
-        turning: 0.1,
         spans_across: 6.0,
         spans_grow: 1.5,
         samples_per_span: 3.0,
@@ -376,14 +274,8 @@ impl Policy {
         weight_gain: 0.5,
         weight_max: 1e6,
         rows_met: 0.95,
-        fold_kept: 0.3,
         height_cos: 0.2,
         outside_smooth: 0.01,
-        jump_tol: 0.1,
-        jump_spans: 2.0,
-        jump_step: 1.5e-3,
-        variation_plate: 1e-2,
-        fair_settled: 1.0,
         dome_tilt: 0.7,
         dome_rise: 2.0,
         dome_shape: 1e-3,
@@ -417,24 +309,6 @@ impl Policy {
         guide_max: 0.98,
         guide_spacing: 0.5,
         ramp_round: 0.25,
-        span_turn: std::f64::consts::FRAC_PI_8,
-        span_finest: 1.0 / 400.0,
-        grade: 1.5,
-        rim_fit: 1e-7,
-        row_fit: 5e-5,
-        vertex_spans: 2.5,
-        corner_faces: 1e-3,
-        joint_jump: 1e-4,
-        same_target: 1e-6,
-        away_min: 0.25,
-        away_round: 0.1,
-        stay_near: 0.2,
-        stay_far: 0.6,
-        stay_length: 0.1,
         metric_min: 1e-30,
-        pcurve_fit: 0.05,
-        arc_series: 1e-4,
-        corner_lean: 0.3,
-        rim_spans: 0.4,
     };
 }

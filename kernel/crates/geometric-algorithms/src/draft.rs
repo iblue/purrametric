@@ -161,8 +161,7 @@ pub(crate) fn drafted(
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
         | Surface::Offset(_)
-        | Surface::Blend(_)
-        | Surface::Straight(_) => Err(DraftRefusal::NotDraftable),
+        | Surface::Blend(_) => Err(DraftRefusal::NotDraftable),
     }?;
     swept_ruling(surface, &rulings, region, draft, outside, (size, tol))
 }

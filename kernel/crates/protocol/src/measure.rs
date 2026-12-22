@@ -89,8 +89,6 @@ pub enum SurfaceKind {
     GuidedLoft,
     /// The surface a distance from another along its normal, e.g. a wall of a hollow.
     Offset,
-    /// A surface that runs straight on beside the part of it a face lies on, e.g. a face of a thickened sweep.
-    Straight,
 }
 
 /// What one object measures, the answer to [`crate::RequestBody::Measure`] per object.

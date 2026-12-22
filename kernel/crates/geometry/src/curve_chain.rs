@@ -363,14 +363,8 @@ impl CurveChain {
         self.closed
     }
 
-    /// The curve whose parameter is that of the chain: that of the only piece of a chain that runs along it; empty for a
-    /// chain of several pieces or one run against its curve.
-    pub fn as_curve(&self) -> Option<&Curve> {
-        self.maps[0].identity.then(|| &self.pieces[0].curve)
-    }
-
-    /// The curve of a chain of one piece whose parameter maps affinely to that of its curve: the chain along its curve
-    /// ([`CurveChain::as_curve`]), or a piece alone whose map has the ratio 1 (a line, an arc, any piece with a joint
+    /// The curve of a chain of one piece whose parameter maps affinely to that of its curve: the chain along its curve,
+    /// or a piece alone whose map has the ratio 1 (a line, an arc, any piece with a joint
     /// at one end only); empty for a chain of several pieces or a rational map. Its parameter is then
     /// [`CurveChain::piece_parameter`], affine in that of the chain.
     ///

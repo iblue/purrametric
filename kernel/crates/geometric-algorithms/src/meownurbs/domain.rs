@@ -8,8 +8,6 @@
         reason = "ported solver, to be brought to the three-valued comparisons"
     )
 )]
-#![allow(dead_code, reason = "ported solver: parts serve the fills still to be ported")]
-
 use pm_numerics::{Comparison, acos, classify, cos, sin};
 
 use super::*;

@@ -40,7 +40,6 @@ use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
 use crate::singularity::{Singularity, SingularityKind};
 use crate::sphere::Sphere;
-use crate::straight_surface::StraightSurface;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
 
@@ -92,8 +91,6 @@ pub enum Surface {
     GuidedLoft(Arc<GuidedLoftSurface>),
     /// The surface a distance from a base surface along its normal, shared.
     Offset(Arc<OffsetSurface>),
-    /// A base surface inside a box of its parameters, running straight on beside it, shared.
-    Straight(Arc<StraightSurface>),
 }
 
 /// Equal values. Two handles of one shared definition are equal without a comparison of its data: the surface of a
@@ -114,7 +111,6 @@ impl PartialEq for Surface {
             (Surface::Loft(a), Surface::Loft(b)) => Arc::ptr_eq(a, b) || a == b,
             (Surface::GuidedLoft(a), Surface::GuidedLoft(b)) => Arc::ptr_eq(a, b) || a == b,
             (Surface::Offset(a), Surface::Offset(b)) => Arc::ptr_eq(a, b) || a == b,
-            (Surface::Straight(a), Surface::Straight(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
         }
     }
@@ -136,7 +132,6 @@ macro_rules! each {
             Surface::Loft($s) => $body,
             Surface::GuidedLoft($s) => $body,
             Surface::Offset($s) => $body,
-            Surface::Straight($s) => $body,
         }
     };
 }
@@ -236,8 +231,7 @@ impl SurfaceEval for Surface {
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => each_enclosure(self, region),
+            | Surface::Offset(_) => each_enclosure(self, region),
         };
         match self.piece_memo() {
             Some(memo) => memo.enclosures(region, enclosed),
@@ -454,9 +448,8 @@ impl Surface {
                 let width = |lo: f64, hi: f64, period: Option<f64>| period.map_or(hi - lo, |_| f64::INFINITY);
                 Vec2::new(width(range.min.x, range.max.x, pu), width(range.min.y, range.max.y, pv))
             }
-            // An offset surface is defined where its base is, and a straight surface takes its base over its widths.
+            // An offset surface is defined where its base is.
             Surface::Offset(s) => s.base().defined_widths(),
-            Surface::Straight(s) => s.base().defined_widths(),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -482,11 +475,6 @@ impl Surface {
             Surface::Nurbs(s) => s.knot_range(),
             // An offset surface is defined over the knots of its base; its own speeds there stand for it.
             Surface::Offset(s) => match s.base() {
-                Surface::Nurbs(base) => base.knot_range(),
-                _ => return Vec2::ZERO,
-            },
-            // A straight surface on a NURBS surface likewise.
-            Surface::Straight(s) => match s.base() {
                 Surface::Nurbs(base) => base.knot_range(),
                 _ => return Vec2::ZERO,
             },
@@ -688,9 +676,7 @@ impl Surface {
     /// `KINK_BREAK_DISTANCE` in space before and behind it, each by the speed on its side, so that the fit turns between
     /// the three and keeps them. A side gets no break where the curve stands still on it, or where the break would lie
     /// outside the range of `breaks`; no break at all where the places around the crossing stand still. Only an offset
-    /// surface and a straight surface have such
-    /// lines inside a face ([`OffsetSurface`]: a joint of its base one order lower; [`StraightSurface`]: beyond its box
-    /// a joint of its base one order lower).
+    /// surface has such lines inside a face ([`OffsetSurface`]: a joint of its base one order lower).
     ///
     /// # Parameters
     /// - `breaks`: the breaks, ascending.
@@ -706,14 +692,14 @@ impl Surface {
     /// Those of `exact`.
     ///
     /// # Cost
-    /// Nothing on any other surface; on an offset or a straight surface [`FIT_SAMPLES_PER_SPAN`] places per span, the
-    /// singular lines over them, and a bisection and three places per crossing.
+    /// Nothing on any other surface; on an offset surface [`FIT_SAMPLES_PER_SPAN`] places per span, the singular lines
+    /// over them, and a bisection and three places per crossing.
     pub fn breaks_at_kinks(
         &self,
         breaks: Vec<f64>,
         exact: &impl Fn(f64) -> Result<Vec2, SolveError>,
     ) -> Result<Vec<f64>, SolveError> {
-        if !matches!(self, Surface::Offset(_) | Surface::Straight(_)) {
+        if !matches!(self, Surface::Offset(_)) {
             return Ok(breaks);
         }
         let mut places = Vec::with_capacity(breaks.len() * FIT_SAMPLES_PER_SPAN);
@@ -855,8 +841,7 @@ impl Surface {
             | Surface::Sphere(_)
             | Surface::Torus(_)
             | Surface::Extrusion(_)
-            | Surface::Blend(_)
-            | Surface::Straight(_) => None,
+            | Surface::Blend(_) => None,
         }
     }
 
@@ -889,7 +874,6 @@ impl Surface {
             Surface::Loft(s) => taylor_patch(s.as_ref(), region),
             Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
             Surface::Offset(s) => s.approximation(region),
-            Surface::Straight(s) => taylor_patch(s.as_ref(), region),
         }
     }
 
@@ -898,14 +882,13 @@ impl Surface {
     /// plane, the cylinder, the cone and the sphere, and a surface built on curves as its curves over the region take
     /// Taylor pieces: an extrusion as its profile over the range of u, a guided loft as each of its guides over the
     /// range of the guide that the range of v runs through ([`crate::CurveChain::has_taylor_pieces`]); an offset
-    /// surface as its base over the region, a straight surface as its base over the places of it the region takes
-    /// ([`StraightSurface`]). A loft and a sweep take them always: their sections, profile and spine are no curves on
-    /// surfaces. The four have bounds of their higher derivatives for the proof of the deviation of a curve on them
-    /// ([`crate::PieceOnSurface`]), and the searches take them by their exact surfaces; having bounds does not make a
-    /// surface take patches, and the bounds and the enclosures of every surface are there for the proofs whether it
-    /// takes patches or not. The set states the way of the searches as it is, not a rule: the ring torus has a signed
-    /// distance like the four and takes patches all the same. The way is a property of its own apart from the bounds,
-    /// as for curves ([`crate::Curve::has_taylor_pieces`]).
+    /// surface as its base over the region. A loft and a sweep take them always: their sections, profile and spine are
+    /// no curves on surfaces. The four have bounds of their higher derivatives for the proof of the deviation of a
+    /// curve on them ([`crate::PieceOnSurface`]), and the searches take them by their exact surfaces; having bounds
+    /// does not make a surface take patches, and the bounds and the enclosures of every surface are there for the
+    /// proofs whether it takes patches or not. The set states the way of the searches as it is, not a rule: the ring
+    /// torus has a signed distance like the four and takes patches all the same. The way is a property of its own apart
+    /// from the bounds, as for curves ([`crate::Curve::has_taylor_pieces`]).
     ///
     /// # Preconditions
     /// `region` is bounded.
@@ -929,7 +912,7 @@ impl Surface {
     }
 
     /// [`Surface::has_taylor_patches`] over the region `region` gives, asked only by the types whose answer depends on
-    /// it (an extrusion, a guided loft, a straight surface on one of them); where it gives none, no patches. For a
+    /// it (an extrusion, a guided loft); where it gives none, no patches. For a
     /// caller whose region costs (a curve on the surface, whose region over a line in the parameter plane is a domain
     /// and the singular lines of the surface, [`crate::SurfaceCurve::bounds_region`]): the one definition of the
     /// property, with the region found on demand.
@@ -938,16 +921,14 @@ impl Surface {
     /// The region `region` gives is bounded.
     ///
     /// # Cost
-    /// As for [`Surface::has_taylor_patches`], and `region` once for an extrusion, a guided loft or a straight surface.
+    /// As for [`Surface::has_taylor_patches`], and `region` once for an extrusion or a guided loft.
     pub(crate) fn has_taylor_patches_over(&self, region: impl FnOnce() -> Option<Box2>) -> bool {
         match self {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => false,
             Surface::Extrusion(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
             Surface::GuidedLoft(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
-            // As its base: the offset computes from the base over the same region, a straight surface from the base
-            // over the places of it the region takes.
+            // As its base: the offset computes from the base over the same region.
             Surface::Offset(s) => s.base().has_taylor_patches_over(region),
-            Surface::Straight(s) => region().is_some_and(|r| s.base().has_taylor_patches(s.clamped(r))),
             Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => true,
         }
     }
@@ -966,23 +947,19 @@ impl Surface {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => false,
+            | Surface::Offset(_) => false,
         }
     }
 
-    /// True for the types built by a construction along curves, blend, sweep, loft and guided loft, and for those built
-    /// on another surface, offset and straight surface: their evaluations run the construction, their enclosures come
-    /// from interval arithmetic, and they have no exact polynomial pieces, only certified Taylor patches
+    /// True for the types built by a construction along curves, blend, sweep, loft and guided loft, and for the offset
+    /// surface, built on another surface: their evaluations run the construction, their enclosures come from interval
+    /// arithmetic, and they have no exact polynomial pieces, only certified Taylor patches
     /// ([`Surface::approximate`]). False for the analytic types, NURBS surfaces and extrusions.
     pub fn is_procedural(&self) -> bool {
         match self {
-            Surface::Blend(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => true,
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                true
+            }
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -1025,8 +1002,7 @@ impl Surface {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => None,
+            | Surface::Offset(_) => None,
         }
     }
 
@@ -1036,8 +1012,7 @@ impl Surface {
     /// ([`SurfaceEval::higher_derivative_bounds`]), from which the bounds of the offset and the proof of its
     /// regularity come, and it has no pole, where it has no normal from its first derivatives. False for the plane,
     /// the cylinder, the cone, the sphere and the torus, whose offsets are surfaces of their own types, for an offset
-    /// surface, whose offset is that of its base, for a straight surface, which has no fourth derivatives (beyond its
-    /// box they would take the fifth of its base), and for a blend surface with a circular or conic profile. A
+    /// surface, whose offset is that of its base, and for a blend surface with a circular or conic profile. A
     /// chamfer carries an offset over its ruled sections. A NURBS surface bounds its fourth derivatives one piece
     /// at a time. The bounds of its offset hold within a pair of knot intervals. At a knot the offset has a joint
     /// one order below that of the surface.
@@ -1065,8 +1040,7 @@ impl Surface {
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => false,
+            | Surface::Offset(_) => false,
             Surface::Blend(_)
             | Surface::Nurbs(_)
             | Surface::Extrusion(_)
@@ -1124,8 +1098,7 @@ impl Surface {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => self.is_analytic(),
+            | Surface::Offset(_) => self.is_analytic(),
         }
     }
 
@@ -1145,7 +1118,6 @@ impl Surface {
             Surface::Loft(_) => 9,
             Surface::GuidedLoft(_) => 10,
             Surface::Offset(_) => 11,
-            Surface::Straight(_) => 12,
         }
     }
 
@@ -1168,7 +1140,6 @@ impl Surface {
             Surface::Loft(_) => "Loft",
             Surface::GuidedLoft(_) => "GuidedLoft",
             Surface::Offset(_) => "Offset",
-            Surface::Straight(_) => "Straight",
         }
     }
 
@@ -1177,8 +1148,7 @@ impl Surface {
     /// ([`crate::LoftSurface::straight_beyond`]), an offset surface as its base does, and every other surface as it is
     /// defined: the analytic types and what is made of one curve go on as they are, and a NURBS runs out into rays
     /// itself. A sweep goes on as itself too: the faces beside one along its spine lie on it, and their offsets meet
-    /// only where each runs on along the other. Where nothing lies on the surface beside the region,
-    /// [`Surface::straight_beside`] continues every type straight.
+    /// only where each runs on along the other.
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane something lies on the surface over.
@@ -1217,75 +1187,7 @@ impl Surface {
             | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Straight(_) => self.clone(),
-        }
-    }
-
-    /// The surface that is this one over `region` and runs straight on beside it, whatever its type: every parameter
-    /// line goes on along its tangent at the rim of the region, at its speed there. For what rolls or grows on beside
-    /// a face where no other face lies on its surface: the continuation is the same for every representation of the
-    /// face that agrees with it to the first order at the rim, where the continuation a type is defined with (the
-    /// spine of a sweep that turns on, the polynomials of a fit) is an accident of its construction.
-    ///
-    /// A sweep, an extrusion, a guided loft, a blend surface and a straight surface become a [`StraightSurface`]
-    /// beside the region cut to their domain; one that has no such continuation (no fourth derivatives, a pole, or the
-    /// region outside its domain) goes on as it is defined. A NURBS surface and a loft run out into rays themselves,
-    /// through a transition that keeps their second derivatives continuous, and stay as they are, as does an offset
-    /// surface, which goes on as its base does. The analytic types go on as they are, since the faces beside one lie
-    /// on it.
-    ///
-    /// # Parameters
-    /// - `region`: the region of the parameter plane something lies on the surface over.
-    ///
-    /// # Returns
-    /// The surface, with the same parameters.
-    ///
-    /// # Preconditions
-    /// `region` is bounded, not empty and lies in the domain.
-    ///
-    /// # Cost
-    /// For a straight surface the domain and the held ends of its base over `region`; O(1) otherwise.
-    ///
-    /// # Examples
-    /// ```
-    /// use std::sync::Arc;
-    ///
-    /// use pm_geometry::{Curve, ExtrusionSurface, Frame, KnotVector, NurbsCurve, Plane, Surface, SurfaceEval};
-    /// use pm_numerics::{Box2, Vec2, Vec3};
-    ///
-    /// let region = Box2::new(Vec2::new(0.25, 0.0), Vec2::new(0.75, 1.0));
-    /// // A plane goes on as itself.
-    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
-    /// assert_eq!(plane.straight_beside(region), plane);
-    /// // A parabola y = x² extruded along z runs on along its tangents beside the region, not along the parabola.
-    /// let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
-    /// let points = vec![Vec3::new(-1.0, 1.0, 0.0), Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)];
-    /// let profile = Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Vec::new()).expect("regular")));
-    /// let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
-    /// let straight = extrusion.straight_beside(region);
-    /// assert!(matches!(straight, Surface::Straight(_)));
-    /// assert_eq!(straight.eval(0.5, 0.5), extrusion.eval(0.5, 0.5));
-    /// assert!((straight.eval(1.0, 0.5).y - 0.75).abs() < 1e-14 && (extrusion.eval(1.0, 0.5).y - 1.0).abs() < 1e-14);
-    /// // As an operation that grows a face needs it, the extrusion goes on as itself.
-    /// assert_eq!(extrusion.straight_beyond(region), extrusion);
-    /// ```
-    pub fn straight_beside(&self, region: Box2) -> Surface {
-        match self {
-            Surface::Sweep(_)
-            | Surface::Extrusion(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Blend(_)
-            | Surface::Straight(_) => StraightSurface::beside(self.clone(), region)
-                .map_or_else(|| self.clone(), |straight| Surface::Straight(Arc::new(straight))),
-            Surface::Plane(_)
-            | Surface::Cylinder(_)
-            | Surface::Cone(_)
-            | Surface::Sphere(_)
-            | Surface::Torus(_)
-            | Surface::Nurbs(_)
-            | Surface::Loft(_)
-            | Surface::Offset(_) => self.clone(),
+            | Surface::GuidedLoft(_) => self.clone(),
         }
     }
 
@@ -1296,19 +1198,16 @@ impl Surface {
     /// where 1 − κ·x = 0 (κ the curvature of the spine, x the distance of the profile from it towards the centre of
     /// curvature) or where the twist turns it faster than it advances; a loft surface, guided or not, whose sections
     /// may cross each other between them; an offset surface, which folds where its distance reaches a centre of
-    /// curvature; a straight surface, whose parameter lines beyond its box may cross. Their regularity where they are
+    /// curvature. Their regularity where they are
     /// used is a precondition of their creators, not a property of the type. The others are regular by their
     /// definition: the analytic types everywhere but at their poles, a NURBS by the proof of its constructor over its
     /// knots and by its domain beyond them, which ends where the extension could fold, and an extrusion by the
     /// precondition on its profile that its constructor establishes (P′ × d ≠ 0).
     pub fn can_fold(&self) -> bool {
         match self {
-            Surface::Blend(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => true,
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                true
+            }
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -1323,7 +1222,7 @@ impl Surface {
     /// ([`Domain::is_whole`]: no end and no pole within it), and where its type can fold ([`Surface::can_fold`]) the
     /// proof of the type holds: a sweep surface lies on the side of its folds on which its spine lies
     /// ([`SweepSurface::runs_forward_over`]), an offset surface clears the centres of curvature of its base
-    /// ([`OffsetSurface::is_regular_over`]). A blend, a loft, a guided loft and a straight surface have no such proof
+    /// ([`OffsetSurface::is_regular_over`]). A blend, a loft and a guided loft have no such proof
     /// and are not proven. For whoever takes a surface where a face needs it without a face lying on it there, e.g. the
     /// base of the image of a face under a local operation; the surface of a face is regular where the face lies, by
     /// its creator.
@@ -1356,7 +1255,7 @@ impl Surface {
         match self {
             Surface::Sweep(sweep) => sweep.runs_forward_over(region),
             Surface::Offset(offset) => offset.is_regular_over(region),
-            Surface::Blend(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Straight(_) => false,
+            Surface::Blend(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => false,
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
@@ -1656,7 +1555,6 @@ impl Surface {
             Surface::Loft(l) => l.held_at_ends(b),
             Surface::GuidedLoft(g) => g.held_at_ends(b),
             Surface::Offset(o) => o.held_at_ends(b),
-            Surface::Straight(s) => s.held_at_ends(b),
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => b,
         }
     }
@@ -1676,8 +1574,7 @@ impl Surface {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => {
+            | Surface::Offset(_) => {
                 return None;
             }
         })
@@ -1856,8 +1753,7 @@ impl Surface {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => {
+            | Surface::Offset(_) => {
                 return None;
             }
         };
@@ -2819,7 +2715,6 @@ impl fmt::Display for Surface {
             Surface::Loft(s) => write!(f, "{s}"),
             Surface::GuidedLoft(s) => write!(f, "{s}"),
             Surface::Offset(s) => write!(f, "{s}"),
-            Surface::Straight(s) => write!(f, "{s}"),
         }
     }
 }

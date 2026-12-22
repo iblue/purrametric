@@ -9,8 +9,8 @@ use pm_numerics::{Box2, LINEAR_RESOLUTION, Motion2, Vec2, Vec3, sqrt};
 use crate::development::{Development, DevelopmentError};
 use crate::{
     Circle, Circle2, Cone, Curve, Cylinder, ExtrusionSurface, Frame, Frame2, KnotVector, Line, Line2, LoftBlend,
-    LoftSection, LoftSurface, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane, SectionMap, Sphere,
-    StraightSurface, Surface, SurfaceEval, SweepSurface, Twist,
+    LoftSection, LoftSurface, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane, SectionMap, Sphere, Surface,
+    SurfaceEval, SweepSurface, Twist,
 };
 
 fn frame() -> Frame {
@@ -78,9 +78,9 @@ fn the_closed_forms_are_what_the_computation_gives() {
     let region = Box2::new(Vec2::new(0.3, -1.0), Vec2::new(2.0, 2.5));
     for surface in [cylinder(), cone(), Surface::Plane(Plane::new(frame()))] {
         let closed = Development::of(&surface, region, |_| true).expect("developable");
-        assert!(closed.is_closed_form());
+        assert!(closed.grid().is_none());
         let computed = Development::computed(&surface, region).expect("computed");
-        assert!(!computed.is_closed_form());
+        assert!(computed.grid().is_some());
         agree_up_to_a_motion(&closed, &computed, region);
     }
 }
@@ -323,7 +323,7 @@ fn an_extrusion_unrolls_with_its_true_lengths() {
     let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(FRAC_PI_2, 2.0));
     let surface = extrusion_of_an_oblique_circle();
     let d = Development::of(&surface, region, |_| true).expect("an extrusion is developable");
-    assert!(!d.is_closed_form());
+    assert!(d.grid().is_some());
     // The distance in the plane between two points of one ruling is their distance in space.
     let (a, b) = (Vec2::new(0.4, 0.2), Vec2::new(0.4, 1.7));
     let flat = (d.point(a) - d.point(b)).length();
@@ -347,7 +347,7 @@ fn a_bent_nurbs_patch_is_developable() {
     let surface = patch(|i, _| [0.0, 1.5, -0.5, 0.8][i]);
     let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
     let d = Development::of(&surface, region, |_| true).expect("a general cylinder is developable");
-    assert!(!d.is_closed_form());
+    assert!(d.grid().is_some());
 }
 
 /// How near the cylinder of [`cylinder`] its NURBS of revolution lies in the test of many spans: its spline of the
@@ -382,7 +382,7 @@ fn a_surface_with_more_spans_than_the_finest_grid_has_cells_unrolls_as_its_close
     let spans = surface.spans(Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0))).0.len() - 1;
     assert!(spans > crate::DEVELOPMENT_MAX_CELLS, "{spans} spans around");
     let computed = Development::of(&surface, region, |_| true).expect("a cylinder is developable");
-    assert!(!computed.is_closed_form());
+    assert!(computed.grid().is_some());
     let closed = Development::of(&exact, region, |_| true).expect("a cylinder is developable");
     agree_up_to_a_motion(&closed, &computed, region);
 }
@@ -472,34 +472,6 @@ fn an_offset_surface_is_developable_where_its_base_is() {
         OffsetSurface::on(bumped, 0.1).expect("a patch carries an offset"),
     ));
     assert!(!developable(&lifted, Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))));
-}
-
-#[test]
-fn a_straight_surface_is_developable_beside_a_developable_base() {
-    // A parabola extruded along z, running straight on beyond u = 0.75 along its tangent planes: developable across
-    // the end of its box. Beside a bumped patch, over the box, it is the patch, curved.
-    let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
-    let points = vec![
-        Vec3::new(-1.0, 1.0, 0.0),
-        Vec3::new(0.0, -1.0, 0.0),
-        Vec3::new(1.0, 1.0, 0.0),
-    ];
-    let profile = Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Vec::new()).expect("regular")));
-    let base = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
-    let over = Box2::new(Vec2::new(0.25, 0.0), Vec2::new(0.75, 1.0));
-    let straight = Surface::Straight(Arc::new(
-        StraightSurface::beside(base, over).expect("an extrusion runs on"),
-    ));
-    assert!(developable(
-        &straight,
-        Box2::new(Vec2::new(0.5, 0.0), Vec2::new(1.0, 1.0))
-    ));
-    let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
-    let bumped = patch(|i, j| 0.05 * [0.0, 1.0, 1.0, 0.0][i] * [0.0, 1.0, 1.0, 0.0][j]);
-    let beside = Surface::Straight(Arc::new(
-        StraightSurface::beside(bumped, unit).expect("a patch runs on"),
-    ));
-    assert!(!developable(&beside, unit));
 }
 
 #[test]

@@ -148,29 +148,6 @@ pub fn exp(x: f64) -> f64 {
     exp_double(x, 0.0)
 }
 
-/// 2 to the power x; exact for an integer x whose power is an `f64`.
-///
-/// # Cost
-/// As [`exp`].
-#[inline]
-pub fn exp2(x: f64) -> f64 {
-    if x.is_nan() {
-        return x;
-    }
-    if x > EXPONENT_LIMIT {
-        return f64::INFINITY;
-    }
-    if x < -EXPONENT_LIMIT {
-        return 0.0;
-    }
-    let steps = EXP_TABLE_SIZE as f64;
-    let (k, step) = round_to_integer(x * steps);
-    // x − k/128 is exact (|x − k/128| ≤ 1/256, within a factor 2 of x unless k = 0).
-    let f = x - k / steps;
-    // f · ln 2 rounds by 2⁻⁶¹ at most, against a result of at least 1/2 before the scaling.
-    exp_from_table(f * LN_2_DOUBLE.0, f * LN_2_DOUBLE.1, step)
-}
-
 /// ln(1 + f) for |f| ≤ 2⁻⁵ as a double-double: f − f²/2 exact as double-doubles, f³ P(f) rounded.
 #[inline(always)]
 fn ln_near_one(f: f64) -> (f64, f64) {

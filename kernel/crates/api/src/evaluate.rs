@@ -79,7 +79,6 @@ fn surface_kind(surface: &Surface) -> SurfaceKind {
         Surface::Loft(_) => SurfaceKind::Loft,
         Surface::GuidedLoft(_) => SurfaceKind::GuidedLoft,
         Surface::Offset(_) => SurfaceKind::Offset,
-        Surface::Straight(_) => SurfaceKind::Straight,
     }
 }
 

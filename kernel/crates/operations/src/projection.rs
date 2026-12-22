@@ -53,7 +53,7 @@ use pm_numerics::{
 };
 use pm_topology::{BodyId, Direction, EdgeId, FaceId, VertexId, World};
 
-use crate::arrangement::table::{Carrier, Neighbours, Placement, SectionPartner, Table};
+use crate::arrangement::table::{Carrier, Neighbours, SectionPartner, Table};
 use crate::arrangement::{
     ArrangementError, CandidatePair, Imprint, ParticipantId, ParticipantSpec, Participants, inconsistent,
 };
@@ -376,13 +376,11 @@ pub(crate) fn projection(
                 faces: sheet.faces.keys().copied().collect(),
                 imprint: Imprint::EdgesOnly,
                 embedded: false,
-                continued: Vec::new(),
             },
             ParticipantSpec {
                 faces: faces.to_vec(),
                 imprint: Imprint::EdgesOnly,
                 embedded: one_body,
-                continued: Vec::new(),
             },
         ],
     );
@@ -488,7 +486,7 @@ fn failed(world: &World, sheet: &Sheet, error: &ArrangementError) -> ProjectionE
         ArrangementError::ToleranceExceeded(..) => Vec::new(),
         ArrangementError::BelowMinimumSize(a, b) => [of_vertex(*a), of_vertex(*b)].concat(),
         ArrangementError::SeamedRing(e) => of_edge(*e),
-        ArrangementError::NoRing(f) | ArrangementError::PinchedLoop(f) => vec![*f],
+        ArrangementError::NoRing(f) => vec![*f],
         ArrangementError::NotManifold(edges) => edges.iter().flat_map(|&e| of_edge(e)).collect(),
     };
     faces.sort_unstable();
@@ -526,10 +524,6 @@ fn pieces(world: &World, participants: &Participants, table: &Table, sheet: &She
         if piece.of != [SHEET, CHOSEN] || !piece.imprinted {
             continue;
         }
-        assert!(
-            piece.placement == [Placement::Inside, Placement::Inside],
-            "no Face of a projection is continued"
-        );
         raws.push(Raw {
             curve: piece.curve.clone(),
             t0: piece.t0,

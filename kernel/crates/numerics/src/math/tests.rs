@@ -288,7 +288,6 @@ fn the_inverse_hyperbolic_sine_is_within_two_ulps() {
 fn exponentials_are_within_one_ulp() {
     for xs in [samples(-745.0, 709.7, N), samples(-1.0, 1.0, N), magnitudes(-60, 0, N)] {
         check("exp", &xs, 1, exp, f64::exp);
-        check("exp2", &xs, 1, exp2, f64::exp2);
     }
     assert_eq!(exp(0.0), 1.0);
     assert_eq!(exp(f64::INFINITY), f64::INFINITY);
@@ -297,9 +296,6 @@ fn exponentials_are_within_one_ulp() {
     assert_eq!(exp(-746.0), 0.0);
     assert!(exp(f64::NAN).is_nan());
     assert!((exp(1.0) - E).abs() <= f64::EPSILON * E);
-    for k in -1074..=1023 {
-        assert_eq!(exp2(k as f64), power_of_two_exactly(k), "2^{k}");
-    }
 }
 
 #[test]

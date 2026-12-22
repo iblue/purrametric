@@ -18,7 +18,7 @@ use pm_trace::{Trace, TraceLevel};
 
 use crate::{GeometricAlgorithmsSurface, Hints, IntersectionError, SearchRegion, SurfaceIntersection};
 
-/// A question to [`GeometricAlgorithmsSurface::intersect`] or to [`GeometricAlgorithmsSurface::intersect_through`].
+/// A question to [`GeometricAlgorithmsSurface::intersect`].
 ///
 /// Invariant: none beyond its parts; two questions are equal if both surfaces, the region, the hints and the tolerance
 /// are ([`Surface`] compares values, and shared definitions without a comparison of their data).
@@ -49,14 +49,13 @@ impl SurfaceQuestion {
 /// ([`TraceLevel::Calls`] and above show every call of the operation as it runs, so they get it).
 ///
 /// Invariant: the answer of a kept question is the result of the call with its arguments. Established by
-/// [`IntersectionAnswers::intersect`] and [`IntersectionAnswers::intersect_through`].
+/// [`IntersectionAnswers::intersect`].
 ///
 /// # Cost
-/// The two memos ([`Memo`]); per kept answer the surfaces, the hints and the answer, whose curves are shared.
+/// The memo ([`Memo`]); per kept answer the surfaces, the hints and the answer, whose curves are shared.
 #[derive(Debug, Default)]
 pub struct IntersectionAnswers {
     surfaces: Memo<SurfaceQuestion, Arc<Result<SurfaceIntersection, IntersectionError>>>,
-    through: Memo<SurfaceQuestion, Arc<Result<SurfaceIntersection, IntersectionError>>>,
 }
 
 impl IntersectionAnswers {
@@ -79,57 +78,10 @@ impl IntersectionAnswers {
         hints: &Hints,
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError> {
-        self.ask(&self.surfaces, (a, b, region, hints, tol), || {
-            a.intersect(b, region, hints, tol)
-        })
-    }
-
-    /// [`GeometricAlgorithmsSurface::intersect_through`] of `a` with `b`: the answer to the same question kept before,
-    /// else the intersection, kept.
-    ///
-    /// # Preconditions
-    /// As for [`GeometricAlgorithmsSurface::intersect_through`].
-    ///
-    /// # Errors
-    /// Those of the intersection; a failure is kept as an answer as well.
-    ///
-    /// # Cost
-    /// As [`IntersectionAnswers::intersect`].
-    pub fn intersect_through(
-        &self,
-        a: &Surface,
-        b: &Surface,
-        region: &SearchRegion,
-        hints: &Hints,
-        tol: f64,
-    ) -> Result<SurfaceIntersection, IntersectionError> {
-        self.ask(&self.through, (a, b, region, hints, tol), || {
-            a.intersect_through(b, region, hints, tol)
-        })
-    }
-
-    /// The number of answers kept, of both ways.
-    ///
-    /// Only for the tests, never to decide a result: which answers are kept depends on who asked before.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn kept(&self) -> usize {
-        self.surfaces.len() + self.through.len()
-    }
-
-    /// The answer of `memo` to the question `(a, b, region, hints, tol)`, computed by `compute` where it is not kept
-    /// or not to be kept.
-    fn ask(
-        &self,
-        memo: &Memo<SurfaceQuestion, Arc<Result<SurfaceIntersection, IntersectionError>>>,
-        (a, b, region, hints, tol): (&Surface, &Surface, &SearchRegion, &Hints, f64),
-        compute: impl FnOnce() -> Result<SurfaceIntersection, IntersectionError>,
-    ) -> Result<SurfaceIntersection, IntersectionError> {
         let (Some(hash), true) = (identity(a, b), Trace::level() < TraceLevel::Calls) else {
-            return compute();
+            return a.intersect(b, region, hints, tol);
         };
-        let answer = memo.get_or_build(
+        let answer = self.surfaces.get_or_build(
             hash,
             |question| question.is(a, b, region, hints, tol),
             || SurfaceQuestion {
@@ -138,9 +90,19 @@ impl IntersectionAnswers {
                 hints: hints.clone(),
                 tol,
             },
-            || Arc::new(compute()),
+            || Arc::new(a.intersect(b, region, hints, tol)),
         );
         (*answer).clone()
+    }
+
+    /// The number of answers kept.
+    ///
+    /// Only for the tests, never to decide a result: which answers are kept depends on who asked before.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn kept(&self) -> usize {
+        self.surfaces.len()
     }
 }
 
@@ -175,7 +137,6 @@ fn address(surface: &Surface) -> Option<usize> {
         Surface::Loft(s) => Some(Arc::as_ptr(s).addr()),
         Surface::GuidedLoft(s) => Some(Arc::as_ptr(s).addr()),
         Surface::Offset(s) => Some(Arc::as_ptr(s).addr()),
-        Surface::Straight(s) => Some(Arc::as_ptr(s).addr()),
     }
 }
 
@@ -235,9 +196,6 @@ mod tests {
         let _ = answers.intersect(&a, &b, &region, &through, LINEAR_RESOLUTION);
         let _ = answers.intersect(&b, &a, &region.swapped(), &hints, LINEAR_RESOLUTION);
         assert_eq!(answers.surfaces.len(), 5);
-        assert!(answers.through.is_empty(), "the answers of the two ways are kept apart");
-        let _ = answers.intersect_through(&a, &b, &region, &through, LINEAR_RESOLUTION);
-        assert_eq!(answers.through.len(), 1);
     }
 
     #[test]

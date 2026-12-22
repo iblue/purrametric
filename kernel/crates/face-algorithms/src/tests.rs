@@ -389,20 +389,29 @@ fn planned_loops_classify_like_the_face_they_will_bound() {
         Vec3::new(0.1, 0.1, 1.0),
         Vec3::new(0.5, 0.7, 1.0),
     ] {
-        assert_eq!(plan.try_classify(at(p)), Some(face.classify_against(&ring, at(p))));
+        assert_eq!(plan.try_classify(at(p)), face.try_classify_against(&ring, at(p)));
     }
     assert_eq!(
-        face.classify_against(&ring, at(Vec3::new(0.5, 0.6, 1.0))),
-        Containment::Inside
+        face.try_classify_against(&ring, at(Vec3::new(0.5, 0.6, 1.0))),
+        Some(Containment::Inside)
     );
     assert_eq!(
-        face.classify_against(&ring, at(Vec3::new(0.1, 0.1, 1.0))),
-        Containment::Outside
+        face.try_classify_against(&ring, at(Vec3::new(0.1, 0.1, 1.0))),
+        Some(Containment::Outside)
     );
     assert_eq!(
-        face.classify_against(&[], at(Vec3::new(5.0, 5.0, 1.0))),
-        Containment::Inside
+        face.try_classify_against(&[], at(Vec3::new(5.0, 5.0, 1.0))),
+        Some(Containment::Inside)
     );
+}
+
+/// The loops of `face` as planned ones.
+fn own_loops(face: FaceRef<'_>) -> Vec<LoopSpec> {
+    face.loops()
+        .map(|l| LoopSpec {
+            lanes: l.lanes().map(|lane| lane.spec()).collect(),
+        })
+        .collect()
 }
 
 /// The place beyond the box `reach` of the loops of a face that decides whether the face lies within that box: as far
@@ -420,16 +429,13 @@ fn a_face_lies_within_the_box_of_its_loops_unless_it_reaches_beyond_them_or_its_
     // which is a point of a plane and outside both.
     for face in [top, disk] {
         let face = world.face(face);
-        assert_eq!(face.try_lies_within(face.uv_box()), Some(true));
+        assert_eq!(
+            face.try_lies_within_against(&own_loops(face), face.uv_box()),
+            Some(true)
+        );
         assert_eq!(face.classify(beyond(face.uv_box())), Containment::Outside);
     }
-    let ring: Vec<LoopSpec> = world
-        .face(disk)
-        .loops()
-        .map(|l| LoopSpec {
-            lanes: l.lanes().map(|lane| lane.spec()).collect(),
-        })
-        .collect();
+    let ring = own_loops(world.face(disk));
     let face = world.face(top);
     // The planned circle bounds the disk within its box; run the other way it bounds the plate around the hole, which
     // reaches beyond it. Both as the place beyond the box is classified.
@@ -438,15 +444,18 @@ fn a_face_lies_within_the_box_of_its_loops_unless_it_reaches_beyond_them_or_its_
     assert_eq!(face.try_lies_within_against(&ring, reach), Some(true));
     assert_eq!(face.try_lies_within_against(&around, reach), Some(false));
     let place = beyond(reach);
-    assert_eq!(face.classify_against(&ring, place), Containment::Outside);
-    assert_eq!(face.classify_against(&around, place), Containment::Inside);
+    assert_eq!(face.try_classify_against(&ring, place), Some(Containment::Outside));
+    assert_eq!(face.try_classify_against(&around, place), Some(Containment::Inside));
     // Without loops the face covers its surface.
     assert_eq!(face.try_lies_within_against(&[], face.spec_uv_box(&[])), Some(false));
     // The mantle of a cylinder goes around: no box in the parameter plane bounds it.
     let mut world = World::new();
     let body = cylinder(&mut world);
     let mantle = world.body(body).faces().next().expect("faces");
-    assert_eq!(mantle.try_lies_within(mantle.uv_box()), Some(false));
+    assert_eq!(
+        mantle.try_lies_within_against(&own_loops(mantle), mantle.uv_box()),
+        Some(false)
+    );
 }
 
 /// A rectangle `range` of the parameter plane of `surface` as a sheet of one face: its sides lines in the parameter
@@ -601,7 +610,7 @@ fn a_face_lies_within_its_box_where_the_place_beyond_the_box_is_no_point_of_its_
         let sheet = uv_sheet(&mut world, &surface, range);
         let face = world.face(sheet);
         assert_eq!(
-            face.try_lies_within(range),
+            face.try_lies_within_against(&own_loops(face), range),
             Some(true),
             "a point of the surface: {a_point}"
         );
@@ -3330,8 +3339,8 @@ fn inconsistent_loops_are_a_bug() {
     let probe = uv_of(&world, top, Vec3::new(0.5, 0.5, 1.0));
     let face = world.face(top);
     assert_eq!(
-        face.classify_against(&loops, uv_of(&world, top, Vec3::new(0.1, 0.5, 1.0))),
-        Containment::Inside
+        face.try_classify_against(&loops, uv_of(&world, top, Vec3::new(0.1, 0.5, 1.0))),
+        Some(Containment::Inside)
     );
     let unfinished = pm_oriented_geometry::PlannedFace::new(&world, face.surface(), face.facing(), &loops);
     assert_eq!(
@@ -3339,7 +3348,7 @@ fn inconsistent_loops_are_a_bug() {
         None,
         "an unfinished boundary can be rejected before insertion"
     );
-    let payload = Bug::guard(move || face.classify_against(&loops, probe)).expect_err("counted twice");
+    let payload = Bug::guard(move || face.try_classify_against(&loops, probe)).expect_err("counted twice");
     assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
 }
 
@@ -3872,39 +3881,6 @@ fn faces_on_shared_surfaces_intersected_in_a_scope_answer_as_outside_it_and_keep
     assert_eq!(kept(), 1, "the surfaces were asked once");
     world.end_scope();
     assert!(world.scope().is_none());
-}
-
-#[test]
-fn a_face_asked_over_a_range_of_its_own_keeps_the_pieces_beyond_it() {
-    // A strip of a cylinder of radius 10 about z crosses the plane z = 0 in a short arc; a square on that plane lies
-    // far beside the arc. Within its loops the square meets nothing; over its range grown to cover the strip the arc
-    // is a piece beyond the square, inside the strip.
-    let mut world = World::new();
-    let strip = mantle_strip(&mut world, 10.0, 0.1, (-0.5, 1.0), false);
-    let square = polygon_sheet(&mut world, &[&[(20.0, -1.0), (22.0, -1.0), (22.0, 1.0), (20.0, 1.0)]]);
-    let within = world
-        .face(square)
-        .intersect(world.face(strip), &Hints::default())
-        .expect("nothing within the square");
-    assert!(within.pieces.is_empty());
-    let none = world
-        .face(square)
-        .intersect_over(world.face(strip), [None, None], &Hints::default())
-        .expect("without ranges the same question");
-    assert_eq!(none.pieces, within.pieces);
-    let range = rect(-12.0, -12.0, 25.0, 12.0);
-    let x = world
-        .face(square)
-        .intersect_over(world.face(strip), [Some(range), None], &Hints::default())
-        .expect("the arc beyond the square");
-    assert_eq!(x.pieces.len(), 1, "{:?}", x.pieces);
-    let piece = &x.pieces[0];
-    assert_eq!(piece.beyond, [true, false]);
-    let middle = piece.curve.eval((piece.t0 + piece.t1) / 2.0);
-    assert!(
-        (middle.length() - 10.0).abs() < 1e-6 && middle.z.abs() < 1e-6,
-        "{middle:?}"
-    );
 }
 
 /// Checks that `found` is the contact curve of the round of [`top_and_round`] with its top over [lo, hi]: the circle

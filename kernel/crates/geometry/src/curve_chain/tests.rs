@@ -104,7 +104,7 @@ fn the_only_piece_along_its_curve_keeps_its_parameter() {
     ));
     let chain = CurveChain::single(circle.clone(), 0.5, 2.0);
     assert_eq!(chain.range(), (0.5, 2.0));
-    assert_eq!(chain.as_curve(), Some(&circle));
+    assert_eq!(chain.affine_curve(), Some(&circle));
     for s in [-1.0, 0.5, 1.3, 2.0, 4.0] {
         assert!(
             crate::test_support::same_vector(chain.eval(s), circle.eval(s)),
@@ -114,7 +114,6 @@ fn the_only_piece_along_its_curve_keeps_its_parameter() {
         assert_eq!(chain.chain_parameter(0, s), s);
     }
     let reversed = chain.reversed();
-    assert_eq!(reversed.as_curve(), None, "run against its curve");
     assert!(reversed.eval(reversed.range().0).dist(circle.eval(2.0)) < ROUNDING);
 }
 

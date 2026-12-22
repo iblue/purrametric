@@ -51,7 +51,6 @@ const SURFACE_LABELS: Readonly<Record<SurfaceKind, MessageKey>> = {
   loft: 'measure.surface.loft',
   guidedLoft: 'measure.surface.guidedLoft',
   offset: 'measure.surface.offset',
-  straight: 'measure.surface.straight',
 };
 
 /** The labels of the kinds of curves. */

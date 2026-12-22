@@ -262,7 +262,7 @@ pub fn first_of_least(values: &[f64], tol: f64) -> usize {
 /// (g passes through it monotonely, a crossing at a small angle where it changes its sign), one with slopes away from
 /// zero on both sides a farthest place, and one beside a sample of g within its tolerance leaves the approach to that
 /// sample, a zero of g itself, whatever the slope there. The rule of the sides is that of
-/// [`crate::Lipschitz::isolate`]: a value within its tolerance has no side, and its slope is not asked.
+/// [`crate::Lipschitz::isolate_curved`]: a value within its tolerance has no side, and its slope is not asked.
 ///
 /// # Returns
 /// Per sample whether it takes a nearest approach.

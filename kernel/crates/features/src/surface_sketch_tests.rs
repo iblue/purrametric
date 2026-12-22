@@ -2295,7 +2295,7 @@ fn faces_whose_development_is_computed_move_straight_into_the_flat() {
     let state = part.state_after(at).expect("computed");
     let placement = SurfacePlacement::new(state, &resolve_faces(&[mantle], state).expect("resolved"), &origin)
         .expect("the mantle lies flat");
-    assert!(!placement.flattening().development(0).is_closed_form());
+    assert!(placement.flattening().development(0).grid().is_some());
     assert!(placement.flattening().bending().is_none());
     let laid = laid_on(&placement, state);
     let turns = [-1, 1];

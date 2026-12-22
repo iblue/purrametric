@@ -16,7 +16,7 @@ In phase 3 the Boolean asks each pair of Faces whose boxes meet one of three que
 
 1. **Both Faces are whole closed Surfaces** (Faces without Loops, a ball, a torus): the samples of one Surface lie on the other (`whole_surfaces_on_each_other`).
 2. **The sections on the pair form a ring:** the Faces lie on each other inside the ring if samples inside it lie on both (`FaceRef::coincidence`).
-3. **Otherwise**, and wherever the Faces only touch along the ring: the intersection of the two Surfaces over the search region, the parameter boxes of the Faces or of the ring, with the sections as known branches (`FaceRef::intersect_over`). The intersection says where the Surfaces lie on each other, and the Faces keep the known branches there.
+3. **Otherwise**, and wherever the Faces only touch along the ring: the intersection of the two Surfaces over the search region, the parameter boxes of the Faces or of the ring, with the sections as known branches (`FaceRef::intersect`). The intersection says where the Surfaces lie on each other, and the Faces keep the known branches there.
 
 Question 3 meets every pair of Faces that lie on one Surface and only touch: the disc and the rest of a sketch, two halves of a Face split along a line, two Faces side by side. For them the intersection must know that the Surfaces lie on each other. It knows this in two ways and searches otherwise:
 
@@ -45,7 +45,6 @@ Which pairs are one map (`Surface::equals_within_over` in `pm-geometry`):
 | Pair | One map where |
 |---|---|
 | equal values of any kind | always |
-| a straight Surface (`StraightSurface`) over a range inside its box | as its base |
 | two NURBS Surfaces | they are the same map within the tolerance over all their parameters (`Surface::coincidence`, `Same`) |
 | two lofts | one blend, and each section one piece of a Curve or one point over the range in u of its side; a section run straight on beyond the ends of a range (`LoftSurface::straight_beyond`) is its piece between those ends |
 | two offset Surfaces | distances within the tolerance, and bases that are one map over the ranges exactly |
@@ -81,11 +80,11 @@ Measured with regions of one Surface Sketch on a Face of each kind, each raised 
 
 ## Cost
 
-O(1) per pair for equal values, for straight Surfaces and for pairs without a rule. For two lofts, a comparison of the pieces per section. For two NURBS Surfaces, that of `Surface::coincidence` (some evaluations, then the Bernstein pieces of both). For a periodic direction, the periods at which the ranges meet. Per rim the parameter line of the first Surface, per corner one evaluation. Each pair this decides saves the search to its limit of pairs, which costs its subdivision at every level.
+O(1) per pair for equal values and for pairs without a rule. For two lofts, a comparison of the pieces per section. For two NURBS Surfaces, that of `Surface::coincidence` (some evaluations, then the Bernstein pieces of both). For a periodic direction, the periods at which the ranges meet. Per rim the parameter line of the first Surface, per corner one evaluation. Each pair this decides saves the search to its limit of pairs, which costs its subdivision at every level.
 
 ## Tests
 
-- `pm-geometry`, `coincidence::tests`: equal values of any kind against other kinds without a rule; two NURBS Surfaces within and beyond the tolerance; two continuations of one loft over ranges inside and beyond those they continue from; a straight Surface inside and beyond its box; offsets by distances within and beyond the tolerance, of bases one map exactly and only within the tolerance, and of continuations of one loft; a negative tolerance and an empty range.
+- `pm-geometry`, `coincidence::tests`: equal values of any kind against other kinds without a rule; two NURBS Surfaces within and beyond the tolerance; two continuations of one loft over ranges inside and beyond those they continue from; offsets by distances within and beyond the tolerance, of bases one map exactly and only within the tolerance, and of continuations of one loft; a negative tolerance and an empty range.
 - `pm-geometric-algorithms`, `surface_surface::tests`: two NURBS Surfaces and two offsets of one map lie on each other where their ranges overlap, have nothing in common apart, touch along the rim where the ranges touch, within the parameter resolution on either side and where one is a sliver inside the other, off the second Surface by the tolerance where they are one map within it and by nothing where exactly, and in the corner where they touch in both directions; ranges overlap and touch across a period, near-touches and slivers with and across a period, and touches at both ends at two multiples of it; two equal extrusions that the family of extrusions leaves to the search are one map.
 - `pm-operations`, `boolean_tests::slabs_whose_ends_lie_on_one_offset_surface_and_touch_along_a_rim_unite`: the smallest case of the Boolean, two thickened sheets on a saddle that touch along the rim of an octagonal hole; without the rule it fails at the limit of pairs.
 - `pm-features`, `surface_extrude_tests`: the cases of the table that failed before. Touch on the NURBS top and on the SubD cube, and split on the SubD cube, raised and sunk, each change as the region alone (`regions_of_one_sketch_on_a_spline_raised_one_after_the_other_change_the_volume_as_each_alone`); partly on the SubD cube raised and sunk, and wholly on the offset of the NURBS top raised, through the Boolean feature, each the Body with every region raised or sunk alone (`bodies_raised_from_overlapping_regions_on_a_spline_unite_or_subtract_as_all_raised_at_once`).

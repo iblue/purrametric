@@ -2232,7 +2232,7 @@ mod tests {
                 let lane = l.lanes().next().expect("a lane");
                 let e = lane.edge();
                 let probe = lane.pcurve().eval((e.t0() + e.t1()) / 2.0);
-                face.classify_against(region, probe) == Containment::Inside
+                face.try_classify_against(region, probe) == Some(Containment::Inside)
             })
             .map(|l| l.id())
             .collect()

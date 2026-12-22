@@ -90,7 +90,7 @@ fn check_bending(flat: &Flattening) {
         }
         // The patches stay joined along every join inside the main turn.
         for (j, join) in flat.joins().iter().enumerate() {
-            if flat.join_turn(j) != 0 {
+            if flat.join_turns[j] != 0 {
                 continue;
             }
             for t in part_bounds(0.0, 1.0, 4) {
@@ -191,7 +191,7 @@ fn a_ring_of_planes_and_half_cylinders_opens_at_the_join_where_the_main_turn_end
         .joins()
         .iter()
         .enumerate()
-        .find(|&(j, _)| flat.join_turn(j) != 0)
+        .find(|&(j, _)| flat.join_turns[j] != 0)
         .expect("a join where the main turn ends");
     let join = flat.joins()[j];
     let lane = |k: usize, t: f64| {
@@ -200,7 +200,7 @@ fn a_ring_of_planes_and_half_cylinders_opens_at_the_join_where_the_main_turn_end
         (p, lane.pcurve.eval(lane.range.0 + (lane.range.1 - lane.range.0) * t))
     };
     // The second side moved by R^k lies on the first.
-    let k = flat.join_turn(j);
+    let k = flat.join_turns[j];
     let pairs: Vec<_> = [0.1, 0.6]
         .iter()
         .map(|&t| {

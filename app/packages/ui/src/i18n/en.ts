@@ -2669,7 +2669,6 @@ export const en = {
   'measure.surface.loft': 'Lofted surface',
   'measure.surface.guidedLoft': 'Guided loft surface',
   'measure.surface.offset': 'Offset surface',
-  'measure.surface.straight': 'Extended surface',
   'measure.curve.line': 'Line',
   'measure.curve.circle': 'Circle',
   'measure.curve.ellipse': 'Ellipse',

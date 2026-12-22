@@ -1160,7 +1160,7 @@ fn quality() {
                 .map(|&track| halvings_to(&s, track, (0.0, 1.0), target, way, 0) as f64)
                 .collect();
             // The pieces per step after the halvings, 2ʰ, on average: what the budget of the nodes of a branch counts.
-            let pieces = counts.iter().map(|&h| pm_numerics::exp2(h)).sum::<f64>() / counts.len() as f64;
+            let pieces = counts.iter().map(|&h| pm_numerics::pow(2.0, h)).sum::<f64>() / counts.len() as f64;
             let (median, largest) = median_and_largest(counts).expect("pieces");
             format!("{median:.0}/{largest:.0} {pieces:.2}")
         };

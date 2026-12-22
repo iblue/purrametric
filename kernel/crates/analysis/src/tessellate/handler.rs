@@ -19,7 +19,6 @@ mod nurbs;
 mod offset;
 mod plane;
 mod sphere;
-mod straight;
 mod sweep;
 mod torus;
 
@@ -97,7 +96,6 @@ pub(crate) fn of<W: WithHandler>(surface: &Surface, then: W) -> W::Output {
         Surface::Sweep(_) => then.with(sweep::OnSweep::new(surface)),
         Surface::Loft(_) | Surface::GuidedLoft(_) => then.with(loft::OnLoft::new(surface)),
         Surface::Offset(offset) => then.with(offset::OnOffset::new(surface, offset)),
-        Surface::Straight(straight) => then.with(straight::OnStraight::new(surface, straight)),
     }
 }
 
@@ -267,7 +265,6 @@ pub(crate) fn has_lattice(surface: &Surface) -> bool {
     match surface {
         Surface::Sphere(_) | Surface::Torus(_) => true,
         Surface::Offset(offset) => has_lattice(offset.base()),
-        Surface::Straight(straight) => has_lattice(straight.base()),
         Surface::Plane(_)
         | Surface::Cylinder(_)
         | Surface::Cone(_)

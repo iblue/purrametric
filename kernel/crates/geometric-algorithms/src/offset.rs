@@ -677,18 +677,6 @@ fn within(pcurve: &PCurve, surface: &Surface, curve: Option<&Curve>, t: f64) -> 
     })
 }
 
-/// See [`crate::GeometricAlgorithmsPCurve::offset_on`].
-pub(crate) fn offset_on(
-    pcurve: &PCurve,
-    surface: &Surface,
-    t0: f64,
-    t1: f64,
-    distance: f64,
-) -> Result<(PCurve, f64), OffsetError> {
-    let (from, to) = (Foot { t: t0, distance }, Foot { t: t1, distance });
-    Offsets::new(pcurve, surface, t0, t1)?.curve(from, to, false)
-}
-
 /// See [`crate::GeometricAlgorithmsSurface::geodesic_curve`].
 pub(crate) fn geodesic_curve(
     surface: &Surface,
@@ -746,6 +734,18 @@ mod tests {
             worst = worst.max(surface.eval(at.x, at.y).dist(surface.eval(end.x, end.y)));
         }
         worst
+    }
+
+    /// The curve at `distance` from `pcurve` over [t0, t1], and its deviation.
+    fn offset_on(
+        pcurve: &PCurve,
+        surface: &Surface,
+        t0: f64,
+        t1: f64,
+        distance: f64,
+    ) -> Result<(PCurve, f64), OffsetError> {
+        let (from, to) = (Foot { t: t0, distance }, Foot { t: t1, distance });
+        Offsets::new(pcurve, surface, t0, t1)?.curve(from, to, false)
     }
 
     #[test]

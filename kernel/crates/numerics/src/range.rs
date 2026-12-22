@@ -44,27 +44,6 @@ pub enum Placement {
     Beyond,
 }
 
-/// The product of two bounds of which either may be infinite: 0 where a factor is exactly 0, otherwise `a · b` rounded
-/// to the nearest. A bound of 0 adds nothing, also against an infinite one, where the bare product would be NaN. A
-/// bound that must hold after the rounding is a product of [`crate::UpperBound`]s, which follows the same rule.
-///
-/// # Preconditions
-/// `a` and `b` are not NaN.
-///
-/// # Cost
-/// O(1), two comparisons.
-#[inline]
-pub fn product_of_bounds(a: f64, b: f64) -> f64 {
-    let zero = |bound: f64| {
-        compare_exact(
-            bound,
-            0.0,
-            "a bound as given: only exactly 0 adds nothing, any other is a product, also with an infinite one",
-        ) == Ordering::Equal
-    };
-    if zero(a) || zero(b) { 0.0 } else { a * b }
-}
-
 /// The pieces between consecutive `stops`, each a parameter with what stands there, as the stops at both ends of the
 /// piece; with a `period` also the piece from the last stop to the first one a period on, which closes the round of a
 /// closed curve. An open range gets its pieces before the first and after the last stop by stops at its ends.
@@ -514,7 +493,7 @@ impl Range {
     }
 
     /// The values of `factor · s` for s in the range, rounded outward. A zero factor gives exactly 0, also on an
-    /// unbounded range, and a zero end stays 0 against an infinite factor ([`product_of_bounds`]).
+    /// unbounded range, and a zero end stays 0 against an infinite factor.
     ///
     /// # Preconditions
     /// `factor` is not NaN.
@@ -545,7 +524,7 @@ impl Range {
     }
 
     /// The values of `a · b` for a in the range and b in `other`: the hull of the four products of the ends, each
-    /// rounded outward and a zero end 0 against an infinite one ([`product_of_bounds`]). The interval product of
+    /// rounded outward and a zero end 0 against an infinite one. The interval product of
     /// interval arithmetic, for bounds assembled from bounded factors, e.g. a coordinate of a rotating frame times a
     /// coordinate of a point in it.
     ///
@@ -1510,18 +1489,6 @@ mod tests {
     #[should_panic(expected = "exactly comparable quantities are numbers")]
     fn a_range_with_a_nan_end_is_a_bug() {
         let _ = Range::new(f64::NAN, 0.0);
-    }
-
-    #[test]
-    fn the_product_of_bounds_is_0_where_a_factor_is() {
-        let inf = f64::INFINITY;
-        assert_eq!(product_of_bounds(2.0, -3.0), -6.0);
-        assert_eq!(product_of_bounds(inf, 2.0), inf);
-        assert_eq!(product_of_bounds(-inf, 2.0), -inf);
-        for bound in [-inf, -1.5, 0.0, -0.0, 3.0, inf] {
-            assert_eq!(product_of_bounds(bound, 0.0), 0.0, "{bound}");
-            assert_eq!(product_of_bounds(0.0, bound), 0.0, "{bound}");
-        }
     }
 
     #[test]

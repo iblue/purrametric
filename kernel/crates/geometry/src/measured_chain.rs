@@ -215,50 +215,6 @@ impl MeasuredChain {
         place_at_arc(self.chain.pieces(), &self.lengths, share * self.total)
     }
 
-    /// The arc length from the start of the chain to the parameter `t` of the curve of piece `piece`, in the direction
-    /// of travel: the lengths of the pieces before it and the length of the piece from its start to `t`.
-    ///
-    /// # Parameters
-    /// - `piece`: the index of the piece.
-    /// - `t`: a parameter of its curve, in its range.
-    ///
-    /// # Errors
-    /// [`SolveError::NotConverged`] if the length does not converge ([`CurveEval::length`]).
-    ///
-    /// # Preconditions
-    /// `piece` is a piece of the chain.
-    ///
-    /// # Cost
-    /// One length of a part of the piece, a pass over the pieces before it.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Line, MeasuredChain};
-    /// use pm_numerics::Vec3;
-    ///
-    /// // A line of length 2, then one run backwards from 8 to 2: its parameter 5 lies 3 into it, 5 from the start.
-    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-    /// let chain = CurveChain::new(
-    ///     vec![
-    ///         ChainPiece::new(Curve::Line(Line::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X)), -2.0, 0.0, false),
-    ///         ChainPiece::new(line, 2.0, 8.0, true),
-    ///     ],
-    ///     false,
-    /// );
-    /// let measured = MeasuredChain::new(&chain).expect("lines");
-    /// assert!((measured.arc_at(1, 5.0).expect("a line") - 5.0).abs() < 1e-12);
-    /// ```
-    pub fn arc_at(&self, piece: usize, t: f64) -> Result<f64, SolveError> {
-        let before: f64 = self.lengths[..piece].iter().sum();
-        let p = &self.chain.pieces()[piece];
-        let within = if p.reversed {
-            p.curve.length(t, p.t1)?
-        } else {
-            p.curve.length(p.t0, t)?
-        };
-        Ok(before + within)
-    }
-
     /// Where the chain lies over the range of arc length `arcs`, and which way it runs there: a box that holds every
     /// point of it, and the ranges of the coordinates of the unit tangent in the direction of travel.
     ///

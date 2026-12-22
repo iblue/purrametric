@@ -1178,12 +1178,9 @@ impl Writer {
                     .filter(|nurbs| within_knots(nurbs.u_knots(), region.min.x, region.max.x, speed))
                     .map(|nurbs| (Surface::Nurbs(Arc::new(nurbs)), true))
             }
-            Surface::Blend(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => None,
+            Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+                None
+            }
         };
         if let Some(written) = exact {
             self.exact_faces += 1;
@@ -1253,8 +1250,7 @@ impl Writer {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => unreachable!("a planned surface is analytic or a B-spline"),
+            | Surface::Offset(_) => unreachable!("a planned surface is analytic or a B-spline"),
         }
     }
 

@@ -82,8 +82,8 @@ impl From<ArrangementError> for KnitError {
             ArrangementError::BelowMinimumSize(a, b) => KnitError::BelowMinimumSize(a, b),
             ArrangementError::SeamedRing(edge) => KnitError::SeamedRing(edge),
             ArrangementError::NotManifold(edges) => KnitError::NonManifold(edges),
-            ArrangementError::NoRing(face) | ArrangementError::PinchedLoop(face) => {
-                unreachable!("knitting refuses what would be imprinted into a face and reroutes none, {face:?}")
+            ArrangementError::NoRing(face) => {
+                unreachable!("knitting refuses what would be imprinted into a face, {face:?}")
             }
         }
     }
@@ -127,7 +127,7 @@ fn crossings<'a>(world: &'a World, table: &'a Table) -> impl Iterator<Item = (Fa
     let on_each_other = table.coincident.iter().map(|pair| (pair.faces[0], pair.faces[1]));
     let touching = table.touches.iter().map(|touch| (touch.faces[0], touch.faces[1]));
     let face_of = move |carrier: Carrier| match carrier {
-        Carrier::OnFace(face, _) | Carrier::Beyond(face, _) => Some(face),
+        Carrier::OnFace(face, _) => Some(face),
         Carrier::OnEdge(edge, _) => world.edge(edge).faces().next().map(|f| f.id()),
         Carrier::OnVertex(vertex) => world.vertex(vertex).faces().next().map(|f| f.id()),
         Carrier::OnCut(..) => None,
@@ -171,7 +171,6 @@ fn participants(world: &World, sheets: &[BodyId]) -> Participants {
             faces: world.body(sheet).faces().map(|f| f.id()).collect(),
             imprint: Imprint::Faces,
             embedded: true,
-            continued: Vec::new(),
         })
         .collect();
     Participants::new(world, specs)

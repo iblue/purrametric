@@ -1029,7 +1029,7 @@ pub(super) fn extrusion_and_plane() -> Flattening {
 #[test]
 fn a_computed_development_joins_a_plane_within_the_resolution() {
     let flat = extrusion_and_plane();
-    assert!(!flat.development(0).is_closed_form());
+    assert!(flat.development(0).grid().is_some());
     // The two images of the join agree within the sum of the resolutions of its sides.
     for i in 0..=10 {
         let t = i as f64 / 10.0;
@@ -1615,7 +1615,7 @@ fn the_turn_across_a_join_is_zero_inside_the_main_turn_and_one_where_it_ends() {
         },
     )
     .expect("a flattening");
-    let turns = [flat.join_turn(0), flat.join_turn(1)];
+    let turns = [flat.join_turns[0], flat.join_turns[1]];
     assert_eq!(turns.iter().filter(|&&k| k == 0).count(), 1, "{turns:?}");
     let closing = turns.iter().position(|&k| k != 0).expect("one join closes the band");
     let k = turns[closing];
@@ -1630,7 +1630,7 @@ fn the_turn_across_a_join_is_zero_inside_the_main_turn_and_one_where_it_ends() {
     // Around a point the ring of squares comes back: no join ends the main turn.
     let (patches, joins) = squares(fourth_square(true), true);
     let around = Flattening::new(patches, joins, origin_in_first()).expect("a ring around an inner vertex");
-    assert!((0..around.joins().len()).all(|j| around.join_turn(j) == 0));
+    assert!((0..around.joins().len()).all(|j| around.join_turns[j] == 0));
 }
 
 #[test]

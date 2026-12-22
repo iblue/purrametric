@@ -689,11 +689,6 @@ impl Development {
             Development::Plane | Development::Strip { .. } | Development::Sector { .. } => None,
         }
     }
-
-    /// True for the closed forms: a plane, a strip and a sector.
-    pub fn is_closed_form(&self) -> bool {
-        !matches!(self, Development::Computed(_) | Development::Strained(_))
-    }
 }
 
 /// The development of a surface computed on a grid, as the module describes: the map on its grid, a [`GridMap`].

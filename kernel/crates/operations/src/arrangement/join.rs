@@ -1170,7 +1170,6 @@ mod tests {
             root: BTreeMap::new(),
             group_vertex: vec![BTreeMap::new()],
             lonely: BTreeMap::new(),
-            beyond: Vec::new(),
         };
         let mut by_copy = world.clone();
         let bound = CopyJoin::between(&by_copy, [first, second], false).expect("two opposite Lanes");

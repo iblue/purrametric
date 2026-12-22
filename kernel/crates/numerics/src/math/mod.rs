@@ -37,7 +37,7 @@ mod root;
 mod tables;
 mod trigonometric;
 
-pub use exponential::{asinh, exp, exp2, ln, log2, log10, pow};
+pub use exponential::{asinh, exp, ln, log2, log10, pow};
 pub use inverse::{ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, acos, asin, atan, atan2};
 pub use root::{cbrt, sqrt};
 pub use trigonometric::{

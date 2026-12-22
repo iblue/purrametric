@@ -84,7 +84,6 @@ impl From<ArrangementError> for PipeCutError {
             ArrangementError::NotManifold(edges) => {
                 unreachable!("a pipe cut joins nothing, so no fans are separated, {edges:?}")
             }
-            ArrangementError::PinchedLoop(face) => unreachable!("a pipe cut reroutes no Face, {face:?}"),
         }
     }
 }
@@ -189,13 +188,11 @@ fn cut_body(
                 faces,
                 imprint: Imprint::Faces,
                 embedded: true,
-                continued: Vec::new(),
             },
             ParticipantSpec {
                 faces: zone.sources.keys().copied().collect(),
                 imprint: Imprint::EdgesOnly,
                 embedded: false,
-                continued: Vec::new(),
             },
         ],
     );

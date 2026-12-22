@@ -62,7 +62,7 @@ pub(crate) fn section(face: FaceRef<'_>, plane: &Plane) -> Result<Vec<FaceSectio
     let mut sections = Vec::new();
     for (i, branch) in x.branches.iter().enumerate() {
         // Inside the face; outside it, or along its boundary, nothing of the cut.
-        if let Some(Some([false])) = piece_class([(face, &branch.pcurve_a, false)], (branch.t0, branch.t1)) {
+        if piece_class([(face, &branch.pcurve_a)], (branch.t0, branch.t1)) == Some(true) {
             kept[i] = true;
             sections.push(FaceSection {
                 curve: branch.curve.clone(),

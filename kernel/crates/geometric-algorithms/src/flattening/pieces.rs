@@ -459,7 +459,7 @@ impl Flattening {
 
     /// The power of R that takes the image of the lane of patch `f` along the edge of `lane` (the lane itself, or the
     /// other side of its join) under Φ_f onto a part of a curve that the power `turn` takes the image of `lane` onto:
-    /// across a join, its turn in the layout ([`Flattening::join_turn`]) more or less.
+    /// across a join, its turn in the layout more or less.
     fn turn_on_side(&self, lane: (usize, usize, usize), turn: i32, f: usize) -> i32 {
         if lane.0 == f {
             return turn;

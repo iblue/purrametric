@@ -311,51 +311,12 @@ fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, 
 /// p₂. The values 1/6, 2/3 and 1/6 of the three cubic B-splines that do not vanish at a knot of a uniform knot vector
 /// stand at the ends (b₀ = (p₀ + 4 p₁ + p₂) / 6, b₃ = (p₁ + 4 p₂ + p₃) / 6), and the thirds at one third of the
 /// interval (b₁ = (2 p₁ + p₂) / 3, b₂ = (p₁ + 2 p₂) / 3). Every row sums to 1: the segment is affine in its points.
-///
-/// The one conversion of this kind: [`uniform_cubic_bezier`] applies it to a vector space, and a type of points that is
-/// no vector space (a list of weights) applies it itself.
 pub const UNIFORM_CUBIC_BEZIER_WEIGHTS: [[f64; 4]; 4] = [
     [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0, 0.0],
     [0.0, 2.0 / 3.0, 1.0 / 3.0, 0.0],
     [0.0, 1.0 / 3.0, 2.0 / 3.0, 0.0],
     [0.0, 1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0],
 ];
-
-/// The Bernstein coefficients of the segment of a uniform cubic B-spline with the control points `p`: the piece over
-/// the interval between the knots of the second and the third point, in the parameter of that interval over [0, 1].
-///
-/// The coefficients are b₀ = (p₀ + 4 p₁ + p₂) / 6, b₁ = (2 p₁ + p₂) / 3, b₂ = (p₁ + 2 p₂) / 3 and
-/// b₃ = (p₁ + 4 p₂ + p₃) / 6, the rows of [`UNIFORM_CUBIC_BEZIER_WEIGHTS`]. The special case of [`Segment::extracted`]
-/// for equal knot distances: the same values within the rounding, without a knot vector.
-///
-/// # Parameters
-/// - `p`: the four control points of the segment, in the order of the knots.
-///
-/// # Returns
-/// The four Bernstein coefficients.
-///
-/// # Cost
-/// 16 multiplications and 12 additions of `P`, no allocation.
-///
-/// # Examples
-/// ```
-/// use pm_geometry::uniform_cubic_bezier;
-///
-/// // Control points on a line at equal distances: the segment is that line at equal distances, so the
-/// // coefficients are the points 1.5, 2, 2.5 … of it: from the knot at 2 to the knot at 3.
-/// let b = uniform_cubic_bezier(&[1.0, 2.0, 3.0, 4.0]);
-/// let expected = [2.0, 2.0 + 1.0 / 3.0, 2.0 + 2.0 / 3.0, 3.0];
-/// for (got, want) in b.iter().zip(expected) {
-///     assert!((got - want).abs() < 1e-15);
-/// }
-/// ```
-pub fn uniform_cubic_bezier<P: VectorSpace>(p: &[P; 4]) -> [P; 4] {
-    UNIFORM_CUBIC_BEZIER_WEIGHTS.map(|row| {
-        row.iter()
-            .zip(p)
-            .fold(P::ZERO, |sum, (&weight, &point)| sum + point * weight)
-    })
-}
 
 /// A piece of a curve in Bernstein form over [t0, t1]; P is `Vec3` or `Vec2`.
 ///
@@ -3067,6 +3028,11 @@ mod tests {
         std::array::from_fn(|i| Vec3::new(i as f64, ((i * i) % 5) as f64, ((3 * i) % 7) as f64 * 0.5))
     }
 
+    /// The Bernstein coefficients of the segment of a uniform cubic B-spline with the control points `p`.
+    fn uniform_cubic_bezier(p: &[Vec3; 4]) -> [Vec3; 4] {
+        UNIFORM_CUBIC_BEZIER_WEIGHTS.map(|row| row.iter().zip(p).fold(Vec3::ZERO, |sum, (&w, &q)| sum + q * w))
+    }
+
     #[test]
     fn the_uniform_cubic_segment_is_the_extraction_from_uniform_knots() {
         let knots = KnotVector::new(
@@ -3085,18 +3051,9 @@ mod tests {
     }
 
     #[test]
-    fn the_rows_of_the_uniform_cubic_weights_sum_to_one_and_are_the_function() {
+    fn the_rows_of_the_uniform_cubic_weights_sum_to_one() {
         for row in UNIFORM_CUBIC_BEZIER_WEIGHTS {
             assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-15);
-        }
-        // The function is the weights applied to the points: the unit vectors pick the columns.
-        for i in 0..4 {
-            let mut unit = [0.0; 4];
-            unit[i] = 1.0;
-            let column = uniform_cubic_bezier(&unit);
-            for j in 0..4 {
-                assert_eq!(column[j], UNIFORM_CUBIC_BEZIER_WEIGHTS[j][i]);
-            }
         }
     }
 

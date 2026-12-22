@@ -51,22 +51,9 @@ pub fn pair_tolerance(a: f64, b: f64) -> f64 {
 /// The range in space of the search is the common part of the boxes of both faces, each grown by the tolerance; if
 /// that is empty, the box of the points `through` grown by the tolerance.
 pub(crate) fn search_region(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints, tol: f64) -> Option<SearchRegion> {
-    search_region_over([a, b], [None, None], hints, tol)
-}
-
-/// [`search_region`] where a face of `faces` may be asked over a range of its own (`ranges`, see
-/// [`crate::FaceAlgorithmsFaceRef::intersect_over`]): in its parameter plane that range, in space the box of its surface
-/// over it.
-fn search_region_over(
-    [a, b]: [FaceRef<'_>; 2],
-    ranges: [Option<Box2>; 2],
-    hints: &Hints,
-    tol: f64,
-) -> Option<SearchRegion> {
     // The range of each face once: it costs the layout of its loops, and its box in space is that of the surface over
     // it ([`OrientedFaceRef::space_box`]).
-    let uv_a = ranges[0].unwrap_or_else(|| a.uv_box());
-    let uv_b = ranges[1].unwrap_or_else(|| b.uv_box());
+    let (uv_a, uv_b) = (a.uv_box(), b.uv_box());
     let space = a
         .surface()
         .bounding_box(uv_a)
@@ -86,20 +73,11 @@ fn search_region_over(
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`]: the intersection of the surfaces over the region of
 /// [`search_region`], its pieces kept by the faces.
 pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
-    intersect_over([a, b], [None, None], hints)
-}
-
-/// See [`crate::FaceAlgorithmsFaceRef::intersect_over`]; [`intersect`] is the case without ranges of their own.
-pub(crate) fn intersect_over(
-    [a, b]: [FaceRef<'_>; 2],
-    ranges: [Option<Box2>; 2],
-    hints: &Hints,
-) -> Result<FaceIntersection, IntersectionError> {
     Trace::span(Span::FaceIntersection, Module::FaceAlgorithms, || {
         Trace::count(Counter::FaceIntersections, 1);
         let known = &hints.known;
         let tol = tolerance(a, b);
-        let Some(region) = search_region_over([a, b], ranges, hints, tol) else {
+        let Some(region) = search_region(a, b, hints, tol) else {
             return Ok(FaceIntersection::default());
         };
         let x = a
@@ -109,7 +87,7 @@ pub(crate) fn intersect_over(
         // Per branch of the intersection of the surfaces, whether it is a piece of the faces.
         let mut kept = vec![false; x.branches.len()];
         for (i, branch) in x.branches.iter().enumerate() {
-            let piece = |known: Option<usize>, beyond: [bool; 2]| FacePiece {
+            let piece = |known: Option<usize>| FacePiece {
                 curve: branch.curve.clone(),
                 pcurve_a: branch.pcurve_a.clone(),
                 pcurve_b: branch.pcurve_b.clone(),
@@ -119,24 +97,20 @@ pub(crate) fn intersect_over(
                 contact: branch.contact,
                 deviation: branch.deviation,
                 known,
-                beyond,
             };
             // The intersection lists the known branches first, in their order.
             if i < known.len() {
-                pieces.push(piece(Some(i), [false; 2]));
+                pieces.push(piece(Some(i)));
                 kept[i] = true;
                 continue;
             }
-            let sides = [
-                (a, &branch.pcurve_a, ranges[0].is_some()),
-                (b, &branch.pcurve_b, ranges[1].is_some()),
-            ];
+            let sides = [(a, &branch.pcurve_a), (b, &branch.pcurve_b)];
             match piece_class(sides, (branch.t0, branch.t1)) {
-                Some(Some(beyond)) => {
-                    pieces.push(piece(None, beyond));
+                Some(true) => {
+                    pieces.push(piece(None));
                     kept[i] = true;
                 }
-                Some(None) => {}
+                Some(false) => {}
                 None if ends_at_hint(branch, &x.points) => {}
                 None => {
                     let middle = (branch.t0 + branch.t1) / 2.0;
@@ -144,9 +118,7 @@ pub(crate) fn intersect_over(
                 }
             }
         }
-        // A face asked over a range of its own decides nothing beside itself: a region there is a region of the search.
-        let faces = [ranges[0].is_none().then_some(a), ranges[1].is_none().then_some(b)];
-        settle_uncertain(&x, faces, tol, |i| kept[i])?;
+        settle_uncertain(&x, [Some(a), Some(b)], tol, |i| kept[i])?;
         Ok(FaceIntersection {
             uncertain: x.uncertain,
             ..in_both((a, b), pieces, x.points, tol)
@@ -261,37 +233,26 @@ fn in_both(
 const PIECE_PROBES: [f64; 5] = [0.5, 0.25, 0.75, 0.125, 0.875];
 
 /// Whether a piece of the intersection curve of the surfaces of faces, which `sides` give by their curves on the
-/// faces and whether the face is continued, over the range `(t0, t1)`, lies in all of them: at the first of
-/// [`PIECE_PROBES`] that lies on the boundary of none of the faces (or outside one), kept if inside all, with per face
-/// whether it lies beyond it; dropped (`Some(None)`) if outside one. A face that is continued keeps a piece outside
-/// it too, beyond it. Empty if every probe lies on the boundary of a face: the piece runs along it.
+/// faces, over the range `(t0, t1)`, lies in all of them: at the first of [`PIECE_PROBES`] that lies on the boundary
+/// of none of the faces (or outside one), true if inside all and false if outside one. Empty if every probe lies on
+/// the boundary of a face: the piece runs along it.
 ///
 /// # Parameters
-/// - `sides`: per face the face, the curve of the piece on its surface, and whether it is continued.
+/// - `sides`: per face the face and the curve of the piece on its surface.
 /// - `(t0, t1)`: the range of the piece, in the parameter of the curves.
 ///
 /// # Cost
 /// Per probe tried a classification in each face; one for a piece clearly inside or outside.
-pub(crate) fn piece_class<const N: usize>(
-    sides: [(FaceRef<'_>, &PCurve, bool); N],
-    (t0, t1): (f64, f64),
-) -> Option<Option<[bool; N]>> {
+pub(crate) fn piece_class<const N: usize>(sides: [(FaceRef<'_>, &PCurve); N], (t0, t1): (f64, f64)) -> Option<bool> {
     PIECE_PROBES.iter().find_map(|&f| {
         let t = t0 + (t1 - t0) * f;
-        let classes = sides.map(|(face, pcurve, _)| classify(face, pcurve.eval(t)));
-        let outside = classes.map(|c| c == Containment::Outside);
-        // Outside a face that is not continued drops the piece, whatever the other probe says.
-        if sides
-            .iter()
-            .zip(outside)
-            .any(|((_, _, continued), outside)| outside && !continued)
-        {
-            return Some(None);
+        let classes = sides.map(|(face, pcurve)| classify(face, pcurve.eval(t)));
+        // Outside one face drops the piece, whatever the other probe says.
+        if classes.contains(&Containment::Outside) {
+            return Some(false);
         }
-        if classes.iter().any(|c| matches!(c, Containment::Boundary(..))) {
-            return None;
-        }
-        Some(Some(outside))
+        let on_boundary = classes.iter().any(|c| matches!(c, Containment::Boundary(..)));
+        (!on_boundary).then_some(true)
     })
 }
 

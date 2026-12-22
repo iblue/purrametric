@@ -141,7 +141,7 @@ A step is the ruled Surface between the two images of its Edge, at a Face at res
 
 ### Reused functions
 
-`Offsets`, `GeometricAlgorithmsPCurve::offset_on`, `GeometricAlgorithmsSurface::geodesic_curve`, `GeometricAlgorithmsCurve::continued_pcurve`, `FaceAlgorithmsVertexRef::joint`, `GeometricAlgorithmsPCurve::intersect_pcurve`, `GeometricAlgorithmsCurve::max_distance_to_piece`, `OperationsWorld::split_edges`, `OperationsWorld::imprint_face`, `OperationsWorld::local_operation` with its images, the namer of `pm-features`.
+`Offsets`, `GeometricAlgorithmsPCurve::offsets_on`, `GeometricAlgorithmsSurface::geodesic_curve`, `GeometricAlgorithmsCurve::continued_pcurve`, `FaceAlgorithmsVertexRef::joint`, `GeometricAlgorithmsPCurve::intersect_pcurve`, `GeometricAlgorithmsCurve::max_distance_to_piece`, `OperationsWorld::split_edges`, `OperationsWorld::imprint_face`, `OperationsWorld::local_operation` with its images, the namer of `pm-features`.
 
 ### New functions and changes
 

@@ -8,10 +8,6 @@
 //! planned for the faces before they are inserted: the boolean refuses a sheet tool whose cut edges end inside a face
 //! of a solid target.
 //!
-//! Beside the imprint, stamping has its second operation for a face that is continued: a cut piece beyond such a face
-//! becomes an edge without a lane there ([`Stamped::beyond`]), and [`Stamped::reroute`] replaces a run of lanes of the
-//! face by a path of such edges, so that the face grows up to them. Which run and which path, the operation decides.
-//!
 //! A participant stamped [`Imprint::EdgesOnly`] keeps its faces as they are: its edges are split where events lie on
 //! them, and it gets vertices only there, so that none is left without edges. The edges stamped into another
 //! participant have no counterpart on it; they are `lonely`, and each keeps what it lies on there ([`Against`]). So do
@@ -24,11 +20,11 @@ use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::Contact;
 use pm_geometry::{Curve, CurveEval, PCurve, representative_in};
 use pm_numerics::compare_exact;
-use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneSpec, VertexId, World};
+use pm_topology::{EdgeId, FaceId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
 use crate::OperationsWorld;
-use crate::arrangement::table::{Carrier, Placement, SectionPartner, Table};
+use crate::arrangement::table::{Carrier, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, Imprint, ParticipantId, Participants, face_names, inconsistent, names_at};
 use crate::imprint::{EdgeSplit, FreeNet, ImprintEdge, NoRing, try_imprint_face};
 
@@ -86,86 +82,9 @@ pub(crate) struct Stamped {
     /// with what it lies on there: the cut edges stamped into the participant and the pieces of its own edges that lie
     /// on a face of the other. Not joined.
     pub(crate) lonely: BTreeMap<EdgeId, Against>,
-    /// The edges of cut pieces beyond a continued face, without lanes ([`Placement::Beyond`]): what the face may be
-    /// rerouted along ([`Stamped::reroute`]).
-    pub(crate) beyond: Vec<BeyondEdge>,
-}
-
-/// An edge of a cut piece on the continuation of a continued face beyond its loops.
-///
-/// Invariant: `edge` has no lane in a face of `face` (it lies outside it); `pcurve` is its curve on the surface of
-/// `face`, in the parameter of its curve. Established by [`Stamping::plan`].
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BeyondEdge {
-    /// The continued face, as it was before stamping.
-    pub(crate) face: FaceId,
-    pub(crate) edge: EdgeId,
-    pub(crate) pcurve: PCurve,
 }
 
 impl Stamped {
-    /// The other half of the stamping beside the imprint: the run of lanes of `face` from `run[0]` to `run[1]`
-    /// (both included, cyclic, in one loop) replaced by `path`, edges beyond the face it comes from
-    /// ([`Stamped::beyond`]) in the direction each is run, from the start vertex of the run to its end vertex: the face
-    /// grows over the cell between the run and the path. Which run and which path, the operation decides; the lanes of
-    /// the run leave their edges, and the faces on their other side are the operation's to rebuild. The loop is aligned
-    /// again after ([`crate::imprint::align_loops`]).
-    ///
-    /// # Preconditions
-    /// `run` lies in one loop of `face`, a face of a participant; `path` is not empty, every edge of it a beyond edge
-    /// of the face `face` comes from ([`Stamped::root`]), and chained from the start of `run[0]` to the end of `run[1]`.
-    ///
-    /// # Errors
-    /// [`ArrangementError::PinchedLoop`] where the new loop passes a vertex twice: the cell between run and path
-    /// touches the rest of the face there, and a loop of one face cannot hold it. The world is rerouted all the same;
-    /// the operation gives it up as on any failure.
-    ///
-    /// # Cost
-    /// A search through the beyond edges per edge of the path; O(lanes of the loop) for the reroute and the check, an
-    /// alignment of the loops of the face.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "its first caller is the sewing of a blend on the arrangement, stage 3 of the design"
-        )
-    )]
-    pub(crate) fn reroute(
-        &self,
-        world: &mut World,
-        face: FaceId,
-        run: [LaneId; 2],
-        path: &[(EdgeId, Direction)],
-    ) -> Result<(), ArrangementError> {
-        let root = self.root.get(&face).copied().unwrap_or(face);
-        let lanes: Vec<LaneSpec> = path
-            .iter()
-            .map(|&(edge, direction)| {
-                let beyond = self.beyond.iter().find(|b| b.edge == edge && b.face == root);
-                let beyond = beyond.unwrap_or_else(|| {
-                    inconsistent(
-                        face_names(world, [face]),
-                        format!("the edge {edge:?} of a path lies beyond no face {root:?} is rerouted along"),
-                    )
-                });
-                LaneSpec {
-                    edge,
-                    direction,
-                    pcurve: beyond.pcurve.clone(),
-                }
-            })
-            .collect();
-        world.reroute_loop(face, run[0], run[1], lanes);
-        crate::imprint::align_loops(world, face);
-        for l in world.face(face).loops() {
-            let mut seen = BTreeSet::new();
-            if !l.lanes().filter_map(|x| x.start_vertex()).all(|v| seen.insert(v.id())) {
-                return Err(ArrangementError::PinchedLoop(face));
-            }
-        }
-        Ok(())
-    }
-
     /// The edges that still exist at the cut edges and their counterparts, and at the vertices of the groups: what
     /// stamping created or changed.
     ///
@@ -254,7 +173,6 @@ impl Stamping {
                     .collect(),
                 group_vertex,
                 lonely: BTreeMap::new(),
-                beyond: Vec::new(),
             };
             let mut imprints: Vec<BTreeMap<FaceId, Vec<ImprintEdge>>> = vec![BTreeMap::new(); participants.list.len()];
             for piece in table.pieces.iter().filter(|p| p.imprinted) {
@@ -285,17 +203,10 @@ impl Stamping {
                     );
                     *slot = Some(edge);
                     let pcurve = piece.pcurves[side].clone();
-                    match piece.placement[side] {
-                        Placement::Inside => imprints[of]
-                            .entry(piece.faces[side])
-                            .or_default()
-                            .push(ImprintEdge { edge, pcurve }),
-                        Placement::Beyond => stamped.beyond.push(BeyondEdge {
-                            face: piece.faces[side],
-                            edge,
-                            pcurve,
-                        }),
-                    }
+                    imprints[of]
+                        .entry(piece.faces[side])
+                        .or_default()
+                        .push(ImprintEdge { edge, pcurve });
                 }
                 match created {
                     [Some(a), Some(b)] => stamped.pairs.push(EdgePair {

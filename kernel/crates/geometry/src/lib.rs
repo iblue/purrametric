@@ -125,7 +125,6 @@ mod sphere;
 mod spline_data;
 mod spline_map;
 mod square_map;
-mod straight_surface;
 mod surface;
 mod surface_curve;
 mod surface_graph;
@@ -149,9 +148,7 @@ pub mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
-pub use bernstein::{
-    PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS, uniform_cubic_bezier,
-};
+pub use bernstein::{PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS};
 pub use blend::{
     BallCurve, BallSize, BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law,
     MIN_CHORD_WIDTH, NormalSide, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
@@ -253,7 +250,6 @@ pub use spline_data::{
 };
 pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
 pub use square_map::{SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point};
-pub use straight_surface::StraightSurface;
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
 pub use surface_graph::{GraphHeights, SurfaceGraph};

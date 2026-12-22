@@ -39,7 +39,7 @@ pub const ISOLATION_MAX_PARTS: usize = 65_536;
 /// An interval [t0, t1] of the parameter with the values f0 = f(t0) and f1 = f(t1) of the function there, so that the
 /// caller need not evaluate the ends again.
 ///
-/// Invariant: t0 < t1. Established by [`Lipschitz::isolate`].
+/// Invariant: t0 < t1. Established by [`Lipschitz::isolate_curved`].
 ///
 /// # Cost
 /// 32 bytes, `Copy`.
@@ -55,8 +55,8 @@ pub struct Enclosure {
     pub f1: f64,
 }
 
-/// A place where a function may vanish, as [`Lipschitz::isolate`] leaves it: an interval that the Lipschitz constant
-/// cannot exclude, made of leaves of the halving no wider than asked.
+/// A place where a function may vanish, as [`Lipschitz::isolate_curved`] leaves it: an interval that the Lipschitz
+/// constant cannot exclude, made of leaves of the halving no wider than asked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Isolated {
     /// f changes sign over the enclosure; `t` is the root in it, refined to the target.
@@ -213,11 +213,20 @@ impl Lipschitz {
     /// the leaf of the root cannot be excluded either and belong to the root. So a touch beside a root within one run,
     /// closer than the run is wide, is not reported.
     ///
+    /// With a bound M of |f″| as well, a part of half width h falls away by the smaller of L and |f′(m)| + M · h at its
+    /// middle m, the bound of |f′| on the part by the mean value theorem. Near a double zero the first test visits a
+    /// stretch that shrinks like the square root of the width of a part, and leaves as narrow as the resolution of a
+    /// level stand in a row there (a sinusoid that touches a level has a stretch of 10⁶ leaves within the resolution of
+    /// 10⁻¹³); the second excludes a part at a distance of a few widths from the zero, and a part on which f stays
+    /// within `target` by the same bound is a leaf whatever its width, so that a touch costs a few parts per level like
+    /// a root.
+    ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t.
     /// - `a`: the lower end of the interval.
     /// - `b`: the upper end of the interval.
     /// - `constant`: L, a bound of |f'| on [a, b]. A larger L costs evaluations, a smaller one can lose zeros.
+    /// - `curvature`: M, a bound of |f″| on [a, b], or infinite where none is known.
     /// - `width`: the width below which a part is no longer halved; it decides how close two places can lie and still
     ///   be told apart.
     /// - `target`: the size of |f| that counts as zero, in the unit of f; also how accurately `f` is evaluated.
@@ -227,10 +236,10 @@ impl Lipschitz {
     /// without changing sign.
     ///
     /// # Preconditions
-    /// a < b, both finite; f is finite on [a, b] and returns its value and its derivative (the derivative only serves
-    /// the refinement of roots); `constant` L ≥ 0 is a Lipschitz constant of f on [a, b] (not checked: a violation is
-    /// a bug of the caller, and zeros may be lost); `width` is wider than the parameter resolution at a and b, so
-    /// that every middle lies strictly inside its part; `target` ≥ 0.
+    /// a < b, both finite; f is finite on [a, b] and returns its value and its derivative; `constant` L ≥ 0 is a
+    /// Lipschitz constant of f on [a, b] (not checked: a violation is a bug of the caller, and zeros may be lost), and
+    /// `curvature` M ≥ 0 bounds |f″| there likewise; `width` is wider than the parameter resolution at a and b, so that
+    /// every middle lies strictly inside its part; `target` ≥ 0.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] where the refinement of a root does not converge (see [`Roots::find_in`]), which
@@ -240,11 +249,11 @@ impl Lipschitz {
     /// stretch by other means.
     ///
     /// # Cost
-    /// Two evaluations for the ends and one per part visited, plus those of the refinement per root, and one
-    /// allocation each for the stack and the result. A part at depth j has the width w_j = (b − a) / 2^j and is
-    /// visited only if its parent was not excluded, i.e. |f| ≤ L · w_j at the middle of the parent. Near a simple
-    /// zero with slope s that holds for about L / s parents per level; near a double zero within a stretch that
-    /// shrinks like the square root of w_j. So k places that cannot be excluded cost O(k · log₂((b − a) / `width`))
+    /// Two evaluations for the ends and one per part visited, plus those of the refinement per root, and one allocation
+    /// each for the stack and the result. A part at depth j has the width w_j = (b − a) / 2^j and is visited only if
+    /// its parent was not excluded, i.e. |f| ≤ L · w_j at the middle of the parent. Near a simple zero with slope s
+    /// that holds for about L / s parents per level; near a double zero without a bound M within a stretch that shrinks
+    /// like the square root of w_j. So k places that cannot be excluded cost O(k · log₂((b − a) / `width`))
     /// evaluations, with a factor that grows with the overestimate L / s; a function that stays far from zero is
     /// excluded after a few levels.
     ///
@@ -254,7 +263,7 @@ impl Lipschitz {
     ///
     /// // t² − 2 on [0, 2]: |f'| = |2t| ≤ 4, so L = 4 is a Lipschitz constant, and √2 is the one place.
     /// let f = |t: f64| (t * t - 2.0, 2.0 * t);
-    /// let places = Lipschitz::isolate(f, 0.0, 2.0, 4.0, 1e-3, 1e-9).expect("f is finite");
+    /// let places = Lipschitz::isolate_curved(f, 0.0, 2.0, (4.0, 2.0), 1e-3, 1e-9).expect("f is finite");
     /// assert_eq!(places.len(), 1);
     /// let Isolated::Root { t, .. } = places[0] else {
     ///     panic!("f changes sign at √2");
@@ -263,36 +272,9 @@ impl Lipschitz {
     ///
     /// // (t − 1)² touches zero at 1 without changing sign: a touch, not a root.
     /// let g = |t: f64| ((t - 1.0) * (t - 1.0), 2.0 * (t - 1.0));
-    /// let places = Lipschitz::isolate(g, 0.0, 2.0, 2.0, 1e-3, 1e-9).expect("g is finite");
+    /// let places = Lipschitz::isolate_curved(g, 0.0, 2.0, (2.0, 2.0), 1e-3, 1e-9).expect("g is finite");
     /// assert!(matches!(places[..], [Isolated::Touch(_)]));
     /// ```
-    pub fn isolate(
-        f: impl FnMut(f64) -> (f64, f64),
-        a: f64,
-        b: f64,
-        constant: f64,
-        width: f64,
-        target: f64,
-    ) -> Result<Vec<Isolated>, SolveError> {
-        Lipschitz::isolate_curved(f, a, b, (constant, f64::INFINITY), width, target)
-    }
-
-    /// [`Lipschitz::isolate`] with a bound of |f″| as well, `curvature` in (L, M): a part of half width h falls away by
-    /// the smaller of L and |f′(m)| + M · h at its middle m, the bound of |f′| on the part by the mean value theorem.
-    /// Near a double zero the first test visits a stretch that shrinks like the square root of the width of a part, and
-    /// leaves as narrow as the resolution of a level stand in a row there (a sinusoid that touches a level has a stretch
-    /// of 10⁶ leaves within the resolution of 10⁻¹³); the second excludes a part at a distance of a few widths from the
-    /// zero, and a part on which f stays within `target` by the same bound is a leaf whatever its width, so that a
-    /// touch costs a few parts per level like a root.
-    ///
-    /// # Preconditions
-    /// As for [`Lipschitz::isolate`]; f returns the derivative as well; M ≥ 0 bounds |f″| on [a, b], or is infinite.
-    ///
-    /// # Errors
-    /// As for [`Lipschitz::isolate`].
-    ///
-    /// # Cost
-    /// As for [`Lipschitz::isolate`], without the stretch about a double zero.
     pub fn isolate_curved(
         f: impl FnMut(f64) -> (f64, f64),
         a: f64,
@@ -304,7 +286,7 @@ impl Lipschitz {
         Lipschitz::isolate_parts(f, a, b, (constant, curvature), (width, target), |_, _| false)
     }
 
-    /// [`Lipschitz::isolate`] with a proof of monotonicity: `monotone(c, d)` is true where f is proven strictly
+    /// [`Lipschitz::isolate_curved`] with a proof of monotonicity: `monotone(c, d)` is true where f is proven strictly
     /// monotone over the part [c, d], so that it holds at most one zero. Such a part falls away where f lies beyond
     /// the target on one side at both its ends; otherwise it is halved down to the leaves as before, but of its halves
     /// only those whose ends do not lie beyond the target on one side, without a test of the Lipschitz rule or a
@@ -318,14 +300,14 @@ impl Lipschitz {
     /// is still halved down to the leaves, so that its root lies where the plain isolation puts it, within a leaf.
     ///
     /// # Preconditions
-    /// As for [`Lipschitz::isolate`]; `monotone` is true only where f is strictly monotone over the part.
+    /// As for [`Lipschitz::isolate_curved`]; `monotone` is true only where f is strictly monotone over the part.
     ///
     /// # Errors
-    /// As for [`Lipschitz::isolate`].
+    /// As for [`Lipschitz::isolate_curved`].
     ///
     /// # Cost
-    /// As for [`Lipschitz::isolate`] at most, with a call of `monotone` per part that is halved there; below a part
-    /// proven monotone one value of f per level.
+    /// As for [`Lipschitz::isolate_curved`] at most, with a call of `monotone` per part that is halved there; below a
+    /// part proven monotone one value of f per level.
     pub fn isolate_monotone(
         f: impl FnMut(f64) -> (f64, f64),
         a: f64,
@@ -533,11 +515,11 @@ impl Lipschitz {
     }
 }
 
-/// Leaves of [`Lipschitz::isolate`] that share their ends, whether f crosses zero within them, and the last sample of
-/// f outside the band of the target, with its parameter.
+/// Leaves of [`Lipschitz::isolate_curved`] that share their ends, whether f crosses zero within them, and the last
+/// sample of f outside the band of the target, with its parameter.
 ///
 /// Invariant: `enclosure` spans the leaves, with the values at its ends; `decided` is the last sample with
-/// |f| > target, in the order of t. Established by [`Lipschitz::isolate`].
+/// |f| > target, in the order of t. Established by [`Lipschitz::isolate_curved`].
 struct Run {
     enclosure: Enclosure,
     crossed: bool,
@@ -598,13 +580,25 @@ mod tests {
     use super::*;
     use crate::math::{cos, sin, sqrt};
 
+    /// The isolation without a bound of |f″|.
+    fn isolate(
+        f: impl FnMut(f64) -> (f64, f64),
+        a: f64,
+        b: f64,
+        constant: f64,
+        width: f64,
+        target: f64,
+    ) -> Result<Vec<Isolated>, SolveError> {
+        Lipschitz::isolate_curved(f, a, b, (constant, f64::INFINITY), width, target)
+    }
+
     #[test]
     fn a_zero_at_a_middle_of_the_halving_is_found_where_f_runs_at_its_lipschitz_bound() {
         // f = x − 1/2 on [0, 1] with L = 1 exactly: the zero is the first middle, and every cell beside it has
         // |f(middle)| = L · h up to rounding. With an accuracy the cells are kept and the root found; without one it
         // may be lost on both sides, which this test does not assert (rounding decides).
         let f = |x: f64| (x - 0.5, 1.0);
-        let found = Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-3, 1e-12).expect("converges");
+        let found = isolate(f, 0.0, 1.0, 1.0, 1e-3, 1e-12).expect("converges");
         let roots: Vec<f64> = found
             .iter()
             .filter_map(|p| match p {
@@ -616,7 +610,7 @@ mod tests {
         assert!((roots[0] - 0.5).abs() < 1e-12, "{found:?}");
         // The same with a quarter of a period of a sinusoid at its steepest: sin x on [0, 2π] against the level 0 at
         // π, the middle of the halving, with L = 1.
-        let found = Lipschitz::isolate(|x| (sin(x), cos(x)), 0.0, 2.0 * PI, 1.0, 1e-3, 1e-12).expect("converges");
+        let found = isolate(|x| (sin(x), cos(x)), 0.0, 2.0 * PI, 1.0, 1e-3, 1e-12).expect("converges");
         let roots: Vec<f64> = found
             .iter()
             .filter_map(|p| match p {
@@ -632,11 +626,11 @@ mod tests {
     fn noise_within_the_target_is_a_touch_and_a_crossing_through_it_one_root() {
         // |f| ≤ 1e-14 everywhere, flipping its sign a thousand times: a zero to a target of 1e-12, one touch.
         let noise = |x: f64| (1e-14 * sin(1000.0 * x), 1e-11 * cos(1000.0 * x));
-        let found = Lipschitz::isolate(noise, 0.0, 1.0, 1e-11, 1e-3, 1e-12).expect("converges");
+        let found = isolate(noise, 0.0, 1.0, 1e-11, 1e-3, 1e-12).expect("converges");
         assert!(found.len() == 1 && matches!(found[0], Isolated::Touch(_)), "{found:?}");
         // A line through the noise crosses once.
         let crossing = |x: f64| (x - 0.5 + 1e-14 * sin(1000.0 * x), 1.0 + 1e-11 * cos(1000.0 * x));
-        let found = Lipschitz::isolate(crossing, 0.0, 1.0, 1.0 + 1e-11, 1e-3, 1e-12).expect("converges");
+        let found = isolate(crossing, 0.0, 1.0, 1.0 + 1e-11, 1e-3, 1e-12).expect("converges");
         let roots: Vec<f64> = found
             .iter()
             .filter_map(|p| match p {
@@ -762,7 +756,7 @@ mod tests {
             visits.set(visits.get() + 1);
             (0.01 * (x - 0.3), 0.01)
         };
-        let plain = Lipschitz::isolate(shallow, 0.0, 1.0, 1.0, 1e-6, 1e-12).expect("converges");
+        let plain = isolate(shallow, 0.0, 1.0, 1.0, 1e-6, 1e-12).expect("converges");
         let plain_visits = visits.replace(0);
         let proven =
             Lipschitz::isolate_monotone(shallow, 0.0, 1.0, (1.0, 1e-6, 1e-12), |_, _| true).expect("converges");
@@ -782,7 +776,7 @@ mod tests {
         // out its vertex at 0.5, the same roots either way.
         let parabola = |x: f64| ((x - 0.5) * (x - 0.5) - 0.01, 2.0 * (x - 0.5));
         let beside = |c: f64, d: f64| d <= 0.5 || c >= 0.5;
-        let plain = Lipschitz::isolate(parabola, 0.0, 1.0, 1.0, 1e-6, 1e-12).expect("converges");
+        let plain = isolate(parabola, 0.0, 1.0, 1.0, 1e-6, 1e-12).expect("converges");
         let proven = Lipschitz::isolate_monotone(parabola, 0.0, 1.0, (1.0, 1e-6, 1e-12), beside).expect("converges");
         let (a, b) = (places(&plain), places(&proven));
         assert_eq!(
@@ -814,7 +808,7 @@ mod tests {
             pm_trace::TraceLevel::Spans,
             "isolation".to_string(),
             pm_trace::monotonic_clock,
-            || Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-6, 1e-13),
+            || isolate(f, 0.0, 1.0, 1.0, 1e-6, 1e-13),
         );
         assert_eq!(result, Err(SolveError::NotConverged));
         assert!(visits <= ISOLATION_MAX_PARTS + 2, "{visits}");
@@ -829,7 +823,7 @@ mod tests {
     #[test]
     fn a_bound_of_the_second_derivative_finds_the_same_roots() {
         let f = |t: f64| (sin(t), cos(t));
-        let plain = Lipschitz::isolate(f, 0.5, 7.0, 1.0, 1e-3, 1e-12).expect("converges");
+        let plain = isolate(f, 0.5, 7.0, 1.0, 1e-3, 1e-12).expect("converges");
         let curved = Lipschitz::isolate_curved(f, 0.5, 7.0, (1.0, 1.0), 1e-3, 1e-12).expect("converges");
         assert_eq!(roots_of(&plain), roots_of(&curved));
     }
@@ -853,8 +847,7 @@ mod tests {
     fn finds_every_simple_root_of_a_polynomial_and_nothing_else() {
         let roots = [0.1, 0.3, 0.7, -2.0];
         let c = with_roots(&roots);
-        let found =
-            Lipschitz::isolate(|x| horner(&c, x), 0.0, 1.0, lipschitz_of(&c, 1.0), 1e-3, 1e-15).expect("converges");
+        let found = isolate(|x| horner(&c, x), 0.0, 1.0, lipschitz_of(&c, 1.0), 1e-3, 1e-15).expect("converges");
         let t = roots_of(&found);
         assert_eq!(t.len(), 3, "{found:?}");
         assert!(touches_of(&found).is_empty(), "{found:?}");
@@ -872,7 +865,7 @@ mod tests {
         // (x − 0.5)² (x + 1), evaluated as the product: never negative on [0, 1], so no change of sign anywhere.
         let f = |x: f64| ((x - 0.5) * (x - 0.5) * (x + 1.0), (x - 0.5) * (3.0 * x + 1.5));
         let constant = 2.0;
-        let found = Lipschitz::isolate(f, 0.0, 1.0, constant, 1e-6, 0.0).expect("converges");
+        let found = isolate(f, 0.0, 1.0, constant, 1e-6, 0.0).expect("converges");
         assert_eq!(found.len(), 1, "{found:?}");
         let Isolated::Touch(e) = found[0] else {
             panic!("a touch, got {found:?}");
@@ -890,11 +883,10 @@ mod tests {
         let f = |lift: f64| move |x: f64| ((x - 0.5) * (x - 0.5) + lift, 2.0 * (x - 0.5));
         // Every leaf is at most `width` wide, so its reach is at most width / 2: a minimum above L · width / 2 is
         // excluded at the latest at the leaves.
-        let high =
-            Lipschitz::isolate(f(1.01 * constant * width / 2.0), 0.0, 1.0, constant, width, 0.0).expect("converges");
+        let high = isolate(f(1.01 * constant * width / 2.0), 0.0, 1.0, constant, width, 0.0).expect("converges");
         assert!(high.is_empty(), "{high:?}");
         // A minimum far below the reach of the smallest leaves cannot be excluded: a touch that holds it.
-        let low = Lipschitz::isolate(f(constant * width / 1000.0), 0.0, 1.0, constant, width, 0.0).expect("converges");
+        let low = isolate(f(constant * width / 1000.0), 0.0, 1.0, constant, width, 0.0).expect("converges");
         assert_eq!(low.len(), 1, "{low:?}");
         assert!(
             matches!(low[0], Isolated::Touch(e) if e.t0 < 0.5 && 0.5 < e.t1),
@@ -912,7 +904,7 @@ mod tests {
             count.set(count.get() + 1);
             (sin(x), cos(x))
         };
-        let found = Lipschitz::isolate(f, a, b, 1.0, width, 1e-15).expect("converges");
+        let found = isolate(f, a, b, 1.0, width, 1e-15).expect("converges");
         let t = roots_of(&found);
         assert_eq!(t.len(), 20, "{found:?}");
         // The refinement stops where its bracket reaches the parameter resolution.
@@ -937,7 +929,7 @@ mod tests {
                 count.set(count.get() + 1);
                 (sin(x), cos(x))
             };
-            let found = Lipschitz::isolate(f, a, b, constant, 1e-4, 1e-15).expect("converges");
+            let found = isolate(f, a, b, constant, 1e-4, 1e-15).expect("converges");
             (roots_of(&found), count.get())
         };
         let (tight, tight_count) = isolate(1.0);
@@ -953,7 +945,7 @@ mod tests {
     fn the_isolation_finds_the_roots_of_dense_sampling() {
         let c = with_roots(&[-0.9, -0.35, 0.05, 0.4, 0.42, 0.8]);
         let constant = lipschitz_of(&c, 1.0);
-        let isolated = roots_of(&Lipschitz::isolate(|x| horner(&c, x), -1.0, 1.0, constant, 1e-3, 1e-15).expect("ok"));
+        let isolated = roots_of(&isolate(|x| horner(&c, x), -1.0, 1.0, constant, 1e-3, 1e-15).expect("ok"));
         let sampled = sampled_roots(|x| horner(&c, x), -1.0, 1.0, 20_000, 1e-15);
         assert_eq!(isolated.len(), sampled.len(), "{isolated:?} against {sampled:?}");
         for (x, y) in isolated.iter().zip(&sampled) {
@@ -964,7 +956,7 @@ mod tests {
     #[test]
     fn a_root_on_the_boundary_of_two_leaves_is_found_once() {
         // The middle of [0, 1] is a root: f is 0 there exactly, which counts as positive.
-        let found = Lipschitz::isolate(|x| (x - 0.5, 1.0), 0.0, 1.0, 1.0, 0.01, 0.0).expect("converges");
+        let found = isolate(|x| (x - 0.5, 1.0), 0.0, 1.0, 1.0, 0.01, 0.0).expect("converges");
         assert_eq!(roots_of(&found), vec![0.5]);
         assert!(touches_of(&found).is_empty());
     }
@@ -972,7 +964,7 @@ mod tests {
     #[test]
     fn touching_leaves_are_merged() {
         // f ≡ 0 is excluded nowhere: one touch over the whole interval.
-        let found = Lipschitz::isolate(|_| (0.0, 0.0), -1.0, 3.0, 0.0, 0.1, 0.0).expect("converges");
+        let found = isolate(|_| (0.0, 0.0), -1.0, 3.0, 0.0, 0.1, 0.0).expect("converges");
         assert_eq!(
             found,
             vec![Isolated::Touch(Enclosure {
@@ -991,7 +983,7 @@ mod tests {
             count.set(count.get() + 1);
             (2.0 + sin(x), cos(x))
         };
-        let found = Lipschitz::isolate(f, 0.0, 1.0, 1.0, 1e-6, 0.0).expect("converges");
+        let found = isolate(f, 0.0, 1.0, 1.0, 1e-6, 0.0).expect("converges");
         assert!(found.is_empty());
         assert_eq!(count.get(), 3, "the ends and the middle");
     }
@@ -1033,8 +1025,7 @@ mod tests {
         // three zeros and no touch.
         let c = with_roots(&[0.0, 0.5, 0.7]);
         let width = 1.0;
-        let isolated =
-            Lipschitz::isolate(|x| horner(&c, x), -0.25, 1.75, lipschitz_of(&c, 2.0), width, 1e-15).expect("ok");
+        let isolated = isolate(|x| horner(&c, x), -0.25, 1.75, lipschitz_of(&c, 2.0), width, 1e-15).expect("ok");
         assert!(
             touches_of(&isolated).is_empty() && roots_of(&isolated).len() < 3,
             "the isolation leaves a zero out: {isolated:?}"
@@ -1073,6 +1064,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "finite")]
     fn a_function_that_is_not_finite_is_a_bug() {
-        let _ = Lipschitz::isolate(|x| (1.0 / x, 0.0), 0.0, 1.0, 1.0, 0.1, 0.0);
+        let _ = isolate(|x| (1.0 / x, 0.0), 0.0, 1.0, 1.0, 0.1, 0.0);
     }
 }

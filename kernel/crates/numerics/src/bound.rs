@@ -56,8 +56,8 @@ pub(crate) fn sum_up(a: f64, b: f64) -> f64 {
     }
 }
 
-/// a · b rounded outward, as (toward −∞, toward +∞): 0 where a factor is 0, also against an infinite one
-/// ([`crate::product_of_bounds`]), and the product itself where a factor is a power of two (±1 among them) and the
+/// a · b rounded outward, as (toward −∞, toward +∞): 0 where a factor is 0, also against an infinite one,
+/// and the product itself where a factor is a power of two (±1 among them) and the
 /// product a normal number; otherwise the rounded product a step down and a step up. One product and one test of
 /// exactness for both ends.
 ///

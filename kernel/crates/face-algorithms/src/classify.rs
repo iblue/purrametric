@@ -71,11 +71,11 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
     side_by_crossings(source, uv, index)
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::try_lies_within`]: the side of the place beyond the box `reach`, as far beyond
-/// its upper corner as the box is wide and high, by the crossings of its paths alone ([`side_by_crossings`]). On a
-/// surface without periods the lanes all lie in the box and the plane beyond it is connected, so that every place
-/// beyond the box lies on the side of this one. The place is a place of the parameter plane and is not evaluated on
-/// the surface: it need not lie in the domain of the surface.
+/// See [`crate::FaceAlgorithmsFaceRef::try_lies_within_against`]: the side of the place beyond the box `reach`, as far
+/// beyond its upper corner as the box is wide and high, by the crossings of its paths alone ([`side_by_crossings`]). On
+/// a surface without periods the lanes all lie in the box and the plane beyond it is connected, so that every place
+/// beyond the box lies on the side of this one. The place is a place of the parameter plane and is not evaluated on the
+/// surface: it need not lie in the domain of the surface.
 pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Option<bool> {
     if source.loop_count() == 0 || source.surface().is_periodic() || !reach.is_finite() {
         return Some(false);

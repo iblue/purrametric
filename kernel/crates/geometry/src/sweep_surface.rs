@@ -1875,33 +1875,6 @@ impl SweepMotion {
         Some((std::array::from_fn(|k| omega.at(k)), fourth))
     }
 
-    /// The angular velocity of the frame without the twist at the parameter v of the spine, per length of the spine:
-    /// the axis about which, and the rate at which, the frame turns as it moves on ([`angular_velocity`] at a point,
-    /// over |P′|). κ · d along a spine in a plane across d, κ its signed curvature about d; T × T′ / |P′| for a
-    /// rotation-minimizing frame.
-    ///
-    /// # Preconditions
-    /// `v` is finite and lies in the domain of the spine.
-    ///
-    /// # Cost
-    /// The derivatives of the spine up to the second.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::{Circle, Curve, Frame, SweepMotion, Twist};
-    /// use pm_numerics::Vec3;
-    ///
-    /// // Along a circle of radius 2 about z the frame turns about z at 1/2 per length, whatever the twist.
-    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
-    /// let m = SweepMotion::new(circle, Vec3::Z, 0.0, Twist::Rate(3.0));
-    /// assert!(m.turning_at(0.4).dist(Vec3::Z * 0.5) < 1e-15);
-    /// ```
-    pub fn turning_at(&self, v: f64) -> Vec3 {
-        let d = self.spine.derivatives(v, 2);
-        let (p1, p2) = (Jet3::of([d.at(1)]), Jet3::of([d.at(2)]));
-        angular_velocity(p1, p2, self.direction, self.binormal, 0.0).at(0) * (1.0 / d.at(1).length())
-    }
-
     /// The rigid motion M(v) that carries the profile from v = `at` to v: F(v) · Rot_z(θ(v)) · F(at)⁻¹.
     ///
     /// # Parameters

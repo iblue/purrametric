@@ -407,15 +407,6 @@ impl<P: VectorSpace> Pieces<P> {
         Segment::polynomial(self.breaks[i], self.breaks[i + 1], &self.bezier(i))
     }
 
-    /// The Bézier points of the pieces that meet [lo, hi] ([`Pieces::pieces_over`]): the curve over the range lies
-    /// in their convex hull.
-    ///
-    /// # Cost
-    /// One conversion per piece, one allocation.
-    pub fn influencing(&self, lo: f64, hi: f64) -> Vec<P> {
-        self.pieces_over(lo, hi).flat_map(|i| self.bezier(i)).collect()
-    }
-
     /// A bound of the speed of the pieces that meet [lo, hi] in the seminorm `norm` of their coordinates: the largest
     /// [`Segment::derivative_bound`] of their Bézier points, each over the whole piece between its nodes.
     ///
@@ -1047,7 +1038,6 @@ mod tests {
             assert!(near < 1.0, "near the hull of the cut piece at {s}");
         }
         assert!(cut.hull().next().expect("points").dist(p.eval(0.5)) < 1e-12);
-        assert_eq!(p.influencing(t0, t1).len(), PIECE_POINTS);
     }
 
     /// The largest distance of `p` from the helix over its range, sampled.

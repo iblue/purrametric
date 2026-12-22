@@ -572,51 +572,22 @@ impl Quadrature {
         }
     }
 
-    /// The integral of `f` over the triangle a, b, c, with the sign of its orientation: negative if a, b, c run
-    /// clockwise. The unit square is mapped onto the triangle (Duffy), (ξ, η) ↦ a + ξ (b − a) + ξ η (c − b), with
-    /// Jacobian 2 · area · ξ (signed), and integrated as [`Quadrature::integrate_2d`] does. The side ξ = 0 collapses
-    /// into the corner a; the integrand stays smooth there, because the Jacobian vanishes with it. For example the mass
-    /// properties over the triangulation of a face in its parameter space.
+    /// The integral of `f` over the triangle a, b, c, with the sign of its orientation (negative if a, b, c run
+    /// clockwise), for an `f` that is smooth only within the cells of a grid: the triangle is cut by the lines
+    /// x = `xs[i]` and y = `ys[j]` into its parts in the cells, each fanned into triangles, and the triangles are
+    /// integrated together: the cells of all of them share `target`. E.g. the mass properties over a face on a fitted
+    /// surface, whose derivatives jump at the knots: across a knot the rule converges slowly, within a cell in a few
+    /// pieces. Lines that do not cross the interior of the triangle cut nothing.
+    ///
+    /// The unit square is mapped onto a triangle (Duffy), (ξ, η) ↦ a + ξ (b − a) + ξ η (c − b), with Jacobian
+    /// 2 · area · ξ (signed), and integrated as [`Quadrature::integrate_2d`] does. The side ξ = 0 collapses into the
+    /// corner a; the integrand stays smooth there, because the Jacobian vanishes with it.
     ///
     /// Signed, so that the triangles of a triangulation sum to the integral over its region whatever their shape:
     /// every inner side is run once each way. A triangulation made in another plane and taken over by its corners (a
     /// face triangulated in a chart of its surface, whose sides are straight in the chart but not in the parameter
     /// plane) can have a thin triangle that runs the other way round there; its integral then cancels the overlap of
     /// its neighbours.
-    ///
-    /// # Preconditions
-    /// The corners are finite. A degenerate triangle has the integral 0.
-    ///
-    /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] cells would be needed, or if an error
-    /// estimate is NaN.
-    ///
-    /// # Cost
-    /// 49 evaluations of `f` per cell of the square, 176 more for one taken on by the Kronrod rule, as for
-    /// [`Quadrature::integrate_2d`].
-    pub fn integrate_triangle<T: Integrand>(
-        f: impl FnMut(f64, f64) -> T,
-        a: Vec2,
-        b: Vec2,
-        c: Vec2,
-        target: impl Into<QuadratureTarget>,
-    ) -> Result<T, SolveError> {
-        assert!(
-            [a, b, c].iter().all(|p| p.is_finite()),
-            "integration over a finite triangle"
-        );
-        integrate_triangles(f, &[[a, b, c]], target.into())
-    }
-
-    /// The integral of `f` over the triangle a, b, c, with the sign of its orientation, for an `f` that is smooth
-    /// only within the cells of a grid: the triangle is cut by the lines x = `xs[i]` and y = `ys[j]` into its parts
-    /// in the cells, each fanned into triangles, and the triangles are integrated together as
-    /// [`Quadrature::integrate_triangle`] integrates one: the cells of all of them share `target`. E.g. the mass
-    /// properties over a face on a fitted surface, whose derivatives jump at the knots: across a knot the rule
-    /// converges slowly, within a cell in a few pieces.
-    ///
-    /// Lines that do not cross the interior of the triangle cut nothing; without such lines the result is that of
-    /// [`Quadrature::integrate_triangle`], the same values.
     ///
     /// # Preconditions
     /// The corners are finite; `xs` and `ys` ascend. A degenerate triangle has the integral 0.
@@ -626,8 +597,9 @@ impl Quadrature {
     /// part, or if an error estimate is NaN.
     ///
     /// # Cost
-    /// As for [`Quadrature::integrate_triangle`] per cell, at least one cell per part; a part per cell of the grid
-    /// the triangle meets, and per triangle the polygons of its parts.
+    /// 49 evaluations of `f` per cell of the square, 176 more for one taken on by the Kronrod rule, as for
+    /// [`Quadrature::integrate_2d`], at least one cell per part; a part per cell of the grid the triangle meets, and
+    /// per triangle the polygons of its parts.
     pub fn integrate_triangle_in_cells<T: Integrand>(
         f: impl FnMut(f64, f64) -> T,
         a: Vec2,
@@ -659,8 +631,8 @@ impl Quadrature {
     }
 }
 
-/// The integral of `f` over the triangles `triangles`, each with the sign of its orientation, each mapped from the
-/// unit square as [`Quadrature::integrate_triangle`] describes; the cells of all of them refined together until
+/// The integral of `f` over the triangles `triangles`, each with the sign of its orientation, each mapped from the unit
+/// square as [`Quadrature::integrate_triangle_in_cells`] describes; the cells of all of them refined together until
 /// their error estimates sum to at most `target`. Degenerate triangles add nothing and take no cell.
 fn integrate_triangles<T: Integrand>(
     mut f: impl FnMut(f64, f64) -> T,
@@ -1062,6 +1034,17 @@ mod tests {
     /// what a wrong integral differs by.
     const SAME_INTEGRAL: f64 = crate::MEASURE_ACCURACY;
 
+    /// The integral over a triangle without lines that cut it.
+    fn over_triangle<T: Integrand>(
+        f: impl FnMut(f64, f64) -> T,
+        a: Vec2,
+        b: Vec2,
+        c: Vec2,
+        target: impl Into<QuadratureTarget>,
+    ) -> Result<T, SolveError> {
+        Quadrature::integrate_triangle_in_cells(f, a, b, c, &[], &[], target)
+    }
+
     #[test]
     fn the_rule_is_exact_for_polynomials() {
         let x = Quadrature::integrate(|x| 3.0 * x * x + 2.0 * x + 1.0, 0.0, 2.0, 1e-12).expect("converges");
@@ -1149,7 +1132,7 @@ mod tests {
         // On a cell a plane's moment, of degree 4 and 3 in the coordinates of the square, takes the 49 Gauss nodes.
         let mut cells = 0;
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
-        let moment = Quadrature::integrate_triangle(
+        let moment = over_triangle(
             |x: f64, y: f64| {
                 cells += 1;
                 x * x * x + x * y
@@ -1161,8 +1144,7 @@ mod tests {
         )
         .expect("converges");
         assert_eq!(cells, GAUSS_POINTS * GAUSS_POINTS);
-        let kronrod =
-            Quadrature::integrate_triangle(|x, y| [x * x * x + x * y, exp(x) * y], a, b, c, 1e-12).expect("converges");
+        let kronrod = over_triangle(|x, y| [x * x * x + x * y, exp(x) * y], a, b, c, 1e-12).expect("converges");
         assert!((moment - kronrod[0]).abs() <= 1e-14);
     }
 
@@ -1329,9 +1311,9 @@ mod tests {
     #[test]
     fn integrate_triangle_is_exact_for_low_degree() {
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
-        let area = Quadrature::integrate_triangle(|_, _| 1.0, a, b, c, 1e-12).expect("converges");
+        let area = over_triangle(|_, _| 1.0, a, b, c, 1e-12).expect("converges");
         assert!((area - 0.5).abs() <= 1e-15);
-        let moment = Quadrature::integrate_triangle(|x, y| x * x * y, a, b, c, 1e-12).expect("converges");
+        let moment = over_triangle(|x, y| x * x * y, a, b, c, 1e-12).expect("converges");
         assert!((moment - 1.0 / 60.0).abs() <= 1e-15);
     }
 
@@ -1339,8 +1321,8 @@ mod tests {
     fn a_clockwise_triangle_has_the_negated_integral() {
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
         let f = |x: f64, y: f64| exp(x) * y + 1.0;
-        let counterclockwise = Quadrature::integrate_triangle(f, a, b, c, 1e-12).expect("converges");
-        let clockwise = Quadrature::integrate_triangle(f, a, c, b, 1e-12).expect("converges");
+        let counterclockwise = over_triangle(f, a, b, c, 1e-12).expect("converges");
+        let clockwise = over_triangle(f, a, c, b, 1e-12).expect("converges");
         assert!(counterclockwise > 0.0);
         assert!((clockwise + counterclockwise).abs() <= 1e-12);
     }
@@ -1357,7 +1339,7 @@ mod tests {
         );
         let e = Vec2::new(3.0, 0.5);
         let f = |x: f64, y: f64| exp(x) * y + x * x;
-        let integral = |p, q, r| Quadrature::integrate_triangle(f, p, q, r, 1e-13).expect("converges");
+        let integral = |p, q, r| over_triangle(f, p, q, r, 1e-13).expect("converges");
         let split = integral(a, b, c) + integral(a, c, d);
         let fanned = integral(a, b, e) + integral(a, e, c) + integral(a, c, d) + integral(b, c, e);
         let exact = Quadrature::integrate_2d(f, Box2::new(a, c), 1e-13).expect("converges");
@@ -1368,7 +1350,7 @@ mod tests {
     #[test]
     fn integrate_triangle_subdivides_for_rough_integrands() {
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0));
-        let r = Quadrature::integrate_triangle(|x, y| sin(5.0 * x) * y, a, b, c, 1e-7).expect("converges");
+        let r = over_triangle(|x, y| sin(5.0 * x) * y, a, b, c, 1e-7).expect("converges");
         let reference = Quadrature::integrate(
             |x| {
                 let h = 2.0 - x;
@@ -1387,13 +1369,10 @@ mod tests {
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0));
         let f = |x: f64, y: f64| sin(5.0 * x) * y;
         let g = |x: f64, y: f64| exp(x) * y * y;
-        let both = Quadrature::integrate_triangle(|x, y| [f(x, y), g(x, y)], a, b, c, 1e-6).expect("converges");
-        for (k, alone) in [
-            Quadrature::integrate_triangle(f, a, b, c, 1e-6),
-            Quadrature::integrate_triangle(g, a, b, c, 1e-6),
-        ]
-        .into_iter()
-        .enumerate()
+        let both = over_triangle(|x, y| [f(x, y), g(x, y)], a, b, c, 1e-6).expect("converges");
+        for (k, alone) in [over_triangle(f, a, b, c, 1e-6), over_triangle(g, a, b, c, 1e-6)]
+            .into_iter()
+            .enumerate()
         {
             assert!((both[k] - alone.expect("converges")).abs() <= 2e-6);
         }
@@ -1429,7 +1408,7 @@ mod tests {
             Quadrature::integrate_triangle_in_cells(kinked, a, b, c, &[1.0], &[0.5], target).expect("converges");
         assert!((cells - exact).abs() <= target);
         assert_eq!(
-            Quadrature::integrate_triangle(kinked, a, b, c, target),
+            over_triangle(kinked, a, b, c, target),
             Err(SolveError::NotConverged),
             "across the kinks the rule does not reach the target"
         );
@@ -1446,7 +1425,7 @@ mod tests {
         let f = |x: f64, y: f64| exp(x) * y + x * x;
         let xs = [-1.0, 0.2, 0.5, 0.9, 1.0, 1.7, 2.0, 3.0];
         let ys = [0.0, 0.4, 0.7, 1.0, 1.25, 1.9];
-        let whole = Quadrature::integrate_triangle(f, a, b, c, 1e-12).expect("converges");
+        let whole = over_triangle(f, a, b, c, 1e-12).expect("converges");
         let cells = Quadrature::integrate_triangle_in_cells(f, a, b, c, &xs, &ys, 1e-12).expect("converges");
         assert!((cells - whole).abs() <= 2e-12);
         let area = Quadrature::integrate_triangle_in_cells(|_, _| 1.0, a, b, c, &xs, &ys, 1e-12).expect("converges");
@@ -1458,7 +1437,7 @@ mod tests {
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
         let f = |x: f64, y: f64| exp(x) * y + 1.0;
         // The special case against the general one: the same integral within the accuracy of a measurement.
-        let whole = Quadrature::integrate_triangle(f, a, b, c, 1e-12).expect("converges");
+        let whole = over_triangle(f, a, b, c, 1e-12).expect("converges");
         let same = |x: f64| (x - whole).abs() <= SAME_INTEGRAL * whole.abs().max(1.0);
         let outside = Quadrature::integrate_triangle_in_cells(f, a, b, c, &[-1.0, 0.0, 2.0], &[0.0, 1.5, 4.0], 1e-12)
             .expect("converges");
@@ -1475,10 +1454,7 @@ mod tests {
     #[test]
     fn a_degenerate_triangle_integrates_to_zero() {
         let p = Vec2::new(1.0, 1.0);
-        assert_eq!(
-            Quadrature::integrate_triangle(|_, _| 1.0, p, p, Vec2::new(2.0, 2.0), 1e-9),
-            Ok(0.0)
-        );
+        assert_eq!(over_triangle(|_, _| 1.0, p, p, Vec2::new(2.0, 2.0), 1e-9), Ok(0.0));
     }
     #[test]
     fn a_kink_along_a_line_is_refined_where_it_runs() {

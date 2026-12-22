@@ -16,7 +16,7 @@
 //! therefore finds it.
 //!
 //! The algorithms read a face through an interface ([`FaceSource`] inside the crate), so that each serves created
-//! faces, loops planned on an existing face ([`FaceAlgorithmsFaceRef::classify_against`]) and a borrowed
+//! faces, loops planned on an existing face ([`FaceAlgorithmsFaceRef::try_classify_against`]) and a borrowed
 //! [`PlannedFace`] before it is inserted ([`FaceAlgorithmsPlannedFace`]).
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
@@ -394,9 +394,6 @@ pub struct FacePiece {
     /// Whoever passed the known branches already has them (in the boolean they are sections of edges that
     /// are or become edges), and must not turn them into edges a second time.
     pub known: Option<usize>,
-    /// Per face whether the piece lies beyond it, on the continuation of its surface outside its loops: only for a
-    /// face asked over a range of its own ([`FaceAlgorithmsFaceRef::intersect_over`]), false otherwise.
-    pub beyond: [bool; 2],
 }
 
 impl FacePiece {
@@ -530,7 +527,7 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Preconditions
     /// (u, v) lies in the domain of the surface ([`pm_geometry::SurfaceEval::domain`]): the surface is evaluated
     /// there. A place of the parameter plane that need not be a point of the surface, e.g. one beyond the box of the
-    /// loops, is asked with [`FaceAlgorithmsFaceRef::try_lies_within`].
+    /// loops, is asked with [`FaceAlgorithmsFaceRef::try_lies_within_against`].
     ///
     /// # Errors
     /// None; a sum other than 0 and −1 (an overlapping face, an open loop) or degenerate paths after
@@ -552,22 +549,16 @@ pub trait FaceAlgorithmsFaceRef {
     /// the walk over the lanes nearest to the point.
     fn classify_with(self, uv: Vec2, index: &LaneIndex) -> Containment;
 
-    /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the
-    /// surface of this face with its facing, instead of its own loops. Used before a face is split: which loops fall
-    /// into which piece.
+    /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the surface
+    /// of this face with its facing, instead of its own loops. Used before a face is split: which loops fall into which
+    /// piece. Empty where every path to `uv` is degenerate instead of a bug: the loops an operation plans may not bound
+    /// an area.
     ///
     /// # Preconditions
     /// The edges of `loops` are created; every loop is a chain whose curves in the parameter plane are aligned.
     ///
     /// # Cost
     /// As [`FaceAlgorithmsFaceRef::classify`].
-    fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment;
-
-    /// [`FaceAlgorithmsFaceRef::classify_against`], empty where every path to `uv` is degenerate instead of a bug: for
-    /// an operation that plans loops which may not bound an area.
-    ///
-    /// # Cost
-    /// As for [`FaceAlgorithmsFaceRef::classify`].
     fn try_classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Option<Containment>;
 
     /// [`FaceAlgorithmsFaceRef::classify`], empty where every path to `uv` is degenerate instead of a bug: for a caller
@@ -577,41 +568,28 @@ pub trait FaceAlgorithmsFaceRef {
     /// As for [`FaceAlgorithmsFaceRef::classify`].
     fn try_classify(self, uv: Vec2) -> Option<Containment>;
 
-    /// Whether the face lies within the box `reach` of the parameter plane, which holds its loops
-    /// ([`pm_oriented_geometry::OrientedFaceRef::uv_box`]), so that a place beyond that box is outside the face
+    /// Whether the region the planned loops `loops` would bound on the surface of this face with its facing lies within
+    /// the box `reach` of the parameter plane, which holds them, so that a place beyond that box is outside the region
     /// without classifying it: true on a surface without periods where the place beyond the box, as far beyond its
-    /// upper corner as the box is wide and high, lies outside the face. False where the face reaches beyond its loops
-    /// (the face around a hole, a face without loops), where the surface has a period, and where the box is
-    /// unbounded. Empty where every path to the place is degenerate: a face without area, whose paths run along its
-    /// lanes.
+    /// upper corner as the box is wide and high, lies outside the region. False where the region reaches beyond its
+    /// loops (around a hole, without loops), where the surface has a period, and where the box is unbounded. Empty
+    /// where every path to the place is degenerate: a region without area, whose paths run along its lanes. Used before
+    /// a face is split: whether a loop beyond the box of the planned ones falls into the piece they bound is then
+    /// decided by that box.
     ///
     /// The place is decided by the crossings of a path to it alone, as [`FaceAlgorithmsFaceRef::classify`] decides a
     /// point off the boundary, and the surface is not evaluated there: the place may lie beyond the domain of the
     /// surface, e.g. beyond the data of a blend surface, which end a strip beyond its face.
     ///
     /// # Preconditions
-    /// `reach` holds the curves of all lanes of the face in the parameter plane.
+    /// As for [`FaceAlgorithmsFaceRef::try_classify_against`]; `reach` holds the curves of all lanes of `loops`
+    /// ([`pm_oriented_geometry::OrientedFaceRef::spec_uv_box`]).
     ///
     /// # Errors
     /// None; a sum of crossings other than 0 and −1 is a bug ([`pm_errors::BugKind::Inconsistent`]).
     ///
     /// # Cost
     /// On a surface without periods one classification without the search for the boundary in space; O(1) otherwise.
-    fn try_lies_within(self, reach: Box2) -> Option<bool>;
-
-    /// [`FaceAlgorithmsFaceRef::try_lies_within`] for the region the planned loops `loops` would bound on the surface
-    /// of this face with its facing. Used before a face is split: whether a loop beyond the box of the planned ones
-    /// falls into the piece they bound is then decided by that box.
-    ///
-    /// # Preconditions
-    /// As for [`FaceAlgorithmsFaceRef::classify_against`]; `reach` holds the curves of all lanes of `loops`
-    /// ([`pm_oriented_geometry::OrientedFaceRef::spec_uv_box`]).
-    ///
-    /// # Errors
-    /// As for [`FaceAlgorithmsFaceRef::try_lies_within`].
-    ///
-    /// # Cost
-    /// As for [`FaceAlgorithmsFaceRef::try_lies_within`].
     fn try_lies_within_against(self, loops: &[LoopSpec], reach: Box2) -> Option<bool>;
 
     /// The distance from `p` to the trimmed face, if it is below `bound`: to the foot on the surface where that lies in
@@ -753,29 +731,6 @@ pub trait FaceAlgorithmsFaceRef {
     /// `through` (an edge the questions of lower dimension did not find on the other face, so that two answers
     /// contradict each other).
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError>;
-
-    /// [`FaceAlgorithmsFaceRef::intersect`] where a face may be asked over a range of its own in its parameter plane
-    /// (`ranges[0]` for this face, `ranges[1]` for `other`; e.g. its range grown beyond its loops, a face an operation
-    /// continues): the surface is searched over that range and over the box of the surface there in space, and a piece
-    /// outside such a face is kept as lying beyond it ([`FacePiece::beyond`]) instead of dropped; it still has to lie
-    /// in the other face unless that has a range too. A piece leaves a face only at a point of `through` (the events of
-    /// the edges of the face), so it lies either inside or beyond. An undecided region of the search is settled only
-    /// by a face without a range ([`settle_uncertain`]). With `[None, None]` it is `intersect`.
-    ///
-    /// # Preconditions
-    /// As for [`FaceAlgorithmsFaceRef::intersect`]; a range lies in the domain of the surface of its face.
-    ///
-    /// # Errors
-    /// As for [`FaceAlgorithmsFaceRef::intersect`].
-    ///
-    /// # Cost
-    /// As for [`FaceAlgorithmsFaceRef::intersect`], over the larger region; a box of a surface per range.
-    fn intersect_over(
-        self,
-        other: FaceRef<'_>,
-        ranges: [Option<Box2>; 2],
-        hints: &Hints,
-    ) -> Result<FaceIntersection, IntersectionError>;
 
     /// True if the rectangle `uv` of the parameter plane of the face, grown by the parameter length that covers `tol`
     /// in space ([`pm_geometry::Surface::grown_range`]), lies beside the face: no loop of the face meets it and one of
@@ -1430,20 +1385,12 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         classify::classify_in(self, uv, Some(index))
     }
 
-    fn classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Containment {
-        classify::classify(Against::new(self, loops), uv)
-    }
-
     fn try_classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Option<Containment> {
         classify::attempt_in(Against::new(self, loops), uv, None)
     }
 
     fn try_classify(self, uv: Vec2) -> Option<Containment> {
         classify::attempt_in(self, uv, None)
-    }
-
-    fn try_lies_within(self, reach: Box2) -> Option<bool> {
-        classify::lies_within(self, reach)
     }
 
     fn try_lies_within_against(self, loops: &[LoopSpec], reach: Box2) -> Option<bool> {
@@ -1508,15 +1455,6 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
         face_face::intersect(self, other, hints)
-    }
-
-    fn intersect_over(
-        self,
-        other: FaceRef<'_>,
-        ranges: [Option<Box2>; 2],
-        hints: &Hints,
-    ) -> Result<FaceIntersection, IntersectionError> {
-        face_face::intersect_over([self, other], ranges, hints)
     }
 
     fn lies_beside(self, uv: Box2, tol: f64) -> bool {
@@ -1713,26 +1651,6 @@ pub trait FaceAlgorithmsWorld {
         hints: &Hints,
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError>;
-
-    /// [`GeometricAlgorithmsSurface::intersect_through`] of `a` with `b`; where the world has a scope, the answer to
-    /// the same question kept in it ([`IntersectionAnswers::intersect_through`]).
-    ///
-    /// # Preconditions
-    /// As for [`GeometricAlgorithmsSurface::intersect_through`].
-    ///
-    /// # Errors
-    /// Those of the intersection.
-    ///
-    /// # Cost
-    /// As [`FaceAlgorithmsWorld::intersect_surfaces`].
-    fn intersect_surfaces_through(
-        &self,
-        a: &Surface,
-        b: &Surface,
-        region: &SearchRegion,
-        hints: &Hints,
-        tol: f64,
-    ) -> Result<SurfaceIntersection, IntersectionError>;
 }
 
 impl FaceAlgorithmsWorld for World {
@@ -1747,22 +1665,6 @@ impl FaceAlgorithmsWorld for World {
         match self.scope() {
             Some(scope) => scope.slot::<IntersectionAnswers>().intersect(a, b, region, hints, tol),
             None => a.intersect(b, region, hints, tol),
-        }
-    }
-
-    fn intersect_surfaces_through(
-        &self,
-        a: &Surface,
-        b: &Surface,
-        region: &SearchRegion,
-        hints: &Hints,
-        tol: f64,
-    ) -> Result<SurfaceIntersection, IntersectionError> {
-        match self.scope() {
-            Some(scope) => scope
-                .slot::<IntersectionAnswers>()
-                .intersect_through(a, b, region, hints, tol),
-            None => a.intersect_through(b, region, hints, tol),
         }
     }
 }

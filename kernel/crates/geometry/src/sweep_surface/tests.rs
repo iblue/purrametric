@@ -1463,7 +1463,6 @@ fn along_a_spine_in_a_plane_the_minimizing_frame_is_the_frame_of_the_plane() {
                 minimizing.transform(v).apply_point(p),
             );
             assert!(a.dist(b) < 1e-9, "at {v}: {a:?} against {b:?}");
-            assert!(plane.turning_at(v).dist(minimizing.turning_at(v)) < 1e-12, "at {v}");
         }
     }
 }

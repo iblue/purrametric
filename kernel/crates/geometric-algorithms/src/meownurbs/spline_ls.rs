@@ -14,8 +14,6 @@
         reason = "ported solver, to be brought to the three-valued comparisons"
     )
 )]
-#![allow(dead_code, reason = "ported solver: parts serve the fills still to be ported")]
-
 use pm_numerics::{Vec2, Vec3};
 
 use super::support::{Banded, MAX_DERS, MAX_ORDER, V3, ders_basis_funs, find_span, powi, v2};
@@ -348,50 +346,7 @@ impl Grid {
         ders_basis_funs(sv, q.y, p, nd, &self.kv, &mut dv);
         At { su, sv, du, dv }
     }
-    /// The local basis functions' mixed derivative ∂^a_u ∂^b_v, by local
-    /// (i, j): index and value.
-    pub fn local(&self, at: &At, a: usize, b: usize) -> Vec<(usize, usize, f64)> {
-        let p = self.p;
-        let mut out = Vec::with_capacity((p + 1) * (p + 1));
-        for i in 0..=p {
-            for j in 0..=p {
-                out.push((at.su - p + i, at.sv - p + j, at.du[a][i] * at.dv[b][j]));
-            }
-        }
-        out
-    }
-    /// A directional derivative of order k along d (unit, domain) of the
-    /// basis functions: index pairs and values.
-    pub fn along(&self, at: &At, d: Vec2, k: usize) -> Vec<(usize, usize, f64)> {
-        let p = self.p;
-        let binom = [
-            [1.0, 0.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0, 0.0],
-            [1.0, 2.0, 1.0, 0.0],
-            [1.0, 3.0, 3.0, 1.0],
-        ];
-        let mut out = Vec::with_capacity((p + 1) * (p + 1));
-        for i in 0..=p {
-            for j in 0..=p {
-                let mut s = 0.0;
-                for m in 0..=k {
-                    s += binom[k][m] * powi(d.x, k - m) * powi(d.y, m) * at.du[k - m][i] * at.dv[m][j];
-                }
-                out.push((at.su - p + i, at.sv - p + j, s));
-            }
-        }
-        out
-    }
-    pub fn eval(&self, x: &[f64], terms: &[(usize, usize, f64)]) -> Vec3 {
-        let mut s = Vec3::ZERO;
-        for &(iu, iv, w) in terms {
-            let i = self.idx(iu, iv, 0);
-            s = s + Vec3::new(x[i], x[i + 1], x[i + 2]) * w;
-        }
-        s
-    }
-    /// The full fill's ∂^a_u ∂^b_v at a point (control points x): `eval` of
-    /// `local`, without its terms.
+    /// The full fill's ∂^a_u ∂^b_v at a point (control points x).
     pub fn point(&self, x: &[f64], at: &At, a: usize, b: usize) -> Vec3 {
         let p = self.p;
         let mut s = Vec3::ZERO;
@@ -403,8 +358,7 @@ impl Grid {
         }
         s
     }
-    /// The full fill's derivative of order k along d at a point: `eval` of
-    /// `along`, without its terms.
+    /// The full fill's derivative of order k along d (unit, domain) at a point.
     pub fn along_point(&self, x: &[f64], at: &At, d: Vec2, k: usize) -> Vec3 {
         let p = self.p;
         let binom = [
@@ -593,28 +547,12 @@ pub struct Region<'a> {
     pub by_centre: bool,
 }
 
-/// A point at which an integrand is weighed: whether it lies inside the
-/// domain, and the basis functions not zero there (from control point
-/// (su, sv) on) with their derivatives per direction.
+/// A point at which an integrand is weighed: the basis functions not zero
+/// there with their derivatives per direction.
 pub struct Point<'a> {
-    pub inside: bool,
-    pub su: usize,
-    pub sv: usize,
     pub p: usize,
     pub du: &'a [[f64; ORDER]; ORDERS],
     pub dv: &'a [[f64; ORDER]; ORDERS],
-}
-
-impl Point<'_> {
-    /// ∂^a_u ∂^b_v of a scalar field with coefficients h (in the order of
-    /// `Grid::at_scalar`).
-    pub fn of(&self, grid: &Grid, h: &[f64], a: usize, b: usize) -> f64 {
-        let p = self.p;
-        (0..=p)
-            .flat_map(|i| (0..=p).map(move |j| (i, j)))
-            .map(|(i, j)| self.du[a][i] * self.dv[b][j] * h[grid.at_scalar(self.su + i, self.sv + j)])
-            .sum::<f64>()
-    }
 }
 
 /// One square of an integrand: its weight w and its operator, Σ c ∂^a_u
@@ -634,12 +572,6 @@ impl Square {
             n: 1,
             d: [(a, b, 1.0), (0, 0, 0.0), (0, 0, 0.0), (0, 0, 0.0), (0, 0, 0.0)],
         }
-    }
-    /// w (Σ c ∂^a_u ∂^b_v)².
-    pub fn sum(w: f64, terms: &[(usize, usize, f64)]) -> Square {
-        let mut d = [(0, 0, 0.0); MAX_TERMS];
-        d[..terms.len()].copy_from_slice(terms);
-        Square { w, n: terms.len(), d }
     }
     /// The thin plate: |S_uu|² + 2|S_uv|² + |S_vv|², times w.
     pub const fn plate(w: f64) -> [Square; 3] {
@@ -988,9 +920,6 @@ impl<'a> Assembler<'a> {
         debug_assert!(tg.u.first[iu] == ci && tg.v.first[iv] == cj);
         (
             Point {
-                inside,
-                su: tg.u.first[iu],
-                sv: tg.v.first[iv],
                 p: self.grid.p,
                 du: &tg.u.d[iu],
                 dv: &tg.v.d[iv],
@@ -1162,10 +1091,6 @@ impl Rows {
 
     pub fn len(&self) -> usize {
         self.w.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.w.is_empty()
     }
 
     /// A row of `op` at the point `at` describes; its index.

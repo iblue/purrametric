@@ -530,7 +530,6 @@ fn swapped_roles(x: FaceIntersection) -> FaceIntersection {
             .map(|p| FacePiece {
                 pcurve_a: p.pcurve_b,
                 pcurve_b: p.pcurve_a,
-                beyond: [p.beyond[1], p.beyond[0]],
                 ..p
             })
             .collect(),
@@ -2954,7 +2953,6 @@ mod tests {
                 contact: Contact::Transversal,
                 deviation: 0.0,
                 known: None,
-                beyond: [false; 2],
             }],
             ..FaceIntersection::default()
         };
@@ -3278,7 +3276,6 @@ mod tests {
                 contact: Contact::Transversal,
                 deviation: 0.0,
                 known: None,
-                beyond: [false; 2],
             });
         }
         x.points.extend(touches.iter().map(|&p| point(p, PointKind::Touching)));

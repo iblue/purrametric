@@ -3090,7 +3090,7 @@ fn old_helix_point(frame: &pm_geometry::Frame, pitch: f64, revolutions: f64, tur
 fn helix_curve(translation: &Translated, at: usize) -> &pm_geometry::Curve {
     curve_of(translation, at)
         .chain()
-        .as_curve()
+        .affine_curve()
         .expect("a helix is one curve")
 }
 

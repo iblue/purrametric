@@ -12,6 +12,7 @@ use crate::frame::{CAP_DEGREE, CAP_ORDER, Frames, OUTER_LAYERS, PATCH_POINTS};
 use crate::kinds::VertexKind;
 use crate::objective::{CURVATURE_ORDER, curvature_form, derivative_form, weigh_by_cells};
 use crate::objective_survey::{Criterion, DERIVATIVE_ORDER_MAX, OBJECTIVES, Objective, table};
+use crate::test_support::symmetric_eigenvalues;
 
 /// An eigenvalue at most this share of the largest counts as zero: the forms here are exact in the rounding of a few
 /// units, and their smallest eigenvalue that is not zero is above 10⁻⁵ of the largest.
@@ -40,7 +41,7 @@ fn zero_eigenvalues(order: usize) -> usize {
 
 /// The number of eigenvalues of `form` that are zero.
 fn count_zeros(form: &Matrix) -> usize {
-    let eigenvalues = form.symmetric_eigenvalues();
+    let eigenvalues = symmetric_eigenvalues(form);
     let largest = eigenvalues.last().copied().expect("a form has eigenvalues");
     eigenvalues.iter().filter(|&&e| e <= ZERO_EIGENVALUE * largest).count()
 }
@@ -267,7 +268,7 @@ fn the_reduced_hessian_of_every_objective_is_positive_definite() {
         let projection = Projection::new(fan);
         for objective in OBJECTIVES {
             let (_, minimum) = table(&projection, objective);
-            let eigenvalues = minimum.hessian.symmetric_eigenvalues();
+            let eigenvalues = symmetric_eigenvalues(&minimum.hessian);
             let (smallest, largest) = (eigenvalues[0], eigenvalues[eigenvalues.len() - 1]);
             assert!(
                 smallest > ZERO_EIGENVALUE * largest,

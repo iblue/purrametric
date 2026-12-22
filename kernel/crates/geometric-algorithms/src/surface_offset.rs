@@ -215,12 +215,9 @@ pub(crate) fn offset_over(
             Some(round) => round,
             None => general()?,
         },
-        Surface::Nurbs(_)
-        | Surface::Extrusion(_)
-        | Surface::Sweep(_)
-        | Surface::Loft(_)
-        | Surface::GuidedLoft(_)
-        | Surface::Straight(_) => general()?,
+        Surface::Nurbs(_) | Surface::Extrusion(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => {
+            general()?
+        }
     };
     // The offset of a closed form may end where the base does not: the apex of a cone moves along its axis.
     for part in parts {
@@ -481,8 +478,7 @@ pub(crate) fn inverted_by(surface: &Surface, distance: f64) -> bool {
         | Surface::Extrusion(_)
         | Surface::Sweep(_)
         | Surface::Loft(_)
-        | Surface::GuidedLoft(_)
-        | Surface::Straight(_) => false,
+        | Surface::GuidedLoft(_) => false,
     }
 }
 
@@ -527,7 +523,6 @@ pub(crate) fn offset_with_room(
             }
         }
         Surface::Offset(_)
-        | Surface::Straight(_)
         | Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)

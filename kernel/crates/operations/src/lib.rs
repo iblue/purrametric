@@ -1438,8 +1438,8 @@ pub trait OperationsWorld {
     /// 3. **Attachment:** where a vertex occurs more than once in a loop, the chain attaches between the lane that
     ///    begins there and the reversed lane that ends there in whose angle its tangent in (u, v) lies,
     ///    counterclockwise from the beginning lane, on the side of the face.
-    /// 4. **Loops of the new piece:** `classify_against` the loop the new piece gets, at the middle of the first lane
-    ///    of every other loop; inside means the loop falls into the new piece.
+    /// 4. **Loops of the new piece:** `try_classify_against` the loop the new piece gets, at the middle of the first
+    ///    lane of every other loop; inside means the loop falls into the new piece.
     /// 5. **Pieces of the chains:** after a split, every remaining chain lies in one of the two pieces, tested at the
     ///    middle of its first edge.
     /// 6. **Alignment:** after every insertion the loops along the inserted edges are aligned in place, and every loop

@@ -122,8 +122,8 @@ pub use linalg::{
 pub use lipschitz::{Enclosure, ISOLATION_MAX_PARTS, Isolated, Lipschitz};
 pub use math::{
     ACOS_ERROR_ULPS, ASIN_ERROR_ULPS, ATAN2_ERROR_ULPS, SIN_COS_ERROR_ULPS, acos, asin, asinh, atan, atan2, cbrt, cos,
-    cos_sin_derivative, cos_sin_derivative_of, exp, exp2, ln, log2, log10, pow, sin, sin_cos, sin_cos_degrees, sinc,
-    sqrt, tan, tan_degrees,
+    cos_sin_derivative, cos_sin_derivative_of, exp, ln, log2, log10, pow, sin, sin_cos, sin_cos_degrees, sinc, sqrt,
+    tan, tan_degrees,
 };
 pub use matrix3::Mat3;
 pub use motion2::Motion2;
@@ -135,7 +135,7 @@ pub use quadrature::{
     QuadratureTarget, gauss_legendre,
 };
 pub use quintic_nodes::QuinticNodes;
-pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, dot_of_ranges, product_of_bounds};
+pub use range::{Meeting, Placement, Range, consecutive_stops, cross_of_ranges, dot_of_ranges};
 pub use roots::{Polynomial, ROOT_MAX_STEPS, Roots};
 pub use rotation::ROTATION_SERIES_BELOW;
 pub use scatter::Scatter;

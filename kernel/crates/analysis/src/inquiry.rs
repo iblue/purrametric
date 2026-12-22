@@ -216,8 +216,7 @@ fn face_shape(face: FaceRef<'_>) -> Shape {
         | Surface::Sweep(_)
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
-        | Surface::Offset(_)
-        | Surface::Straight(_) => Shape::Free,
+        | Surface::Offset(_) => Shape::Free,
     }
 }
 

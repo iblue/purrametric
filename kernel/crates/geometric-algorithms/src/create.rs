@@ -478,8 +478,7 @@ fn line_about_axis(
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
         | Surface::Offset(_)
-        | Surface::Blend(_)
-        | Surface::Straight(_) => None,
+        | Surface::Blend(_) => None,
     }
 }
 
@@ -726,8 +725,8 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
 /// ([`GuidedLoftSurface`]), with the curves of the sections and of the side edges in its parameter plane: the sections
 /// as for the loft ([`loft`]); a side edge along a guide of one curve between two sections that curve itself, whose
 /// parameter runs in proportion to v, with the line u = 0 or 1 as its curve in the plane; a side edge at a kept vertex
-/// that of the loft, on which the surface stays; every other side edge, along a guide of several pieces
-/// ([`pm_geometry::CurveChain::as_curve`]), through three and more sections or at an end the guides move, the v line of
+/// that of the loft, on which the surface stays; every other side edge, along a guide of several pieces,
+/// through three and more sections or at an end the guides move, the v line of
 /// the surface, which no single curve of the geometry is.
 ///
 /// Folded only into a plane ([`guided_plane`]), and only where no guide runs alone on a piece of its chain
@@ -1814,8 +1813,7 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
         | Surface::Loft(_)
         | Surface::GuidedLoft(_)
         | Surface::Blend(_)
-        | Surface::Offset(_)
-        | Surface::Straight(_) => {
+        | Surface::Offset(_) => {
             return None;
         }
     };
@@ -2005,8 +2003,7 @@ impl<'s> Inverse<'s> {
                 | Surface::Blend(_)
                 | Surface::Extrusion(_)
                 | Surface::Sweep(_)
-                | Surface::Offset(_)
-                | Surface::Straight(_),
+                | Surface::Offset(_),
                 None,
             ) => {
                 let start = self.foot_in_defined(p);
@@ -2023,8 +2020,7 @@ impl<'s> Inverse<'s> {
                 | Surface::Blend(_)
                 | Surface::Extrusion(_)
                 | Surface::Sweep(_)
-                | Surface::Offset(_)
-                | Surface::Straight(_),
+                | Surface::Offset(_),
                 Some(near),
             ) => self.foot_from(p, near),
             (
@@ -4367,7 +4363,7 @@ mod tests {
         // The start bulging out of the plane of the segments, the end along a straight guide: the side edges are the
         // guides with their own parameters.
         let (sections, guidance) = bulged_strip(Vec3::X);
-        let bulge = guidance.guides()[0].chain.as_curve().expect("one curve").clone();
+        let bulge = guidance.guides()[0].chain.affine_curve().expect("one curve").clone();
         let l = guided(&sections, &[0.0, 2.0], guidance, BOTH_GUIDED);
         assert!(matches!(l.surface, Surface::GuidedLoft(_)));
         assert_eq!(l.rails[0].0, bulge);
@@ -4423,7 +4419,7 @@ mod tests {
         // The half circle bulges out to x = −1 in the plane y = 0 of the segments: the guided surface stays in that
         // plane, the face is the plane bounded by the guides, against the guided surface itself.
         let (sections, guidance) = bulged_strip(Vec3::Y);
-        let bulge_curve = guidance.guides()[0].chain.as_curve().expect("one curve").clone();
+        let bulge_curve = guidance.guides()[0].chain.affine_curve().expect("one curve").clone();
         let l = guided(&sections, &[0.0, 2.0], guidance, BOTH_GUIDED);
         let Surface::Plane(plane) = &l.surface else {
             panic!("a plane, got {}", l.surface);

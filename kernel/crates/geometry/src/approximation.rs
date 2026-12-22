@@ -653,7 +653,7 @@ pub(crate) fn finite_order<'a>(higher: &'a [UpperBound], lower: &'a [UpperBound]
 /// Bounds of |(g ∘ f)⁽ᵏ⁾| for k = 1 … 4 (entry k − 1) from bounds gₖ of |g⁽ᵏ⁾| over the image (`outer`) and fₖ of
 /// |f⁽ᵏ⁾| (`inner`), by the rule of Faà di Bruno with every term by its magnitude: g₁f₁; g₂f₁² + g₁f₂; g₃f₁³ +
 /// 3g₂f₁f₂ + g₁f₃; g₄f₁⁴ + 6g₃f₁²f₂ + g₂(3f₂² + 4f₁f₃) + g₁f₄. A bound of ∞ stays in the terms it enters and leaves
-/// those where its factor vanishes ([`pm_numerics::product_of_bounds`]); every operation rounded up ([`UpperBound`]). E.g. a curve
+/// those where its factor vanishes; every operation rounded up ([`UpperBound`]). E.g. a curve
 /// under the map of its parameter, or a guide along the run of its parameter.
 ///
 /// # Cost
@@ -680,7 +680,7 @@ pub(crate) fn composed_bounds(outer: [UpperBound; 4], inner: [UpperBound; 4]) ->
 /// at p differs from that at p₀ by at most the bounds of its derivatives along u and along v times those reaches, by
 /// the mean value theorem along the segment from p₀ to p, which the region holds as a rectangle, the second
 /// derivatives being Lipschitz with the bounds of the third ones ([`HigherDerivativeBounds`]). A direction without
-/// width adds nothing, also with a bound of ∞ ([`pm_numerics::product_of_bounds`]). Rounded up: the lengths at p₀ and
+/// width adds nothing, also with a bound of ∞. Rounded up: the lengths at p₀ and
 /// every operation ([`UpperBound`]).
 ///
 /// # Preconditions
@@ -711,7 +711,7 @@ pub(crate) fn second_derivative_bounds(
 /// DS[c″], (S ∘ c)‴ = D³S[c′, c′, c′] + 3 D²S[c′, c″] + DS[c‴], (S ∘ c)⁗ = D⁴S[c′⁴] + 6 D³S[c′, c′, c″] +
 /// 3 D²S[c″, c″] + 4 D²S[c′, c‴] + DS[c⁗], each form DᵐS[w₁, …, wₘ] bounded by the sum over the choices of the
 /// coordinate u or v of each wⱼ of the bound of the partial derivative with as many u ([`form_bound`]). A bound of ∞
-/// stays in the terms it enters and leaves those where its factor vanishes ([`pm_numerics::product_of_bounds`]), so a coordinate in
+/// stays in the terms it enters and leaves those where its factor vanishes, so a coordinate in
 /// which the curve does not move asks nothing of the surface across it; every operation rounded up. The univariate rule ([`composed_bounds`]) is
 /// the special case of a curve along u.
 ///
@@ -754,7 +754,7 @@ pub(crate) fn composed_rates(
 /// times the product of the chosen coordinates. The sum of those products over the choices with i of u is the
 /// coefficient eᵢ of Uⁱ in the product of the polynomials xⱼ U + yⱼ V of the vectors, so the bound is Σᵢ partialsᵢ · eᵢ,
 /// the coefficients built factor by factor; rounded up. A coefficient that no choice reaches, all of whose products
-/// hold a coordinate 0, is 0, and leaves out an unbounded partial derivative ([`pm_numerics::product_of_bounds`]).
+/// hold a coordinate 0, is 0, and leaves out an unbounded partial derivative.
 ///
 /// # Preconditions
 /// 1 ≤ m ≤ 4; `partials` has m + 1 entries; every entry is not negative.

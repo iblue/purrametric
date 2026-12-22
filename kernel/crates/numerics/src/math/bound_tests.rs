@@ -153,7 +153,7 @@ fn ulps_from(value: f64, reference: Double) -> f64 {
     let at_power = head.to_bits() & ((1 << 52) - 1) == 0;
     let below = at_power && (reference.1 != 0.0) && (reference.1.is_sign_negative() != reference.0.is_sign_negative());
     let unit = (if below { exponent - 1 } else { exponent } - 52) as f64;
-    (difference.0 + difference.1).abs() / exp2(unit)
+    (difference.0 + difference.1).abs() / pow(2.0, unit)
 }
 
 /// The arguments: uniform over a few periods, spread over the magnitudes up to [`LARGEST_ANGLE`], and next to the
@@ -164,7 +164,7 @@ fn angles(numbers: &mut SplitMix64) -> Vec<f64> {
         let unit = (numbers.next_u64() >> 11) as f64 / (1_u64 << 53) as f64;
         let x = match out.len() % 3 {
             0 => (unit - 0.5) * 20.0,
-            1 => exp2(unit * 50.0 - 30.0) * if numbers.next_u64() & 1 == 0 { 1.0 } else { -1.0 },
+            1 => pow(2.0, unit * 50.0 - 30.0) * if numbers.next_u64() & 1 == 0 { 1.0 } else { -1.0 },
             _ => {
                 let k = (numbers.next_u64() % 600_000) as f64;
                 let m = k * (HALF_PI.0 + HALF_PI.1);

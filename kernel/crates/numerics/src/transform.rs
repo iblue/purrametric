@@ -361,18 +361,6 @@ impl Transform {
         self.apply_vector(v) * (1.0 / self.length_factor())
     }
 
-    /// The transformed normal, normalized. For a similarity this is [`Transform::apply_vector`], normalized; under a
-    /// reflection the caller flips orientations itself (see [`Transform::is_mirror`]).
-    ///
-    /// # Preconditions
-    /// `n` is not zero.
-    pub fn apply_normal(&self, n: Vec3) -> Vec3 {
-        match self.apply_vector(n).normalized() {
-            Some(m) => m,
-            None => panic!("a normal must not be zero"),
-        }
-    }
-
     /// True if the determinant of the linear part is negative. Then orientation flips, e.g. the normal of a surface.
     pub fn is_mirror(&self) -> bool {
         self.linear.determinant() < 0.0
@@ -609,7 +597,6 @@ mod tests {
         let s = Transform::from_scale(2.0);
         assert_eq!(s.apply_point(Vec3::new(1.0, 1.0, 1.0)), Vec3::new(2.0, 2.0, 2.0));
         assert_eq!(s.scale(), 2.0);
-        assert_eq!(s.apply_normal(Vec3::new(0.0, 3.0, 0.0)), Vec3::Y);
         assert!(Transform::from_scale(-1.0).is_mirror());
     }
 

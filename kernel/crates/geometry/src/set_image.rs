@@ -187,8 +187,7 @@ impl Surface {
             | Surface::Sweep(_)
             | Surface::Loft(_)
             | Surface::GuidedLoft(_)
-            | Surface::Offset(_)
-            | Surface::Straight(_) => {
+            | Surface::Offset(_) => {
                 let keeps_parameters = by.is_rigid() || self.parameters_are_lengths() == [false, false];
                 if !keeps_parameters {
                     return None;

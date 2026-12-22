@@ -27,6 +27,7 @@ use crate::fan_test_support::{
 use crate::frame::Frames;
 use crate::kinds::VertexKind;
 use crate::objective_survey::{OBJECTIVES, Objective, table};
+use crate::test_support::symmetric_eigenvalues;
 
 /// The number of parameters per direction of a cell at which the curvatures and the distances of a patch are measured,
 /// ends included.
@@ -232,7 +233,7 @@ fn survey(fans: &[FanShape], objectives: &[Objective], samplings: &[f64]) -> Vec
         let projection = Projection::new(fan);
         for &objective in objectives {
             let (cap_table, minimum) = table(&projection, objective);
-            let eigenvalues = minimum.hessian.symmetric_eigenvalues();
+            let eigenvalues = symmetric_eigenvalues(&minimum.hessian);
             let hessian = (eigenvalues[0], eigenvalues[eigenvalues.len() - 1]);
             for shape in SHAPES {
                 for &s in samplings {

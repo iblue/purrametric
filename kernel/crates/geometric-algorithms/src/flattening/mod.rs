@@ -1057,7 +1057,10 @@ pub struct Flattening {
     boxes: Vec<Box2>,
     /// The images of every lane, each on the main turn at its middle ([`Flattening::lanes`]).
     lanes: Vec<FlatCurve>,
-    /// Per join the turn across it ([`Flattening::join_turn`]).
+    /// Per join the turn k across it in the layout: its second side as laid out, at the parameters of its lane as
+    /// given, moved by Rᵏ lies on its first. 0 where both sides lie on each other as laid out (every join of the
+    /// layout's tree, and one that closes a way around a hole); otherwise ±1, a join where the layout of a ring of
+    /// patches closes.
     join_turns: Vec<i32>,
     /// The origin as given.
     origin: FlatOrigin,
@@ -1316,17 +1319,6 @@ impl Flattening {
     /// of the flat as a sketch on it holds it.
     pub fn boundary_in_reach(&self) -> &[FlatCurve] {
         &self.boundary_in_reach
-    }
-
-    /// The turn k across join `j` in the layout: its second side as laid out, at the parameters of its lane as given,
-    /// moved by Rᵏ lies on its first. 0 where both sides lie on each other as laid out (every join of the layout's
-    /// tree, and one that closes a way around a hole); otherwise ±1, a join where the layout of a ring of patches
-    /// closes.
-    ///
-    /// # Preconditions
-    /// `j` names a join.
-    pub fn join_turn(&self, j: usize) -> i32 {
-        self.join_turns[j]
     }
 
     /// The development of patch `f`.
