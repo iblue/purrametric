@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 
 use crate::accuracy::{compare_parameters, same_parameter};
 use crate::bound::{
-    UpperBound, product_down, product_outward, product_up, quotient_down, quotient_outward, quotient_up, root_down,
-    root_up, sum_down, sum_up, within_ulps,
+    UpperBound, hull_of_scaled, products_outward, quotient_down, quotient_outward, quotient_up, root_down, root_up,
+    sum_down, sum_up, sums_outward, sums_up, within_ulps,
 };
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 use crate::vector::Vec3;
@@ -90,15 +90,11 @@ impl Range {
     /// O(1).
     #[inline]
     pub fn new(lo: f64, hi: f64) -> Range {
-        if compare_exact(
-            lo,
-            hi,
-            "the order of the ends is the invariant of the range, checked as given",
-        ) == Ordering::Greater
-        {
-            backwards(lo, hi);
+        // One comparison for both preconditions: it does not hold for NaN either.
+        if lo <= hi {
+            return Range { lo, hi };
         }
-        Range { lo, hi }
+        no_range(lo, hi)
     }
 
     /// The range [lo, hi], or nothing where the ends lie past each other (lo > hi): for two ends that may turn out to be
@@ -477,7 +473,8 @@ impl Range {
     /// O(1).
     #[inline]
     pub fn plus(self, other: Range) -> Range {
-        Range::new(sum_down(self.lo, other.lo), sum_up(self.hi, other.hi))
+        let (low, high) = sums_outward([self.lo, self.hi], [other.lo, other.hi]);
+        Range::new(low, high)
     }
 
     /// The differences {a − b} for a in the range and b in `other`, rounded outward like [`Range::plus`].
@@ -489,7 +486,8 @@ impl Range {
     /// O(1).
     #[inline]
     pub fn minus(self, other: Range) -> Range {
-        Range::new(sum_down(self.lo, -other.hi), sum_up(self.hi, -other.lo))
+        let (low, high) = sums_outward([self.lo, self.hi], [-other.hi, -other.lo]);
+        Range::new(low, high)
     }
 
     /// The values of `factor · s` for s in the range, rounded outward. A zero factor gives exactly 0, also on an
@@ -499,28 +497,12 @@ impl Range {
     /// `factor` is not NaN.
     ///
     /// # Cost
-    /// O(1), two products; one for a range of one number. Inlined at every call: it is the inner operation of the
+    /// O(1), two products side by side ([`hull_of_scaled`]). Inlined at every call: it is the inner operation of the
     /// differences of Bernstein coefficients.
     #[inline(always)]
     pub fn scaled(self, factor: f64) -> Range {
-        let (a, b) = product_outward(self.lo, factor);
-        // The ends of a range of one number are one product, rounded outward both ways at once.
-        if self.is_point() {
-            return Range::new(a, b);
-        }
-        let (c, d) = product_outward(self.hi, factor);
-        Range::new(
-            smaller_exact(
-                a,
-                c,
-                "two ends of a scaled range, the lower of which starts it; a tie changes nothing",
-            ),
-            larger_exact(
-                b,
-                d,
-                "two ends of a scaled range, the higher of which ends it; a tie changes nothing",
-            ),
-        )
+        let (low, high) = hull_of_scaled([self.lo, self.hi], factor);
+        Range::new(low, high)
     }
 
     /// The values of t² for t in the range, rounded outward: not negative, unlike the product of the range with itself
@@ -573,7 +555,9 @@ impl Range {
     /// end.
     ///
     /// # Cost
-    /// O(1), two products where a sign decides the corners, else four.
+    /// O(1), two products side by side where a sign decides the corners, else four. The signs are branches: those of the
+    /// ranges of one bound recur from call to call. What does not recur, how a product rounds, is none
+    /// ([`products_outward`]).
     ///
     /// # Examples
     /// ```
@@ -588,47 +572,27 @@ impl Range {
     #[inline]
     pub fn times(self, other: Range) -> Range {
         let (a, b) = (self, other);
-        // Per range whether it holds no negative and whether it holds no positive number; a range of zeros both, which
-        // the table takes as not negative.
-        let (a_up, a_down) = (a.lo >= 0.0, a.hi <= 0.0);
-        let (b_up, b_down) = (b.lo >= 0.0, b.hi <= 0.0);
-        if !(a_up | a_down) & !(b_up | b_down) {
-            return Range::corners(a, b, product_outward)
-                .expect("a product of two ends is a number, 0 where an end is 0");
-        }
-        let b_below = !b_up & b_down;
-        let pick = |c: bool, x: f64, y: f64| if c { x } else { y };
-        // The corners of the least and of the greatest product, as (end of a, end of b), by the signs of both: the
-        // table of the eight cases of one-signed factors, each as a select.
-        let least = (
-            if a_up | !a_down {
-                pick(b_up, a.lo, a.hi)
-            } else {
-                pick(b_below, a.hi, a.lo)
-            },
-            if a_up {
-                b.lo
-            } else if a_down {
-                b.hi
-            } else {
-                pick(b_up, b.hi, b.lo)
-            },
-        );
-        let greatest = (
-            if a_up {
-                pick(b_below, a.lo, a.hi)
-            } else {
-                pick(b_up, a.hi, a.lo)
-            },
-            if a_up {
-                b.hi
-            } else if a_down {
-                b.lo
-            } else {
-                pick(b_up, b.hi, b.lo)
-            },
-        );
-        Range::new(product_down(least.0, least.1), product_up(greatest.0, greatest.1))
+        // Whether a range holds negative and whether it holds positive numbers. The corners of the least and of the
+        // greatest product, each as (end of a, end of b); a range of zeros counts as not negative.
+        let signs = |r: Range| (r.lo < 0.0, r.hi > 0.0);
+        let (least, greatest) = match (signs(a), signs(b)) {
+            ((true, true), (true, true)) => {
+                // Of the four products two are negative and two positive.
+                let (low, high) = products_outward([a.lo, a.lo], [b.hi, b.lo]);
+                let (other_low, other_high) = products_outward([a.hi, a.hi], [b.lo, b.hi]);
+                return Range::new(low.min(other_low), high.max(other_high));
+            }
+            ((false, _), (false, _)) => ((a.lo, b.lo), (a.hi, b.hi)),
+            ((false, _), (true, false)) => ((a.hi, b.lo), (a.lo, b.hi)),
+            ((false, _), (true, true)) => ((a.hi, b.lo), (a.hi, b.hi)),
+            ((true, false), (false, _)) => ((a.lo, b.hi), (a.hi, b.lo)),
+            ((true, false), (true, false)) => ((a.hi, b.hi), (a.lo, b.lo)),
+            ((true, false), (true, true)) => ((a.lo, b.hi), (a.lo, b.lo)),
+            ((true, true), (false, _)) => ((a.lo, b.hi), (a.hi, b.hi)),
+            ((true, true), (true, false)) => ((a.hi, b.lo), (a.lo, b.lo)),
+        };
+        let (low, high) = products_outward([least.0, greatest.0], [least.1, greatest.1]);
+        Range::new(low, high)
     }
 
     /// True where both ends are the same number, bit for bit (a range [−0, 0] is not one).
@@ -821,13 +785,14 @@ impl Range {
     /// O(1).
     #[inline]
     pub fn reach_from(self, centre: f64) -> UpperBound {
+        let [below, above] = sums_up([centre, self.hi], [-self.lo, -centre]);
         let below = larger_exact(
-            sum_up(centre, -self.lo),
+            below,
             0.0,
             "the excess of a centre over the start of a range, 0 where it lies before; a tie changes nothing",
         );
         let above = larger_exact(
-            sum_up(self.hi, -centre),
+            above,
             0.0,
             "the excess of the end of a range over a centre, 0 where it lies beyond; a tie changes nothing",
         );
@@ -1061,19 +1026,26 @@ pub fn cross_of_ranges(a: [Range; 3], b: [Range; 3]) -> [Range; 3] {
     [coordinate(1, 2), coordinate(2, 0), coordinate(0, 1)]
 }
 
-/// Aborts on a range [lo, hi] with lo > hi. Out of line, in a cold function, like the violated preconditions of the
+/// Aborts on ends [lo, hi] that are no range: one of them NaN, or lo > hi. Out of line, in a cold function, like the violated preconditions of the
 /// comparisons: [`Range::new`] is inlined into every caller, and an `assert!` with its message in place would keep the
 /// ends on the stack on the path of the check.
 #[cold]
 #[inline(never)]
 #[track_caller]
-fn backwards(lo: f64, hi: f64) -> ! {
+fn no_range(lo: f64, hi: f64) -> ! {
+    // Aborts where one of them is NaN.
+    compare_exact(
+        lo,
+        hi,
+        "the order of the ends is the invariant of the range, checked as given",
+    );
     panic!("a range runs from its start to its end, got [{lo}, {hi}]")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bound::product_outward;
 
     /// The signs of the numbers of a range, for the reference of [`Range::times`].
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1111,7 +1083,13 @@ mod tests {
     }
 
     #[test]
-    fn the_product_by_selects_is_the_product_by_the_table_bit_for_bit() {
+    #[should_panic(expected = "exactly comparable quantities are numbers")]
+    fn the_reach_of_an_unbounded_range_from_infinity_is_a_bug() {
+        let _ = Range::ALL.reach_from(f64::INFINITY);
+    }
+
+    #[test]
+    fn the_product_rounded_side_by_side_is_the_one_by_branches_bit_for_bit() {
         let numbers: Vec<f64> = crate::bound::tests::special_and_random(80)
             .into_iter()
             .filter(|x| !x.is_nan())

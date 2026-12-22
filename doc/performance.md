@@ -142,15 +142,16 @@ Of the first 10,000 parts of the CADFS library (every k-th of the sorted list; 9
 - **One pool.** The parts of a run, and the phases inside each (the pairs of faces of the arrangement table, the faces of a check, the stations of the fill), share one pool of the process, so that no processor idles while a part has work: as the threads that run out of parts end, the phases of the parts still running call others in their place. Every phase asks all its questions at once and takes the answers in order. An item of a phase records into no recording of the thread that runs it. The parts start in the order of two estimates known before building (number of features, size of the file), which brings the tail down from 450 ms to 20 to 90 ms. `mimalloc` is the allocator of `pm-testing`.
 - **Questions asked once.** A surface keeps the enclosures and approximations of the pieces it was asked for, a NURBS curve the boxes over the ranges it was asked for, a feature the answers of the intersections of surfaces it asked (at most 2,048), a face its lane index; blend sewing asks once per pair of supports and takes the largest edge tolerance of a face once; the check after a feature repeats an edge only where what its check reads has changed.
 - **Questions not asked.** An edge against an edge does not classify the meetings at their end vertices; the probes for a face coincidence at its ring, the curve walk of events at a rim, and the search for places on a sliver of a patch ask less; the blend finds the end of its cross sections from the solutions the march made, and starts a section between two known ones from their cubic interpolant.
-- **Arithmetic.** The product and the quotient of two ranges take two corners named by the signs; small systems of Newton are eliminated unrolled; the Cholesky solution replaces its right side in place; the banded system of the fill is a band of its own; the normals of the supports are oriented once per solve.
+- **Arithmetic.** The product and the quotient of two ranges take two corners named by the signs; sums and products of ranges round both ends at once in the lanes of one vector, each step computed from the bits instead of chosen by a comparison (which way a number rounds is as good as random, so a branch on it is guessed wrong half the time); small systems of Newton are eliminated unrolled; the Cholesky solution replaces its right side in place; the banded system of the fill is a band of its own; the normals of the supports are oriented once per solve.
 - **Build settings.** `lto = "fat"`, one codegen unit and `target-cpu=native` for the native kernel: 16 % fewer instructions, 11 % fewer cycles. A release build takes about ten minutes.
 - **Correctness found on the way.** The zero margin of the check of an edge's deviation against its tolerance allowed no rounding; it now does.
 
-Tried and not kept: splitting a patch across the direction in which its net reaches farther (fewer places for slivers, but the library part 00184895 went from 2.7 s to 116 s; reverted), a power-form evaluation of NURBS curves (0.75 %, but three parts at a knife edge changed their outcome), a profile-guided build (trained on the library it was slower than none; one trained on half of the parts was not finished), the standard library's `sin_cos` (slower), solving all right sides of a Cholesky at once (slower).
+Tried and not kept: splitting a patch across the direction in which its net reaches farther (fewer places for slivers, but the library part 00184895 went from 2.7 s to 116 s; reverted), a power-form evaluation of NURBS curves (0.75 %, but three parts at a knife edge changed their outcome), a profile-guided build (trained on the library it was slower than none; one trained on half of the parts was not finished), the standard library's `sin_cos` (slower), the product of two ranges as the hull of all four corners side by side, without a branch on the signs (twice as fast on random operands, a quarter slower on those of real parts, whose signs recur), `select_unpredictable` for the choice of the corners (the compiler splits a compound condition into branches again), solving all right sides of a Cholesky at once (slower).
 
 ## Open points
 
 - The profile is flat. The largest blocks are the blend (about 12 % inclusive: the march, the fit, sewing), curve against surface (about 11 %), surface against surface (about 10 %), `local_basis` of the B-spline (4.5 % self) and copies of large values by memmove (4 %: `SurfaceDerivatives`, `Evaluation`, `Patch` and `Segment` are copied by value).
+- `report-132750-move-the-end-of-a-hollow-shell` takes 4.5 % more cycles since the rounding of ranges without branches. Whether that or the refactoring of the same day is the cause is not settled: compare with a build of the same state with the old `pm-numerics`.
 - A phase that asks ahead wastes the questions behind a failure that were started before it. A bound on the questions ahead, or a way for a running question to see that its list has ended, would cap that.
 - The arrangement of the surface Booleans of `pm-operations` could give the inside and the outside pieces from one table; the memo of the answers of a feature already removes most of what the second Boolean of an Extrude asked again.
 
@@ -164,6 +165,8 @@ PM_THREADS=1 perf stat -e instructions:u,cycles:u -- target/release/pm-testing b
 target/release/pm-testing build --jobs 16 <names>          # the wall time, on a quiet machine
 target/release/pm-testing build --json <names> > build.json  # every part with its time, start and thread
 ```
+
+On a machine that does anything else at the same time, neither the time nor `cycles:u` of a single run says anything: a process that shares its core counts up to 1.7 times the cycles. Run the two builds in turn, several times, and compare the least cycles of each. Measure a small operation on operands recorded from real parts, in their order: random ones defeat the branch prediction and favour the wrong variant.
 
 Compare two builds with the results of `pm-testing run --json` (outcome, counts, volume, area, centre and box within the tolerances above), never by time alone.
 
@@ -179,6 +182,8 @@ Compare two builds with the results of `pm-testing run --json` (outcome, counts,
 | Primitives, fill, repeated work, blend | 203.8 G | 85.9 G |
 
 Wall time at 16 threads: 4.06 to 4.2 s, 3.33 to 3.68 s after the first integration, 2.16 s with the profile, 1.99 to 2.09 s at the end.
+
+2026-12-22, the rounding of ranges without branches, test profile, one thread, the least of several runs in turn. Operands recorded from three parts: a product 6.5 to 7.0 ns before and 3.7 to 4.0 ns after, a sum 2.8 to 6.8 ns before and about 3.2 ns after, a scaling 5.1 to 7.0 ns before and 3.4 to 4.3 ns after, every result the same bit for bit. `curvature-fillet-on-a-quarter-turn-square-sweep`, half of it arithmetic of ranges: 160.7 to 120.2 G cycles (25 % fewer), 86 % fewer mispredicted branches. Four other dear parts: from 0.5 % fewer to 4.5 % more cycles, against a build from before the refactoring of `pm-geometry` and `pm-geometric-algorithms` of the same day. As WebAssembly (in Node, random operands, the least of two runs, before the sums were rounded in one place) products of jets took 29 to 40 % less time.
 
 # Speed of the general G2 fillet
 

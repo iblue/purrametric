@@ -32,13 +32,14 @@ use crate::vector::Vec3;
 ///
 /// # Preconditions
 /// No infinite operands of opposite sign.
+///
+/// # Cost
+/// The six operations of the two-sum and some five on bits ([`round_sums`]).
 #[inline]
 pub(crate) fn sum_down(a: f64, b: f64) -> f64 {
-    let (sum, error) = two_sum(a, b);
-    if error < 0.0 || error.is_nan() {
-        sum.next_down()
-    } else {
-        sum
+    match round_sums([a], [b]) {
+        Some(([down], _)) => down,
+        None => (a + b).next_down(),
     }
 }
 
@@ -46,86 +47,196 @@ pub(crate) fn sum_down(a: f64, b: f64) -> f64 {
 ///
 /// # Preconditions
 /// No infinite operands of opposite sign.
+///
+/// # Cost
+/// As [`sum_down`].
 #[inline]
 pub(crate) fn sum_up(a: f64, b: f64) -> f64 {
-    let (sum, error) = two_sum(a, b);
-    if error > 0.0 || error.is_nan() {
-        sum.next_up()
-    } else {
-        sum
+    match round_sums([a], [b]) {
+        Some((_, [up])) => up,
+        None => (a + b).next_up(),
     }
 }
 
-/// a · b rounded outward, as (toward −∞, toward +∞): 0 where a factor is 0, also against an infinite one,
-/// and the product itself where a factor is a power of two (±1 among them) and the
-/// product a normal number; otherwise the rounded product a step down and a step up. One product and one test of
+/// (a + b rounded toward −∞, c + d rounded toward +∞), the ends of a sum of two ranges [a, c] and [b, d]: [`sum_down`]
+/// and [`sum_up`] at once, in the lanes of one vector.
+///
+/// # Preconditions
+/// No infinite operands of opposite sign in a sum.
+///
+/// # Cost
+/// As one [`sum_down`] where the platform has vectors of two numbers.
+#[inline]
+pub(crate) fn sums_outward([a, c]: [f64; 2], [b, d]: [f64; 2]) -> (f64, f64) {
+    match round_sums([a, c], [b, d]) {
+        Some((down, up)) => (down[0], up[1]),
+        None => (sum_down(a, b), sum_up(c, d)),
+    }
+}
+
+/// a + b and c + d, both rounded toward +∞: [`sum_up`] twice at once, in the lanes of one vector.
+///
+/// # Preconditions
+/// No infinite operands of opposite sign in a sum.
+///
+/// # Cost
+/// As one [`sum_up`] where the platform has vectors of two numbers.
+#[inline]
+pub(crate) fn sums_up([a, c]: [f64; 2], [b, d]: [f64; 2]) -> [f64; 2] {
+    match round_sums([a, c], [b, d]) {
+        Some((_, up)) => up,
+        None => [sum_up(a, b), sum_up(c, d)],
+    }
+}
+
+/// The sums `a[i]` + `b[i]` rounded toward −∞ and toward +∞, as [`sum_down`] and [`sum_up`] say. Nothing where one of them
+/// is infinite: its rounding leaves no error to tell by.
+///
+/// # Preconditions
+/// No infinite operands of opposite sign in a sum.
+///
+/// # Cost
+/// L two-sums and some five operations on bits for each, side by side in the lanes of a vector where the platform has
+/// them. The only branch is that to nothing: which way a sum rounds is as good as random, so it is an operand.
+#[inline]
+fn round_sums<const L: usize>(a: [f64; L], b: [f64; L]) -> Option<([f64; L], [f64; L])> {
+    let sums: [(f64, f64); L] = std::array::from_fn(|i| two_sum(a[i], b[i]));
+    if sums.iter().fold(0.0, |all, (_, error)| all + error).is_nan() {
+        return None;
+    }
+    // A sum that rounded is a normal number, the only kind the step is for.
+    let bits = sums.map(|(sum, _)| sum.to_bits());
+    Some((
+        std::array::from_fn(|i| f64::from_bits(bits[i].wrapping_sub(outward_step(bits[i], sign(sums[i].1 + 0.0))))),
+        std::array::from_fn(|i| f64::from_bits(bits[i].wrapping_add(outward_step(bits[i], sign(0.0 - sums[i].1))))),
+    ))
+}
+
+/// a · b rounded outward, as (toward −∞, toward +∞): 0 where a factor is 0, also against an infinite one, and the
+/// product itself where a factor is a power of two (±1 among them) and the product a normal number; otherwise the rounded product a step down and a step up. One product and one test of
 /// exactness for both ends.
 ///
 /// # Preconditions
 /// Neither is NaN.
 ///
-/// Each choice is a select on the bits, without a branch that depends on the data: [`step_up`] and [`step_down`] in
-/// place of `next_up` and `next_down`, the same numbers.
+/// # Cost
+/// A product and some ten operations on bits ([`round_products`]).
 #[inline]
 pub(crate) fn product_outward(a: f64, b: f64) -> (f64, f64) {
-    let zero = (a == 0.0) | (b == 0.0);
+    match round_products([a], [b]) {
+        Some(([down], [up])) => (down, up),
+        None => product_outward_at_the_limits(a, b),
+    }
+}
+
+/// [`product_outward`] of factors whose product is no normal number: it underflows, overflows or has an infinite factor,
+/// and is not taken as exact unless a factor is 0.
+#[cold]
+#[inline(never)]
+fn product_outward_at_the_limits(a: f64, b: f64) -> (f64, f64) {
+    if a == 0.0 || b == 0.0 {
+        return (0.0, 0.0);
+    }
     let product = a * b;
-    let bits = product.to_bits();
-    let power_of_two = |x: u64| is_normal_bits(x) & (x & FRACTION_BITS == 0);
-    let exact = is_normal_bits(bits) & (power_of_two(a.to_bits()) | power_of_two(b.to_bits()));
-    let down = if exact { bits } else { step_down(bits) };
-    let up = if exact { bits } else { step_up(bits) };
+    (product.next_down(), product.next_up())
+}
+
+/// (a · b rounded toward −∞, c · d rounded toward +∞), the ends of a product of two ranges whose corners are known: each
+/// as [`product_outward`] rounds it, both at once in the lanes of one vector.
+///
+/// # Preconditions
+/// No factor is NaN.
+///
+/// # Cost
+/// As one [`product_outward`] where the platform has vectors of two numbers.
+#[inline]
+pub(crate) fn products_outward([a, c]: [f64; 2], [b, d]: [f64; 2]) -> (f64, f64) {
+    match round_products([a, c], [b, d]) {
+        Some((down, up)) => (down[0], up[1]),
+        None => (product_outward(a, b).0, product_outward(c, d).1),
+    }
+}
+
+/// The least of the products `a · factor` and `b · factor` rounded toward −∞ and the greatest rounded toward +∞, each as
+/// [`product_outward`] rounds it.
+///
+/// # Preconditions
+/// No factor is NaN.
+///
+/// # Cost
+/// As [`products_outward`], and two comparisons.
+#[inline]
+pub(crate) fn hull_of_scaled(ends: [f64; 2], factor: f64) -> (f64, f64) {
+    let (down, up) = round_products(ends, [factor; 2]).unwrap_or_else(|| {
+        let [a, b] = ends.map(|end| product_outward(end, factor));
+        ([a.0, b.0], [a.1, b.1])
+    });
     (
-        f64::from_bits(if zero { 0 } else { down }),
-        f64::from_bits(if zero { 0 } else { up }),
+        if down[1] < down[0] { down[1] } else { down[0] },
+        if up[1] > up[0] { up[1] } else { up[0] },
     )
 }
 
-/// The bits of the next number above the number of `bits`, as `f64::next_up`: ±0 go to the least positive number, a
-/// negative number toward 0, +∞ and NaN stay. A select on the bits.
+/// The products `a[i]` · `b[i]` rounded toward −∞ and toward +∞ as [`product_outward`] rounds them. Nothing where one of
+/// them is no normal number though neither of its factors is 0: it underflows, overflows or has an infinite factor.
+///
+/// # Preconditions
+/// No factor is NaN.
+///
+/// # Cost
+/// L products and some ten operations on bits for each, side by side in the lanes of a vector where the platform has
+/// them. The only branch is that to nothing: zeros, signs and exact products, which change from call to call, are
+/// operands.
 #[inline]
-fn step_up(bits: u64) -> u64 {
-    let magnitude = bits & !SIGN_BIT;
-    let stays = (magnitude > INFINITY_BITS) | (bits == INFINITY_BITS);
-    let stepped = if magnitude == 0 {
-        1
-    } else if bits == magnitude {
-        bits + 1
-    } else {
-        bits - 1
-    };
-    if stays { bits } else { stepped }
+fn round_products<const L: usize>(a: [f64; L], b: [f64; L]) -> Option<([f64; L], [f64; L])> {
+    let products: [f64; L] = std::array::from_fn(|i| a[i] * b[i]);
+    let mut limits = false;
+    for i in 0..L {
+        let magnitude = products[i].abs();
+        // Not finite: infinite, or NaN of 0 and an infinite factor.
+        limits |= !magnitude.is_finite() | ((magnitude < f64::MIN_POSITIVE) & (a[i] != 0.0) & (b[i] != 0.0));
+    }
+    if limits {
+        return None;
+    }
+    // A factor without a fraction is a power of two or 0, as none is infinite and a subnormal number has a fraction: its
+    // product is exact.
+    let bits = products.map(f64::to_bits);
+    let steps: [u64; L] = std::array::from_fn(|i| outward_step(bits[i], has_fraction(a[i]) & has_fraction(b[i])));
+    // The sum with 0 makes a −0 a 0 and leaves every other number.
+    Some((
+        std::array::from_fn(|i| f64::from_bits(bits[i].wrapping_sub(steps[i])) + 0.0),
+        std::array::from_fn(|i| f64::from_bits(bits[i].wrapping_add(steps[i])) + 0.0),
+    ))
 }
 
-/// The bits of the next number below the number of `bits`, as `f64::next_down`: ±0 go to the least negative number, a
-/// positive number toward 0, −∞ and NaN stay. A select on the bits.
+/// What the bits of a normal number go up by for `count` steps to the numbers above it, and down by for the steps below:
+/// `count` for a positive number and −`count` for a negative one, whose bits count its magnitude.
+///
+/// # Preconditions
+/// `count` is 0 or 1.
 #[inline]
-fn step_down(bits: u64) -> u64 {
-    let magnitude = bits & !SIGN_BIT;
-    let stays = (magnitude > INFINITY_BITS) | (bits == (INFINITY_BITS | SIGN_BIT));
-    let stepped = if magnitude == 0 {
-        SIGN_BIT | 1
-    } else if bits == magnitude {
-        bits - 1
-    } else {
-        bits + 1
-    };
-    if stays { bits } else { stepped }
+fn outward_step(bits: u64, count: u64) -> u64 {
+    let negative = bits >> SIGN_PLACE;
+    count.wrapping_sub((count & negative) << 1)
 }
 
-/// True where `bits` are those of a normal number: its exponent neither 0 (zero, subnormal) nor all ones (infinite,
-/// NaN), as `f64::is_normal`.
+/// 1 where the sign of `x` is set, 0 where it is not: whether x < 0, for a number that is not −0, as an operand. A choice
+/// that changes from call to call costs a branch guessed wrong more than the operation it chooses.
 #[inline]
-fn is_normal_bits(bits: u64) -> bool {
-    let exponent = (bits & INFINITY_BITS) >> (f64::MANTISSA_DIGITS - 1);
-    (exponent != 0) & (exponent != INFINITY_BITS >> (f64::MANTISSA_DIGITS - 1))
+fn sign(x: f64) -> u64 {
+    x.to_bits() >> SIGN_PLACE
 }
 
-/// The sign bit of an `f64`. Follows from the format.
-const SIGN_BIT: u64 = 1 << 63;
+/// 1 where the significand of `x` has bits besides its leading one, 0 where it has none (a power of two, 0, ∞), as an
+/// operand like [`sign`]: the carry of the fraction plus the largest fraction.
+#[inline]
+fn has_fraction(x: f64) -> u64 {
+    ((x.to_bits() & FRACTION_BITS) + FRACTION_BITS) >> (f64::MANTISSA_DIGITS - 1)
+}
 
-/// The bits of +∞, all of the exponent: a magnitude above them is NaN. Follows from the format.
-const INFINITY_BITS: u64 = 0x7ff0_0000_0000_0000;
+/// The place of the sign in the bits of an `f64`, the highest of them. Follows from the format.
+const SIGN_PLACE: u32 = u64::BITS - 1;
 
 /// a · b rounded toward +∞ ([`product_outward`]).
 ///
@@ -776,31 +887,56 @@ pub(crate) mod tests {
         assert_eq!(UpperBound::apart(1.0, 0.5).value(), 0.5f64.next_up());
     }
 
+    /// a + b rounded outward by the definition with branches: the rounded sum, a step down where it was rounded up and a
+    /// step up where it was rounded down; both steps where an infinite sum leaves no error to tell.
+    fn sum_outward_by_branches(a: f64, b: f64) -> (f64, f64) {
+        let (sum, error) = two_sum(a, b);
+        let unknown = error.is_nan();
+        (
+            if unknown || error < 0.0 { sum.next_down() } else { sum },
+            if unknown || error > 0.0 { sum.next_up() } else { sum },
+        )
+    }
+
     #[test]
-    fn the_steps_and_the_product_by_selects_are_those_by_branches_bit_for_bit() {
+    fn sums_and_products_without_choices_are_those_by_branches_bit_for_bit() {
         let numbers = special_and_random(600);
+        let bits = |(down, up): (f64, f64)| (down.to_bits(), up.to_bits());
         for &a in &numbers {
-            assert_eq!(
-                f64::from_bits(step_up(a.to_bits())).to_bits(),
-                a.next_up().to_bits(),
-                "up from {a:e}"
-            );
-            assert_eq!(
-                f64::from_bits(step_down(a.to_bits())).to_bits(),
-                a.next_down().to_bits(),
-                "down from {a:e}"
-            );
-            assert_eq!(is_normal_bits(a.to_bits()), a.is_normal());
+            if a.is_normal() {
+                let step = outward_step(a.to_bits(), 1);
+                assert_eq!(outward_step(a.to_bits(), 0), 0);
+                assert_eq!(a.to_bits().wrapping_add(step), a.next_up().to_bits(), "up from {a:e}");
+                assert_eq!(
+                    a.to_bits().wrapping_sub(step),
+                    a.next_down().to_bits(),
+                    "down from {a:e}"
+                );
+            }
             for &b in &numbers {
                 if a.is_nan() || b.is_nan() {
                     continue;
                 }
-                let (x, y) = (product_outward(a, b), product_outward_by_branches(a, b));
                 assert_eq!(
-                    (x.0.to_bits(), x.1.to_bits()),
-                    (y.0.to_bits(), y.1.to_bits()),
+                    bits(product_outward(a, b)),
+                    bits(product_outward_by_branches(a, b)),
                     "{a:e} · {b:e}"
                 );
+                if !(a.is_infinite() && b == -a) {
+                    assert_eq!(
+                        bits((sum_down(a, b), sum_up(a, b))),
+                        bits(sum_outward_by_branches(a, b)),
+                        "{a:e} + {b:e}"
+                    );
+                    // Two sums at once, the other one with an infinite operand or rounded.
+                    for (c, d) in [(f64::INFINITY, 1.0), (0.1, 0.2)] {
+                        let (down, up) = (sum_outward_by_branches(a, b), sum_outward_by_branches(c, d));
+                        assert_eq!(bits(sums_outward([a, c], [b, d])), bits((down.0, up.1)));
+                        assert_eq!(bits(sums_outward([c, a], [d, b])), bits((up.0, down.1)));
+                        let both = sums_up([a, c], [b, d]);
+                        assert_eq!(bits((both[0], both[1])), bits((down.1, up.1)));
+                    }
+                }
             }
         }
     }

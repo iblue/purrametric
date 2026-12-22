@@ -276,15 +276,16 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
     /// assert_eq!(product.derivatives(), [1.0, 5.0, 20.0]);
     /// ```
     pub fn times(self, other: Jet<T, N>) -> Jet<T, N> {
-        Jet::new(std::array::from_fn(|n| {
-            (0..=n).fold(T::constant(0.0), |sum, k| {
-                sum.plus(
-                    self.derivatives[k]
-                        .times(other.derivatives[n - k])
-                        .scaled(binomial(n, k)),
-                )
-            })
-        }))
+        // Loops, not a closure per place and term: such closures stay calls of their own, and this is the inner operation
+        // of every bound of a moving surface.
+        let mut derivatives = [T::constant(0.0); N];
+        for (n, derivative) in derivatives.iter_mut().enumerate() {
+            for k in 0..=n {
+                let term = self.derivatives[k].times(other.derivatives[n - k]);
+                *derivative = derivative.plus(term.scaled(binomial(n, k)));
+            }
+        }
+        Jet::new(derivatives)
     }
 
     /// Prepare a repeated affine interpolation between two moving vectors.
