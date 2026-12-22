@@ -961,6 +961,14 @@ fn root_between(
         Err(_) => (f64::NAN, f64::NAN),
     };
     let t = Roots::find_in_from(f, (lo.t, value(&lo)), (hi.t, value(&hi)), target)?;
+    // The solver can return either supplied sample without evaluating f. Reprojecting
+    // at its parameter from another foot can change the sign of a miss within tolerance
+    // and bracket a crossing between two copies of that same parameter.
+    for end in [lo, hi] {
+        if compare_exact(t, end.t, "identity of a root returned from the supplied bracket") == Ordering::Equal {
+            return Ok(end);
+        }
+    }
     match found {
         Some(w) if compare_exact(w.t, t, "the last evaluation of the search against its root") == Ordering::Equal => {
             Ok(w)
@@ -1043,6 +1051,36 @@ mod tests {
         };
         let found = first_place(&at, range, Vec2::ZERO, tol).expect("a place at every parameter");
         (found.map(|place| place.t), asked.get())
+    }
+
+    #[test]
+    fn a_turn_at_a_known_station_keeps_the_projection_of_that_station() {
+        // The change of sign lies within the stopping distance of one bracket end.
+        // Each end carries the foot from which its miss and rate were measured.
+        let station = |t, rate, foot| Walked {
+            t,
+            rate,
+            foot,
+            miss: -f64::EPSILON,
+            speed: 1.0,
+            position: Vec3::X * t,
+        };
+        for near_left in [true, false] {
+            let lo = station(0.0, if near_left { -f64::EPSILON } else { -1.0 }, Vec2::X);
+            let hi = station(1.0, if near_left { 1.0 } else { f64::EPSILON }, Vec2::Y);
+            let turn = root_between(
+                &|_, _| panic!("both endpoints already have a projection"),
+                (lo, hi),
+                Vec2::ZERO,
+                |w| (w.rate, 1.0),
+                CORRECTOR_TARGET,
+            )
+            .expect("the nearer bracket end");
+            let expected = if near_left { lo } else { hi };
+            assert_eq!(turn.t, expected.t);
+            assert_eq!(turn.foot, expected.foot);
+            assert_eq!(turn.miss, expected.miss);
+        }
     }
 
     #[test]
