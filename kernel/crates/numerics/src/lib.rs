@@ -128,7 +128,7 @@ pub use math::{
 pub use matrix3::Mat3;
 pub use motion2::Motion2;
 pub use oriented_box::OrientedBox;
-pub use parts::{part_at, part_bound, part_bounds};
+pub use parts::{part_at, part_bound, part_bounds, smoothstep};
 pub use predicates::{crossing_share, in_circle, orient};
 pub use quadrature::{
     Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature, QuadratureTarget, gauss_legendre,

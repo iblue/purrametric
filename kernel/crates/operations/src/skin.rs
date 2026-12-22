@@ -3299,6 +3299,59 @@ fn edge_plan(
         edge.tolerance(),
         larger_tolerance(a.deviation, b.deviation),
     ));
+    // A plane through an entire end section of a rolling band can meet its offset
+    // along both that section and a returning branch. Only the exposed parts bound
+    // the opening. The middle of the original section can lie inside the swept balls.
+    if !ring
+        && drawn.is_empty()
+        && let (Some(Some(start)), Some(Some(end))) = (places.first(), places.last())
+    {
+        for (i, (plane, band)) in [(a, b), (b, a)].into_iter().enumerate() {
+            let (Surface::Plane(p), Surface::Blend(s)) = (&plane.surface, &band.surface) else {
+                continue;
+            };
+            let k = 1 - i;
+            let [x, y] = [start, end].map(|point| point.uv[k] + band.shift);
+            if !same_parameter(x.x, y.x)
+                || !places
+                    .iter()
+                    .flatten()
+                    .all(|q| same_parameter(q.uv[k].x + band.shift.x, x.x))
+            {
+                continue;
+            }
+            let (lo, hi) = s.range();
+            let other = match compare_parameters(x.x, (lo + hi) / 2.0) {
+                Comparison::Less => hi,
+                Comparison::Greater => lo,
+                Comparison::Within => continue,
+            };
+            let Some(section) = s.exposed_section(p, Range::spanning(x.y, y.y), x.x, other) else {
+                continue;
+            };
+            let (lower, upper) = pm_geometric_algorithms::ExposedSection::RANGE;
+            let reversed = compare_parameters(x.y, y.y) == Comparison::Greater;
+            let at = if reversed { [upper, lower] } else { [lower, upper] };
+            if !section.curve.eval(at[0]).coincides(start.position, tol)
+                || !section.curve.eval(at[1]).coincides(end.position, tol)
+            {
+                return Err(lost);
+            }
+            return Ok(vec![(
+                Image::Of(edge.id()),
+                EdgePlan {
+                    curve: section.curve,
+                    at,
+                    lanes: vec![(lanes[i].id(), section.on_plane), (lanes[k].id(), section.on_band)],
+                    reversed,
+                    span: Some((lower, upper)),
+                    around: None,
+                    verify_trim: false,
+                    tol,
+                },
+            )]);
+        }
+    }
     // The new edge continues the old one: its curve is the branch through its known point nearest to the middle of
     // its edge, between the ends, where the offsets cut across each other. For the edge a face of two edges draws its
     // edges into, the points beside both edges are known; of two places equally near the middle of their edges, the

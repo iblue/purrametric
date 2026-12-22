@@ -40,7 +40,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Comparison, FIT_ACCURACY, InnerProductSpace, SolveError, Vec3, VectorSpace, agrees_to_order_within, atan2,
-    clamp_exact, compare_exact, compare_parameters, larger_exact, same_parameter, smaller_exact, sqrt,
+    clamp_exact, compare_exact, compare_parameters, larger_exact, same_parameter, smaller_exact, smoothstep, sqrt,
 };
 
 use super::band::Band;
@@ -314,7 +314,7 @@ impl Rim {
             {
                 continue;
             }
-            let weight = 1.0 - smooth(s);
+            let weight = 1.0 - smoothstep(s);
             let towards = other(place);
             let lean_there = if vertex == Vertex::Joint { 0.0 } else { 1.0 };
             let (_, d_own, a_own) = leave(src, fe, t_own, towards, lean_there);
@@ -381,18 +381,12 @@ fn curvature(piece: &pm_geometry::ChainPiece, t: f64) -> Vec3 {
     }
 }
 
-/// The quintic smoothstep s³(10 − 15s + 6s²) on [0, 1]: from 0 to 1 with its first and second derivatives zero at both
-/// ends, so that what it blends is C2 where the blend begins and ends.
-fn smooth(s: f64) -> f64 {
-    s * s * s * (10.0 - 15.0 * s + 6.0 * s * s)
-}
-
 /// The share of its turn along the rim a profile takes at the share f of a piece from a joint at its end: none at the
-/// joint, all of it from the piece's middle on, [`smooth`] between. At a joint the normal of the faces beside turns at
+/// joint, all of it from the piece's middle on, [`smoothstep`] between. At a joint the normal of the faces beside turns at
 /// another rate either side, and a profile turned along the rim there would turn with it at two rates and crease the
 /// band from the joint inward.
 fn rise(f: f64) -> f64 {
-    smooth(clamp_exact(
+    smoothstep(clamp_exact(
         2.0 * f,
         0.0,
         1.0,

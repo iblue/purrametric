@@ -97,7 +97,7 @@ mod triangulation;
 pub use align::LoopPiece;
 pub use answers::IntersectionAnswers;
 pub use blend_build::{
-    BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, CurvatureBounds, FittedCurvatureStrip,
+    BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, CurvatureBounds, ExposedSection, FittedCurvatureStrip,
     GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
     GeometricAlgorithmsCurvatureStrip, SupportSearch,
 };

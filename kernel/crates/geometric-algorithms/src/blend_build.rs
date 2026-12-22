@@ -52,6 +52,7 @@ mod curvature_fit;
 mod frames;
 mod guide;
 mod longitudinal;
+mod opening;
 mod ridge;
 mod run_out;
 mod section;
@@ -63,6 +64,7 @@ pub(crate) use blended::blend_opening;
 pub use contact::ContactContinuation;
 pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBlendBuild};
 pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
+pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
 pub use system::BLEND_MARCH_HALVINGS;
 
@@ -671,6 +673,19 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// Each station solve integrates over the spans between its two contacts.
     fn inner_ridge(&self) -> Option<BlendRidge>;
 
+    /// Find the exposed arc of a planar opening of a round. The plane must contain
+    /// the circular section at `u`. The retained wall continues towards `other`.
+    /// Returns none for a regular section or a fold without two resolved cusps
+    /// inside `arc`, or where the cut cannot be verified against the rolling balls.
+    ///
+    /// # Preconditions
+    /// Both stations are finite and `arc` is a finite interval of section angles.
+    ///
+    /// # Cost
+    /// A section evaluation, then for a folded arc one pass over the knots
+    /// up to the tangency, with a bounded fit and distance checks along the trace.
+    fn exposed_section(&self, plane: &pm_geometry::Plane, arc: Range, u: f64, other: f64) -> Option<ExposedSection>;
+
     /// The contact curve with the support `side` in the parameter plane of the blend over [u0, u1], and on the support,
     /// with their deviation ([`BlendSurface::contact_pcurves_with`]), fitted through the exact contact points of
     /// [`Self::contact`] where the fit of the cross sections does not carry them accurately enough. On the support as
@@ -938,6 +953,10 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
             uv: self.definition().given_place(side.index(), point.uv),
             ..point
         })
+    }
+
+    fn exposed_section(&self, plane: &pm_geometry::Plane, arc: Range, u: f64, other: f64) -> Option<ExposedSection> {
+        ExposedSection::of(self, plane, arc, u, other)
     }
 
     fn inner_ridge(&self) -> Option<BlendRidge> {

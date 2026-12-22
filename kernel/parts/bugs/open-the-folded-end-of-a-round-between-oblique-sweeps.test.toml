@@ -1,0 +1,12 @@
+description = "The inner wall of an eleven millimetre Shell follows a concave round. At the planar opening a second intersection bounds the wall between the two cusps."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 17
+edges = 42
+vertices = 28
+genus = 0
+volume = 1193119.129689177
+area = 235399.78269848938
+centroid = [-197.59474866532187, 32.83573663798086, 28.66758385133584]

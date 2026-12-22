@@ -189,10 +189,10 @@ fn a_vertex_is_a_joint_where_the_rim_runs_on_and_bends_otherwise_a_meeting() {
 
 #[test]
 fn the_smoothstep_and_the_rise_from_a_joint_run_from_none_to_all() {
-    assert_eq!((smooth(0.0), smooth(1.0)), (0.0, 1.0));
-    assert!((smooth(0.5) - 0.5).abs() < 1e-15);
+    assert_eq!((smoothstep(0.0), smoothstep(1.0)), (0.0, 1.0));
+    assert!((smoothstep(0.5) - 0.5).abs() < 1e-15);
     // (its slope at both ends is zero: a step of 10⁻⁴ moves it by about 10⁻¹¹)
-    assert!(smooth(1e-4) < 1e-10 && 1.0 - smooth(1.0 - 1e-4) < 1e-10);
+    assert!(smoothstep(1e-4) < 1e-10 && 1.0 - smoothstep(1.0 - 1e-4) < 1e-10);
     assert_eq!((rise(0.0), rise(0.5), rise(0.9)), (0.0, 1.0, 1.0));
     assert!((rise(0.25) - 0.5).abs() < 1e-15);
 }

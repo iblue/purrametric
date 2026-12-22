@@ -1,0 +1,12 @@
+description = "The second round of a pair of oblique Sweeps turns back at the planar opening of a six millimetre Shell. The cut between the cusps must leave both contact curves intact."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 19
+edges = 48
+vertices = 32
+genus = 0
+volume = 690060.6337972719
+area = 239709.74468644056
+centroid = [-196.51950526752503, 32.338588221531644, 30.30013776478779]

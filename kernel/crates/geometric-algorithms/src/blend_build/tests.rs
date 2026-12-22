@@ -3253,3 +3253,42 @@ fn the_hidden_belt_of_a_closed_round_ends_on_the_symmetry_plane() {
         }
     }
 }
+
+/// Cutting a symmetric band through its greatest curvature leaves either half
+/// bounded by the same trace in the symmetry plane.
+#[test]
+fn the_planar_opening_of_a_folded_band_follows_the_two_exposed_arcs() {
+    let wall = Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).unwrap());
+    let arc = |b: &BlendSurface| {
+        let [a, c] = b.section_at(PI).unwrap().contacts.map(|p| p.v);
+        Range::new(a, c)
+    };
+    let regular = eccentric_tubes(0.5);
+    assert!(regular.exposed_section(&wall, arc(&regular), PI, TAU).is_none());
+    let b = eccentric_tubes(1.0);
+    let span = arc(&b);
+    let parallel = Plane::new(Frame::new(Vec3::X, Vec3::X, Vec3::Y).unwrap());
+    assert!(b.exposed_section(&parallel, span, PI, TAU).is_none());
+    assert!(b.exposed_section(&wall, span, PI, PI).is_none());
+    assert!(b.exposed_section(&wall, Range::new(span.lo(), 0.0), PI, TAU).is_none());
+    let (a, c) = crate::ExposedSection::RANGE;
+    for far in [0.0, TAU] {
+        let cut = b.exposed_section(&wall, span, PI, far).unwrap();
+        for (t, v) in [(a, span.lo()), (c, span.hi())] {
+            assert!(cut.curve.eval(t).coincides(b.eval(PI, v), LINEAR_RESOLUTION));
+        }
+        let middle = cut.on_band.eval((a + c) / 2.0);
+        assert!((middle.x - PI) * (far - PI) > 0.0);
+        let n = 200;
+        for i in 0..=n {
+            let t = part_bound(a, c, n, i);
+            let x = cut.curve.eval(t);
+            assert!(x.x.abs() < LINEAR_RESOLUTION);
+            let p = cut.on_band.eval(t);
+            let q = cut.on_plane.eval(t);
+            assert!(x.coincides(b.eval(p.x, p.y), LINEAR_RESOLUTION));
+            assert!(x.coincides(wall.eval(q.x, q.y), LINEAR_RESOLUTION));
+            assert!(b.tube_distance(x, Range::spanning(PI, far)).0.abs() < LINEAR_RESOLUTION);
+        }
+    }
+}

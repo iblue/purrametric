@@ -481,3 +481,25 @@ Measured with `library run --out` over the 445 parts, on main with this branch: 
 - 11-26 (reports after 221452): the image of a closed edge on the offset closes with the period of the edge (225111, Thicken of a sphere with a hole next to its axis: 3 faces, 34,556.72 mm³). The region of a face holds at most one period of its surface (224421, 224757, 224827: faces over the poles of a sphere and of a spindle torus). A proven or fitted offset gets the part of the room over which it is a surface, instead of none (223109: 14 faces, 10,157.65 mm³, hollow in 0.21 s against 0.22 s; open point 6).
 - 12-10 (faces that vanish, one rule): a face whose image keeps no region drops out, and the faces beside it meet where their images cut ([Faces that vanish](#faces-that-vanish)). A face of several loops keeps no region where its loops have passed each other everywhere, and a band between two rings is drawn together to one ring edge between the faces across it. Report 2026-12-09-184437 (Move Face of the top and the chamfer of the bore of a sleeve by 3) builds with 112 faces, volume 11887.147981 against 11887.147973 by Pappus. Every other part test builds the same shapes; the through hole whose wall moves past its axis fails as before with `SurfaceEnds`, sooner.
 - 12-10 (rings that close): a ring of a face that vanishes closes on the face across it where that face meets no other across the gap: a face of one ring, two rings with one face across, or two faces whose images have no intersection within the reach of the band. The face across covers the side of its ring where that is a disc of its surface, and drops out in turn where it is not. Where every face drops out, nothing is left of a solid; a shell of the image turned against the shell it comes from is nothing ([local-face-operations.md](local-face-operations.md#rings-that-close)). The through hole whose wall moves onto or past its axis closes.
+
+## A round that folds into a planar opening
+
+When an opening plane contains an entire circular section of a rolling band, that arc remains on the plane as the radius grows. A second intersection can bound the material first. In particular, increasing the radius of a concave Fillet by the wall thickness can place the middle of the original arc inside the volume swept by the ball. A trace starting at that middle then stops at a junction on each side.
+
+Let u be the station of the opening and let h increase along the band into the retained half-space. Orient the plane normal N towards that half-space. For the fitted circular section S, form the wave in v
+
+```
+W(h,v) = −N · (S(u ± h,v) − S(u,v)) / h.
+```
+
+At h = 0 use the derivative along the band. Subtracting the initial section cancels its fitting error before division. The two zeros of W(0,v) enclose the arc that reverses. Follow the angular roots of W(h,v) to their first coalescence, where the maximum of the wave is zero. This gives a path from one cusp to the other that stays on the exposed boundary. It uses the same visibility criterion as the [ridge inside a closed Fillet](fillet-centres.md#a-ridge-inside-a-closed-band).
+
+| Geometry at the opening | Boundary |
+| --- | --- |
+| The plane does not hold a complete section, or the arc advances everywhere | Trace the ordinary intersection through the known point. |
+| Two interior cusps enclose a reversal and the roots meet inside the band | Keep the two exposed parts of the section and insert the returning path between them. |
+| A cusp reaches a contact, the roots stay separate or the fitted boundary fails verification | The construction supplies no Edge. The ordinary intersection and fold checks still apply. |
+
+The Edge follows three parameter intervals. The outer intervals slow cubically towards the cusps. On the middle interval a quintic smoothstep advances through a half sine from zero separation up to the tangency and back. This makes the intended position and its first two derivatives agree at each join. Interpolate the two PCurves together and lift the planar PCurve to obtain the Curve. Check the fitted Curve against the band and the distance to the swept balls, including between stations, and check its direction along the opening.
+
+The extra search considers only an Edge with the plane and the band on opposite sides and a single section parameter at the known stations. It scans at most K fit knots before a bracketed solve. With M intervals in the fit, the sampled visibility check costs O(MK) in the worst case and the Curve and PCurves use O(M) space. The regular section needs no interpolation.

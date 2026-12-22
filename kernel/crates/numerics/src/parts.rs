@@ -71,9 +71,31 @@ pub fn part_at(a: f64, b: f64, parts: usize, t: f64) -> (f64, f64) {
     (part_bound(a, b, parts, k), part_bound(a, b, parts, k + 1))
 }
 
+/// The quintic smoothstep s³(10 − 15s + 6s²) on [0, 1]: from 0 to 1 with its first and second derivatives zero at both
+/// ends, so that what it blends is C2 where the blend begins and ends.
+///
+/// # Preconditions
+/// The argument is finite. The polynomial continues outside the unit interval.
+pub fn smoothstep(s: f64) -> f64 {
+    s * s * s * (10.0 - 15.0 * s + 6.0 * s * s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quintic_smoothstep_is_symmetric_and_flat_to_second_order_at_the_ends() {
+        assert_eq!(smoothstep(0.0), 0.0);
+        assert_eq!(smoothstep(0.5), 0.5);
+        assert_eq!(smoothstep(1.0), 1.0);
+        for k in 1..16 {
+            let t = k as f64 / 16.0;
+            assert_eq!(smoothstep(t) + smoothstep(1.0 - t), 1.0);
+            assert!(smoothstep(t) > smoothstep(t - 1.0 / 16.0));
+            assert!(smoothstep(t) <= 10.0 * t * t * t);
+        }
+    }
 
     #[test]
     fn the_boundaries_divide_the_span_evenly_and_hit_its_ends() {
