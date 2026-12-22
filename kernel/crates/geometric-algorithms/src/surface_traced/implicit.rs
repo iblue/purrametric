@@ -34,7 +34,7 @@ use pm_numerics::{
 use super::{
     Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, RimPiece, RimWay, SUBDIVISION_ASK_TOUCHES,
     SUBDIVISION_MAX_PAIRS, Search, TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, patch_rims_on,
-    rims_on, swapped,
+    rims_on,
 };
 use crate::curve_surface::closed_form;
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, NodeBounds, Tree};
@@ -310,12 +310,7 @@ impl Search<'_> {
             });
             let start_at = |centre, uv| {
                 let foot = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).0;
-                let start = GuidePoint {
-                    position: centre,
-                    uv_a: uv,
-                    uv_b: foot,
-                };
-                if side == Side::A { start } else { swapped(start) }
+                GuidePoint::on(side, centre, uv, foot)
             };
             if flat && due {
                 asked[i] = Some(piece.diagonal());
@@ -378,10 +373,7 @@ impl Search<'_> {
                 // whole range of the implicit side.
                 let whole = self.uv(implicit);
                 let open = std::iter::once(i).chain(nodes[next..].iter().copied());
-                self.undecided_pieces(open.map(|k| match side {
-                    Side::A => [tree.piece(k), whole],
-                    Side::B => [whole, tree.piece(k)],
-                }));
+                self.undecided_pieces(open.map(|k| side.in_order(tree.piece(k), whole)));
                 break;
             }
             note(PieceOutcome::Split);
@@ -397,9 +389,9 @@ impl Search<'_> {
         self.trace_subdivision(side, &log, &level_ends);
         let other = self.uv(implicit);
         // A leaf inside an undecided region gives only start points there, which start nothing.
-        let inside = |piece: Box2| match side {
-            Side::A => self.inside_undecided(piece, other),
-            Side::B => self.inside_undecided(other, piece),
+        let inside = |piece: Box2| {
+            let [uv_a, uv_b] = side.in_order(piece, other);
+            self.inside_undecided(uv_a, uv_b)
         };
         leaves.retain(|&i| !inside(tree.piece(i)));
         // A leaf whose inherited patch deviates by more than the leaf (its cones decided it, see
@@ -1080,15 +1072,7 @@ impl Search<'_> {
         if classify(apart, self.tol + PROJECTION_TARGET) == Comparison::Greater {
             return;
         }
-        let own = Vec2::ZERO
-            .with_component(line.axis.index(), t)
-            .with_component(line.axis.other().index(), line.at);
-        let start = GuidePoint {
-            position,
-            uv_a: own,
-            uv_b: foot,
-        };
-        starts.push(if line.side == Side::A { start } else { swapped(start) });
+        starts.push(GuidePoint::on(line.side, position, line.uv_at(t), foot));
     }
 
     /// The bounds of the range of the side `level` that bound a branch ([`Search::range_rims`]), each with its
@@ -1286,10 +1270,7 @@ impl Search<'_> {
             }
             if bottom {
                 let own = rim.line.piece(rim.t0, rim.t1);
-                let (uv_a, uv_b) = match rim.line.side {
-                    Side::A => (own, tree.piece(i)),
-                    Side::B => (tree.piece(i), own),
-                };
+                let [uv_a, uv_b] = rim.line.side.in_order(own, tree.piece(i));
                 self.undecided(uv_a, uv_b, around.intersection(&bounds.space), UncertainReason::NoBound);
                 continue;
             }

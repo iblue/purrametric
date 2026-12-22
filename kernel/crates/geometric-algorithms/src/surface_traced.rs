@@ -413,23 +413,14 @@ impl RimLine {
     }
 
     /// A total order of the lines, equal for the same line.
-    fn key(&self) -> (u8, usize, u64) {
-        let side = match self.side {
-            Side::A => 0,
-            Side::B => 1,
-        };
-        (side, self.axis.index(), self.at.to_bits())
+    fn key(&self) -> (usize, usize, u64) {
+        (self.side.index(), self.axis.index(), self.at.to_bits())
     }
 
     /// The rectangle in the parameter plane of its surface that the piece [t0, t1] of the line covers: [t0, t1] along
     /// its axis, its value across, a rectangle without a width there.
     fn piece(&self, t0: f64, t1: f64) -> Box2 {
-        let at = |t: f64| {
-            Vec2::ZERO
-                .with_component(self.axis.index(), t)
-                .with_component(self.axis.other().index(), self.at)
-        };
-        Box2::from_points([at(t0), at(t1)])
+        Box2::from_points([self.uv_at(t0), self.uv_at(t1)])
     }
 }
 
@@ -1658,18 +1649,7 @@ impl Search<'_> {
     fn trace_rims(&self, side: Side, rims: &[Rim], starts: &[GuidePoint]) {
         use pm_trace::{Module, Tagged, Trace};
         Trace::step(Module::GeometricAlgorithms, "ssi.roots", || {
-            let lines: Vec<[Vec2; 2]> = rims
-                .iter()
-                .map(|r| {
-                    let at = |t: f64| {
-                        Vec2::ZERO
-                            .with_component(r.line.axis.index(), t)
-                            .with_component(r.line.axis.other().index(), r.line.at)
-                    };
-                    [at(r.t0), at(r.t1)]
-                })
-                .collect();
-            let uv = |p: &GuidePoint| if side == Side::A { p.uv_a } else { p.uv_b };
+            let lines: Vec<[Vec2; 2]> = rims.iter().map(|r| [r.line.uv_at(r.t0), r.line.uv_at(r.t1)]).collect();
             (
                 format!(
                     "{} rims of leaves, {} zeros of the distance along them",
@@ -1680,7 +1660,7 @@ impl Search<'_> {
                     Tagged::value("uv.rim", crate::traced::TracedUvSegments(lines)),
                     Tagged::value(
                         "uv.root",
-                        crate::traced::TracedUvPoints(starts.iter().map(uv).collect()),
+                        crate::traced::TracedUvPoints(starts.iter().map(|s| s.uv(side)).collect()),
                     ),
                     Tagged::value(
                         "root",
@@ -1712,7 +1692,6 @@ impl Search<'_> {
         use pm_trace::{Module, Tagged, Trace};
         Trace::step(Module::GeometricAlgorithms, "ssi.branch", || {
             let side = self.shown();
-            let uv = |p: &GuidePoint| if side == Side::A { p.uv_a } else { p.uv_b };
             (
                 format!(
                     "branch {number}: {} over [{:.4}, {:.4}], closed: {}, seed {} from its start",
@@ -1726,7 +1705,7 @@ impl Search<'_> {
                     Tagged::value("start", pm_numerics::TracedPoints::new(vec![start.position])),
                     Tagged::value("seed", pm_numerics::TracedPoints::new(vec![seed.position])),
                     Tagged::value("branch", crate::traced::TracedCurve::new(r.curve.clone(), r.t0, r.t1)),
-                    Tagged::value("uv.seed", crate::traced::TracedUvPoints(vec![uv(seed)])),
+                    Tagged::value("uv.seed", crate::traced::TracedUvPoints(vec![seed.uv(side)])),
                     Tagged::value("uv.branch", crate::traced::TracedUvSegments(self.uv_segments(r))),
                 ],
             )
@@ -1746,11 +1725,7 @@ impl Search<'_> {
         use pm_numerics::{TracedPoints, TracedPolyline};
         use pm_trace::{Module, Tagged, Trace, TraceValue};
         Trace::step(Module::GeometricAlgorithms, "ssi.rim", || {
-            let at = |t: f64| {
-                Vec2::ZERO
-                    .with_component(line.axis.index(), t)
-                    .with_component(line.axis.other().index(), line.at)
-            };
+            let at = |t: f64| line.uv_at(t);
             let plot: Vec<Vec3> = (0..=PICTURE_SAMPLES)
                 .map(|i| {
                     let t = lo + (hi - lo) * i as f64 / PICTURE_SAMPLES as f64;
@@ -1807,7 +1782,6 @@ impl Search<'_> {
         use pm_trace::{Module, Tagged, Trace, TraceValue};
         Trace::step(Module::GeometricAlgorithms, "ssi.seed", || {
             let side = self.shown();
-            let uv = |p: &GuidePoint| if side == Side::A { p.uv_a } else { p.uv_b };
             let mut values: Vec<std::sync::Arc<dyn TraceValue>> = vec![Tagged::value(
                 "start",
                 pm_numerics::TracedPoints::new(vec![start.position]),
@@ -1815,7 +1789,10 @@ impl Search<'_> {
             let text = match seed {
                 Some(s) => {
                     values.push(Tagged::value("seed", pm_numerics::TracedPoints::new(vec![s.position])));
-                    values.push(Tagged::value("uv.seed", crate::traced::TracedUvPoints(vec![uv(s)])));
+                    values.push(Tagged::value(
+                        "uv.seed",
+                        crate::traced::TracedUvPoints(vec![s.uv(side)]),
+                    ));
                     if let Some(t) = self.tangent(s) {
                         let reach = self.region.space.diagonal() * SEED_TANGENT_SHARE;
                         values.push(Tagged::value(
@@ -1866,7 +1843,7 @@ impl Search<'_> {
             let uv: Vec<Vec2> = nodes
                 .iter()
                 .map(|n| {
-                    let q = if side == Side::A { n.uv_a } else { n.uv_b };
+                    let q = n.point().uv(side);
                     Vec2::new(wrap(q.x, range.min.x, pu), wrap(q.y, range.min.y, pv))
                 })
                 .collect();
@@ -2417,13 +2394,12 @@ impl<'s> Search<'s> {
         }
         (0..=CREST_BRANCH_SAMPLES).any(|k| {
             let t = raw.t0 + (raw.t1 - raw.t0) * (k as f64 / CREST_BRANCH_SAMPLES as f64);
-            let (uv_a, uv_b) = (raw.pcurve_a.eval(t), raw.pcurve_b.eval(t));
+            let uvs = [raw.pcurve_a.eval(t), raw.pcurve_b.eval(t)];
             beside.iter().filter(|b| b.traced).any(|b| {
                 let found = &crests[b.crest];
-                let uv = if found.side == Side::A { uv_a } else { uv_b };
                 found
                     .crest
-                    .locate(uv)
+                    .locate(uvs[found.side.index()])
                     .is_some_and(|(s, above)| above == b.above && crest_holds(None, s, b.stretch))
             })
         })
@@ -2446,7 +2422,7 @@ impl<'s> Search<'s> {
     /// The start beside a crest that `start` is ([`BesideCrest`]), with whether the guide from `seed`, the corrected
     /// start, runs behind towards the end of its stretch: the guide runs ahead towards the end of the stretch where the
     /// parameter along the crest grows along it, which its rate in the parameter plane of the crest says
-    /// ([`GuideNode::rate_a`]). None for any other start.
+    /// ([`GuideNode::rate`]). None for any other start.
     ///
     /// # Cost
     /// O(starts beside crests); a node of the guide where the start is one.
@@ -2455,10 +2431,7 @@ impl<'s> Search<'s> {
         let node = self.pair.node(*seed, 0.0)?;
         let crests = self.crests.borrow();
         let crest = &crests[found.crest];
-        let rate = match crest.side {
-            Side::A => node.rate_a,
-            Side::B => node.rate_b,
-        };
+        let rate = node.rate(crest.side);
         let along = crest.crest.across().other();
         Some((found, side_of(rate.component(along.index())) == Ordering::Less))
     }
@@ -2498,14 +2471,10 @@ impl<'s> Search<'s> {
             let at = end_point(raw, end);
             let stop = borders.iter().find_map(|border| {
                 let found = &crests[border.crest];
-                let uv = match found.side {
-                    Side::A => at.uv_a,
-                    Side::B => at.uv_b,
-                };
                 let period = found.crest.periods()[found.crest.across().other().index()];
                 let in_touch = found
                     .crest
-                    .locate(uv)
+                    .locate(at.uv(found.side))
                     .is_some_and(|(s, _)| crest_holds(period, s, border.touch));
                 // The branch passed the border where the crest places its branches: within the reach of the stop.
                 let passed = || {
@@ -2598,12 +2567,7 @@ impl<'s> Search<'s> {
         );
         let position = surface.eval(uv.x, uv.y);
         let foot = surface_distance::project(other, position, self.uv(found.side.other())).0;
-        let p = GuidePoint {
-            position,
-            uv_a: uv,
-            uv_b: foot,
-        };
-        if found.side == Side::A { p } else { swapped(p) }
+        GuidePoint::on(found.side, position, uv, foot)
     }
 
     /// Marks a crossing of two branches that the band of a crest found ([`CrestPart::Saddle`]) and that came out as a
@@ -2636,10 +2600,14 @@ impl<'s> Search<'s> {
                     if point.kind != PointKind::Junction {
                         continue;
                     }
-                    let uv = if found.side == Side::A { point.uv_a } else { point.uv_b };
+                    let mark = GuidePoint {
+                        position: point.position,
+                        uv_a: point.uv_a,
+                        uv_b: point.uv_b,
+                    };
                     let at_crossing = found
                         .crest
-                        .locate(uv)
+                        .locate(mark.uv(found.side))
                         .is_some_and(|(s, _)| crest_holds(period, s, zone));
                     let ends = geometry
                         .branches
@@ -2648,11 +2616,6 @@ impl<'s> Search<'s> {
                     if !at_crossing || ends {
                         continue;
                     }
-                    let mark = GuidePoint {
-                        position: point.position,
-                        uv_a: point.uv_a,
-                        uv_b: point.uv_b,
-                    };
                     let region =
                         self.undecided_over(&[on_crest(zone.0), mark, on_crest(zone.1)], UncertainReason::Tracing);
                     geometry.points[index].kind = PointKind::Uncertain(region);
@@ -2702,13 +2665,7 @@ impl<'s> Search<'s> {
                 }
                 // A point where no branch ends is none: the branches beside the crest ran past it.
                 if ends > 0 {
-                    geometry.points.push(IntersectionPoint {
-                        position: point.position,
-                        uv_a: point.uv_a,
-                        uv_b: point.uv_b,
-                        kind: PointKind::Junction,
-                        hint: None,
-                    });
+                    geometry.points.push(point.as_result(PointKind::Junction));
                 }
             }
         }
@@ -2740,10 +2697,7 @@ impl<'s> Search<'s> {
     /// and on the other side on the part of that surface the band speaks of ([`Crest::covers`]).
     fn in_crest_at(&self, p: &GuidePoint) -> bool {
         self.crests.borrow().iter().any(|c| {
-            let (uv, other) = match c.side {
-                Side::A => (p.uv_a, p.uv_b),
-                Side::B => (p.uv_b, p.uv_a),
-            };
+            let (uv, other) = (p.uv(c.side), p.uv(c.side.other()));
             c.parts.is_some() && c.crest.explains_point(uv) && c.crest.covers(Box2::new(other, other))
         })
     }
@@ -2756,10 +2710,7 @@ impl<'s> Search<'s> {
     /// Per crest a few evaluations of two cubics.
     fn in_crest_of_pair(&self, pieces: [Box2; 2]) -> bool {
         self.crests.borrow().iter().any(|c| {
-            let (piece, other) = match c.side {
-                Side::A => (pieces[0], pieces[1]),
-                Side::B => (pieces[1], pieces[0]),
-            };
+            let (piece, other) = (pieces[c.side.index()], pieces[c.side.other().index()]);
             c.parts.is_some() && c.crest.explains(piece) && c.crest.covers(other)
         })
     }
@@ -2871,10 +2822,7 @@ impl<'s> Search<'s> {
             Way::Implicit(implicit) => implicit.other(),
             Way::General | Way::Tubes(_) => self.crest_side(),
         };
-        let (at, foot) = match side {
-            Side::A => (p.uv_a, p.uv_b),
-            Side::B => (p.uv_b, p.uv_a),
-        };
+        let (at, foot) = (p.uv(side), p.uv(side.other()));
         let other = match self.surface_of(side.other()).implicit() {
             Some(level) => Other::Distance(level),
             None => Other::Foot(self.surface_of(side.other()), self.unrolled(side.other()).0),
@@ -3124,7 +3072,7 @@ impl<'s> Search<'s> {
                 return false;
             };
             let gap = Gap::new(self.surface_of(side), Other::Distance(level), 1.0);
-            let uv = if side == Side::A { p.uv_a } else { p.uv_b };
+            let uv = p.uv(side);
             gap.lies_at(uv, None, self.uv(side), self.region.space.diagonal(), self.tol)
                 .is_some_and(|lies| (lies.in_band && lies.equal) || self.beside_region(&gap, side, uv, &lies))
         })
@@ -3154,7 +3102,7 @@ impl<'s> Search<'s> {
     /// bound, with the period of each such direction: what runs on across a seam there is followed across it.
     fn unrolled(&self, side: Side) -> (Box2, [Option<f64>; 2]) {
         let surface_periods = self.surface_of(side).periods();
-        let index = if side == Side::A { 0 } else { 1 };
+        let index = side.index();
         let mut range = self.uv(side);
         let mut periods = [None; 2];
         for (axis, period) in [surface_periods.0, surface_periods.1].into_iter().enumerate() {
@@ -3268,7 +3216,7 @@ impl<'s> Search<'s> {
                         let known_point = between_borders
                             && hints.touching.iter().any(|&h| {
                                 let p = &self.through[h];
-                                let uv = if found.side == Side::A { p.uv_a } else { p.uv_b };
+                                let uv = p.uv(found.side);
                                 found.crest.explains_point(uv)
                                     && crest_holds(found.crest.periods()[along], uv.component(along), (s0, s1))
                             });
@@ -3301,10 +3249,7 @@ impl<'s> Search<'s> {
                                     )));
                                     match curve.pcurve_on(other, a, b, false) {
                                         Ok((on_other, fitted)) => {
-                                            let (pcurve_a, pcurve_b) = match found.side {
-                                                Side::A => (on_surface, on_other),
-                                                Side::B => (on_other, on_surface),
-                                            };
+                                            let [pcurve_a, pcurve_b] = found.side.in_order(on_surface, on_other);
                                             touches.push(Raw {
                                                 deviation: larger_exact(
                                                     gap.largest_magnitude(),
@@ -3342,13 +3287,7 @@ impl<'s> Search<'s> {
                         if !self.within_ranges(&p) {
                             continue;
                         }
-                        points.push(IntersectionPoint {
-                            position: p.position,
-                            uv_a: p.uv_a,
-                            uv_b: p.uv_b,
-                            kind: PointKind::Touching,
-                            hint: None,
-                        });
+                        points.push(p.as_result(PointKind::Touching));
                     }
                     // Two branches cross there within the tolerance: a candidate of a singular point.
                     CrestPart::Saddle { s, .. } => {
@@ -3417,7 +3356,7 @@ impl<'s> Search<'s> {
                     // Where the branch of this side crosses a rim of a range, along the crest.
                     let mut cuts: Vec<f64> = on_rims
                         .iter()
-                        .filter_map(|p| found.crest.locate(if found.side == Side::A { p.uv_a } else { p.uv_b }))
+                        .filter_map(|p| found.crest.locate(p.uv(found.side)))
                         .filter(|&(s, side)| side == above && crest_holds(period, s, (a, b)))
                         .map(|(s, _)| s)
                         .collect();
@@ -3487,10 +3426,9 @@ impl<'s> Search<'s> {
                     continue;
                 };
                 for start in self.on_rims_beside(found, explained, zone)? {
-                    let uv = if found.side == Side::A { start.uv_a } else { start.uv_b };
                     let Some((_, above)) = found
                         .crest
-                        .locate(uv)
+                        .locate(start.uv(found.side))
                         .filter(|&(at, _)| crest_holds(period, at, stretch))
                     else {
                         continue;
@@ -3985,10 +3923,7 @@ impl<'s> Search<'s> {
         reason: UncertainReason,
     ) -> usize {
         let own = line.piece(lo, hi);
-        let (uv_a, uv_b) = match line.side {
-            Side::A => (own, other),
-            Side::B => (other, own),
-        };
+        let [uv_a, uv_b] = line.side.in_order(own, other);
         let space = curve.bounding_box(lo, hi).expanded(self.tol);
         self.undecided(uv_a, uv_b, space, reason)
     }
@@ -4456,10 +4391,8 @@ impl<'s> Search<'s> {
         patch_rims.dedup_by(|(x, _, _, i), (y, _, _, j)| key(x, *i) == key(y, *j));
         let mut buffers = ApproachBuffers::default();
         for &(rim, at, own, partner) in &patch_rims {
-            let (own_tree, partner_tree) = match rim.line.side {
-                Side::A => (&trees[0], &trees[1]),
-                Side::B => (&trees[1], &trees[0]),
-            };
+            let side = rim.line.side;
+            let (own_tree, partner_tree) = (&trees[side.index()], &trees[side.other().index()]);
             let (Some(own), Some(other)) = (own_tree.approximation(own), partner_tree.approximation(partner)) else {
                 unreachable!("the rims of a leaf with patches are those of nodes with an approximation")
             };
@@ -4483,10 +4416,7 @@ impl<'s> Search<'s> {
             let Some(curve) = self.pair.surface(line.side).parameter_line(line.axis, line.at) else {
                 continue;
             };
-            let partners = &trees[match line.side {
-                Side::A => 1,
-                Side::B => 0,
-            }];
+            let partners = &trees[line.side.other().index()];
             for group in line_rims.chunk_by(|(_, i), (_, j)| i == j) {
                 let (partner, other) = (partners.bounds(group[0].1), group[0].0.other);
                 let on_line: Vec<Rim> = group.iter().map(|(r, _)| *r).collect();
@@ -4587,8 +4517,7 @@ impl<'s> Search<'s> {
             t1,
             ..
         } = rim;
-        let (axis, across) = (line.index(), line.other().index());
-        let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, across_at);
+        let axis = line.index();
         let condition = Condition::Parameter {
             side,
             axis: line.other(),
@@ -4612,12 +4541,7 @@ impl<'s> Search<'s> {
                 })
                 .expect("a run has a place");
             let t = (best.t0 + best.t1) / 2.0;
-            let start = GuidePoint {
-                position: segment.value(t),
-                uv_a: uv_at(t),
-                uv_b: best.uv.center(),
-            };
-            let start = if side == Side::A { start } else { swapped(start) };
+            let start = GuidePoint::on(side, segment.value(t), rim.line.uv_at(t), best.uv.center());
             // Held near the region: a point beyond it is rejected below, and the way far beyond evaluates the
             // surfaces there.
             let near = |uv: Box2| uv.expanded(uv.diagonal());
@@ -5128,7 +5052,7 @@ impl<'s> Search<'s> {
         let mut places: Vec<[f64; 2]> = (0..RIM_TOUCH_PLACES)
             .map(|k| {
                 [Side::A, Side::B].map(|side| {
-                    let line = lines[if side == Side::A { 0 } else { 1 }];
+                    let line = lines[side.index()];
                     uv(side, at(k)).component(line.axis.index())
                 })
             })
@@ -5309,7 +5233,7 @@ impl<'s> Search<'s> {
     /// The parameter lines that bound the range of the surface of `side` in the directions in which it bounds a
     /// branch: per such direction across, the lines at both of its ends.
     fn range_rims(&self, side: Side) -> impl Iterator<Item = RimLine> + use<'_, 's> {
-        let i = if side == Side::A { 0 } else { 1 };
+        let i = side.index();
         let range = self.uv(side);
         ParameterAxis::ALL
             .into_iter()
@@ -5478,18 +5402,7 @@ impl<'s> Search<'s> {
                 if classify(distance, self.tol) == Comparison::Greater {
                     continue;
                 }
-                let point = match side {
-                    Side::A => GuidePoint {
-                        position: p,
-                        uv_a: corner,
-                        uv_b: foot,
-                    },
-                    Side::B => GuidePoint {
-                        position: p,
-                        uv_a: foot,
-                        uv_b: corner,
-                    },
-                };
+                let point = GuidePoint::on(side, p, corner, foot);
                 if !corners.iter().any(|c| c.position.coincides(point.position, self.tol)) {
                     corners.push(point);
                 }
@@ -5546,10 +5459,7 @@ impl<'s> Search<'s> {
                 x => x?,
             };
             for s in &x.sections {
-                let pcurves = match side {
-                    Side::A => [&on_blend, &s.pcurve],
-                    Side::B => [&s.pcurve, &on_blend],
-                };
+                let pcurves = side.in_order(&on_blend, &s.pcurve);
                 if self.touches_over(&curve, pcurves, s.t0, s.t1) {
                     self.add_touch(side, &curve, &on_blend, s, touches);
                 }
@@ -6217,12 +6127,7 @@ impl<'s> Search<'s> {
                 .iter()
                 .any(|r| Range::new(r.t0, r.t1).holds(t) == Placement::Within && r.other.contains(uv))
             {
-                let start = GuidePoint {
-                    position,
-                    uv_a: uv_at(t),
-                    uv_b: uv,
-                };
-                starts.push(if side == Side::A { start } else { swapped(start) });
+                starts.push(GuidePoint::on(side, position, uv_at(t), uv));
             }
         };
         for point in &x.points {
@@ -6327,10 +6232,7 @@ impl<'s> Search<'s> {
                     let Ok((on_other, fitted)) = curve.pcurve_on(other, r0, r1, false) else {
                         return false;
                     };
-                    let (pcurve_a, pcurve_b) = match line.side {
-                        Side::A => (own.clone(), on_other),
-                        Side::B => (on_other, own.clone()),
-                    };
+                    let [pcurve_a, pcurve_b] = line.side.in_order(own.clone(), on_other);
                     found.push(Raw {
                         deviation: fitted,
                         ..Raw::exact(curve.clone(), pcurve_a, pcurve_b, (r0, r1), false, Contact::Tangential)
@@ -6370,10 +6272,7 @@ impl<'s> Search<'s> {
         if touches.iter().any(held) {
             return;
         }
-        let (pcurve_a, pcurve_b) = match side {
-            Side::A => (own.clone(), s.pcurve.clone()),
-            Side::B => (s.pcurve.clone(), own.clone()),
-        };
+        let [pcurve_a, pcurve_b] = side.in_order(own.clone(), s.pcurve.clone());
         let closed = curve.period().is_some_and(|p| same_parameter(s.t1 - s.t0, p));
         touches.push(Raw {
             deviation: s.deviation,
@@ -7033,7 +6932,7 @@ impl<'s> Search<'s> {
                 uv_a: pcurves[0].eval(t),
                 uv_b: pcurves[1].eval(t),
             };
-            let i = if side == Side::A { 0 } else { 1 };
+            let i = side.index();
             let rim = RimLine::at_bound(side, self.uv(side), SurfaceSide::ALL[index]);
             // Near a shallow exit, the fit error across the rim can move the exit many tolerances
             // along the branch. A start on the rim solves the equations of both Surfaces. Locate that
@@ -7464,13 +7363,7 @@ impl<'s> Search<'s> {
                     self.undecided_at(&p, &c.ends, branches);
                     continue;
                 }
-                points.push(IntersectionPoint {
-                    position: p.position,
-                    uv_a: p.uv_a,
-                    uv_b: p.uv_b,
-                    kind: PointKind::Touching,
-                    hint: None,
-                });
+                points.push(p.as_result(PointKind::Touching));
                 continue;
             }
             if let Some(fold) = self.fold_near(&c.point) {
@@ -7515,13 +7408,7 @@ impl<'s> Search<'s> {
                     branches[b].ends[end] = Some(points.len());
                 }
                 crossings.push((p.position, fold_zone, points.len()));
-                points.push(IntersectionPoint {
-                    position: p.position,
-                    uv_a: p.uv_a,
-                    uv_b: p.uv_b,
-                    kind: PointKind::Junction,
-                    hint: None,
-                });
+                points.push(p.as_result(PointKind::Junction));
                 continue;
             }
             let p = c.point;
@@ -7593,13 +7480,7 @@ impl<'s> Search<'s> {
                                     "Touching",
                                     "both eigenvalues flat across the region, and the pieces share a corner only",
                                 );
-                                points.push(IntersectionPoint {
-                                    position: q.position,
-                                    uv_a: q.uv_a,
-                                    uv_b: q.uv_b,
-                                    kind: PointKind::Touching,
-                                    hint: None,
-                                });
+                                points.push(q.as_result(PointKind::Touching));
                             }
                         }
                         continue;
@@ -7632,13 +7513,7 @@ impl<'s> Search<'s> {
                         "Touching",
                         "the flat direction leaves one of the ranges each way at a common endpoint",
                     );
-                    points.push(IntersectionPoint {
-                        position: q.position,
-                        uv_a: q.uv_a,
-                        uv_b: q.uv_b,
-                        kind: PointKind::Touching,
-                        hint: None,
-                    });
+                    points.push(q.as_result(PointKind::Touching));
                 }
                 continue;
             }
@@ -7662,13 +7537,7 @@ impl<'s> Search<'s> {
                     for &(b, end) in &c.ends {
                         branches[b].ends[end] = Some(points.len());
                     }
-                    points.push(IntersectionPoint {
-                        position: p.position,
-                        uv_a: p.uv_a,
-                        uv_b: p.uv_b,
-                        kind: PointKind::Junction,
-                        hint: None,
-                    });
+                    points.push(p.as_result(PointKind::Junction));
                 }
                 continue;
             }
@@ -7734,17 +7603,11 @@ impl<'s> Search<'s> {
                     );
                 }
                 crossings.push((p.position, radius, points.len()));
-                points.push(IntersectionPoint {
-                    position: p.position,
-                    uv_a: p.uv_a,
-                    uv_b: p.uv_b,
-                    kind: if resolved.isolated {
-                        PointKind::Touching
-                    } else {
-                        PointKind::Junction
-                    },
-                    hint: None,
-                });
+                points.push(p.as_result(if resolved.isolated {
+                    PointKind::Touching
+                } else {
+                    PointKind::Junction
+                }));
                 for [from, to] in resolved.moved {
                     for e in queue[next..].iter_mut().flat_map(|q| q.ends.iter_mut()) {
                         if *e == from {
@@ -7809,13 +7672,7 @@ impl<'s> Search<'s> {
                         || (0..LOOP_SAMPLES)
                             .all(|k| zone.holds(r.curve.eval(r.t0 + (r.t1 - r.t0) * k as f64 / LOOP_SAMPLES as f64))))
             }));
-            points.push(IntersectionPoint {
-                position: p.position,
-                uv_a: p.uv_a,
-                uv_b: p.uv_b,
-                kind: PointKind::Touching,
-                hint: None,
-            });
+            points.push(p.as_result(PointKind::Touching));
         }
         let mut index = 0;
         branches.retain(|_| {
@@ -9226,15 +9083,6 @@ fn fold_crossing(blend: &BlendSurface, u: f64, v: f64, span: f64) -> Option<f64>
         step *= 2.0;
     }
     None
-}
-
-/// A point with its parameters on a and b swapped.
-fn swapped(p: GuidePoint) -> GuidePoint {
-    GuidePoint {
-        position: p.position,
-        uv_a: p.uv_b,
-        uv_b: p.uv_a,
-    }
 }
 
 /// The ends of the part of the walk from `ends[0]` to `ends[1]` about the seed of `open` (at t = 0) whose data are

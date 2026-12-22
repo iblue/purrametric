@@ -98,8 +98,8 @@ use pm_numerics::{
     total_order_key,
 };
 
-use crate::GeometricAlgorithmsSurface;
 use crate::create::continued_pcurve;
+use crate::{GeometricAlgorithmsSurface, IntersectionPoint, PointKind};
 
 /// The turn of the tangent a step of tracing aims at, in rad: θ in the step width h = θ / |κ|. The predictor of second
 /// order then meets the branch within about h · θ²/6 ≈ h/600, Newton needs few steps, and the corrector may move p by
@@ -227,6 +227,24 @@ impl Side {
             Side::B => Side::A,
         }
     }
+
+    /// The index of the surface in the order (a, b): 0 for a, 1 for b.
+    #[inline]
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Side::A => 0,
+            Side::B => 1,
+        }
+    }
+
+    /// What belongs to this side, `own`, and what belongs to the other one, `other`, in the order (a, b).
+    #[inline]
+    pub(crate) fn in_order<T>(self, own: T, other: T) -> [T; 2] {
+        match self {
+            Side::A => [own, other],
+            Side::B => [other, own],
+        }
+    }
 }
 
 /// The direction of tracing from the seed.
@@ -291,6 +309,24 @@ pub struct GuidePoint {
 }
 
 impl GuidePoint {
+    /// The point at `position` with (u, v) `own` on the surface of `side` and `other` on the other one.
+    #[inline]
+    pub(crate) fn on(side: Side, position: Vec3, own: Vec2, other: Vec2) -> GuidePoint {
+        let [uv_a, uv_b] = side.in_order(own, other);
+        GuidePoint { position, uv_a, uv_b }
+    }
+
+    /// The point as a point of the result of the kind `kind`, none of the points of the hints.
+    pub(crate) fn as_result(&self, kind: PointKind) -> IntersectionPoint {
+        IntersectionPoint {
+            position: self.position,
+            uv_a: self.uv_a,
+            uv_b: self.uv_b,
+            kind,
+            hint: None,
+        }
+    }
+
     /// (u, v) on the surface of `side`.
     pub fn uv(&self, side: Side) -> Vec2 {
         match side {
@@ -416,7 +452,7 @@ impl GuideNode {
     }
 
     /// d(u, v)/dt on the surface of `side`.
-    fn rate(&self, side: Side) -> Vec2 {
+    pub(crate) fn rate(&self, side: Side) -> Vec2 {
         match side {
             Side::A => self.rate_a,
             Side::B => self.rate_b,
@@ -1282,11 +1318,7 @@ impl SurfacePair {
         let side = implicit.other();
         let s = self.surface(side);
         let uv = start.uv(side);
-        let window = match side {
-            Side::A => within[0],
-            Side::B => within[1],
-        };
-        let r = self.bounds_near(side, uv).intersection(&window);
+        let r = self.bounds_near(side, uv).intersection(&within[side.index()]);
         let (lower, upper) = ([r.min.x, r.min.y], [r.max.x, r.max.y]);
         let x0 = [
             clamp_exact(
@@ -1304,10 +1336,6 @@ impl SurfacePair {
         ];
         // The implicit surface is analytic and evaluated everywhere: only the parametric one is held.
         let target = self.target(start.with_uv(side, Vec2::new(x0[0], x0[1])));
-        let side_index = match side {
-            Side::A => 0,
-            Side::B => 1,
-        };
         let x = Newton::solve_held(
             |x: &[f64; 2]| {
                 let d = s.derivatives(x[0], x[1], 1);
@@ -1323,7 +1351,7 @@ impl SurfacePair {
                     }
                 };
                 // The surface with a signed distance has no fold: its sheet is the parametric one's alone.
-                let held = sheet.is_none_or(|n| n[side_index].is_none_or(|n| on_sheet(su.cross(sv), n)));
+                let held = sheet.is_none_or(|n| n[side.index()].is_none_or(|n| on_sheet(su.cross(sv), n)));
                 ([f, g], [[gradient.dot(su), gradient.dot(sv)], row], held)
             },
             x0,
@@ -1966,10 +1994,7 @@ fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
 
 /// The index of a parameter among the four unknowns (u_a, v_a, u_b, v_b).
 fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
-    match side {
-        Side::A => axis.index(),
-        Side::B => 2 + axis.index(),
-    }
+    2 * side.index() + axis.index()
 }
 
 /// The start of Newton with the four unknowns (u_a, v_a, u_b, v_b) at the parameters of `start`, held in the rectangles

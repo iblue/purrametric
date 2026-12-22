@@ -111,6 +111,24 @@ fn assert_on_both(curve: &TracedBranch, t: f64) {
 }
 
 #[test]
+fn what_belongs_to_a_side_goes_to_its_place_in_the_order_of_the_pair() {
+    let (own, other) = (Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0));
+    assert_eq!(Side::A.in_order(own, other), [own, other]);
+    assert_eq!(Side::B.in_order(own, other), [other, own]);
+    for side in [Side::A, Side::B] {
+        assert_eq!(side.in_order(own, other)[side.index()], own);
+        let point = GuidePoint::on(side, Vec3::X, own, other);
+        assert_eq!((point.uv(side), point.uv(side.other())), (own, other));
+        let result = point.as_result(PointKind::Touching);
+        assert_eq!(
+            (result.position, result.uv_a, result.uv_b),
+            (point.position, point.uv_a, point.uv_b)
+        );
+        assert_eq!((result.kind, result.hint), (PointKind::Touching, None));
+    }
+}
+
+#[test]
 fn the_reduced_corrector_finds_the_point_of_the_full_one() {
     // The special case (one surface by its distance) against the general one (four unknowns).
     let (a, b) = crossed();

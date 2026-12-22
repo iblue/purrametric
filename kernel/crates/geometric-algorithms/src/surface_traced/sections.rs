@@ -34,7 +34,7 @@ use pm_numerics::{
 use super::implicit::Level;
 use super::{
     Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
-    TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, rims_on, swapped,
+    TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, rims_on,
 };
 use crate::march::{GuidePoint, Side};
 use crate::patch_tree::Tree;
@@ -524,12 +524,7 @@ impl Search<'_> {
         }
         if below_minimum_size(boxed.diagonal(), min_size) {
             let foot = surface_distance::project(self.pair.surface(x_side), centre, self.uv(x_side)).0;
-            let start = GuidePoint {
-                position: centre,
-                uv_a: m,
-                uv_b: foot,
-            };
-            return CellOutcome::Bottom(boxed, if side == Side::A { start } else { swapped(start) });
+            return CellOutcome::Bottom(boxed, GuidePoint::on(side, centre, m, foot));
         }
         // Which test the cell comes nearer to passing, by the fraction of its bound that it reaches: the distance at
         // the centre of the half diagonal of the box (away), or the room to the right angle of the spread (a sweep).
@@ -594,7 +589,7 @@ impl Search<'_> {
     /// there: the circles at the ends of a bounded range of u, or at its start for a range over a period, through which
     /// a branch that winds around the closed blend passes; the lines at the ends of a bounded range of v.
     fn range_rims_of(&self, side: Side, piece: Box2) -> Vec<Rim> {
-        let i = if side == Side::A { 0 } else { 1 };
+        let i = side.index();
         let (range, other) = (self.uv(side), self.uv(side.other()));
         // A cell halved from the range has the bounds of the range themselves where it reaches them.
         let on = |a: f64, b: f64| {
