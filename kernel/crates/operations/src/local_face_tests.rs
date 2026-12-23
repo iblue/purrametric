@@ -35,7 +35,12 @@ fn facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
 
 /// The faces `chosen` of the solid `body` moved by `distance` along their normals, the others at rest; each result
 /// checked. The step faces are named `Side`, every other face `Offset` of the face it comes from.
-fn moved(world: &mut World, body: BodyId, chosen: &[FaceId], distance: f64) -> Result<Vec<BodyId>, SolidOffsetError> {
+pub(crate) fn moved(
+    world: &mut World,
+    body: BodyId,
+    chosen: &[FaceId],
+    distance: f64,
+) -> Result<Vec<BodyId>, SolidOffsetError> {
     moved_by(world, body, |face| {
         if chosen.contains(&face) {
             FaceImage::offset(distance)
@@ -70,7 +75,7 @@ fn moved_by(
 }
 
 /// The volume of the one solid of `bodies`.
-fn volume_of_one(world: &World, bodies: &[BodyId]) -> f64 {
+pub(crate) fn volume_of_one(world: &World, bodies: &[BodyId]) -> f64 {
     let [one] = bodies else {
         panic!("one solid, got {bodies:?}");
     };

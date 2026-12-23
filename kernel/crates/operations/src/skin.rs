@@ -85,9 +85,11 @@ mod met_tests;
 #[cfg(test)]
 mod rule_tests;
 mod split;
+mod swept;
 
 use gap::{Gaps, Node, keeps_no_region};
 use split::split_vertex_plan;
+use swept::swept_faces;
 
 /// Why faces have no skin at a distance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5144,8 +5146,9 @@ fn step_plan(
 ///    step faces ([`step_plan`]).
 ///
 /// Before the first step the faces whose base surface is turned inside out everywhere by their distance are taken out
-/// as gaps ([`gap`]); where an edge collapses in step 4, the faces of it that keep no region are, or the edge alone
-/// where each keeps one ([`Gaps::with_collapsed`]), and once the plan is
+/// as gaps ([`gap`]), and the faces at rest that a moved plane sweeps over ([`swept_faces`]); where an edge collapses
+/// in step 4, the faces of it that keep no region are, or the edge alone where each keeps one
+/// ([`Gaps::with_collapsed`]), and once the plan is
 /// made, the faces whose loops have passed each other ([`loop_sides`]). A band between two rings whose faces across
 /// do not meet where it was ([`images_meet`]) is parted: each ring closes on its face ([`Gaps::parted`]). The plan
 /// is then made again around the gaps, until it holds or fails. A plan that fails at the node of a gap, or at the edge
@@ -5176,17 +5179,26 @@ pub(crate) fn planned(world: &World, faces: &[FaceId], images: &[FaceImage]) -> 
         );
         let all: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
         let mut gaps = Gaps::default();
-        let inverted: Vec<FaceId> = faces
+        let moving: Vec<Moving> = faces
             .iter()
             .zip(images)
-            .filter(|&(&face, image)| {
-                let moving = Moving::of(world.face(face), image);
-                moving.surface.inverted_by(moving.signed)
-            })
+            .map(|(&face, image)| Moving::of(world.face(face), image))
+            .collect();
+        let inverted: Vec<FaceId> = faces
+            .iter()
+            .zip(&moving)
+            .filter(|(_, moving)| moving.surface.inverted_by(moving.signed))
             .map(|(&face, _)| face)
             .collect();
         for &face in &inverted {
             if let Some(with) = gaps.with(world, &all, face, SkinError::SurfaceEnds(face), &inverted) {
+                gaps = with;
+            }
+        }
+        let swept = swept_faces(world, faces, &moving, &all);
+        let together: Vec<FaceId> = swept.iter().map(|&(face, _)| face).collect();
+        for &(face, edge) in &swept {
+            if let Some(with) = gaps.with(world, &all, face, SkinError::Collapses(edge), &together) {
                 gaps = with;
             }
         }

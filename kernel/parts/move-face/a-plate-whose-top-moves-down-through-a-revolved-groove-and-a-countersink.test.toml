@@ -1,0 +1,15 @@
+# Checked against the volume below the moved plane by a quadrature of the plate, the groove and the hole:
+# 43323.131482 mm³.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The top of a plate moved down by 3 into a revolved groove, whose upper wall ends on the way, past the round on its rim and over the countersink of a hole: the walls the plane passes end on it, and the Faces that lie above it are gone."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 9
+edges = 20
+vertices = 12
+genus = 1
+volume = 43323.13148604067
+area = 9035.663792802343
+centroid = [0.8957013540907378, -0.38489801356482045, 17.965933897244494]

@@ -196,6 +196,21 @@ Drafted and signed off on 2026-12-15, on the user's instruction to sign off desi
 
 A blend is none of these: it is taken out before the operation and built again after it (above), and a blend that no longer fits fails as a blend.
 
+**A Face a moved plane sweeps over.** The rows above tell a vanished Face by its own moved Edges. That needs a new point at each of its Vertices, and where the image of the plane passes the whole Face there is none: the flat end of a knob with an arc as its rim, once the top is lowered below the lowest place of the arc, or that arc's round. Rule: **a Face at rest beside a moved plane keeps no region where the plane sweeps over all of it.** It is told from the old geometry before any point is sought ([`skin::swept`](../kernel/crates/operations/src/skin/swept.rs)), and its gap is closed like that of any other vanished Face. All three conditions hold:
+
+1. The Face meets the plane at an Edge that is not smooth, and every other moved Face beside it is one with that plane in the image. At a smooth Edge a step stands between the two.
+2. The Face lies between the plane and its image, clear of the image by the tolerance.
+3. The plane reaches all of the Face. Where the Face goes on from one of its Edges in the direction of the motion, the plane must arrive through that Edge: the Face across it is swept as well and does not go on so there.
+
+| The Face at rest beside a top that is lowered | Result |
+|---|---|
+| reaches below the image of the top | trimmed at the image |
+| ends above the image at an arc or at another Face | swept |
+| ends above the image at a Face that is swept as well (the round on the rim of the arc) | both swept |
+| ends above the image, but goes on beside the top below a ledge at rest | not swept: the part below the ledge stays |
+
+The second condition alone is not enough, as the last row shows. The Face lies wholly beyond the new plane there, but the plane does not pass the part below the ledge.
+
 **Two Vertices that meet and are gone** (signed off on 2026-12-11 by delegation; built): the wedge of three Faces where the rim of a column crosses a ball, its End moved in until nothing of it is left, or out until it is a stub. Both are one rule of the skin: the Edges between the two Vertices close to rings, and each Face reads by the corner it had there which ring still bounds it: a Face that was the lens keeps what lies on its side of both rings, the Surface around a lens-shaped hole (the sphere of the whole solid) what lies on its side of either; a ring that changed side drops out. Rule and tables in [hollow.md](hollow.md#faces-that-vanish), "Two Vertices that meet and are gone". The wedge born from a stub is no meeting of Vertices but the piece taken deeper ([Where the cap of a feature lies](#the-solid-taken-by-its-features), its last paragraph).
 
 #### Rings that close
