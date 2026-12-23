@@ -899,7 +899,8 @@ export interface Viewer {
   setAnalysisMarks(marks: AnalysisMarks | null): void;
   /**
    * Whether the faces of the shown model (as they are picked, without what the section cuts away) lie in front of a
-   * point in world coordinates, beyond a few pixels of depth, as seen now; e.g. to hide the label of a mark there.
+   * point in world coordinates, beyond a few pixels of depth, as seen now; e.g. to hide the label of a mark there. False
+   * in the display style `wireframe`, which draws no faces.
    *
    * # Cost
    * O(f + log t) for f faces and the t triangles of those whose boxes the ray to the point passes, O(t) where many of
