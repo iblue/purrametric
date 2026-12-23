@@ -18,6 +18,7 @@ import type { DimensionEditing } from '../../ui-store';
 import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
 import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
+import { editInTurn } from './edit-in-turn';
 import { constraintLabel } from './labels';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
@@ -263,7 +264,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
                   onClick={() => {
                     // The row under the pointer goes, and with it the hover it set.
                     app.actions.setHover(null);
-                    void app.actions.editSketch([{ type: 'removeConstraint', constraint: named(constraint.name) }]);
+                    editInTurn(app, ui, [{ type: 'removeConstraint', constraint: named(constraint.name) }]);
                   }}
                 >
                   {t('pm.removeSymbol')}

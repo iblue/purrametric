@@ -10,9 +10,8 @@ import {
 import { type AppState, createApp, memoryFonts, memoryLibrary, named } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
+import { currentCommandContext, ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
 import type { UiEnvironment } from '../commands/command';
-import { currentCommandContext } from '../commands/current-context';
 import { createUiStore } from '../ui-store';
 import { COMMANDS, commandById, commandsOnTab, featureMenu } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';

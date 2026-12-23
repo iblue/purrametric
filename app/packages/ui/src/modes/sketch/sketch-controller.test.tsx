@@ -132,7 +132,7 @@ function slowly(edits: readonly Partial<SketchView>[] = []) {
     }
     const edited = edits[revision] ?? { ...first, created: [[61], [62], [60]] };
     revision += 1;
-    const change = type === 'editSketch' ? edited : {};
+    const change = type === 'editSketch' ? { canUndo: true, ...edited } : {};
     return held({ type: 'sketch', sketch: { ...opened, ...change, revision }, views: [] });
   };
 }
@@ -162,6 +162,15 @@ const LENGTH = {
     expression: null,
   },
 } satisfies DimensionCandidate;
+
+/** The button that ends the sketch, the first of those the shell shows. */
+function finishButton(): HTMLElement {
+  const [button] = screen.getAllByRole('button', { name: new RegExp(translate('en', 'command.finishSketch'), 'u') });
+  if (button === undefined) {
+    throw new Error('an open sketch can be ended');
+  }
+  return button;
+}
 
 /** Opens the sketch on the slow kernel; `click` clicks at a position, `release` lets the kernel answer. */
 async function slow(edits: readonly Partial<SketchView>[] = []) {
@@ -266,6 +275,73 @@ describe('Clicks faster than the kernel', () => {
     expect(app.store.getState().selection).toEqual([]);
   });
 
+  it('come before every command that follows them, and after every one before them', async () => {
+    const { app, transport, click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    await release();
+    await waitFor(() => expect(app.store.getState().sketch?.canUndo).toBe(true));
+    click(-20, 90);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    click(30, 90);
+    // The second segment, the undo that takes it back, and the segment clicked after the undo.
+    await release();
+    await waitFor(() => expect(transport.requestsOf('undoSketch')).toHaveLength(1));
+    expect(batches()).toHaveLength(2);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    expect(transport.requestsOf('undoSketch')).toHaveLength(1);
+  });
+
+  it('select what Delete then deletes, though nothing was selected when its key was pressed', async () => {
+    const { app, click, release, batches } = await slow([
+      {
+        points: [...answerOfOpen().points, ...FIRST.points, pointOn(65, [30, 90])],
+        entities: [FIRST.entity],
+        created: [[61], [62], [60]],
+      },
+    ]);
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    press('Escape');
+    press('Escape');
+    click(30, 90);
+    press('Delete');
+    expect(app.store.getState().selection).toEqual([]);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    expect(batches()[1]).toEqual([{ type: 'removePoint', point: named(65) }]);
+  });
+
+  it('draw with the settings they were made with, whatever is set while they wait', async () => {
+    const { click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    click(-20, 90);
+    fireEvent.click(screen.getByRole('checkbox', { name: translate('en', 'command.construction') }));
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    await release();
+    click(30, 90);
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    const construction = batches().map((ops) =>
+      ops.flatMap((op) => (op.type === 'addEntity' ? [op.construction] : [])),
+    );
+    expect(construction).toEqual([[false], [false], [true]]);
+  });
+
+  it('let a command that follows the end of the sketch run once it closed', async () => {
+    const { app, transport } = await slow();
+    fireEvent.click(finishButton());
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    expect(transport.requestsOf('savePart')).toEqual([]);
+    await waitFor(() => expect(transport.requestsOf('savePart')).toHaveLength(1));
+    expect(app.store.getState().mode.kind).toBe('model');
+  });
+
   it('come before an undo and the end of the sketch that follow them', async () => {
     const second = lineBetween(63, [62, [-20, 40]], [64, [-20, 90]]);
     const { app, transport, click, release, batches } = await slow([
@@ -290,10 +366,7 @@ describe('Clicks faster than the kernel', () => {
     click(-20, 90);
     click(-70, 90);
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
-    fireEvent.click(
-      screen.getAllByRole('button', { name: new RegExp(translate('en', 'command.finishSketch'), 'u') })[0] ??
-        document.body,
-    );
+    fireEvent.click(finishButton());
     expect(transport.requestsOf('undoSketch')).toEqual([]);
     await release();
     await waitFor(() => expect(batches()).toHaveLength(3));

@@ -8,8 +8,7 @@ import { importFromFile, STEP_FILE_EXTENSIONS } from '../features/import-feature
 import { SPEC_NAMES, SPEC_NUMBERS } from '../features/registry';
 import { translate } from '../i18n/i18n';
 import { createUiStore } from '../ui-store';
-import type { OpenedFile, OpenedFont, SavedFile, UiEnvironment } from './command';
-import { currentCommandContext } from './current-context';
+import { currentCommandContext, type OpenedFile, type OpenedFont, type SavedFile, type UiEnvironment } from './command';
 import {
   askName,
   dialogAfterNaming,

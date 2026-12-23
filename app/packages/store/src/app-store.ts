@@ -237,8 +237,8 @@ export interface AppState {
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
   /**
-   * How many requests that change the history of the open sketch (an edit, the end of a drag, an undo, a redo) wait for
-   * their answer: while there are any, `sketch` is not yet what the user will see.
+   * How many changes of the history of the open sketch (an edit, the end of a drag, an undo, a redo) or of its being open
+   * wait for their answer: while there are any, `sketch` is not yet what the user will see.
    */
   readonly sketchChanges: number;
   /** The open cage with its surface and the state of its mode, while the mode is `subd`. */
@@ -1376,11 +1376,14 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState(({ sketchChanges }) => ({ sketchChanges: sketchChanges + by }));
   };
 
-  /** As `sketchRequest`, for a request that changes the history of the open sketch: counted until its answer. */
-  const sketchChange = async (body: Revived<RequestBody>): Promise<SketchOpResult> => {
+  /**
+   * Does `change`, whose requests change the history of the open sketch or close it, counted as one change until it is
+   * done.
+   */
+  const sketchChange = async <T>(change: () => Promise<T>): Promise<T> => {
     countSketchChanges(1);
     try {
-      return await sketchRequest(body);
+      return await change();
     } finally {
       countSketchChanges(-1);
     }
@@ -2273,7 +2276,7 @@ export function createApp(dependencies: AppDependencies): App {
     openSketch,
 
     editSketch(ops) {
-      return sketchChange({ type: 'editSketch', ops });
+      return sketchChange(() => sketchRequest({ type: 'editSketch', ops }));
     },
 
     async createSubd() {
@@ -2484,22 +2487,20 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     endDrag() {
-      return sketchChange({ type: 'endDrag' });
+      return sketchChange(() => sketchRequest({ type: 'endDrag' }));
     },
 
     async undoSketch() {
-      await sketchChange({ type: 'undoSketch' });
+      await sketchChange(() => sketchRequest({ type: 'undoSketch' }));
     },
 
     async redoSketch() {
-      await sketchChange({ type: 'redoSketch' });
+      await sketchChange(() => sketchRequest({ type: 'redoSketch' }));
     },
 
-    finishSketch,
+    finishSketch: () => sketchChange(finishSketch),
 
-    cancelSketch() {
-      return closeSketch({ type: 'cancelSketch' });
-    },
+    cancelSketch: () => sketchChange(() => closeSketch({ type: 'cancelSketch' })),
 
     notify,
 

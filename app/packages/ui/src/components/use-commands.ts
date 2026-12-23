@@ -3,8 +3,7 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 
-import type { CommandContext } from '../commands/command';
-import { currentCommandContext } from '../commands/current-context';
+import { currentCommandContext, type CommandContext } from '../commands/command';
 import { useDebugState, usePartTestsState, useTranslate, useUiContext } from '../context';
 
 /**
