@@ -10,7 +10,7 @@ use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, Name
 use pm_numerics::Vec3;
 
 use crate::analysis::{SketchAnalysis, analyze};
-use crate::constraint::{Constraint, SketchConstraint};
+use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
 use crate::curve_on_faces::CurveOnFaces;
 use crate::derivation::{Derivation, DerivationKind, Derived};
 use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint, TurnCopy};
@@ -1014,17 +1014,36 @@ impl Sketch {
     }
 
     /// Removes those of `candidates` that nothing uses any more ([`Sketch::is_point_used`]), e.g. the ends of a
-    /// deleted line. A point the user created on its own is never a candidate; a point of a derivation goes with its
-    /// derivation, not here.
+    /// deleted line, and those that nothing but `Symmetric` uses, with these relations: a mirror image of a point that
+    /// ends no entity says nothing about the geometry. A point the user created on its own is never a candidate; a
+    /// point of a derivation goes with its derivation, not here; a copy on another turn stays as long as a relation
+    /// names it, since the entity is on its original.
     ///
     /// # Cost
     /// O(candidates · (entities + constraints + points)).
     pub(crate) fn remove_unused(&mut self, candidates: &[SketchPointId]) {
         for &p in candidates {
-            if p != self.origin
-                && self.points.try_get(p).is_some_and(|point| point.derivation.is_none())
-                && !self.is_point_used(p)
-            {
+            let Some(point) = self.points.try_get(p) else {
+                continue;
+            };
+            if p == self.origin || point.derivation.is_some() {
+                continue;
+            }
+            if point.copy.is_none() && self.entities_on_point(p).is_empty() && self.copies_of_point(p).is_empty() {
+                let on = self.constraints_on_point(p);
+                let mirrored = |c: &ConstraintId| {
+                    matches!(
+                        self.constraint(*c).constraint,
+                        Constraint::Geometric(GeometricConstraint::Symmetric { .. })
+                    )
+                };
+                if on.iter().all(mirrored) {
+                    for c in on {
+                        self.delete_constraint(c);
+                    }
+                }
+            }
+            if !self.is_point_used(p) {
                 self.remove_point(p);
             }
         }

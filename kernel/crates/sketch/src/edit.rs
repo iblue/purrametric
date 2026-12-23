@@ -146,7 +146,8 @@ pub enum SketchEdit {
         /// The constraint.
         constraint: SketchRef,
     },
-    /// Delete an entity, every constraint that uses it, and those of its points nothing else uses afterwards.
+    /// Delete an entity, every constraint that uses it, and those of its points nothing else uses afterwards; a point
+    /// that ends no entity any more and that only `Symmetric` relates goes with these relations.
     RemoveEntity {
         /// The entity.
         entity: SketchRef,
@@ -405,7 +406,8 @@ impl Sketch {
     }
 
     /// Deletes an entity, every constraint that uses it, and those of its points that afterwards no entity and no
-    /// constraint uses. A point the user created on its own, one something still uses, or one of a derivation stays.
+    /// constraint but `Symmetric` uses, with these relations: the image of a point that ends nothing says nothing. A
+    /// point the user created on its own, one something else still uses, or one of a derivation stays.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no entity; [`SketchError::Derived`]
