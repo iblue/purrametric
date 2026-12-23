@@ -19,15 +19,26 @@ use crate::approximation::{Approximation, KeptApproximation};
 use crate::eval::FirstOrderEnclosures;
 use crate::offset_surface::{FormBounds, Variation};
 
-/// The most enclosures a surface keeps: 4,096, about 0.9 MB. A search of one surface visits a few hundred pieces
-/// (the nodes of its tree, [`PIECE_MEMO_PATCHES`] of them with a patch); a surface that is searched over more distinct
-/// pieces than this is searched by questions that differ from each other, which keeping more would not serve.
-pub(crate) const PIECE_MEMO_ENCLOSURES: usize = 4096;
+/// The most enclosures a surface keeps, and the most bounds of chords: 16,384, about 3.6 MB and 5.2 MB. The searches of
+/// one surface go through its pieces from the root down again and again, one question after the other, so a memo that
+/// holds only a part of them answers few: it has to hold all. A fill with the walls of a hollow about it is asked for
+/// about ten thousand pieces.
+pub(crate) const PIECE_MEMO_ENCLOSURES: usize = 16_384;
 
-/// The most approximations a surface keeps: 1,024, about 0.7 MB for bicubic patches (each in the size of its degrees,
-/// [`KeptApproximation`]) and at most 4.9 MB. A quarter of the enclosures, as the nodes of a tree take a patch of their
-/// own only where it is worth one.
-pub(crate) const PIECE_MEMO_PATCHES: usize = 1024;
+/// The control points of a bicubic patch, the most frequent one.
+const BICUBIC_PLACES: usize = 16;
+
+/// The most control points of the approximations a surface keeps: those of as many bicubic patches as it keeps
+/// enclosures, about 10 MB with what is kept beside them. Patches of higher degrees are kept in smaller number
+/// ([`patches_kept`]).
+const PIECE_MEMO_PLACES: usize = PIECE_MEMO_ENCLOSURES * BICUBIC_PLACES;
+
+/// The most approximations a surface keeps whose patches have `places` control points: as many as
+/// [`PIECE_MEMO_PLACES`] holds, at most as many as of bicubic ones (what is kept beside the points is as large for a
+/// smaller patch, and for a piece without an approximation).
+fn patches_kept(places: usize) -> usize {
+    PIECE_MEMO_PLACES / places.max(BICUBIC_PLACES)
+}
 
 /// The most ranges a surface keeps the boxes of its spans for: 64, about 5 MB for a surface of 40 × 40 spans (48 bytes
 /// per box). The ranges a surface is projected onto over are those of its faces and those the searches grow about them,
@@ -44,9 +55,9 @@ pub(crate) const PIECE_MEMO_RANGES: usize = 64;
 ///
 /// # Cost
 /// Four locks and maps, initially empty. Per piece about 220 bytes for first order enclosures, 320 for chord
-/// bounds and 200 for an approximation besides the places of its patch; per range 48 bytes per span area. Each enclosure map keeps up to
-/// [`PIECE_MEMO_ENCLOSURES`] pieces, the patches up to [`PIECE_MEMO_PATCHES`], the boxes of the spans up to
-/// [`PIECE_MEMO_RANGES`] ranges. A lookup is a read lock and O(log n).
+/// bounds and 200 for an approximation besides the places of its patch; per range 48 bytes per span area. Each
+/// enclosure map keeps up to [`PIECE_MEMO_ENCLOSURES`] pieces, the patches up to [`patches_kept`], the boxes of the
+/// spans up to [`PIECE_MEMO_RANGES`] ranges. A lookup is a read lock and O(log n).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PieceMemo {
     enclosures: KeyedCache<[i64; 4], FirstOrderEnclosures>,
@@ -113,7 +124,8 @@ impl PieceMemo {
             return kept.map(|kept| kept.approximation());
         }
         let built = build();
-        if self.patches.len() < PIECE_MEMO_PATCHES {
+        let places = built.as_ref().map_or(0, |approximation| approximation.patch.places());
+        if self.patches.len() < patches_kept(places) {
             self.patches.get_or_build(key, || {
                 built.as_ref().map(|approximation| Arc::new(approximation.kept()))
             });
@@ -149,6 +161,7 @@ mod tests {
     use pm_numerics::{Vec2, Vec3};
 
     use super::*;
+    use crate::bernstein::PATCH_CAPACITY;
     use crate::eval::{SurfaceEval, each_enclosure};
     use crate::knots::KnotVector;
     use crate::nurbs_surface::NurbsSurface;
@@ -305,5 +318,27 @@ mod tests {
         assert_eq!(builds.get(), before + 1);
         let early = region(0.0, 0.1, 0.0, 0.1);
         memo.enclosures(early, || unreachable!("the first pieces are kept"));
+    }
+
+    #[test]
+    fn patches_of_a_higher_degree_are_kept_in_smaller_number() {
+        assert_eq!(patches_kept(BICUBIC_PLACES), PIECE_MEMO_ENCLOSURES);
+        // A piece without an approximation and a bilinear patch take what is kept beside the points of a patch.
+        assert_eq!(patches_kept(0), PIECE_MEMO_ENCLOSURES);
+        assert_eq!(patches_kept(4), PIECE_MEMO_ENCLOSURES);
+        for places in [36, 100, PATCH_CAPACITY] {
+            let most = patches_kept(places);
+            assert!(most * places <= PIECE_MEMO_PLACES && (most + 1) * places > PIECE_MEMO_PLACES);
+        }
+        // Beyond the most an approximation is built each time it is asked.
+        let memo = PieceMemo::default();
+        let wave = wave();
+        let approximation = wave.approximate(region(0.0, 0.1, 0.0, 0.1));
+        let most = patches_kept(approximation.as_ref().expect("a wave has patches").patch.places());
+        for k in 0..most + 10 {
+            let lo = k as f64 * 1e-6;
+            memo.approximation(region(lo, lo + 0.1, 0.0, 0.1), || approximation);
+        }
+        assert_eq!(memo.patches.len(), most);
     }
 }

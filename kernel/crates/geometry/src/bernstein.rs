@@ -1838,12 +1838,20 @@ impl KeptPatch {
 }
 
 impl Patch {
+    /// The number of places its degrees use, one per control point: (degree_u + 1)(degree_v + 1).
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn places(&self) -> usize {
+        (self.degree_u + 1) * (self.degree_v + 1)
+    }
+
     /// The patch without the places its degrees leave unused, to be kept in number.
     ///
     /// # Cost
     /// One allocation, two for a rational patch.
     pub(crate) fn kept(&self) -> KeptPatch {
-        let used = (self.degree_u + 1) * (self.degree_v + 1);
+        let used = self.places();
         KeptPatch {
             degree_u: self.degree_u,
             degree_v: self.degree_v,
@@ -2165,7 +2173,7 @@ impl Patch {
         orders: std::ops::RangeInclusive<usize>,
         coefficient: impl Fn(usize) -> [Range; D],
     ) -> MixedBounds {
-        let count = (self.degree_u + 1) * (self.degree_v + 1);
+        let count = self.places();
         with_places::<{ 2 * PATCH_CAPACITY }, _, _>(2 * count, [Range::point(0.0); D], |places| {
             let (rows, table) = places.split_at_mut(count);
             self.bounds_of_differences(orders, coefficient, rows, table)
@@ -2292,7 +2300,7 @@ impl Patch {
             });
             return taken(&bounds);
         }
-        let count = (self.degree_u + 1) * (self.degree_v + 1);
+        let count = self.places();
         let projected = |k: usize| Range::coordinates_of(self.points[k]).map(|h| h.over(Range::point(self.weights[k])));
         let centre = self.hull().fold(Vec3::ZERO, |sum, p| sum + p) * (1.0 / count as f64);
         let centre = Range::coordinates_of(centre);
@@ -2467,8 +2475,7 @@ impl Patch {
 
     /// The projected points H / w: the piece lies in their convex hull.
     pub fn hull(&self) -> impl Iterator<Item = Vec3> + Clone + '_ {
-        let n = (self.degree_u + 1) * (self.degree_v + 1);
-        (0..n).map(|k| {
+        (0..self.places()).map(|k| {
             if self.rational {
                 self.points[k] * (1.0 / self.weights[k])
             } else {
