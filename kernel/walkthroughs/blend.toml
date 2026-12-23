@@ -469,8 +469,8 @@ reason = "Nothing builds such an edge today: the import refuses a face that uses
 
 [[case]]
 id = "no-cap"
-title = "A round on an obliquely capped disc"
+title = "A round at the foot of a boss that ends beside an older round"
 group = "error"
-why = "The Faces of a second revolution meet the rim obliquely. They close the smaller round. At the larger radius the contacts cannot be joined at the end of the rim."
-part = "bugs/report-223950-round-r1-of-the-rim-of-a-revolved-disc-capped-obliquely"
-stops = [[15.0, "Built"], [20.0, "Operation.Blend.NoCap"]]
+why = "The end Face of the boss closes the smaller round beyond the end of its Edge. The contact of the larger round passes onto another Face there, and nothing closes it."
+part = "bugs/crossed-revolved-arc-segments-intersected-foot-of-a-cylinder-boss-ending-beside-a-round-r3"
+stops = [[6.0, "Built"], [8.0, "Operation.Blend.NoCap"]]

@@ -1,0 +1,15 @@
+# Checked against the radii beside it: what the round takes away over the square of its radius falls evenly from 3.474 at 0.25
+# over 3.421 at 0.5 and 3.318 at 1 to 3.221 at 1.5.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round of 1 along the end of a loft. One contact leaves its Face across a curved rim before the end of the Edge, and a Face through that rim closes the round."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 58
+vertices = 36
+genus = 0
+volume = 141608.05722422941
+area = 29707.244396504306
+centroid = [-0.0363768702905534, 12.638276508044898, 23.504626624856787]

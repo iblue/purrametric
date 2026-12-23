@@ -1,0 +1,15 @@
+# Checked against the radii beside it: what the round takes away over the square of its radius falls evenly from 12.51
+# at 18 over 12.08 at 20 and 11.71 at 22 to 11.41 at 24. The body without the round has 5 Faces: the round and its two
+# ends add three.
+description = "A round of 20 along the rim of a disc that a second revolution caps obliquely. At both ends the contact on the wall leaves it across a curved rim, and the chord from the Vertex to the other contact touches the round there. A Face through each rim closes the round."
+
+[[bodies]]
+name = "Revolve 2 · Body()"
+shells = 1
+faces = 8
+edges = 14
+vertices = 8
+genus = 0
+volume = 1296332.0047652023
+area = 76916.00971220598
+centroid = [6.016133039024818, 3.5191986880573496, -37.393134347083254]

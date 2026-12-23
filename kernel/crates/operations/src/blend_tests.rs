@@ -7725,14 +7725,15 @@ fn two_rounds_whose_contact_curves_meet_on_the_creases_at_their_vertex_meet_in_a
 }
 
 #[test]
-fn a_ball_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges_away() {
+fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges_away() {
     // A cube of 10 made of slabs side by side, the first ones 0.3 thick, united and not merged: its top and its walls
     // at y = 0 and y = 10 are strips of one plane each, with smooth edges between them. The round of r = 1 of the top
     // edge of the first slab has its contact line on the top 1 from that edge, beyond one smooth edge or two: the ball
-    // never stands on the strips between and stands on the face beyond from the start. At its ends the walls of the
-    // slabs cut it, each where it lies on it. The body is the cube with that edge rounded, as on the merged cube.
+    // never stands on the strips between and stands on the face beyond from the start, whatever its curve, and so does
+    // the section of a chamfer, 1 or 0.7 from the edge. At its ends the walls of the slabs cut it, each where it lies
+    // on it. The body is the cube with that edge blended, as on the merged cube.
     let r = 1.0;
-    let rounded = |cuts: &[f64], merged: bool| {
+    let rounded = |cuts: &[f64], merged: bool, section: &Arc<BlendSection>, taken: Option<f64>| {
         let mut world = World::new();
         let walls: Vec<f64> = std::iter::once(0.0).chain(cuts.iter().copied()).chain([10.0]).collect();
         let slabs: Vec<BodyId> = walls
@@ -7762,21 +7763,139 @@ fn a_ball_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edges
             "the strips of the top"
         );
         let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(0.0, 10.0, 10.0));
-        fillet(&mut world, body, &[(vec![edge], r)]).expect("the round of the top edge");
-        assert_valid_with_volume(&mut world, body, 1000.0 - (1.0 - PI / 4.0) * r * r * 10.0);
-        world
-            .body(body)
-            .mass_properties(VOLUME_TARGET)
-            .expect("converges")
-            .centroid
+        let chains = [(vec![edge], section.clone())];
+        blend_sections(&mut world, body, &chains, BlendOptions::default()).expect("the blend of the top edge");
+        let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+        let volume = taken.map_or(properties.volume, |area| 1000.0 - area * 10.0);
+        assert_valid_with_volume(&mut world, body, volume);
+        (properties.volume, properties.centroid)
     };
-    for cuts in [&[0.3][..], &[0.3, 0.6][..]] {
-        let (general, special) = (rounded(cuts, true), rounded(cuts, false));
-        assert!(
-            general.dist(special) < 1e-6,
-            "centroids {special:?} and {general:?} for {cuts:?}"
-        );
+    let chamfer = |left: f64, right: f64| BlendSection::Chamfer(Law::Constant(left), Law::Constant(right));
+    // The area that each section takes from the corner; that of the conic is not asked.
+    let sections = [
+        (BlendSection::circular(Law::Constant(r)), Some((1.0 - PI / 4.0) * r * r)),
+        (BlendSection::conic(Law::Constant(r), Law::Constant(0.6)), None),
+        (chamfer(1.0, 0.7), Some(0.35)),
+        (chamfer(0.7, 1.0), Some(0.35)),
+    ];
+    for (section, taken) in sections {
+        let section = Arc::new(section);
+        for cuts in [&[0.3][..], &[0.3, 0.6][..]] {
+            let [general, special] = [true, false].map(|merged| rounded(cuts, merged, &section, taken));
+            assert!(
+                general.1.dist(special.1) < 1e-6 && (general.0 - special.0).abs() < 1e-6,
+                "{special:?} and {general:?} for {cuts:?} and {section:?}"
+            );
+        }
     }
+}
+
+/// A plate of 10 × 10 with its top at z = 0, whose side x = 0 is `side` high and goes on in the round of `below` of
+/// the lower edge, with the upper edge of that side.
+fn plate_on_a_round(world: &mut World, side: f64, below: f64) -> (BodyId, EdgeId) {
+    let bottom = -side - below;
+    let body = block(world, 1, Vec3::new(0.0, 0.0, bottom), Vec3::new(10.0, 10.0, 0.0));
+    name_all(world);
+    let lower = edge_between(world, body, Vec3::new(0.0, 0.0, bottom), Vec3::new(0.0, 10.0, bottom));
+    fillet(world, body, &[(vec![lower], below)]).expect("the round below the side");
+    name_all(world);
+    let upper = edge_between(world, body, Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0));
+    (body, upper)
+}
+
+#[test]
+fn a_chamfer_wider_than_the_side_it_stands_on_stands_on_the_round_below_it() {
+    // The side is 0.3 high and goes on in a round of 2 about (2, −0.3). Seen along y, the section of the chamfer has its
+    // centre `down` below the top and `across` inside the round; its contacts are the feet of the centre on both. The
+    // chamfer takes the quadrilateral of the corner, the end of the side and both contacts, and the segment between the
+    // round and the chord of its part.
+    const SIDE: f64 = 0.3;
+    const BELOW: f64 = 2.0;
+    let calculated = |down: f64, across: f64| {
+        let (inner, drop) = (BELOW - across, down - SIDE);
+        let from_axis = sqrt(inner * inner - drop * drop);
+        let top = BELOW - from_axis;
+        let share = BELOW / inner;
+        let (x, z) = (BELOW - from_axis * share, -SIDE - drop * share);
+        // The triangles (0, 0), (0, −side), (x, z) and (0, 0), (x, z), (top, 0).
+        let corner = (SIDE * x - z * top) / 2.0;
+        let turned = asin(drop / inner);
+        let segment = BELOW * BELOW * (turned - sin(turned)) / 2.0;
+        let plate = 10.0 * (SIDE + BELOW) - (1.0 - PI / 4.0) * BELOW * BELOW;
+        10.0 * (plate - corner - segment)
+    };
+    let built = |left: f64, right: f64| {
+        let mut world = World::new();
+        let (body, edge) = plate_on_a_round(&mut world, SIDE, BELOW);
+        let faces = world.body(body).faces().count();
+        chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer");
+        assert_eq!(
+            world.body(body).faces().count(),
+            faces,
+            "the chamfer in place of the side"
+        );
+        let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+        assert_valid_with_volume(&mut world, body, properties.volume);
+        properties.volume
+    };
+    for (a, b) in [(0.5, 0.5), (1.0, 0.4), (0.8, 0.6)] {
+        // The direction of the edge decides which offset is that from the top: each of the two orders is one of the two
+        // chamfers.
+        let mut got = [built(a, b), built(b, a)];
+        let mut expected = [calculated(a, b), calculated(b, a)];
+        got.sort_by(f64::total_cmp);
+        expected.sort_by(f64::total_cmp);
+        for (got, expected) in got.iter().zip(expected) {
+            assert!((got - expected).abs() < 1e-6, "{a} and {b}: {got} against {expected}");
+        }
+    }
+}
+
+#[test]
+fn a_chamfer_that_cannot_touch_the_round_below_a_side_runs_past_it() {
+    // The side is 0.3 high and goes on in a round of 0.5, which ends at the bottom, 0.8 below the top. The centre of the
+    // section of the chamfer lies 1 below the top, farther than any inside of the round: the chamfer stands on the plane
+    // of the side alone, from the place 0.6 from the edge on the top to that 1 below the edge, and cuts the round.
+    const SIDE: f64 = 0.3;
+    const BELOW: f64 = 0.5;
+    let bottom = SIDE + BELOW;
+    let built = |left: f64, right: f64| {
+        let mut world = World::new();
+        let (body, edge) = plate_on_a_round(&mut world, SIDE, BELOW);
+        chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer");
+        let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+        assert_valid_with_volume(&mut world, body, properties.volume);
+        properties.volume
+    };
+    // The chamfer at the depth d lies 0.6·(1 − d) from the plane of the side, the round 0.5 − √(0.25 − (d − 0.3)²).
+    let taken = |d: f64| {
+        let within = d - SIDE;
+        let round = if within > 0.0 {
+            BELOW - sqrt(BELOW * BELOW - within * within)
+        } else {
+            0.0
+        };
+        let chamfer = 0.6 * (1.0 - d);
+        if chamfer > round { chamfer - round } else { 0.0 }
+    };
+    // The round meets the chamfer where both are equal, on one side of which the chamfer takes nothing.
+    let (mut lo, mut hi) = (SIDE, bottom);
+    for _ in 0..60 {
+        let middle = (lo + hi) / 2.0;
+        if taken(middle) > 0.0 {
+            lo = middle;
+        } else {
+            hi = middle;
+        }
+    }
+    let area = Quadrature::integrate(taken, 0.0, SIDE, VOLUME_TARGET).expect("a line")
+        + Quadrature::integrate(taken, SIDE, lo, VOLUME_TARGET).expect("a smooth integrand converges");
+    let expected = 10.0 * (10.0 * bottom - (1.0 - PI / 4.0) * BELOW * BELOW - area);
+    let got = [built(1.0, 0.6), built(0.6, 1.0)];
+    assert!(
+        got.iter().any(|v| (v - expected).abs() < 1e-6),
+        "{got:?} against {expected}"
+    );
 }
 
 #[test]
@@ -8522,4 +8641,137 @@ fn a_round_that_the_end_of_a_column_cuts_along_its_length_is_one_face() {
         .expect("converges")
         .volume;
     assert_valid_with_volume(&mut world, body, volume);
+}
+
+/// The radius of the arc in which the floor of [`arc_at_a_side`] ends.
+const ARC_RADIUS: f64 = 4.0;
+
+/// The wall beyond the arc of [`arc_at_a_side`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ArcWall {
+    /// The cylinder about the vertical axis of the arc, which goes on along the side.
+    Upright,
+    /// The sphere of radius 5 about a centre 3 from the floor: it leaves the floor at an angle.
+    Round,
+}
+
+/// A side x = 0 and a floor z = 0 that meet in the edge from (0, 0, 0) to (0, 8, 0). The floor is the half disc of
+/// [`ARC_RADIUS`] about (0, 4, 0) at x > 0: both ends of the edge lie on its arc, which starts there across the edge
+/// and turns towards it. `convex`: the floor of a pocket sunk into the side of a block, over the block. Otherwise
+/// the top of a boss on the side of a wall, and the edge is concave. With that edge.
+pub(crate) fn arc_at_a_side(world: &mut World, wall: ArcWall, convex: bool) -> (BodyId, EdgeId) {
+    let (near, up) = if convex { (0.0, 1.0) } else { (-20.0, -1.0) };
+    let block = block(
+        world,
+        1,
+        Vec3::new(near, -6.0, -10.0),
+        Vec3::new(near + 20.0, 14.0, 10.0),
+    );
+    let round = match wall {
+        ArcWall::Upright => column(world, 2, 0.0, ARC_RADIUS, ARC_RADIUS, 0.0, up * 5.0),
+        ArcWall::Round => {
+            let ball = boolean_tests::ball(world, 2, Vec3::new(0.0, ARC_RADIUS, 3.0 * up), 5.0);
+            let (low, high) = if convex { (0.0, 9.0) } else { (-9.0, 0.0) };
+            let half = boolean_tests::block(world, 3, Vec3::new(-6.0, -2.0, low), Vec3::new(6.0, 10.0, high));
+            world
+                .boolean(ball, &[half], BoolOp::Intersect)
+                .expect("a part of a ball")
+                .bodies[0]
+        }
+    };
+    let op = if convex { BoolOp::Subtract } else { BoolOp::Unite };
+    let done = world.boolean(block, &[round], op).expect("one solid");
+    world.merge_faces_along(&done.edges);
+    let [body] = done.bodies[..] else {
+        panic!("one solid, got {:?}", done.bodies);
+    };
+    name_all(world);
+    // The arc runs between the same Vertices.
+    let middle = Vec3::new(0.0, ARC_RADIUS, 0.0);
+    let edge = world
+        .body(body)
+        .edges()
+        .find(|e| e.middle().coincides(middle, LINEAR_RESOLUTION))
+        .expect("the straight edge of the floor")
+        .id();
+    (body, edge)
+}
+
+/// The volume between the faces of the edge of [`arc_at_a_side`] and a blend of it that lies `depth(x)` from the floor
+/// at x, up to `width`: at x the arc leaves the length 2·√(R² − x²). With x = width·(1 − cos φ), over which the depth
+/// of a round has no root at its end.
+fn volume_over_the_arc(width: f64, depth: impl Fn(f64) -> f64) -> f64 {
+    let at = |angle: f64| {
+        let (s, c) = sin_cos(angle);
+        let x = width * (1.0 - c);
+        depth(x) * 2.0 * sqrt(ARC_RADIUS * ARC_RADIUS - x * x) * width * s
+    };
+    Quadrature::integrate(at, 0.0, PI / 2.0, VOLUME_TARGET).expect("a smooth integrand converges")
+}
+
+#[test]
+fn a_blend_ends_in_a_face_through_the_curved_rim_its_contact_leaves_across() {
+    // The contact on the floor leaves it across the arc before the ends of the edge, the one on the side stays there.
+    // Each end is the arc carried down the side (up on the boss): over the place x on the floor the blend is as long
+    // as the floor there. Where the wall beyond the arc goes on along the side it grows over both ends, elsewhere
+    // two faces close them.
+    const WIDTH: f64 = 2.0;
+    let round = |x: f64| WIDTH - sqrt(WIDTH * WIDTH - (WIDTH - x) * (WIDTH - x));
+    let flat = |x: f64| WIDTH - x;
+    for (wall, ends) in [(ArcWall::Upright, 0), (ArcWall::Round, 2)] {
+        for convex in [true, false] {
+            for chamfered in [true, false] {
+                let case = format!("{wall:?}, convex {convex}, chamfered {chamfered}");
+                let mut world = World::new();
+                let (body, edge) = arc_at_a_side(&mut world, wall, convex);
+                let volume = |world: &World| {
+                    let properties = world.body(body).mass_properties(VOLUME_TARGET * 1000.0);
+                    properties.expect("converges").volume
+                };
+                let (before, faces) = (volume(&world), world.body(body).faces().count());
+                let (result, part) = if chamfered {
+                    let made = chamfer(&mut world, body, vec![edge], WIDTH, WIDTH);
+                    (made, volume_over_the_arc(WIDTH, flat))
+                } else {
+                    let made = fillet(&mut world, body, &[(vec![edge], WIDTH)]);
+                    (made, volume_over_the_arc(WIDTH, round))
+                };
+                let result = result.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+                assert_eq!(result.faces.len(), 1 + ends, "{case}: the blend and its ends");
+                assert_eq!(world.body(body).faces().count(), faces + 1 + ends, "{case}");
+                assert!(!boolean_tests::has_faces_side_by_side(&world, body), "{case}");
+                let expected = if convex { before - part } else { before + part };
+                name_all(&mut world);
+                assert_eq!(world.deep_check(Some(body)), vec![], "{case}: the full check");
+                let got = volume(&world);
+                assert!(
+                    (got - expected).abs() <= 1e-6,
+                    "{case}: volume {got} against {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_curved_rim_that_turns_along_the_edge_carries_no_end_face() {
+    // At the contact, 3 from the edge, the arc of radius 4 leans by asin(3/4) = 48.6° from the cross section, more than
+    // the half of a right angle an end may lean; 2.5 from it by 38.7°.
+    for (width, stands) in [(2.5, true), (3.0, false)] {
+        let mut world = World::new();
+        let (body, edge) = arc_at_a_side(&mut world, ArcWall::Round, true);
+        let made = chamfer(&mut world, body, vec![edge], width, width);
+        match made {
+            Ok(result) => {
+                assert!(stands, "{width}");
+                assert_eq!(result.faces.len(), 3);
+                name_all(&mut world);
+                assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+            }
+            Err(error) => {
+                assert!(!stands, "{width}: {error:?}");
+                assert!(matches!(error, BlendError::NoCap(_)), "{error:?}");
+            }
+        }
+    }
 }

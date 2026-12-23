@@ -1,0 +1,15 @@
+# Checked against the sizes beside it: what the round takes away over the square of its size falls evenly from 12.534 at 1
+# over 12.286 at 2 and 12.038 at 3 to 11.789 at 4. The part and the round are symmetric about x = 0, and so is the centroid.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A curvature-continuous round of 3 along the arc on which a plane cuts a boss. At both ends the contact on the plane stays, and the other one leaves its Face across a curved rim. A Face through that rim closes each end."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 38
+vertices = 24
+genus = 0
+volume = 52637.04520110564
+area = 14951.734869555992
+centroid = [0.0000000000004803326375131813, -7.642878399597814, 21.994047804733544]

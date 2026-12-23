@@ -1,0 +1,15 @@
+# Checked against the widths beside it: what the chamfer takes away over the square of its width grows evenly from 14.960 at
+# 0.05 over 14.986 at 0.1 and 15.034 at 0.2 to 15.122 at 0.4.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The Edge between the flat side and the round of a plate ends in a corner beside the plane of the last cross section. The chamfer of 0.2 ends at the section through that corner."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 49
+vertices = 27
+genus = 2
+volume = 23220.39837042176
+area = 7963.246494863587
+centroid = [0.11687044491625835, 0.3388207335777195, 9.168107102604006]

@@ -204,6 +204,8 @@ The trace records a transfer only after both contacts stand on their Faces. This
 
 The Face beyond the rim can carry the ball at the middle of the Edge and end before the Edge does. The transferred band then reaches only as far as its contact stays on that Face, and the change of support there carries it on to the joint. This is the rule for a band seeded by its neighbour. A Face on the way to the contact that carries no ball at all is passed, towards the last contact found.
 
+This holds for every cross section, not only for the arc of a ball. The centre of a chamfer lies at a fixed distance from each support as well, at two distances instead of one, and its contacts are the feet of that centre. The bound that rules the Face beyond the rim out takes both distances. Only a sharp rim differs: the arc of a ball can roll along it, a chamfer or a conic round notches it. In the [block whose top moves down](../kernel/parts/bugs/face-moved-down-until-the-side-below-is-lower-than-its-chamfer.test.toml) the side under the chamfer shrinks to a strip lower than the chamfer, which then stands on the round below that strip.
+
 ## A Face beside the Edge that no ball touches
 
 An Edge can border a Face that is both narrow and more tightly curved than the ball: an older round whose one rim is the Edge itself, as a round leaves it that rolled along that Edge. A ball larger than the older round touches it nowhere from inside, so the Edge has no cross section on its own two Faces, and there is no band whose contact could change its support.
@@ -286,8 +288,10 @@ At the end of a chain one contact can stay on its Face while the other leaves it
 | The wall and the rim | End |
 |---|---|
 | The wall is a plane that looks the way an end Face would (towards the chain of a convex blend, away from that of a concave one), and the free contact reaches its plane inside its own Face | The wall grows over the end. |
-| The rim is straight, and a flat Face from it to the free contact at the station of the Vertex leans from the cross section by at most half a right angle and leaves the rim strictly inside the material (concave: strictly outside) | That Face closes the end. |
-| Anything else: a curved rim with another wall, a wall turned away in the same plane, a steeper lean | No end Face by this construction. |
+| The Face that the rim sweeps along the chord from the Vertex to the free contact, at the station of the Vertex, leans from the cross section by at most half a right angle and leaves the rim strictly inside the material (concave: strictly outside), everywhere between the Vertex and the contact on the rim | That Face closes the end. |
+| Anything else: a wall turned away in the same plane, a steeper lean, both contacts on curved rims | No end Face by this construction. |
+
+The swept Face holds everything that bounds the end: the rim, the Vertex, the chord to the free contact and that contact. Of a straight rim it is a plane, of a circle square to the chord a cylinder, otherwise an extrusion of the rim. Where the wall itself goes on along the chord, as an upright cylinder on a plate does, both lie on one Surface and become one Face. The band is cut by that Surface between the two contacts, so the cut can bow along the blend as the rim does. A curved rim is tested at the ends of four equal parts, since its lean and its opening change along it. The rim is carried together with its continuation beyond the Vertex: a round leaves a flat support tangentially, so the cut touches the chord in the free contact, and that touch has to lie inside the Surface, not on its border. Only the cut through both contacts is traced. The Surface can meet the band again elsewhere, as at the [rim of an obliquely capped disc](../kernel/parts/bugs/fillet-ending-on-both-curved-rims-of-an-obliquely-capped-disc.test.toml), whose two ends lie almost on one line.
 
 A rim whose two Faces are tangent with opposite normals counts by what lies between them: a crack, the closing gap between a round and the wall it runs out on, is concave; a knife, material that runs out to nothing, is convex. Their curvatures across the rim tell the two apart.
 
@@ -304,7 +308,7 @@ A contact can also reach a straight rim through the end Vertex only past the sta
 
 The Edge may be smooth here, as where the plate itself is rounded: the Face beyond continues the support, and the chain has ended before the ball gets there. A smooth Edge counts by the normal of the Face beyond, as a rim of the convexity of the blend.
 
-Four parts show the rule for outer and inner Edges, each checked against the prism it removes or adds: the [ledge](../kernel/parts/bugs/fillet-ending-below-the-overhang-over-a-sloping-ledge.test.toml) and [its hollow](../kernel/parts/bugs/chamfer-ending-above-the-floor-of-a-sloping-ledge.test.toml), the [boss](../kernel/parts/bugs/chamfer-ending-at-the-sloping-underside-of-a-boss.test.toml) and [its hollow](../kernel/parts/bugs/fillet-ending-at-the-sloping-top-of-a-recess.test.toml).
+Four parts show the rule for outer and inner Edges, each checked against the prism it removes or adds: the [ledge](../kernel/parts/bugs/fillet-ending-below-the-overhang-over-a-sloping-ledge.test.toml) and [its hollow](../kernel/parts/bugs/chamfer-ending-above-the-floor-of-a-sloping-ledge.test.toml), the [boss](../kernel/parts/bugs/chamfer-ending-at-the-sloping-underside-of-a-boss.test.toml) and [its hollow](../kernel/parts/bugs/fillet-ending-at-the-sloping-top-of-a-recess.test.toml). Two more end on curved rims: a round on [the arc in which a plane cuts a boss](../kernel/parts/bugs/fillet-ending-on-the-arc-a-plane-cuts-from-a-boss.test.toml) and one on [the rim of a loft](../kernel/parts/bugs/fillet-ending-on-the-curved-rim-of-a-loft.test.toml).
 
 ## A straight rim along a cylindrical boss
 

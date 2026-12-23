@@ -434,6 +434,8 @@ The last available section of a roll can coincide with the guide endpoint. The [
 | Towards the retained roll | Locate the natural section through the Vertex inside the trace |
 | Beyond the available roll | Move the contacts inward by the missed plane distance at the terminal speed and cut through both contacts and the Vertex |
 
+The side of the Vertex is measured along the motion of the section, the normal of its plane that points forward along the Edge. The frame of a section does not give that normal by one formula: a circle has its first axis at the shoulder and its second at the right contact, a chord and a conic have the first from the left contact to the right and the second at the shoulder. The turn from the first axis to the second is therefore opposite, and the [section](../kernel/crates/geometry/src/blend_surface.rs) itself gives the direction.
+
 The last construction reflects the first-order estimate of the missing station into the available interval. The displacement must fit inside the retained trace and the nearer half of the Edge. It provides room for the planar cut to curve back towards the terminal station between the contacts. Both contact paths must stay inside their supports without crossing a rim. The cut must connect the two contacts on the original band, and the two rims from the Vertex must lie on their respective supports. The measured Curve and Lane tolerances apply throughout.
 
 Each candidate stores the two original trace parameters, 16 bytes. An oblique section adds one intersection of the band with a plane. The rims use the same two support intersections as a natural free section.

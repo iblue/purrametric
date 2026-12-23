@@ -293,6 +293,27 @@ impl SectionCircle {
         self.centre + self.x * a + self.y * b
     }
 
+    /// The direction in which the cross section moves along the blend as u grows: the unit normal of its plane on that
+    /// side ([`SectionProfile::along_motion`]). Empty where X and Y are parallel and span no plane.
+    ///
+    /// # Cost
+    /// A cross product and a square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{SectionCircle, SectionProfile};
+    /// use pm_numerics::{Vec3, VectorSpace};
+    /// // On a circle X points to the shoulder and Y to the right, on a chord X to the right and Y to the shoulder.
+    /// let (shoulder, right) = (Vec3::X, Vec3::Y);
+    /// let circle = SectionCircle { centre: Vec3::ZERO, x: shoulder, y: right, profile: SectionProfile::Circle };
+    /// let chord = SectionCircle { x: right, y: shoulder, profile: SectionProfile::Chord, ..circle };
+    /// assert_eq!(circle.motion(), Some(-Vec3::Z));
+    /// assert_eq!(chord.motion(), circle.motion());
+    /// ```
+    pub fn motion(&self) -> Option<Vec3> {
+        (self.x.cross(self.y) * self.profile.along_motion()).normalized()
+    }
+
     /// The place v of `p` on the cross section by the inverse of the profile in closed form
     /// ([`SectionProfile::place_of`]), from the coordinates of p − M in the axes in the plane of the cross section: on
     /// a circle the angle in (−π, π], atan2((p − M) · Y, (p − M) · X), the nearest place of the whole circle, since the
@@ -4628,6 +4649,32 @@ mod tests {
             let section = closed.section_through(p, 1.2 + k * period).expect("a cross section");
             assert!((section - (1.0 + k * period)).abs() < tol, "period {k}: {section}");
         }
+    }
+
+    #[test]
+    fn the_section_moves_along_the_normal_of_its_plane_on_every_profile() {
+        // Along a rolled round it is the direction in which the centre of the ball goes.
+        let round = fixtures::rim_round();
+        let (lo, hi) = round.range();
+        for u in [lo, (lo + hi) / 2.0, hi] {
+            let motion = round.circle(u).motion().expect("the section spans a plane");
+            let [_, forward, ..] = round.centre_jet(u);
+            let forward = forward.normalized().expect("the ball rolls");
+            assert!(motion.dist(forward) < 1e-6, "at {u}: {motion:?} against {forward:?}");
+        }
+        // The same section as a circle, a chord and a conic: X and Y change their places, and the motion stays.
+        let circle = round.circle(lo);
+        for profile in [SectionProfile::Chord, SectionProfile::conic(0.4)] {
+            let other = SectionCircle {
+                x: circle.y,
+                y: circle.x,
+                profile,
+                ..circle
+            };
+            assert_eq!(other.motion(), circle.motion(), "{profile:?}");
+        }
+        let flat = SectionCircle { y: circle.x, ..circle };
+        assert_eq!(flat.motion(), None);
     }
 
     #[test]

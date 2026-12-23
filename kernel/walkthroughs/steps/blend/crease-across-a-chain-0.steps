@@ -8,31 +8,14 @@ blend.B4 | edge over [0.000, 1.015], piece over [-0.079, 1.075]
 blend.B2 | piece 0 side 0 on FaceId(9): [Entering, Leaving]; piece 0 side 1 on FaceId(8): [Entering, Leaving]
 ssi.no-closed-form | plane x blend along line2 on torus R=62.132319973374784 r=31.919074352474478: no closed form applies to this position
 ssi.region | a = plane, b = blend along line2 on torus R=62.132319973374784 r=31.919074352474478, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.07944166109646432, y: -1.6680567190085378 }, max: Vec2 { x: 1.0751912355688495, y: 1.628834145357207 } }
-ssi.subdivide | level 0: 183 away, 0 split, 13 leaf, 0 suspicious
-ssi.rim | line2 on blend along line2 on torus R=62.132319973374784 r=31.919074352474478 along u over [-0.0159, 0.0317] at v = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.005977]
-ssi.rim | line2 on blend along line2 on torus R=62.132319973374784 r=31.919074352474478 along u over [-0.0634, -0.0317] at v = 1.6288, f = d ∘ C by closed form, zeros at t = [-0.048666]
-ssi.rim | line2 on blend along line2 on torus R=62.132319973374784 r=31.919074352474478 along u over [-0.0159, 0.0317] at v = -1.5708, f = d ∘ C by closed form, zeros at t = [0.006760]
-ssi.rim | line2 on blend along line2 on torus R=62.132319973374784 r=31.919074352474478 along u over [-0.0159, 0.0159] at v = -1.6681, f = d ∘ C by closed form, zeros at t = [0.005525]
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 0.0000, f = d ∘ C by closed form, zeros at t = [-0.258163]
-ssi.rim | circle r=2.999999960845572 along v over [-1.5708, 0.0000] at u = 0.0159, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=3 along v over [-1.5708, 0.0000] at u = 0.0317, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=2.999999961489844 along v over [-1.5708, 0.0000] at u = -0.0159, f = d ∘ C by closed form, zeros at t = []
-ssi.rim | circle r=2.9999999948825398 along v over [0.0000, 1.5708] at u = -0.0794, f = d ∘ C by closed form, zeros at t = []
-ssi.rim-patch | a rim of a patch against the patch of the other node, reach 1.0965733696537899e-5: 0 places, 0 points
-ssi.roots | 17 rims of leaves, 5 zeros of the distance along them
-ssi.clean | 7 start points, 7 after merging those within the tolerance
+ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 9.76e-9
 0: |r| = 8.233e-10
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 8.877e-10, sin θ = 0.9758
 ssi.guide | ahead: 26 nodes, step width 0.242 .. 0.480, ended by Boundary { t: 8.56349499709577, bound: 8.56349499709577, limit: None }
 ssi.guide | behind: 8 nodes, step width 0.307 .. 0.461, ended by Boundary { t: -2.984536266814824, bound: -2.984536266814824, limit: None }
 ssi.branch | branch 0: nurbs degree 5 with 105 points over [-2.9845, 8.5635], closed: false, seed 0.0000000008877121622165432 from its start
-ssi.skip | start at [-3.3765716986943346, 30.306150660302677, 45.80564806948823] lies on a branch already traced
-ssi.skip | start at [2.079965443823613, 28.887713932564726, 45.80564807077061] lies on a branch already traced
-ssi.skip | start at [-4.179224324510662, 29.80665346600656, 45.80564810811132] lies on a branch already traced
 ssi.skip | start at [-5.226104510796496, 28.234765489364115, 45.80564820893149] lies on a branch already traced
-ssi.skip | start at [-4.800327822771429, 26.131944203044213, 45.80564831821547] lies on a branch already traced
-ssi.skip | start at [-4.606975501540569, 25.897342985933005, 45.805648328364036] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.B6 | 2 pieces, 8 curves, 7 corners, supports [FaceId(8), FaceId(9)]

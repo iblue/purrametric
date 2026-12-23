@@ -1,0 +1,15 @@
+# Checked against the sizes beside it: what the round takes away over the square of its size grows evenly from 6.962 at 0.05
+# over 6.968 at 0.1 and 6.979 at 0.2 to 7.000 at 0.4.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "An elliptic Edge with a conic round of size 0.1. Its corner lies beside the plane of the last cross section, and the round ends at the section through it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 53
+vertices = 34
+genus = 1
+volume = 10461.6149608407
+area = 9216.171240571102
+centroid = [-8.946955459102268, -1.3248314456009798, 8.808883630578322]
