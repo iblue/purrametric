@@ -12,7 +12,7 @@ A chamfer of one equal distance is another thing: its size is the offset of a ce
 
 The measures are taken from the Edge. In the plane across the Edge at each of its points E:
 
-- A **length** is the straight distance of the contact point from E. The contact point is the first point of its Face at that distance, on the way over the Face away from the Edge.
+- A **length** is the straight distance of the contact point from E. The contact point is the first point of its Face at that distance, on the way over the Face away from the Edge. The continuation of the Face behind the Edge holds a second point at that distance; it is never taken, however short the length is.
 - The **chamfer** is the chord between the two contact points.
 - An **angle** is that of the triangle of E and both contact points, in the contact point of the given length. The other contact point is the first in which the chord at that angle meets the other Face.
 
@@ -47,26 +47,43 @@ The equal chamfer keeps its offsets because they are its definition, and with th
 | The angle changes from Edge to Edge of a chain | One chain with one cross section; at the joints both bands have the same contact points. |
 | The Faces turn by an angle that is constant along the Edge, both plane | The chamfer is the one of the two offsets, up to rounding. |
 | The Faces turn by a constant angle, one of them curved | The lengths hold on the curved Face. The former offsets were those of the tangent planes at the Edge, which misses them in the second order of the length over the radius of curvature. |
-| An angle, and the Faces turn by no more than it at a place, the other Face plane | Refused, `Blend.AngleMisses`: the chord runs along that Face or away from it, whatever the length. The first such place along the Edge is named. |
-| An angle, and the chord misses a curved other Face at the asked length | Refused, `Blend.TooBig`: a shorter length meets it. |
+| An angle, and the Faces turn by no more than it at a place, so that the chord meets the other Face nowhere | Refused, `Blend.AngleMisses`: the chord runs along that Face or away from it. The first such place along the Edge is named. A plane, cylinder, cone, sphere or torus is asked as far as its surface reaches, any other surface as far as its Face and the length of the chamfer reach together. |
+| An angle, the Faces turn by more, and a curved other Face bends away before the chord at the asked length meets it | Refused, `Blend.TooBig`: a shorter length meets it. |
 | A Face bends back before the length is reached, or the two Faces cross before it | Refused, `Blend.TooBig`: no point lies so far, or the contact points pass each other. |
 | The Edge bends more tightly than a contact point is far, on its inner side | Refused, `Blend.TooBig`: the band folds over itself. |
 | The Faces become tangent at an end of the Edge | Refused, `Blend.CannotRunOut`: the chamfer keeps its lengths there and has no depth. |
 | A chosen Edge goes on tangentially in an Edge that cannot carry the chamfer, e.g. since the Faces turn there by less than the angle | The chain ends at the joint, as for every blend, and what is found there caps it; refused with the reason of that Edge where nothing caps it. |
+| A contact point goes on over a Face that rises beyond the rim, e.g. an older inner round, and the chord leaves the Body | Refused, `Blend.WrongMaterial`: under a part of the chord there is nothing to take away. |
 
 A limit is a proof about the size: a chamfer a little smaller is built, unless something else stops it.
 
+### Which Face has which length
+
+The sides are those of the chain: `first`, or the length given with the angle, lies on the right of its direction, seen from outside the material, `second` on the left; `flip` exchanges them. The direction of the chain is that of the Edge given first among its Edges, and it is known before an Edge is checked.
+
+| Edge | Its sides are read |
+|---|---|
+| given, and the first of its chain | along itself |
+| given, and it shares the chain with one given before | along the chain. Where it runs against the chain and its set names the same two lengths the other way round, it asks for the same chamfer. |
+| taken up by the propagation, also beyond a kink, where the blend begins a chain of its own | in the direction in which the propagation came to it |
+
+So a length stays on its side over every joint, whichever way the curves of the Edges run, and the check of an Edge asks the Face the length lies on and the Face beside the angle as the band does.
+
 ### A contact point beyond the rim of its Face
 
-The rules are those of every chamfer without a ball ([fillet-radius.md](fillet-radius.md)): a sharp rim is notched. Beyond a smooth rim
+A sharp rim is notched, as by every chamfer ([fillet-radius.md](fillet-radius.md)). Over a smooth rim the contact point goes on where it crosses the rim on its way along the Edge: it runs on over the Face beyond with the same lengths, whatever Face that is, as the contact of a ball does. The rim of the chamfer has no step there.
+
+Where the contact point lies beyond the rim along the whole Edge, there is no such crossing, and the Face beyond decides:
 
 | The Face beyond | What happens |
 |---|---|
-| is the next support of the chain on the same side | The contact point goes on over it: the band of the next Edge stands there with the same lengths, and the two bands meet at the joint. |
-| continues the surface of the Face | It goes on over it. |
+| is the next support of the chain on the same side | The contact point lies on it: the band of the next Edge stands there with the same lengths, and the two bands meet at the joint. |
+| continues the surface of the Face | It lies on it. |
 | is any other Face | The chamfer keeps the chord it has on the two Faces of its Edge, and the Face beyond trims it. |
 
 The last row is what the two lengths mean to whoever sets them: they are set on the two Faces of the Edge. Going on over any smooth skin would hold the distances from the Edge as well, but it can take away more than was asked: on a plate 0.5 thick with a small round at its lower rim, a chamfer of 1.0 down and 0.4 across would find its lower contact point on the underside, 0.87 inside the side, and cut the whole side off along a chord that leans the other way.
+
+A chamfer that is built again after a change of the Body keeps its lengths on whatever Face its contact has moved to ([local-face-operations.md](local-face-operations.md)).
 
 ### At the ends
 
@@ -75,7 +92,3 @@ The band ends where the boundary of each Face passes its contact curve, also bey
 ### Built again
 
 A chamfer measured from its Edge is recorded with its lengths, or its length and its angle, and on which Face each of them lies. When a local operation changes the Faces beside it, it is taken out and built again with the same measures on the new Edge, whatever the angle is then ([local-face-operations.md](local-face-operations.md)). Mirroring swaps the sides, scaling scales the lengths and leaves the angle.
-
-## What the shape check reads
-
-The check of the finder measures each chamfer on the finished Body: the distances of the two contact curves from the old Edge, in the plane across it. The bands of its tolerance are wide (0.6 to 1.5 times the asked amount), so it does not see an error of a third.
