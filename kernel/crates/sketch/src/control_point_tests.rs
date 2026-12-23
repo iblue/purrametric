@@ -137,7 +137,7 @@ fn a_closed_spline_by_control_points_closes_its_polygon_and_bounds_its_inside() 
     // The legs are construction lines: the spline alone bounds a region.
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 1);
-    assert!(regions[0].loops[0].signed_area() > 0.0);
+    assert!(regions[0].loops[0].signed_area().expect("converges") > 0.0);
 }
 
 #[test]

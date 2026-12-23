@@ -1,8 +1,17 @@
-Status: proposed, not built.
+Status: approved by the maintainer session, to be confirmed by the user; being built.
 
 # Sketch Chamfer and Conic
 
 This document specifies two tools of the sketcher: **Sketch Chamfer** cuts the corner of two lines, **Conic** draws an arc of an ellipse, a parabola or a hyperbola by its ends, its end tangents and its fullness. Sketch Fillet, whose corner the chamfer shares, is in [space-curves.md](space-curves.md); the splines are in [sketch-spline.md](sketch-spline.md), the conic cross section of a fillet, which has the same curve, in [conic-fillet.md](conic-fillet.md); Mirror and Pattern are in [sketch-mirror-pattern.md](sketch-mirror-pattern.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+
+## Decisions to confirm
+
+The maintainer session decided these; the user has not confirmed them yet.
+
+1. **`EqualDistance`**, a new relation between two pairs of points, holds the equal chamfer (principle 2 of Sketch Chamfer).
+2. **`Rho`** is a dimension kind of its own (principle 3 of Conic).
+
+Two more, on Trim and on deleting, are in [sketch-mirror-pattern.md](sketch-mirror-pattern.md).
 
 ## Sketch Chamfer
 
@@ -20,7 +29,7 @@ A click on the corner of two lines cuts it by an equal distance, by two distance
 | two distances | the same | distance from the corner to the end on the second line |
 | distance and angle | the same | angle between the first line and the chamfer, inside the triangle that is cut off |
 
-**2. Equal is a relation, not a second number.** With an equal distance there is one dimension to edit and a sign on the other side that says it is as long. No relation says today that two distances between points are equal: `EqualLength` takes lines. The new geometric constraint `EqualDistance { a, b, c, d }` holds |b − a| = |d − c|; its equation is that of `DistanceRatio` with the ratio 1. The alternative without a new kind is `DistanceRatio` itself: it would show the user a dimension "1" beside the corner that says nothing about a chamfer. Whoever wants two distances afterwards deletes the relation and adds a dimension.
+**2. Equal is a relation, not a second number.** With an equal distance there is one dimension to edit and a sign on the other side that says it is as long. No relation says today that two distances between points are equal: `EqualLength` takes lines. The new geometric constraint `EqualDistance { a, b, c, d }` holds |b − a| = |d − c|; its equation is that of `DistanceRatio` with the ratio 1. The alternative without a new kind is `DistanceRatio` itself: it would show the user a dimension "1" beside the corner that says nothing about a chamfer. Whoever wants two distances afterwards deletes the relation and adds a dimension. It is a relation like the others for the user: it has a name in both languages, a badge at each of the two distances it holds, and is listed and removed like every relation.
 
 **3. What a corner is, is decided in one place.** Finding the partner of an end that only lies on another one, merging the two, the two segments at the corner, the check that they form a corner, and shortening them to their new ends are common to fillet and chamfer. They move from `fillet.rs` to `corner.rs`, and each of the two keeps what is its own: where the ends lie and what holds them.
 
@@ -110,9 +119,9 @@ Expected from the code and the other documents, not tried yet. Each row is a tes
 
 ### The area of a rational curve
 
-A region needs the area under its curves, and `SketchSegment::area` takes it from `Curve::area_vector`, which has no closed form for a curve with weights: the `expect` there **aborts the kernel**. This is a bug today, without a conic of the sketch: a fixed curve with weights that takes part in a region does it, which Convert of an edge with a conic run (the band of a conic fillet, an imported face) can yield. Reproduced in `pm-sketch` with such a curve and its chord; the way through Convert is read from the code, not run.
+A region needs the area under its curves, which has no closed form for a curve with weights (`Curve::area_vector`). `SketchSegment::area` expected one and aborted the kernel, also without a conic of the sketch: Convert of a face at the end of a conic fillet yields such a curve. The segment takes the general area instead (`area_vector_over`, a quadrature where there is no closed form), to a hundredth of the width that decides the sense of a region, and a curve whose area or length does not converge is a failure of the sketch (`Degenerate`), not an abort. The sweep expected the same of the curves of its path, their crossings with the plane of the profile and their length, and fails cleanly as well. Built, before the rest.
 
-The segment therefore takes the general area (`area_vector_over`, a quadrature where there is no closed form) with an accuracy below what decides the sense of a region, and a curve whose area does not converge is a failure of the regions, not an abort. With this in place the regions of a conic with its chord and with a line across it come out right for every ρ tried (0.02 to 0.98). It is a commit of its own and can land before the rest.
+With it, the regions of a conic with its chord and with a line across it come out right for every ρ tried (0.02 to 0.98).
 
 ### Cases
 

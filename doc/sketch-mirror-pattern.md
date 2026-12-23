@@ -1,8 +1,17 @@
-Status: proposed, not built.
+Status: approved by the maintainer session, to be confirmed by the user; being built.
 
 # Mirror and Pattern in the sketch
 
 This document specifies two tools of the planar sketch that make images of what is drawn: **Mirror** makes the mirror image of entities at a line, **Pattern** repeats entities along one or two directions or about a point. It says what an image is, how it follows its source, what becomes of it when it is edited, and what cannot have one. The Mirror and the patterns of bodies and features are other features ([pattern.md](pattern.md)); the copy of a whole sketch is in [sketch-copies.md](sketch-copies.md), geometry from outside the sketch in [sketch-outside.md](sketch-outside.md), Chamfer and Conic in [sketch-chamfer-conic.md](sketch-chamfer-conic.md). How the code is documented is in [writing-docs.md](writing-docs.md).
+
+## Decisions to confirm
+
+The maintainer session decided these; the user has not confirmed them yet.
+
+1. **Trim keeps a held cut-off end on the carrier**, for every entity and not only for images ([below](#trimming-an-image-a-rule-of-trim)).
+2. **A point left with nothing but `Symmetric` goes with its entity**, for every deletion ([below](#deleting-one-side-a-rule-of-deleting)).
+
+Two more, on Chamfer and Conic, are in [sketch-chamfer-conic.md](sketch-chamfer-conic.md).
 
 ## Goal
 
@@ -33,7 +42,7 @@ Points that sources share are therefore shared by the images, and a half contour
 
 **4. What exists is not made again.** An entity that is its own image (a line across the axis, a circle around a point of it) is not doubled; its points only get the relations of the table. Neither is an image of the same kind that exists on the same points already, e.g. the leg of a spline, which comes with the image of its spline.
 
-**5. No relation is added that says nothing.** The middle of a circular arc follows from its other points, so it gets no `Symmetric`. A point and a line that are both held (the origin, geometry from outside) get none either, since neither can move and their distance is that of the model.
+**5. No relation is added that says nothing, and none is left out because it holds now.** The middle of a circular arc follows from its other points, so it gets no `Symmetric`; a point the sketch already holds on the line gets no second `PointOnCurve`. A point and a line that both come from the model do get their relation, although the solver moves neither of them: the model moves them. A point of the model off the line has a free image, which follows only by its `Symmetric`. A point of the model on a line of the model is its own image only as long as it lies there; if a change of the model takes it off the line, its `PointOnCurve` contradicts the model and the sketch reports that, instead of keeping an image that is none.
 
 **6. The line may lie outside.** A straight edge of the model or a line of an earlier sketch is taken in by the implicit derivation every relation uses. The sources are entities of the sketch; geometry of a derivation is allowed among them, and its image is a free entity tied to fixed points, so that it follows the model.
 
@@ -81,7 +90,8 @@ Deleting an entity takes those of its points that no entity and no constraint us
 | `Sketch.Degenerate` | the mirror line is not longer than the linear resolution |
 | `Sketch.PlanarOnly` | in a 3D sketch |
 | `Sketch.Overconstrained`, `Sketch.NotConverged` | of the solve, as for every edit |
-| `BadRequest` | no source, or a source outside the sketch |
+| `Sketch.SourceOutside { object }` (new) | a source that is no entity of the sketch; the message says to convert it first |
+| `BadRequest` | no source |
 
 The edit applies as a whole or not at all: one source without an image refuses it.
 
@@ -209,6 +219,10 @@ For I instances of a seed with E entities and P points, of which U points are us
 **Linear Sketch Pattern** and **Circular Sketch Pattern** (panel Modify) open a page, as Offset Entities does: the entities, per direction where along (a line or an edge, reversible), the spacing with its kind and the number, a second direction to switch on; or the centre, the number, and the full turn or an angle. The kernel previews every valid state. In the preview every instance has a marker; a click on it skips the instance or brings it back. OK makes the pattern in one step.
 
 A double click on an instance, or the edit button on the page of a selection that holds one, opens the same page for the pattern that exists; the spacing is then edited at its dimension. An instance is coloured as every entity by whether it is determined.
+
+## To measure once Pattern is built
+
+The comparison above rests on the measurement of way (a) and on the count of unknowns of (b). To be measured on what is built: 50 instances of 20 entities, one edit and one step of a drag, with nothing on the instances and with a dimension on every instance; and the regions of 1,000 circles.
 
 ## Measurement
 

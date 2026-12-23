@@ -100,7 +100,7 @@ impl Sketch {
                 .paths(entities)?
                 .iter()
                 .map(|path| self.chain_contour(path))
-                .collect();
+                .collect::<Result<_, _>>()?;
             below_minimum_size(chains.iter().flat_map(|c| &c.segments))?;
             contours.extend(chains);
         }
@@ -109,7 +109,10 @@ impl Sketch {
 
     /// The contour of the chain `path` of entities of this sketch: its pieces as segments, a closed chain of a planar
     /// sketch turned counterclockwise, an open one with the names of the points at its ends.
-    fn chain_contour(&self, path: &SketchPath) -> SketchContour {
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for a curve of a closed chain whose area does not converge.
+    fn chain_contour(&self, path: &SketchPath) -> Result<SketchContour, SketchError> {
         let mut sources = path.entities.clone();
         sources.sort();
         // A spatial sketch has no side from which a chain could run counterclockwise.
@@ -123,35 +126,35 @@ impl Sketch {
                 segments: around,
                 corners: path.corners.clone(),
             }
-            .signed_area();
+            .signed_area()?;
             // The area over the extent of the chain against the linear resolution: within it the chain encloses no
             // area, and nothing says which way round is counterclockwise.
             let path = match classify(area, LINEAR_RESOLUTION * size) {
                 Comparison::Less => path.reversed(),
                 Comparison::Within | Comparison::Greater => path.clone(),
             };
-            return SketchContour {
+            return Ok(SketchContour {
                 segments: segments_of(&path),
                 corners: path.corners,
                 ends: None,
                 sources,
-            };
+            });
         }
         if path.chain.is_closed() {
-            return SketchContour {
+            return Ok(SketchContour {
                 segments: segments_of(path),
                 corners: path.corners.clone(),
                 ends: None,
                 sources,
-            };
+            });
         }
         let last = path.entities.len() - 1;
-        SketchContour {
+        Ok(SketchContour {
             segments: segments_of(path),
             corners: path.corners.clone(),
             ends: Some([self.end_of(path, 0, false), self.end_of(path, last, true)]),
             sources,
-        }
+        })
     }
 
     /// The name of the point of this sketch where piece `piece` of the open chain `path` starts in its direction of
@@ -223,6 +226,7 @@ mod tests {
             corners: corners.to_vec(),
         }
         .signed_area()
+        .expect("converges")
     }
 
     #[test]

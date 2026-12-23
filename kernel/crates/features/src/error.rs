@@ -563,9 +563,10 @@ pub enum ParameterError {
         /// The curve.
         curve: Name,
     },
-    /// Sketch: the points where an edge pierces the plane of the sketch cannot be found.
+    /// The points where a curve pierces the plane of a sketch cannot be found: an edge that a sketch takes them from,
+    /// or a curve of the path of a sweep, at whose crossing with the plane of the profile the profile lies.
     PierceFailed {
-        /// The edge.
+        /// The edge, or the curve of the path.
         edge: Name,
         /// Where the search failed.
         near: Vec3,

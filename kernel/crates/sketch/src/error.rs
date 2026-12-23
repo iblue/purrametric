@@ -24,7 +24,8 @@ pub enum SketchError {
     /// point where an entity is needed, or a geometric constraint where a dimension is needed.
     WrongEntityKind(Name),
     /// The operation made the entity degenerate (e.g. `merge_points` with both ends of a line), or the entity gives
-    /// no valid curve at its solved position (a length or a radius below the linear resolution).
+    /// no valid curve at its solved position (a length or a radius below the linear resolution, or a curve whose area
+    /// or length does not converge).
     Degenerate(Name),
     /// The value of a dimension lies outside the range of its kind, e.g. an angle between two lines above a half turn,
     /// or is not finite.

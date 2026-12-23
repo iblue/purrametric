@@ -195,7 +195,7 @@ mod tests {
         };
         assert!(spline.is_closed());
         assert_eq!(spline.points.len(), 4, "the first point is not repeated");
-        let area = entry.regions[0].loops[0].signed_area();
+        let area = entry.regions[0].loops[0].signed_area().expect("converges");
         assert_eq!(volumes(&translation).len(), 1);
         assert!((volumes(&translation)[0] - 5.0 * area).abs() < 1e-6 * area);
     }

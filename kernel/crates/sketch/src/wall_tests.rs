@@ -12,7 +12,6 @@ use pm_numerics::{FIT_ACCURACY, Vec3, acos, atan2, cos, sin, sqrt};
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::id::EntityId;
-use crate::loops::SketchLoop;
 use crate::profiles::SketchProfile;
 use crate::sketch::Sketch;
 use crate::test_support::{arc, build, circle, empty, entity_id, ground, line, point, sketch_name, spline_edits};
@@ -34,7 +33,7 @@ const SPIRAL_SHRINK: f64 = 0.6 / PI;
 
 /// The area of a profile: that of its outer contour less those of its holes.
 fn area(profile: &SketchProfile) -> f64 {
-    profile.loops.iter().map(SketchLoop::signed_area).sum()
+    profile.loops.iter().map(|l| l.signed_area().expect("converges")).sum()
 }
 
 /// The area of all profiles.
@@ -54,11 +53,14 @@ fn extent(profiles: &[SketchProfile]) -> (Vec3, Vec3) {
 /// Checks the invariant of a profile: the outer contour counterclockwise, the holes clockwise, every loop closed.
 fn check(profile: &SketchProfile) {
     assert!(
-        profile.loops[0].signed_area() > 0.0,
+        profile.loops[0].signed_area().expect("converges") > 0.0,
         "the outer contour runs counterclockwise"
     );
     for (k, lane) in profile.loops.iter().enumerate().skip(1) {
-        assert!(lane.signed_area() < 0.0, "the hole {k} runs clockwise");
+        assert!(
+            lane.signed_area().expect("converges") < 0.0,
+            "the hole {k} runs clockwise"
+        );
     }
     for lane in &profile.loops {
         let n = lane.segments.len();
