@@ -186,6 +186,11 @@ export interface ToolContext {
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;
+  /**
+   * Whether two positions lie so close on the screen that the second click repeats the first, as the two of a double
+   * click by a hand that shakes do (see `staysClick`): nothing is drawn between them.
+   */
+  readonly sameClick: (a: SketchPosition, b: SketchPosition) => boolean;
 }
 
 /** A tool's new state and its effects. */
@@ -249,6 +254,13 @@ export interface SketchTool<S> {
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
   snapScope?(state: S): SnapScope;
+  /** The positions placed already that a click on them means again (see `SnapOptions.placed`); none if not given. */
+  placed?(state: S): readonly SketchPosition[];
+  /**
+   * The state after the history of the sketch changed otherwise than by a batch of the tool, by an undo, a redo or a
+   * command: without what the sketch no longer holds, so that no later batch names it. The state itself if not given.
+   */
+  revised?(state: S, lookup: SketchLookup): S;
 }
 
 /** A tool together with its current state, so that tools of different state types can be held alike. */
@@ -269,6 +281,10 @@ export interface ToolInstance {
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
   snapScope(): SnapScope;
+  /** See `SketchTool.placed`. */
+  placed(): readonly SketchPosition[];
+  /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
+  revise(lookup: SketchLookup): void;
 }
 
 /**
@@ -295,6 +311,10 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
+    placed: () => tool.placed?.(state) ?? [],
+    revise(lookup) {
+      state = tool.revised?.(state, lookup) ?? state;
+    },
   };
 }
 

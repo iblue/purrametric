@@ -723,6 +723,25 @@ describe('createApp', () => {
     expect(line).toEqual({ type: 'created', op: 2, index: 0 });
   });
 
+  it('counts the changes of the sketch that wait for their answer, answered or refused, and no preview', async () => {
+    const { app, kernel } = await started();
+    await openNewSketch(app);
+    const waiting = () => app.store.getState().sketchChanges;
+    const point = { type: 'addPoint', position: [0, 0, 0] } as const;
+    const edits = [app.actions.editSketch([point]), app.actions.undoSketch(), app.actions.endDrag()];
+    expect(waiting()).toBe(3);
+    await Promise.all(edits);
+    expect(waiting()).toBe(0);
+    const preview = app.actions.previewSketch([point]);
+    expect(waiting()).toBe(0);
+    await preview;
+    kernel.failSketchOps = true;
+    const refused = app.actions.editSketch([point]);
+    expect(waiting()).toBe(1);
+    await refused;
+    expect(waiting()).toBe(0);
+  });
+
   it('tells the user when the kernel refuses a batch', async () => {
     const { app, kernel } = await started();
     await openNewSketch(app);

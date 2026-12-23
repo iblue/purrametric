@@ -80,6 +80,18 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
   }
 }
 
+/** Whether the sketch still holds what is pressed. */
+function isHeld(pressed: Pressed, lookup: SketchLookup): boolean {
+  switch (pressed.kind) {
+    case 'point':
+      return lookup.point(pressed.point.name) !== null;
+    case 'curve':
+      return lookup.entity(pressed.entity.name) !== null;
+    case 'label':
+      return lookup.constraint(pressed.constraint) !== null;
+  }
+}
+
 /**
  * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn; none if it means
  * nothing or the turn is no longer shown.
@@ -248,6 +260,7 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
   excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : NOTHING_EXCLUDED),
   // Only a dragged point is placed by what the pointer snaps to.
   marksSnap: ({ pressed, dragging }) => pressed?.kind === 'point' && dragging,
+  revised: (state, lookup) => (state.pressed === null || isHeld(state.pressed, lookup) ? state : RELEASED),
 };
 
 /**
@@ -525,6 +538,8 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
+  revised: (state, lookup) =>
+    state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
 };
 
 /**
@@ -663,6 +678,7 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
       : NO_PREVIEW,
   anchor: () => null,
   marksSnap: () => false,
+  revised: (state, lookup) => (state.first && lookup.entity(state.first.entity) ? state : NO_BRIDGE),
 };
 
 /** The state of the dimension tool. */
@@ -756,6 +772,8 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
   // The label goes on the plane of the first candidate: all of one pick share the points or the normal it is laid by.
   labelOf: ({ candidates }) => candidates[0]?.dimension.geometry ?? null,
   marksSnap: () => false,
+  // The values were measured on the sketch as it was.
+  revised: () => NO_PICKS,
 };
 
 /** Whether two picks are the same object on the same turn. */

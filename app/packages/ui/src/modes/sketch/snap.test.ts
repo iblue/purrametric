@@ -10,6 +10,7 @@ import { gridStep } from './grid';
 import { EMPTY_INDEX, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
 import { FRAME_PLANES, LINE_1, MODEL, MODEL_LOOKUP, SPATIAL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
 import {
+  heldBy,
   hitTest,
   INFERENCE_PX,
   type ModelPick,
@@ -531,6 +532,56 @@ describe('snap to an object of the model beside the plane, in a view that looks 
       guideOrigins: [seen],
     });
     expect(snap({ x: 30, y: 10 }, index, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
+  });
+});
+
+describe('heldBy', () => {
+  const snapped: Snap = {
+    position: [1, 2, 0],
+    target: { kind: 'point', point: 2, turn: 0 },
+    inference: { kind: 'parallel', curve: LINE_1, turn: 0 },
+    alignments: [{ axis: 'horizontal', point: 3, turn: 0 }],
+    paths: [{ curve: 4, turn: 0, straight: true }],
+    guideOrigins: [],
+  };
+
+  it('leaves a snap as it is where the sketch and the model hold everything it names', () => {
+    expect(heldBy(TEST_LOOKUP, snapped)).toEqual(snapped);
+    const onVertex: Snap = { ...snapped, target: { kind: 'point', point: MODEL.vertex, turn: 0 } };
+    expect(heldBy(MODEL_LOOKUP, onVertex)).toEqual(onVertex);
+  });
+
+  it('drops what is gone and keeps the position', () => {
+    const gone: Snap = {
+      ...snapped,
+      target: { kind: 'offered', offered: { type: 'intersection', curveA: LINE_1, curveB: 99, turn: 0 }, turn: 0 },
+      inference: { kind: 'tangent', curve: 99, turn: 0 },
+      alignments: [...snapped.alignments, { axis: 'vertical', point: 99, turn: 0 }],
+      paths: [{ curve: 99, turn: 0, straight: true }],
+    };
+    expect(heldBy(TEST_LOOKUP, gone)).toEqual({
+      ...snapped,
+      target: { kind: 'free' },
+      inference: null,
+      paths: [],
+    });
+    expect(heldBy(TEST_LOOKUP, { ...gone, inference: { kind: 'vertical' } }).inference).toEqual({ kind: 'vertical' });
+  });
+});
+
+describe('snap to what the tool placed already', () => {
+  it('takes the position itself, before a point of the sketch at the same place', () => {
+    const options = {
+      ...NO_OPTIONS,
+      placed: [[99, 1, 0]] as const,
+      toScreen: ([x, y]: SketchPosition): ScreenPoint => ({ x, y: -y }),
+    };
+    expect(snap({ x: 94, y: 2 }, EMPTY_INDEX, toSketch, null, NO_MODEL, options)).toMatchObject({
+      position: [99, 1, 0],
+      target: { kind: 'placed' },
+    });
+    expect(snap({ x: 100, y: 0 }, INDEX, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'placed' });
+    expect(snap({ x: 80, y: 30 }, INDEX, toSketch, null, NO_MODEL, options)?.target).toEqual({ kind: 'free' });
   });
 });
 

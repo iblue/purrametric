@@ -1,6 +1,6 @@
 // Snapping of the pointer in the sketch, in pixels on the screen: to a point within reach, else to a curve within reach,
 // else to the free position. Of several points the nearest is meant, and of those the hand cannot aim apart
-// (`SAME_AIM_PX`) the first in this order: an existing point, the middle of a line, a point of the model (a vertex, a
+// (`SAME_AIM_PX`) the first in this order: a point the tool placed already, an existing point, the middle of a line, a point of the model (a vertex, a
 // point of an earlier sketch), a point the kernel offers (an intersection, a quadrant, a tangent point, a foot, the
 // middle or centre of an edge); of curves likewise one of the sketch, then one of the model (an edge, a curve of an
 // earlier sketch). Nothing is found that the view does not show: what the kernel offers on a curve of the model counts
@@ -45,7 +45,7 @@ import { offTurn } from './flat';
 import { gridStep, nearestOnGrid } from './grid';
 import { cross, dot, onPlane, type Planar, sub, unit, X_DIRECTION, Y_DIRECTION } from './planar';
 import { inBox, nearest, nearestCurve, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
-import type { Seen } from './sketch-model';
+import type { Seen, SketchLookup } from './sketch-model';
 import type { AxisIndex } from './space';
 
 /**
@@ -92,6 +92,8 @@ export type SnapTarget =
   | { readonly kind: 'curve'; readonly curve: NameId; readonly turn: number }
   /** A point the kernel offers, which says what it is; its curves are seen on `turn` (see `ScreenSnapPoint.turn`). */
   | { readonly kind: 'offered'; readonly offered: Revived<SnapKindView>; readonly turn: number }
+  /** A point the tool placed already and that the sketch does not hold yet (see `SnapOptions.placed`). */
+  | { readonly kind: 'placed' }
   | { readonly kind: 'free' };
 
 /**
@@ -183,12 +185,50 @@ export function relativeTo(snapped: Snap, turn: Revived<TurnView>): Snap {
   const { target, inference } = snapped;
   return {
     position: offTurn(turn, snapped.position),
-    target: target.kind === 'free' ? target : { ...target, turn: target.turn - k },
+    target: 'turn' in target ? { ...target, turn: target.turn - k } : target,
     inference: inference && 'turn' in inference ? { ...inference, turn: inference.turn - k } : inference,
     alignments: snapped.alignments.map((alignment) => ({ ...alignment, turn: alignment.turn - k })),
     paths: snapped.paths.map((path) => ({ ...path, turn: path.turn - k })),
     guideOrigins: snapped.guideOrigins.map((origin) => offTurn(turn, origin)),
   };
+}
+
+/**
+ * A snap as far as the sketch still holds what it names: without the alignments, the paths and the direction whose
+ * objects are gone, and a free position where its target is, e.g. after an undo.
+ *
+ * # Cost
+ * O(alignments + paths of the snap).
+ */
+export function heldBy(lookup: SketchLookup, snapped: Snap): Snap {
+  const held = (name: NameId) =>
+    lookup.point(name) !== null || lookup.entity(name) !== null || lookup.outside(name) !== null;
+  const { target, inference } = snapped;
+  const targetHeld = namesOf(target).every(held);
+  return {
+    ...snapped,
+    target: targetHeld ? target : { kind: 'free' },
+    inference: inference && 'curve' in inference && !held(inference.curve) ? null : inference,
+    alignments: snapped.alignments.filter(({ point }) => held(point)),
+    paths: snapped.paths.filter(({ curve }) => held(curve)),
+  };
+}
+
+/** The objects of the sketch or the model a target names. */
+function namesOf(target: SnapTarget): readonly NameId[] {
+  switch (target.kind) {
+    case 'point':
+      return [target.point];
+    case 'midpoint':
+      return [target.line];
+    case 'curve':
+      return [target.curve];
+    case 'offered':
+      return offeredCurves(target.offered, target.turn).map(({ name }) => name);
+    case 'placed':
+    case 'free':
+      return [];
+  }
 }
 
 /**
@@ -265,6 +305,11 @@ export interface SnapOptions {
   readonly suppressed: boolean;
   /** Objects that are no targets: what is being dragged and what hangs on it. */
   readonly excluded: Excluded;
+  /**
+   * Positions the tool placed already and that a click on them means again, e.g. the first point of a spline, which
+   * closes it; the sketch does not hold them yet.
+   */
+  readonly placed: readonly SketchPosition[];
   /** The points positions align with. */
   readonly alignWith: readonly AlignmentPoint[];
   /** The directions a line from the anchor can follow besides the axes. */
@@ -293,6 +338,7 @@ export interface SnapOptions {
 export const NO_OPTIONS: SnapOptions = {
   suppressed: false,
   excluded: NOTHING_EXCLUDED,
+  placed: [],
   alignWith: [],
   directions: [],
   paths: [],
@@ -464,6 +510,13 @@ function sketchPoint(at: ScreenPoint, index: ScreenIndex): FoundSnap | null {
   );
 }
 
+/** The position the tool placed already nearest the pointer (see `SnapOptions.placed`), or none within reach. */
+function placedPoint(at: ScreenPoint, { placed, toScreen }: SnapOptions): FoundSnap | null {
+  const found = nearestOnScreen(placed, at, POINT_PICK_RADIUS, toScreen)?.item;
+  const screen = found && toScreen(found);
+  return screen ? { at: screen, snap: plain(found, { kind: 'placed' }) } : null;
+}
+
 /** The middle of a line of the sketch nearest the pointer, or none within reach. */
 function lineMiddle(at: ScreenPoint, index: ScreenIndex): FoundSnap | null {
   const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
@@ -510,6 +563,7 @@ function offeredPoint(at: ScreenPoint, index: ScreenIndex, depthOf: SnapOptions[
 /** The snap to the point near the pointer that is meant, of every kind (see the order above); none within reach. */
 function onPoint(at: ScreenPoint, index: ScreenIndex, picked: ModelTarget | null, options: SnapOptions): Snap | null {
   const kinds = [
+    placedPoint(at, options),
     sketchPoint(at, index),
     lineMiddle(at, index),
     modelPoint(picked),
@@ -938,18 +992,11 @@ function spaceCurve(found: FoundCurve): Snap | null {
  * tangent to, or whose path it follows; none if it takes none.
  */
 export function objectOf({ target, inference, paths }: Snap): NameId | null {
-  switch (target.kind) {
-    case 'point':
-      return target.point;
-    case 'midpoint':
-      return target.line;
-    case 'curve':
-      return target.curve;
-    case 'offered':
-      return offeredCurves(target.offered, target.turn)[0]?.name ?? null;
-    case 'free':
-      return inference && 'curve' in inference ? inference.curve : (paths[0]?.curve ?? null);
+  const [taken] = namesOf(target);
+  if (taken !== undefined || target.kind !== 'free') {
+    return taken ?? null;
   }
+  return inference && 'curve' in inference ? inference.curve : (paths[0]?.curve ?? null);
 }
 
 /** A point under the pointer, as `hitTest` finds it. */

@@ -18,8 +18,8 @@ import {
   seenOf,
   selectedText,
 } from './sketch-model';
-import type { OpConstraint, OpGeometry, OpShape, Seen } from './sketch-model';
-import { excludingPointOf, offeredCurves, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
+import type { OpConstraint, OpGeometry, OpShape, Seen, SketchLookup } from './sketch-model';
+import { excludingPointOf, heldBy, offeredCurves, type Snap, type SnapScope, WHOLE_SCOPE } from './snap';
 import {
   NO_PREVIEW,
   pointRef,
@@ -71,6 +71,37 @@ export type LineStart =
 /** The state of the line tool: the start of the next segment, if one is placed. */
 export interface LineState {
   readonly start: LineStart | null;
+  /**
+   * Every start of the chain so far, in order, `start` among them: where the chain goes on from when a segment was
+   * refused or undone, and again when it was redone.
+   */
+  readonly chain: readonly LineStart[];
+}
+
+const NO_CHAIN: LineState = { start: null, chain: [] };
+
+/** The state of a chain that goes on from the last of its starts. */
+function chainOf(chain: readonly LineStart[]): LineState {
+  return { start: chain.at(-1) ?? null, chain };
+}
+
+/** The starts of a chain up to the one it goes on from. */
+function chainToStart({ start, chain }: LineState): readonly LineStart[] {
+  return start === null ? [] : chain.slice(0, chain.indexOf(start) + 1);
+}
+
+/**
+ * A start of a chain as the sketch holds it now: a point where it lies now, a snap as far as its objects are there; none
+ * for a point the sketch no longer holds.
+ */
+function heldStart(start: LineStart, lookup: SketchLookup): LineStart | null {
+  if (start.kind === 'snap') {
+    return { kind: 'snap', snap: heldBy(lookup, start.snap) };
+  }
+  const seen = seenOf(start.ref);
+  // A point the batch in flight creates, or one of the model, lies where it was placed.
+  const position = seen === null || lookup.outside(seen.name) ? start.position : lookup.seenPosition(seen);
+  return position && { ...start, position };
 }
 
 /** The existing point a line starts at, as found on its turn, if it starts at one whose name is known already. */
@@ -99,6 +130,7 @@ function startCurves(start: LineStart): readonly Seen[] {
     case 'offered':
       return offeredCurves(target.offered, target.turn);
     case 'point':
+    case 'placed':
     case 'free':
       return [];
   }
@@ -163,26 +195,29 @@ function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatc
 /**
  * Lines as a chain: every click ends a segment and starts the next at its end. The chain ends where a segment ends on
  * something that exists (a closed outline, a curve, an edge of the model), on a double click, Enter or Escape. How a
- * segment lies from its start and what its end snapped to give it its relations (see `lineRelations`).
+ * segment lies from its start and what its end snapped to give it its relations (see `lineRelations`). Where the kernel
+ * refuses a segment or the user undoes it, the chain goes on from where that segment started.
  */
 export const LINE_TOOL: SketchTool<LineState> = {
   id: 'line',
-  initial: () => ({ start: null }),
+  initial: () => NO_CHAIN,
   handle(state, event, context) {
     switch (event.type) {
       case 'escape':
-        return escape(state.start !== null, { start: null });
+        return escape(state.start !== null, NO_CHAIN);
       case 'enter':
       case 'doubleClick':
+        return stay(NO_CHAIN);
       case 'refused':
-        return stay({ start: null });
+        // The segment refused ended the chain, or its end was to start the next one.
+        return stay(chainOf(state.start === null ? state.chain : chainToStart(state).slice(0, -1)));
       case 'applied': {
         const start = state.start;
         if (start?.kind !== 'point') {
           return stay(state);
         }
         const ref = resolveRef(start.ref, event.created);
-        return stay({ start: ref ? { ...start, ref } : null });
+        return stay(ref ? chainOf([...chainToStart(state).slice(0, -1), { ...start, ref }]) : NO_CHAIN);
       }
       case 'move':
       case 'up':
@@ -196,9 +231,9 @@ export const LINE_TOOL: SketchTool<LineState> = {
       return stay(state);
     }
     if (!state.start) {
-      return stay({ start: { kind: 'snap', snap: snapped } });
+      return stay(chainOf([{ kind: 'snap', snap: snapped }]));
     }
-    if (samePosition(startPosition(state.start), snapped.position)) {
+    if (context.sameClick(startPosition(state.start), snapped.position)) {
       return stay(state);
     }
     const batch = new SketchBatch();
@@ -207,8 +242,9 @@ export const LINE_TOOL: SketchTool<LineState> = {
     const line = addEntity(batch, { type: 'line', start, end }, context);
     lineRelations(line, snapped, batch);
     const closes = snapped.target.kind !== 'free';
+    const next: LineStart = { kind: 'point', ref: end, position: snapped.position };
     return {
-      state: { start: closes ? null : { kind: 'point', ref: end, position: snapped.position } },
+      state: closes ? { start: null, chain: chainToStart(state) } : chainOf([...chainToStart(state), next]),
       effects: [send(batch)],
     };
   },
@@ -220,15 +256,29 @@ export const LINE_TOOL: SketchTool<LineState> = {
   },
   anchor: (state) => (state.start ? startPosition(state.start) : null),
   lineFrom: ({ start }) => (start ? lineOrigin(start) : null),
+  revised(state, lookup) {
+    if (state.start === null) {
+      return NO_CHAIN;
+    }
+    // The starts the sketch does not hold now stay in the chain: a redo brings them back.
+    const chain = state.chain.map((start) => ({ start, held: heldStart(start, lookup) }));
+    const last = chain.findLast(({ held }) => held !== null);
+    return { start: last?.held ?? null, chain: chain.map(({ start, held }) => held ?? start) };
+  },
 };
 
 /** The clicks a tool collected, in order. */
 export type Clicks = readonly Snap[];
 
-/** Whether a position repeats the last click: the same point, so nothing could be drawn between them. */
-function repeats(clicks: Clicks, position: SketchPosition): boolean {
+/** Whether a position repeats the last click (see `ToolContext.sameClick`). */
+function repeats(clicks: Clicks, position: SketchPosition, context: ToolContext): boolean {
   const last = clicks.at(-1);
-  return last !== undefined && samePosition(last.position, position);
+  return last !== undefined && context.sameClick(last.position, position);
+}
+
+/** The clicks as far as the sketch still holds what they snapped to (see `heldBy`). */
+function heldClicks(clicks: Clicks, lookup: SketchLookup): Clicks {
+  return clicks.map((click) => heldBy(lookup, click));
 }
 
 /**
@@ -258,7 +308,7 @@ function shapeTool<C extends Clicks>(
 ): SketchTool<Clicks> {
   const complete = (clicks: Clicks): clicks is C => clicks.length === given;
   const draft = (clicks: Clicks, cursor: Snap, context: ToolContext) =>
-    complete(clicks) && !repeats(clicks, cursor.position) ? shape(clicks, cursor, context) : null;
+    complete(clicks) && !repeats(clicks, cursor.position, context) ? shape(clicks, cursor, context) : null;
   return {
     id,
     initial: () => [],
@@ -270,7 +320,7 @@ function shapeTool<C extends Clicks>(
         return stay([]);
       }
       const snapped = snapOf(event);
-      if (event.type !== 'down' || !snapped || repeats(state, snapped.position)) {
+      if (event.type !== 'down' || !snapped || repeats(state, snapped.position, context)) {
         return stay(state);
       }
       const batch = draft(state, snapped, context);
@@ -281,6 +331,7 @@ function shapeTool<C extends Clicks>(
     anchor: (state) => view.anchor?.(state) ?? null,
     snapScope: (state) => (view.lastSetsValue && complete(state) ? ONLY_POINTS : WHOLE_SCOPE),
     lineFrom: (state) => view.lineFrom?.(state) ?? null,
+    revised: heldClicks,
   };
 }
 
@@ -483,7 +534,7 @@ export const ARC_TOOL: SketchTool<ArcState> = {
       return stay({ ...NO_ARC, center: snapped });
     }
     if (!state.start) {
-      if (samePosition(state.center.position, snapped.position)) {
+      if (context.sameClick(state.center.position, snapped.position)) {
         return stay(state);
       }
       return stay({ ...state, start: snapped, sweep: 0, last: directionFrom(state.center, snapped.position) });
@@ -509,6 +560,11 @@ export const ARC_TOOL: SketchTool<ArcState> = {
           radius: norm(directionFrom(center, start.position)),
         }
       : WHOLE_SCOPE,
+  revised: (state, lookup) => ({
+    ...state,
+    center: state.center && heldBy(lookup, state.center),
+    start: state.start && heldBy(lookup, state.start),
+  }),
 };
 
 /** The state of the tangent arc tool: where the arc starts and how it leaves there, once that is placed. */
@@ -534,7 +590,7 @@ function leavingFrom(start: Snap, context: ToolContext): Leaving | null {
 
 /** The batch of a tangent arc to `cursor`; none before its start is placed or with its end on its start. */
 function tangentArcDraft({ start, leaving }: TangentArcState, cursor: Snap, context: ToolContext): SketchBatch | null {
-  if (!start || !leaving || samePosition(start.position, cursor.position)) {
+  if (!start || !leaving || context.sameClick(start.position, cursor.position)) {
     return null;
   }
   const chord = sub(onPlane(cursor.position), onPlane(start.position));
@@ -584,6 +640,11 @@ export const TANGENT_ARC_TOOL: SketchTool<TangentArcState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   excluded: ({ start }) => excludingPointOf(start),
+  // Without the curve it continues it starts nowhere.
+  revised: (state, lookup) =>
+    state.start && state.leaving && (lookup.entity(state.leaving.curve) ?? lookup.outside(state.leaving.curve))
+      ? { ...state, start: heldBy(lookup, state.start) }
+      : NO_TANGENT_ARC,
 };
 
 /**
@@ -665,16 +726,21 @@ function splineBatch(kind: SplineKind, points: Clicks, closed: boolean, context:
   return batch;
 }
 
-/** Whether a click at `cursor` closes the spline on `clicks`: it lies on the first of enough points. */
+/** The first point of the spline on `clicks` where a click on it closes the spline: once it has enough points. */
+function closingPoint(kind: SplineKind, clicks: Clicks): SketchPosition | null {
+  return clicks.length >= kind.closedPoints ? (clicks[0]?.position ?? null) : null;
+}
+
+/** Whether a click at `cursor` closes the spline on `clicks` (see `closingPoint`). */
 function closesSpline(kind: SplineKind, clicks: Clicks, cursor: Snap): boolean {
-  const first = clicks[0];
-  return first !== undefined && clicks.length >= kind.closedPoints && samePosition(first.position, cursor.position);
+  const first = closingPoint(kind, clicks);
+  return first !== null && samePosition(first, cursor.position);
 }
 
 /**
  * A tool that draws a spline of a kind point by point: every click adds a point; a double click, Enter or Escape ends
  * it at the last one, as they end a chain of lines, the click that places the most points the kind takes ends it there,
- * and a click on the first point closes it. What follows the pointer is never kept: with fewer clicks than an open
+ * and a click on the first point, which the pointer snaps to, closes it. What follows the pointer is never kept: with fewer clicks than an open
  * spline has points, Escape drops them and Enter or a double click waits for more; Escape without clicks leaves the
  * tool. The kernel previews the spline that would end at the pointer, as the kernel defines the curve; the tool draws
  * nothing of its own.
@@ -683,7 +749,7 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
   // The batch that ends the spline on `clicks` at `cursor`: closed on the first point, else open with the cursor as its
   // last point; none before the first click or on the last one.
   const draft = (clicks: Clicks, cursor: Snap, context: ToolContext): SketchBatch | null => {
-    if (clicks.length === 0 || repeats(clicks, cursor.position)) {
+    if (clicks.length === 0 || repeats(clicks, cursor.position, context)) {
       return null;
     }
     return closesSpline(kind, clicks, cursor)
@@ -714,7 +780,7 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
           break;
       }
       const snapped = event.input.snap;
-      if (!snapped || repeats(state, snapped.position)) {
+      if (!snapped || repeats(state, snapped.position, context)) {
         return stay(state);
       }
       const batch = draft(state, snapped, context);
@@ -725,6 +791,8 @@ function splineTool(kind: SplineKind): SketchTool<Clicks> {
     draft,
     preview: () => NO_PREVIEW,
     anchor: (state) => state.at(-1)?.position ?? null,
+    placed: (state) => [closingPoint(kind, state)].filter((position) => position !== null),
+    revised: heldClicks,
   };
 }
 

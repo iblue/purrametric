@@ -236,6 +236,11 @@ export interface AppState {
   readonly mode: Mode;
   /** The open sketch, while the mode is `sketch`. */
   readonly sketch: Revived<SketchView> | null;
+  /**
+   * How many requests that change the history of the open sketch (an edit, the end of a drag, an undo, a redo) wait for
+   * their answer: while there are any, `sketch` is not yet what the user will see.
+   */
+  readonly sketchChanges: number;
   /** The open cage with its surface and the state of its mode, while the mode is `subd`. */
   readonly subd: SubdState | null;
   /**
@@ -880,6 +885,7 @@ const INITIAL_STATE: AppState = {
   hoverReference: false,
   mode: MODEL_MODE,
   sketch: null,
+  sketchChanges: 0,
   subd: null,
   flat: null,
   notices: [],
@@ -1329,6 +1335,21 @@ export function createApp(dependencies: AppDependencies): App {
     }
     setSketch(outcome.body.sketch);
     return { kind: 'ok', sketch: outcome.body.sketch };
+  };
+
+  /** Counts `by` more changes of the open sketch that wait for their answer. */
+  const countSketchChanges = (by: number) => {
+    store.setState(({ sketchChanges }) => ({ sketchChanges: sketchChanges + by }));
+  };
+
+  /** As `sketchRequest`, for a request that changes the history of the open sketch: counted until its answer. */
+  const sketchChange = async (body: Revived<RequestBody>): Promise<SketchOpResult> => {
+    countSketchChanges(1);
+    try {
+      return await sketchRequest(body);
+    } finally {
+      countSketchChanges(-1);
+    }
   };
 
   /** Returns to the model: no sketch, no page, nothing selected or hovered. */
@@ -2218,7 +2239,7 @@ export function createApp(dependencies: AppDependencies): App {
     openSketch,
 
     editSketch(ops) {
-      return sketchRequest({ type: 'editSketch', ops });
+      return sketchChange({ type: 'editSketch', ops });
     },
 
     async createSubd() {
@@ -2429,15 +2450,15 @@ export function createApp(dependencies: AppDependencies): App {
     },
 
     endDrag() {
-      return sketchRequest({ type: 'endDrag' });
+      return sketchChange({ type: 'endDrag' });
     },
 
     async undoSketch() {
-      await sketchRequest({ type: 'undoSketch' });
+      await sketchChange({ type: 'undoSketch' });
     },
 
     async redoSketch() {
-      await sketchRequest({ type: 'redoSketch' });
+      await sketchChange({ type: 'redoSketch' });
     },
 
     finishSketch,
