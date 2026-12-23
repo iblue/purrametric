@@ -7730,8 +7730,9 @@ fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edge
     // at y = 0 and y = 10 are strips of one plane each, with smooth edges between them. The round of r = 1 of the top
     // edge of the first slab has its contact line on the top 1 from that edge, beyond one smooth edge or two: the ball
     // never stands on the strips between and stands on the face beyond from the start, whatever its curve, and so does
-    // the section of a chamfer, 1 or 0.7 from the edge. At its ends the walls of the slabs cut it, each where it lies
-    // on it. The body is the cube with that edge blended, as on the merged cube.
+    // the ball of a chamfer of equal widths. A chamfer of 1 and 0.7 keeps its chord, which ends on the same plane. At
+    // its ends the walls of the slabs cut it, each where it lies on it. The body is the cube with that edge blended, as
+    // on the merged cube.
     let r = 1.0;
     let rounded = |cuts: &[f64], merged: bool, section: &Arc<BlendSection>, taken: Option<f64>| {
         let mut world = World::new();
@@ -7775,6 +7776,7 @@ fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edge
     let sections = [
         (BlendSection::circular(Law::Constant(r)), Some((1.0 - PI / 4.0) * r * r)),
         (BlendSection::conic(Law::Constant(r), Law::Constant(0.6)), None),
+        (chamfer(1.0, 1.0), Some(0.5)),
         (chamfer(1.0, 0.7), Some(0.35)),
         (chamfer(0.7, 1.0), Some(0.35)),
     ];
@@ -7803,16 +7805,33 @@ fn plate_on_a_round(world: &mut World, side: f64, below: f64) -> (BodyId, EdgeId
     (body, upper)
 }
 
+/// The volume of the plate of [`plate_on_a_round`] with the upper edge of its side chamfered by the offsets `left` and
+/// `right`, checked, with the chamfer in place of the side.
+fn chamfered_plate(side: f64, below: f64, left: f64, right: f64) -> f64 {
+    let mut world = World::new();
+    let (body, edge) = plate_on_a_round(&mut world, side, below);
+    let faces = world.body(body).faces().count();
+    chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer");
+    assert_eq!(
+        world.body(body).faces().count(),
+        faces,
+        "the chamfer in place of the side"
+    );
+    let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
+    assert_valid_with_volume(&mut world, body, properties.volume);
+    properties.volume
+}
+
 #[test]
 fn a_chamfer_wider_than_the_side_it_stands_on_stands_on_the_round_below_it() {
-    // The side is 0.3 high and goes on in a round of 2 about (2, −0.3). Seen along y, the section of the chamfer has its
-    // centre `down` below the top and `across` inside the round; its contacts are the feet of the centre on both. The
-    // chamfer takes the quadrilateral of the corner, the end of the side and both contacts, and the segment between the
-    // round and the chord of its part.
+    // The side is 0.3 high and goes on in a round of 2 about (2, −0.3). Seen along y, the ball of the chamfer has its
+    // centre w below the top and w inside the round; the contacts are the feet of the centre on both. The chamfer takes
+    // the quadrilateral of the corner, the end of the side and both contacts, and the segment between the round and the
+    // chord of its part.
     const SIDE: f64 = 0.3;
     const BELOW: f64 = 2.0;
-    let calculated = |down: f64, across: f64| {
-        let (inner, drop) = (BELOW - across, down - SIDE);
+    for w in [0.4, 0.5, 0.8, 1.0] {
+        let (inner, drop) = (BELOW - w, w - SIDE);
         let from_axis = sqrt(inner * inner - drop * drop);
         let top = BELOW - from_axis;
         let share = BELOW / inner;
@@ -7822,80 +7841,57 @@ fn a_chamfer_wider_than_the_side_it_stands_on_stands_on_the_round_below_it() {
         let turned = asin(drop / inner);
         let segment = BELOW * BELOW * (turned - sin(turned)) / 2.0;
         let plate = 10.0 * (SIDE + BELOW) - (1.0 - PI / 4.0) * BELOW * BELOW;
-        10.0 * (plate - corner - segment)
-    };
-    let built = |left: f64, right: f64| {
-        let mut world = World::new();
-        let (body, edge) = plate_on_a_round(&mut world, SIDE, BELOW);
-        let faces = world.body(body).faces().count();
-        chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer");
-        assert_eq!(
-            world.body(body).faces().count(),
-            faces,
-            "the chamfer in place of the side"
-        );
-        let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
-        assert_valid_with_volume(&mut world, body, properties.volume);
-        properties.volume
-    };
-    for (a, b) in [(0.5, 0.5), (1.0, 0.4), (0.8, 0.6)] {
-        // The direction of the edge decides which offset is that from the top: each of the two orders is one of the two
-        // chamfers.
-        let mut got = [built(a, b), built(b, a)];
-        let mut expected = [calculated(a, b), calculated(b, a)];
-        got.sort_by(f64::total_cmp);
-        expected.sort_by(f64::total_cmp);
-        for (got, expected) in got.iter().zip(expected) {
-            assert!((got - expected).abs() < 1e-6, "{a} and {b}: {got} against {expected}");
-        }
+        let expected = 10.0 * (plate - corner - segment);
+        let got = chamfered_plate(SIDE, BELOW, w, w);
+        assert!((got - expected).abs() < 1e-6, "{w}: {got} against {expected}");
     }
 }
 
 #[test]
-fn a_chamfer_that_cannot_touch_the_round_below_a_side_runs_past_it() {
-    // The side is 0.3 high and goes on in a round of 0.5, which ends at the bottom, 0.8 below the top. The centre of the
-    // section of the chamfer lies 1 below the top, farther than any inside of the round: the chamfer stands on the plane
-    // of the side alone, from the place 0.6 from the edge on the top to that 1 below the edge, and cuts the round.
+fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_past_it() {
+    // The side is 0.3 high and goes on in a round. A chamfer of two widths keeps its chord from the top to the plane of
+    // the side below the end of the side, and so does one of equal widths whose ball is larger than the round: the round
+    // trims the chord.
     const SIDE: f64 = 0.3;
-    const BELOW: f64 = 0.5;
-    let bottom = SIDE + BELOW;
-    let built = |left: f64, right: f64| {
-        let mut world = World::new();
-        let (body, edge) = plate_on_a_round(&mut world, SIDE, BELOW);
-        chamfer(&mut world, body, vec![edge], left, right).expect("the chamfer");
-        let properties = world.body(body).mass_properties(VOLUME_TARGET).expect("converges");
-        assert_valid_with_volume(&mut world, body, properties.volume);
-        properties.volume
-    };
-    // The chamfer at the depth d lies 0.6·(1 − d) from the plane of the side, the round 0.5 − √(0.25 − (d − 0.3)²).
-    let taken = |d: f64| {
-        let within = d - SIDE;
-        let round = if within > 0.0 {
-            BELOW - sqrt(BELOW * BELOW - within * within)
-        } else {
-            0.0
+    let expected = |below: f64, down: f64, across: f64| {
+        // What the chamfer takes at the depth d: it lies across · (1 − d / down) from the plane of the side.
+        let taken = |d: f64| {
+            let within = d - SIDE;
+            let round = if within > 0.0 {
+                below - sqrt(below * below - within * within)
+            } else {
+                0.0
+            };
+            across * (1.0 - d / down) - round
         };
-        let chamfer = 0.6 * (1.0 - d);
-        if chamfer > round { chamfer - round } else { 0.0 }
+        // The round meets the chamfer where nothing is left to take.
+        let (mut lo, mut hi) = (SIDE, down.min(SIDE + below));
+        for _ in 0..60 {
+            let middle = (lo + hi) / 2.0;
+            if taken(middle) > 0.0 {
+                lo = middle;
+            } else {
+                hi = middle;
+            }
+        }
+        let area = Quadrature::integrate(taken, 0.0, SIDE, VOLUME_TARGET).expect("a line")
+            + Quadrature::integrate(taken, SIDE, lo, VOLUME_TARGET).expect("a smooth integrand converges");
+        10.0 * (10.0 * (SIDE + below) - (1.0 - PI / 4.0) * below * below - area)
     };
-    // The round meets the chamfer where both are equal, on one side of which the chamfer takes nothing.
-    let (mut lo, mut hi) = (SIDE, bottom);
-    for _ in 0..60 {
-        let middle = (lo + hi) / 2.0;
-        if taken(middle) > 0.0 {
-            lo = middle;
-        } else {
-            hi = middle;
+    for (below, a, b) in [(2.0, 1.0, 0.4), (2.0, 0.8, 0.6), (0.5, 1.0, 0.6), (0.5, 1.0, 1.0)] {
+        // The direction of the edge decides which offset is that from the top: each of the two orders is one of the two
+        // chamfers.
+        let mut got = [chamfered_plate(SIDE, below, a, b), chamfered_plate(SIDE, below, b, a)];
+        let mut calculated = [expected(below, a, b), expected(below, b, a)];
+        got.sort_by(f64::total_cmp);
+        calculated.sort_by(f64::total_cmp);
+        for (got, expected) in got.iter().zip(calculated) {
+            assert!(
+                (got - expected).abs() < 1e-6,
+                "{a} and {b} over a round of {below}: {got} against {expected}"
+            );
         }
     }
-    let area = Quadrature::integrate(taken, 0.0, SIDE, VOLUME_TARGET).expect("a line")
-        + Quadrature::integrate(taken, SIDE, lo, VOLUME_TARGET).expect("a smooth integrand converges");
-    let expected = 10.0 * (10.0 * bottom - (1.0 - PI / 4.0) * BELOW * BELOW - area);
-    let got = [built(1.0, 0.6), built(0.6, 1.0)];
-    assert!(
-        got.iter().any(|v| (v - expected).abs() < 1e-6),
-        "{got:?} against {expected}"
-    );
 }
 
 #[test]

@@ -1941,7 +1941,7 @@ pub(crate) mod tests {
     use pm_face_algorithms::prelude::*;
     use pm_geometry::{Curve, CurveEval, Law};
     use pm_naming::Token;
-    use pm_numerics::{Vec3, cos, sin};
+    use pm_numerics::{Vec3, asin, cos, sin, sqrt};
     use pm_oriented_geometry::prelude::*;
     use pm_topology::BlendCall;
 
@@ -3803,6 +3803,51 @@ pub(crate) mod tests {
         for name in &corners {
             let again = made.faces().find(|f| f.name() == name).expect("a corner, by its name");
             assert_eq!(again.blend(), Some(&BlendKind::Corner));
+        }
+    }
+
+    #[test]
+    fn a_chamfer_built_again_keeps_its_two_offsets_where_its_contact_moves_over_a_smooth_edge() {
+        // A block of 40 × 40 whose side x = 0 goes on in a round of 2 below, with a chamfer of 0.5 and 0.3 above. The top
+        // comes down until 0.3 of the side is left, then 0.1: the chamfer stands on the round with the offsets it had.
+        // Seen along y, its centre lies `down` below the top and `across` inside the round about (2, 2).
+        const BELOW: f64 = 2.0;
+        let expected = |side: f64, down: f64, across: f64| {
+            let (inner, drop) = (BELOW - across, down - side);
+            let from_axis = sqrt(inner * inner - drop * drop);
+            let top = BELOW - from_axis;
+            let share = BELOW / inner;
+            let (x, z) = (BELOW - from_axis * share, -side - drop * share);
+            // The triangles (0, 0), (0, −side), (x, z) and (0, 0), (x, z), (top, 0) from the corner, and the segment
+            // between the round and the chord.
+            let corner = (side * x - z * top) / 2.0;
+            let turned = asin(drop / inner);
+            let segment = BELOW * BELOW * (turned - sin(turned)) / 2.0;
+            40.0 * (40.0 * (side + BELOW) - (1.0 - PI / 4.0) * BELOW * BELOW - corner - segment)
+        };
+        for side in [0.3, 0.1] {
+            let mut world = World::new();
+            let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(40.0, 40.0, 20.0));
+            let lower = edge(&world, body, Vec3::ZERO, Vec3::new(0.0, 40.0, 0.0));
+            blended(&mut world, body, &[lower], BlendSection::circular(Law::Constant(BELOW)));
+            name_all(&mut world);
+            let upper = edge(&world, body, Vec3::new(0.0, 0.0, 20.0), Vec3::new(0.0, 40.0, 20.0));
+            blended(
+                &mut world,
+                body,
+                &[upper],
+                BlendSection::Chamfer(Law::Constant(0.5), Law::Constant(0.3)),
+            );
+            name_all(&mut world);
+            let top = facing(&world, body, Vec3::Z);
+            let result = moved(&mut world, body, &[top], side + BELOW - 20.0).expect("the chamfer is built again");
+            let volume = volume_of_one(&mut world, &result);
+            // The direction of the edge decides which of the two offsets is that from the top.
+            let expected = [expected(side, 0.5, 0.3), expected(side, 0.3, 0.5)];
+            assert!(
+                expected.iter().any(|v| (volume - v).abs() < 1e-6),
+                "{side}: {volume} against {expected:?}"
+            );
         }
     }
 

@@ -66,7 +66,7 @@ use std::ops::Bound;
 use std::sync::Arc;
 
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
+use pm_face_algorithms::{Containment, Convexity, Crossing, FaceExtent, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BLEND_MARCH_HALVINGS, BlendRidge, BranchEnds, Contact, CurveOverlap, CurvePoint, Hints, IntersectionBranch,
@@ -7511,8 +7511,9 @@ struct WholeOverflow {
     beyond: Option<FaceId>,
 }
 
-/// Find the contacts wholly beyond a support on both sides before changing either. Register walls proved
-/// by the offset geometry. Each of the remaining contacts can start a roll at its station.
+/// Find the contacts wholly beyond a support on both sides before changing either. Register the walls: a Face beyond a
+/// smooth rim that no ball of the size touches, by the offset geometry, and one on which the chord of a chamfer does not
+/// stand ([`stands_beyond`]). Each of the remaining contacts can start a roll at its station.
 ///
 /// # Errors
 /// Returns the intersection failure of a strip or contact, or [`BlendError::Overflow`] when trimming is forbidden.
@@ -7605,11 +7606,13 @@ fn whole_overflows(
         let beyond = goes_over_smooth_edge(world, options, piece.convex, (edge, edge.is_smooth()), support, along)
             .then(|| partner.face().id())
             .filter(|&f| f != support);
-        // Only the arc of a ball rolls along an edge: the contact curves of any other section overflow and notch. Every
-        // section goes on over a smooth edge.
+        // Only the arc of a ball rolls along an edge: the contact curves of any other section overflow and notch.
         if beyond.is_none() && !chain.section.is_ball_arc() {
             continue;
         }
+        // A chord that does not stand on the face beyond stays on the continuation of its support, and that face trims
+        // it.
+        let runs_past = beyond.is_some_and(|face| !stands_beyond(world, options, chain, piece.edge, (support, face)));
         // A contact curve that crosses the boundary of its support anywhere in the range, on the edge or in the
         // extension beyond the end of the chain, stood on it there, and over a smooth edge the support changes at that
         // crossing ([`change_supports`]); only a ball that never stood on it stands beyond from the start.
@@ -7620,8 +7623,13 @@ fn whole_overflows(
             && whole
             && !second
             && let Some(lane) = e.lane_in(piece.supports[kept])
-            && let Some(offsets) = chain.section_along(piece.edge).constant_offsets()
-            && ContactWall::excludes_centre(piece, lane, world.face(face), [offsets[kept], offsets[side]], u)
+            && (runs_past
+                || chain
+                    .section_along(piece.edge)
+                    .constant_offsets()
+                    .is_some_and(|offsets| {
+                        ContactWall::excludes_centre(piece, lane, world.face(face), [offsets[kept], offsets[side]], u)
+                    }))
         {
             if !options.overflow.notch {
                 return Err(BlendError::Overflow(piece.edge, crossed));
@@ -7631,6 +7639,9 @@ fn whole_overflows(
                 beyond: face,
                 range: Range::new(piece.range.0, piece.range.1),
             });
+            continue;
+        }
+        if runs_past {
             continue;
         }
         *slot = Some(WholeOverflow { crossed, u, beyond });
@@ -7834,6 +7845,9 @@ fn cliff_from_start(
                         aim = (contact.curve.eval(u), contact.tolerance());
                         contact.on_support.eval(u)
                     }
+                    // Without a ball the section goes on only from a face that carries it: the contact moves over the
+                    // edge between two such faces steadily, and jumps over a face that carries none.
+                    None if !chain.sections[&piece.edge].has_contacts_of_a_ball() => break,
                     None => {
                         let reach = aim.0.dist(e.curve().eval(u));
                         surface
@@ -7860,7 +7874,9 @@ fn cliff_from_start(
                 let Some(next) = next.filter(|f| !passed.contains(f)) else {
                     break;
                 };
-                if !goes_over_smooth_edge(world, options, piece.convex, (over, over.is_smooth()), on, along) {
+                if !goes_over_smooth_edge(world, options, piece.convex, (over, over.is_smooth()), on, along)
+                    || !stands_beyond(world, options, chain, piece.edge, (on, next))
+                {
                     break;
                 }
                 let (s, seed) = beside(over, next);
@@ -8579,6 +8595,32 @@ fn goes_over_smooth_edge(
     along: &Continuations,
 ) -> bool {
     smooth && (!options.overflow.keep || rolls_onto_opposite_round(world, options, convex, edge, support, along))
+}
+
+/// Whether the section of `edge` stands on the face `beyond` a smooth edge of the face `from` where its contact lies
+/// there. The ball of a section stands on any face ([`BlendSection::has_contacts_of_a_ball`]). Two different offsets of
+/// a chamfer describe its chord for the angle between its two supports: a new one stands only on a face that continues
+/// the surface of `from`, and keeps its chord otherwise. One that is built again ([`BlendOptions::rebuilds`]) keeps its
+/// offsets on whatever face its contact has moved to. Where the comparison of the surfaces fails, it does not stand
+/// there.
+///
+/// # Cost
+/// O(1) for the contacts of a ball and for a blend built again; otherwise the extents of both faces and one comparison
+/// of their surfaces.
+fn stands_beyond(
+    world: &World,
+    options: &BlendOptions,
+    chain: &Chain,
+    edge: EdgeId,
+    (from, beyond): (FaceId, FaceId),
+) -> bool {
+    options.rebuilds || chain.sections[&edge].has_contacts_of_a_ball() || {
+        let [a, b] = [from, beyond].map(|f| world.face(f));
+        matches!(
+            a.shares_surface_with(b, [&FaceExtent::new(a), &FaceExtent::new(b)]),
+            Ok(true)
+        )
+    }
 }
 
 /// The change of support of `piece` where the ball that rolls along `edge` on `side` leaves it, seen from its end

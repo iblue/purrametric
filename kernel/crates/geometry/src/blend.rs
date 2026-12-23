@@ -1039,6 +1039,34 @@ impl BlendSection {
         }
     }
 
+    /// Whether the contact points are those of one ball: its own section, or a chamfer with the same offset from both
+    /// supports. Such a section stands on whatever Faces its ball touches. Two different offsets describe a chord at a
+    /// fixed angle between two given supports, and on a Face at another angle the same offsets are another chord.
+    ///
+    /// Two constant offsets are the same within the linear resolution, varying ones where their courses are equal.
+    ///
+    /// # Cost
+    /// O(1); a comparison of two courses for a varying chamfer.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// let chamfer = |left, right| BlendSection::Chamfer(Law::Constant(left), Law::Constant(right));
+    /// assert!(BlendSection::circular(Law::Constant(1.0)).has_contacts_of_a_ball());
+    /// assert!(chamfer(2.0, 2.0).has_contacts_of_a_ball());
+    /// assert!(!chamfer(1.0, 2.0).has_contacts_of_a_ball());
+    /// ```
+    pub fn has_contacts_of_a_ball(&self) -> bool {
+        match (self, self.constant_offsets()) {
+            (BlendSection::Ball { .. }, _) => true,
+            (BlendSection::Chamfer(..), Some([left, right])) => {
+                compare_with_tolerance(left, right, LINEAR_RESOLUTION) == Comparison::Within
+            }
+            (BlendSection::Chamfer(left, right), None) => left == right,
+        }
+    }
+
     /// The same cross section with its two sides exchanged, for the supports in the other order: a ball and its curve
     /// are symmetric and stay as they are, the offsets of a chamfer change places.
     ///
@@ -5428,6 +5456,34 @@ mod tests {
         BlendSection::Ball {
             size: BallSize::Width(Law::Constant(width)),
             curve: BallCurve::Arc,
+        }
+    }
+
+    #[test]
+    fn only_a_ball_and_equal_offsets_have_the_contacts_of_a_ball() {
+        let varying = |to: f64| Law::linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: to });
+        let constant = Law::Constant;
+        let rows = [
+            (BlendSection::circular(varying(2.0)), true),
+            (BlendSection::conic(constant(1.0), constant(0.5)), true),
+            (chord_width(1.0), true),
+            (BlendSection::Chamfer(constant(1.0), constant(1.0)), true),
+            // Two offsets that differ by the rounding of their calculation are the same.
+            (
+                BlendSection::Chamfer(constant(1.0), constant(1.0 + LINEAR_RESOLUTION / 2.0)),
+                true,
+            ),
+            (
+                BlendSection::Chamfer(constant(1.0), constant(1.0 + 2.0 * LINEAR_RESOLUTION)),
+                false,
+            ),
+            (BlendSection::Chamfer(varying(2.0), varying(2.0)), true),
+            (BlendSection::Chamfer(varying(2.0), varying(3.0)), false),
+            // Equal at one end only.
+            (BlendSection::Chamfer(constant(1.0), varying(2.0)), false),
+        ];
+        for (section, expected) in rows {
+            assert_eq!(section.has_contacts_of_a_ball(), expected, "{section:?}");
         }
     }
 

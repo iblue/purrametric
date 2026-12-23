@@ -204,7 +204,18 @@ The trace records a transfer only after both contacts stand on their Faces. This
 
 The Face beyond the rim can carry the ball at the middle of the Edge and end before the Edge does. The transferred band then reaches only as far as its contact stays on that Face, and the change of support there carries it on to the joint. This is the rule for a band seeded by its neighbour. A Face on the way to the contact that carries no ball at all is passed, towards the last contact found.
 
-This holds for every cross section, not only for the arc of a ball. The centre of a chamfer lies at a fixed distance from each support as well, at two distances instead of one, and its contacts are the feet of that centre. The bound that rules the Face beyond the rim out takes both distances. Only a sharp rim differs: the arc of a ball can roll along it, a chamfer or a conic round notches it. In the [block whose top moves down](../kernel/parts/bugs/face-moved-down-until-the-side-below-is-lower-than-its-chamfer.test.toml) the side under the chamfer shrinks to a strip lower than the chamfer, which then stands on the round below that strip.
+This holds for every cross section whose contacts are those of one ball: the arc, a conic round and a chamfer with the same offset from both supports. Only a sharp rim differs: the arc of a ball can roll along it, a chamfer or a conic round notches it.
+
+A chamfer with two different offsets has no ball. Its offsets describe a chord at a fixed angle between the two supports of its Edge, the one that the lengths or the angle of the feature give, and on a Face at another angle the same offsets are another chord. What it does where its contact lies beyond a smooth rim:
+
+| Chamfer | Face beyond the rim | What happens |
+|---|---|---|
+| new | continues the surface of the support | It stands on that Face: the chord is the same. |
+| new | another surface | It keeps its chord on the continuation of its support, and the Face beyond trims it. |
+| built again after a change of the body | carries the section, and so does every Face on the way | It stands on that Face with the offsets it had. The contact moves over the rims steadily as the body changes. |
+| built again after a change of the body | a Face on the way carries no section, e.g. a round smaller than the offset | It does not stand there: the contact would jump, and the chamfer with it. |
+
+In the [block whose top moves down](../kernel/parts/bugs/face-moved-down-until-the-side-below-is-lower-than-its-chamfer.test.toml) the side under the chamfer shrinks to a strip lower than the chamfer. Built again, the chamfer stands on the round below that strip, and the volume falls evenly with the depth.
 
 ## A Face beside the Edge that no ball touches
 

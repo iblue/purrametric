@@ -261,6 +261,10 @@ pub struct BlendOptions {
     /// The number the faces of the blend record as that of their call ([`BlendCall::number`]): 0 for a new call, which
     /// gets the number after the highest in the body; for a call made again the number it had, which it keeps.
     pub call: u32,
+    /// Whether the blends stood on the body before and are built again. A new chamfer of two different offsets keeps the
+    /// chord it has on the two faces of its edge; one built again keeps its offsets on the faces that its contacts have
+    /// moved to.
+    pub rebuilds: bool,
 }
 
 impl BlendOptions {
@@ -274,8 +278,8 @@ impl BlendOptions {
         }
     }
 
-    /// The options that build the blends of `call` again on their edges: its own, along the edges given and those the
-    /// blends built with them create.
+    /// The options that build the blends of `call` again on their edges ([`BlendOptions::rebuilds`]): its own, along the
+    /// edges given and those the blends built with them create.
     fn again(call: BlendCall) -> BlendOptions {
         BlendOptions {
             propagation: Propagation::None,
@@ -283,6 +287,7 @@ impl BlendOptions {
             order: call.order,
             overflow: call.overflow,
             call: call.number,
+            rebuilds: true,
             ..BlendOptions::default()
         }
     }
@@ -320,6 +325,7 @@ impl Default for BlendOptions {
             notch_beyond: false,
             older_rounds: OlderRounds::RebuildOnFailure,
             call: BlendCall::UNKNOWN.number,
+            rebuilds: false,
         }
     }
 }
