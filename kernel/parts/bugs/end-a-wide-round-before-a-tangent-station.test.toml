@@ -1,11 +1,11 @@
-description = "Roll a 2 mm Fillet through two changes of convexity. A contact has crossed the Edge at the first resolved section beside a tangent end. Find the crossing and close the round there."
+description = "Roll a 2 mm Fillet through two changes of convexity. Beside a tangent end the Edge lies off the intersection of its Faces within its tolerance, and a contact seems to have crossed it there. The round runs on to the tangent end and closes there in a point."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 15
-edges = 41
-vertices = 28
+faces = 14
+edges = 35
+vertices = 23
 genus = 0
 volume = 397021.7857430918
 area = 39021.5000735002

@@ -2572,7 +2572,9 @@ impl<'s> Search<'s> {
 
     /// Marks a crossing of two branches that the band of a crest found ([`CrestPart::Saddle`]) and that came out as a
     /// junction in which no branch ends as undecided: an undecided region over the zone of the crossing along the
-    /// crest ([`UncertainReason::Tracing`]), with the point as its mark ([`PointKind::Uncertain`]).
+    /// crest ([`UncertainReason::Tracing`]), with the point as its mark ([`PointKind::Uncertain`]). A branch that ends
+    /// beside the crossing within the tolerance ends in it: where the surfaces miss each other at the crossing by less
+    /// than the tolerance, their branches pass it on both sides, and leave a range whose rim runs through it there.
     ///
     /// The stretches below the band beside such a crossing take their branches from its resolution, which traces
     /// each half branch from the crossing. Where the least gap stays above zero at the crossing (a maximum within
@@ -2609,11 +2611,7 @@ impl<'s> Search<'s> {
                         .crest
                         .locate(mark.uv(found.side))
                         .is_some_and(|(s, _)| crest_holds(period, s, zone));
-                    let ends = geometry
-                        .branches
-                        .iter()
-                        .any(|branch| branch.ends.contains(&Some(index)));
-                    if !at_crossing || ends {
+                    if !at_crossing || self.end_in_point(&mut geometry.branches, (index, point.position)) {
                         continue;
                     }
                     let region =
@@ -2651,24 +2649,30 @@ impl<'s> Search<'s> {
                 }
                 joined.push(point);
                 let index = geometry.points.len();
-                let mut ends = 0;
-                for branch in &mut geometry.branches {
-                    for end in 0..2 {
-                        if !branch.closed
-                            && branch.ends[end].is_none()
-                            && end_point(branch, end).position.coincides(point.position, self.tol)
-                        {
-                            branch.ends[end] = Some(index);
-                            ends += 1;
-                        }
-                    }
-                }
                 // A point where no branch ends is none: the branches beside the crest ran past it.
-                if ends > 0 {
+                if self.end_in_point(&mut geometry.branches, (index, point.position)) {
                     geometry.points.push(point.as_result(PointKind::Junction));
                 }
             }
         }
+    }
+
+    /// Lets every end of `branches` that ends in no point yet and lies within the tolerance of the point `at`, the one
+    /// with the index `index`, end in it. Whether a branch ends in the point, by this or before it.
+    ///
+    /// # Cost
+    /// O(branches), an evaluation per open end.
+    fn end_in_point(&self, branches: &mut [Raw], (index, at): (usize, Vec3)) -> bool {
+        let mut met = false;
+        for branch in branches.iter_mut().filter(|branch| !branch.closed) {
+            for end in 0..2 {
+                if branch.ends[end].is_none() && end_point(branch, end).position.coincides(at, self.tol) {
+                    branch.ends[end] = Some(index);
+                }
+                met |= branch.ends[end] == Some(index);
+            }
+        }
+        met
     }
 
     /// The surface of `side`, for as long as the search borrows it.
@@ -9781,6 +9785,35 @@ mod tests {
                         let off = b.curve.eval(t).dist(x.points[k].position);
                         assert!(off <= TOL, "{g}, {above}: an end lies {off} from its point");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn branches_that_leave_a_range_beside_a_crossing_within_the_tolerance_end_in_it() {
+        // The surfaces miss each other at the crossing by far less than the tolerance, and the range ends beside it:
+        // both arms of the hyperbola pass the crossing and leave the range within the tolerance of it. They end in it,
+        // and nothing there is undecided.
+        for g in [-TOL / 1e3, -TOL / 1e4, TOL / 1e4, TOL / 1e3] {
+            for rim in [-TOL / 2.0, 0.0, TOL / 2.0] {
+                let (cylinder, torus, mut region) = figure_eight_with_gap(g);
+                region.uv_a.min.y = rim;
+                let x = cylinder
+                    .intersect(&torus, &region, &Hints::default(), TOL)
+                    .expect("the crossing is resolved");
+                on_both(&cylinder, &torus, &x);
+                assert!(x.uncertain.is_empty(), "{g}, {rim}: {:?}", x.uncertain);
+                assert_eq!(x.branches.len(), 2, "{g}, {rim}: {:?}", x.branches);
+                let at_crossing = |k: usize| {
+                    x.points[k].kind == PointKind::Junction
+                        && x.points[k].position.dist(Vec3::new(4.0, 0.0, 0.0)) <= sqrt(TOL / 5.0)
+                };
+                for b in &x.branches {
+                    let BranchEnds::Open(start, end) = b.ends else {
+                        panic!("{g}, {rim}: a half branch is open");
+                    };
+                    assert!(at_crossing(start) || at_crossing(end), "{g}, {rim}: {:?}", x.points);
                 }
             }
         }

@@ -1,0 +1,15 @@
+# Checked against the radii beside it: what the round takes away over the square of its radius grows smoothly from 64.90 at
+# 0.02 over 88.39 at 0.7, 93.35 at 0.8 and 98.89 at 0.9 to 120.51 at 1.2.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "An Edge of a hollow body rounded with 0.8, its chain running to a tip where the Faces become tangent and lie 0.00000004 mm apart: the round narrows to the tip and closes there in a point."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 63
+edges = 142
+vertices = 79
+genus = 2
+volume = 96587.89101961387
+area = 45652.737108622496
+centroid = [-4.7639621564899, 20.189511762677252, 16.842328705163318]

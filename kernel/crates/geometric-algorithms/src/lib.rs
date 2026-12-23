@@ -99,7 +99,7 @@ pub use answers::IntersectionAnswers;
 pub use blend_build::{
     BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, CurvatureBounds, ExposedSection, FittedCurvatureStrip,
     GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
-    GeometricAlgorithmsCurvatureStrip, SupportSearch,
+    GeometricAlgorithmsCurvatureStrip, SupportSearch, run_out_opening,
 };
 pub use chain_offset::{ChainOffsetError, Join, MovedFrom, MovedPiece};
 pub use check::{GeometricAlgorithmsSurfaceCurve, UnverifiedClearance};

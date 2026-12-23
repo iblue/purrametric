@@ -12,22 +12,22 @@
       "edges": 23,
       "vertices": 13,
       "genus": 0,
-      "volume": 658217.8471074698,
-      "area": 46387.09116346763,
+      "volume": 658217.84710747,
+      "area": 46387.09116346762,
       "centroid": [
-        -0.06937497073734761,
-        -0.06937497072521549,
+        -0.06937497075878153,
+        -0.06937497070379069,
         61.0
       ],
       "min": [
         -45.93600104038967,
         -45.93600104038967,
-        -5.13875063546523e-9
+        -3.866297685699678e-8
       ],
       "max": [
         45.93600104040343,
         45.93600104040343,
-        122.00000000513876
+        122.00000003866298
       ],
       "faceNames": [
         "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
@@ -67,8 +67,9 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 829,
-        "Projections": 3,
+        "CurveEvaluations": 889,
+        "CurveSurfaceIntersections": 8,
+        "Projections": 11,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 330
       }
@@ -77,20 +78,20 @@
       "feature": "Fillet 2",
       "counters": {
         "BandParts": 1,
-        "BlendSections": 164,
+        "BlendSections": 163,
         "Classifications": 14,
-        "CurveEvaluations": 14855,
-        "CurveSurfaceIntersections": 11,
+        "CurveEvaluations": 19413,
+        "CurveSurfaceIntersections": 21,
         "Fits": 4,
-        "IsolationParts": 217,
+        "IsolationParts": 657,
         "LeafCopies": 23,
         "MarchingSteps": 101,
         "MatrixRounds": 151,
-        "NewtonSolves": 1044,
-        "NewtonSteps": 1074,
-        "Projections": 609,
-        "RootSteps": 541,
-        "SurfaceEvaluations": 8234,
+        "NewtonSolves": 1202,
+        "NewtonSteps": 1220,
+        "Projections": 692,
+        "RootSteps": 568,
+        "SurfaceEvaluations": 11214,
         "SurfaceIntersections": 2
       }
     },
@@ -98,22 +99,22 @@
       "feature": "Mirror 1",
       "counters": {
         "CandidatePairs": 209,
-        "Classifications": 24,
-        "CurveEvaluations": 159670,
-        "CurveSurfaceIntersections": 70,
+        "Classifications": 26,
+        "CurveEvaluations": 162915,
+        "CurveSurfaceIntersections": 84,
         "FaceIntersections": 17,
         "Fits": 4,
-        "IsolationParts": 2005,
+        "IsolationParts": 1564,
         "LeafCopies": 13,
         "MarchingSteps": 156,
         "MatrixRounds": 20,
-        "NewtonSolves": 11317,
-        "NewtonSteps": 18795,
+        "NewtonSolves": 11670,
+        "NewtonSteps": 19264,
         "NotConverged": 10,
-        "Projections": 1772,
-        "RootSteps": 146,
-        "SubdivisionPairs": 538,
-        "SurfaceEvaluations": 76644,
+        "Projections": 2015,
+        "RootSteps": 196,
+        "SubdivisionPairs": 525,
+        "SurfaceEvaluations": 77791,
         "SurfaceIntersections": 17
       }
     }

@@ -739,6 +739,143 @@ fn a_round_runs_out_where_its_supports_touch_to_the_second_order() {
     }
 }
 
+/// The definition `d` with its right support moved by `by`, and with it the places of the right one.
+fn with_right_moved(d: &BlendDefinition, by: Vec3) -> BlendDefinition {
+    let BlendSupport::Surface(right, side) = d.right() else {
+        panic!("a support by a surface");
+    };
+    BlendDefinition::new(
+        d.left().clone(),
+        BlendSupport::Surface(right.transformed(&Transform::from_translation(by)), *side),
+        d.section().clone(),
+        d.edge().clone(),
+        (d.t0(), d.t1()),
+        *d.start(),
+    )
+    .expect("a circle between two surfaces")
+}
+
+#[test]
+fn a_round_closes_at_a_tangent_end_where_its_supports_miss_each_other() {
+    // The tube along x moved by a gap along the normal both have where they touch, at the end 1. Taken as they are,
+    // the cross sections lie gap / opening from those of the tubes that touch; with the gap closed they are the same up
+    // to a few gaps, and at the other end the right contact point lies on the moved tube itself.
+    let (tube, r) = (7.25, 10.0);
+    let touching = tubes_in_a_t_definition(tube, quarter_ellipse_with_knots(tube, &[]), r);
+    let exact = along_the_edge(touching.clone());
+    for gap in [-LINEAR_RESOLUTION, -1e-6, -4e-8, 4e-8, 1e-6, LINEAR_RESOLUTION] {
+        let missing = with_right_moved(&touching, Vec3::new(0.0, 0.0, gap));
+        let b = along_the_edge(missing.clone());
+        let limit = b.data().run_outs()[1].as_ref().expect("a run-out at 1").solution;
+        assert!(
+            limit.contacts[0].dist(limit.contacts[1]) < CORRECTOR_TARGET,
+            "{gap}: closed at the end"
+        );
+        for u in [0.5, 0.9, 0.99, 0.999, 0.9999] {
+            let (s, t) = (solution_at(&b, u), solution_at(&exact, u));
+            let off = s.ball.dist(t.ball);
+            assert!(
+                off < 10.0 * gap.abs() + 10.0 * CORRECTOR_TARGET,
+                "{gap}: {off:e} at {u}"
+            );
+            assert!(
+                b.fitted_point(u).centre.dist(t.ball) < 10.0 * gap.abs() + 2.0 * FIT_ACCURACY,
+                "{gap}: the fit at {u}"
+            );
+        }
+        let first = solution_at(&b, 0.0);
+        let right = missing.support_position(1, first.on_support(1)[0]);
+        assert_eq!(right, first.contacts[1], "{gap}: nothing is displaced at the other end");
+    }
+}
+
+#[test]
+fn the_displacement_that_closes_a_gap_has_the_derivatives_it_says() {
+    // Against central differences, at places over the whole reach of the displacement and beyond it. A gap as large as
+    // the tubes makes the displacement and its second derivatives large against the error of the differences.
+    let tube = 7.25;
+    let touching = tubes_in_a_t_definition(tube, quarter_ellipse_with_knots(tube, &[]), 10.0);
+    let missing = with_right_moved(&touching, Vec3::new(0.0, 0.0, tube));
+    let data = BlendBuild::new(missing.clone(), None).expect("a build");
+    let build = Build::of(&data);
+    let touch = missing.support_position(1, solution_seeds(&missing));
+    let (h, close) = (1e-5, 1e-4);
+    let mut displaced = 0;
+    for (du, dv) in [(0.0, 0.0), (0.1, 0.3), (-0.3, 0.8), (0.2, -2.0), (0.4, 3.0), (1.5, 6.0)] {
+        let at = solution_seeds(&missing) + Vec2::new(du, dv);
+        let (p, bend) = build.support_bent(1, at.x, at.y).expect("a regular place");
+        let place = |u: f64, v: f64| build.support_point(1, at.x + u, at.y + v).expect("a regular place");
+        assert!(p.point.dist(place(0.0, 0.0).point) < CORRECTOR_TARGET);
+        if p.point.dist(missing.support_position(1, at)) > LINEAR_RESOLUTION {
+            displaced += 1;
+        }
+        let along = |a: SupportPoint, b: SupportPoint, of: fn(&SupportPoint) -> Vec3| (of(&a) - of(&b)) * (0.5 / h);
+        let (east, west, north, south) = (place(h, 0.0), place(-h, 0.0), place(0.0, h), place(0.0, -h));
+        for (name, want, got) in [
+            ("u", along(east, west, |p| p.point), p.su),
+            ("v", along(north, south, |p| p.point), p.sv),
+            ("uu", along(east, west, |p| p.su), bend.suu),
+            ("uv", along(north, south, |p| p.su), bend.suv),
+            ("vv", along(north, south, |p| p.sv), bend.svv),
+            ("normal by u", along(east, west, |p| p.normal), p.nu),
+            ("normal by v", along(north, south, |p| p.normal), p.nv),
+            ("normal by uu", along(east, west, |p| p.nu), bend.nuu),
+            ("normal by uv", along(north, south, |p| p.nu), bend.nuv),
+            ("normal by vv", along(north, south, |p| p.nv), bend.nvv),
+        ] {
+            assert!(want.dist(got) < close, "{name} at ({du}, {dv}): {want:?} {got:?}");
+        }
+    }
+    assert!(
+        (2..6).contains(&displaced),
+        "places within the reach and beyond it: {displaced}"
+    );
+    // At the end itself the right support has the point of the left one.
+    let [left, right] = [0, 1].map(|side| {
+        let place = tangent_places(&missing)[side];
+        build
+            .support_point(side, place.x, place.y)
+            .expect("a regular place")
+            .point
+    });
+    assert!(left.dist(right) < CORRECTOR_TARGET && right.dist(touch) > 1.0);
+}
+
+/// The places where the supports of `d` touch at its end 1, left and right.
+fn tangent_places(d: &BlendDefinition) -> [Vec2; 2] {
+    let BlendStart::RunOuts(run_outs) = d.start() else {
+        panic!("a blend that runs out");
+    };
+    run_outs.touches()[1].expect("a tangent end at 1")
+}
+
+/// The place of the right support of `d` at its tangent end 1.
+fn solution_seeds(d: &BlendDefinition) -> Vec2 {
+    tangent_places(d)[1]
+}
+
+#[test]
+fn a_cross_section_that_slides_along_supports_that_hardly_open_leaves_them_by_as_little() {
+    // The cross section a little farther along the edge against the exact one at u: both contact points lie the same
+    // way off. Beside the tangent end the supports open by little, and the cross section leaves them by that part of
+    // the way; at the middle they open by an angle of the order of one, and the way counts as it is.
+    let b = tubes_in_a_t_along(7.25, quarter_ellipse_with_knots(7.25, &[]), 10.0);
+    let build = Build::of_surface(&b);
+    let slid = |u: f64, by: f64| {
+        let s = solution_at(&b, u);
+        let beside = solution_at(&b, u + by);
+        let way = beside.contacts[0].dist(s.contacts[0]);
+        let [left, right] = build.contact_deviation(&build.fit_point(&beside).expect("a circle"), &s);
+        (left / way, right / way)
+    };
+    let (left, right) = slid(1.0 - 1e-3, 1e-6);
+    let opening = opening_at(&b, 1.0 - 1e-3);
+    assert!(opening < 0.01, "the supports hardly open: {opening}");
+    assert!(left < 0.5 && right < 0.5, "a slide beside the end: {left}, {right}");
+    let (left, right) = slid(0.5, 1e-6);
+    assert!(left > 0.5 && right > 0.5, "a slide at the middle: {left}, {right}");
+}
+
 #[test]
 fn a_cross_section_resolves_its_motion_by_the_residual_its_solve_reached() {
     let b = tubes_in_a_t_along(7.25, quarter_ellipse_with_knots(7.25, &[]), 10.0);
@@ -1040,9 +1177,10 @@ fn a_support_whose_derivatives_are_parallel_has_no_point_for_the_system() {
         )))
     };
     let flat = loft(section(Vec3::X, Vec3::X));
-    assert!(SupportPoint::at(&flat, 0.5, 0.5, &Cell::new(None)).is_none());
+    assert!(SupportPoint::at(&flat, (0.5, 0.5), &flat.derivatives(0.5, 0.5, 2), &Cell::new(None)).is_none());
     let skew = loft(section(Vec3::Z, Vec3::Y));
-    let p = SupportPoint::at(&skew, 0.5, 0.5, &Cell::new(None)).expect("a regular point");
+    let p =
+        SupportPoint::at(&skew, (0.5, 0.5), &skew.derivatives(0.5, 0.5, 2), &Cell::new(None)).expect("a regular point");
     assert!((p.normal.length() - 1.0).abs() < 1e-15);
     assert!(p.normal.dot(p.su).abs() < 1e-15 && p.normal.dot(p.sv).abs() < 1e-15);
     assert!(p.normal.dot(skew.normal(0.5, 0.5)) > 0.0);
@@ -1061,17 +1199,19 @@ fn a_support_keeps_the_orientation_it_was_first_evaluated_with_within_a_solve() 
     for surface in [&cylinder, &down] {
         let kept = Cell::new(None);
         for (u, v) in [(0.7, 0.2), (0.71, 0.21), (0.69, 0.19)] {
-            let again = SupportPoint::at(surface, u, v, &kept).expect("no pole");
-            let alone = SupportPoint::at(surface, u, v, &Cell::new(None)).expect("no pole");
+            let again = SupportPoint::at(surface, (u, v), &surface.derivatives(u, v, 2), &kept).expect("no pole");
+            let alone =
+                SupportPoint::at(surface, (u, v), &surface.derivatives(u, v, 2), &Cell::new(None)).expect("no pole");
             assert_eq!((again.normal, again.nu, again.nv), (alone.normal, alone.nu, alone.nv));
             assert!(kept.get().is_some());
             assert!(again.normal.dot(surface.normal(u, v)) > 0.0);
         }
     }
     // The sign kept is the one used: a support kept with the opposite sign has the opposite normal.
-    let flipped = SupportPoint::at(&cylinder, 0.7, 0.2, &Cell::new(None)).expect("no pole");
+    let d = cylinder.derivatives(0.7, 0.2, 2);
+    let flipped = SupportPoint::at(&cylinder, (0.7, 0.2), &d, &Cell::new(None)).expect("no pole");
     let kept = Cell::new(Some(-flipped.normal.dot(cylinder.normal(0.7, 0.2)).signum()));
-    let against = SupportPoint::at(&cylinder, 0.7, 0.2, &kept).expect("no pole");
+    let against = SupportPoint::at(&cylinder, (0.7, 0.2), &d, &kept).expect("no pole");
     assert_eq!(against.normal, -flipped.normal);
 }
 
@@ -2868,8 +3008,10 @@ fn the_second_derivatives_of_a_support_are_the_differences_of_its_first() {
     ));
     let h = DIFFERENCE_STEP;
     for (surface, (u, v)) in [(&torus, (0.7, -1.2)), (&torus, (2.9, 0.4)), (&cylinder, (1.1, 3.0))] {
-        let (p, bend) = SupportPoint::bent(surface, u, v).expect("no pole");
-        let at = |u: f64, v: f64| SupportPoint::at(surface, u, v, &Cell::new(None)).expect("no pole");
+        let (p, bend) = SupportPoint::bent(surface, (u, v), &surface.derivatives(u, v, 3)).expect("no pole");
+        let at = |u: f64, v: f64| {
+            SupportPoint::at(surface, (u, v), &surface.derivatives(u, v, 2), &Cell::new(None)).expect("no pole")
+        };
         let (pu0, pu1, pv0, pv1) = (at(u - h, v), at(u + h, v), at(u, v - h), at(u, v + h));
         let near = |a: Vec3, b: Vec3| (a - b).length() <= DIFFERENCE_MATCH * (1.0 + b.length());
         let d = |a: Vec3, b: Vec3| (b - a) * (1.0 / (2.0 * h));

@@ -1,0 +1,144 @@
+{
+  "test": "move-face/a-plate-whose-top-moves-down-through-a-revolved-groove-and-a-countersink",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 1,
+      "volume": 43323.13148604067,
+      "area": 9035.663792802343,
+      "centroid": [
+        0.8957013540907378,
+        -0.38489801356482045,
+        17.965933897244494
+      ],
+      "min": [
+        -25.750000000028802,
+        -12.5,
+        0.0
+      ],
+      "max": [
+        25.750000000000004,
+        12.700000002887137,
+        37.14814814915229
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Hole 3 · Bore(Sketch 5 / SketchPoint 1)",
+        "Hole 3 · Countersink(Sketch 5 / SketchPoint 1)",
+        "Revolve 1 · Side(Sketch 3 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 48,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 412,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 28,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 23,
+        "CurveEvaluations": 1576,
+        "CurveSurfaceIntersections": 45,
+        "FaceIntersections": 4,
+        "IsolationParts": 2136,
+        "LeafCopies": 17,
+        "Projections": 523,
+        "SurfaceEvaluations": 365,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 27,
+        "CurveEvaluations": 2218,
+        "CurveSurfaceIntersections": 70,
+        "FaceIntersections": 6,
+        "IsolationParts": 2138,
+        "LeafCopies": 27,
+        "Projections": 695,
+        "RootSteps": 36,
+        "SurfaceEvaluations": 629,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {}
+    },
+    {
+      "feature": "Hole 3",
+      "counters": {
+        "CandidatePairs": 10,
+        "Classifications": 32,
+        "CurveEvaluations": 2355,
+        "CurveSurfaceIntersections": 74,
+        "FaceIntersections": 7,
+        "IsolationParts": 558,
+        "LeafCopies": 20,
+        "MarchingSteps": 32,
+        "NewtonSolves": 74,
+        "NewtonSteps": 126,
+        "Projections": 691,
+        "RootSteps": 83,
+        "SurfaceEvaluations": 1283,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "MoveFace 3",
+      "counters": {
+        "Classifications": 5,
+        "CurveEvaluations": 2858,
+        "CurveSurfaceIntersections": 39,
+        "IsolationParts": 214,
+        "LeafCopies": 65,
+        "MarchingSteps": 190,
+        "NewtonSolves": 497,
+        "NewtonSteps": 630,
+        "Projections": 353,
+        "QuadratureIntervals": 59,
+        "RootSteps": 94,
+        "SurfaceEvaluations": 5535,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

@@ -65,6 +65,7 @@
 //! | A face keeps no region | Told by |
 //! |---|---|
 //! | its surface is turned inside out everywhere by its distance (a round of a radius below the thickness) | the surface alone, before any point ([`GeometricAlgorithmsSurface::inverted_by`]) |
+//! | it is at rest, and a plane beside it moves over all of it | the old geometry alone, before any point ([`super::swept`]) |
 //! | every edge of it has moved past the corner opposite to it | where one of its edges collapses: no corner of its new loop lies on its side of all its other edges ([`keeps_no_region`]) |
 //! | its loops have passed each other everywhere | once the plan is made: no point of a loop lies on the side of another it lay on before (`loop_sides` of the skin) |
 //! | a ring of it closed, the side of the ring away from it is no disc of its surface, and it has no loop left | the topology of its surface beside the ring ([`Gaps::closing`]) |

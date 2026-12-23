@@ -645,3 +645,24 @@ fn the_spine_of_a_part_beyond_a_change_starts_on_the_spine_of_its_piece_and_ends
     assert!((towards_end.derivative(1.0) - spine.derivative(1.0)).length() < 1e-9);
     assert!(towards_end.eval(1.0).dist(spine.eval(1.0)) < 1e-12);
 }
+
+#[test]
+fn the_spine_of_a_part_that_ends_beyond_its_edge_goes_on_as_the_spine_of_its_piece() {
+    // The edge of the tubes from 0.1 on, not continued before: at 0 it has no tangent to end across.
+    let b = over_the_spine(quarter());
+    let spine = spine_of(&b);
+    let edge = b.definition().edge().clone();
+    let nodes = [0.1, 0.4, 0.7, 1.0];
+    let ended = NurbsCurve::interpolating(&nodes, &nodes.map(|t| edge.eval(t)), CubicEnds::Open([None, None]))
+        .expect("regular")
+        .bounded([DomainLimit::Pole; 2]);
+    let ended = Curve::Nurbs(Arc::new(ended));
+    let part = part_spine(&spine, &ended, (0.0, 0.4), 0.4, false).expect("a spine");
+    assert!(part.eval(0.0).dist(spine.eval(0.0)) < 1e-12);
+    assert!((part.derivative(0.0) - spine.derivative(0.0)).length() < 1e-9);
+    // Up to its own end the edge decides, whether or not it goes on beyond.
+    let up_to_its_end = part_spine(&spine, &ended, (0.1, 0.4), 0.4, false).expect("a spine");
+    let along = ended.derivative(0.1).normalized().expect("a tangent");
+    let own = up_to_its_end.derivative(0.1);
+    assert!(own.cross(along).length() < 1e-9 * own.length());
+}

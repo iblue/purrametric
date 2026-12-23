@@ -43,6 +43,23 @@ pub(super) const RUN_OUT_CORRECTOR_TARGET: f64 = pm_numerics::CORRECTOR_TARGET /
 /// circle that the differences at the end extrapolate.
 const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = RUN_OUT_CORRECTOR_TARGET / pm_numerics::FIT_ACCURACY;
 
+/// The opening of the supports beside a tangent end of a blend up to which a cross section tells where its contact
+/// points lie: the sine of the angle between their normals, for angles so small the angle itself, 3 · 10⁻³
+/// (the square root of [`RUN_OUT_CONDITIONED_OPENING_SQUARED`]). Nearer to the end the blend takes the limit there and
+/// solves no cross section ([`pm_geometry::RunOutEnd::Tangent`]).
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// let opening = pm_geometric_algorithms::run_out_opening();
+/// assert!((opening * opening - 1e-5).abs() < 1e-12);
+/// ```
+pub fn run_out_opening() -> f64 {
+    sqrt(RUN_OUT_CONDITIONED_OPENING_SQUARED)
+}
+
 /// How long the stretch from the anchor of a run-out ([`Build::run_out_anchor`]) to the end may be at most, as a
 /// multiple of the part of it next to the end that is known not to be conditioned: the bisection between the anchor
 /// and that part stops once what lies between them is no longer than that part, so the stretch is at most twice it.
@@ -141,19 +158,25 @@ impl Build<'_> {
     /// # Cost
     /// An evaluation of each support with its first derivatives.
     fn opens_at_least(&self, x: &[f64; 4], opening_squared: f64) -> bool {
-        let (Some(a), Some(b)) = (self.support_point(0, x[0], x[1]), self.support_point(1, x[2], x[3])) else {
+        let Some(opening) = self.opening_at(x) else {
             return false;
         };
         // The opening is a sine measured from two normals, against a bound of conditioning: within the angular
         // resolution of the bound either side serves, and the bound is the decision.
-        match compare_with_tolerance(
-            a.normal.cross(b.normal).length(),
-            sqrt(opening_squared),
-            ANGULAR_RESOLUTION,
-        ) {
+        match compare_with_tolerance(opening, sqrt(opening_squared), ANGULAR_RESOLUTION) {
             Comparison::Greater | Comparison::Within => true,
             Comparison::Less => false,
         }
+    }
+
+    /// The opening of the supports at the contact points of the unknowns `x`: the sine of the angle between their
+    /// normals. None at a pole of a support.
+    ///
+    /// # Cost
+    /// An evaluation of each support with its first derivatives.
+    pub(super) fn opening_at(&self, x: &[f64; 4]) -> Option<f64> {
+        let (a, b) = (self.support_point(0, x[0], x[1])?, self.support_point(1, x[2], x[3])?);
+        Some(a.normal.cross(b.normal).length())
     }
 
     /// The limit of the cross section at the end `k` of [t0, t1], where the supports touch in the point of the
