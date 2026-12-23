@@ -12,6 +12,8 @@
 // length of its header as a little-endian u32, then the header, the JSON `{"ok": true, "result": …}` or
 // `{"ok": false, "error": "…"}`, then buffers this client does not read.
 
+import { decodeUtf8, unsignedFunction } from '../wasm-exports';
+
 /** The exports the earlier kernel's module must have. */
 export interface EarlierExports {
   readonly memory: WebAssembly.Memory;
@@ -181,14 +183,11 @@ export function earlierExports(exports: WebAssembly.Exports): EarlierExports {
 
 /** An exported function of the ABI. Throws `EarlierAbiError` if the module lacks it. */
 function exportedFunction(exports: WebAssembly.Exports, name: ExportedFunction): (...args: number[]) => number {
-  const value = exports[name];
-  if (typeof value !== 'function') {
+  const call = unsignedFunction(exports, name);
+  if (call === null) {
     throw new EarlierAbiError(`the module does not export the function ${name}`);
   }
-  // A function export of a WebAssembly instance takes and returns numbers (all parameters and results of the ABI are
-  // u32); the ABI fixes their meaning.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return value as (...args: number[]) => number;
+  return call;
 }
 
 /**
@@ -215,9 +214,4 @@ export function earlierAnswer(header: string): EarlierAnswer {
     return { ok: false, error: fields.error };
   }
   throw new EarlierAbiError('the header of the reply says neither a result nor an error');
-}
-
-/** The UTF-8 text at an address of a memory. */
-function decodeUtf8(memory: WebAssembly.Memory, ptr: number, len: number): string {
-  return new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, len));
 }
