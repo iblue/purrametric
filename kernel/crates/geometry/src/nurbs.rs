@@ -57,11 +57,14 @@ use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_poin
 pub const EXTENSION_TRANSITION_SPANS: f64 = 1.0;
 
 /// The share of the speed at the end of an open curve down to which its extension counts as regular; where it has
-/// become slower the extension folds, and the domain ends before. The derivative there is the difference of two vectors
-/// as long as that at the end, whose rounding (about 10⁻¹⁶ of them) turns it by the inverse of this share: a tangent,
-/// or the normal of a surface over the curve, still has a direction to about 10⁻¹⁰. A smaller share leaves less of the
-/// direction, a larger one ends the domain farther from the fold.
-const EXTENSION_LEAST_SPEED: f64 = 1e-6;
+/// become slower the extension folds, and the domain ends before. A tenth, because whatever runs along the extension by
+/// its length (a branch of an intersection, a curve in the parameter plane) has the parameter as its function, whose
+/// derivatives of the orders 1, 2 and 3 grow by the powers 1, 3 and 5 of the inverse of this share towards the fold: at
+/// a tenth the third is 10⁵ times that at the end and keeps ten digits, and the parameter runs at most ten times as
+/// fast, which a few pieces follow. The speed falls with the root of the way left to the fold, so the domain ends a
+/// hundredth of the length of the extension before it. A smaller share leaves derivatives of rounding alone at the end
+/// of the domain, a larger one shortens the extension.
+const EXTENSION_LEAST_SPEED: f64 = 0.1;
 
 /// The degree of the polynomial that the extension is over its transition: φ is a cubic there.
 pub(crate) const TRANSITION_DEGREE: usize = 3;

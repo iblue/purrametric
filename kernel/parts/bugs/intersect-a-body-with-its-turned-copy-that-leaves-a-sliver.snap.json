@@ -1,0 +1,162 @@
+{
+  "test": "bugs/intersect-a-body-with-its-turned-copy-that-leaves-a-sliver",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 9,
+    "name": "Mirror 1",
+    "error": "Operation.Boolean.Unresolved"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 23,
+      "edges": 58,
+      "vertices": 38,
+      "genus": 0,
+      "volume": 3.6666156256947446,
+      "area": 19.5540753510885,
+      "centroid": [
+        0.0002859768882415076,
+        -0.00017723041890316287,
+        0.3751178794479362
+      ],
+      "min": [
+        -1.0728325,
+        -1.2303125000000001,
+        0.0
+      ],
+      "max": [
+        1.0728325,
+        1.2303125000000001,
+        1.1220450000000002
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))›",
+        "Extrude 3 · Side(Sketch 3 / Line 1) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 4), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Extrude 3 · Side(Sketch 3 / Line 2)",
+        "Extrude 3 · Side(Sketch 3 / Line 3) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 2), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))›",
+        "Extrude 3 · Side(Sketch 3 / Line 3) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 4), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Extrude 3 · Side(Sketch 3 / Line 4)",
+        "Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))",
+        "Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 1)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2))",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 2 · Side(Sketch 2 / Circle 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 2)), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›)))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 3)) ‹Boolean 1: Piece, Around(Extrude 3 · Side(Sketch 3 / Line 1), Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4)), Merged(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›), Transform 1 · Copy(Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Line 1 Left, Sketch 3 / Line 2 Left, Sketch 3 / Line 3 Left, Sketch 3 / Line 4 Left)›))))›",
+        "Transform 1 · Copy(Extrude 3 · Side(Sketch 3 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 23,
+        "CurveEvaluations": 376,
+        "CurveSurfaceIntersections": 13,
+        "FaceIntersections": 1,
+        "IsolationParts": 18,
+        "LeafCopies": 4,
+        "Projections": 75,
+        "SurfaceEvaluations": 202,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "CurveEvaluations": 368,
+        "CurveSurfaceIntersections": 28,
+        "FaceIntersections": 1,
+        "Projections": 24,
+        "SurfaceEvaluations": 264,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 197,
+        "Classifications": 372,
+        "CurveEvaluations": 3653,
+        "CurveSurfaceIntersections": 217,
+        "FaceIntersections": 48,
+        "IsolationParts": 680,
+        "LeafCopies": 64,
+        "Projections": 1469,
+        "RootSteps": 44,
+        "SurfaceEvaluations": 2347,
+        "SurfaceIntersections": 48
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 1023,
+        "Classifications": 702,
+        "CurveEvaluations": 14947,
+        "CurveSurfaceIntersections": 356,
+        "FaceIntersections": 109,
+        "IsolationParts": 2418,
+        "LeafCopies": 57,
+        "Projections": 8629,
+        "RootSteps": 40,
+        "SurfaceEvaluations": 2512,
+        "SurfaceIntersections": 109
+      }
+    }
+  ]
+}

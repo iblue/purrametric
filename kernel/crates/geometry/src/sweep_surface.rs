@@ -1080,6 +1080,11 @@ impl SweepSurface {
     /// ([`CurveEval::derivative_bounds_to_fourth`]) and |q| by the farthest corner of its box from the spine at `at`;
     /// the spine by its bounds and [`Curve::fifth_derivative_bound`].
     ///
+    /// Where the frame turns about one of its own axes alone ([`SweepMotion::turning_axis`]), every Aⱼ takes a vector
+    /// along that axis to 0, so |R⁽ʲ⁾ q⁽ⁱ⁾| ≤ |Aⱼ| times the part of q⁽ⁱ⁾ across the axis: the lever of the turn is the
+    /// distance from the axis, not the height along it. That part comes from the box of the profile and the coordinates
+    /// of its derivatives ([`Curve::derivative_enclosures`]); so the bounds of a wall do not grow with its height.
+    ///
     /// Empty where the profile or the spine has no bounds, and where the range of v holds a join of the pieces of a
     /// NURBS spine: its third derivative may jump there, and with it, through the turn of the frame, the second
     /// derivatives of the surface.
@@ -1097,6 +1102,7 @@ impl SweepSurface {
             Range::new(b.min.component(k), b.max.component(k))
         }));
         let q = [q0, q1, q2, q3, q4];
+        let levers = self.levers(q, (u0, u1));
         let [x1, x2, x3, x4] = self.motion.angular_velocity_bounds(v0, v1, [p2, p3, p4, p5]);
         let n = UpperBound::new;
         let r = [
@@ -1108,12 +1114,43 @@ impl SweepSurface {
         ];
         let zero = UpperBound::ZERO;
         let spine_at = [zero, zero, zero, p3, p4];
-        let entry = |n: usize, i: usize| r[n - i] * q[i] + if i == 0 { spine_at[n] } else { zero };
+        let entry = |n: usize, i: usize| {
+            let carried = if n == i { q[i] } else { r[n - i] * levers[i] };
+            carried + if i == 0 { spine_at[n] } else { zero }
+        };
         let bounds = HigherDerivativeBounds {
             third: std::array::from_fn(|i| entry(3, i)),
             fourth: std::array::from_fn(|i| entry(4, i)),
         };
         Some((bounds, q4.is_finite()))
+    }
+
+    /// Bounds over [u0, u1] of the parts of the profile and of its derivatives up to the fourth that the turn of the
+    /// frame moves: across the axis it turns about alone ([`SweepMotion::turning_axis`]), by the coordinates of the
+    /// profile in the frame at `at`; without such an axis, or where the profile has no enclosures, their lengths
+    /// `lengths`, which hold in every case.
+    ///
+    /// # Cost
+    /// O(1) without such an axis; otherwise the box of the profile and [`Curve::derivative_enclosures`].
+    fn levers(&self, lengths: [UpperBound; 5], (u0, u1): (f64, f64)) -> [UpperBound; 5] {
+        let Some(axis) = self.motion.turning_axis() else {
+            return lengths;
+        };
+        let across = |mut coordinates: [Range; 3]| {
+            coordinates[axis] = Range::point(0.0);
+            UpperBound::length_over(coordinates)
+        };
+        let b = self.local.bounding_box(u0, u1);
+        let mut levers = lengths;
+        levers[0] = lengths[0].smaller(across(std::array::from_fn(|k| {
+            Range::new(b.min.component(k), b.max.component(k))
+        })));
+        if let Some(derivatives) = self.local.derivative_enclosures(u0, u1) {
+            for (lever, coordinates) in levers[1..].iter_mut().zip(derivatives) {
+                *lever = lever.smaller(across(coordinates));
+            }
+        }
+        levers
     }
 
     /// Enclosures over `region` of the coordinates of every ∂uⁱ ∂vʲ S = R⁽ʲ⁾ q⁽ⁱ⁾ + δᵢ₀ P⁽ʲ⁾ with 1 ≤ i + j ≤ 4, the
@@ -1727,6 +1764,20 @@ impl SweepMotion {
             Twist::Rate(r) => r,
             Twist::Turns { turns, runs } => TAU * f64::from(turns) / (f64::from(runs) * self.length_of_period()),
         }
+    }
+
+    /// The axis of the frame, by its place among the local coordinates (c1, c2, T), about which alone the frame turns
+    /// along the whole spine: c2, the direction of the motion, where the spine lies in a plane across it and the profile
+    /// does not twist (θ = 0 there, so that c2 is the binormal). None otherwise, and also where the frame may turn
+    /// about one axis for another reason.
+    ///
+    /// # Cost
+    /// That of [`SweepMotion::rate`].
+    fn turning_axis(&self) -> Option<usize> {
+        /// The place of c2 among the local coordinates.
+        const BINORMAL: usize = 1;
+        let untwisted = compare_exact(self.rate(), 0.0, "the rate of the twist as defined, 0 for none");
+        (self.binormal == Binormal::Fixed && untwisted == Ordering::Equal).then_some(BINORMAL)
     }
 
     /// Whether every carried point follows an affine line or a single circular motion in

@@ -1,0 +1,12 @@
+description = "Eight Lofts of five sections in two rows, each overlapping its neighbours, united. Their sections leave the Lofts across the ends, close before the place where the continuation folds."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 155
+edges = 441
+vertices = 290
+genus = 0
+volume = 136379.91907815702
+area = 21550.095682782838
+centroid = [-0.16048554633464895, -8.305899382271793, 17.63167121021025]

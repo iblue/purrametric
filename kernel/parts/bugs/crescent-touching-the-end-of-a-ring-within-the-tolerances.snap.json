@@ -1,40 +1,41 @@
 {
   "test": "bugs/crescent-touching-the-end-of-a-ring-within-the-tolerances",
   "outcome": {
-    "type": "featureFailed",
-    "feature": 3,
-    "name": "Extrude 1",
-    "error": "Operation.Boolean.NotManifold"
+    "type": "built"
   },
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 6,
-      "edges": 12,
-      "vertices": 8,
-      "genus": 0,
-      "volume": 12714.025469077964,
-      "area": 9867.419526293048,
+      "faces": 10,
+      "edges": 22,
+      "vertices": 13,
+      "genus": 1,
+      "volume": 13624.03685742481,
+      "area": 10532.87661265867,
       "centroid": [
-        1.5960398639172687e-15,
-        1.8618543204479514,
-        10.0
+        0.46560506444631516,
+        -1.0739054132126835,
+        9.66602727858118
       ],
       "min": [
         -42.332543808508646,
-        -42.332543808508646,
+        -54.18660619888755,
         0.0
       ],
       "max": [
-        42.332543808508646,
+        44.21004284578095,
         42.332543808508646,
         20.0
       ],
       "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Circle 1 Right, Sketch 2 / Arc 1 Right)›, Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left, Sketch 2 / Circle 2 Right)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Extrude 1 · Side(Sketch 2 / Circle 2)",
+        "Extrude 1 · Side(Sketch 2 / Line 1)",
+        "Merged(Extrude 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Circle 1 Right, Sketch 2 / Arc 1 Right)›, Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left, Sketch 2 / Circle 2 Right)›), Revolve 1 · Side(Sketch 1 / Line 1))",
         "Revolve 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Left)›)",
-        "Revolve 1 · Side(Sketch 1 / Line 1)",
         "Revolve 1 · Side(Sketch 1 / Line 2)",
         "Revolve 1 · Side(Sketch 1 / Line 3)",
         "Revolve 1 · Side(Sketch 1 / Line 4)",
@@ -71,18 +72,18 @@
       "feature": "Extrude 1",
       "counters": {
         "CandidatePairs": 59,
-        "Classifications": 61,
-        "CurveEvaluations": 2259,
-        "CurveSurfaceIntersections": 27,
-        "FaceIntersections": 12,
-        "Fits": 1,
+        "Classifications": 83,
+        "CurveEvaluations": 3215,
+        "CurveSurfaceIntersections": 90,
+        "FaceIntersections": 13,
+        "Fits": 2,
         "IsolationParts": 2341,
-        "LeafCopies": 9,
-        "MatrixRounds": 4,
-        "Projections": 1086,
-        "RootSteps": 42,
-        "SurfaceEvaluations": 278,
-        "SurfaceIntersections": 12
+        "LeafCopies": 17,
+        "MatrixRounds": 8,
+        "Projections": 1266,
+        "RootSteps": 50,
+        "SurfaceEvaluations": 1072,
+        "SurfaceIntersections": 13
       }
     }
   ]

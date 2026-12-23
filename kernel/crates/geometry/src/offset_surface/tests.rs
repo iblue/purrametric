@@ -1,10 +1,11 @@
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
-use pm_numerics::{asin, sqrt};
+use pm_numerics::{asin, sin_cos, sqrt};
 
 use super::*;
 use crate::circle::Circle;
 use crate::cylinder::Cylinder;
+use crate::ellipse::Ellipse;
 use crate::extrusion::ExtrusionSurface;
 use crate::frame::Frame;
 use crate::knots::KnotVector;
@@ -75,7 +76,6 @@ fn within_a_piece() -> Box2 {
 /// enters the ball of radius 4 tangent there, although the offset is regular on each turn.
 #[test]
 fn an_offset_must_be_hidden_everywhere_behind_the_plane() {
-    use std::f64::consts::TAU;
     let cylinder = extruded_circle(1.0);
     let region = Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0));
     let hidden = |d, level| {
@@ -275,7 +275,7 @@ fn the_two_orders_reuse_the_bounds_of_each_exact_rectangle() {
         let fresh = offset(twisted_wall(), 0.15);
         assert_eq!(o.derivative_bounds(region), fresh.derivative_bounds(region));
         let third = o.higher_derivative_bounds(region).map(|bound| bound.third);
-        let expected = fresh.bounds_over_quarters(region, OFFSET_BOUND_QUARTERINGS);
+        let expected = fresh.bounds_over_halves(region, 0);
         assert_eq!(third, expected.map(|bound| bound.third));
         assert_eq!(cloned.bounds.get(region.total_order_key()), Some(expected));
     }
@@ -303,9 +303,9 @@ fn the_bounds_of_the_derivatives_hold() {
 }
 
 #[test]
-fn the_bounds_fall_to_the_quarters_where_the_normal_turns_far() {
+fn the_bounds_fall_to_the_halves_where_the_normal_turns_far() {
     // Over a quarter of a turn, a span of the circle, the lower bound of |S_u × S_v| falls to 0, and the bounds
-    // over it are loose; over its quarters the length of the normal is held within a factor of two.
+    // over it are loose; over its halves and theirs the length of the normal is held within a factor of two.
     let o = offset(extruded_circle(2.0), 0.5);
     let span = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(FRAC_PI_2, 1.0));
     let tight = o.length_bounds(span).expect("bounds of a circle").is_tight();
@@ -323,6 +323,82 @@ fn the_bounds_fall_to_the_quarters_where_the_normal_turns_far() {
     let narrow = Box2::new(Vec2::new(0.4, -1.0), Vec2::new(0.4 + FRAC_PI_2 / 16.0, 1.0));
     let third = o.higher_derivative_bounds(narrow).expect("bounds within a span").third;
     assert!(third[3].value() >= 2.5 && third[3].value() < 2.0 * 2.5, "{third:?}");
+}
+
+#[test]
+fn a_piece_is_halved_along_the_direction_that_changes_more_and_along_its_longer_side_where_nothing_tells() {
+    let piece = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 1.0));
+    let along = |u: f64, v: f64, piece: Box2| {
+        let halves = Variation::new([UpperBound::new(u), UpperBound::new(v)]).halves(piece);
+        halves.map(|[a, b]| (a.max.x < b.max.x, a.max.y < b.max.y))
+    };
+    let (in_u, in_v) = (Some((true, false)), Some((false, true)));
+    assert_eq!(along(1.0, 2.0, piece), in_v);
+    assert_eq!(along(2.0, 1.0, piece), in_u);
+    assert_eq!(along(1.0, 1.0, piece), in_u, "a tie");
+    // An infinite contribution outweighs a finite one; two infinite ones leave the longer side.
+    assert_eq!(along(1.0, f64::INFINITY, piece), in_v);
+    assert_eq!(along(f64::INFINITY, f64::INFINITY, piece), in_u);
+    let tall = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 4.0));
+    assert_eq!(along(f64::INFINITY, f64::INFINITY, tall), in_v);
+    // A piece without a width in one direction is halved along the other, one without any not at all.
+    let line = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(4.0, 1.0));
+    assert_eq!(along(1.0, 2.0, line), in_u);
+    assert_eq!(along(1.0, 2.0, Box2::new(line.min, line.min)), None);
+}
+
+/// The wall of a cup: a line that leans `lean` from the axis of an ellipse of the half axes 17.5 and `minor`, swept
+/// around the ellipse.
+fn elliptical_wall(minor: f64, lean: f64) -> Surface {
+    let ellipse = Ellipse::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        17.5,
+        minor,
+    );
+    let (sine, cosine) = sin_cos(lean);
+    let line = Line::new(Vec3::new(17.5, 0.0, 0.0), Vec3::new(-sine, 0.0, cosine));
+    Surface::Sweep(Arc::new(SweepSurface::new(
+        Curve::Line(line),
+        Curve::Ellipse(ellipse),
+        Vec3::Z,
+        0.0,
+        Twist::Rate(0.0),
+    )))
+}
+
+#[test]
+fn the_bounds_of_a_wall_are_finite_and_do_not_grow_with_its_height() {
+    // One turn about the axis: the normal turns fastest at the narrow ends of the ellipse, and the wall repeats along
+    // the axis, so a bound at any height is one at every height.
+    let around = |low: f64, high: f64| Box2::new(Vec2::new(low, 0.0), Vec2::new(high, TAU));
+    for minor in [10.5, 5.0] {
+        let o = offset(elliptical_wall(minor, 0.0), 2.5);
+        let at_the_foot = check_surface_derivative_bounds(&o, around(0.0, 0.0), Vec2::new(1.5, 2.0));
+        assert!(at_the_foot.y.is_finite());
+        for (low, high) in [(25.6, 25.6), (0.0, 25.6), (0.0, 2560.0)] {
+            let bounds = o.derivative_bounds(around(low, high)).expect("bounds of a wall");
+            assert_eq!(bounds, at_the_foot, "from {low} to {high}");
+        }
+    }
+    // A wall that leans: the point it turns about drifts with the height, by the sine of the lean.
+    for lean in [0.0349, 0.0873] {
+        let o = offset(elliptical_wall(10.5, lean), -2.5);
+        for region in [around(25.6, 25.6), around(0.0, 25.6), around(0.0, 3.2)] {
+            check_surface_derivative_bounds(&o, region, Vec2::new(1.5, 2.0));
+        }
+    }
+}
+
+#[test]
+fn a_region_with_a_piece_that_stays_unbounded_has_no_finite_bound() {
+    // The rulings of a wall that leans meet the axis: at the apex S_v vanishes, and no lower bound of |S_u × S_v| over a
+    // piece that holds it is positive.
+    let lean = 0.5;
+    let o = offset(elliptical_wall(17.5, lean), 2.5);
+    let apex = 17.5 / sin_cos(lean).0;
+    let around = Box2::new(Vec2::new(apex - 1.0, 0.0), Vec2::new(apex, 1.0));
+    let bounds = o.derivative_bounds(around).expect("the base has bounds");
+    assert!(!bounds.x.is_finite() && !bounds.y.is_finite(), "{bounds:?}");
 }
 
 #[test]

@@ -1,16 +1,12 @@
-description = "Library part 00280659 without its line of 1.95e-5: a ring of 342 degrees, and a crescent between its outer cylinder and a circle tangent to it, whose tangent point lies 0.014 beyond the end of the ring, added. The corner of the ring lies on the circle within the tolerances, and from there the cylinder of the ring heads into the tangent plane of the circle without reaching the circle. That seam says Inside, the others Outside, which raised a bug. What counts is that the seam is known to say nothing (a touch to the second order) and the operation ends with an error of its own: the corner and the rim up to the tangent point cannot be joined."
-
-[fails]
-feature = "Extrude 1"
-error = "Operation.Boolean.NotManifold"
+description = "A ring of 342 degrees, and a crescent between its outer cylinder and a circle tangent to it, whose tangent point lies 0.014 beyond the end of the ring, added. The corner of the ring lies on the circle within the tolerances, and from there the cylinder of the ring heads into the tangent plane of the circle without reaching the circle. The seam there says nothing (a touch to the second order). The crescent lies outside the ring: the volume is the sum of both, 12714.0255 and 910.0113."
 
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
-faces = 6
-edges = 12
-vertices = 8
-genus = 0
-volume = 12714.025469078013
-area = 9867.41952629305
-centroid = [0.00000000000000282118740570611, 1.8618543204479368, 10.0]
+faces = 10
+edges = 22
+vertices = 13
+genus = 1
+volume = 13624.03685742481
+area = 10532.87661265867
+centroid = [0.46560506444631516, -1.0739054132126835, 9.66602727858118]

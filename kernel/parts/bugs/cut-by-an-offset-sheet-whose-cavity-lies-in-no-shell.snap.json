@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 10,
     "name": "CutWithSurface 1",
-    "error": "Operation.Boolean.Unresolved"
+    "error": "Operation.Boolean.NotDividing"
   },
   "bodies": [
     {
@@ -151,7 +151,7 @@
       "counters": {
         "CandidatePairs": 17,
         "Classifications": 29,
-        "CurveEvaluations": 814,
+        "CurveEvaluations": 818,
         "CurveSurfaceIntersections": 56,
         "FaceIntersections": 4,
         "LeafCopies": 5,
@@ -208,13 +208,12 @@
       "feature": "CutWithSurface 1",
       "counters": {
         "CandidatePairs": 476,
-        "Classifications": 168,
-        "CurveEvaluations": 3034,
-        "CurveSurfaceIntersections": 126,
-        "LeafCopies": 58,
-        "Projections": 780,
-        "RootSteps": 1402,
-        "SurfaceEvaluations": 323
+        "Classifications": 163,
+        "CurveEvaluations": 3071,
+        "CurveSurfaceIntersections": 123,
+        "Projections": 813,
+        "RootSteps": 1450,
+        "SurfaceEvaluations": 317
       }
     }
   ]

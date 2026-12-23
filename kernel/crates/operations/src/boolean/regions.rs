@@ -30,6 +30,7 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Containment3, Convexity, FaceIndex, LaneIndex};
@@ -93,7 +94,10 @@ impl Class {
 /// # Errors
 /// [`BooleanError::NotDividing`] if a region of the target lies on both sides of a sheet tool (for a sheet target also
 /// where only slits of chains ending inside its faces reach it), or in its surface beyond its rim, where the sheet has
-/// no side.
+/// no side, or if a solid target changes the side of a sheet tool where no piece of the sheet closes it
+/// ([`changes_side_uncut`]). [`BooleanError::Unresolved`] for a region with two answers, for one that runs within the
+/// tolerance of the other operand all over ([`ByPoint::OnBoundary`]), and for a piece without an inner point
+/// ([`coincident_pieces`]).
 pub(crate) fn classify(
     world: &World,
     ops: &Operands,
@@ -109,7 +113,7 @@ pub(crate) fn classify(
         for (&edge, against) in &stamped.lonely {
             seams.entry(edge).or_default().push(against.clone());
         }
-        let on = coincident_pieces(world, table, stamped);
+        let on = coincident_pieces(world, table, stamped)?;
         let mut of_face = BTreeMap::new();
         for side in 0..2 {
             let faces: Vec<FaceId> = stamped
@@ -153,9 +157,11 @@ pub(crate) fn classify(
             for region in regions.iter() {
                 let decided = match region_class(world, region, &seams, &on, at_slits) {
                     Ok(Some(class)) => Ok(class),
-                    Ok(None) => {
-                        by_point(world, region, others.get_or_init(|| other_indices(world, opposite))).ok_or(())
-                    }
+                    Ok(None) => match by_point(world, region, others.get_or_init(|| other_indices(world, opposite))) {
+                        ByPoint::Decided(class) => Ok(class),
+                        ByPoint::Sideless => Err(()),
+                        ByPoint::OnBoundary => return Err(BooleanError::Unresolved(region[0])),
+                    },
                     Err(()) => Err(()),
                 };
                 let class = match (decided, sheet) {
@@ -168,8 +174,45 @@ pub(crate) fn classify(
                 }
             }
         }
+        if let (true, false, &[tool]) = (ops.sheets[1], ops.sheets[0], ops.tools())
+            && changes_side_uncut(world, stamped, &of_face)
+        {
+            return Err(BooleanError::NotDividing(tool));
+        }
         Ok(Classes { of_face })
     })
+}
+
+/// True if the boundary of the solid target passes from the back of the sheet tool to its front at a seam without a
+/// piece of the sheet that runs into the material there. Such a sheet lies on the boundary of the target and ends at
+/// an edge beyond which the target goes on to the other side of it, e.g. a copy of the floor of a pocket, whose walls
+/// rise in front of it: its pieces on the target bound the material already and close nothing, so that the part on
+/// neither side is closed. A piece of the target on the sheet lies behind it where both face the same way and in front
+/// of it where they face each other.
+///
+/// # Cost
+/// O(pairs · log pairs) for the pairs of counterparts of the imprinting.
+fn changes_side_uncut(world: &World, stamped: &Stamped, of_face: &BTreeMap<FaceId, (usize, Class)>) -> bool {
+    let is_behind = |class: Class| match class {
+        Class::Inside | Class::On(Orientation::Same) => true,
+        Class::Outside | Class::On(Orientation::Opposite) => false,
+    };
+    let classes = |edge: EdgeId| {
+        let lanes = world.edge(edge).lanes();
+        lanes
+            .filter_map(|lane| of_face.get(&lane.face().id()))
+            .map(|&(_, class)| class)
+    };
+    // Per edge of the target whose faces lie on both sides, whether a piece of the sheet runs into the material at it.
+    let mut closed: BTreeMap<EdgeId, bool> = BTreeMap::new();
+    for pair in &stamped.pairs {
+        // The target is the participant with the smaller index.
+        let [target, tool] = pair.edges;
+        if classes(target).any(is_behind) && !classes(target).all(is_behind) {
+            *closed.entry(target).or_insert(false) |= classes(tool).any(|class| class == Class::Inside);
+        }
+    }
+    closed.values().any(|&closed| !closed)
 }
 
 /// The pieces of faces lying on each other, with their orientation: a piece of one face of a coincident pair whose
@@ -187,10 +230,18 @@ pub(crate) fn classify(
 /// O(pieces · log) to group them and build the trees; per pair and piece of the pair a query of a tree, and a
 /// projection and a classification with the index per two pieces whose boxes meet; an inner point per piece that is
 /// tried, an index per piece classified in.
-fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMap<FaceId, Orientation> {
+///
+/// # Errors
+/// [`BooleanError::Unresolved`] with the face a piece was cut from that is narrower than the tolerances, so that it has
+/// no inner point ([`FaceAlgorithmsFaceRef::inner_points`]).
+fn coincident_pieces(
+    world: &World,
+    table: &Table,
+    stamped: &Stamped,
+) -> Result<BTreeMap<FaceId, Orientation>, BooleanError> {
     let mut on = BTreeMap::new();
     if table.coincident.is_empty() {
-        return on;
+        return Ok(on);
     }
     let mut pieces: BTreeMap<FaceId, Vec<FaceId>> = BTreeMap::new();
     for (&piece, &root) in &stamped.root {
@@ -218,11 +269,15 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
             candidates.sort_unstable();
             candidates.dedup();
             for p in candidates.into_iter().map(|i| both[side][i]) {
-                let lies_on = reaches.iter().any(|&(q, tol, reach)| {
-                    let x = *points.entry(p).or_insert_with(|| {
+                let x = match points.entry(p) {
+                    Entry::Occupied(found) => *found.get(),
+                    Entry::Vacant(place) => {
                         let face = world.face(p);
-                        face.point(face.inner_point())
-                    });
+                        let uv = face.inner_points().next();
+                        *place.insert(face.point(uv.ok_or(BooleanError::Unresolved(stamped.root[&p]))?))
+                    }
+                };
+                let lies_on = reaches.iter().any(|&(q, tol, reach)| {
                     if !reach.contains(x) {
                         return false;
                     }
@@ -242,7 +297,7 @@ fn coincident_pieces(world: &World, table: &Table, stamped: &Stamped) -> BTreeMa
             }
         }
     }
-    on
+    Ok(on)
 }
 
 /// The class of a region from its pieces lying on the other operand or from its seams, read at its slits as `at_slits`
@@ -460,12 +515,11 @@ fn other_indices(world: &World, bodies: &[BodyId]) -> Vec<(BodyId, FaceIndex)> {
 /// its faces (by ID, per face in the order of [`FaceAlgorithmsFaceRef::inner_points`]) that does not lie on the
 /// boundary of the other operand; against a sheet its side. A point on that boundary decides nothing, since the region
 /// may only touch the other operand there (a sphere inside a cylinder of its diameter, along its equator), and the
-/// next point of the face is asked. Empty for a region no face of which has a side of the sheet at its inner point: it
-/// lies in the surface of the sheet beyond its rim, where the sheet divides nothing.
+/// next point of the face is asked.
 ///
 /// # Cost
 /// Per point asked a classification against every body of the other operand; one point where the first decides.
-fn by_point(world: &World, region: &[FaceId], others: &[(BodyId, FaceIndex)]) -> Option<Class> {
+fn by_point(world: &World, region: &[FaceId], others: &[(BodyId, FaceIndex)]) -> ByPoint {
     let mut sideless = false;
     for &f in region {
         let face = world.face(f);
@@ -480,14 +534,14 @@ fn by_point(world: &World, region: &[FaceId], others: &[(BodyId, FaceIndex)]) ->
                     Some(b.classify(x, Some(index)))
                 };
                 match class {
-                    Some(Containment3::Inside) => return Some(Class::Inside),
+                    Some(Containment3::Inside) => return ByPoint::Decided(Class::Inside),
                     Some(Containment3::OnFace(..)) => on_boundary = true,
                     Some(Containment3::Outside) => {}
                     None => sideless = true,
                 }
             }
             if !on_boundary && !sideless {
-                return Some(Class::Outside);
+                return ByPoint::Decided(Class::Outside);
             }
             if !on_boundary {
                 // No side of a sheet at this point: no other point of the face has one either.
@@ -496,10 +550,21 @@ fn by_point(world: &World, region: &[FaceId], others: &[(BodyId, FaceIndex)]) ->
         }
     }
     if sideless {
-        return None;
+        ByPoint::Sideless
+    } else {
+        ByPoint::OnBoundary
     }
-    inconsistent(
-        face_names(world, region.iter().copied()),
-        "every face of a region lies on the boundary of the other operand".to_string(),
-    )
+}
+
+/// What [`by_point`] finds of a region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ByPoint {
+    /// A point of it lies inside or outside the other operand, and with it the region.
+    Decided(Class),
+    /// No face of it has a side of the sheet at its inner point: it lies in the surface of the sheet beyond its rim,
+    /// where the sheet divides nothing.
+    Sideless,
+    /// No point of it lies off the boundary of the other operand: the region runs within the tolerance of that boundary
+    /// all over, although the two do not lie on each other as faces do.
+    OnBoundary,
 }

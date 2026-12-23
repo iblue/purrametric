@@ -1,9 +1,9 @@
 # Proposed from the result of the kernel: check every value against what the part should be.
-description = "A channel swept through a body with a hole. Two of its sides touch the boundary in a point: the material has no thickness there, and the cut is not resolved."
+description = "A channel swept through a body with a hole. Two of its sides touch the boundary in a point: the material has no thickness there, and the result would hold an Edge shorter than the minimum size."
 
 [fails]
 feature = "Sweep 1"
-error = "Operation.Boolean.Unresolved"
+error = "Check.EdgeTooShort"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

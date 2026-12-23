@@ -1,0 +1,12 @@
+description = "A drafted and rounded body and its copy about the x axis. What both share is one closed solid."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 54
+edges = 145
+vertices = 93
+genus = 0
+volume = 1.396525113937873
+area = 11.773748627889091
+centroid = [-0.0008997094362658272, -0.4086995794334075, 0.4081042456944798]

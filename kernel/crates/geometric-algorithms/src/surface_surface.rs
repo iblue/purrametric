@@ -2204,6 +2204,39 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_along_a_cylinder_within_the_tolerance_cuts_it_in_the_region_wherever_its_origin_lies() {
+        // The plane x = 1 leaned by an angle that over the region of ±5 stays far below the tolerance, and over the way
+        // to its origin exceeds it tenfold.
+        let (angle, far) = (1e-7, 1000.0);
+        let (sin, cos) = sin_cos(angle);
+        let along = Vec3::new(-sin, 0.0, cos);
+        let leaned = plane(Vec3::new(1.0, 0.0, 0.0) + along * far, Vec3::new(cos, 0.0, sin));
+        let c = cylinder(Vec3::ZERO, 2.0);
+        let mut r = around(region(5.0), false, true);
+        r.uv_a = Box2::new(Vec2::new(-2.0 * far, -2.0 * far), Vec2::new(2.0 * far, 2.0 * far));
+        let x = intersect(&leaned, &c, &r, &Hints::default());
+        assert_eq!(x.branches.len(), 2);
+        for branch in &x.branches {
+            // Each line leaves the plane by the angle over at most half the diagonal of the region, and says so.
+            let most = angle * r.space.diagonal() / 2.0;
+            assert!(
+                branch.deviation > 0.0 && branch.deviation < most,
+                "{}",
+                branch.deviation
+            );
+            for t in [branch.t0, (branch.t0 + branch.t1) / 2.0, branch.t1] {
+                let point = branch.curve.eval(t);
+                for (surface, pcurve) in [(&leaned, &branch.pcurve_a), (&c, &branch.pcurve_b)] {
+                    let uv = pcurve.eval(t);
+                    // The rounding of points a thousand from the origin of the plane.
+                    let gap = surface.eval(uv.x, uv.y).dist(point);
+                    assert!(gap <= branch.deviation + 1e-12, "{gap} at {t}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_extrusion_against_planes_and_a_cylinder() {
         let profile = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.5));
         let e = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));

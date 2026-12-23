@@ -72,6 +72,18 @@ A branch can leave the junction and return to it. When one end is rebuilt, the o
 
 A trace can stop short inside a zone of tangency. The branch then identifies the junction it approaches. Before creating an Edge for imprinting, test the endpoint against the actual event. A distance beyond the sum of the local Curve and event tolerances gives a convergence error. This requires at most two additional Curve evaluations per open branch.
 
+## An Edge between two places on a Face
+
+Where an Edge of one Body meets a Face of the other at a flat angle, it can stay within the tolerances of the Face from one event to the next. What parts the Face between the two events depends on the cuts of the Face with the two Faces at the Edge that join the same events.
+
+| Cuts that join the two events | What parts the Face between them |
+|---|---|
+| None | The stretch of the Edge, as a section on the Face. Without it the cuts that end at either event would end inside the Face |
+| At least one along the Edge, within the sum of their tolerances over its whole length | The stretch of the Edge. The cut is the Edge itself: kept beside it, it would leave a piece without a width of the Face at the Edge |
+| Only cuts beside the Edge | These cuts. Between them and the Edge lies a piece with a width |
+
+The events that the cuts themselves bring count too: a cut can cross the Edge at places no other question finds. The stretches between them are asked for after the cuts. A stretch that lies on the Face costs a pass over the cuts and the distance of two Curves per cut that joins its events.
+
 ## Ordering branches at a spherical pole
 
 In the parameter rectangle every meridian has the same tangent. Around a pole they form a fan of rays. For the order of departing Lanes, measure distance from the pole along a meridian and use longitude as the polar angle. This chart has the metric of the tangent plane at its origin. Measure the departure of a PCurve from its ray in this chart with the Edge tolerance in length units. The usual comparison by turn, then curvature on a shared tangent, applies.

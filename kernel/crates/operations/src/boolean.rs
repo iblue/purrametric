@@ -48,7 +48,9 @@
 //!
 //! A sheet tool has to divide the target: where its rim lies in the target, the target has no side there
 //! ([`BooleanError::NotDividing`]). In a solid that is a rim inside the material or a chain of cut edges that ends in
-//! a face. A sheet has no material: a chain of cut edges that ends inside one of its faces separates nothing there. It
+//! a face, and also a sheet that lies on faces of the solid up to an edge beyond which the solid goes on to the other
+//! side of it, e.g. a copy of the floor of a pocket: no piece of it runs into the material there, so nothing closes
+//! the part on either side. A sheet has no material: a chain of cut edges that ends inside one of its faces separates nothing there. It
 //! is imprinted as a slit, the classification reads no side at it, and assembling removes it; only a region of the
 //! sheet that holds such a slit and no seam that decides it has no side. A union with a sheet is no boolean of the
 //! kernel ([`BooleanError::SheetOperands`]): the union of a solid and a sheet is no solid, and joining sheets is
@@ -129,7 +131,8 @@ pub enum BooleanError {
     /// A sheet in a union, which the boolean does not join.
     SheetOperands(BodyId),
     /// The sheet tool does not divide the target: its rim lies in the target, so the target has no side there (for a
-    /// sheet target: a region of it that only chains of cut edges ending inside its faces reach).
+    /// sheet target: a region of it that only chains of cut edges ending inside its faces reach), or it lies on faces
+    /// of a solid target that go on to its other side beyond its rim, where no piece of it closes the solid.
     NotDividing(BodyId),
     /// A ring edge of an operand that the other operand cuts has a curve that does not repeat over its range
     /// ([`pm_topology::EdgeRef::repeats_over_range`]): a seam at the start of its range, across which its pieces
@@ -138,8 +141,8 @@ pub enum BooleanError {
     SeamedRing(EdgeId),
     /// The cuts do not decide the piece of this face: they bound a piece of it without area, a region of it lies
     /// inside the other operand at one seam and outside at another (also at the two sides of a cut that ends inside
-    /// the face, which is a contact only if both sides say the same), or the result leaves the shell open there or
-    /// touches itself in a point of the face.
+    /// the face, which is a contact only if both sides say the same) or runs within the tolerance of its boundary all
+    /// over, or the result leaves the shell open there, encloses nothing there or touches itself in a point of the face.
     /// What the intersections give for operands that touch within their tolerances
     /// need not be consistent.
     Unresolved(FaceId),
