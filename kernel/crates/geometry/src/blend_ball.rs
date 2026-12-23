@@ -265,16 +265,16 @@ impl Surface {
     /// The curve onto which the offset of the surface by `radius` towards the centres of its curvature collapses: the
     /// axis of a cylinder of that radius, the middle circle of a torus of that minor radius (the circle of the centres
     /// of its tube, beyond the axis for a lemon), the spine of a sweep of a circle of that radius that lies across the
-    /// spine and about it, the line of the centres of a blend surface of circles of that radius over a line. A ball of
-    /// that radius about a point of the curve touches the surface along a whole circle, the cross circle there
-    /// ([`circle_across`]). With the index of the parameter of the surface (0 for u, 1 for v) that is the parameter of
-    /// the curve along it. Empty for every other surface, or where the radius differs by more than [`ON_AXIS`]: there
-    /// the centres of the balls of `radius` run on a tube about the curve of the difference as its radius, a circle of
-    /// the diameter of the linear resolution at most, the bound by which the folding takes a centre on its axis for one
-    /// on it.
+    /// spine and about it, the path of the centre of the ball of a round of that constant radius
+    /// ([`crate::BlendSurface::spine`]). A ball of that radius about a point of the curve touches the surface along a
+    /// whole circle, the cross circle there ([`circle_across`]). With the index of the parameter of the surface (0 for
+    /// u, 1 for v) that is the parameter of the curve along it. Empty for every other surface, or where the radius
+    /// differs by more than [`ON_AXIS`]: there the centres of the balls of `radius` run on a tube about the curve of the
+    /// difference as its radius, a circle of the diameter of the linear resolution at most, the bound by which the
+    /// folding takes a centre on its axis for one on it.
     ///
     /// # Cost
-    /// O(1); a blend surface two evaluations of its circles.
+    /// O(1); on a blend surface that of [`crate::BlendSurface::spine`].
     ///
     /// # Examples
     /// ```
@@ -325,24 +325,8 @@ impl Surface {
                 (spine.clone(), 1, own)
             }
             Surface::Blend(blend) if blend.profile().is_circle() => {
-                let Curve::Line(line) = blend.edge() else {
-                    return None;
-                };
-                // The edge lies in the space of the definition and the circles in the world: its direction is placed
-                // as they are, and the placement, a rigid motion, keeps its parameter.
-                let direction = blend.placement().apply_direction(line.direction());
-                let (u0, u1) = blend.range();
-                let circle = blend.circle(u0);
-                let off_the_line = blend.circle((u0 + u1) / 2.0).centre - circle.centre;
-                match classify(off_the_line.perpendicular_to(direction).length(), LINEAR_RESOLUTION) {
-                    Comparison::Within => {}
-                    Comparison::Less | Comparison::Greater => return None,
-                }
-                (
-                    Curve::Line(Line::new(circle.centre - direction * u0, direction)),
-                    0,
-                    circle.x.length(),
-                )
+                let own = blend.section().constant_size()?;
+                (blend.spine()?, 0, own)
             }
             _ => return None,
         };

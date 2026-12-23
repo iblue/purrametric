@@ -75,15 +75,15 @@ use pm_geometric_algorithms::{
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
     Circle, ContactCurve, Continuation, Curve, CurveEval, CurvePlane, CurveSupport, DomainLimit, Frame, Law, Line,
-    Line2, PCurve, PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval,
-    Symmetry, Touch, circle_across, covers_period, rest_of_period,
+    Line2, PCurve, PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, StandingBall, SupportSide, Surface, SurfaceCurve,
+    SurfaceEval, Symmetry, Touch, circle_across, covers_period, rest_of_period,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
-    Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact, larger_tolerance, largest_exact,
-    parameter_step, part_bound, part_bounds, same_parameter, second_order_reach, smaller_exact, smallest_exact,
-    touch_zone,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
+    Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, equal_exact, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact,
+    larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds, same_parameter, second_order_reach,
+    smaller_exact, smallest_exact, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -3974,7 +3974,7 @@ fn merge_corners_of_vanished_blends(
 /// Empty for a surface whose offset does not collapse or where the centre lies off the path.
 ///
 /// # Cost
-/// O(1) and the foot of the centre on the path: a closed form on a line or a circle.
+/// That of the path ([`Surface::offset_spine`]) and the foot of the centre on it: a closed form on a line or a circle.
 fn cross_circle_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Circle> {
     let (spine, _) = surface.offset_spine(radius)?;
     let (t0, t1) = spine.defined_range(0.0);
@@ -3988,7 +3988,8 @@ fn cross_circle_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Ci
 /// its parameters and turns the normal of its surface around, so a convex round of a mirrored body faces `Inward`.
 ///
 /// # Cost
-/// O(1): one evaluation of the surface and its normal, and a foot on the path: a closed form on a line or a circle.
+/// One evaluation of the surface and its normal, the path ([`Surface::offset_spine`]) and a foot on it: a closed form on
+/// a line or a circle.
 fn round_is_convex(face: FaceRef<'_>, radius: f64) -> Option<bool> {
     let (spine, _) = face.surface().offset_spine(radius)?;
     let lane = face.lanes().next()?;
@@ -4005,19 +4006,10 @@ fn round_is_convex(face: FaceRef<'_>, radius: f64) -> Option<bool> {
     Some(away == Ordering::Greater)
 }
 
-/// The u of the cross section of a blend surface over a line nearest to `centre`, a point of the world: the parameter
-/// of its foot on the line, taken in the space of the definition, where the line lies.
-fn blend_place_of_centre(blend: &BlendSurface, centre: Vec3) -> f64 {
-    let (t0, t1) = blend.range();
-    blend
-        .edge()
-        .project(blend.placement().inverse().apply_point(centre), t0, t1)
-        .0
-}
-
 /// The curve of the arc `curve` over [0, `angle`] on a round `surface` ([`cross_circle_about`]), which lies
 /// across its axis about `centre`, starting at the direction `start` from it, with the deviation: on a blend surface,
-/// which has no inverse, exactly the line u = const of its cross section; otherwise fitted.
+/// which has no inverse, exactly the line u = const of the cross section with that centre
+/// ([`BlendSurface::spine_foot`]); otherwise fitted.
 fn arc_on_round(
     surface: &Surface,
     curve: &Curve,
@@ -4027,7 +4019,8 @@ fn arc_on_round(
     let Surface::Blend(blend) = surface else {
         return curve.pcurve_on(surface, 0.0, angle, false);
     };
-    let u = blend_place_of_centre(blend, centre);
+    let (u0, u1) = blend.data_range();
+    let (u, _) = blend.spine_foot(centre, Range::new(u0, u1), CORRECTOR_TARGET);
     let circle = blend.circle(u);
     let v0 = atan2(start.dot(circle.y), start.dot(circle.x));
     let along = match compare_exact(
@@ -4185,12 +4178,11 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
         .collect()
 }
 
-/// The ball that stands still over the edges `run`, in one chain, on earlier rounds of its radius, at the ends `here`
-/// (piece, end) of the blends joined to the run: its centre is where the path of the centre of a blend meets the path
-/// of the ball of a round ([`where_paths_meet`]). With per end of `here` the parameter u of its blend at which it ends:
-/// its ball with that centre ([`Blended::ball_through`]), before or beyond the vertex of its edge. None where no such
-/// point exists, it is no centre of every blend, or nothing at an end of the run closes the sphere: the failure of the
-/// edge stands then.
+/// The ball that stands still over the edges `run`, in one chain, on earlier rounds of its radius
+/// ([`where_the_ball_stands`]), at the ends `here` (piece, end) of the blends joined to the run. With per end of `here`
+/// the parameter u of its blend at which it ends: its ball with that centre ([`Blended::ball_through`]), before or
+/// beyond the vertex of its edge. None where no ball stands there, its centre is no centre of every blend, or nothing
+/// at an end of the run closes the sphere: the failure of the edge stands then.
 ///
 /// The sphere touches each round along a cross circle, and the supports of the blends in a point each. Its boundary:
 /// the cross curves of the blends through the centre, the arc of that circle on each round, and, at an end of the run
@@ -4205,7 +4197,7 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
 /// contact curve of a new round does.
 ///
 /// # Cost
-/// One intersection of two curves; O(edges at the ends of the run); per end of `here` the place of the ball with the
+/// That of [`where_the_ball_stands`]; O(edges at the ends of the run); per end of `here` the place of the ball with the
 /// centre; [`CORNER_RIM_PARTS`] points per cross curve and two times that per round for the frame of the sphere.
 fn standing_corner(
     world: &World,
@@ -4220,14 +4212,7 @@ fn standing_corner(
         let e = world.edge(edges[i].1);
         if k == 0 { e.t0() } else { e.t1() }
     };
-    let &first = here.first()?;
-    let round = rounds_under_a_standing_ball(world, run[0], chain).first().copied()?;
-    let centre = where_paths_meet(
-        &blends[first.0].blended.spine()?,
-        end_of(first),
-        &world.face(round).surface().offset_spine(radius)?.0,
-        super::reblend::SHARP_EDGE_REACH * radius,
-    )?;
+    let centre = where_the_ball_stands(world, run[0], chain, radius)?;
     let about_centre = |f: FaceId| cross_circle_about(world.face(f).surface(), centre, radius).is_some();
     // From the ends of the run away from any blend on, over the mitres of the rounds, to where the sphere touches a
     // third support.
@@ -4385,29 +4370,21 @@ fn cut_by_a_plane(
     })
 }
 
-/// Where the path `path` of the centre of a blend, near its parameter `at`, meets the path `spine` of the ball of a
-/// round: the crossing nearest to the point at `at`, within `reach` along both curves from that point and its foot on
-/// `spine` (or a whole turn of a closed one). Empty where they do not meet there.
+/// The centre of the ball of `radius` that stands still over `edge` of `chain`, on an earlier round of its radius beside
+/// the edge ([`StandingBall::between`]), sought from the middle of the edge. Empty where none stands there.
 ///
 /// # Cost
-/// One intersection of two curves and a foot on `spine`: a closed form on a line or a circle.
-fn where_paths_meet(path: &Curve, at: f64, spine: &Curve, reach: f64) -> Option<Vec3> {
-    let around = |curve: &Curve, t: f64| match curve.period() {
-        Some(period) => (t - period / 2.0, t + period / 2.0),
-        None => (t - reach, t + reach),
-    };
-    let start = path.eval(at);
-    let (t0, t1) = around(path, at);
-    let (lo, hi) = spine.defined_range(0.0);
-    let (s0, s1) = around(spine, spine.project(start, lo, hi).0);
-    let met = path.intersect_curve(spine, t0, t1, s0, s1, LINEAR_RESOLUTION).ok()?;
-    met.points.iter().map(|p| p.position).min_by(|p, q| {
-        compare_exact(
-            p.dist(start),
-            q.dist(start),
-            "distances from one point, the smaller of which picks the crossing near the edge; a tie picks either",
-        )
-    })
+/// A few steps of Newton along the path of the ball of the round, each a foot on the other face.
+fn where_the_ball_stands(world: &World, edge: EdgeId, chain: &Chain, radius: f64) -> Option<Vec3> {
+    let e = world.edge(edge);
+    let lanes = support_lanes(e, chain.convex);
+    let [left, right] = lanes.map(|lane| {
+        let face = lane.face();
+        BlendSupport::Surface(face.surface().clone(), centre_side(face.facing(), chain.convex))
+    });
+    let middle = (e.t0() + e.t1()) / 2.0;
+    let seeds = lanes.map(|lane| lane.pcurve().eval(middle));
+    Some(StandingBall::between(&left, &right, radius, seeds)?.centre)
 }
 
 /// Intervals per lane of the rim of a support at which [`Builder::closed_around`] asks whether the rim lies in the

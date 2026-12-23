@@ -1,4 +1,5 @@
-//! The tests of the foot on the curve of the centres of the blend surfaces the build makes, against fine samples.
+//! The tests of the curve of the centres of the blend surfaces the build makes, against their cross sections, and of the
+//! foot on it, against fine samples.
 
 use std::f64::consts::PI;
 
@@ -6,7 +7,7 @@ use pm_geometry::test_support::motion;
 use pm_geometry::*;
 use pm_numerics::*;
 
-use super::tests::{closed_rim, folding, growing, rim_round};
+use super::tests::{box_round, closed_rim, folding, growing, rim_round};
 
 /// The accuracy of the feet compared: the target of the tube distance, which seeks its foot to it.
 const ACCURACY: f64 = pm_numerics::CORRECTOR_TARGET;
@@ -52,6 +53,46 @@ fn points_about(s: &BlendSurface, us: Range) -> Vec<Vec3> {
         }
     }
     out
+}
+
+/// The largest distance of the curve of the centres from the centres of the cross sections over the data of `s`.
+fn off_the_centres(s: &BlendSurface, spine: &Curve) -> f64 {
+    let (u0, u1) = s.data_range();
+    (0..=200)
+        .map(|k| {
+            let u = u0 + (u1 - u0) * f64::from(k) / 200.0;
+            spine.eval(u).dist(s.circle(u).centre)
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn the_curve_of_the_centres_passes_through_the_centre_of_every_cross_section() {
+    for s in [growing(), rim_round(), closed_rim(), folding()] {
+        let spine = s.spine().expect("the centre moves");
+        assert!(matches!(spine, Curve::Nurbs(_)), "no line: {spine:?}");
+        assert!(off_the_centres(&s, &spine) < 1e-12);
+        // It closes where the edge does and ends with the data elsewhere.
+        assert_eq!(spine.period().is_some(), s.is_closed());
+        let (u0, u1) = spine.defined_range(s.data_range().0);
+        assert_eq!((u0, u1), s.data_range());
+        let Surface::Blend(placed) = s.transformed(&motion()) else {
+            unreachable!("a transformed blend stays a blend")
+        };
+        assert!(off_the_centres(&placed, &placed.spine().expect("moved as a whole")) < 1e-12);
+    }
+}
+
+#[test]
+fn the_centres_over_a_straight_edge_between_planes_lie_on_a_line_in_its_parameter() {
+    let s = box_round();
+    let spine = s.spine().expect("a line");
+    assert!(matches!(spine, Curve::Line(_)), "{spine:?}");
+    assert!(off_the_centres(&s, &spine) < 1e-9);
+    let Surface::Blend(placed) = s.transformed(&motion()) else {
+        unreachable!("a transformed blend stays a blend")
+    };
+    assert!(off_the_centres(&placed, &placed.spine().expect("a line")) < 1e-9);
 }
 
 #[test]

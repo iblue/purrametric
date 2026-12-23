@@ -112,7 +112,7 @@ use crate::fit::{FIT_SAMPLES_PER_SPAN, FitPoint};
 use crate::frame::Frame;
 use crate::line2::Line2;
 use crate::normal_cone::NormalCone;
-use crate::nurbs::{Nurbs, NurbsCurve2};
+use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points};
@@ -162,9 +162,9 @@ pub const CARRIED_CONTACT_ACCURACY: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 /// C2 ([`Join`]).
 const CONTACT_JOIN_ORDER: usize = 2;
 
-/// A quintic piece of a curve in a parameter plane: its range in the parameter it was built in, and its Bézier
-/// points.
-type QuinticPiece = (f64, f64, Coefficients<Vec2>);
+/// A quintic piece of a curve along the blend, in a parameter plane or in space: its range in the parameter it was
+/// built in, and its Bézier points.
+type QuinticPiece<P> = (f64, f64, Coefficients<P>);
 
 /// How often a span of the fit of the cross sections is halved at most for a piece of the contact curve on the blend
 /// (`BlendSurface::contact_place_pieces`): 8. The error of a quintic through the value and the first two derivatives
@@ -2412,7 +2412,7 @@ impl BlendSurface {
     /// Where the fit of the cross sections carries the contact points accurately enough, the curves come from the
     /// contact points it carries ([`BlendDefinition::carried_contact`]): on the support the spline of its coordinates
     /// `left` or `right` itself, which the fit of the cross sections fits along with M, X and Y on the same knots, as a
-    /// quintic [`NurbsCurve2`] ([`Self::contact_quintic`]); on the blend a quintic per span of that fit through the
+    /// quintic [`crate::NurbsCurve2`] ([`Self::contact_quintic`]); on the blend a quintic per span of that fit through the
     /// place of that point on the fitted circle and its first two derivatives at the ends of the span
     /// ([`Self::contact_place_quintic`]), C2 as well. Both consist of pieces that follow from the fit over their span
     /// alone: over a longer range the curves have the same pieces and more of them. On a support that is a curve, or
@@ -2610,6 +2610,7 @@ impl BlendSurface {
             }
             Some(vec![(knots[i], knots[i + 1], points)])
         })
+        .map(|curve| PCurve::Nurbs2(Arc::new(curve)))
     }
 
     /// The contact curve with the support `side` in the parameter plane of the blend over [u0, u1], (u, v(u)) with
@@ -2634,11 +2635,11 @@ impl BlendSurface {
             ));
             Some(pieces)
         })?;
-        Some((curve, worst.get()))
+        Some((PCurve::Nurbs2(Arc::new(curve)), worst.get()))
     }
 
-    /// A C2 quintic curve in a parameter plane over [u0, u1] along the blend, put together from pieces that follow
-    /// from the fit of the cross sections span by span ([`NurbsCurve2::from_c2_quintics`]): `pieces_of` gives the
+    /// A C2 quintic curve over [u0, u1] along the blend, in a parameter plane or in space, put together from pieces
+    /// that follow from the fit of the cross sections span by span ([`Nurbs::from_c2_quintics`]): `pieces_of` gives the
     /// pieces over the span i of a chunk, ascending, each with its range in the parameter of the chunk and its Bézier
     /// points, for the chunk moved by `shift` in u, which on a closed edge is that many periods (`turns`). Each piece
     /// is cut to the range; over a period of a closed edge the curve is periodic, wound by `winding` per period.
@@ -2651,13 +2652,13 @@ impl BlendSurface {
     /// # Cost
     /// The chunks over the range, `pieces_of` per span, a cut per piece at an end of the range and the check of the
     /// curve.
-    fn quintic_over(
+    fn quintic_over<P: FitPoint>(
         &self,
         u0: f64,
         u1: f64,
-        winding: Vec2,
-        pieces_of: impl Fn(&SectionFit, usize, f64, f64) -> Option<Vec<QuinticPiece>>,
-    ) -> Option<PCurve> {
+        winding: P,
+        pieces_of: impl Fn(&SectionFit, usize, f64, f64) -> Option<Vec<QuinticPiece<P>>>,
+    ) -> Option<Nurbs<P>> {
         let period = self.definition.t1 - self.definition.t0;
         let closed = self.is_closed() && same_parameter(u1 - u0, period);
         let end = if closed { u0 + period } else { u1 };
@@ -2693,7 +2694,7 @@ impl BlendSurface {
                     {
                         continue;
                     }
-                    let mut cut = [Vec2::ZERO; PIECE_POINTS];
+                    let mut cut = [P::ZERO; PIECE_POINTS];
                     let whole = Segment::polynomial(start, stop, &points);
                     for (slot, p) in cut.iter_mut().zip(whole.subdivided(a, b).hull()) {
                         *slot = p;
@@ -2708,15 +2709,8 @@ impl BlendSurface {
         if pieces.is_empty() || (closed && pieces.len() < 2) {
             return None;
         }
-        NurbsCurve2::from_c2_quintics(&breaks, &pieces, closed.then_some(winding))
-            .ok()
-            .map(|c| {
-                if closed {
-                    PCurve::Nurbs2(Arc::new(c))
-                } else {
-                    ending_with_its_data(c)
-                }
-            })
+        let curve = Nurbs::from_c2_quintics(&breaks, &pieces, closed.then_some(winding)).ok()?;
+        Some(if closed { curve } else { ending_with_its_data(curve) })
     }
 
     /// The place v of the contact point with the support `side` on the fitted circle of a cross section, with the first
@@ -2814,7 +2808,7 @@ impl BlendSurface {
         i: usize,
         shift: f64,
         side: SupportSide,
-    ) -> Option<(Vec<QuinticPiece>, f64)> {
+    ) -> Option<(Vec<QuinticPiece<Vec2>>, f64)> {
         let knots = chunk.spline.breaks();
         let join = |at: f64| -> Option<Join<Vec2>> {
             let [v, rate, second] = self.carried_place(&chunk.spline.derivatives_at(at, CONTACT_JOIN_ORDER), side)?;
@@ -2899,7 +2893,7 @@ impl BlendSurface {
             return Ok((PCurve::Nurbs2(Arc::new(curve)), error));
         }
         let (curve, error) = Nurbs::fit(self.knots(u0, u1), on_blend, on_blend_deviation).map_err(failed)?;
-        Ok((ending_with_its_data(curve), error))
+        Ok((PCurve::Nurbs2(Arc::new(ending_with_its_data(curve))), error))
     }
 
     /// The fits of the contact curve with the support `side` over [u0, u1] (see [`Self::contact_pcurves_with`]): on the
@@ -2946,7 +2940,8 @@ impl BlendSurface {
             let PCurve::Nurbs2(curve) = curve else {
                 unreachable!("a fit in a parameter plane is a NURBS curve");
             };
-            (ending_with_its_data(Arc::unwrap_or_clone(curve)), error)
+            let curve = ending_with_its_data(Arc::unwrap_or_clone(curve));
+            (PCurve::Nurbs2(Arc::new(curve)), error)
         };
         Ok((blend_curve, support_curve, e1, e2))
     }
@@ -4130,10 +4125,10 @@ impl fmt::Debug for BlendSurface {
     }
 }
 
-/// A fitted contact curve that ends where its data end: over the range it was fitted to it is the contact curve, and
+/// A fitted curve along the blend that ends where its data end: over the range it was fitted to it is the curve, and
 /// beyond that range the blend has more of it, not the fit.
-fn ending_with_its_data(curve: NurbsCurve2) -> PCurve {
-    PCurve::Nurbs2(Arc::new(curve.bounded([DomainLimit::EndOfData; 2])))
+fn ending_with_its_data<P: FitPoint>(curve: Nurbs<P>) -> Nurbs<P> {
+    curve.bounded([DomainLimit::EndOfData; 2])
 }
 
 #[cfg(test)]

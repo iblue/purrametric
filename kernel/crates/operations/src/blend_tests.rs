@@ -14,7 +14,8 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    BlendSection, Circle, Curve, CurveEval, Frame, KnotVector, Law, Line, NurbsSurface, Plane, Surface, SurfaceEval,
+    BlendSection, Circle, Curve, CurveEval, Ellipse, Frame, KnotVector, Law, Line, NurbsSurface, Plane, Surface,
+    SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
@@ -29,6 +30,7 @@ use std::collections::BTreeMap;
 use crate::Propagation;
 use crate::blend::{blend, end_in_input};
 use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, prism_at};
+use crate::drafted_tests::length_of;
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
@@ -7016,6 +7018,132 @@ fn rounds_of_a_slanted_corner_give_one_shape_whichever_went_first() {
             "order {n}: one sphere about the ball that touches all three faces"
         );
         assert_valid_with_volume(&mut world, body, value);
+    }
+}
+
+/// The semi-axes of the ellipse of [`ellipse_segment`], along x and y.
+const SEGMENT_AXES: (f64, f64) = (20.0, 12.0);
+
+/// The parameters on that ellipse of the ends of the chord of [`ellipse_segment`], from below to above: the chord leans,
+/// and the corners at its ends are oblique and differ.
+const SEGMENT_ENDS: (f64, f64) = (-1.1, 1.4);
+
+/// The point of the ellipse of [`ellipse_segment`] at the parameter `t`, at the height `z`.
+fn on_the_segment(t: f64, z: f64) -> Vec3 {
+    let (s, c) = sin_cos(t);
+    Vec3::new(SEGMENT_AXES.0 * c, SEGMENT_AXES.1 * s, z)
+}
+
+/// A segment of an ellipse, cut off by a chord, extruded `height` high from z = 0: the rim of its arc is no line and no
+/// circle, and neither is the path of a ball along it.
+fn ellipse_segment(world: &mut World, height: f64) -> BodyId {
+    let (from, to) = SEGMENT_ENDS;
+    let ends = [on_the_segment(from, 0.0), on_the_segment(to, 0.0)];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let outline = [ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Ellipse(Ellipse::new(frame, SEGMENT_AXES.0, SEGMENT_AXES.1)),
+                t0: from,
+                t1: to,
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Circle, 1),
+            },
+            segment(ends[1], ends[0], 2),
+        ],
+        corners: ends.to_vec(),
+    }];
+    let body = extruded(world, 1, 0.0, &outline, height);
+    name_all(world);
+    body
+}
+
+/// The volume of [`ellipse_segment`] with the rounds of `r` at its upper rim and its upright edges. The ball along the
+/// rim runs on the core, the outline moved in by r: the slice at the depth t < r below the top is the core moved out by
+/// ρ = √(r² − (r − t)²) with round corners, of the area A + P·ρ + π·ρ² (Steiner), and below r the core moved out by r.
+/// Over the depth r the mean of ρ is π·r/4 and that of ρ² is 2·r²/3. The core is bounded by the parallel curve
+/// Q(t) = P(t) − r·N(t) of the ellipse between its crossings with the chord moved in, of the speed w − r·a·b/w² for the
+/// speed w of the ellipse, and its area is half the integral of Q × Q′, closed by the chord.
+fn volume_of_the_rounded_segment(height: f64, r: f64) -> f64 {
+    let (a, b) = SEGMENT_AXES;
+    let speed = |t: f64| {
+        let (s, c) = sin_cos(t);
+        sqrt(a * a * s * s + b * b * c * c)
+    };
+    let parallel = |t: f64| {
+        let (s, c) = sin_cos(t);
+        on_the_segment(t, 0.0) - Vec3::new(b * c, a * s, 0.0) * (r / speed(t))
+    };
+    let (from, to) = SEGMENT_ENDS;
+    let (below, above) = (on_the_segment(from, 0.0), on_the_segment(to, 0.0));
+    // Into the segment, to the right of the way up the chord.
+    let inward = (above - below).cross(Vec3::Z).normalized().expect("a chord");
+    let crossing = |outside: f64| {
+        let (mut out, mut inside) = (outside, (from + to) / 2.0);
+        for _ in 0..100 {
+            let middle = (out + inside) / 2.0;
+            if (parallel(middle) - below).dot(inward) < r {
+                out = middle;
+            } else {
+                inside = middle;
+            }
+        }
+        (out + inside) / 2.0
+    };
+    let (t0, t1) = (crossing(from), crossing(to));
+    let core_speed = |t: f64| speed(t) - r * a * b / (speed(t) * speed(t));
+    let (q0, q1) = (parallel(t0), parallel(t1));
+    let perimeter = length_of(core_speed, t0, t1) + q0.dist(q1);
+    let swept = length_of(
+        |t| {
+            let (s, c) = sin_cos(t);
+            let along = Vec3::new(-a * s, b * c, 0.0) * (core_speed(t) / speed(t));
+            parallel(t).cross(along).z
+        },
+        t0,
+        t1,
+    );
+    let area = (swept + q1.cross(q0).z) / 2.0;
+    let below_the_rim = area + perimeter * r + PI * r * r;
+    let along_the_rim = area + perimeter * PI * r / 4.0 + PI * 2.0 * r * r / 3.0;
+    below_the_rim * (height - r) + along_the_rim * r
+}
+
+/// The rounds of a rim along an ellipse, of the chord that cuts it off and of the upright edges between them, in
+/// several orders. Where the ball of an upright edge or of the chord stands still on the round of the arc, it stands on
+/// a round whose path is neither a line nor a circle; the result is the one of all four in one blend, the general case.
+#[test]
+fn rounds_at_the_ends_of_an_elliptic_rim_give_one_shape_whichever_went_first() {
+    let (r, height) = (3.0, 15.0);
+    let (from, to) = SEGMENT_ENDS;
+    let arc = on_the_segment((from + to) / 2.0, height);
+    let chord = (on_the_segment(from, height) + on_the_segment(to, height)) * 0.5;
+    let uprights = [from, to].map(|t| on_the_segment(t, height / 2.0));
+    let [lower, upper] = uprights;
+    let orders: [&[&[Vec3]]; 5] = [
+        &[&[arc, chord, lower, upper]],
+        &[&[arc], &[chord, lower, upper]],
+        // The arc rounded, the chain of an upright edge runs on over the end of that round, the chord and the other one.
+        &[&[arc], &[lower]],
+        &[&[arc, chord], &[lower, upper]],
+        &[&[lower, upper], &[arc]],
+    ];
+    let volume = volume_of_the_rounded_segment(height, r);
+    for (n, steps) in orders.iter().enumerate() {
+        let mut world = World::new();
+        let body = ellipse_segment(&mut world, height);
+        for step in *steps {
+            let edges: Vec<EdgeId> = step.iter().map(|&p| edge_through(&world, body, p)).collect();
+            fillet(&mut world, body, &[(edges, r)]).unwrap_or_else(|e| panic!("order {n}, through {step:?}: {e:?}"));
+            name_all(&mut world);
+        }
+        let spheres = world
+            .body(body)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sphere(_)))
+            .count();
+        assert_eq!(spheres, 2, "order {n}: one ball at either end of the chord");
+        assert_valid_with_volume(&mut world, body, volume);
     }
 }
 

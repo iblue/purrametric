@@ -619,7 +619,7 @@ fn assert_volume_with_fitted_cap(volume: f64, exact: f64, rim: f64, height: f64)
 
 /// The length of the curve over [t0, t1] by the composite Simpson rule over [`SIMPSON_INTERVALS`] intervals of the
 /// speed `speed`, smooth over the range.
-fn length_of(speed: impl Fn(f64) -> f64, t0: f64, t1: f64) -> f64 {
+pub(crate) fn length_of(speed: impl Fn(f64) -> f64, t0: f64, t1: f64) -> f64 {
     integrated(|s| speed(t0 + s), t1 - t0)
 }
 

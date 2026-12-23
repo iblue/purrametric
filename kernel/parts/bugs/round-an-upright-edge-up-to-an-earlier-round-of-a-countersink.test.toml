@@ -1,0 +1,15 @@
+# Checked against the radii beside it: the cubic through the volumes at 0.9, 0.95, 0.98 and 0.99, where the ball rolls on
+# the earlier round, reaches 46486.531701 mm³ at 1, within 0.00002 mm³ of the corner. Two faces fewer than at 0.99.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "An upright edge of a plate rounded with 1, its chain running on over the end of an earlier round of the same radius along the curved rim of a countersink: the ball stands still on that round, and the short edges beside it go into the corner."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 51
+vertices = 30
+genus = 1
+volume = 46486.53168721792
+area = 9504.181698635404
+centroid = [1.0324035955498216, -0.4367152924292854, 19.296411667863513]

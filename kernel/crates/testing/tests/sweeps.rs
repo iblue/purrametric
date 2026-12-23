@@ -2838,14 +2838,23 @@ const START_EDGE_STEP: f64 = 0.25;
 /// few seconds.
 const START_EDGE_GATE_STEP: f64 = 2.0;
 
-/// The smallest radius of the sweeps of [`START_EDGE_FILLET`]: 2.75. Below it [`SECOND_BASE_FILLET`], of r = 2, fails on
-/// a round hardly larger than itself, with Operation.Blend.TooBig up to 2.5. From 2.75 to 3.25 it failed with
-/// Operation.Blend.NotManifold while the cross section through a point of a blend surface was sought in the plane of
-/// the edge, not in that of its circle.
+/// The smallest radius from which the sweeps of [`START_EDGE_FILLET`] run without a gap: 2.75. Below it
+/// [`SECOND_BASE_FILLET`], of r = 2, fails on a round hardly larger than itself, with Operation.Blend.TooBig up to 2.5.
+/// From 2.75 to 3.25 it failed with Operation.Blend.NotManifold while the cross section through a point of a blend
+/// surface was sought in the plane of the edge, not in that of its circle.
 const START_EDGE_SMALLEST: f64 = 2.75;
 
+/// The radius of [`SECOND_BASE_FILLET`], 2: after a [`START_EDGE_FILLET`] of the same radius its ball stands still on that
+/// round, whose path is neither a line nor a circle, and a sphere closes the corner. The volume, 658243.3231, is that of
+/// both rounds in the other order and of the quartic through those at 2.75, 3, 3.5, 4 and 5.
+const START_EDGE_EQUAL: f64 = 2.0;
+
+/// The faces of the body with both rounds of the radius [`START_EDGE_EQUAL`]: the six of the body after
+/// [`START_EDGE_FILLET`], the rounds of [`SECOND_BASE_FILLET`] along two edges and the sphere between them.
+const START_EDGE_EQUAL_FACES: u32 = 9;
+
 /// Radii below [`START_EDGE_SMALLEST`] at which [`SECOND_BASE_FILLET`] fails cleanly, not as a bug.
-const START_EDGE_BELOW: [f64; 3] = [1.0, 2.0, 2.5];
+const START_EDGE_BELOW: [f64; 2] = [1.0, 2.5];
 
 /// The radii of [`START_EDGE_FILLET`] between which the strip it leaves of the start face of the second segment is
 /// narrower than [`SECOND_BASE_FILLET`]: from 41 to 42.5. Below them a strip of the start face is left along which
@@ -2863,9 +2872,9 @@ const START_EDGE_LARGEST: f64 = 100.0;
 /// start face is gone.
 const START_EDGE_FACES: (u32, u32, u32) = (11, 9, 8);
 
-/// Sweeps [`START_EDGE_FILLET`] at [`START_EDGE_SMALLEST`], in steps of `step` above it up to [`START_EDGE_LARGEST`]
-/// and at the two ends of [`START_EDGE_NARROW_STRIP`], with [`SECOND_BASE_FILLET`] after it: both build at every radius
-/// with a falling volume and the faces of [`START_EDGE_FACES`], and [`SECOND_BASE_FILLET`] fails cleanly at the radii of
+/// Sweeps [`START_EDGE_FILLET`] at [`START_EDGE_EQUAL`] and [`START_EDGE_SMALLEST`], in steps of `step` above it up to
+/// [`START_EDGE_LARGEST`] and at the two ends of [`START_EDGE_NARROW_STRIP`], with [`SECOND_BASE_FILLET`] after it: both
+/// build at every radius with a falling volume and the faces of [`START_EDGE_FACES`] ([`START_EDGE_EQUAL_FACES`]), and [`SECOND_BASE_FILLET`] fails cleanly at the radii of
 /// [`START_EDGE_BELOW`].
 fn sweep_start_edge(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
@@ -2877,7 +2886,7 @@ fn sweep_start_edge(step: f64) {
     let above = radii(step, START_EDGE_LARGEST)
         .into_iter()
         .filter(|&r| r > START_EDGE_SMALLEST + half && apart(r, narrow_from) && apart(r, narrow_to));
-    let mut swept: Vec<f64> = [START_EDGE_SMALLEST, narrow_from, narrow_to]
+    let mut swept: Vec<f64> = [START_EDGE_EQUAL, START_EDGE_SMALLEST, narrow_from, narrow_to]
         .into_iter()
         .chain(above)
         .collect();
@@ -2888,7 +2897,9 @@ fn sweep_start_edge(step: f64) {
     assert_builds_following(&points, 1, Volume::Falls);
     let (below, within, above) = START_EDGE_FACES;
     assert_faces(&points, |r| {
-        if r < narrow_from - half {
+        if r < START_EDGE_SMALLEST - half {
+            START_EDGE_EQUAL_FACES
+        } else if r < narrow_from - half {
             below
         } else if r < narrow_to + half {
             within

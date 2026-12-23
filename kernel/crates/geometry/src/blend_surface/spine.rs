@@ -1,6 +1,6 @@
-//! The place on the curve M of the centres of the circles of a blend surface nearest to a point
-//! ([`BlendSurface::spine_foot`]), the foot of the distance from M by which a blend of constant radius enters a search
-//! as a signed distance of space ([`BlendSurface::tube_distance`]).
+//! The curve M of the centres of the circles of a blend surface: as a curve in space ([`BlendSurface::spine`]), and its
+//! place nearest to a point ([`BlendSurface::spine_foot`]), the foot of the distance from M by which a blend of constant
+//! radius enters a search as a signed distance of space ([`BlendSurface::tube_distance`]).
 //!
 //! Over a span of the fit M is a quintic polynomial in u with its Bézier points B₀ … B₅, so the squared distance
 //! s(u) = |M(u) − q|² from a point q is a polynomial of degree ten, whose Bernstein coefficients over the span follow
@@ -11,16 +11,20 @@
 //! and needs no evaluation of the cross sections but at the foot found.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use pm_numerics::{
-    LowerBound, Range, Roots, UpperBound, Vec3, bernstein_split_left, bernstein_split_right, bernstein_value_and_slope,
-    compare_exact, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    Comparison, LINEAR_RESOLUTION, LowerBound, Range, Roots, UpperBound, Vec3, bernstein_split_left,
+    bernstein_split_right, bernstein_value_and_slope, classify, compare_exact, equal_exact, larger_exact,
+    largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
 use super::nearest::{SpanIndex, reach_length};
 use super::{BlendSurface, SectionCircle};
 use crate::approximation::UNDERFLOW;
 use crate::bernstein::derivative_coefficient_ranges;
+use crate::curve::Curve;
+use crate::line::Line;
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS, squared_norm_coefficients};
 
 /// The roundings of a Bernstein coefficient of the squared distance of a point from the Bézier points of the centres
@@ -57,6 +61,62 @@ struct Foot {
 }
 
 impl BlendSurface {
+    /// The curve M of the centres of the circles in the world, with the parameter u: the line of the centres where the
+    /// edge is a line and they keep to it, otherwise the quintic pieces of the fit put together, exact on the fit,
+    /// which end where the data end ([`BlendSurface::data_range`]) or close over the period of a closed edge. Empty
+    /// where the pieces make no regular curve, as where the centre stands still.
+    ///
+    /// For a round of constant radius this is the path of the centre of its ball.
+    ///
+    /// # Cost
+    /// O(1) for a line: two evaluations of the circles. Otherwise a conversion to Bézier points per piece of the data
+    /// and the check of the curve.
+    ///
+    /// # Examples
+    /// ```
+    /// # fn inspect(round: &pm_geometry::BlendSurface) {
+    /// use pm_geometry::CurveEval;
+    ///
+    /// let spine = round.spine().expect("the ball rolls");
+    /// let (u0, u1) = round.data_range();
+    /// let middle = (u0 + u1) / 2.0;
+    /// assert!(spine.eval(middle).dist(round.circle(middle).centre) < 1e-12);
+    /// # }
+    /// ```
+    pub fn spine(&self) -> Option<Curve> {
+        if let Some(line) = self.line_of_centres() {
+            return Some(Curve::Line(line));
+        }
+        let (u0, u1) = self.data_range();
+        let spine = self.quintic_over(u0, u1, Vec3::ZERO, |chunk, i, _, _| {
+            let breaks = chunk.shape.breaks();
+            let points = chunk.shape.bezier(i).map(|p| self.placement.apply_point(p.centre));
+            Some(vec![(breaks[i], breaks[i + 1], points)])
+        })?;
+        Some(Curve::Nurbs(Arc::new(spine)))
+    }
+
+    /// The line of the centres of the circles over a straight edge, with its parameter; empty where the edge is no line
+    /// or the centres leave the line within the range of the edge.
+    ///
+    /// # Cost
+    /// O(1): two evaluations of the circles.
+    fn line_of_centres(&self) -> Option<Line> {
+        let Curve::Line(edge) = self.edge() else {
+            return None;
+        };
+        // The edge lies in the space of the definition and the circles in the world: its direction is placed as they
+        // are, and the placement, a rigid motion, keeps its parameter.
+        let direction = self.placement.apply_direction(edge.direction());
+        let (u0, u1) = self.range();
+        let centre = self.circle(u0).centre;
+        let off_the_line = self.circle((u0 + u1) / 2.0).centre - centre;
+        match classify(off_the_line.perpendicular_to(direction).length(), LINEAR_RESOLUTION) {
+            Comparison::Within => Some(Line::new(centre - direction * u0, direction)),
+            Comparison::Less | Comparison::Greater => None,
+        }
+    }
+
     /// The place u over the range `us` where the centre M(u) of the circle of the cross section lies nearest to `p`,
     /// and that distance, exact on the fit (see the module).
     ///
