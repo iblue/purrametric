@@ -216,16 +216,18 @@ A guide ends at a Vertex. A contact Curve can exit its support at a separate Poi
 
 ## A chain that ends where the Edges go on
 
-An Edge can continue tangentially beyond the end of its chain because the selection leaves the next Edge out: the arc at the corner of a plate, rounded without the straight Edges beside it. The Face on one side then ends at a smooth Edge, and the ball rolls on over it onto the next Face. The search for a cap beyond the end usually finds one. Otherwise the choice of the selection decides: the chain ends where its Edge ends.
+An Edge can continue tangentially beyond the end of its chain because the selection leaves the next Edge out: the arc at the corner of a plate, rounded without the straight Edges beside it. The Face on one side then ends at a smooth Edge, and over it the ball would only roll on along the Edge left out. The choice of the selection decides: the chain ends where its Edge ends, and no contact changes its Face there or past it.
 
 | At the open end | End |
 |---|---|
-| A cap exists beyond the end | The strip runs on to the cap. |
-| No cap, the next Edge continues tangentially and was left out, and the strip has a piece wholly beyond the end | Build the strip again without a change of support past the end. Close it at the cross section of the end with a flat end Face. |
-| As before, but the end Face cannot be built either | Refuse with the failure of the first search, `NoCap`. |
+| A Face at the Vertex caps the strip, with its contacts on the Faces of the last Edge | The strip runs on to the cap. |
+| No cap, and the next Edge continues tangentially and was left out | A flat end Face at the cross section of the end. |
+| As before, but the end Face cannot be built | Refuse with the failure of the search for a cap, `NoCap`. |
 | No cap, and the next Edge was refused or does not continue tangentially | Refuse, or use one of the other ends described here. |
 
-The [corner arcs of a plate](../kernel/parts/bugs/round-and-chamfer-of-a-corner-arc-without-the-edges-beside-it.test.toml) show both a round and a chamfer that end this way.
+A contact that leaves its Face across the smooth Edge at the end does so on its own Curve, a rounding away from the Vertex. The crossing counts as at the end where the blended Edge covers no more from there to the Vertex than the tolerances of the Vertex and of the contact together. Taken before the end, it would leave a strip of that length on the next Face, on which no end can stand.
+
+The [corner arcs of a plate](../kernel/parts/bugs/round-and-chamfer-of-a-corner-arc-without-the-edges-beside-it.test.toml) show both a round and a chamfer that end this way, and the [rim of a hole through a concave round](../kernel/parts/bugs/round-the-rim-of-a-hole-in-a-round-without-the-edges-that-go-on.test.toml) a round between two smooth Edges.
 
 ## A rim that leaves the Vertex obliquely
 

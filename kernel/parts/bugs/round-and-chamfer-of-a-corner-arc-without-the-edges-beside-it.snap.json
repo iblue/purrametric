@@ -68,38 +68,31 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 231,
-        "Classifications": 67,
-        "CurveEvaluations": 4473,
+        "Classifications": 33,
+        "CurveEvaluations": 2410,
         "CurveSurfaceIntersections": 74,
-        "Fits": 15,
         "LeafCopies": 22,
-        "MatrixRounds": 204,
-        "NewtonSolves": 474,
-        "NewtonSteps": 180,
-        "Projections": 892,
-        "RootSteps": 92,
-        "SurfaceEvaluations": 3039,
+        "NewtonSolves": 12,
+        "Projections": 719,
+        "RootSteps": 86,
+        "SurfaceEvaluations": 643,
         "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Chamfer 1",
       "counters": {
-        "BlendSections": 159,
-        "Classifications": 59,
-        "CurveEvaluations": 4143,
+        "Classifications": 35,
+        "CurveEvaluations": 2774,
         "CurveSurfaceIntersections": 118,
-        "Fits": 15,
         "IsolationParts": 708,
         "LeafCopies": 30,
         "MarchingSteps": 32,
-        "MatrixRounds": 111,
-        "NewtonSolves": 396,
-        "NewtonSteps": 208,
-        "Projections": 882,
-        "RootSteps": 202,
-        "SurfaceEvaluations": 2336,
+        "NewtonSolves": 78,
+        "NewtonSteps": 79,
+        "Projections": 738,
+        "RootSteps": 196,
+        "SurfaceEvaluations": 938,
         "SurfaceIntersections": 4
       }
     }

@@ -1,0 +1,16 @@
+# Checked against the round of the whole chain, which takes away 12.118376 mm³ in five parts: this rim, 2.920565;
+# the two arcs farther out, 0.734228 each; and between them the straight edges of 14.5 each between the plane and the
+# hole, whose cross section between the plane, the circle of 2.5 and the ball has a closed form, 7.729355 for both.
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The rim of a hole that leaves a plate through a concave round of its underside, rounded with 2 without propagation: at both ends of the rim the edge goes on tangentially between the hole and the plane, and the contact leaves the concave round across the smooth edge a rounding before the vertex. The round ends there with a flat end face."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 68
+vertices = 44
+genus = 1
+volume = 8894.625536684782
+area = 10090.848975565763
+centroid = [0.5288758464509952, 0.0000000000002698049750657801, 14.276890060397495]
