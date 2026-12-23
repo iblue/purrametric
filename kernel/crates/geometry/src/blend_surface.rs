@@ -115,6 +115,7 @@ use crate::normal_cone::NormalCone;
 use crate::nurbs::Nurbs;
 use crate::pcurve::PCurve;
 use crate::periodic::{ANGLE_SPAN, angle_spans, periods_between, periods_from, periods_up_to, representative_from};
+use crate::piece_memo::PieceMemo;
 use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, hermite_points};
 use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_of_spans, seams_in};
 use crate::surface::{Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, Surface};
@@ -1187,13 +1188,16 @@ type RegionKey = [i64; 4];
 /// [`BlendSurface::kept`] and [`BlendSurface::tube_side`], which build a value only from the surface and the region.
 ///
 /// # Cost
-/// Per region kept its key and value in a map node, about a hundred bytes; three maps and a number per placed surface.
+/// Per region kept its key and value in a map node, about a hundred bytes; three maps and a number per placed surface,
+/// and the memo of the pieces ([`PieceMemo`]).
 #[derive(Default)]
 struct PlacedValues {
     boxes: KeyedCache<RegionKey, Box3>,
     cones: KeyedCache<RegionKey, NormalCone>,
     derivatives: KeyedCache<RegionKey, Option<Vec2>>,
     side: Cache<f64>,
+    /// What the searches asked of the surface piece by piece, within one span as well ([`BlendSurface::piece_memo`]).
+    pieces: PieceMemo,
 }
 
 /// The limit of the cross section at a run-out, where the system of the cross section is singular.
@@ -3468,6 +3472,14 @@ impl BlendSurface {
         (a + shift, b + shift)
     }
 
+    /// The memo of the pieces the searches asked for, shared by the clones of the surface with its placement.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn piece_memo(&self) -> &PieceMemo {
+        &self.placed.pieces
+    }
+
     /// The value of `cache` for `region`, built by `build` on first use, where the region reaches beyond the span of
     /// the fit in u at its start ([`PlacedValues`]); otherwise `build` itself.
     ///
@@ -4157,7 +4169,7 @@ mod tests {
 
     use super::*;
     use crate::bernstein::Segment;
-    use crate::eval::{NoRegion, PCurveEval};
+    use crate::eval::{NoRegion, PCurveEval, each_enclosure};
     use crate::test_support::blend_fixtures as fixtures;
     use crate::test_support::*;
     use pm_numerics::{cos, parameter_resolution_at, sin, sin_cos};
@@ -4614,6 +4626,30 @@ mod tests {
             fixtures::growing(),
             fixtures::hole_rim(),
         ])
+    }
+
+    #[test]
+    fn a_blend_keeps_its_pieces_for_its_placement() {
+        for (blend, us) in moving_blends() {
+            let surface = Surface::Blend(Arc::new(blend.clone()));
+            let moved = Surface::Blend(Arc::new(BlendSurface {
+                placement: motion(),
+                placed: Arc::new(PlacedValues::default()),
+                ..blend.clone()
+            }));
+            let piece = Box2::new(Vec2::new(us[0], 0.2), Vec2::new((us[0] + us[1]) / 2.0, 0.4));
+            let first = surface.kept_approximation(piece);
+            let again = Surface::Blend(Arc::new(blend)).kept_approximation(piece);
+            match (&first, &again) {
+                (Some(first), Some(again)) => assert!(Arc::ptr_eq(first, again), "a clone shares the pieces"),
+                (first, again) => assert_eq!(first.is_some(), again.is_some()),
+            }
+            let enclosures = surface.first_order_enclosures(piece);
+            assert_eq!(enclosures, surface.first_order_enclosures(piece), "asked again");
+            assert_eq!(enclosures, each_enclosure(&surface, piece), "as without the memo");
+            // The same surface elsewhere is another one to the searches.
+            assert_ne!(enclosures.space, moved.first_order_enclosures(piece).space);
+        }
     }
 
     #[test]

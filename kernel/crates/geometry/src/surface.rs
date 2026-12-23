@@ -843,7 +843,7 @@ impl Surface {
 
     /// The memo of what the searches and projections asked of this surface, piece by piece and range by range, for the
     /// types the searches take by subdivision and that have enclosures costly enough to keep: a NURBS, a sweep, a loft,
-    /// a guided loft and an offset surface.
+    /// a guided loft, an offset surface and a blend.
     ///
     /// # Cost
     /// O(1).
@@ -854,13 +854,13 @@ impl Surface {
             Surface::Loft(s) => Some(&s.memo),
             Surface::GuidedLoft(s) => Some(&s.memo),
             Surface::Offset(s) => Some(s.memo.as_ref()),
+            Surface::Blend(s) => Some(s.piece_memo()),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
-            | Surface::Extrusion(_)
-            | Surface::Blend(_) => None,
+            | Surface::Extrusion(_) => None,
         }
     }
 

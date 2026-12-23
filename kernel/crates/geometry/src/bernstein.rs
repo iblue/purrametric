@@ -1806,8 +1806,8 @@ pub struct Patch {
     pub(crate) rational: bool,
 }
 
-/// The projected points H / w of the coefficients `points` with their `weights`; the points as they stand where there are
-/// none.
+/// The projected points H / w of the coefficients `points` with their `weights`; the points as they stand where there
+/// are none.
 fn projected<'a>(points: &'a [Vec3], weights: Option<&'a [f64]>) -> impl Iterator<Item = Vec3> + Clone + 'a {
     points.iter().enumerate().map(move |(k, &point)| match weights {
         Some(weights) => point * (1.0 / weights[k]),
