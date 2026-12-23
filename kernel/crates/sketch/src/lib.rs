@@ -129,6 +129,9 @@ mod spline_tests;
 #[cfg(test)]
 mod text_tests;
 
+#[cfg(test)]
+mod trim_tests;
+
 pub use analysis::SketchAnalysis;
 pub use bridge::{BridgeContact, BridgeEnd};
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};

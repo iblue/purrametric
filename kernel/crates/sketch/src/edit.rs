@@ -485,7 +485,9 @@ impl Sketch {
 
     /// Cuts the entity at its intersections with every other entity and with itself and deletes the piece nearest to
     /// `pick`; what stays keeps its shape. The new ends get `PointOnCurve` on the entity that cuts there, if it takes
-    /// that constraint.
+    /// that constraint. An end that is cut off and stays, because a constraint is on it or it is held where it is, gets
+    /// `PointOnCurve` on the piece that is left, if that takes it, so that what held the entity through it holds the
+    /// piece; an end that only another entity ends on is let go.
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] for a point entity or a text; [`SketchError::Derived`] for an entity of a
