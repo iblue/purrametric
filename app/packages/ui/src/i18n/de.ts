@@ -1485,7 +1485,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende anklicken, das verlängert werden soll, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
-    'Eine Kurve nahe dem Ende anklicken, an dem die Brücke beginnt, dann eine Kurve nahe dem Ende, zu dem sie führt. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
+    'Anklicken, wo die Brücke eine Kurve verlässt, an ihrem Ende oder unterwegs, dann, wo sie auf eine andere Kurve trifft. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',

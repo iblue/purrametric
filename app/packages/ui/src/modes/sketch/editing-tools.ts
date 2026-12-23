@@ -300,6 +300,15 @@ function pickTool(
     preview: () => NO_PREVIEW,
     anchor: () => null,
     marksSnap: () => false,
+    prefers: (_, lookup) => changeable(takes, lookup),
+  };
+}
+
+/** Which curves are the user's own, so that a tool can change them, of the kinds it `takes`. */
+function changeable(takes: (geometry: ViewGeometry) => boolean, lookup: SketchLookup): (curve: NameId) => boolean {
+  return (curve) => {
+    const geometry = lookup.entity(curve)?.geometry;
+    return geometry !== undefined && takes(geometry) && !isFixed(curve, lookup);
   };
 }
 
@@ -376,6 +385,7 @@ export const SPLIT_TOOL: SketchTool<SplitState> = {
   preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ splits }) => splits,
+  prefers: (_, lookup) => changeable(hasTwoEnds, lookup),
 };
 
 /** The batch that rounds the corner `point` with the radius of the context. */
@@ -546,12 +556,14 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
+  // The curve to extend to may be any.
+  prefers: ({ picked }, lookup) => (picked === null ? changeable(isExtendable, lookup) : null),
   revised: (state, lookup) =>
     state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
 };
 
 /**
- * Where a bridge touches a curve of the sketch with two ends, as found on its turn (see `Seen`): at an end point, or
+ * Where a bridge touches a curve with two ends, of the sketch or of the model before it, as found on its turn (see `Seen`): at an end point, or
  * inside it at a place the kernel holds at its fraction of the curve, where it is seen.
  */
 export interface BridgeTouch {
@@ -574,7 +586,8 @@ const NO_BRIDGE: BridgeState = { first: null, second: null };
 
 /**
  * The contact the pointer means: at a point of the sketch the end of the only curve with two ends that ends there (see
- * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it. None for anything else.
+ * `pickedEnd`); on such a curve elsewhere the place it is hit, inside it, also on an edge or a curve of the model before the
+ * sketch, which the kernel takes in. None for anything else.
  */
 function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | null {
   if (hit?.kind === 'point') {
@@ -585,7 +598,8 @@ function touched(hit: SketchHit | null, lookup: SketchLookup): BridgeTouch | nul
     return null;
   }
   const geometry = lookup.entity(hit.name)?.geometry;
-  return geometry && hasTwoEnds(geometry)
+  const outside = lookup.outside(hit.name);
+  return (geometry && hasTwoEnds(geometry)) || (outside && 'closed' in outside && !outside.closed)
     ? { entity: hit.name, turn: hit.turn, contact: { type: 'near', at: hit.position } }
     : null;
 }
@@ -686,7 +700,8 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
       : NO_PREVIEW,
   anchor: () => null,
   marksSnap: () => false,
-  revised: (state, lookup) => (state.first && lookup.entity(state.first.entity) ? state : NO_BRIDGE),
+  revised: (state, lookup) =>
+    state.first && (lookup.entity(state.first.entity) || lookup.outside(state.first.entity)) ? state : NO_BRIDGE,
 };
 
 /** The state of the dimension tool. */

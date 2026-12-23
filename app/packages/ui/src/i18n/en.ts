@@ -1437,7 +1437,7 @@ export const en = {
     'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
-    'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+    'Click where the bridge leaves a curve, at its end or along it, then where it meets another curve. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',

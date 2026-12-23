@@ -806,6 +806,19 @@ describe('hitTest', () => {
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch, planeModel)).toEqual({ kind: 'point', name: 1, turn: 0 });
   });
 
+  it('takes a curve the click prefers before a nearer one, and the nearest where none of those is in reach', () => {
+    const [own, taken] = [
+      { ...ROW, name: 71 },
+      { ...ROW, name: 70, screen: ROW.screen.map((p) => p && { x: p.x, y: p.y + 2 }) },
+    ];
+    const both: ScreenIndex = { ...EMPTY_INDEX, curves: [own, taken] };
+    const at = { x: 30, y: 42 };
+    const hitOf = (index: ScreenIndex) => hitTest(at, index, toSketch, undefined, (name) => name === 71);
+    expect(hitTest(at, both, toSketch)).toMatchObject({ kind: 'curve', name: 70 });
+    expect(hitOf(both)).toMatchObject({ kind: 'curve', name: 71 });
+    expect(hitOf({ ...both, curves: [taken] })).toMatchObject({ kind: 'curve', name: 70 });
+  });
+
   it('finds labels before points and points before curves', () => {
     expect(hitTest({ x: 70, y: -25 }, INDEX, toSketch)).toEqual({ kind: 'label', constraint: 13 });
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch)).toEqual({ kind: 'point', name: 1, turn: 0 });

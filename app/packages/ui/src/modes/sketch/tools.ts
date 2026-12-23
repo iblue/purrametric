@@ -259,6 +259,11 @@ export interface SketchTool<S> {
   marksSnap?(state: S): boolean;
   /** What the pointer can snap to now; everything if not given. */
   snapScope?(state: S): SnapScope;
+  /**
+   * Which curves of the sketch a click means now where several lie in its reach: those the tool can work on. The nearest,
+   * whatever it is, if not given or none is in reach, so that a click on another one says why it is refused.
+   */
+  prefers?(state: S, lookup: SketchLookup): ((curve: NameId) => boolean) | null;
   /** The positions placed already that a click on them means again (see `SnapOptions.placed`); none if not given. */
   placed?(state: S): readonly SketchPosition[];
   /**
@@ -288,6 +293,8 @@ export interface ToolInstance {
   marksSnap(): boolean;
   /** See `SketchTool.snapScope`. */
   snapScope(): SnapScope;
+  /** See `SketchTool.prefers`. */
+  prefers(lookup: SketchLookup): ((curve: NameId) => boolean) | null;
   /** See `SketchTool.placed`. */
   placed(): readonly SketchPosition[];
   /** Takes over a change of the history of the sketch that no batch of the tool made (see `SketchTool.revised`). */
@@ -323,6 +330,7 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
     excluded: (lookup) => tool.excluded?.(state, lookup) ?? NOTHING_EXCLUDED,
     marksSnap: () => tool.marksSnap?.(state) ?? true,
     snapScope: () => tool.snapScope?.(state) ?? WHOLE_SCOPE,
+    prefers: (lookup) => tool.prefers?.(state, lookup) ?? null,
     placed: () => tool.placed?.(state) ?? [],
     revise(lookup) {
       state = tool.revised?.(state, lookup) ?? state;

@@ -58,6 +58,7 @@ import {
   type ToolContext,
   type ToolEffect,
   type ToolEvent,
+  type ToolInstance,
 } from './tools';
 
 /** The text the text tool places. */
@@ -1186,6 +1187,31 @@ function bridgeContext(): ToolContext {
   };
 }
 
+/** Which of a line of the user, a line taken from the model, a circle and an arc a click with the tool means. */
+function preferredBy(tool: ToolInstance): readonly number[] {
+  const entities = TEST_SKETCH.entities.map((entity) => (entity.name === 4 ? { ...entity, derivation: 90 } : entity));
+  const prefers = tool.prefers(lookupSketch({ ...TEST_SKETCH, entities }));
+  return [LINE_1, 4, 6, 8].filter((entity) => prefers?.(entity) === true);
+}
+
+describe('the tools that change a curve', () => {
+  it('prefer the curves of the user of the kinds they take to those of the model', () => {
+    expect(preferredBy(instantiate(TRIM_TOOL))).toEqual([LINE_1, 6, 8]);
+    expect(preferredBy(instantiate(SPLIT_TOOL))).toEqual([LINE_1, 8]);
+    const extending = instantiate(EXTEND_TOOL);
+    expect(preferredBy(extending)).toEqual([LINE_1, 8]);
+    // Once the end is picked, the curve to extend to may be any.
+    extending.handle(onLine(free(9, 0)), context());
+    expect(extending.prefers(TEST_LOOKUP)).toBeNull();
+    expect(instantiate(DIMENSION_TOOL).prefers(TEST_LOOKUP)).toBeNull();
+  });
+});
+
+/** A click on an edge of the model at (30, 4). */
+function onEdge(edge: number): ToolEvent {
+  return event('down', free(30, 4), { kind: 'curve', name: edge, turn: 0, position: [30, 4, 0] });
+}
+
 describe('BRIDGE_TOOL', () => {
   it('bridges two end points with the continuity and the tension of the page', () => {
     const { effects } = run(BRIDGE_TOOL, [at(2, 10, 0), at(3, 0, 5)], bridgeContext());
@@ -1208,6 +1234,13 @@ describe('BRIDGE_TOOL', () => {
     ]);
   });
 
+  it('touches an edge of the model where a click hits it, but no full circle', () => {
+    expect(batch(run(BRIDGE_TOOL, [at(2, 10, 0), onEdge(MODEL.line)], modelContext()).effects)).toEqual([
+      { type: 'bridge', ends: [endAt(LINE_1, 2, 'G1', 1), inside(MODEL.line, [30, 4, 0], false, 'G1', 1)] },
+    ]);
+    expect(batches(run(BRIDGE_TOOL, [at(2, 10, 0), onEdge(MODEL.circle)], modelContext()).effects)).toEqual([]);
+  });
+
   it('picks an end by its point where only one curve with ends ends there, and nothing on a circle', () => {
     const arcEnd = event('down', free(28, 0), point(12));
     expect(batch(run(BRIDGE_TOOL, [arcEnd, at(2, 10, 0)]).effects)).toEqual([
@@ -1221,10 +1254,8 @@ describe('BRIDGE_TOOL', () => {
     });
     const tools = { ...context(), lookup: shared };
     expect(run(BRIDGE_TOOL, [at(2, 10, 0)], tools).instance.preview(null)).toEqual(NO_PREVIEW);
-    for (const hit of [curve(6), curve(MODEL.line)]) {
-      const { instance } = run(BRIDGE_TOOL, [event('down', free(20, 3), hit)], modelContext());
-      expect(instance.preview(null)).toEqual(NO_PREVIEW);
-    }
+    const { instance } = run(BRIDGE_TOOL, [event('down', free(20, 3), curve(6))], modelContext());
+    expect(instance.preview(null)).toEqual(NO_PREVIEW);
   });
 
   it('refuses a second pick of the same end, and takes the other end of the same curve', () => {
