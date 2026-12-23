@@ -214,7 +214,7 @@ button {
   gap: 3px;
   flex: none;
   width: var(--cm-button-width);
-  padding: 5px 4px 4px;
+  padding: 5px 1px 4px;
   border: 1px solid transparent;
   border-radius: 5px;
   background: none;

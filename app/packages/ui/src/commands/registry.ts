@@ -445,6 +445,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     id: 'construction',
     icon: 'construction',
     label: 'command.construction',
+    searchLabel: 'search.construction',
     tip: 'tip.construction',
     shortcut: key('g'),
     enabled: inSketch,
