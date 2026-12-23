@@ -179,6 +179,24 @@ Where one side of the chain has a hollow more tightly curved than the ball acros
 
 On the paw of the ankle the floor in front of the cylinder dips to a groove between two toes. A ball of 2.43 mm still touches the bottom of the groove. At 2.45 mm it lies 0.06 µm deep in both flanks when it touches the bottom, and at 2.5 mm it rests on them 0.94 mm apart, 2 µm above the bottom. The round builds up to 2.4 mm, and from 2.45 mm it fails with `TooBig` on the Edge in front.
 
+## A corner beyond a narrow wall
+
+Three rounds meet at a Vertex, and one of the Faces there is narrower than the radius and continues tangentially across a smooth Edge. The ball that touches the three Faces at the Vertex then touches the narrow one outside its boundary. The [corner](../kernel/crates/operations/src/blend/trace/advance.rs) moves on: where the ball leaves a Face over a smooth Edge, the Face beyond takes its place and the ball is sought again, until every touch lies inside its Face. A Face left is never entered again, so the walk ends after at most as many steps as there are Faces.
+
+| The Edge of a round at the corner | Then |
+|---|---|
+| Runs up to the Edge crossed, and its chain goes on there on the Face beyond | The corner takes the Edge whole. The next Edge of the chain ends at the corner. |
+| Runs up to the Edge crossed, and its chain ends there | The corner takes the Edge whole and gets a flat end Face in the plane through the centre of the ball and its two touches, across the Edge that continues. |
+| As before, and the ball touches the Edge crossed | The flat end Face stands at the end of the chain, along the Edge crossed. |
+| Runs beside the Edge crossed | Its round is built on the Face beyond over the whole Edge and passes the narrow one. |
+| Runs beside the Edge crossed, and the ball touches that Edge | Its round stays on the narrow Face, whose far Edge is its contact. The ball touches both Faces there. |
+
+The corner does not move, and the Fillet is refused with `CornerFailed`, where the ball would have to come back to a Face it left, where the blend may not go over the smooth Edge, where a second side would need a flat end Face, and where a round cannot be built on the Face reached. Only corners of three rounds of one constant radius move.
+
+An open end of a round that passes a narrow Face has its flat end Face on more than one Face of that side. Its border then follows every Face from the Vertex to the contact, one Curve per Face, with a corner on each smooth Edge between them.
+
+The checks are boxes with a wall divided into two coplanar Faces, at radii below, at and above the width of the first: the rounded box must have the volume of the undivided one. The part tests take the [frame of the report](../kernel/parts/bugs/round-a-corner-wider-than-a-wall-that-a-cylinder-continues.test.toml), where a cylinder continues the wall, [without the Edges that go on](../kernel/parts/bugs/round-a-corner-wider-than-a-wall-without-the-edge-that-goes-on.test.toml), with [the radius equal to the width](../kernel/parts/bugs/round-a-corner-as-wide-as-a-wall-that-a-cylinder-continues.test.toml) and for [the upright Edge alone](../kernel/parts/bugs/round-an-upright-edge-wider-than-the-wall-beside-it.test.toml).
+
 ## Contact paths that meet on an intermediate wall
 
 An Edge can end at the tip of a third Face. Both incoming strips can then move onto the third Face before they reach the Vertex. Once both contacts run over the same pair of supports, the strips can overlap. Continuing each strip independently past the other strip's change of support duplicates the shared band. Both an equal-setback chamfer and a constant-radius Fillet can reach this configuration.

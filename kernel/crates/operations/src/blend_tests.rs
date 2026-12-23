@@ -139,7 +139,7 @@ pub(crate) fn fillet(
 }
 
 /// [`fillet`] with `options`.
-fn fillet_with(
+pub(crate) fn fillet_with(
     world: &mut World,
     body: BodyId,
     chains: &[(Vec<EdgeId>, f64)],

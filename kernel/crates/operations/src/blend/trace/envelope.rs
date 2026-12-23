@@ -143,6 +143,7 @@ impl SphereCorner {
             touches,
             inherited: None,
             vanished: Vec::new(),
+            flat: None,
         }))
     }
 

@@ -1,0 +1,16 @@
+# Checked by hand: the frame holds 236455.727977 mm³. With A = 0.076830 mm² the cross section of what the upright round
+# takes away, A · 6.9 goes there, (1 − π/4) · 0.36 · 41.650758 along the top, and in the corner the area between the walls
+# and the two radii of the ball to its touches on them times 0.6, less the sector of the ball between those, θ · 0.6³ / 3
+# with θ the angle of the radii.
+description = "The corner of a frame between its top and two walls, one of them 0.5 wide and continued tangentially by a cylinder of the radius 6, rounded with 0.6 without the edges that go on tangentially: the ball of the corner touches the cylinder and ends at a flat face across the edge that goes on."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 69
+vertices = 45
+genus = 0
+volume = 236451.87795279713
+area = 29498.908900420814
+centroid = [0.08172523160063515, 0.04810543727961292, 15.690609942275275]
