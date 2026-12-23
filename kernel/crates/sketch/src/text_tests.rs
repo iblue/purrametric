@@ -47,7 +47,7 @@ fn every_closed_contour_of_a_text_bounds_a_region_named_by_its_strokes() {
     assert_eq!(first.bounds.len(), 4);
     // A TrueType contour runs clockwise around its area: the region lies to the right of its strokes.
     assert!(first.bounds.iter().all(|b| b.side == RegionSide::Right));
-    assert!((first.loops[0].signed_area() - 35.0).abs() < 1e-9);
+    assert!((first.loops[0].signed_area().expect("converges") - 35.0).abs() < 1e-9);
 }
 
 #[test]
@@ -57,7 +57,10 @@ fn a_line_through_a_text_cuts_its_strokes() {
     let (s, _) = build(&edits);
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 2, "the line halves the square");
-    let mut areas: Vec<f64> = regions.iter().map(|r| r.loops[0].signed_area()).collect();
+    let mut areas: Vec<f64> = regions
+        .iter()
+        .map(|r| r.loops[0].signed_area().expect("converges"))
+        .collect();
     areas.sort_by(f64::total_cmp);
     assert!(
         (areas[0] - 15.0).abs() < 1e-9 && (areas[1] - 20.0).abs() < 1e-9,
@@ -79,7 +82,7 @@ fn the_strokes_follow_the_points_of_the_text() {
     assert!((height - 14.4).abs() < 1e-7);
     let regions = s.regions().expect("regions");
     let em = height / TEXT_HEIGHT_EM;
-    assert!((regions[0].loops[0].signed_area() - 0.5 * 0.7 * em * em).abs() < 1e-6);
+    assert!((regions[0].loops[0].signed_area().expect("converges") - 0.5 * 0.7 * em * em).abs() < 1e-6);
 }
 
 #[test]

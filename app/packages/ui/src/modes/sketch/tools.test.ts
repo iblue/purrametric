@@ -30,7 +30,6 @@ import {
   TRIM_TOOL,
 } from './editing-tools';
 import { dimensionBatch } from '../../components/DimensionEditor';
-import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch, type ViewGeometry } from './sketch-model';
 import {
@@ -43,17 +42,16 @@ import {
   SURFACE_LOOKUP,
   TEST_LOOKUP,
   TEST_SKETCH,
+  TOOL_CONTEXT,
 } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
   DEFAULT_BRIDGE_END,
-  DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
   DEFAULT_SPLINE_DEGREE,
   DEFAULT_TEXT_FONT,
   instantiate,
   NO_PREVIEW,
-  samePosition,
   type SketchTool,
   type ToolContext,
   type ToolEffect,
@@ -62,21 +60,10 @@ import {
 } from './tools';
 
 /** The text the text tool places. */
-const NEW_TEXT = { text: 'Text', font: DEFAULT_TEXT_FONT, height: 10 };
+const NEW_TEXT = TOOL_CONTEXT.text;
 
 function context(construction = false): ToolContext {
-  return {
-    construction,
-    text: NEW_TEXT,
-    selection: [],
-    polygonSides: DEFAULT_POLYGON_SIDES,
-    splineDegree: DEFAULT_SPLINE_DEGREE,
-    filletRadius: DEFAULT_FILLET_RADIUS,
-    bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
-    lookup: TEST_LOOKUP,
-    outside: NO_OUTSIDE_CURVES,
-    sameClick: samePosition,
-  };
+  return { ...TOOL_CONTEXT, construction };
 }
 
 /** The tools' context in a view in which two positions up to 3 apart are the same click. */
@@ -939,25 +926,34 @@ const onLine = (snap: Snap) => event('down', snap, curve(LINE_1));
 /** What a click on line 1000 sends, snapped to a target. */
 const splitSnappedTo = (target: SnapTarget) => batch(run(SPLIT_TOOL, [onLine(snapped(5, 0, target))]).effects);
 
+/** A free line of a sketch on two of its points. */
+function lineOf(entity: number, start: number, end: number): Revived<SketchEntityView> {
+  return {
+    name: entity,
+    geometry: { type: 'line', start, end },
+    construction: false,
+    defined: false,
+    polylines: [],
+    derivation: null,
+    copy: null,
+  };
+}
+
 describe('FILLET_TOOL', () => {
   /** The test sketch with a line 1001 from the end 2 of line 1000 to point 7: point 2 is a corner of two lines. */
   const cornered = lookupSketch({
     ...TEST_SKETCH,
-    entities: [
-      ...TEST_SKETCH.entities,
-      {
-        name: 1001,
-        geometry: { type: 'line', start: 2, end: 7 },
-        construction: false,
-        defined: false,
-        polylines: [],
-        derivation: null,
-        copy: null,
-      },
-    ],
+    entities: [...TEST_SKETCH.entities, lineOf(1001, 2, 7)],
   });
   const withCorner = (): ToolContext => ({ ...context(), lookup: cornered, filletRadius: 3 });
   const fillet = { type: 'fillet', corner: name(2), radius: 3 };
+  /** What a tool drafts with the pointer moved onto a point of a sketch, by the snap to it. */
+  const draftOn = (id: number, lookup: ToolContext['lookup'], tool = instantiate(FILLET_TOOL)) => {
+    const at = snapped(10, 0, { kind: 'point', point: id, turn: 0 });
+    const tools = { ...withCorner(), lookup };
+    tool.handle(event('move', at, point(id)), tools);
+    return tool.draft(at, tools);
+  };
 
   it('rounds a clicked corner of two lines with the radius of its page', () => {
     const { effects } = run(
@@ -989,23 +985,23 @@ describe('FILLET_TOOL', () => {
       copy: null,
     };
     const lookup = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, arc] });
-    const tool = instantiate(FILLET_TOOL);
-    const draft = (id: number) =>
-      tool.draft(snapped(10, 0, { kind: 'point', point: id, turn: 0 }), { ...withCorner(), lookup });
-    expect(draft(2)).toEqual([fillet]);
-    expect(draft(5)).toBeNull();
-    expect(draft(9)).toBeNull();
+    expect(draftOn(2, lookup)).toEqual([fillet]);
+    expect(draftOn(5, lookup)).toBeNull();
+    expect(draftOn(9, lookup)).toBeNull();
   });
 
   it('offers a separate endpoint only when the kernel reports a partner', () => {
-    const lookup = lookupSketch({
+    // Line 1001 starts at point 12 instead, which only the kernel can say lies on point 2.
+    const apart = lookupSketch({
       ...TEST_SKETCH,
-      points: TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, filletPartner: 7 } : p)),
+      entities: [...TEST_SKETCH.entities.filter(({ geometry }) => geometry.type !== 'arc'), lineOf(1001, 12, 3)],
     });
-    const tool = instantiate(FILLET_TOOL);
-    expect(tool.draft(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), { ...withCorner(), lookup })).toEqual([
-      fillet,
-    ]);
+    const paired = lookupSketch({
+      ...apart.sketch,
+      points: apart.sketch.points.map((p) => (p.name === 2 ? { ...p, cornerPartner: 12 } : p)),
+    });
+    expect(draftOn(2, apart)).toBeNull();
+    expect(draftOn(2, paired)).toEqual([fillet]);
   });
 
   it('takes no end of a single line and no point of a circle for a corner', () => {
@@ -1020,9 +1016,24 @@ describe('FILLET_TOOL', () => {
 
   it('drafts the fillet of the corner under the pointer for the kernel to preview, and leaves on escape', () => {
     const instance = instantiate(FILLET_TOOL);
-    expect(instance.draft(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), withCorner())).toEqual([fillet]);
+    expect(draftOn(2, cornered, instance)).toEqual([fillet]);
+    instance.handle(event('move', free(4, 4)), withCorner());
     expect(instance.draft(free(4, 4), withCorner())).toBeNull();
     expect(instance.handle({ type: 'escape' }, withCorner())).toEqual([{ type: 'exitTool' }]);
+  });
+
+  it('stays on the corner whose preview cuts its lines back, and takes a click there', () => {
+    // As the kernel previews it: the two lines end at other points, and the corner is a point on neither.
+    const previewed = lookupSketch({ ...TEST_SKETCH, entities: [lineOf(LINE_1, 1, 10), lineOf(1001, 12, 7)] });
+    const instance = instantiate(FILLET_TOOL);
+    expect(draftOn(2, cornered, instance)).toEqual([fillet]);
+    expect(draftOn(2, previewed, instance)).toEqual([fillet]);
+    const at = snapped(10, 0, { kind: 'point', point: 2, turn: 0 });
+    const down = event('down', at, point(2));
+    expect(batch(instance.handle(down, { ...withCorner(), lookup: previewed }))).toEqual([fillet]);
+    // Once it is made, the point that stays there is no corner.
+    instance.handle({ type: 'applied', created: [[]] }, withCorner());
+    expect(draftOn(2, previewed, instance)).toBeNull();
   });
 });
 

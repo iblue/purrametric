@@ -2,14 +2,14 @@
 // The sketcher in the shell: what the pointer shows, what a click then sends, and the order in which clicks, answers of
 // the kernel and other commands meet. The scripted kernel solves nothing; it answers with the sketch it was given.
 import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
-import type { DimensionCandidate, ReplyBody, Request, SketchView } from '@purrametric/protocol';
+import type { DimensionCandidate, ReplyBody, Request, SketchEntityView, SketchView } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { answer } from '../../components/shell.fixture';
+import { answer, barCommand } from '../../components/shell.fixture';
 import { translate } from '../../i18n/i18n';
-import { lineBetween, openSketchShell, pointerAt, pointOn } from './sketch-shell.fixture';
+import { lineBetween, openSketchShell, pointerAt, pointOn, withSketch } from './sketch-shell.fixture';
 
 afterEach(cleanup);
 
@@ -116,10 +116,9 @@ const FIRST = lineBetween(60, [61, [-60, 40]], [62, [-20, 40]]);
 
 /**
  * The test kernel, whose edits, undos and measurements of dimensions wait until the test releases their answers: after
- * the n-th edit the sketch is `edits[n]`, by default with the first segment; after an undo it is empty again.
+ * the n-th change the sketch is `edits[n]`, by default with the first segment; after an undo it is as `opened`.
  */
-function slowly(edits: readonly Partial<SketchView>[] = []) {
-  const opened = answerOfOpen();
+function slowly(edits: readonly Partial<SketchView>[] = [], opened: SketchView = answerOfOpen()) {
   const first = { points: [...opened.points, ...FIRST.points], entities: [FIRST.entity] };
   let revision = 0;
   return (request: Request): ScriptedAnswer => {
@@ -173,8 +172,13 @@ function finishButton(): HTMLElement {
 }
 
 /** Opens the sketch on the slow kernel; `click` clicks at a position, `release` lets the kernel answer. */
-async function slow(edits: readonly Partial<SketchView>[] = []) {
-  const opened = await openSketchShell(slowly(edits));
+function slow(edits: readonly Partial<SketchView>[] = []) {
+  return slowSketch(slowly(edits));
+}
+
+/** Opens the sketch on a kernel whose `answers` wait until they are released, as `slow` does. */
+async function slowSketch(answers: (request: Request) => ScriptedAnswer) {
+  const opened = await openSketchShell(answers);
   const click = (x: number, y: number) => {
     fireEvent.pointerMove(opened.overlay, pointerAt(x, y));
     fireEvent.pointerDown(opened.overlay, pointerAt(x, y));
@@ -187,6 +191,98 @@ async function slow(edits: readonly Partial<SketchView>[] = []) {
   const batches = () => opened.transport.requestsOf('editSketch').map(({ ops }) => ops);
   return { ...opened, click, release, batches };
 }
+
+/** Chooses a tool of the sketch by its button. */
+function chooseTool(tool: 'chamfer' | 'mirror'): void {
+  fireEvent.click(barCommand(translate('en', `tool.${tool}`)));
+}
+
+/** A line of a sketch before the open one, to mirror at. */
+const AXIS = 900;
+
+/** A point entity on the point `on`, as the kernel sends it. */
+function pointEntity(name: number, on: number): SketchEntityView {
+  return { ...FIRST.entity, name, geometry: { type: 'point', point: on } };
+}
+
+/**
+ * The sketch on the slow kernel with a free point entity 71 on the point 70 at (30, 90), which an edit answers with its
+ * image 73, and the mirror tool chosen with `selected`; `clickAxis` clicks the line `AXIS` of an earlier sketch.
+ */
+async function mirroring(...selected: readonly number[]) {
+  const points = [...answerOfOpen().points, pointOn(70, [30, 90])];
+  const before = { points, entities: [pointEntity(71, 70)], canUndo: true };
+  const mirrored = {
+    points: [...points, pointOn(72, [90, 90])],
+    entities: [...before.entities, pointEntity(73, 72)],
+    created: [[73, 72]],
+  };
+  // The second is the edit after an undo.
+  const answers = slowly([mirrored, mirrored], { ...answerOfOpen(), ...before });
+  const withPoint = withSketch(
+    (sketch) => ({ ...sketch, ...before }),
+    (view) => ({
+      ...view,
+      sketches: [
+        {
+          feature: 899,
+          frame: answerOfOpen().frame,
+          curves: [{ entity: AXIS, curve: 'line', polylines: [], middle: null }],
+          regions: [],
+          points: [],
+          pieces: [],
+        },
+      ],
+    }),
+  );
+  const opened = await slowSketch((request) =>
+    request.body.type === 'openSketch' ? withPoint(request) : answers(request),
+  );
+  opened.app.actions.select(selected);
+  chooseTool('mirror');
+  const clickAxis = () => {
+    opened.viewer.hit = { kind: 'sketchCurve', name: AXIS, point: [60, 0, 0] };
+    opened.click(60, 0);
+  };
+  return { ...opened, clickAxis };
+}
+
+/** The operation that mirrors the point entity 71 at `AXIS`. */
+const MIRRORED = [{ type: 'mirror', entities: [named(71)], line: named(AXIS) }];
+
+describe('The mirror tool on a kernel slower than the clicks', () => {
+  it('takes the entity, Enter and the line in the order they came', async () => {
+    const { click, clickAxis, release, batches, transport } = await mirroring();
+    // The undo keeps the kernel at work while the rest is done.
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    click(30, 90);
+    press('Enter');
+    clickAxis();
+    expect(batches()).toEqual([]);
+    expect(transport.requestsOf('undoSketch')).toHaveLength(1);
+    await release();
+    await waitFor(() => expect(batches()).toEqual([MIRRORED]));
+  });
+
+  it('mirrors with a click made before its page went back to the entities', async () => {
+    const { clickAxis, release, batches } = await mirroring(71);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    clickAxis();
+    fireEvent.click(screen.getByRole('button', { name: translate('en', 'sketch.mirrorPick.sources') }));
+    await release();
+    await waitFor(() => expect(batches()).toEqual([MIRRORED]));
+  });
+
+  it('leaves the images selected after a double click on the line', async () => {
+    const { app, clickAxis, release, batches } = await mirroring(71);
+    clickAxis();
+    clickAxis();
+    await release();
+    await screen.findAllByText(translate('en', 'hint.tool.select'));
+    expect(app.store.getState().selection).toEqual([73]);
+    expect(batches()).toEqual([MIRRORED]);
+  });
+});
 
 describe('Clicks faster than the kernel', () => {
   it('find the sketch as the clicks before them left it: a corner drawn a moment ago closes the outline', async () => {
@@ -350,6 +446,30 @@ describe('Clicks faster than the kernel', () => {
       [false],
       [true],
       [false],
+    ]);
+  });
+
+  it('cut a corner drawn a moment ago by the numbers of their moment', async () => {
+    const up = lineBetween(63, [62, [-20, 40]], [64, [-20, 90]]);
+    const { click, release, batches } = await slow([
+      {
+        points: [...answerOfOpen().points, ...FIRST.points, pointOn(64, [-20, 90])],
+        entities: [FIRST.entity, up.entity],
+        created: [[61], [62], [60]],
+      },
+    ]);
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    chooseTool('chamfer');
+    click(-20, 40);
+    const distance = screen.getByRole('textbox', { name: translate('en', 'chamfer.width') });
+    fireEvent.change(distance, { target: { value: '7' } });
+    fireEvent.keyDown(distance, { key: 'Enter' });
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    expect(batches()[1]).toEqual([
+      expect.objectContaining({ type: 'chamfer', corner: named(62), size: { type: 'equal', distance: 2 } }),
     ]);
   });
 

@@ -505,7 +505,7 @@ enum Equation {
         value: f64,
     },
     /// |b − a| = `value` · |d − c|, both lengths of segments ([`Lengths::segment`]): the ratio of two distances, in mm
-    /// as the first distance's gap.
+    /// as the first distance's gap; of equal distances with the value 1.
     DistanceRatio {
         a: usize,
         b: usize,
@@ -2003,6 +2003,13 @@ impl Builder<'_> {
                 G::EqualLength { line_a, line_b } => Equation::EqualLength {
                     a: self.line(line_a),
                     b: self.line(line_b),
+                },
+                G::EqualDistance { a, b, c, d } => Equation::DistanceRatio {
+                    a: self.column(a),
+                    b: self.column(b),
+                    c: self.column(c),
+                    d: self.column(d),
+                    value: 1.0,
                 },
                 G::EqualRadius { a, b } => Equation::EqualRadius {
                     a: self.round(a),

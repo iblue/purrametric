@@ -32,7 +32,9 @@ import {
 import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
+import { type ChamferOptions, DEFAULT_CHAMFER } from './modes/sketch/chamfer-tool';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
+import type { MirrorPicks } from './modes/sketch/mirror-tool';
 import type { WorkPlane } from './modes/sketch/space';
 import {
   type BridgeEndOptions,
@@ -243,8 +245,15 @@ export interface UiState {
   readonly splineDegree: number;
   /** The radius of the fillet tool, in mm. */
   readonly filletRadius: number;
+  /** How the chamfer tool of the sketcher measures. */
+  readonly chamfer: ChamferOptions;
   /** The options of the first and the second end of the bridge tool. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
+  /**
+   * What the clicks of the mirror tool pick: as the tool begins, by what is selected then, and as the user or its page
+   * chose since (see `mirrorPicks` of the tool).
+   */
+  readonly mirrorPicks: MirrorPicks;
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
   /**
@@ -651,7 +660,9 @@ export function createUiStore(
     polygonSides: DEFAULT_POLYGON_SIDES,
     splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
+    chamfer: DEFAULT_CHAMFER,
     bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
+    mirrorPicks: 'sources',
     workPlane: 'xy',
     unwrapped: null,
     gridShown: false,

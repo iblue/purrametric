@@ -10,10 +10,10 @@ use pm_naming::{Evidence, FIRST_NUMBER, Key, Link, LinkKind, NO_RANK, Name, Name
 use pm_numerics::Vec3;
 
 use crate::analysis::{SketchAnalysis, analyze};
-use crate::constraint::{Constraint, SketchConstraint};
+use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
 use crate::curve_on_faces::CurveOnFaces;
 use crate::derivation::{Derivation, DerivationKind, Derived};
-use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint, TurnCopy};
+use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, LineEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::place::{FacesLaidFlat, FacesMemory};
@@ -580,6 +580,14 @@ impl Sketch {
         id == self.origin || point.derivation.is_some() || point.copy.is_some()
     }
 
+    /// True if no solve moves the point: the origin, a point of a derivation, which follows the model, or a copy of one
+    /// on another turn of a Surface Sketch. A point that a constraint fixes is none: the constraint can go.
+    pub(crate) fn is_fixed(&self, id: SketchPointId) -> bool {
+        let point = self.point(id);
+        let original = point.copy.map_or(id, |copy| copy.of);
+        original == self.origin || self.point(original).derivation.is_some()
+    }
+
     /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,
     /// [`SketchError::Derived`] with its name for a point of a derivation or a copy on another turn; nothing for a
     /// point that is not held ([`Sketch::is_held`]).
@@ -955,6 +963,17 @@ impl Sketch {
             .collect()
     }
 
+    /// The points of an entity that has to be a line.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of another kind.
+    pub(crate) fn line(&self, id: EntityId) -> Result<&LineEntity<SketchPointId>, SketchError> {
+        match &self.entity(id).geometry {
+            EntityGeometry::Line(line) => Ok(line),
+            _ => Err(SketchError::WrongEntityKind(self.entity(id).name.clone())),
+        }
+    }
+
     /// The entities that refer to the point, ascending by ID.
     ///
     /// # Cost
@@ -1014,17 +1033,36 @@ impl Sketch {
     }
 
     /// Removes those of `candidates` that nothing uses any more ([`Sketch::is_point_used`]), e.g. the ends of a
-    /// deleted line. A point the user created on its own is never a candidate; a point of a derivation goes with its
-    /// derivation, not here.
+    /// deleted line, and those that nothing but `Symmetric` uses, with these relations: a mirror image of a point that
+    /// ends no entity says nothing about the geometry. A point the user created on its own is never a candidate; a
+    /// point of a derivation goes with its derivation, not here; a copy on another turn stays as long as a relation
+    /// names it, since the entity is on its original.
     ///
     /// # Cost
     /// O(candidates · (entities + constraints + points)).
     pub(crate) fn remove_unused(&mut self, candidates: &[SketchPointId]) {
         for &p in candidates {
-            if p != self.origin
-                && self.points.try_get(p).is_some_and(|point| point.derivation.is_none())
-                && !self.is_point_used(p)
-            {
+            let Some(point) = self.points.try_get(p) else {
+                continue;
+            };
+            if p == self.origin || point.derivation.is_some() {
+                continue;
+            }
+            if point.copy.is_none() && self.entities_on_point(p).is_empty() && self.copies_of_point(p).is_empty() {
+                let on = self.constraints_on_point(p);
+                let mirrored = |c: &ConstraintId| {
+                    matches!(
+                        self.constraint(*c).constraint,
+                        Constraint::Geometric(GeometricConstraint::Symmetric { .. })
+                    )
+                };
+                if on.iter().all(mirrored) {
+                    for c in on {
+                        self.delete_constraint(c);
+                    }
+                }
+            }
+            if !self.is_point_used(p) {
                 self.remove_point(p);
             }
         }

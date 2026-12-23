@@ -23,6 +23,7 @@ use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::bridge::{BridgeContact, BridgeEnd};
+use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
@@ -106,8 +107,9 @@ impl<P> SplitPlace<P> {
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
-/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); the others
-/// nothing.
+/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
+/// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
+/// images, each followed by its legs, then their new points, then the constraints; the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; in a planar sketch its z is discarded.
@@ -146,7 +148,8 @@ pub enum SketchEdit {
         /// The constraint.
         constraint: SketchRef,
     },
-    /// Delete an entity, every constraint that uses it, and those of its points nothing else uses afterwards.
+    /// Delete an entity, every constraint that uses it, and those of its points nothing else uses afterwards; a point
+    /// that ends no entity any more and that only `Symmetric` relates goes with these relations.
     RemoveEntity {
         /// The entity.
         entity: SketchRef,
@@ -240,6 +243,29 @@ pub enum SketchEdit {
         corner: SketchRef,
         /// The radius of the arc, in mm.
         radius: f64,
+    },
+    /// Cut the corner of two lines straight. Distinct coincident ends of an unbranched corner merge at the selected
+    /// point. The corner stays on the supporting lines, and the ends of the chamfer are held at their distances from
+    /// it. Creates the line, its end on `first`, its end on the other line, then the two `PointOnCurve` of the corner,
+    /// the first distance, and what holds the second end: `EqualDistance`, the second distance or the angle.
+    Chamfer {
+        /// The corner point.
+        corner: SketchRef,
+        /// The line the first distance of `size` lies on.
+        first: SketchRef,
+        /// How the chamfer is measured.
+        size: ChamferSize,
+    },
+    /// Mirror entities at a line of the sketch: each gets an image of its kind, an entity of its own that follows it by
+    /// `Symmetric` per point and `EqualRadius` for a circle. A point on the line is shared by the source and the image
+    /// and held on the line, sources that share points have images that share theirs, and what is its own image or has
+    /// one already gets no other. Creates the images in the order of their sources in the sketch, each followed by its
+    /// legs, then the new points, then the constraints. Only in a planar sketch.
+    Mirror {
+        /// The sources, at least one: entities whose points define them, so no text and no fixed curve.
+        entities: Vec<SketchRef>,
+        /// The line; it may be a source as well.
+        line: SketchRef,
     },
     /// Change the value of a dimension; the constraint keeps its name. A typed value replaces an expression: a
     /// dimension that followed one ([`crate::SketchConstraint::expression`]) stops following it. Fills a gap: editing
@@ -405,7 +431,8 @@ impl Sketch {
     }
 
     /// Deletes an entity, every constraint that uses it, and those of its points that afterwards no entity and no
-    /// constraint uses. A point the user created on its own, one something still uses, or one of a derivation stays.
+    /// constraint but `Symmetric` uses, with these relations: the image of a point that ends nothing says nothing. A
+    /// point the user created on its own, one something else still uses, or one of a derivation stays.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no entity; [`SketchError::Derived`]
@@ -485,7 +512,9 @@ impl Sketch {
 
     /// Cuts the entity at its intersections with every other entity and with itself and deletes the piece nearest to
     /// `pick`; what stays keeps its shape. The new ends get `PointOnCurve` on the entity that cuts there, if it takes
-    /// that constraint.
+    /// that constraint. An end that is cut off and stays, because a constraint is on it or it is held where it is, gets
+    /// `PointOnCurve` on the piece that is left, if that takes it, so that what held the entity through it holds the
+    /// piece; an end that only another entity ends on is let go.
     ///
     /// # Errors
     /// [`SketchError::WrongEntityKind`] for a point entity or a text; [`SketchError::Derived`] for an entity of a
@@ -829,6 +858,22 @@ impl Sketch {
             SketchEdit::Fillet { corner, radius } => {
                 let corner = point(self, corner)?;
                 self.fillet_corner(corner, *radius)
+            }
+            SketchEdit::Chamfer { corner, first, size } => {
+                let (corner, first) = (point(self, corner)?, entity(self, first)?);
+                self.chamfer_corner(corner, first, *size)
+            }
+            SketchEdit::Mirror { entities, line } => {
+                let line = entity(self, line)?;
+                self.refuse_spatial(Some(line))?;
+                let mut sources = Vec::with_capacity(entities.len());
+                for source in entities {
+                    sources.push(entity(self, source).map_err(|error| match error {
+                        SketchError::Unknown(name) => SketchError::SourceOutside(name),
+                        other => other,
+                    })?);
+                }
+                self.mirror(&sources, line)
             }
             SketchEdit::ShowHandle { entity: e, end } => {
                 let (e, end) = (entity(self, e)?, point(self, end)?);
@@ -1431,7 +1476,9 @@ impl Sketch {
                 G::DepthPoints { a, .. } => spatial(self.point(a).name.clone()),
                 G::PointOnPlane { plane: p, .. } => plane(p),
                 G::LineOnPlane { line: l, plane: p } => line(l).and(plane(p)),
-                G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::Fix { .. } => Ok(()),
+                G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::EqualDistance { .. } | G::Fix { .. } => {
+                    Ok(())
+                }
                 G::Parallel { line_a, line_b }
                 | G::Perpendicular { line_a, line_b }
                 | G::Collinear { line_a, line_b }

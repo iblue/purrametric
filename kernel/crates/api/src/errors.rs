@@ -1473,6 +1473,12 @@ impl Coded for SketchError {
             SketchError::LeavesFaces(name) => {
                 data.segment("LeavesFaces").objects([name]);
             }
+            SketchError::NoImage(name) => {
+                data.segment("NoImage").objects([name]);
+            }
+            SketchError::SourceOutside(name) => {
+                data.segment("SourceOutside").objects([name]);
+            }
             SketchError::NotOnFaces(name) => {
                 data.segment("NotOnFaces").objects([name]);
             }

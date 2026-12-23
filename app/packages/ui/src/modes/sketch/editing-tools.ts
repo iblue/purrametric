@@ -4,7 +4,7 @@ import type { NameId } from '@purrametric/protocol';
 import { named, type Op, type Ref, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
 
-import { offTurn } from './flat';
+import { cornersToCut, cornerUnder, type PointedCorner } from './corner';
 import {
   type Candidate,
   chooseCandidate,
@@ -14,14 +14,14 @@ import {
   OFFSET_PAGE,
   placementOps,
 } from './dimensions';
+import { offTurn } from './flat';
 import {
+  canBeCutBack,
   curveEnds,
   entityPoints,
   hasRelation,
   hasTwoEnds,
-  isCorner,
   isCurveEntity,
-  isEditableCorner,
   isExtendable,
   isFixed,
   isSpline,
@@ -42,7 +42,6 @@ import {
   snapPoint,
   type ToolContext,
   type ToolEffect,
-  type ToolInput,
   type ToolStep,
 } from './tools';
 
@@ -395,16 +394,9 @@ function filletBatch(point: NameId, context: ToolContext): SketchBatch {
   return batch;
 }
 
-/** The corner under the pointer: the point it hits or snapped to, if two Lines or Arcs meet there. */
-function cornerAt(input: ToolInput, lookup: SketchLookup): NameId | null {
-  const point =
-    input.hit?.kind === 'point' ? input.hit.name : input.snap?.target.kind === 'point' ? input.snap.target.point : null;
-  return point !== null && isCorner(point, lookup) ? point : null;
-}
-
-/** The state of the fillet tool: whether the pointer is on a corner it can round. */
+/** The state of the fillet tool: the corner under the pointer, or none. */
 export interface FilletState {
-  readonly corner: boolean;
+  readonly pointed: PointedCorner | null;
 }
 
 /**
@@ -414,25 +406,28 @@ export interface FilletState {
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',
-  initial: () => ({ corner: false }),
+  initial: () => ({ pointed: null }),
   handle(state, event, context): ToolStep<FilletState> {
     if (event.type === 'escape') {
       return { state, effects: [{ type: 'exitTool' }] };
     }
+    if (event.type === 'applied') {
+      return { state: { pointed: null }, effects: [] };
+    }
     if (event.type !== 'down' && event.type !== 'move') {
       return { state, effects: [] };
     }
-    const corner = cornerAt(event.input, context.lookup);
-    const effects = corner !== null && event.type === 'down' ? [send(filletBatch(corner, context))] : [];
-    return { state: { corner: corner !== null && isEditableCorner(corner, context.lookup) }, effects };
+    const pointed = cornerUnder(event.input, context.lookup, state.pointed);
+    const effects = pointed !== null && event.type === 'down' ? [send(filletBatch(pointed.corner, context))] : [];
+    // A corner it cannot round is neither marked nor previewed.
+    return { state: { pointed: pointed && canBeCutBack(pointed.curves, context.lookup) ? pointed : null }, effects };
   },
-  draft: (_, cursor, context) =>
-    cursor.target.kind === 'point' && isEditableCorner(cursor.target.point, context.lookup)
-      ? filletBatch(cursor.target.point, context)
-      : null,
+  draft: ({ pointed }, _cursor, context) => (pointed ? filletBatch(pointed.corner, context) : null),
   preview: () => NO_PREVIEW,
   anchor: () => null,
-  marksSnap: ({ corner }) => corner,
+  marksSnap: ({ pointed }) => pointed !== null,
+  prefers: ({ pointed }, lookup) => cornersToCut(pointed, lookup, canBeCutBack),
+  revised: () => ({ pointed: null }),
 };
 
 /** An end of a curve of the sketch, as found on a turn (see `Seen`). */
@@ -563,8 +558,8 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
 };
 
 /**
- * Where a bridge touches a curve with two ends, of the sketch or of the model before it, as found on its turn (see `Seen`): at an end point, or
- * inside it at a place the kernel holds at its fraction of the curve, where it is seen.
+ * Where a bridge touches a curve with two ends, of the sketch or of the model before it, as found on its turn (see
+ * `Seen`): at an end point, or inside it at a place the kernel holds at its fraction of the curve, where it is seen.
  */
 export interface BridgeTouch {
   readonly entity: NameId;

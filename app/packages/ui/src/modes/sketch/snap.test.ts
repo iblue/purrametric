@@ -789,6 +789,11 @@ describe('snap with the model before the sketch', () => {
   });
 });
 
+/** A drawn point of the sketch on the x axis. */
+function pointAt(name: number, x: number): ScreenIndex['points'][number] {
+  return { name, turn: 0, position: [x, 0, 0], screen: { x, y: 0 } };
+}
+
 describe('hitTest', () => {
   it('finds vertices, edges and faces of the model after the sketch', () => {
     expect(hitTest({ x: 1, y: 1 }, INDEX, toSketch, model)).toEqual({ kind: 'point', name: 1, turn: 0 });
@@ -817,6 +822,17 @@ describe('hitTest', () => {
     expect(hitTest(at, both, toSketch)).toMatchObject({ kind: 'curve', name: 70 });
     expect(hitOf(both)).toMatchObject({ kind: 'curve', name: 71 });
     expect(hitOf({ ...both, curves: [taken] })).toMatchObject({ kind: 'curve', name: 70 });
+  });
+
+  it('takes a point the click prefers of those at one place, but not before one that is aimed at', () => {
+    const hitOf = (index: ScreenIndex) => hitTest({ x: 0, y: 0 }, index, toSketch, undefined, (name) => name === 81);
+    const together: ScreenIndex = { ...EMPTY_INDEX, points: [pointAt(80, 0), pointAt(81, 0)] };
+    expect(hitTest({ x: 0, y: 0 }, together, toSketch)).toMatchObject({ kind: 'point', name: 80 });
+    expect(hitOf(together)).toMatchObject({ kind: 'point', name: 81 });
+    expect(hitOf({ ...EMPTY_INDEX, points: [pointAt(80, 0), pointAt(81, 5)] })).toMatchObject({
+      kind: 'point',
+      name: 80,
+    });
   });
 
   it('finds labels before points and points before curves', () => {

@@ -1,0 +1,329 @@
+//! The corner of two segments of a sketch, which a fillet rounds and a chamfer cuts: what one is, and how its segments
+//! are cut back from it. Where they are cut back to, and what joins and holds them there, is the tool's.
+//!
+//! **What a corner is.** Two editable segments, Lines or Arcs, end at one point and nothing else is built on it, in a
+//! planar or a spatial sketch. Two separate ends that lie on each other form one as well, if each ends one such segment
+//! and nothing else ([`Sketch::corner_partners`]): they become one point first. A derived segment, a branch, a tangent
+//! or reversing join and two segments that lie in no common plane form none.
+//!
+//! **Cutting back.** Each segment ends at its new place, which lies strictly inside it. The sharp corner stays as a
+//! point on both supporting curves, with everything the user hung on it. A shortened Arc keeps its centre. Its middle
+//! moves to the new halfway angle if nothing else uses it; otherwise it stays on the supporting circle with its
+//! constraints, and the Arc gets a new one.
+
+use std::collections::BTreeMap;
+
+use pm_geometric_algorithms::GeometricAlgorithmsCurve;
+use pm_geometry::{ChainPiece, CurveChain, CurveEval, Frame, JointKind, Plane};
+use pm_naming::Name;
+use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+
+use crate::constraint::{Constraint, GeometricConstraint};
+use crate::entity::EntityGeometry;
+use crate::error::SketchError;
+use crate::id::{EntityId, SketchPointId};
+use crate::sketch::Sketch;
+
+/// A corner of two segments, as [`Sketch::corner_at`] finds it.
+///
+/// Invariant: the chain is open and has two pieces, the segments of `curves` in that order over their whole ranges, the
+/// first towards the corner and the second away from it, which meet in a corner ([`JointKind::Corner`]) and lie in
+/// `plane`; the frame of `plane` has the corner as its origin and the direction the first arrives in as x.
+pub(crate) struct Corner {
+    /// The sharp corner, the only point both segments end at.
+    pub point: SketchPointId,
+    /// The two segments, ascending by ID.
+    pub curves: [EntityId; 2],
+    pub chain: CurveChain,
+    pub plane: Plane,
+}
+
+impl Corner {
+    /// The parameter of the end of piece `side` that is not the corner.
+    fn far_parameter(&self, side: usize) -> f64 {
+        let piece = &self.chain.pieces()[side];
+        if side == 0 {
+            piece.start_parameter()
+        } else {
+            piece.end_parameter()
+        }
+    }
+
+    /// The constraints that keep the sharp corner on both supporting curves, in the order of the segments.
+    pub fn on_supports(&self) -> [Constraint<SketchPointId, EntityId>; 2] {
+        self.curves.map(|curve| {
+            Constraint::Geometric(GeometricConstraint::PointOnCurve {
+                point: self.point,
+                curve,
+            })
+        })
+    }
+}
+
+impl Sketch {
+    /// Pairs of distinct editable end points that lie on each other and form a corner of two segments, each mapped to
+    /// its partner. A point two segments share already needs no partner. The positions are grouped by the same rule as
+    /// the nodes of the arrangement of the sketch.
+    ///
+    /// # Cost
+    /// O(n log n) time and O(n) space for n point references in the sketch.
+    pub fn corner_partners(&self) -> BTreeMap<SketchPointId, SketchPointId> {
+        let mut uses = BTreeMap::new();
+        for (id, entity) in self.entities() {
+            let geometry = &entity.geometry;
+            let editable = entity.derivation.is_none() && entity.copy.is_none();
+            for point in geometry.points() {
+                let single = editable && ends_a_segment(geometry, point) && !self.is_held(point);
+                uses.entry(point)
+                    .and_modify(|entry| *entry = None)
+                    .or_insert(single.then_some(id));
+            }
+        }
+        let points: Vec<_> = uses.keys().copied().collect();
+        let positions: Vec<_> = points.iter().map(|&id| self.point(id).position).collect();
+        let joined = crate::graph::joined_points(&positions);
+        let mut groups = vec![Vec::new(); joined.nodes.len()];
+        for (id, k) in points.into_iter().zip(joined.node_of) {
+            groups[k].push(id);
+        }
+        let mut pairs = BTreeMap::new();
+        for group in groups {
+            if let [a, b] = group[..]
+                && let (Some(first), Some(second)) = (uses[&a], uses[&b])
+                && first != second
+            {
+                pairs.insert(a, b);
+                pairs.insert(b, a);
+            }
+        }
+        pairs
+    }
+
+    /// The corner at `point` in this working copy (see the module). A separate end that lies on it is merged into it.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with an entity that keeps the point from being a corner: one that is no Line or
+    /// Arc or does not end there, or a third; with the point if fewer than two segments end there.
+    /// [`SketchError::Derived`] with a segment of a derivation or on another turn. [`SketchError::Degenerate`] with the
+    /// point if the segments go straight on or reverse there or lie in no common plane, and with a segment that has no
+    /// curve.
+    ///
+    /// # Cost
+    /// O(point references) for a shared point, O(n log n) in them to find the partner of a separate end.
+    pub(crate) fn corner_at(&mut self, point: SketchPointId) -> Result<Corner, SketchError> {
+        if self.entities_on_point(point).len() == 1
+            && let Some(&other) = self.corner_partners().get(&point)
+        {
+            self.merge(point, other)?;
+        }
+        let curves = self.corner_curves(point)?;
+        for &curve in &curves {
+            self.refuse_derived(curve)?;
+        }
+        let segment = |side: usize| {
+            let path = self.entity_curve(curves[side])?.expect("a Line or Arc has a curve");
+            let reversed = (path.start == Some(point)) == (side == 0);
+            Ok::<_, SketchError>(ChainPiece::new(path.curve, path.t0, path.t1, reversed))
+        };
+        let (first, second) = (segment(0)?, segment(1)?);
+        let none = || SketchError::Degenerate(self.point(point).name.clone());
+        if first.joint_with(&second, LINEAR_RESOLUTION) != JointKind::Corner {
+            return Err(none());
+        }
+        let arriving = first.tangent_at(first.end_parameter());
+        let leaving = second.tangent_at(second.start_parameter());
+        let frame = Frame::new(self.point(point).position, arriving.cross(leaving), arriving).ok_or_else(none)?;
+        let plane = Plane::new(frame);
+        let chain = CurveChain::new(vec![first, second], false);
+        if chain
+            .pieces()
+            .iter()
+            .any(|p| p.curve.in_plane(&plane, p.t0, p.t1).is_none())
+        {
+            return Err(none());
+        }
+        Ok(Corner {
+            point,
+            curves,
+            chain,
+            plane,
+        })
+    }
+
+    /// The place on segment `side` of the corner at the parameter `at`, which a tool cuts it back to.
+    ///
+    /// # Preconditions
+    /// `at` lies in the range of the segment.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the segment if the place lies on one of its ends within the linear resolution:
+    /// nothing would be cut off, or nothing left.
+    pub(crate) fn place_inside(&self, corner: &Corner, side: usize, at: f64) -> Result<Vec3, SketchError> {
+        let piece = &corner.chain.pieces()[side];
+        let place = piece.curve.eval(at);
+        if place.coincides(piece.start(), LINEAR_RESOLUTION) || place.coincides(piece.end(), LINEAR_RESOLUTION) {
+            return Err(SketchError::Degenerate(self.entity(corner.curves[side]).name.clone()));
+        }
+        Ok(place)
+    }
+
+    /// Cuts both segments of the corner back to the points `ends`, which lie on them at the parameters `at`, in the
+    /// order of the segments (see the module). Returns the names of what a shortened Arc needs beyond its new end, in
+    /// the order of the segments: its new middle and the constraint of the old one on its circle.
+    ///
+    /// The sharp corner then lies on no segment; [`Corner::on_supports`] keeps it on their curves.
+    ///
+    /// # Preconditions
+    /// The places are those of [`Sketch::place_inside`]; the points are new, used by nothing else.
+    ///
+    /// # Errors
+    /// Those of [`Sketch::check_constraint`].
+    ///
+    /// # Cost
+    /// O(entities + constraints), to find what uses the middle of an Arc.
+    pub(crate) fn cut_back(
+        &mut self,
+        corner: &Corner,
+        ends: [SketchPointId; 2],
+        at: [f64; 2],
+    ) -> Result<Vec<Name>, SketchError> {
+        for (curve, end) in corner.curves.into_iter().zip(ends) {
+            self.replace_in(curve, corner.point, end);
+        }
+        let mut created = Vec::new();
+        for (side, curve) in corner.curves.into_iter().enumerate() {
+            let EntityGeometry::Arc(arc) = &self.entity(curve).geometry else {
+                continue;
+            };
+            let middle = arc.mid;
+            let halfway = (corner.far_parameter(side) + at[side]) / 2.0;
+            let position = corner.chain.pieces()[side].curve.eval(halfway);
+            if !self.is_held(middle)
+                && self.entities_on_point(middle).len() == 1
+                && self.constraints_on_point(middle).is_empty()
+            {
+                self.set_position(middle, position);
+                continue;
+            }
+            let (new, name) = self.insert_point(position);
+            created.push(name);
+            self.replace_in(curve, middle, new);
+            let on_support = Constraint::Geometric(GeometricConstraint::PointOnCurve { point: middle, curve });
+            self.check_constraint(&on_support)?;
+            created.push(self.insert_constraint(on_support).1);
+        }
+        Ok(created)
+    }
+
+    /// Puts the point `new` in the place of `old` in the geometry of one entity.
+    fn replace_in(&mut self, entity: EntityId, old: SketchPointId, new: SketchPointId) {
+        let geometry = self.entity(entity).geometry.map(|&p| if p == old { new } else { p });
+        self.set_geometry(entity, geometry);
+    }
+
+    /// The two segments that end at the point, ascending by ID. Any further use excludes a corner.
+    fn corner_curves(&self, point: SketchPointId) -> Result<[EntityId; 2], SketchError> {
+        let entities = self.entities_on_point(point);
+        let ends_there = |id| ends_a_segment(&self.entity(id).geometry, point);
+        if let Some(&other) = entities.iter().find(|&&e| !ends_there(e)) {
+            return Err(SketchError::WrongEntityKind(self.entity(other).name.clone()));
+        }
+        match entities[..] {
+            [a, b] => Ok([a, b]),
+            [_, _, third, ..] => Err(SketchError::WrongEntityKind(self.entity(third).name.clone())),
+            _ => Err(SketchError::WrongEntityKind(self.point(point).name.clone())),
+        }
+    }
+}
+
+/// True if the point is an end of a Line or an Arc. The centre and the middle of an Arc form no corner.
+fn ends_a_segment(geometry: &EntityGeometry<SketchPointId>, point: SketchPointId) -> bool {
+    matches!(geometry, EntityGeometry::Line(_) | EntityGeometry::Arc(_))
+        && geometry.ends().is_some_and(|(a, b)| a == point || b == point)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::LineEntity;
+    use crate::test_support::{arc, empty, line, point};
+    use pm_numerics::sqrt;
+
+    /// Two lines from (−6, 0) to the origin of the corner at (1, 1) and on up to (1, 9), the second from a point of its
+    /// own at `gap` beside the first one's end: the ends there and the lines.
+    fn apart(gap: f64) -> (Sketch, [SketchPointId; 2], [EntityId; 2]) {
+        let mut s = empty();
+        let [from, end, start, to] =
+            [(-6.0, 1.0), (1.0, 1.0), (1.0 + gap, 1.0), (1.0, 9.0)].map(|(x, y)| point(&mut s, x, y));
+        let lines = [line(&mut s, from, end), line(&mut s, start, to)];
+        (s, [end, start], lines)
+    }
+
+    #[test]
+    fn separate_ends_are_partners_only_on_each_other_and_without_a_branch() {
+        let (s, [a, b], _) = apart(0.5 * LINEAR_RESOLUTION);
+        assert_eq!(s.corner_partners(), BTreeMap::from([(a, b), (b, a)]));
+        let (gap, ..) = apart(2.0 * LINEAR_RESOLUTION);
+        assert!(gap.corner_partners().is_empty());
+        // A third line at one of the ends, or a third end on them.
+        let (branch, [end, _], _) = apart(0.0);
+        for shared in [true, false] {
+            let mut branch = branch.clone();
+            let from = if shared { end } else { point(&mut branch, 1.0, 1.0) };
+            let to = point(&mut branch, 7.0, -3.0);
+            line(&mut branch, from, to);
+            assert!(branch.corner_partners().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_corner_merges_its_partner_and_runs_through_the_point_it_was_asked_at() {
+        for k in [0, 1] {
+            let (mut s, ends, lines) = apart(0.0);
+            let corner = s.corner_at(ends[k]).expect("a corner");
+            assert_eq!((corner.point, corner.curves), (ends[k], lines));
+            assert!(!s.has_point(ends[1 - k]));
+            let [first, second] = corner.chain.pieces() else {
+                panic!("two pieces");
+            };
+            let at = s.point(corner.point).position;
+            assert!(first.end().coincides(at, LINEAR_RESOLUTION) && second.start().coincides(at, LINEAR_RESOLUTION));
+            // A segment is cut back strictly inside it.
+            let short = |side: usize, t: f64| s.place_inside(&corner, side, t).map(|_| ());
+            for (side, piece) in [first, second].into_iter().enumerate() {
+                let name = s.entity(lines[side]).name.clone();
+                assert_eq!(short(side, (piece.t0 + piece.t1) / 2.0), Ok(()));
+                for t in [piece.t0, piece.t1] {
+                    assert_eq!(short(side, t), Err(SketchError::Degenerate(name.clone())));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_built_on_the_point_otherwise_or_goes_straight_on_makes_no_corner() {
+        // The centre of an arc on the end of a line, and an end that ends nothing else.
+        let mut s = empty();
+        let half = 5.0 * sqrt(0.5);
+        let [center, start, mid, end, far] =
+            [(0.0, 3.0), (5.0, 3.0), (half, 3.0 + half), (0.0, 8.0), (-7.0, 1.0)].map(|(x, y)| point(&mut s, x, y));
+        let bow = arc(&mut s, center, start, mid, end);
+        let side = line(&mut s, center, far);
+        let wrong = |s: &mut Sketch, p| s.corner_at(p).map(|_| ()).err();
+        let name = s.entity(bow).name.clone();
+        assert_eq!(wrong(&mut s, center), Some(SketchError::WrongEntityKind(name)));
+        let alone = s.point(far).name.clone();
+        assert_eq!(wrong(&mut s, far), Some(SketchError::WrongEntityKind(alone)));
+        // A line that goes on in the direction of the other, and one that runs back over it.
+        for x in [-14.0, 0.0] {
+            let mut s = s.clone();
+            s.delete_entity(bow);
+            let to = point(&mut s, x, if x < -7.0 { -1.0 } else { 3.0 });
+            let name = s.new_entity_name(pm_naming::Token::Line);
+            s.insert_entity(name, EntityGeometry::Line(LineEntity { start: far, end: to }), false);
+            let corner = s.point(far).name.clone();
+            assert_eq!(wrong(&mut s, far), Some(SketchError::Degenerate(corner)), "{x}");
+        }
+        assert!(s.entity(side).derivation.is_none());
+    }
+}

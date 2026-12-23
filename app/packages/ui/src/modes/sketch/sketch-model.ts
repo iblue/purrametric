@@ -361,40 +361,38 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * Whether two Lines or Arcs and nothing else meet at a point with an end of each, or the kernel identified it as one of
- * two separate endpoints of the same corner.
+ * The two lines or arcs that meet at a point with an end of each, in the order of the sketch, where nothing else is built
+ * on the point; none if they are none or others. Two separate ends that lie on each other are one such point as well,
+ * where the kernel pairs them (`cornerPartner`).
  *
  * # Cost
  * O(entities with their points).
  */
-export function isCorner(point: NameId, lookup: SketchLookup): boolean {
-  return lookup.point(point)?.filletPartner !== undefined || curvesAtCorner(point, lookup) !== null;
+export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [NameId, NameId] | null {
+  const partner = lookup.point(point)?.cornerPartner;
+  const ends = partner === undefined ? [point] : [point, partner];
+  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).some((own) => ends.includes(own)));
+  const [first, second] = on;
+  const meet = on.every(
+    ({ geometry }) =>
+      (geometry.type === 'line' || geometry.type === 'arc') &&
+      (ends.includes(geometry.start) || ends.includes(geometry.end)),
+  );
+  return first && second && on.length === 2 && meet ? [first.name, second.name] : null;
 }
 
 /**
- * Whether a corner (see `isCorner`) can be rounded: neither curve was taken from the model or is a copy on another turn,
- * which nothing shortens. The kernel checks the angle and the available lengths on preview.
+ * Whether a tool can cut two curves back from their corner (see `cornerCurves`): neither was taken from the model or is a
+ * copy on another turn. The kernel checks the angle and the lengths on preview.
  *
  * # Cost
- * As `isCorner`.
+ * O(1).
  */
-export function isEditableCorner(point: NameId, lookup: SketchLookup): boolean {
-  return (
-    lookup.point(point)?.filletPartner !== undefined ||
-    curvesAtCorner(point, lookup)?.every(({ derivation, copy }) => derivation === null && copy === null) === true
-  );
-}
-
-/** The two Lines or Arcs that meet at a point with an end of each; none if anything else is built on it. */
-function curvesAtCorner(point: NameId, lookup: SketchLookup): Revived<SketchView>['entities'] | null {
-  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
-  return on.length === 2 &&
-    on.every(
-      ({ geometry }) =>
-        (geometry.type === 'line' || geometry.type === 'arc') && (geometry.start === point || geometry.end === point),
-    )
-    ? on
-    : null;
+export function canBeCutBack(curves: readonly NameId[], lookup: SketchLookup): boolean {
+  return curves.every((name) => {
+    const entity = lookup.entity(name);
+    return entity !== null && entity.derivation === null && entity.copy === null;
+  });
 }
 
 /** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */
@@ -679,6 +677,7 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
       return [constraint.circle];
     case 'arcAngle':
       return [constraint.arc];
+    case 'equalDistance':
     case 'distanceRatio':
       return [constraint.a, constraint.b, constraint.c, constraint.d];
     case 'curveFraction':

@@ -75,7 +75,7 @@ fn a_spline_over_a_line_bounds_one_region() {
     assert_eq!(r.loops[0].segments.len(), 2);
     // The area of the arch: positive, and below that of the triangle of its points' box (40) but above the triangle
     // through them (20), as the curve bulges beyond its chords.
-    let area = r.loops[0].signed_area();
+    let area = r.loops[0].signed_area().expect("converges");
     assert!(area > 20.0 && area < 40.0, "area {area}");
 }
 
@@ -87,14 +87,17 @@ fn a_closed_spline_bounds_its_inside_and_a_line_across_divides_it() {
     assert_eq!(regions.len(), 1);
     assert_eq!(regions[0].loops[0].segments.len(), 1);
     assert!(regions[0].loops[0].corners.is_empty());
-    let whole = regions[0].loops[0].signed_area();
+    let whole = regions[0].loops[0].signed_area().expect("converges");
     assert!(whole > 0.0);
     let mut edits = spline_edits(0, &points, CubicEnds::Closed);
     edits.extend(line_edits(6, -5.0, 2.0, 12.0, 2.0));
     let (s, _) = build(&edits);
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 2);
-    let sum: f64 = regions.iter().map(|r| r.loops[0].signed_area()).sum();
+    let sum: f64 = regions
+        .iter()
+        .map(|r| r.loops[0].signed_area().expect("converges"))
+        .sum();
     assert!(
         (sum - whole).abs() < 1e-6 * whole,
         "the halves {sum} make the whole {whole}"
@@ -121,7 +124,11 @@ fn a_spline_that_crosses_itself_bounds_its_loop() {
     assert_eq!(regions.len(), 1, "the loop");
     let lp = &regions[0].loops[0];
     assert_eq!((lp.segments.len(), lp.corners.len()), (1, 1));
-    assert!(lp.signed_area() > 10.0, "{}", lp.signed_area());
+    assert!(
+        lp.signed_area().expect("converges") > 10.0,
+        "{}",
+        lp.signed_area().expect("converges")
+    );
     // A line from the end of the spline back to its start closes the tails: a second region beside the loop.
     let mut edits = spline_edits(0, &points, NATURAL);
     edits.push(SketchEdit::AddEntity {

@@ -121,7 +121,23 @@ lineA: R,
 /**
  * The second line.
  */
-lineB: R, } | { "type": "equalRadius", 
+lineB: R, } | { "type": "equalDistance", 
+/**
+ * The start of the first distance.
+ */
+a: R, 
+/**
+ * The end of the first distance.
+ */
+b: R, 
+/**
+ * The start of the second distance.
+ */
+c: R, 
+/**
+ * The end of the second distance.
+ */
+d: R, } | { "type": "equalRadius", 
 /**
  * The first circle or arc.
  */

@@ -151,6 +151,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let answerAwaited = false;
   /** What the user did that is not taken yet, in order (see `ready`). */
   const waiting: Arrival[] = [];
+  /** Where the click taken last pressed, on the screen; none once something else than the pointer was taken. */
+  let lastPress: ScreenPoint | null = null;
   /** Whether something the user did is being taken now: what follows from it belongs to it and does not wait behind it. */
   let taking = false;
   /** The operations the kernel was last asked to preview, as text, or none if it shows no preview of the tool. */
@@ -197,6 +199,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       } else {
         arrived(chosen);
       }
+      viewer.requestPaint();
+    }
+    if (state.mirrorPicks !== previous.mirrorPicks) {
+      syncPreview();
       viewer.requestPaint();
     }
     if (state.gridShown !== previous.gridShown) {
@@ -581,7 +587,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     polygonSides: settings.polygonSides,
     splineDegree: settings.splineDegree,
     filletRadius: settings.filletRadius,
+    chamfer: settings.chamfer,
     bridgeEnds: settings.bridgeEnds,
+    // No setting a click carries, but what the clicks and keys before it, and the page, left the tool at.
+    mirrorPicks: ui.getState().mirrorPicks,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), open),
     sameClick: (a, b) => {
@@ -620,7 +629,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           app.actions.select([effect.text]);
           ui.setState({ editedText: effect.text });
           break;
+        case 'mirrorPicks':
+          ui.setState({ mirrorPicks: effect.picks });
+          break;
         case 'exitTool':
+          dropRepeated();
           if (of === tool) {
             ui.setState({ sketchTool: 'select' });
           } else {
@@ -631,6 +644,19 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       }
     }
     viewer.requestPaint();
+  };
+
+  /**
+   * Drops what waits and only repeats the click taken last, e.g. the second click of a double click: it was meant for
+   * the tool that this click left, and would pick with the next one.
+   */
+  const dropRepeated = () => {
+    const click = lastPress;
+    if (click === null) {
+      return;
+    }
+    const other = waiting.findIndex((next) => next.kind !== 'pointer' || !staysClick(click, next.at.screen));
+    waiting.splice(0, other < 0 ? waiting.length : other);
   };
 
   const select = (names: readonly NameId[], toggle: boolean) => {
@@ -796,6 +822,11 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * command to save the part that follows its end.
    */
   const take = (arrival: Arrival) => {
+    if (arrival.kind !== 'pointer') {
+      lastPress = null;
+    } else if (arrival.type === 'down') {
+      lastPress = arrival.at.screen;
+    }
     if (arrival.kind === 'act') {
       asTaken(arrival.act);
       return;

@@ -114,6 +114,30 @@ pub enum SketchOp {
         /// The radius of the arc, in mm.
         radius: f64,
     },
+    /// Cut the corner of two lines straight. The corner stays on both supporting lines, and the ends of the chamfer are
+    /// held at their distances from it. Creates the line, its end on `first` and its end on the other line, then two
+    /// constraints of the corner on the lines, the first distance, and what holds the second end: that it is as far
+    /// from the corner, the second distance, or the angle.
+    Chamfer {
+        /// The corner point.
+        corner: SketchRef,
+        /// The line the first distance lies on.
+        first: SketchRef,
+        /// How the chamfer is measured.
+        size: SketchChamferSpec,
+    },
+    /// Mirror entities of the sketch at a line. Each gets an image of its kind that follows it by constraints (its
+    /// points symmetric about the line, the radius of a circle equal) and is an entity of its own otherwise. A point on
+    /// the line belongs to the source and to the image and is held on the line; what is its own image or has one already
+    /// gets no other. Creates the images, each followed by the legs of a spline, then the new points, then the
+    /// constraints. An object of the model before the sketch is no source: it is converted first.
+    Mirror {
+        /// The entities, at least one.
+        entities: Vec<SketchRef>,
+        /// The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
+        /// takes.
+        line: SketchRef,
+    },
     /// Show the handle of an open spline at one of its ends: a point where the derivative there puts it and its leg, a
     /// construction line from the end to it; the spline keeps its shape. Creates the point, then the leg; nothing where
     /// the end has a handle already.
@@ -208,6 +232,32 @@ pub enum SketchOp {
         derivation: SketchRef,
         /// What it does now, of the same kind as before.
         kind: DerivationKindSpec,
+    },
+}
+
+/// How a chamfer of a sketch is measured from the sharp corner. The first distance is that on the first line.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SketchChamferSpec {
+    /// The same distance on both lines.
+    Equal {
+        /// The distance in mm.
+        distance: f64,
+    },
+    /// A distance on each line.
+    Distances {
+        /// The distance on the first line in mm.
+        first: f64,
+        /// The distance on the second line in mm.
+        second: f64,
+    },
+    /// A distance on the first line and the angle between it and the chamfer.
+    DistanceAngle {
+        /// The distance in mm.
+        distance: f64,
+        /// The angle in radians, inside the triangle that is cut off.
+        angle: f64,
     },
 }
 
@@ -783,6 +833,17 @@ pub enum ConstraintSpec<R> {
         /// The second line.
         line_b: R,
     },
+    /// Two pairs of points of the same distance: `b` as far from `a` as `d` from `c`.
+    EqualDistance {
+        /// The start of the first distance.
+        a: R,
+        /// The end of the first distance.
+        b: R,
+        /// The start of the second distance.
+        c: R,
+        /// The end of the second distance.
+        d: R,
+    },
     /// Circles or arcs of equal radius.
     EqualRadius {
         /// The first circle or arc.
@@ -1139,10 +1200,11 @@ pub struct SketchPointView {
     pub position: [f64; 3],
     /// Whether the constraints determine it completely.
     pub defined: bool,
-    /// Separate coincident endpoint of an unbranched corner. A Sketch Fillet merges it with this Point.
+    /// The separate end that lies on this one and forms an unbranched corner of two segments with it. A tool that cuts
+    /// the corner (Sketch Fillet, Sketch Chamfer) merges the two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub fillet_partner: Option<NameId>,
+    pub corner_partner: Option<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.

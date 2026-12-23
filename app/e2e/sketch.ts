@@ -60,6 +60,39 @@ export function openSketchView(page: Page) {
   });
 }
 
+/** The positions of the ends of every line of the open sketch. */
+export async function lines(page: Page): Promise<readonly (readonly [Position, Position])[]> {
+  const { points, entities } = await openSketchView(page);
+  const at = (name: number): Position => {
+    const point = points.find((candidate) => candidate.name === name);
+    if (!point) {
+      throw new Error('a line lies on points of the sketch');
+    }
+    return point.position;
+  };
+  return entities.flatMap(({ geometry }) =>
+    geometry.type === 'line' ? [[at(geometry.start), at(geometry.end)] as const] : [],
+  );
+}
+
+/** Expects a position, as solved. */
+export function expectAt(actual: Position | undefined, [x, y]: Position): void {
+  if (!actual) {
+    throw new Error('a position');
+  }
+  expect(Math.hypot(actual[0] - x, actual[1] - y)).toBeLessThan(SOLVED);
+}
+
+/** Adds what lies at a position of the sketch to the selection. */
+export async function addToSelection(page: Page, toPage: ToPage, at: Position): Promise<void> {
+  const { x, y } = toPage(at);
+  await page.mouse.move(x, y, { steps: 3 });
+  await page.keyboard.down('Control');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+}
+
 /** The types of the constraints of the open sketch. */
 export async function constraintTypes(page: Page): Promise<readonly string[]> {
   return (await openSketchView(page)).constraints.map((constraint) => constraint.type);
