@@ -43,7 +43,7 @@ use pm_numerics::{
     power_to_bernstein, same_parameter,
 };
 
-use crate::bernstein::{Patch, Segment};
+use crate::bernstein::{KeptPatch, Patch, Segment};
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::ParameterAxis;
 use crate::eval::{CurveEval, SurfaceEval};
@@ -142,7 +142,50 @@ pub struct Approximation {
     pub normal_cone: NormalCone,
 }
 
+/// An [`Approximation`] as it is kept, its patch by [`KeptPatch`].
+///
+/// # Cost
+/// About 200 bytes and the places of the patch on the heap.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptApproximation {
+    patch: KeptPatch,
+    deviation: DeviationBounds,
+    second_derivatives: [f64; 3],
+    least_normal: f64,
+    normal_cone: NormalCone,
+}
+
+impl KeptApproximation {
+    /// The approximation, on the stack again.
+    ///
+    /// # Cost
+    /// That of [`KeptPatch::patch`].
+    pub(crate) fn approximation(&self) -> Approximation {
+        Approximation {
+            patch: self.patch.patch(),
+            deviation: self.deviation,
+            second_derivatives: self.second_derivatives,
+            least_normal: self.least_normal,
+            normal_cone: self.normal_cone,
+        }
+    }
+}
+
 impl Approximation {
+    /// The approximation without the places its patch leaves unused, to be kept in number.
+    ///
+    /// # Cost
+    /// That of [`Patch::kept`].
+    pub(crate) fn kept(&self) -> KeptApproximation {
+        KeptApproximation {
+            patch: self.patch.kept(),
+            deviation: self.deviation,
+            second_derivatives: self.second_derivatives,
+            least_normal: self.least_normal,
+            normal_cone: self.normal_cone,
+        }
+    }
+
     /// The approximation over `part` ⊆ the region of the patch that this one gives without a new construction: the
     /// patch cut to `part` ([`Patch::subdivided`]), with the same bounds of the deviation, of the second derivatives
     /// and of the least normal, which hold over every part of the region they were proven for; and as the cone of the

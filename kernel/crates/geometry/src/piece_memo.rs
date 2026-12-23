@@ -10,10 +10,12 @@
 //! its spans over a range ([`SurfaceEval::span_boxes`]), the same for every point it projects onto one face: a surface
 //! keeps them per range.
 
+use std::sync::Arc;
+
 use pm_cache::KeyedCache;
 use pm_numerics::{Box2, Box3};
 
-use crate::approximation::Approximation;
+use crate::approximation::{Approximation, KeptApproximation};
 use crate::eval::FirstOrderEnclosures;
 use crate::offset_surface::{FormBounds, Variation};
 
@@ -22,8 +24,9 @@ use crate::offset_surface::{FormBounds, Variation};
 /// pieces than this is searched by questions that differ from each other, which keeping more would not serve.
 pub(crate) const PIECE_MEMO_ENCLOSURES: usize = 4096;
 
-/// The most approximations a surface keeps: 1,024, about 4.7 MB (4.6 KB each). A quarter of the enclosures, as the
-/// nodes of a tree take a patch of their own only where it is worth one.
+/// The most approximations a surface keeps: 1,024, about 0.7 MB for bicubic patches (each in the size of its degrees,
+/// [`KeptApproximation`]) and at most 4.9 MB. A quarter of the enclosures, as the nodes of a tree take a patch of their
+/// own only where it is worth one.
 pub(crate) const PIECE_MEMO_PATCHES: usize = 1024;
 
 /// The most ranges a surface keeps the boxes of its spans for: 64, about 5 MB for a surface of 40 × 40 spans (48 bytes
@@ -41,14 +44,14 @@ pub(crate) const PIECE_MEMO_RANGES: usize = 64;
 ///
 /// # Cost
 /// Four locks and maps, initially empty. Per piece about 220 bytes for first order enclosures, 320 for chord
-/// bounds and 4.6 KB for a patch; per range 48 bytes per span area. Each enclosure map keeps up to
+/// bounds and 200 for an approximation besides the places of its patch; per range 48 bytes per span area. Each enclosure map keeps up to
 /// [`PIECE_MEMO_ENCLOSURES`] pieces, the patches up to [`PIECE_MEMO_PATCHES`], the boxes of the spans up to
 /// [`PIECE_MEMO_RANGES`] ranges. A lookup is a read lock and O(log n).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PieceMemo {
     enclosures: KeyedCache<[i64; 4], FirstOrderEnclosures>,
     chords: KeyedCache<[i64; 4], Option<(FormBounds, Variation)>>,
-    patches: KeyedCache<[i64; 4], Option<Approximation>>,
+    patches: KeyedCache<[i64; 4], Option<Arc<KeptApproximation>>>,
     span_boxes: KeyedCache<[i64; 4], Vec<Box3>>,
 }
 
@@ -99,13 +102,23 @@ impl PieceMemo {
     /// `build` depends only on the surface that owns the memo and on `region`.
     ///
     /// # Cost
-    /// A lookup; on a miss `build` and a write lock.
+    /// A lookup and a copy of the patch; on a miss `build`, a write lock and two allocations.
     pub(crate) fn approximation(
         &self,
         region: Box2,
         build: impl FnOnce() -> Option<Approximation>,
     ) -> Option<Approximation> {
-        Self::piece(&self.patches, PIECE_MEMO_PATCHES, region, build)
+        let key = region.total_order_key();
+        if let Some(kept) = self.patches.get(key) {
+            return kept.map(|kept| kept.approximation());
+        }
+        let built = build();
+        if self.patches.len() < PIECE_MEMO_PATCHES {
+            self.patches.get_or_build(key, || {
+                built.as_ref().map(|approximation| Arc::new(approximation.kept()))
+            });
+        }
+        built
     }
 
     /// The boxes of the span areas of `region`, from the memo or as `build` gives them, which are then kept while the

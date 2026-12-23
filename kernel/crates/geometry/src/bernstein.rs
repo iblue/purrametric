@@ -1774,7 +1774,53 @@ pub struct Patch {
     pub(crate) rational: bool,
 }
 
+/// A [`Patch`] as it is kept: only the places its degrees use, on the heap.
+///
+/// Invariant: `points` holds the (degree_u + 1)(degree_v + 1) places of the patch in their order, `weights` as many or
+/// none for a patch that is not rational, whose weights are all 1. Established by [`Patch::kept`].
+///
+/// # Cost
+/// 80 bytes and, on the heap, 24 bytes per place and 8 more for a rational patch: 384 bytes for a bicubic one.
+#[derive(Clone, Debug)]
+pub(crate) struct KeptPatch {
+    degree_u: usize,
+    degree_v: usize,
+    region: Box2,
+    points: Box<[Vec3]>,
+    weights: Option<Box<[f64]>>,
+}
+
+impl KeptPatch {
+    /// The patch, on the stack again.
+    ///
+    /// # Cost
+    /// A copy of the places and the filling of the rest of the [`PATCH_CAPACITY`] places.
+    pub(crate) fn patch(&self) -> Patch {
+        let mut patch = Patch::new(self.degree_u, self.degree_v, self.region, self.weights.is_some());
+        patch.points[..self.points.len()].copy_from_slice(&self.points);
+        if let Some(weights) = &self.weights {
+            patch.weights[..weights.len()].copy_from_slice(weights);
+        }
+        patch
+    }
+}
+
 impl Patch {
+    /// The patch without the places its degrees leave unused, to be kept in number.
+    ///
+    /// # Cost
+    /// One allocation, two for a rational patch.
+    pub(crate) fn kept(&self) -> KeptPatch {
+        let used = (self.degree_u + 1) * (self.degree_v + 1);
+        KeptPatch {
+            degree_u: self.degree_u,
+            degree_v: self.degree_v,
+            region: self.region,
+            points: self.points[..used].into(),
+            weights: self.rational.then(|| self.weights[..used].into()),
+        }
+    }
+
     /// An empty patch of the given degrees over `region`, to be filled by its creator.
     ///
     /// # Preconditions
@@ -2853,6 +2899,23 @@ mod tests {
     use pm_numerics::{Box3, bernstein_value_and_slope};
 
     use super::*;
+
+    #[test]
+    fn a_kept_patch_comes_back_with_its_degrees_its_places_and_its_weights() {
+        for rational in [false, true] {
+            let mut patch = Patch::new(3, 2, Box2::new(Vec2::new(0.0, -1.0), Vec2::new(2.0, 1.0)), rational);
+            for k in 0..12 {
+                patch.points[k] = Vec3::new(k as f64, 0.5 * k as f64, 1.0 - k as f64);
+                if rational {
+                    patch.weights[k] = 1.0 + 0.1 * k as f64;
+                }
+            }
+            let kept = patch.kept();
+            assert_eq!(kept.points.len(), 12, "the places its degrees use and no more");
+            assert_eq!(kept.weights.is_some(), rational);
+            assert_eq!(format!("{:?}", kept.patch()), format!("{patch:?}"));
+        }
+    }
 
     #[test]
     fn the_blossom_on_middles_holds_that_on_ranges_inside_the_piece_and_beyond() {
