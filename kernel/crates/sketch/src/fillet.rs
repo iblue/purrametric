@@ -76,6 +76,7 @@ impl Sketch {
         });
         let arc_name = self.new_entity_name(geometry.token());
         let arc = self.insert_checked_entity(arc_name.clone(), geometry, construction)?;
+        self.join_seeds(corner.curves, arc);
         let mut created = vec![arc_name, center_name, t1_name, mid_name, t2_name];
         let tangent = corner.curves.map(|curve| {
             Constraint::Geometric(GeometricConstraint::Tangent {

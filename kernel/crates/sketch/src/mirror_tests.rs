@@ -9,16 +9,13 @@ use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{
-    ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
-    InterpolatingSplineEntity, LineEntity, PointEntity,
-};
+use crate::entity::{EllipseEntity, EntityGeometry, FixedCurveEntity, InterpolatingSplineEntity, LineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::test_support::{
-    SOLVED, arc, circle, empty, entities, entity, fix, ground, line, model, named, point, projected, sample_text,
-    sketch_name, with_model,
+    SOLVED, arc, circle, empty, entities, entity, fix, ground, line, model, named, of_every_kind, point, projected,
+    sample_text, sketch_name, with_model,
 };
 use crate::text::TextEntity;
 
@@ -93,66 +90,6 @@ fn assert_mirrored(s: &Sketch, source: EntityId, image: EntityId, tolerance: f64
 /// How close the places compared along a curve lie to each other at least: a two thousandth of the longest curve of the
 /// tests (90 mm), halved.
 const ALONG: f64 = 0.03;
-
-/// Every kind of entity its points define, right of the axis x = 0 and nowhere near it.
-fn of_every_kind(s: &mut Sketch) -> Vec<(&'static str, EntityId)> {
-    let mut made = Vec::new();
-    let p = point(s, 30.0, -30.0);
-    made.push(("point", entity(s, EntityGeometry::Point(PointEntity { point: p }))));
-    let (a, b) = (point(s, 5.0, 1.0), point(s, 25.0, 8.0));
-    made.push(("line", line(s, a, b)));
-    let c = point(s, 20.0, 30.0);
-    made.push(("circle", circle(s, c, 6.0)));
-    let half = 5.0 * sqrt(0.5);
-    let on_arc = [(40.0, 0.0), (45.0, 0.0), (40.0 + half, half), (40.0, 5.0)];
-    let [c, s0, m, e] = on_arc.map(|(x, y)| point(s, x, y));
-    made.push(("arc", arc(s, c, s0, m, e)));
-    let [center, major, minor] = [(50.0, 30.0), (58.0, 36.0), (47.0, 34.0)].map(|(x, y)| point(s, x, y));
-    let ellipse = EllipseEntity { center, major, minor };
-    made.push(("ellipse", entity(s, EntityGeometry::Ellipse(ellipse))));
-    let on_ellipse = [
-        (30.0, -10.0),
-        (40.0, -10.0),
-        (30.0, -5.0),
-        (40.0, -10.0),
-        (37.0, -6.429),
-        (30.0, -5.0),
-    ];
-    let [center, major, minor, start, mid, end] = on_ellipse.map(|(x, y)| point(s, x, y));
-    let elliptical = EllipticalArcEntity {
-        center,
-        major,
-        minor,
-        start,
-        mid,
-        end,
-    };
-    made.push((
-        "arc of an ellipse",
-        entity(s, EntityGeometry::EllipticalArc(elliptical)),
-    ));
-    let points = [(5.0, 40.0), (12.0, 48.0), (20.0, 41.0), (26.0, 47.0)].map(|(x, y)| point(s, x, y));
-    let handle = point(s, 7.0, 45.0);
-    let through = InterpolatingSplineEntity {
-        points: points.to_vec(),
-        ends: CubicEnds::Open([Some(handle), None]),
-        nodes: Some(vec![0.0, 0.3, 0.8, 1.0]),
-    };
-    let through = entity(s, EntityGeometry::InterpolatingSpline(through));
-    s.add_legs(through);
-    made.push(("spline through points", through));
-    let control = [(5.0, -40.0), (10.0, -52.0), (22.0, -50.0), (30.0, -38.0), (15.0, -35.0)];
-    let control = ControlPointSplineEntity {
-        points: control.map(|(x, y)| point(s, x, y)).to_vec(),
-        degree: 3,
-        closed: true,
-        knots: Some(vec![0.0, 0.15, 0.4, 0.6, 0.85, 1.0]),
-    };
-    let control = entity(s, EntityGeometry::ControlPointSpline(control));
-    s.add_legs(control);
-    made.push(("spline by control points", control));
-    made
-}
 
 #[test]
 fn every_kind_its_points_define_has_its_image_with_the_freedom_of_the_source_alone() {

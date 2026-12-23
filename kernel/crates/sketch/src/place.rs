@@ -146,8 +146,8 @@ impl Sketch {
     }
 
     /// The place on its Faces of the point `id` of a Surface Sketch; none in every other sketch, for the origin, whose
-    /// place the feature keeps, for a point of a derivation, which the derivation places, for a copy on another turn,
-    /// which follows its original, and for a point the Faces have no place for.
+    /// place the feature keeps, for a point of a derivation, which the derivation places, for a copy on another turn and
+    /// a point of an instance of a pattern, which follow their originals, and for a point the Faces have no place for.
     ///
     /// # Preconditions
     /// `id` is a point of the sketch.
@@ -156,12 +156,11 @@ impl Sketch {
     /// One [`FacesLaidFlat::place_of`], or a lookup in what the content kept.
     pub fn place_of_point(&self, id: SketchPointId) -> Option<PointPlace> {
         let memory = self.faces_memory()?;
-        let point = self.point(id);
-        if id == self.origin() || point.derivation.is_some() || point.copy.is_some() {
+        if self.is_held(id) {
             return None;
         }
         match memory {
-            FacesMemory::Laid(faces) => faces.place_of(Vec2::new(point.position.x, point.position.y)),
+            FacesMemory::Laid(faces) => faces.place_of(self.point(id).position.xy()),
             FacesMemory::Kept(kept) => kept.places.get(&id).copied(),
         }
     }
@@ -219,6 +218,12 @@ impl Sketch {
                 sketch.set_position(id, Vec3::new(start.x, start.y, 0.0));
             }
         }
+        let repeated: Vec<SketchPointId> = sketch
+            .points()
+            .filter(|(_, p)| p.instance.is_some())
+            .map(|(id, _)| id)
+            .collect();
+        sketch.place_instances(repeated);
         sketch.set_faces_memory(FacesMemory::Laid(faces));
         sketch
     }

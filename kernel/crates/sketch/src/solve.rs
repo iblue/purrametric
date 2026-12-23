@@ -86,7 +86,14 @@ pub(crate) fn solve(
 ) -> Result<Solved, SketchError> {
     Trace::span(Span::SketchSolve, Module::Sketch, || {
         sketch.refuse_lost_copies()?;
-        let system = System::new(sketch, before);
+        let pulled: Vec<SketchPointId> = drag
+            .iter()
+            .filter_map(|pull| match pull {
+                DragPull::Point { point, .. } => Some(*point),
+                DragPull::Radius { .. } => None,
+            })
+            .collect();
+        let system = System::with_pulled(sketch, before, &pulled);
         let n = system.unknowns();
         let start = system.start();
         let mut anchor = start.clone();
@@ -170,8 +177,8 @@ pub(crate) fn solve(
     })
 }
 
-/// `sketch` with the solved positions and radii of `x`; only what changed is written, so that unchanged leaves stay
-/// shared with the previous version.
+/// `sketch` with the solved positions and radii of `x`, and the points of instances that have no unknown where these put
+/// them; only what changed is written, so that unchanged leaves stay shared with the previous version.
 fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
     let mut out = sketch.clone();
     for (id, c) in system.point_columns() {
@@ -200,6 +207,7 @@ fn written(sketch: &Sketch, system: &System, x: &Vector) -> Sketch {
             out.set_radius(id, x[c]);
         }
     }
+    out.place_instances(system.followers());
     out
 }
 

@@ -13,10 +13,12 @@
 
 use pm_naming::Name;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
-use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Matrix, Vector, classify, compare_exact};
+use pm_numerics::{CONSTRAINT_RESOLUTION, Comparison, Freedom, Matrix, Vector, classify, compare_exact};
 
 use crate::entity::EntityGeometry;
+use crate::id::SketchPointId;
 use crate::sketch::Sketch;
 use crate::system::System;
 
@@ -65,19 +67,20 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
     let free = jacobian.freedom();
     let degrees_of_freedom = free.directions();
     let determined_column = |c: usize| !free.moves(c);
-    let determined_point = |c: usize| (c..c + system.dimension()).all(determined_column);
-    let mut determined = Vec::new();
-    for (id, column) in system.point_columns() {
-        if determined_point(column) {
-            determined.push(sketch.point(id).name.clone());
-        }
-    }
+    let mut fixed: BTreeSet<SketchPointId> = system
+        .point_columns()
+        .filter(|&(_, c)| (c..c + system.dimension()).all(determined_column))
+        .map(|(id, _)| id)
+        .collect();
+    // A point of an instance without unknowns stays where no free direction of the seed and the step moves it.
+    fixed.extend(
+        system
+            .followers()
+            .filter(|&p| !follower_moves(sketch, system, &free, p)),
+    );
+    let mut determined: Vec<Name> = fixed.iter().map(|&id| sketch.point(id).name.clone()).collect();
     for (id, entity) in sketch.entities() {
-        let points = entity
-            .geometry
-            .points()
-            .into_iter()
-            .all(|p| determined_point(system.point_column(p)));
+        let points = entity.geometry.points().into_iter().all(|p| fixed.contains(&p));
         let radius = match &entity.geometry {
             EntityGeometry::Circle(_) => system.radius_column(id).is_none_or(determined_column),
             EntityGeometry::Point(_)
@@ -100,6 +103,35 @@ pub(crate) fn analyze(sketch: &Sketch, system: &System, jacobian: &Matrix) -> Sk
         degrees_of_freedom,
         determined,
     }
+}
+
+/// Whether a free direction of the solved system moves the point `point` of an instance, which has no unknown: whether it
+/// changes one of its coordinates, by their derivatives by the unknowns of its original and of the step
+/// ([`crate::pattern::InstanceMotion::moved`]).
+///
+/// # Cost
+/// O(free directions of the blocks these unknowns are in).
+fn follower_moves(sketch: &Sketch, system: &System, free: &Freedom, point: SketchPointId) -> bool {
+    let motion = sketch
+        .motion_of_instance(point)
+        .expect("a follower is a point of an instance");
+    let of = sketch
+        .point(point)
+        .instance
+        .expect("a follower is a point of an instance")
+        .of;
+    let at = |p: SketchPointId| sketch.point(p).position.xy();
+    let moved = motion.moved(at(of), at);
+    [0, 1].into_iter().any(|row| {
+        let derivatives: Vec<(usize, f64)> = std::iter::once((of, moved.by_original))
+            .chain(moved.by_points())
+            .flat_map(|(p, derivative)| {
+                let column = system.point_column(p);
+                [(column, derivative[row].x), (column + 1, derivative[row].y)]
+            })
+            .collect();
+        free.changes(&derivatives)
+    })
 }
 
 /// The constraints that contradict the others at a failed solve: the owners of the rows that depend on earlier rows

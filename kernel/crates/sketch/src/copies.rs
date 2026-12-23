@@ -112,7 +112,7 @@ impl Sketch {
                 let id = self.entity_on_turn(entity, turn)?;
                 Ok(self.entity(id).name.clone())
             }
-            SketchObject::Constraint(_) | SketchObject::Derivation(_) => {
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => {
                 Err(SketchError::WrongEntityKind(name.clone()))
             }
         }
@@ -133,7 +133,7 @@ impl Sketch {
                 let copy = self.entity(entity).copy?;
                 Some((self.entity(copy.of).name.clone(), copy.turn))
             }
-            SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => None,
         }
     }
 
@@ -231,14 +231,16 @@ impl Sketch {
             .collect()
     }
 
-    /// True if an entity, a constraint or a copy on another turn uses the point: it cannot go without them.
+    /// True if an entity, a constraint, a copy on another turn or a pattern about it uses the point: it cannot go without
+    /// them.
     ///
     /// # Cost
-    /// O(entities + constraints + points).
+    /// O(entities + constraints + points + patterns).
     pub(crate) fn is_point_used(&self, p: SketchPointId) -> bool {
         !self.entities_on_point(p).is_empty()
             || !self.constraints_on_point(p).is_empty()
             || !self.copies_of_point(p).is_empty()
+            || self.is_center_of_pattern(p)
     }
 
     /// True if a constraint or a copy on another turn uses the entity: it cannot go without them.

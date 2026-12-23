@@ -486,6 +486,10 @@ impl Sketch {
             lost.sort();
             return Err(SketchError::Lost(lost));
         }
+        if work.settle_patterns()? {
+            work.release_relations();
+            changed = true;
+        }
         changed |= work.settle_copies()?;
         let solved = solve(&work, self, &[], Diagnosis::Conflicts)?;
         let mut sketch = solved.sketch;

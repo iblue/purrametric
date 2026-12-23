@@ -2,8 +2,8 @@
 import type { InstanceIndex } from "./InstanceIndex";
 
 /**
- * Where the UI shows an instance of a pattern, for the user to pick it as one to skip: every instance but the seed,
- * skipped ones included.
+ * Where the UI shows an instance of a pattern, of a feature or in a sketch, for the user to pick it as one to skip: every
+ * instance but the seed, skipped ones included.
  */
 export type InstanceMarkerView = { 
 /**
@@ -11,6 +11,7 @@ export type InstanceMarkerView = {
  */
 index: InstanceIndex, 
 /**
- * The centre of the box of the bodies moved by the motion of the instance.
+ * The centre of the box of the bodies moved by the motion of the instance; in a sketch the point its step starts at,
+ * moved so, in the coordinates of the sketch.
  */
 position: [number, number, number], };

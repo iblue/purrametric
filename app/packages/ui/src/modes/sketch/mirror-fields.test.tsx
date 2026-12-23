@@ -24,7 +24,7 @@ function withLine(request: Request): ScriptedAnswer {
     return answered;
   }
   const { sketch } = answered.body;
-  const free = { defined: false, derivation: null, copy: null };
+  const free = { defined: false, derivation: null, copy: null, instance: null };
   return {
     ...answered,
     body: {

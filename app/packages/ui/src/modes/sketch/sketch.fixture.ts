@@ -30,16 +30,16 @@ export const TEST_SKETCH: Revived<SketchView> = {
   space: 'planar',
   frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
   points: [
-    { name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null },
-    { name: 1, position: [0, 0, 0], defined: true, derivation: null, copy: null },
-    { name: 2, position: [10, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 3, position: [0, 5, 0], defined: false, derivation: null, copy: null },
-    { name: 5, position: [10, 5, 0], defined: false, derivation: null, copy: null },
-    { name: 7, position: [20, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 9, position: [30, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 10, position: [32, 0, 0], defined: false, derivation: null, copy: null },
-    { name: 11, position: [30, 2, 0], defined: false, derivation: null, copy: null },
-    { name: 12, position: [28, 0, 0], defined: false, derivation: null, copy: null },
+    { name: 50, position: [0, 0, 0], defined: true, derivation: null, copy: null, instance: null },
+    { name: 1, position: [0, 0, 0], defined: true, derivation: null, copy: null, instance: null },
+    { name: 2, position: [10, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 3, position: [0, 5, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 5, position: [10, 5, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 7, position: [20, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 9, position: [30, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 10, position: [32, 0, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 11, position: [30, 2, 0], defined: false, derivation: null, copy: null, instance: null },
+    { name: 12, position: [28, 0, 0], defined: false, derivation: null, copy: null, instance: null },
   ],
   origin: 50,
   entities: [
@@ -51,6 +51,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [new Float32Array([0, 0, 0, 10, 0, 0])],
       derivation: null,
       copy: null,
+      instance: null,
     },
     {
       name: 4,
@@ -60,6 +61,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [new Float32Array([0, 5, 0, 10, 5, 0])],
       derivation: null,
       copy: null,
+      instance: null,
     },
     {
       name: 6,
@@ -69,6 +71,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [NO_POLYLINE],
       derivation: null,
       copy: null,
+      instance: null,
     },
     {
       name: 8,
@@ -78,6 +81,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       polylines: [NO_POLYLINE],
       derivation: null,
       copy: null,
+      instance: null,
     },
   ],
   constraints: [
@@ -98,6 +102,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
   created: [],
   previewed: [],
   derivations: [],
+  patterns: [],
   canUndo: false,
   canRedo: false,
   revision: 0,
@@ -161,7 +166,7 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
   ...TEST_SKETCH,
   points: [
     ...TEST_SKETCH.points,
-    { name: 60, position: [50, 0, 0], defined: false, derivation: null, copy: { of: 2, turn: 1 } },
+    { name: 60, position: [50, 0, 0], defined: false, derivation: null, copy: { of: 2, turn: 1 }, instance: null },
   ],
   entities: [
     ...TEST_SKETCH.entities,
@@ -173,6 +178,7 @@ export const SURFACE_SKETCH: Revived<SketchView> = {
       polylines: [new Float32Array([40, 0, 0, 50, 0, 0])],
       derivation: null,
       copy: { of: 1000, turn: 1 },
+      instance: null,
     },
   ],
   surface: {
@@ -305,6 +311,7 @@ export const SPATIAL_SKETCH: Revived<SketchView> = {
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     })),
   ],
 };

@@ -118,6 +118,7 @@ const withSpline = (ends: SplineEndsSpec<NameId>) =>
         construction: false,
         derivation: null,
         copy: null,
+        instance: null,
         defined: false,
         polylines: [],
       },
@@ -476,7 +477,7 @@ describe('hasRelation', () => {
       points: [
         ...TEST_SKETCH.points,
         { ...point, name: 300, derivation: 90 },
-        { ...point, name: 303, copy: { of: 7, turn: 1 } },
+        { ...point, name: 303, copy: { of: 7, turn: 1 }, instance: null },
       ],
       entities: [
         ...TEST_SKETCH.entities,

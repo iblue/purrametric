@@ -1482,6 +1482,26 @@ impl Coded for SketchError {
             SketchError::AlreadyMirrored(name) => {
                 data.segment("AlreadyMirrored").objects([name]);
             }
+            SketchError::NotRepeatable(name) => {
+                data.segment("NotRepeatable").objects([name]);
+            }
+            SketchError::InstanceCount { count, limit } => {
+                data.segment("InstanceCount")
+                    .number(*count as f64)
+                    .number(f64::from(*limit));
+            }
+            SketchError::SkipSeed => {
+                data.segment("SkipSeed");
+            }
+            SketchError::PatternOfItself(name) => {
+                data.segment("PatternOfItself").objects([name]);
+            }
+            SketchError::FollowsSeed(name) => {
+                data.segment("FollowsSeed").objects([name]);
+            }
+            SketchError::StepOfPattern(name) => {
+                data.segment("StepOfPattern").objects([name]);
+            }
             SketchError::NotOnFaces(name) => {
                 data.segment("NotOnFaces").objects([name]);
             }

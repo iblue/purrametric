@@ -1,8 +1,9 @@
 //! The system of equations of a sketch: unknowns in a fixed order, one equation per implicit condition of an entity
 //! and per constraint, with residuals in mm and the Jacobian from the two stages of [`crate::quantity`].
 //!
-//! **Unknowns**, in this order: x and y (in a spatial sketch also z) of every point ascending by ID, then the radius
-//! of every circle ascending by ID. An arc has no radius of its own; it follows from its points, and a spline follows
+//! **Unknowns**, in this order: x and y (in a spatial sketch also z) of every point ascending by ID, but for the points
+//! of instances of patterns that only instances use ([`Sketch::follower_points`]), which follow; then the radius of every
+//! circle ascending by ID, but for those that share that of their original. An arc has no radius of its own; it follows from its points, and a spline follows
 //! from its fit points.
 //!
 //! **Dimensions:** a condition at a point (fix, midpoint, the same centre) has one row per coordinate; a condition
@@ -15,8 +16,9 @@
 //! **Rows**, in this order: the implicit equations of the entities ascending by ID (an arc keeps start, mid and end
 //! equally far from its centre and mid equally far from start and end; an ellipse keeps its semi-axes perpendicular,
 //! an arc of one also its start, mid and end on the ellipse; a spline has none; a copy on another turn of a Surface
-//! Sketch has none, it follows its original), every copy of a point at its original moved by Rᵗᵘʳⁿ ascending by ID
-//! (a copy of a circle shares the radius of its original), the held points (the origin at (0, 0), then
+//! Sketch or an entity of an instance of a pattern has none, it follows its original), every copy of a point at its
+//! original moved by Rᵗᵘʳⁿ ascending by ID (a copy of a circle shares the radius of its original), every point of an
+//! instance that something holds at its original moved to the instance ascending by ID, the held points (the origin at (0, 0), then
 //! every point of a derivation where it lies, ascending by ID) and the radii of the circles of derivations, then the
 //! constraints ascending by ID, each with its rows in a fixed order. Redundant constraints are thereby found in the order they were added, so the
 //! newer of two contradicting constraints is the one reported.
@@ -38,7 +40,7 @@
 //! derivation that jumps past a point of the user therefore keeps the side the point was on.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -52,6 +54,7 @@ use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::entity::{EntityGeometry, FixedCurveEntity, MIDDLE_SHARE, RoundEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::lengths::Lengths;
+use crate::pattern::InstanceMotion;
 use crate::quantity::{
     Axis, Grad, RowRef, Rows, Scalar, Spatial, UnitNormal, angle_about, angle_between, angle_in_space,
     arc_counterclockwise, binormal_curvature_along, binormal_curvature_change_along, cross_over_length,
@@ -269,6 +272,9 @@ impl RoundColumns {
         }
     }
 }
+
+/// The rows of a point held in the plane: its x and its y.
+const PLANAR_ROWS: usize = 2;
 
 /// The orders of a jet: the place itself and its first three derivatives, which G3 takes.
 const JET_ORDERS: usize = 4;
@@ -513,6 +519,13 @@ enum Equation {
         d: usize,
         value: f64,
     },
+    /// The coordinates of point − motion(original), in the plane: a point of an instance of a pattern at its original
+    /// moved to the instance, with the points of the step as unknowns ([`InstanceMotion::moved`]).
+    InInstance {
+        point: usize,
+        original: usize,
+        motion: InstanceMotion<usize>,
+    },
     /// Continuity of `order` (1, 2 or 3) of two curves at their common point, by their jets there (`a` and `b` index
     /// the jets of the system), both running to the sides their curves come from: the components across their tangent
     /// (along the axes of `across`) of T_a × T_b (order 1), of κB_a + κB_b (order 2; κB changes its sign with the sense
@@ -542,6 +555,7 @@ impl Equation {
             | Equation::Midpoint { .. }
             | Equation::Fix { .. }
             | Equation::OnTurn { .. }
+            | Equation::InInstance { .. }
             | Equation::AtJet { .. } => dimension,
             Equation::Coordinate { .. }
             | Equation::AxisDistance { .. }
@@ -761,6 +775,23 @@ impl Equation {
                     .grad(1.0, &Grad::unit(point + 1))
                     .grad(-rotation.y, &Grad::unit(original))
                     .grad(-rotation.x, &Grad::unit(original + 1));
+            }
+            Equation::InInstance {
+                point,
+                original,
+                motion,
+            } => {
+                let plane = |column: usize| Vec2::new(at.x[column], at.x[column + 1]);
+                let moved = motion.moved(plane(original), plane);
+                for k in 0..PLANAR_ROWS {
+                    let mut row = rows.row(at.x[point + k] - moved.place.component(k));
+                    row.grad(1.0, &Grad::unit(point + k));
+                    let by = std::iter::once((original, moved.by_original)).chain(moved.by_points());
+                    for (column, derivative) in by {
+                        row.grad(-derivative[k].x, &Grad::unit(column))
+                            .grad(-derivative[k].y, &Grad::unit(column + 1));
+                    }
+                }
             }
             Equation::SameCenter { a, b } => {
                 for k in 0..at.dimension {
@@ -1006,6 +1037,8 @@ pub(crate) struct System {
     start: Vec<f64>,
     points: BTreeMap<SketchPointId, usize>,
     radii: BTreeMap<EntityId, usize>,
+    /// The points of instances without unknowns, ascending by ID, which are placed once the others are.
+    followers: BTreeSet<SketchPointId>,
     equations: Vec<Equation>,
     owners: Vec<Option<ConstraintId>>,
     /// The fixed curves the equations hold points on, by the index in their equation.
@@ -1085,27 +1118,40 @@ impl System {
     /// # Cost
     /// O(points + entities + constraints · log points).
     pub(crate) fn new(sketch: &Sketch, before: &Sketch) -> System {
+        System::with_pulled(sketch, before, &[])
+    }
+
+    /// The system of `sketch` as [`System::new`] builds it, in which every one of `pulled` has unknowns, also a point of
+    /// an instance that nothing else holds: what a drag pulls.
+    ///
+    /// # Preconditions
+    /// Those of [`System::new`]; the points exist in the sketch.
+    ///
+    /// # Cost
+    /// That of [`System::new`].
+    pub(crate) fn with_pulled(sketch: &Sketch, before: &Sketch, pulled: &[SketchPointId]) -> System {
         let dimension = sketch.dimension();
         let metric = sketch.metric();
         assert!(
             metric.is_none() || dimension == 2,
             "only a Surface Sketch has a metric of its own, and a Surface Sketch is planar"
         );
+        let followers = sketch.follower_points(pulled);
         let mut start = Vec::new();
         let mut points = BTreeMap::new();
-        for (id, p) in sketch.points() {
+        for (id, p) in sketch.points().filter(|(id, _)| !followers.contains(id)) {
             points.insert(id, start.len());
             for k in 0..dimension {
                 start.push(p.position[k]);
             }
         }
-        // A copy of a circle on another turn shares the radius of its original, which has the lower ID.
+        // A circle on another turn or in an instance shares the radius of its original, which has the lower ID.
         let mut radii = BTreeMap::new();
         for (id, e) in sketch.entities() {
             if let EntityGeometry::Circle(c) = &e.geometry {
-                match e.copy {
-                    Some(copy) => {
-                        let column = radii[&copy.of];
+                match e.copy.map(|c| c.of).or(e.instance.map(|i| i.of)) {
+                    Some(of) => {
+                        let column = radii[&of];
                         radii.insert(id, column);
                     }
                     None => {
@@ -1149,7 +1195,8 @@ impl System {
             curves: Vec::new(),
             jets: Vec::new(),
         };
-        for (id, e) in sketch.own_entities() {
+        // A rigid motion keeps an arc an arc: an entity of an instance needs no equation of its own.
+        for (id, e) in sketch.own_entities().filter(|(_, e)| e.instance.is_none()) {
             match &e.geometry {
                 EntityGeometry::Arc(a) => {
                     builder.push(
@@ -1213,6 +1260,24 @@ impl System {
                 );
             }
         }
+        // A point of an instance lies at its original moved to the instance, owned by no constraint either.
+        for &id in points.keys() {
+            if let Some(motion) = sketch.motion_of_instance(id) {
+                let of = sketch
+                    .point(id)
+                    .instance
+                    .expect("a point with a motion is of an instance")
+                    .of;
+                builder.push(
+                    None,
+                    Equation::InInstance {
+                        point: builder.column(id),
+                        original: builder.column(of),
+                        motion: motion.map(|p| builder.column(p)),
+                    },
+                );
+            }
+        }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
         builder.push(
             None,
@@ -1255,6 +1320,7 @@ impl System {
             start,
             points,
             radii,
+            followers,
             equations,
             owners,
             curves,
@@ -1290,7 +1356,7 @@ impl System {
     /// The column of the x coordinate of a point; y and, in a spatial sketch, z are the next.
     ///
     /// # Preconditions
-    /// The point belongs to the sketch of the system.
+    /// The point belongs to the sketch of the system and is none of its [`System::followers`].
     pub(crate) fn point_column(&self, id: SketchPointId) -> usize {
         self.points[&id]
     }
@@ -1300,7 +1366,12 @@ impl System {
         self.radii.get(&id).copied()
     }
 
-    /// Every point with the column of its x coordinate, ascending by ID.
+    /// The points of instances that have no unknown, ascending by ID ([`Sketch::follower_points`]).
+    pub(crate) fn followers(&self) -> impl Iterator<Item = SketchPointId> + '_ {
+        self.followers.iter().copied()
+    }
+
+    /// Every point that has unknowns with the column of its x coordinate, ascending by ID.
     pub(crate) fn point_columns(&self) -> impl Iterator<Item = (SketchPointId, usize)> + '_ {
         self.points.iter().map(|(&id, &c)| (id, c))
     }

@@ -60,6 +60,7 @@ describe('mirrorSources', () => {
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     };
     const lookup = lookupSketch({ ...TEST_SKETCH, entities: [...TEST_SKETCH.entities, entity] });
     expect(mirrorSources([7], lookup)).toEqual([70]);

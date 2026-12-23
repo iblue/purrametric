@@ -6,14 +6,17 @@ use pm_font::test_support::SampleFonts;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, CubicEnds, Frame, PlaneMetric};
 use pm_naming::{EntityKind, Name, Reference, Token};
-use pm_numerics::{Motion2, Vec2, Vec3, Vector};
+use pm_numerics::{Motion2, Vec2, Vec3, Vector, sqrt};
 
 use crate::id::SketchObject;
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
+use crate::entity::{
+    ArcEntity, CircleEntity, ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry,
+    InterpolatingSplineEntity, LineEntity, PointEntity,
+};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::place::{FacesLaidFlat, PointPlace, SurfacePlace};
 use crate::sketch::Sketch;
@@ -88,6 +91,66 @@ pub(crate) fn fix(s: &mut Sketch, p: SketchPointId) {
 /// The entities among `names`.
 pub(crate) fn entities(s: &Sketch, names: &[Name]) -> Vec<EntityId> {
     names.iter().filter_map(|n| s.entity_id(n).ok()).collect()
+}
+
+/// Every kind of entity its points define, right of the line x = 0 and nowhere near it.
+pub(crate) fn of_every_kind(s: &mut Sketch) -> Vec<(&'static str, EntityId)> {
+    let mut made = Vec::new();
+    let p = point(s, 30.0, -30.0);
+    made.push(("point", entity(s, EntityGeometry::Point(PointEntity { point: p }))));
+    let (a, b) = (point(s, 5.0, 1.0), point(s, 25.0, 8.0));
+    made.push(("line", line(s, a, b)));
+    let c = point(s, 20.0, 30.0);
+    made.push(("circle", circle(s, c, 6.0)));
+    let half = 5.0 * sqrt(0.5);
+    let on_arc = [(40.0, 0.0), (45.0, 0.0), (40.0 + half, half), (40.0, 5.0)];
+    let [c, s0, m, e] = on_arc.map(|(x, y)| point(s, x, y));
+    made.push(("arc", arc(s, c, s0, m, e)));
+    let [center, major, minor] = [(50.0, 30.0), (58.0, 36.0), (47.0, 34.0)].map(|(x, y)| point(s, x, y));
+    let ellipse = EllipseEntity { center, major, minor };
+    made.push(("ellipse", entity(s, EntityGeometry::Ellipse(ellipse))));
+    let on_ellipse = [
+        (30.0, -10.0),
+        (40.0, -10.0),
+        (30.0, -5.0),
+        (40.0, -10.0),
+        (37.0, -6.429),
+        (30.0, -5.0),
+    ];
+    let [center, major, minor, start, mid, end] = on_ellipse.map(|(x, y)| point(s, x, y));
+    let elliptical = EllipticalArcEntity {
+        center,
+        major,
+        minor,
+        start,
+        mid,
+        end,
+    };
+    made.push((
+        "arc of an ellipse",
+        entity(s, EntityGeometry::EllipticalArc(elliptical)),
+    ));
+    let points = [(5.0, 40.0), (12.0, 48.0), (20.0, 41.0), (26.0, 47.0)].map(|(x, y)| point(s, x, y));
+    let handle = point(s, 7.0, 45.0);
+    let through = InterpolatingSplineEntity {
+        points: points.to_vec(),
+        ends: CubicEnds::Open([Some(handle), None]),
+        nodes: Some(vec![0.0, 0.3, 0.8, 1.0]),
+    };
+    let through = entity(s, EntityGeometry::InterpolatingSpline(through));
+    s.add_legs(through);
+    made.push(("spline through points", through));
+    let control = [(5.0, -40.0), (10.0, -52.0), (22.0, -50.0), (30.0, -38.0), (15.0, -35.0)];
+    let control = ControlPointSplineEntity {
+        points: control.map(|(x, y)| point(s, x, y)).to_vec(),
+        degree: 3,
+        closed: true,
+        knots: Some(vec![0.0, 0.15, 0.4, 0.6, 0.85, 1.0]),
+    };
+    let control = entity(s, EntityGeometry::ControlPointSpline(control));
+    s.add_legs(control);
+    made.push(("spline by control points", control));
+    made
 }
 
 /// The name of an object of the model.

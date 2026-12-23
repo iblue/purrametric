@@ -265,7 +265,7 @@ impl Sketch {
                 | EntityGeometry::FixedCurve(_)
                 | EntityGeometry::FixedPlane(_) => None,
             },
-            SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
+            SketchObject::Constraint(_) | SketchObject::Derivation(_) | SketchObject::Pattern(_) => None,
         }
     }
 

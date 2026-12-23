@@ -134,6 +134,24 @@ pub enum SketchError {
     /// `Mirror`: every source has its image about the line already, or is its own, with every relation this takes: there
     /// is nothing to make. The line.
     AlreadyMirrored(Name),
+    /// A pattern takes an entity that has no image which its points define: a fixed curve or a fixed plane. The entity.
+    NotRepeatable(Name),
+    /// A pattern has no instance, not even its seed, or more than a sketch carries.
+    InstanceCount {
+        /// The number asked for, along both directions.
+        count: u64,
+        /// The most there may be.
+        limit: u32,
+    },
+    /// The seed of a pattern, its instance (1, 1), cannot be skipped.
+    SkipSeed,
+    /// A pattern would follow from itself: its step, its centre or a seed is, or lies on, one of its own instances. The
+    /// entity, or the pattern where a point brings it back to itself.
+    PatternOfItself(Name),
+    /// The object belongs to an instance of a pattern and follows its seed, where alone this can be changed. The object.
+    FollowsSeed(Name),
+    /// The line or the arc is the step of a pattern: cutting it would move every instance. The step.
+    StepOfPattern(Name),
     /// The derivation is held: it has no sources to derive from again, so what it does cannot change. The derivation.
     Held(Name),
 }

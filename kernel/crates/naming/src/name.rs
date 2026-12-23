@@ -191,6 +191,26 @@ impl Name {
         Name::from_body(NameBody::Created { creator, role, sources })
     }
 
+    /// The instance `index` of the pattern `pattern`, a feature or an object of a sketch: `<pattern> / Instance i /
+    /// Instance j`, both counted from 1, the second 1 where there is one direction. What the pattern repeats there is
+    /// named `Copy` of its original in this instance ([`Name::created`]).
+    ///
+    /// # Cost
+    /// Two nodes.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let pattern = Name::numbered(None, Token::CircularPattern, 1);
+    /// let first = Name::numbered(Some(pattern.clone()), Token::Instance, 3);
+    /// assert_eq!(Name::instance_of(&pattern, (3, 1)), Name::numbered(Some(first), Token::Instance, 1));
+    /// ```
+    pub fn instance_of(pattern: &Name, index: (u32, u32)) -> Name {
+        let first = Name::numbered(Some(pattern.clone()), Token::Instance, index.0);
+        Name::numbered(Some(first), Token::Instance, index.1)
+    }
+
     /// The edge between `faces`: one face at the boundary of a sheet, otherwise two, the same twice if both lanes lie
     /// in the same face. Sorted by name order.
     ///

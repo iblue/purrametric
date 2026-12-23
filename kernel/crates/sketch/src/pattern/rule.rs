@@ -1,0 +1,224 @@
+//! What an edit does to a pattern.
+//!
+//! | The edit | On a seed | On an entity of an instance |
+//! |---|---|---|
+//! | trim, split, extend, fillet, chamfer | the seed changes, and with it every instance: its pieces are seeds in its place, and what joins two seeds is one | an entity of the user takes its place ([`Sketch::own_entity`]) and is changed; every other instance stays |
+//! | delete it, or a point it needs | its instances go; with the last seed the pattern | the instance is skipped |
+//! | another form of a spline, another text | every instance follows | refused: [`SketchError::FollowsSeed`] |
+//! | a relation, a dimension, a merge with a free point, a drag | moves the seed | moves the seed and the step |
+//!
+//! **An entity taken over** stands on the points of the instance and is named as a piece of the entity it replaces, so
+//! that references find it. It follows the pattern through these points, and where a cut takes one off, by the relation
+//! that keeps the point on it ([`crate::cut_off`]). The pattern notes that it makes no entity there
+//! ([`crate::SketchPattern::taken`]) until the instance is skipped and brought back.
+//!
+//! **A step** is neither cut nor split: every instance would move. Deleting it deletes the pattern. At a corner it is no
+//! segment, so that the corner it starts at can be rounded.
+
+use crate::constraint::{Constraint, GeometricConstraint};
+use crate::entity::{EntityGeometry, TurnCopy};
+use crate::error::SketchError;
+use crate::id::{EntityId, PatternId, SketchPointId};
+use crate::sketch::Sketch;
+
+use super::settle::Images;
+use super::{InstanceOf, Steps};
+
+impl Sketch {
+    /// The entity an edit of its extent changes: the entity itself, or in the place of one of an instance a new one of
+    /// the user on the same points (module doc), with its relations; a circle keeps the radius of its seed by
+    /// `EqualRadius`.
+    ///
+    /// # Errors
+    /// [`SketchError::StepOfPattern`] with a step.
+    ///
+    /// # Cost
+    /// O(1) for an entity of no instance, else O(entities + constraints).
+    pub(crate) fn own_entity(&mut self, id: EntityId) -> Result<EntityId, SketchError> {
+        if self.is_step(id) {
+            return Err(SketchError::StepOfPattern(self.entity(id).name.clone()));
+        }
+        let entity = self.entity(id).clone();
+        let Some(instance) = entity.instance else {
+            return Ok(id);
+        };
+        let name = self.piece_name(&entity.name);
+        let own = self.insert_entity(name, entity.geometry.clone(), entity.construction);
+        for c in self.constraints_on_entity(id) {
+            let moved = self
+                .constraint(c)
+                .constraint
+                .map(|p| *p, |e| if *e == id { own } else { *e });
+            self.set_constraint(c, moved);
+        }
+        for copy in self.copies_of_entity(id) {
+            let turn = self.entity(copy).copy.expect("a copy of the instance is a copy").turn;
+            self.set_entity_copy(copy, TurnCopy { of: own, turn });
+        }
+        if let EntityGeometry::Circle(_) = entity.geometry {
+            let equal = GeometricConstraint::EqualRadius { a: instance.of, b: own };
+            self.insert_constraint(Constraint::Geometric(equal));
+        }
+        self.replace_seed(id, &[own]);
+        self.remove_entity_only(id);
+        let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
+        pattern.taken.insert((instance.of, instance.steps));
+        Ok(own)
+    }
+
+    /// Lets the end `end` of `entity`, a point of an instance, be moved for this entity alone: a new point in its place,
+    /// and the old one kept on the carrier of the entity, as an end that is cut off. Returns the new end.
+    ///
+    /// # Preconditions
+    /// The entity is one of the user and ends at the point.
+    pub(crate) fn detach_end(&mut self, entity: EntityId, end: SketchPointId) -> SketchPointId {
+        let (new, _) = self.insert_point(self.point(end).position);
+        self.replace_in(entity, end, new);
+        self.hold_on(end, entity);
+        new
+    }
+
+    /// Skips the instance an entity or a point belongs to: the settling after the batch removes it.
+    pub(crate) fn skip_instance<T>(&mut self, instance: InstanceOf<T>) {
+        // An instance whose pattern an earlier edit of the batch removed goes anyway.
+        if self.patterns_arena().try_get(instance.pattern).is_some() {
+            let pattern = self.patterns_arena_mut().get_mut(instance.pattern);
+            pattern.skipped.insert(instance.steps);
+        }
+    }
+
+    /// Puts `pieces` in the place of the entity `old` in every pattern that repeats it, also among what the user took
+    /// over: each piece has the instances `old` had.
+    ///
+    /// # Cost
+    /// O(patterns · seeds).
+    pub(crate) fn replace_seed(&mut self, old: EntityId, pieces: &[EntityId]) {
+        for id in self.patterns_with(&[old]) {
+            let pattern = self.patterns_arena_mut().get_mut(id);
+            let at = pattern.seeds.iter().position(|&seed| seed == old);
+            let at = at.expect("the pattern has the seed");
+            pattern.seeds.splice(at..=at, pieces.iter().copied());
+            let taken: Vec<Steps> = pattern
+                .taken
+                .iter()
+                .filter(|(seed, _)| *seed == old)
+                .map(|&(_, steps)| steps)
+                .collect();
+            pattern.taken.retain(|(seed, _)| *seed != old);
+            pattern.taken.extend(
+                taken
+                    .iter()
+                    .flat_map(|&steps| pieces.iter().map(move |&piece| (piece, steps))),
+            );
+        }
+    }
+
+    /// Makes `joint`, which an edit put between the entities `between`, a seed of every pattern that repeats both of
+    /// them. Where the user took over one of the two in an instance, the joint is taken over as well: it would join
+    /// nothing there.
+    ///
+    /// # Cost
+    /// O(patterns · seeds).
+    pub(crate) fn join_seeds(&mut self, between: [EntityId; 2], joint: EntityId) {
+        for id in self.patterns_with(&between) {
+            let pattern = self.patterns_arena_mut().get_mut(id);
+            pattern.seeds.push(joint);
+            let taken: Vec<Steps> = pattern
+                .taken
+                .iter()
+                .filter(|(seed, _)| between.contains(seed))
+                .map(|&(_, steps)| steps)
+                .collect();
+            pattern.taken.extend(taken.into_iter().map(|steps| (joint, steps)));
+        }
+    }
+
+    /// The patterns that repeat every one of `seeds`.
+    fn patterns_with(&self, seeds: &[EntityId]) -> Vec<PatternId> {
+        self.patterns()
+            .filter(|(_, p)| seeds.iter().all(|seed| p.seeds.contains(seed)))
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The entities that repeat `seed` in the instances of the patterns, ascending by ID, each with its instance.
+    ///
+    /// # Cost
+    /// O(entities).
+    pub(crate) fn instances_of_entity(&self, seed: EntityId) -> Vec<(EntityId, InstanceOf<EntityId>)> {
+        self.entities()
+            .filter_map(|(id, e)| Some((id, e.instance.filter(|i| i.of == seed)?)))
+            .collect()
+    }
+
+    /// The entity that repeats `seed` in the instance `steps` away, made where it does not exist yet; none where the
+    /// pattern makes none (a skipped instance, an entity taken over).
+    ///
+    /// # Preconditions
+    /// `seed` is a seed of the pattern.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] for a seed that is degenerate.
+    ///
+    /// # Cost
+    /// O(points + entities).
+    pub(crate) fn entity_in_instance(
+        &mut self,
+        pattern: PatternId,
+        seed: EntityId,
+        steps: Steps,
+    ) -> Result<Option<EntityId>, SketchError> {
+        let instance = InstanceOf {
+            pattern,
+            of: seed,
+            steps,
+        };
+        if let Some((id, _)) = self.entities().find(|(_, e)| e.instance == Some(instance)) {
+            return Ok(Some(id));
+        }
+        let of = self.pattern(pattern);
+        if of.skipped.contains(&steps) || of.taken.contains(&(seed, steps)) {
+            return Ok(None);
+        }
+        let mut images = Images::of(self, pattern);
+        let geometry = self.entity(seed).geometry.clone();
+        let geometry = geometry.map(|&p| images.image(self, p, steps));
+        self.make_instance_entity(pattern, seed, steps, geometry).map(Some)
+    }
+
+    /// The image of `point` in the instance `steps` away, made where it does not exist yet.
+    ///
+    /// # Cost
+    /// O(points).
+    pub(crate) fn point_in_instance(
+        &mut self,
+        pattern: PatternId,
+        point: SketchPointId,
+        steps: Steps,
+    ) -> SketchPointId {
+        Images::of(self, pattern).image(self, point, steps)
+    }
+
+    /// Refuses an entity of an instance for an edit that only its seed takes.
+    ///
+    /// # Errors
+    /// [`SketchError::FollowsSeed`] with the entity.
+    pub(crate) fn refuse_instance(&self, id: EntityId) -> Result<(), SketchError> {
+        match self.entity(id).instance {
+            Some(_) => Err(SketchError::FollowsSeed(self.entity(id).name.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// What a point comes from through instances and copies on other turns: the point that is neither.
+    pub(crate) fn root_of(&self, mut point: SketchPointId) -> SketchPointId {
+        loop {
+            let p = self.point(point);
+            match (p.copy, p.instance) {
+                (Some(copy), _) => point = copy.of,
+                (None, Some(instance)) => point = instance.of,
+                (None, None) => return point,
+            }
+        }
+    }
+}

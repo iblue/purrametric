@@ -60,7 +60,7 @@ export function pointerAt(x: number, y: number) {
 
 /** A free point of the user, as the kernel sends it. */
 export function pointOn(name: NameId, [x, y]: readonly [number, number]): SketchPointView {
-  return { name, position: [x, y, 0], defined: false, derivation: null, copy: null };
+  return { name, position: [x, y, 0], defined: false, derivation: null, copy: null, instance: null };
 }
 
 /** A free line of the user from `start` to `end` with its two points `a` and `b`, as the kernel sends them. */
@@ -79,6 +79,7 @@ export function lineBetween(
       polylines: [],
       derivation: null,
       copy: null,
+      instance: null,
     },
   };
 }

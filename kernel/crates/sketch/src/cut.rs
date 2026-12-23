@@ -97,13 +97,14 @@ struct Created {
     cuts: Vec<SketchPointId>,
 }
 
-/// An entity that is split, on one turn of a Surface Sketch: the original itself, or its copy on another turn.
+/// An entity that is split, where it is: the original itself, its copy on another turn of a Surface Sketch, or what
+/// repeats it in an instance of a pattern.
 struct TurnView {
-    /// The entity on the turn.
+    /// The entity there.
     entity: EntityId,
     /// Its geometry before the split.
     geometry: EntityGeometry<SketchPointId>,
-    /// The pieces on the turn, in the order along it, with their geometry.
+    /// The pieces there, in the order along it, with their geometry.
     pieces: Vec<(EntityId, EntityGeometry<SketchPointId>)>,
 }
 
@@ -796,6 +797,27 @@ impl Sketch {
                 pieces: copied,
             });
         }
+        // The pieces of a seed are seeds in its place. Where a relation is on an instance of it, the entities of the
+        // pieces there take it by the same rules; the other instances follow when the patterns are settled.
+        self.replace_seed(original, &ids);
+        for (copy, instance) in self.instances_of_entity(original) {
+            if self.constraints_on_entity(copy).is_empty() {
+                continue;
+            }
+            let mut repeated = Vec::with_capacity(ids.len());
+            for &id in &ids {
+                if let Some(piece) = self.entity_in_instance(instance.pattern, id, instance.steps)? {
+                    repeated.push((piece, self.entity(piece).geometry.clone()));
+                }
+            }
+            if repeated.len() == ids.len() {
+                views.push(TurnView {
+                    entity: copy,
+                    geometry: self.entity(copy).geometry.clone(),
+                    pieces: repeated,
+                });
+            }
+        }
         let mut constraints: Vec<ConstraintId> = views
             .iter()
             .flat_map(|v| self.constraints_on_entity(v.entity))
@@ -890,10 +912,9 @@ impl Sketch {
                 let Some(p) = self.common_point(view.entity, other) else {
                     return Some(first);
                 };
-                let ends_at = |g: &EntityGeometry<SketchPointId>| g.ends().is_some_and(|(a, b)| a == p || b == p);
-                match view.pieces.iter().find(|(_, g)| ends_at(g)) {
+                match view.pieces.iter().find(|(_, g)| g.ends_at(&p)) {
                     Some(&(id, _)) => Some(id),
-                    None if ends_at(&view.geometry) => None,
+                    None if view.geometry.ends_at(&p) => None,
                     None => Some(first),
                 }
             }
