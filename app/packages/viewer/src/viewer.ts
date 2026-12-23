@@ -43,6 +43,7 @@ import type {
   BasePlaneLabels,
   CameraState,
   CreateViewer,
+  CurvePlace,
   DisplayStyle,
   EmphasisSet,
   Lighting,
@@ -90,7 +91,7 @@ import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { pickCage, pickCageBox } from './pick/cage-picking';
-import { faceAt, occlusion, pick } from './pick/picking';
+import { curveDepth, faceAt, occlusion, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
 import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
@@ -533,6 +534,13 @@ class ViewerImpl implements Viewer {
     const pose = this.currentPose();
     const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
     return occlusion(this.scene.pickingGeometry(), camera, this.section)(point);
+  }
+
+  curveDepth(name: NameId, place: CurvePlace): number | null {
+    const pose = this.currentPose();
+    const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
+    const facesHide = this.displayStyle !== 'wireframe';
+    return curveDepth(this.scene.pickingGeometry(), camera, this.section, facesHide, name, place);
   }
 
   setPickable(kinds: readonly PickKind[]): void {

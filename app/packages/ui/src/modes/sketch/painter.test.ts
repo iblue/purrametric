@@ -69,7 +69,9 @@ describe('paintSketch', () => {
       wrapped: null,
       shadows: 1,
     });
-    expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
+    expect(index.snapPoints).toEqual([
+      { offered, turn: 0, screen: { x: 3, y: 4 }, seen: [3, 4, 0], position: [3, 4, 0] },
+    ]);
   });
 
   it('indexes the middle of a curve off the plane where the curve has it, snapping to its image', () => {
@@ -93,7 +95,9 @@ describe('paintSketch', () => {
       wrapped: null,
       shadows: 1,
     });
-    expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
+    expect(index.snapPoints).toEqual([
+      { offered, turn: 0, screen: { x: 10, y: 4 }, seen: [3, 4, 7], position: [3, 4, 0] },
+    ]);
   });
 
   it('draws every mark of a snap, and a grid, without failing', () => {

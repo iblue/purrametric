@@ -419,7 +419,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   for (const { position, seen, kind, turn } of paint.snapPoints) {
     const screen = projection.offered(seen, turn);
     if (screen) {
-      snapPoints.push({ offered: kind, turn, screen, position });
+      snapPoints.push({ offered: kind, turn, screen, seen, position });
     }
   }
   return {

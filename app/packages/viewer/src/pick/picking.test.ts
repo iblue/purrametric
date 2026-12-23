@@ -25,6 +25,7 @@ import {
 import { near } from '../testing/matchers';
 import type { NearOnScreen, PickCamera } from './picking';
 import {
+  curveDepth,
   EDGE_PICK_RADIUS,
   faceAt,
   nearestMeshHit,
@@ -502,6 +503,39 @@ describe('occlusion', () => {
     // A sheet has no inside: its back is no cap and hides only what lies behind it.
     const sheet = geometryOf({ bodies: [{ ...body, solid: false }], faces });
     expect(occlusion(sheet, camera(TOP), section)([0, 0, 5])).toBe(false);
+  });
+});
+
+describe('curveDepth', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const geometry = geometryOf({ bodies: [body], faces, sketches: [squareSketch(60, 61, [50, 51, 52, 53], 5, 5)] });
+  /** The edges at y = 10 of the top and of the bottom. */
+  const [TOP_EDGE, BOTTOM_EDGE] = [26, 21];
+  const middle = { point: [0, 10, 40] as Vec3, direction: [0, 0, 1] as Vec3 };
+
+  it('tells how deep an edge is seen where a line passes it, and that one behind faces is not', () => {
+    const depth = (name: number, facesHide = true) =>
+      curveDepth(geometry, camera(TOP), null, facesHide, name, middle) ?? Number.NaN;
+    expect(depth(TOP_EDGE)).toBeCloseTo(-20);
+    const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric') };
+    expect(curveDepth(geometry, camera(iso), null, true, BOTTOM_EDGE, middle)).toBeNull();
+    expect(curveDepth(geometry, camera(iso), null, false, BOTTOM_EDGE, middle)).not.toBeNull();
+    // Looking down, the bottom edge lies behind the top one: deeper, whether it counts as seen or not.
+    expect(depth(BOTTOM_EDGE, false)).toBeCloseTo(0);
+  });
+
+  it('asks about the place of the line only, and anywhere about every place', () => {
+    const covering = geometryOf({ bodies: [body], faces: faces.filter(({ face }) => face !== 11) });
+    const bottom = curveDepth(covering, camera(TOP), null, true, BOTTOM_EDGE, 'anywhere');
+    expect(bottom).toBeCloseTo(0);
+    expect(curveDepth(geometry, camera(TOP), { normal: [0, 0, 1], offset: 10 }, true, TOP_EDGE, 'anywhere')).toBeNull();
+  });
+
+  it('shows a curve of a sketch over the faces in front of it, and no object that is not there', () => {
+    const curve = curveDepth(geometry, camera(TOP), null, true, 50, 'anywhere');
+    expect(curve).toBeCloseTo(-5);
+    expect(curveDepth(geometry, camera(TOP), null, true, 999, 'anywhere')).toBeNull();
+    expect(curveDepth(null, camera(TOP), null, true, 50, 'anywhere')).toBeNull();
   });
 });
 

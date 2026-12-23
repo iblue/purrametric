@@ -12,7 +12,14 @@ import type {
   UnwrapStageView,
 } from '@purrametric/protocol';
 import { type Op, type SketchPosition, viewObjects, viewPolylines } from '@purrametric/store';
-import { type OverlayContext, type PickKind, type ScreenPoint, vec3 } from '@purrametric/viewer/api';
+import {
+  type CurvePlace,
+  type OverlayContext,
+  type PickKind,
+  SAME_PLACE_PX,
+  type ScreenPoint,
+  vec3,
+} from '@purrametric/viewer/api';
 
 import { translate } from '../../i18n/i18n';
 import { shadowsShown } from '../../ui-store';
@@ -28,9 +35,12 @@ import { type SketchDrawing, wrappedProjection } from './projection';
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
 import { framePlaneOf, lookupSketch, outsideKind, type Seen, type SketchLookup } from './sketch-model';
 import {
+  hitName,
   hitTest,
   type ModelPick,
   type ModelTarget,
+  objectOf,
+  offeredCurves,
   type Snap,
   snap,
   snapInSpace,
@@ -55,7 +65,7 @@ import {
   worldToSketchVector,
 } from './space';
 import { EMPTY_MEMORY, remember, type SnapMemory, type Touched } from './snap-memory';
-import { onPlane, sub, unit, X_DIRECTION } from './planar';
+import { norm, onPlane, sub, unit, X_DIRECTION } from './planar';
 import { createTool } from './tool-registry';
 import type { ToolContext, ToolEffect, ToolEvent, ToolInput, ToolInstance } from './tools';
 import { unwrapMotion } from './unwrap-motion';
@@ -113,6 +123,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    * origin before that. Wrapped, the pointer goes to the turn nearest it (see `toSketchOf`).
    */
   let place: SketchPosition = [0, 0, 0];
+  /** The size of a pixel of the view in millimetres, as the last frame was drawn. */
+  let pixel = 1;
   /** The pointer as it last moved over the view; none after it left. */
   let lastPointer: PointerInput | null = null;
   /** The Faces of the open Surface Sketch read for drawing it wrapped, with the laid Faces they were read from. */
@@ -295,10 +307,25 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       );
       return world && worldToSketch(open.frame, world);
     },
+    pixel,
   });
 
   /**
-   * The objects of the model under a screen position, where they are seen in the sketch's plane; a base plane as the
+   * Where the open sketch has a point of the model, given in world coordinates: its image in the plane, along the normal
+   * of the plane, as the kernel takes objects of the model into the sketch, however the view looks at the plane; in a 3D
+   * sketch the point itself. A Surface Sketch drawn on its Faces has it where the Faces are seen under it, or not at all.
+   */
+  const imageOf = (open: Revived<SketchView>, point: SketchPosition): SketchPosition | null => {
+    if (wrappedOf(open) !== null) {
+      const screen = viewer.project(point);
+      return screen && toSketchOf(open)(screen);
+    }
+    const [x, y, z] = worldToSketch(open.frame, point);
+    return [x, y, open.space === 'spatial' ? z : 0];
+  };
+
+  /**
+   * The objects of the model under a screen position, with where the sketch has them (see `imageOf`); a base plane as the
    * plane of the frame of a 3D sketch it is.
    */
   const modelPickOf =
@@ -310,53 +337,58 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       if (hit === null || hit.kind === 'origin' || hit.kind === 'debug' || hit.kind === 'placement') {
         return null;
       }
-      if (hit.kind === 'basePlane') {
-        const name = framePlaneOf(open, hit.plane);
-        return name === null ? null : { kind: 'plane', name, position: worldToSketch(open.frame, hit.point) };
-      }
-      const kind = SKETCH_TARGETS.get(hit.kind);
-      if (kind === undefined) {
+      const kind = hit.kind === 'basePlane' ? 'plane' : SKETCH_TARGETS.get(hit.kind);
+      const name = hit.kind === 'basePlane' ? framePlaneOf(open, hit.plane) : hit.name;
+      const seen = viewer.project(hit.point);
+      const position = imageOf(open, hit.point);
+      if (kind === undefined || name === null || !seen || !position) {
         return null;
       }
-      // In a 3D sketch an object of the model lies where it is; in a plane where it is seen in it, and wrapped where
-      // the Faces are seen under it.
-      const screen = viewer.project(hit.point);
-      const position =
-        open.space === 'spatial' ? worldToSketch(open.frame, hit.point) : screen && toSketchOf(open)(screen);
-      if (!position) {
-        return null;
-      }
-      return kind === 'curve'
-        ? { kind, name: hit.name, position, screen: polylineOnScreen(hit.name) }
-        : { kind, name: hit.name, position };
+      // Drawn on its Faces, a Surface Sketch lies nowhere beside them.
+      const source = wrappedOf(open) === null ? worldToSketch(open.frame, hit.point) : position;
+      const target: ModelTarget = { kind, name, seen, source, position };
+      return kind === 'curve' ? { ...target, screen: imageOnScreen(name, open) } : target;
     };
 
   /**
-   * The polylines of an object of the model before the sketch on the screen, one after the other with a break (none)
-   * between them; empty if the view has none.
+   * The points of the polylines of an object of the model before the sketch in world coordinates, one polyline after the
+   * other with a break (none) between them; a vertex and a point of an earlier sketch have one point; empty if the view
+   * has none.
    */
-  const polylineOnScreen = (name: NameId): readonly (ScreenPoint | null)[] => {
-    const polylines = viewPolylines(app.store.getState().views.Base, name) ?? [];
-    const screen: (ScreenPoint | null)[] = [];
-    for (const polyline of polylines) {
-      if (screen.length > 0) {
-        screen.push(null);
+  const modelPoints = (name: NameId): readonly (SketchPosition | null)[] => {
+    const points: (SketchPosition | null)[] = [];
+    for (const polyline of viewPolylines(app.store.getState().views.Base, name) ?? []) {
+      if (points.length > 0) {
+        points.push(null);
       }
       for (let i = 0; i + 2 < polyline.length; i += 3) {
-        screen.push(viewer.project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+        points.push([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]);
       }
     }
-    return screen;
+    return points;
+  };
+
+  /**
+   * The image of an object of the model on the screen (see `imageOf`), as `modelPoints` lists its points, none where one
+   * lies behind the camera: of a Surface Sketch drawn on its Faces, where the object itself is seen.
+   */
+  const imageOnScreen = (name: NameId, open: Revived<SketchView>): readonly (ScreenPoint | null)[] => {
+    const wrapped = wrappedOf(open) !== null;
+    return modelPoints(name).map((point) => {
+      const image = point && (wrapped ? point : imageOf(open, point));
+      return image && viewer.project(wrapped ? image : sketchToWorld(open.frame, image));
+    });
   };
 
   /**
    * What the pointer is over, as something to remember on the turn it is found on: a point, or a line of the sketch or
    * of the model.
    */
-  const touched = (hit: SketchHit | null, open: Revived<SketchView>, toSketch: ToSketch): Touched | null => {
+  const touched = (hit: SketchHit | null, open: Revived<SketchView>): Touched | null => {
     const known = lookupOf(open);
     if (hit?.kind === 'point') {
-      const position = known.seenPosition(hit) ?? modelPickPosition(hit.name, toSketch, open);
+      const [outside] = modelPoints(hit.name);
+      const position = known.seenPosition(hit) ?? (outside ? imageOf(open, outside) : null);
       return position && { kind: 'point', name: hit.name, turn: hit.turn, position };
     }
     if (hit?.kind !== 'curve') {
@@ -366,42 +398,57 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       // The direction of a line of the sketch is read again when it is used.
       return { kind: 'line', name: hit.name, turn: hit.turn, direction: X_DIRECTION };
     }
-    const direction = outsideDirection(hit.name, known, toSketch);
+    const direction = outsideDirection(hit.name, known, open);
     return direction && { kind: 'line', name: hit.name, turn: hit.turn, direction };
   };
 
-  /** The unit direction of a line outside the sketch in its plane, or none for another object. */
-  const outsideDirection = (name: NameId, known: SketchLookup, toSketch: ToSketch) => {
+  /**
+   * The unit direction of the image of a line outside the sketch, or none for another object and for a line whose image is
+   * a point, which the view shows no longer than one place.
+   */
+  const outsideDirection = (name: NameId, known: SketchLookup, open: Revived<SketchView>) => {
     const outside = known.outside(name);
     if (outside === null || outsideKind(outside) !== 'line') {
       return null;
     }
-    const screen = polylineOnScreen(name);
-    const [first, last] = [screen[0], screen[screen.length - 1]];
-    const start = first && toSketch(first);
-    const end = last && toSketch(last);
-    return start && end ? unit(sub(onPlane(end), onPlane(start)), X_DIRECTION) : null;
+    const points = modelPoints(name);
+    const [first, last] = [points[0], points.at(-1)];
+    const start = first && imageOf(open, first);
+    const end = last && imageOf(open, last);
+    if (!start || !end) {
+      return null;
+    }
+    const run = sub(onPlane(end), onPlane(start));
+    return norm(run) > SAME_PLACE_PX * pixel ? unit(run, X_DIRECTION) : null;
   };
 
   /** What the sketch does not hold of the curves outside it: their centres from the kernel, their directions as drawn. */
-  const outsideCurves = (known: SketchLookup, toSketch: ToSketch): OutsideCurves => ({
+  const outsideCurves = (known: SketchLookup, open: Revived<SketchView>): OutsideCurves => ({
     center: (name) => snapPoints.find(({ kind }) => kind.type === 'center' && kind.curve === name)?.position ?? null,
-    direction: (name) => outsideDirection(name, known, toSketch),
+    direction: (name) => outsideDirection(name, known, open),
   });
 
   /**
-   * Where a vertex of the model or a point of an earlier sketch is seen in the plane of the sketch; in a 3D sketch where
-   * it lies.
+   * How deep the view shows the curves a point the kernel offers lies on (see `SnapOptions.depthOf`): of the model each
+   * curve at the place whose image the point is, the centre of a circle wherever the circle is seen; the sketch draws
+   * its own curves in front of everything. None if a curve is not seen there, or is no longer in the sketch.
    */
-  const modelPickPosition = (name: NameId, toSketch: ToSketch, open: Revived<SketchView>) => {
-    if (open.space === 'spatial') {
-      const [polyline] = viewPolylines(app.store.getState().views.Base, name) ?? [];
-      const [x, y, z] = [polyline?.[0], polyline?.[1], polyline?.[2]];
-      return x === undefined || y === undefined || z === undefined ? null : worldToSketch(open.frame, [x, y, z]);
-    }
-    const [screen] = polylineOnScreen(name);
-    return screen ? toSketch(screen) : null;
-  };
+  const depthOf =
+    (open: Revived<SketchView>): SnapOptions['depthOf'] =>
+    ({ offered, turn, position }) => {
+      const known = lookupOf(open);
+      const at: CurvePlace =
+        offered.type === 'center'
+          ? 'anywhere'
+          : { point: sketchToWorld(open.frame, position), direction: open.frame.z };
+      const depths = offeredCurves(offered, turn).map(({ name }) =>
+        known.entity(name) ? -Infinity : known.outside(name) ? viewer.curveDepth(name, at) : null,
+      );
+      return depths.reduce(
+        (deepest, depth) => (deepest === null || depth === null ? null : Math.max(deepest, depth)),
+        -Infinity,
+      );
+    };
 
   /** What the pointer snaps to besides what is drawn, for a pointer event. */
   const snapOptions = (pointer: PointerInput, open: Revived<SketchView>): SnapOptions => {
@@ -409,7 +456,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     const { originShown, angleRaster, gridSnap } = ui.getState();
     const lineFrom = tool.lineFrom();
     const anchor = tool.anchor();
-    const outside = outsideCurves(known, toSketchOf(open));
+    const outside = outsideCurves(known, open);
     const remembered = memory.points.flatMap((point) => {
       const now = known.seenPosition(point) ?? (known.outside(point.name) ? point.position : null);
       return now ? [{ name: point.name, turn: point.turn, position: now }] : [];
@@ -430,6 +477,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       paths: pathsOf(known),
       scope: tool.snapScope(),
       toScreen: toScreenOf(open),
+      depthOf: depthOf(open),
       angleRaster,
       // The grid lies in the plane of the sketch, where it is drawn: not on the Faces of a sketch drawn on them.
       grid: gridSnap && drawnOn(open) === null,
@@ -461,7 +509,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     filletRadius: ui.getState().filletRadius,
     bridgeEnds: ui.getState().bridgeEnds,
     lookup: lookupOf(open),
-    outside: outsideCurves(lookupOf(open), toSketchOf(open)),
+    outside: outsideCurves(lookupOf(open), open),
   });
 
   const apply = (effects: readonly ToolEffect[]) => {
@@ -632,12 +680,22 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     }
     if (type === 'move') {
       cursor = toolInput.snap;
-      ui.setState({ cursor: toolInput.position });
-      const hit = toolInput.hit;
-      app.actions.setHover(hit === null ? null : hit.kind === 'label' ? hit.constraint : hit.name);
-      memory = remember(memory, touched(hit, open, toSketchOf(open)));
+      memory = remember(memory, touched(toolInput.hit, open));
     }
     dispatch({ type, input: toolInput });
+    if (type === 'move') {
+      showTaken(toolInput);
+    }
+  };
+
+  /**
+   * Shows what a click at the pointer would take, the object as hovered and the position in the status line: what the
+   * position snaps to where the tool places something there, else what lies under the pointer.
+   */
+  const showTaken = ({ snap: snapped, position, hit }: ToolInput) => {
+    const placed = tool.marksSnap() ? snapped : null;
+    ui.setState({ cursor: placed?.position ?? position });
+    app.actions.setHover(tool.marksSnap() ? snapped && objectOf(snapped) : hit && hitName(hit));
   };
 
   /** The part of the sketch's plane the corners of the view show, or none where one looks along the plane. */
@@ -706,6 +764,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       return false;
     },
     paint(overlay: OverlayContext) {
+      pixel = overlay.pixel;
       const open = sketch();
       if (!open) {
         index = EMPTY_INDEX;

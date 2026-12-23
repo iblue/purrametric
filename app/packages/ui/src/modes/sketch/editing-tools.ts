@@ -26,7 +26,7 @@ import {
   type SketchLookup,
   type ViewGeometry,
 } from './sketch-model';
-import { type Excluded, NOTHING_EXCLUDED, relativeTo, type SketchHit, type Snap } from './snap';
+import { type Excluded, hitName, NOTHING_EXCLUDED, relativeTo, type SketchHit, type Snap } from './snap';
 import {
   type BridgeEndOptions,
   NO_PREVIEW,
@@ -59,11 +59,6 @@ export interface SelectState {
 }
 
 const RELEASED: SelectState = { pressed: null, dragging: false, label: null };
-
-/** The name a hit stands for in the selection. */
-function hitName(hit: SketchHit): NameId {
-  return hit.kind === 'label' ? hit.constraint : hit.name;
-}
 
 /**
  * What pressing a hit lets the selection tool drag, or none for an object of the model before the sketch, which can

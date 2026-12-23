@@ -566,6 +566,12 @@ export interface OverlayContext {
 }
 
 /**
+ * Where along a curve the view is asked about it: anywhere, or where the straight line through `point` along the unit
+ * vector `direction` passes nearest to it, e.g. the normal of a sketch through a point of the image of the curve.
+ */
+export type CurvePlace = 'anywhere' | { readonly point: Vec3; readonly direction: Vec3 };
+
+/**
  * The vertices of a cage. Invariant (the caller establishes it; the viewer checks it and throws `ViewerBug`
  * otherwise): `ids` holds one id per vertex, all different; `positions` three coordinates per vertex, in millimetres;
  * `flags` one byte per vertex, made of the bits `CAGE_VERTEX_CORNER`, `CAGE_VERTEX_FROZEN`, `CAGE_VERTEX_ON_PLANE`
@@ -901,6 +907,19 @@ export interface Viewer {
    */
   occluded(point: Vec3): boolean;
   /**
+   * How deep along the line of sight the view shows the edge, the curve of a sketch or the construction curve `name` at
+   * `place`, in millimetres, smaller nearer to the viewer; none where it does not show it there: the curve of a hidden
+   * object, an edge behind faces that are drawn, what the section cuts away. It is what `pick` takes there, whatever is
+   * pickable. The sketcher offers the points the kernel finds on curves of the model only where the curve is seen.
+   *
+   * # Preconditions
+   * The direction of `place`, if it has one, has unit length.
+   *
+   * # Cost
+   * O(p) for the points of the curves shown, and for each place found on an edge that of `occluded`.
+   */
+  curveDepth(name: NameId, place: CurvePlace): number | null;
+  /**
    * Restricts picking to the given kinds; an empty list turns picking off. The overlay is painted again, as it shows the
    * sketch points while they can be picked.
    */
@@ -1179,7 +1198,7 @@ export { fillArrowHead, paintOriginAxes, strokeScreenPath } from './marks';
 export * as vec3 from './math/vec3';
 export { frameToWorld } from './math/frame';
 export { CLICK_TOLERANCE_PX, staysClick } from './navigation';
-export { CURVE_PICK_RADIUS, EDGE_PICK_RADIUS, POINT_PICK_RADIUS } from './pick/picking';
+export { CURVE_PICK_RADIUS, EDGE_PICK_RADIUS, IN_FRONT_DEPTH, POINT_PICK_RADIUS } from './pick/picking';
 export {
   CAGE_EDGE_BOUNDARY,
   CAGE_EDGE_CREASE,
@@ -1192,8 +1211,10 @@ export {
 } from './cage-flags';
 export { CAGE_EDGE_PICK_RADIUS, CAGE_VERTEX_PICK_RADIUS } from './pick/cage-picking';
 export {
+  nearestCandidate,
   nearestOnScreen,
   nearestOnSegment,
+  SAME_PLACE_PX,
   screenDelta,
   screenDistance,
   screenLength,

@@ -51,6 +51,8 @@ export interface ScreenSnapPoint {
    */
   readonly turn: number;
   readonly screen: ScreenPoint;
+  /** Where the curve it belongs to has it, off the plane for one off the plane (see `SnapPointView`). */
+  readonly seen: SketchPosition;
   readonly position: SketchPosition;
 }
 

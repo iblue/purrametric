@@ -3,22 +3,30 @@
 // so that a pointer near an edge takes the edge rather than the face beside it.
 import type { MeshObjectKind, NameId } from '@purrametric/protocol';
 
-import type { FaceHit, PickHit, PickKind, Pose, ScreenPoint, Section, Vec3 } from '../api';
+import type { CurvePlace, FaceHit, PickHit, PickKind, Pose, ScreenPoint, Section, Vec3 } from '../api';
 import { element } from '../bug';
 import type { CameraPose, Viewport } from '../camera/camera';
-import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
+import { cameraBasis, pixelSize, ScreenProjection, screenRay } from '../camera/camera';
 import { frameToWorld, worldToFrame } from '../math/frame';
 import type { Ray } from '../math/ray';
 import { BOX_MARGIN, facesAway, pointOnRay, rayHitsBox, rayPlane } from '../math/ray';
-import { nearestCandidate, nearestOnScreen, segmentParameter } from '../math/screen';
+import { nearestCandidate, nearestOnScreen, SAME_PLACE_PX, segmentParameter } from '../math/screen';
 import type { TriangleHit } from '../math/triangle-tree';
 import { nearestOfAll } from '../math/triangle-tree';
-import { dot, lerp, pointAt, scale, sub } from '../math/vec3';
+import { addScaled, dot, length, lerp, pointAt, scale, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
 import { keeps } from '../scene/section';
 import type { PlacedUnit } from '../scene/assembly-scene';
 import type { DebugGeometry } from '../scene/debug-geometry';
-import type { MeshShape, PickFace, PickPoint, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
+import type {
+  MeshShape,
+  PickFace,
+  PickPoint,
+  PickPolyline,
+  PointShape,
+  PolylineShape,
+  ViewGeometry,
+} from '../scene/view-geometry';
 
 /**
  * How near the pointer a point (a vertex, a point of a sketch) is taken, in CSS pixels. Points come first and are
@@ -683,4 +691,71 @@ export function occlusion(
       inFront(nearestPlacedHit(ray, placed, kept)?.hit ?? null)
     );
   };
+}
+
+/** The points of polylines nearest to a line (see `CurvePlace`), with their distances from it in pixels of `pixel` mm. */
+function placesOnLine(
+  polylines: readonly PolylineShape[],
+  { point, direction }: Exclude<CurvePlace, 'anywhere'>,
+  pixel: number,
+): readonly { readonly distance: number; readonly point: Vec3 }[] {
+  // A vector as seen along the line.
+  const across = (v: Vec3): Vec3 => addScaled(v, direction, -dot(v, direction));
+  const places: { readonly distance: number; readonly point: Vec3 }[] = [];
+  for (const { points } of polylines) {
+    for (let i = 0; i + 1 < points.length / 3; i++) {
+      const [from, to] = [pointAt(points, i), pointAt(points, i + 1)];
+      const run = across(sub(to, from));
+      const squared = dot(run, run);
+      const s = squared === 0 ? 0 : Math.min(1, Math.max(0, dot(across(sub(point, from)), run) / squared));
+      const at = lerp(from, to, s);
+      places.push({ distance: length(across(sub(at, point))) / pixel, point: at });
+    }
+  }
+  const nearest = places.reduce((least, { distance }) => Math.min(least, distance), Infinity);
+  return places.filter(({ distance }) => distance <= nearest + SAME_PLACE_PX);
+}
+
+/**
+ * How deep along the line of sight the view shows the edge, the curve of a sketch or the construction curve `name` at
+ * `place`, in millimetres, smaller nearer to the viewer; none where it does not show it there: an object that is not in
+ * `geometry`, e.g. of a hidden body, an edge that faces hide there if `facesHide`, what a `section` (with a unit normal)
+ * cuts away. It is what [`pick`] takes there, whatever kinds are pickable; where the curve passes the place several
+ * times, the one in front.
+ *
+ * # Cost
+ * O(p) for the polylines of the geometry and their p points, and for the places found on an edge the cost of the
+ * occlusion, until one is seen; anywhere, for every point of the edge.
+ */
+export function curveDepth(
+  geometry: ViewGeometry | null,
+  camera: PickCamera,
+  section: Section | null,
+  facesHide: boolean,
+  name: NameId,
+  place: CurvePlace,
+): number | null {
+  if (geometry === null) {
+    return null;
+  }
+  const named = (shapes: readonly PickPolyline[]) => shapes.filter((shape) => shape.name === name);
+  const edges = named(geometry.edges);
+  const shapes = edges.length > 0 ? edges : [...named(geometry.curves), ...named(geometry.constructionCurves)];
+  const pixel = pixelSize(camera.pose, camera.viewport);
+  const places =
+    place === 'anywhere'
+      ? shapes.flatMap(({ points }) =>
+          Array.from({ length: points.length / 3 }, (_, i) => ({ distance: 0, point: pointAt(points, i) })),
+        )
+      : placesOnLine(shapes, place, pixel);
+  const forward = scale(cameraBasis(camera.pose).back, -1);
+  const tolerance = occlusionTolerance(pixel);
+  // Curves are drawn over the model, edges behind the faces in front of them.
+  const hidden = facesHide && edges.length > 0 ? occlusion(geometry, camera, section) : null;
+  const front = nearestCandidate(
+    places,
+    ({ point }) => keeps(section, point, tolerance) && hidden?.(point) !== true,
+    (a, b) => dot(sub(b.point, a.point), forward) > IN_FRONT_DEPTH,
+  );
+  return front && dot(front.point, forward);
 }

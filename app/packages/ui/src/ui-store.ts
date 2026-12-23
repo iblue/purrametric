@@ -325,7 +325,10 @@ export interface UiState {
    * none otherwise or while the pointer is off the view.
    */
   readonly pointerAt: ScreenPoint | null;
-  /** The pointer in the open sketch's coordinates, for the status bar. */
+  /**
+   * The position in the open sketch's coordinates that a click at the pointer takes, for the status bar: the one it snaps
+   * to where the active tool places something, else that of the pointer.
+   */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
   /** Whether the search of commands is open: its field takes the focus. */
