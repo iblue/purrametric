@@ -100,18 +100,17 @@ function isHeld(pressed: Pressed, lookup: SketchLookup): boolean {
 }
 
 /**
- * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn, but for the relations it
- * has already, e.g. with the curve it slides along; none if it means nothing new or the turn is no longer shown.
+ * The operations a point, as found on its turn, let go at a snap means, seen from that turn, but for the relations it has
+ * already, e.g. with the curve it slides along; none if it means nothing new or the turn is no longer shown.
  */
-function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEffect | null {
+function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): readonly Op[] {
   const turn = lookup.turn(point.turn);
   if (!snapped || !turn) {
-    return null;
+    return [];
   }
   const batch = new SketchBatch();
   snapPoint(point.name, relativeTo(snapped, turn), batch);
-  const ops = batch.ops.filter((op) => op.type !== 'addConstraint' || !hasRelation(op.constraint, lookup));
-  return ops.length > 0 ? { type: 'batch', ops } : null;
+  return batch.ops.filter((op) => op.type !== 'addConstraint' || !hasRelation(op.constraint, lookup));
 }
 
 /**
@@ -238,8 +237,8 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
           return { state: RELEASED, effects: [] };
         }
         if (pressed.kind !== 'label') {
-          const relations = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap, context.lookup) : null;
-          return { state: RELEASED, effects: [{ type: 'endDrag' }, ...(relations ? [relations] : [])] };
+          const ops = pressed.kind === 'point' ? letGo(pressed.point, event.input.snap, context.lookup) : [];
+          return { state: RELEASED, effects: [{ type: 'endDrag', ops }] };
         }
         const effect = label && moveLabel(pressed.constraint, label, context.lookup);
         return { state: RELEASED, effects: effect ? [effect] : [] };

@@ -605,7 +605,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
           void app.actions.dragEntity(effect.entity, effect.grab, effect.target);
           break;
         case 'endDrag':
-          void app.actions.endDrag();
+          void app.actions.endDrag(effect.ops);
           break;
         case 'select':
           select(effect.names, effect.toggle);

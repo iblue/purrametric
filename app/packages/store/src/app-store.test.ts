@@ -802,7 +802,7 @@ describe('createApp', () => {
     await openNewSketch(app);
     const waiting = () => app.store.getState().sketchChanges;
     const point = { type: 'addPoint', position: [0, 0, 0] } as const;
-    const edits = [app.actions.editSketch([point]), app.actions.undoSketch(), app.actions.endDrag()];
+    const edits = [app.actions.editSketch([point]), app.actions.undoSketch(), app.actions.endDrag([])];
     expect(waiting()).toBe(3);
     await Promise.all(edits);
     expect(waiting()).toBe(0);
@@ -839,9 +839,40 @@ describe('createApp', () => {
     const { app, transport } = await started();
     await openNewSketch(app);
     await app.actions.dragPoint(100, [1, 2, 0]);
-    await app.actions.endDrag();
+    await app.actions.endDrag([]);
     expect(transport.requestsOf('dragSketch')).toEqual([{ type: 'dragSketch', point: 100, target: [1, 2, 0] }]);
     expect(transport.requestsOf('endDrag')).toHaveLength(1);
+  });
+
+  it('ends a drag with what letting go means as one change, and with the drag alone where the kernel refuses that', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const fix = { type: 'addConstraint', constraint: { type: 'fix', point: named(50) } } as const;
+    await app.actions.endDrag([fix]);
+    expect(transport.requestsOf('endDrag')).toEqual([{ type: 'endDrag', ops: [fix] }]);
+    transport.setScript((request) =>
+      request.body.type === 'endDrag' && request.body.ops.length > 0
+        ? {
+            kind: 'failed',
+            error: {
+              type: 'sketch',
+              error: { code: 'Sketch.Overconstrained', objects: [], numbers: [], position: null },
+            },
+          }
+        : kernel.answer(request),
+    );
+    // Between both requests the change is still on its way: nothing that waits for the sketch may come between them.
+    const waiting: number[] = [];
+    const stop = app.store.subscribe(({ sketchChanges }) => waiting.push(sketchChanges));
+    const ended = await app.actions.endDrag([fix]);
+    stop();
+    expect(ended.kind).toBe('ok');
+    expect(transport.requestsOf('endDrag').slice(1)).toEqual([
+      { type: 'endDrag', ops: [fix] },
+      { type: 'endDrag', ops: [] },
+    ]);
+    expect(waiting.lastIndexOf(1)).toBe(waiting.indexOf(0) - 1);
+    expect(app.store.getState().notices.map(({ message }) => message.kind)).toEqual(['requestFailed']);
   });
 
   it('shows the base view while a sketch is open', async () => {

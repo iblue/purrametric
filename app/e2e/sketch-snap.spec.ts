@@ -413,10 +413,7 @@ test('a tangent arc starts nothing in the open', async ({ page, kernel }) => {
   expect((await openSketchView(page)).entities).toEqual([]);
 });
 
-test('a dragged point joins a point it is let go on, and the history takes it step by step', async ({
-  page,
-  kernel,
-}) => {
+test('a dragged point joins a point it is let go on, and one undo takes both back', async ({ page, kernel }) => {
   await openSketch(page, appUrl(kernel));
   const toPage = await measureView(page);
   await addLine(page, [-30, 10], [-10, 10]);
@@ -440,6 +437,14 @@ test('a dragged point joins a point it is let go on, and the history takes it st
   );
   expect(shared.size).toBe(3);
   expect((await snapshot(page)).notices).toEqual([]);
+  // The drag and what letting go meant are one gesture: one undo puts the point back where it was pressed.
+  await page.keyboard.press('Control+Z');
+  await settled(page);
+  const undone = (await openSketchView(page)).points.map(({ position }) =>
+    position.map((x) => Math.round(x * 100) / 100),
+  );
+  expect(undone).toHaveLength(before);
+  expect(undone).toContainEqual([10, 30, 0]);
 });
 
 test('Ctrl leaves a line free of every relation', async ({ page, kernel }) => {

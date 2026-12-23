@@ -744,8 +744,12 @@ export interface AppActions {
    * a line moves with the pointer, a circle or an arc takes the radius out to it.
    */
   dragEntity(entity: NameId, grab: SketchPosition, target: SketchPosition): Promise<SketchOpResult>;
-  /** Ends a drag: the dragged sketch becomes one step of the history. */
-  endDrag(): Promise<SketchOpResult>;
+  /**
+   * Ends a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history. The
+   * operations are what letting go means, e.g. the relation with what a point was dropped on. If the kernel refuses them,
+   * the user is told why and the drag alone becomes the step.
+   */
+  endDrag(ops: readonly Op[]): Promise<SketchOpResult>;
   undoSketch(): Promise<void>;
   redoSketch(): Promise<void>;
   /** Closes the open sketch; its feature takes the edited sketch, and the sketch's profile as a whole is selected. */
@@ -2486,8 +2490,12 @@ export function createApp(dependencies: AppDependencies): App {
       );
     },
 
-    endDrag() {
-      return sketchChange(() => sketchRequest({ type: 'endDrag' }));
+    endDrag(ops) {
+      return sketchChange(async () => {
+        const ended = await sketchRequest({ type: 'endDrag', ops });
+        // The operations were refused, which leaves the drag in progress.
+        return ended.kind === 'refused' && ops.length > 0 ? sketchRequest({ type: 'endDrag', ops: [] }) : ended;
+      });
     },
 
     async undoSketch() {

@@ -99,8 +99,11 @@ export type ToolEffect =
       readonly grab: SketchPosition;
       readonly target: SketchPosition;
     }
-  /** End the drag: the sketch as dragged becomes a step of the history. */
-  | { readonly type: 'endDrag' }
+  /**
+   * End the drag: the sketch as dragged becomes a step of the history, with the operations that letting go means, e.g. the
+   * relation with what the point was dropped on.
+   */
+  | { readonly type: 'endDrag'; readonly ops: readonly Op[] }
   /** Select objects, or toggle them in the selection. */
   | { readonly type: 'select'; readonly names: readonly NameId[]; readonly toggle: boolean }
   /** Let the user type a value: of a dimension, or the distance of an offset. */

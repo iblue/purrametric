@@ -123,6 +123,11 @@ function batches(effects: readonly ToolEffect[]): (readonly Op[])[] {
   return effects.flatMap((effect) => (effect.type === 'batch' ? [effect.ops] : []));
 }
 
+/** The operations that each end of a drag among the effects takes with it. */
+function dropped(effects: readonly ToolEffect[]): (readonly Op[])[] {
+  return effects.flatMap((effect) => (effect.type === 'endDrag' ? [effect.ops] : []));
+}
+
 /** The only batch the effects send. */
 function batch(effects: readonly ToolEffect[]): readonly Op[] {
   const all = batches(effects);
@@ -1416,10 +1421,10 @@ describe('DIMENSION_TOOL', () => {
   });
 });
 
-/** The batches of the point 7 dragged to (6, 5) on a target and let go there. */
+/** What the end of the drag of the point 7 to (6, 5) on a target takes with it. */
 function slidTo(target: SnapTarget, tools: ToolContext): (readonly Op[])[] {
   const [there, hit] = [snapped(6, 5, target), point(7)];
-  return batches(
+  return dropped(
     run(SELECT_TOOL, [event('down', free(20, 0), hit), event('move', there), event('up', there)], tools).effects,
   );
 }
@@ -1447,7 +1452,7 @@ describe('SELECT_TOOL', () => {
     ]);
     expect(effects.filter((effect) => effect.type === 'drag' || effect.type === 'endDrag')).toEqual([
       { type: 'drag', point: 2, target: [20, 0, 0] },
-      { type: 'endDrag' },
+      { type: 'endDrag', ops: [] },
     ]);
   });
 
@@ -1459,7 +1464,7 @@ describe('SELECT_TOOL', () => {
     ]);
     expect(effects.filter((effect) => effect.type !== 'select')).toEqual([
       { type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [5, 4, 0] },
-      { type: 'endDrag' },
+      { type: 'endDrag', ops: [] },
     ]);
   });
 
@@ -1486,10 +1491,10 @@ describe('SELECT_TOOL', () => {
     const slides = { name: 80, constraint: { type: 'pointOnCurve', point: 7, curve: 4 }, dimension: null } as const;
     const lookup = lookupSketch({ ...TEST_SKETCH, constraints: [...TEST_SKETCH.constraints, slides] });
     const target = { kind: 'curve', curve: 4, turn: 0 } as const;
-    expect(slidTo(target, context())).toHaveLength(1);
-    expect(slidTo(target, { ...context(), lookup })).toEqual([]);
+    expect(slidTo(target, context()).flat()).toHaveLength(1);
+    expect(slidTo(target, { ...context(), lookup })).toEqual([[]]);
     // The middle of the line is a relation it has not.
-    expect(slidTo({ kind: 'midpoint', line: 4, turn: 0 }, { ...context(), lookup })).toHaveLength(1);
+    expect(slidTo({ kind: 'midpoint', line: 4, turn: 0 }, { ...context(), lookup }).flat()).toHaveLength(1);
   });
 
   it('selects objects of the model but drags none of them', () => {
@@ -1775,25 +1780,20 @@ describe('dragging onto a snap', () => {
     expect(effects).toContainEqual({ type: 'drag', point: 2, target: [40, 0, 0] });
   });
 
-  it('merges the point into an existing point after the drag', () => {
+  it('merges the point into an existing point with the end of the drag, as one step', () => {
     const effects = dragTo(snapped(40, 0, { kind: 'point', point: 1, turn: 0 }));
-    const end = effects.findIndex((effect) => effect.type === 'endDrag');
-    expect(end).toBeGreaterThanOrEqual(0);
-    expect(effects[end + 1]).toEqual({
-      type: 'batch',
-      ops: [{ type: 'mergePoints', keep: named(1), remove: named(2) }],
-    });
+    expect(dropped(effects)).toEqual([[{ type: 'mergePoints', keep: named(1), remove: named(2) }]]);
+    expect(batches(effects)).toEqual([]);
   });
 
   it('puts the point on a curve it is let go on', () => {
-    expect(dragTo(snapped(40, 0, { kind: 'curve', curve: 7, turn: 0 }))).toContainEqual({
-      type: 'batch',
-      ops: [{ type: 'addConstraint', constraint: { type: 'pointOnCurve', point: named(2), curve: named(7) } }],
-    });
+    expect(dropped(dragTo(snapped(40, 0, { kind: 'curve', curve: 7, turn: 0 })))).toEqual([
+      [{ type: 'addConstraint', constraint: { type: 'pointOnCurve', point: named(2), curve: named(7) } }],
+    ]);
   });
 
   it('makes no relation where it is let go free', () => {
-    expect(dragTo(free(40, 40)).filter((effect) => effect.type === 'batch')).toEqual([]);
+    expect(dropped(dragTo(free(40, 40)))).toEqual([[]]);
   });
 
   it('excludes the point, its entities and their other points while it is pressed', () => {
@@ -1967,7 +1967,7 @@ const seenCurve = (object: number, turn: number, position: SketchPosition): Sket
 
 /** The batches of the point 2 pressed one turn on, at (50, 0), dragged to (42, 3) on a target and let go there. */
 const letGoOn = (target: SnapTarget) =>
-  batches(
+  dropped(
     run(
       SELECT_TOOL,
       [

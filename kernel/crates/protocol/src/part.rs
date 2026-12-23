@@ -182,8 +182,16 @@ pub enum RequestBody {
         /// Where the pointer is, in the sketch's coordinates.
         target: [f64; 3],
     },
-    /// End a drag: the sketch as dragged becomes one step of the history and is analysed.
-    EndDrag,
+    /// End a drag: the sketch as dragged, with a batch of operations applied to it, becomes one step of the history and
+    /// is analysed. The operations are what letting go means, e.g. the relation with what the point was dropped on.
+    /// Without a drag in progress, e.g. where the solver reached no position of it, they apply to the sketch as its
+    /// history has it, and without operations either nothing becomes a step. The reply is [`ReplyBody::Sketch`], whose
+    /// `created` tells what each operation created. If the batch is refused, the drag stays in progress: the same
+    /// request without operations ends it where it is.
+    EndDrag {
+        /// The operations, in order.
+        ops: Vec<SketchOp>,
+    },
     /// Go back one step in the open sketch's history.
     UndoSketch,
     /// Go forward one step in the open sketch's history.
