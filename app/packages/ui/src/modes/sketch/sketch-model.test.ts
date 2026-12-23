@@ -14,6 +14,7 @@ import {
   hasRelation,
   hasTwoEnds,
   isCurveEntity,
+  isFixed,
   isPlane,
   isSpline,
   legPairs,
@@ -373,6 +374,22 @@ describe('outsideKind', () => {
     expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'spatial')).toBe('fixedCurve');
     expect(outsideKind({ ...edge, curve: 'circle', closed: false }, 'spatial')).toBe('round');
     expect(outsideKind({ ...edge, curve: 'ellipse', closed: true }, 'spatial')).toBe('fixedCurve');
+  });
+});
+
+describe('isFixed', () => {
+  it('holds for the origin, the model before the sketch and what the sketch took from it', () => {
+    const derived = lookupSketch(
+      {
+        ...TEST_SKETCH,
+        points: TEST_SKETCH.points.map((point) => (point.name === 3 ? { ...point, derivation: 90 } : point)),
+        entities: TEST_SKETCH.entities.map((entity) => (entity.name === 4 ? { ...entity, derivation: 90 } : entity)),
+      },
+      TEST_OUTSIDE,
+    );
+    const names = [TEST_SKETCH.origin, MODEL.vertex, MODEL.line, 3, 4];
+    expect(names.map((name) => isFixed(name, derived))).toEqual(names.map(() => true));
+    expect([5, LINE_1].map((name) => isFixed(name, derived))).toEqual([false, false]);
   });
 });
 

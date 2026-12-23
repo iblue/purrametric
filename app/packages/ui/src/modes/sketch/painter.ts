@@ -38,7 +38,7 @@ import {
 } from './projection';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
-import { constrainedNames, sharedEnd, type ViewConstraint } from './sketch-model';
+import { constrainedNames, isFixed, lookupSketch, sharedEnd, type ViewConstraint } from './sketch-model';
 import { freeBox, middleOfPath } from './screen-index';
 import type {
   ScreenBox,
@@ -696,32 +696,26 @@ const WHERE_CURVES_MEET: ReadonlySet<ViewConstraint['type']> = new Set([
  * bears it on the main one. Empty for a constraint of which nothing is drawn.
  *
  * # Cost
- * O(points + curves drawn) once, then O(objects of the constraint), and O(points of the curves it names) alone.
+ * O(points + entities + curves drawn) once, then O(objects of the constraint), and O(points of the curves it names) alone.
  */
 function placesHeld(
   sketch: Revived<SketchView>,
   points: readonly ScreenSketchPoint[],
   curves: readonly ScreenCurve[],
 ): (constraint: ViewConstraint) => readonly ScreenPoint[] {
-  const fixed = new Set([sketch.origin]);
-  for (const { name, derivation } of [...sketch.points, ...sketch.entities]) {
-    if (derivation !== null) {
-      fixed.add(name);
-    }
-  }
+  const lookup = lookupSketch(sketch);
   const pointOf = firstByName(points);
   const curveOf = firstByName(curves);
-  const geometryOf = new Map(sketch.entities.map(({ name, geometry }) => [name, geometry]));
   /** The end two curves share, if the constraint holds there. */
   const meeting = (constraint: ViewConstraint): NameId | null => {
-    const [a, b] = constrainedNames(constraint).map((name) => geometryOf.get(name));
+    const [a, b] = constrainedNames(constraint).map((name) => lookup.entity(name)?.geometry);
     return WHERE_CURVES_MEET.has(constraint.type) && a && b ? sharedEnd(a, b) : null;
   };
   return (constraint) => {
     const corner = meeting(constraint);
     const names = corner === null ? constrainedNames(constraint) : [corner];
     const named = names.some((name) => pointOf.has(name)) ? names.filter((name) => pointOf.has(name)) : names;
-    const movable = named.filter((name) => !fixed.has(name));
+    const movable = named.filter((name) => !isFixed(name, lookup));
     return (movable.length > 0 ? movable : named).flatMap((name) => {
       const at = pointOf.get(name)?.screen ?? middleOfPath(curveOf.get(name)?.screen ?? []);
       return at ? [at] : [];

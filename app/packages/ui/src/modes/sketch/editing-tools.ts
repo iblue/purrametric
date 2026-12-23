@@ -23,6 +23,7 @@ import {
   isCurveEntity,
   isEditableCorner,
   isExtendable,
+  isFixed,
   isSpline,
   outsideKind,
   piecesThrough,
@@ -76,11 +77,11 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'plane':
       return null;
     case 'point':
-      return hit.name !== lookup.origin && lookup.point(hit.name)?.derivation === null
+      return lookup.point(hit.name) && !isFixed(hit.name, lookup)
         ? { kind: 'point', point: { name: hit.name, turn: hit.turn }, at }
         : null;
     case 'curve':
-      return lookup.entity(hit.name)?.derivation === null
+      return lookup.entity(hit.name) && !isFixed(hit.name, lookup)
         ? { kind: 'curve', entity: { name: hit.name, turn: hit.turn }, grab: hit.position, at }
         : null;
   }

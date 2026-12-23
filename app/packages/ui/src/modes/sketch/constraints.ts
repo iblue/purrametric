@@ -13,6 +13,7 @@ import {
   hasRelation,
   hasTwoEnds,
   isElliptical,
+  isFixed,
   isLeg,
   isPlane,
   isRound,
@@ -97,18 +98,6 @@ interface Parts {
   readonly other: boolean;
   /** The objects of the selection that cannot move (see `isFixed`). */
   readonly fixed: ReadonlySet<NameId>;
-}
-
-/**
- * Whether the solver cannot move an object: one of the model before the sketch, a point or an entity the sketch took from
- * it, which follows it, and the origin.
- *
- * # Cost
- * O(1).
- */
-function isFixed(name: NameId, lookup: SketchLookup): boolean {
-  const held = lookup.point(name) ?? lookup.entity(name);
-  return name === lookup.origin || lookup.outside(name) !== null || (held !== null && held.derivation !== null);
 }
 
 function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {

@@ -140,6 +140,18 @@ export function outsideKind(object: ViewObject, space: SketchView['space']): Out
 }
 
 /**
+ * Whether the solver cannot move an object: one of the model before the sketch, a point or an entity the sketch took from
+ * it, which follows it, and the origin.
+ *
+ * # Cost
+ * O(1).
+ */
+export function isFixed(name: NameId, lookup: SketchLookup): boolean {
+  const held = lookup.point(name) ?? lookup.entity(name);
+  return name === lookup.origin || lookup.outside(name) !== null || (held !== null && held.derivation !== null);
+}
+
+/**
  * Whether a name is a plane a point or a line of a 3D sketch can be put on: a fixed plane of the sketch (a plane of its
  * frame, or one taken from the model), a construction plane or a face with a plane as its surface of the model before
  * the sketch (the kernel takes its plane into the sketch).
