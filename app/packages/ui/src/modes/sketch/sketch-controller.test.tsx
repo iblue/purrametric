@@ -4,7 +4,7 @@
 import type { ScriptedAnswer } from '@purrametric/kernel-client/testing';
 import type { DimensionCandidate, ReplyBody, Request, SketchView } from '@purrametric/protocol';
 import { named } from '@purrametric/store';
-import { cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { answer } from '../../components/shell.fixture';
@@ -264,6 +264,44 @@ describe('Clicks faster than the kernel', () => {
     await waitFor(() => expect(batches()).toHaveLength(2));
     expect(batches()[1]?.map(({ type }) => type)).toEqual(['addConstraint', 'setLabel']);
     expect(app.store.getState().selection).toEqual([]);
+  });
+
+  it('come before an undo and the end of the sketch that follow them', async () => {
+    const second = lineBetween(63, [62, [-20, 40]], [64, [-20, 90]]);
+    const { app, transport, click, release, batches } = await slow([
+      {
+        points: [...answerOfOpen().points, ...FIRST.points],
+        entities: [FIRST.entity],
+        created: [[61], [62], [60]],
+        canUndo: true,
+      },
+      {
+        points: [...answerOfOpen().points, ...FIRST.points, pointOn(64, [-20, 90])],
+        entities: [FIRST.entity, second.entity],
+        created: [[64], [63]],
+        canUndo: true,
+      },
+    ]);
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    await release();
+    await waitFor(() => expect(app.store.getState().sketch?.canUndo).toBe(true));
+    click(-20, 90);
+    click(-70, 90);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    fireEvent.click(
+      screen.getAllByRole('button', { name: new RegExp(translate('en', 'command.finishSketch'), 'u') })[0] ??
+        document.body,
+    );
+    expect(transport.requestsOf('undoSketch')).toEqual([]);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    expect(transport.requestsOf('undoSketch')).toEqual([]);
+    await release();
+    await waitFor(() => expect(transport.requestsOf('undoSketch')).toHaveLength(1));
+    await release();
+    await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
   });
 
   it('go on from the last end that is left after an undo', async () => {

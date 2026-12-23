@@ -143,6 +143,8 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let answerAwaited = false;
   /** What the pointer and the keys did that no tool has taken yet, in order (see `ready`). */
   const waiting: Arrival[] = [];
+  /** Who waits for all of `waiting` to be taken (see `inputTaken`). */
+  const untilTaken: (() => void)[] = [];
   /** The operations the kernel was last asked to preview, as text, or none if it shows no preview of the tool. */
   let previewed: string | null = null;
   /** What the pointer touched while the tool is active. */
@@ -740,11 +742,18 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     while (ready()) {
       const next = waiting.shift();
       if (!next) {
+        for (const resolve of untilTaken.splice(0)) {
+          resolve();
+        }
         return;
       }
       take(next);
     }
   };
+
+  /** See `UiState.sketchInput`: what was made so far is taken when nothing waits and the last batch is answered. */
+  const inputTaken = (): Promise<void> | null =>
+    waiting.length === 0 && !answerAwaited ? null : new Promise((resolve) => untilTaken.push(resolve));
 
   /**
    * Has the tool take what arrived now, in the sketch as drawn. A pointer that waited is where it pointed to in the
@@ -845,6 +854,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   };
 
   syncSnapPoints();
+  ui.setState({ sketchInput: inputTaken });
 
   return {
     pickable: () => SKETCH_PICKABLE,
@@ -935,12 +945,13 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     },
     dispose() {
       waiting.length = 0;
+      untilTaken.length = 0;
       lastPointer = null;
       motion.dispose();
       unsubscribe();
       unsubscribeSketch();
       // A value being typed belongs to the sketch, and so does the flat it is drawn in.
-      ui.setState({ cursor: null, dimension: null, unwrapped: null });
+      ui.setState({ cursor: null, dimension: null, unwrapped: null, sketchInput: null });
     },
   };
 }
