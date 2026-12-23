@@ -57,7 +57,7 @@ use std::sync::Arc;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, CurveOverlap, CurveSurfaceIntersection, GeometricAlgorithmsCurve,
     GeometricAlgorithmsSurface, Hints, IntersectionAnswers, IntersectionBranch, IntersectionError, IntersectionPoint,
-    Orientation, SearchRegion, SurfaceIntersection, UncertainRegion,
+    Orientation, SearchRegion, SharedSurfaces, SurfaceIntersection, UncertainRegion,
 };
 use pm_geometry::CurveEval;
 use pm_geometry::{
@@ -1786,9 +1786,24 @@ pub trait FaceAlgorithmsWorld {
         hints: &Hints,
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError>;
+
+    /// A surface equal to `surface` that the running operation or the one before it made already, else `surface`
+    /// ([`SharedSurfaces`]): for an operation that makes the surfaces of its faces anew each time it tries. Outside an
+    /// operation `surface`.
+    ///
+    /// # Cost
+    /// That of [`SharedSurfaces::shared`].
+    fn shared_surface(&self, surface: Surface) -> Surface;
 }
 
 impl FaceAlgorithmsWorld for World {
+    fn shared_surface(&self, surface: Surface) -> Surface {
+        match self.scope() {
+            Some(scope) => scope.slot::<SharedSurfaces>().shared(surface),
+            None => surface,
+        }
+    }
+
     fn intersect_surfaces(
         &self,
         a: &Surface,

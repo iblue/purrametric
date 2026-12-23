@@ -433,7 +433,7 @@ impl FaceImage {
             0.0,
             "the deviation of an offset is 0 exactly for a closed form",
         ) {
-            Ordering::Equal => Some((found.surface, facing)),
+            Ordering::Equal => Some((face.world().shared_surface(found.surface), facing)),
             Ordering::Less | Ordering::Greater => None,
         }
     }

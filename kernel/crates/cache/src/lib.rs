@@ -449,53 +449,184 @@ impl<K, V> fmt::Debug for Memo<K, V> {
     }
 }
 
+/// The answers of an operation and of the one before it: a [`Memo`] that hands on what is asked again, for operations
+/// that follow each other and ask much of the same (the features of a part, which work on one body).
+///
+/// An answer the operation before kept and this one asks for is kept by this one as well, so an answer stays as long as
+/// each operation asks for it, and one that is not asked for is dropped with the operation after. So the memory is that
+/// of the answers of two operations, however many there are.
+///
+/// Invariant: `before` holds no answers of an operation further back. Established by [`HandedOn::after`].
+///
+/// # Cost
+/// That of two [`Memo`]s; a miss looks into both.
+#[derive(Debug)]
+pub struct HandedOn<K, V> {
+    own: Arc<Memo<K, V>>,
+    before: Option<Arc<Memo<K, V>>>,
+}
+
+impl<K, V: Clone> HandedOn<K, V> {
+    /// Empty answers of the operation after the one that kept `before`, which looks into what that one kept itself.
+    ///
+    /// # Cost
+    /// One allocation.
+    pub fn after(before: &HandedOn<K, V>) -> HandedOn<K, V> {
+        HandedOn {
+            own: Arc::default(),
+            before: Some(Arc::clone(&before.own)),
+        }
+    }
+
+    /// The answer to a question, as [`Memo::get_or_build`] gives it: the one this operation kept, else the one the
+    /// operation before kept, which this one then keeps, else `build`.
+    ///
+    /// # Preconditions
+    /// Those of [`Memo::get_or_build`].
+    ///
+    /// # Cost
+    /// That of [`Memo::get_or_build`], and a second lookup where this operation has no answer.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_cache::HandedOn;
+    ///
+    /// let square = |answers: &HandedOn<u64, u64>, x: u64| answers.get_or_build(x, |&k| k == x, || x, || x * x);
+    /// let first = HandedOn::default();
+    /// square(&first, 3);
+    /// // The operation after it does not compute the square of 3 again.
+    /// let second = HandedOn::after(&first);
+    /// assert_eq!(second.get_or_build(3, |&k| k == 3, || 3, || unreachable!("handed on")), 9);
+    /// ```
+    pub fn get_or_build(
+        &self,
+        hash: u64,
+        is_key: impl Fn(&K) -> bool,
+        key: impl FnOnce() -> K,
+        build: impl FnOnce() -> V,
+    ) -> V {
+        let from_before = || self.before.as_ref().and_then(|before| before.get(hash, &is_key));
+        self.own
+            .get_or_build(hash, &is_key, key, || from_before().unwrap_or_else(build))
+    }
+
+    /// The number of answers this operation kept, those handed on among them once they were asked for ([`Memo::len`]).
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn len(&self) -> usize {
+        self.own.len()
+    }
+
+    /// True if this operation kept no answer.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn is_empty(&self) -> bool {
+        self.own.is_empty()
+    }
+}
+
+impl<K, V: Clone> Default for HandedOn<K, V> {
+    fn default() -> HandedOn<K, V> {
+        HandedOn {
+            own: Arc::default(),
+            before: None,
+        }
+    }
+}
+
+/// A value a [`Scope`] has a place for.
+pub trait Slot: Default + Any + Send + Sync {
+    /// The value of the scope after the one that holds `before` ([`Scope::after`]): what an operation hands on to the
+    /// next, e.g. by [`HandedOn::after`].
+    fn after(before: &Self) -> Self;
+}
+
+/// The values of a scope by their types.
+type Slots = Vec<(TypeId, Arc<dyn Any + Send + Sync>)>;
+
+/// The value of type `T` among `slots`.
+fn slot_in<T: Slot>(slots: &Slots) -> Option<Arc<T>> {
+    let (_, value) = slots.iter().find(|(t, _)| *t == TypeId::of::<T>())?;
+    let value = Arc::clone(value).downcast::<T>();
+    Some(value.unwrap_or_else(|_| unreachable!("a slot of the type id of T holds a T")))
+}
+
 /// What an operation keeps while it runs and drops with it: one value of each type that asks for a place, e.g. the
-/// [`Memo`]s of the intersections it computes. The operation owns the scope; the layers it calls into find their value
+/// answers of the intersections it computes. The operation owns the scope; the layers it calls into find their value
 /// by its type, so that no signature between them names what only the layer above knows.
+///
+/// Operations that follow each other may hand on what they keep: a scope made after another one ([`Scope::after`])
+/// makes each of its values from the one of that scope ([`Slot::after`]).
 ///
 /// A value is what a cache is ([`Memo`]): it changes no result, only the speed, and it is the same whoever builds it
 /// first. The scope holds nothing else.
 ///
-/// Invariant: at most one value per type; a value never changes its place once built. Established by
-/// [`Scope::slot`].
+/// Invariant: at most one value per type; a value never changes its place once built; `before` holds, per type, the
+/// value of the last scope before this one that had one, and none for a type this scope has a value of. Established by
+/// [`Scope::after`] and [`Scope::slot`].
 ///
 /// # Cost
-/// Inline the lock and an empty list. A lookup takes the read lock and compares as many type IDs as there are values
+/// Inline the lock and two empty lists. A lookup takes the read lock and compares as many type IDs as there are values
 /// (a handful).
 #[derive(Default)]
 pub struct Scope {
-    slots: RwLock<Vec<(TypeId, Arc<dyn Any + Send + Sync>)>>,
+    slots: RwLock<ScopeSlots>,
+}
+
+/// The values of a [`Scope`] and those handed to it.
+#[derive(Default)]
+struct ScopeSlots {
+    own: Slots,
+    before: Slots,
 }
 
 impl Scope {
     /// An empty scope.
     pub const fn new() -> Scope {
         Scope {
-            slots: RwLock::new(Vec::new()),
+            slots: RwLock::new(ScopeSlots {
+                own: Vec::new(),
+                before: Vec::new(),
+            }),
         }
     }
 
-    /// The value of type `T` of this scope, made with `T::default()` on the first call for the type.
+    /// An empty scope of the operation after the one of `scope`: each value is made from that of `scope` on its first
+    /// use. A value `scope` was handed and did not use is handed on as it is, so that an operation that asks nothing of
+    /// a kind (a sketch between two solids) loses no answers.
+    ///
+    /// # Cost
+    /// A reference count per value.
+    pub fn after(scope: &Scope) -> Scope {
+        let slots = scope.slots.read().unwrap_or_else(PoisonError::into_inner);
+        let handed = slots.own.iter().chain(&slots.before);
+        Scope {
+            slots: RwLock::new(ScopeSlots {
+                own: Vec::new(),
+                before: handed.map(|(t, value)| (*t, Arc::clone(value))).collect(),
+            }),
+        }
+    }
+
+    /// The value of type `T` of this scope, made on the first call for the type: from the value handed to the scope
+    /// ([`Scope::after`]) where there is one, otherwise with `T::default()`.
     ///
     /// # Cost
     /// A read lock, a handful of comparisons and a reference count; the first call for a type also the write lock and
     /// the value.
-    pub fn slot<T: Default + Any + Send + Sync>(&self) -> Arc<T> {
-        let id = TypeId::of::<T>();
-        let find = |slots: &Vec<(TypeId, Arc<dyn Any + Send + Sync>)>| {
-            slots.iter().find(|(t, _)| *t == id).map(|(_, v)| Arc::clone(v))
-        };
-        let found = find(&self.slots.read().unwrap_or_else(PoisonError::into_inner));
-        let any = found.unwrap_or_else(|| {
+    pub fn slot<T: Slot>(&self) -> Arc<T> {
+        let found = slot_in::<T>(&self.slots.read().unwrap_or_else(PoisonError::into_inner).own);
+        found.unwrap_or_else(|| {
             let mut slots = self.slots.write().unwrap_or_else(PoisonError::into_inner);
-            find(&slots).unwrap_or_else(|| {
-                let made: Arc<dyn Any + Send + Sync> = Arc::new(T::default());
-                slots.push((id, Arc::clone(&made)));
+            slot_in::<T>(&slots.own).unwrap_or_else(|| {
+                let made = Arc::new(slot_in::<T>(&slots.before).map_or_else(T::default, |before| T::after(&before)));
+                slots.before.retain(|(t, _)| *t != TypeId::of::<T>());
+                slots.own.push((TypeId::of::<T>(), made.clone()));
                 made
             })
-        });
-        any.downcast::<T>()
-            .unwrap_or_else(|_| unreachable!("a slot of the type id of T holds a T"))
+        })
     }
 }
 
@@ -797,17 +928,77 @@ mod tests {
         assert_eq!(memo.len(), 50);
     }
 
+    /// A number per scope that starts from the one handed on.
+    #[derive(Default)]
+    struct Counter(AtomicUsize);
+
+    impl Slot for Counter {
+        fn after(before: &Counter) -> Counter {
+            Counter(AtomicUsize::new(before.0.load(Ordering::Relaxed)))
+        }
+    }
+
+    impl Counter {
+        fn add(&self, n: usize) -> usize {
+            self.0.fetch_add(n, Ordering::Relaxed) + n
+        }
+    }
+
+    #[derive(Default)]
+    struct Other(AtomicUsize);
+
+    impl Slot for Other {
+        fn after(_: &Other) -> Other {
+            Other::default()
+        }
+    }
+
     #[test]
     fn scope_holds_one_value_per_type() {
-        #[derive(Default)]
-        struct Counter(AtomicUsize);
-        #[derive(Default)]
-        struct Other(AtomicUsize);
         let scope = Scope::new();
-        scope.slot::<Counter>().0.fetch_add(2, Ordering::Relaxed);
+        scope.slot::<Counter>().add(2);
         scope.slot::<Other>().0.fetch_add(5, Ordering::Relaxed);
-        scope.slot::<Counter>().0.fetch_add(1, Ordering::Relaxed);
-        assert_eq!(scope.slot::<Counter>().0.load(Ordering::Relaxed), 3);
+        assert_eq!(scope.slot::<Counter>().add(1), 3);
         assert_eq!(scope.slot::<Other>().0.load(Ordering::Relaxed), 5);
+    }
+
+    #[test]
+    fn a_scope_makes_its_values_from_those_of_the_scope_before_it() {
+        let first = Scope::new();
+        first.slot::<Counter>().add(2);
+        first.slot::<Other>().0.fetch_add(5, Ordering::Relaxed);
+        let second = Scope::after(&first);
+        assert_eq!(second.slot::<Counter>().add(1), 3, "handed on");
+        assert_eq!(
+            second.slot::<Other>().0.load(Ordering::Relaxed),
+            0,
+            "as its type hands it on"
+        );
+        assert_eq!(first.slot::<Counter>().add(0), 2, "the scope before keeps its own");
+        // A scope that does not use a value hands it on as it is.
+        let fourth = Scope::after(&Scope::after(&second));
+        assert_eq!(fourth.slot::<Counter>().add(0), 3);
+    }
+
+    #[test]
+    fn answers_are_handed_on_as_long_as_each_operation_asks_for_them() {
+        let builds = AtomicUsize::new(0);
+        let ask = |answers: &HandedOn<u64, u64>, x: u64| {
+            let build = || {
+                builds.fetch_add(1, Ordering::Relaxed);
+                x * x
+            };
+            assert_eq!(answers.get_or_build(x % 2, |&k| k == x, || x, build), x * x);
+            builds.load(Ordering::Relaxed)
+        };
+        let first = HandedOn::default();
+        assert_eq!((ask(&first, 3), ask(&first, 5), ask(&first, 3)), (1, 2, 2));
+        let second = HandedOn::after(&first);
+        assert!(second.is_empty());
+        assert_eq!(ask(&second, 3), 2, "from the operation before");
+        assert_eq!(second.len(), 1, "and kept");
+        let third = HandedOn::after(&second);
+        assert_eq!(ask(&third, 3), 2, "asked for by each operation");
+        assert_eq!(ask(&third, 5), 3, "not asked for by the second one");
     }
 }

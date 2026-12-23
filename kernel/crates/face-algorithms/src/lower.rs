@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    Contact, ContactContinuation, CurveIntersection, CurvePoint, CurveSurfaceIntersection, CurveSurfacePoint,
-    IntersectionContinuation, IntersectionError, Zone,
+    Contact, ContactContinuation, CurveIntersection, CurvePoint, CurveQuestion, CurveSurfaceIntersection,
+    CurveSurfacePoint, IntersectionAnswers, IntersectionContinuation, IntersectionError, Zone,
 };
 use pm_geometry::{
     Carrier, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, NormalCone, PCurve,
@@ -429,8 +429,22 @@ pub(crate) fn intersect_surface(
             pcurve: lane.pcurve().clone(),
         })
         .collect();
-    edge.curve()
-        .intersect_surface_knowing(surface, (t0, t1), uv, tol, &lanes, &|| continuation(edge))
+    let question = CurveQuestion {
+        curve: edge.curve(),
+        surface,
+        range: (t0, t1),
+        uv,
+        tol,
+        known: &lanes,
+        continued: may_continue(edge).then(|| edge.tolerance()),
+    };
+    let beyond = || continuation(edge);
+    match edge.world().scope() {
+        Some(scope) => scope.slot::<IntersectionAnswers>().intersect_curve(&question, &beyond),
+        None => edge
+            .curve()
+            .intersect_surface_knowing(surface, (t0, t1), uv, tol, &lanes, &beyond),
+    }
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::extended_beyond`].
@@ -508,7 +522,19 @@ fn continuation_pcurve(lane: LaneRef<'_>) -> PCurve {
     original.clone()
 }
 
-/// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
+/// Whether the curve of `edge` can have a continuation ([`continuation`]): whether it is defined by the surfaces of two
+/// faces. The rim of a sheet (one lane) and a slit (both lanes in one face) are not. Two faces of one surface meet
+/// where it meets itself, which is traced as any intersection.
+fn may_continue(edge: EdgeRef<'_>) -> bool {
+    let mut lanes = edge.lanes();
+    match (lanes.next(), lanes.next(), lanes.next()) {
+        (Some(a), Some(b), None) => a.face().id() != b.face().id(),
+        _ => false,
+    }
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::continuation`]. It depends on the curve of the edge, the surfaces of its faces
+/// with the curves of its lanes, and its tolerance, and on nothing else.
 pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
     // Only data end where nobody asked for more: a line, a circle and an ellipse go on as they are.
     if matches!(edge.curve(), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) {
@@ -518,15 +544,13 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
     if ![data.start, data.end].contains(&Some(DomainLimit::EndOfData)) {
         return None;
     }
-    // Defined by the surfaces of two faces: the rim of a sheet (one lane) and a slit (both lanes in one face) are
-    // not. Two faces of one surface meet where it meets itself, which is traced as any intersection.
+    if !may_continue(edge) {
+        return None;
+    }
     let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
     let [a, b] = lanes.as_slice() else {
         return None;
     };
-    if a.face().id() == b.face().id() {
-        return None;
-    }
     let carrier = |lane: &LaneRef<'_>| (lane.face().surface().clone(), continuation_pcurve(*lane));
     let carriers = [carrier(a), carrier(b)];
     match edge.curve() {

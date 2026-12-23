@@ -324,7 +324,7 @@ impl<'f> GeometrySeeds<'f> {
         let tools: Vec<Tool> = copied.iter().map(|&body| Tool::of_copy(world, body)).collect();
         operation.apply(&mut applying, &targets, &tools)?;
         applying.finish()?;
-        Ok(applying.into_parts().0)
+        Ok(applying.into_parts().state)
     }
 
     /// The feature of `run`, which builds no tools, regenerated again on `state` in every copy of `copies` and in each

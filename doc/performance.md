@@ -27,7 +27,6 @@ The savings are estimates from the profiles, as instructions of the whole run at
 | Idea | What it changes | Estimated saving |
 |---|---|---|
 | Decide that two faces that only touch along their ring (a blend against its sphere or torus) do not coincide, before sampling | A new rule for coincidence | up to 65 G |
-| Classify points against monotone pieces of the curves, with the general intersection only near tangency | Another algorithm for point in face; degenerate cases are found differently | up to 80 G |
 | Keep each face's layout in the parameter plane with the World | Who owns the cache and what invalidates it | 30 to 40 G |
 | Show a coarser first mesh and refine on demand | Replies change | about 15 % of the run |
 | Give a blend march the Newton budget of an intersection march | One reply changes (`fillet/round-over-a-hole-keeping-its-rim`) | 30 G (measured) |
@@ -35,6 +34,11 @@ The savings are estimates from the profiles, as instructions of the whole run at
 | Skip the contact probe where a ray clearly crosses an edge | Results can change at kinks | about 25 G |
 | Mixed derivative bounds from one difference table | Rounding changes, so bounds change | 2 to 3 % |
 | A persistent thread pool, and parallel phases in the regeneration | Needs `unsafe` or a dependency; saves time, not instructions | the regeneration runs almost on one thread |
+
+Decided and built:
+
+- **Classify points against monotone pieces of the curves, with the general intersection only near tangency** (2026-12-06, `line_crossing.rs`).
+- **Answers that live longer than one operation** (signed off on 2026-12-23): within one build of a part a feature hands what it kept to the feature after it, see "Questions asked once" below. Nothing is kept beyond the build.
 
 ### Build settings
 
@@ -118,7 +122,7 @@ Building the 741 part tests side by side (read the file, regenerate every featur
 
 ## Principle
 
-Do less work for the same result, and let the cores that are free do the rest. A result may change in the last digits (a different start for Newton's method, a product of ranges by the signs of its factors instead of all four corners), never in its outcome, its counts (faces, edges, vertices) or its volume, area, centre and box beyond 1e-6 (relative, the centre and box relative to the diagonal). No cache added here outlives the operation, the feature or the surface it belongs to; the one older cache that crosses parts (the recent flattenings) is one per part in `build`, so that a measurement of all parts is the sum of their own work. A speculative phase takes its answers in the order of the questions and asks again where a question changed, so that its result is the one of asking one after the other.
+Do less work for the same result, and let the cores that are free do the rest. A result may change in the last digits (a different start for Newton's method, a product of ranges by the signs of its factors instead of all four corners), never in its outcome, its counts (faces, edges, vertices) or its volume, area, centre and box beyond 1e-6 (relative, the centre and box relative to the diagonal). No cache added here outlives the surface it belongs to or, for the answers of a feature, the feature after it; the one older cache that crosses parts (the recent flattenings) is one per part in `build`, so that a measurement of all parts is the sum of their own work. A speculative phase takes its answers in the order of the questions and asks again where a question changed, so that its result is the one of asking one after the other.
 
 ## Where it stands
 
@@ -140,7 +144,7 @@ Of the first 10,000 parts of the CADFS library (every k-th of the sorted list; 9
 ## What was built
 
 - **One pool.** The parts of a run, and the phases inside each (the pairs of faces of the arrangement table, the faces of a check, the stations of the fill), share one pool of the process, so that no processor idles while a part has work: as the threads that run out of parts end, the phases of the parts still running call others in their place. Every phase asks all its questions at once and takes the answers in order. An item of a phase records into no recording of the thread that runs it. The parts start in the order of two estimates known before building (number of features, size of the file), which brings the tail down from 450 ms to 20 to 90 ms. `mimalloc` is the allocator of `pm-testing`.
-- **Questions asked once.** A surface keeps the enclosures and approximations of the pieces it was asked for, with room for all pieces of a large fill (the searches go through them again and again, so a memo that holds a part of them answers few), a NURBS curve the boxes over the ranges it was asked for, a feature the answers of the intersections of surfaces it asked (at most 2,048), a face its lane index; blend sewing asks once per pair of supports and takes the largest edge tolerance of a face once; the check after a feature repeats an edge only where what its check reads has changed.
+- **Questions asked once.** A surface keeps the enclosures and approximations of the pieces it was asked for, with room for all pieces of a large fill (the searches go through them again and again, so a memo that holds a part of them answers few), a NURBS curve the boxes over the ranges it was asked for, a feature the answers of the intersections it asked, of surfaces and of edges with surfaces (at most 2,048 of each), and the definitions of the surfaces it made, and hands them to the next feature, which keeps on what it asks for itself, so that the answers of two features are held and no more ([`HandedOn`](../kernel/crates/cache/src/lib.rs)); a surface made again is a handle of the equal one made before, with all that the searches keep with it, a face its lane index; blend sewing asks once per pair of supports and takes the largest edge tolerance of a face once; the check after a feature repeats an edge only where what its check reads has changed.
 - **Questions not asked.** An edge against an edge does not classify the meetings at their end vertices; the probes for a face coincidence at its ring, the curve walk of events at a rim, and the search for places on a sliver of a patch ask less; the blend finds the end of its cross sections from the solutions the march made, and starts a section between two known ones from their cubic interpolant.
 - **Arithmetic.** The product and the quotient of two ranges take two corners named by the signs; sums and products of ranges round both ends at once in the lanes of one vector, each step computed from the bits instead of chosen by a comparison (which way a number rounds is as good as random, so a branch on it is guessed wrong half the time); the hot loops over the coefficients of a patch (normals, cuts, values) run for the bicubic and the biquintic patch with their sizes and weights as constants, for which the compiler unrolls them; a buffer is as long as its case, not as the largest one ([`with_places`](../kernel/crates/numerics/src/places.rs)); the largest of many lengths takes one square root; the cone of the normals keeps the length of each coefficient instead of taking its root three times; the range of a scalar product over a cone is one evaluation for both its ends; small systems of Newton are eliminated unrolled; the Cholesky solution replaces its right side in place; the banded system of the fill is a band of its own; the normals of the supports are oriented once per solve.
 - **Build settings.** `lto = "fat"`, one codegen unit and `target-cpu=native` for the native kernel: 16 % fewer instructions, 11 % fewer cycles. A release build takes about ten minutes.
@@ -152,13 +156,23 @@ Tried and not kept: splitting a patch across the direction in which its net reac
 
 - The profile is flat. The largest blocks are the blend (about 12 % inclusive: the march, the fit, sewing), curve against surface (about 11 %), surface against surface (about 10 %), `local_basis` of the B-spline (4.5 % self) and copies of large values by memmove (4 %: `SurfaceDerivatives`, `Evaluation`, `Patch` and `Segment` are copied by value).
 - `report-132750-move-the-end-of-a-hollow-shell` took 5 to 11 % more cycles with the rounding of ranges without branches than the same state with the old `pm-numerics`. The sizes as constants (2026-12-23) won 5 % back; what of the ranges costs it is open.
-- A `Patch` is 4.6 KB by value, whatever its degrees: it is zeroed where it is made and copied where it is returned. Copying (5.3 %), zeroing (1.2 %) and allocating (2.1 %) are 8.6 % of the build of all parts, spread over many places; those that are seen to handle patches make up about 2 %.
-- Work repeated with exactly the same input within one build (2026-12-23, counted by the content of the surfaces, curves and ranges, of two parts with a hollow; the times contain the counting, so they are shares at most):
-  - The check after a feature asks two thirds of its questions of an edge against a face again (3,659 of 5,436 and 2,900 of 4,228), about 10 % of the build. A part of them (1,435 and 704) is about the same two objects, which a feature changed in something the count does not see or did not change at all; the others are about new objects of the same geometry.
-  - Three quarters of the lofts (82 of 109) and four fifths of the offset surfaces (16 of 20) that are searched equal an earlier one, but are made anew and start with an empty memo. Where they are made is open.
-  - A `Blend` keeps nothing of its pieces ([`Surface::piece_memo`](../kernel/crates/geometry/src/surface.rs)): half to four fifths of its enclosures are computed again.
+- A `Patch` is 4.6 KB by value, whatever its degrees: it is zeroed where it is made and copied where it is returned. What is kept of patches in number is kept compactly (`KeptApproximation`). Copying (5.3 %), zeroing (1.2 %) and allocating (2.1 %) were 8.6 % of the build of all parts, spread over many places; those seen to handle patches made up about 2 %.
+- The check after a feature still asks about pairs of an edge and a face that did not change, where another object beside them did: it gets the kept answer of the intersection, but classifies its points and proves the pair apart again.
+- `round-a-loft-at-the-crease-of-a-sweep` takes twice the instructions since the blends end on their own cross sections (`3c66c169b`, 2026-12-23: 15.6 to 34.0 G cycles between `3e49a0311` and `8e4cd6d9b`). The cause is not looked for yet.
 - A phase that asks ahead wastes the questions behind a failure that were started before it. A bound on the questions ahead, or a way for a running question to see that its list has ended, would cap that.
 - The arrangement of the surface Booleans of `pm-operations` could give the inside and the outside pieces from one table; the memo of the answers of a feature already removes most of what the second Boolean of an Extrude asked again.
+
+## Memory
+
+The aim is less than 8 GB for an ordinary part. The 1,333 parts of the tests, each built alone on one thread (2026-12-23, test profile, the largest resident memory of the process, which is 26 MB for the empty program):
+
+| | largest | 99th percentile | 90th | median |
+|---|---|---|---|---|
+| before | 343 MB | 190 MB | 87 MB | 60 MB |
+| patches of the searches shared with the memo of the surface | 290 MB | 173 MB | 83 MB | 60 MB |
+| pieces of the blends kept as well | 260 MB | 169 MB | 86 MB | 60 MB |
+
+The number of faces says little: a plate with 900 holes takes 66 MB, 25 cages with 1,350 freeform faces 195 MB. The peak is set by the searches over freeform surfaces. A sample of the live allocations at the peak showed 140 of 230 MB in the patches of the nodes of the search trees, each with all 144 places. The next largest are the nodes themselves (17 MB), the rims of the leaves (30 MB) and the kept spans of the NURBS surfaces of a cage (67 of 138 MB).
 
 ## How to measure
 
@@ -195,6 +209,10 @@ Wall time at 16 threads: 4.06 to 4.2 s, 3.33 to 3.68 s after the first integrati
 2026-12-23, cones and bounds, measured the same way against main with the sizes as constants, every result the same bit for bit. The cone of the normals of a bicubic patch 360 to 230 ns, of a biquintic one 930 to 530 ns; the cut of the normals of a biquintic patch 1690 to 970 ns, of a rational bicubic one 1260 to 680 ns (sizes as constants for these as well); the extents of a cone along an axis 145 to 76 ns; the bounds of the derivatives of a cubic curve 1230 to 1110 ns. The seven parts: 3.9 % fewer cycles together, 1 to 4.4 % each, and 2.8 % fewer instructions.
 
 2026-12-23, room for all pieces in the memo of a surface (16,384 enclosures and as many bicubic patches instead of 4,096 and 1,024), measured the same way. The largest surface of the parts is asked for 9,706 different patches; replaying the questions, the patches computed fall from 114,108 to 44,308 in one part and from 96,148 to 48,097 in another. Three of the seven parts take 4.7 to 5.8 % fewer cycles, the other four the same within 0.6 %; the peak of the memory rises from 245 to 284 MB and from 213 to 219 MB in the two parts measured. Replacing the piece that was not asked for longest computes more than keeping the first ones, at the old limits and at twice and four times the limit of the patches.
+
+2026-12-23, the patches of the searches shared with the memo, and the pieces of a `Blend` kept. The first changes the memory, not the time (−5 to +1 %). The second takes 10.3 % of the cycles of `close-a-rib-fillet-at-the-end-of-two-earlier-rounds`, 5.3 % of `report-132750-move-the-end-of-a-hollow-shell`, 2 to 3 % of two other parts with rounds, and nothing where few rounds are searched.
+
+2026-12-23, answers handed from feature to feature and surfaces made once, against the state before it. All 1,333 parts, built anew by both programs, are the same in every number of their snapshots but the counters; 5.6 million evaluations of surfaces and 5.5 million of curves fall away over all parts. Cycles of six dear parts: 11.5 % (`hollow-the-grip-before-drafting`), 9.9 % (`close-a-rib-fillet-at-the-end-of-two-earlier-rounds`), 6.5, 6.1, 3.4 and 0 % fewer, 6.7 % together. The peak of the memory over all parts stays (262 MB after 260 MB). The counts that led there, by the content of the surfaces, curves and ranges: two thirds of the questions of the check about an edge and a face, 82 of 109 lofts and 16 of 20 offset surfaces of one part were asked or made before in the same build. The equal surfaces are made where an operation tries with one set of the blends of a solid taken out and then with another ([`local.rs`](../kernel/crates/operations/src/local.rs)).
 
 # Speed of the general G2 fillet
 

@@ -24,6 +24,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
     Cone, Curve, CurveEval, Cylinder, Frame, Line, Line2, LoftBlend, LoftSection, LoftSurface, PCurve, PCurveEval,
@@ -335,7 +336,7 @@ pub(crate) fn ruled_side(
         deviation = larger_tolerance(deviation, off);
         across.push(pcurve);
     }
-    let surface = Surface::Loft(Arc::new(loft));
+    let surface = lane.face().world().shared_surface(Surface::Loft(Arc::new(loft)));
     let facing = facing(&surface, Vec2::new(MIDDLE_SHARE, MIDDLE_SHARE)).ok_or(SideMiss::Facing)?;
     Ok(RuledSide {
         surface,

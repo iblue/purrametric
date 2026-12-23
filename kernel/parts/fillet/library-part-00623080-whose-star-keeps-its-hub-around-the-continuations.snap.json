@@ -96,7 +96,7 @@
       "counters": {
         "BandParts": 472,
         "Classifications": 184,
-        "CurveEvaluations": 31736,
+        "CurveEvaluations": 31760,
         "CurveSurfaceIntersections": 299,
         "FaceIntersections": 12,
         "Fits": 8,
@@ -122,18 +122,17 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "BandParts": 72,
         "CandidatePairs": 468,
         "Classifications": 394,
-        "CurveEvaluations": 30916,
-        "CurveSurfaceIntersections": 444,
+        "CurveEvaluations": 30692,
+        "CurveSurfaceIntersections": 436,
         "FaceIntersections": 62,
         "IsolationParts": 4134,
         "LeafCopies": 42,
         "NewtonSolves": 414,
         "NewtonSteps": 372,
-        "Projections": 11007,
-        "RootSteps": 250,
+        "Projections": 10999,
+        "RootSteps": 184,
         "SurfaceEvaluations": 4483,
         "SurfaceIntersections": 62
       }

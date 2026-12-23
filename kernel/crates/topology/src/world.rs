@@ -158,21 +158,28 @@ impl World {
     /// clone of the world made meanwhile shares the scope, so that an operation that works on copies of the world
     /// keeps one set of answers. A scope that is still running is replaced.
     ///
+    /// # Parameters
+    /// - `before`: the scope of the operation before this one, which hands on what it kept ([`Scope::after`]); none for
+    ///   an operation that starts with nothing.
+    ///
     /// The scope changes no result, only the speed ([`Scope`]); it is not part of the model.
     ///
     /// # Cost
     /// One allocation.
-    pub fn begin_scope(&mut self) {
-        self.scope = Some(Arc::new(Scope::new()));
+    pub fn begin_scope(&mut self, before: Option<&Scope>) {
+        self.scope = Some(Arc::new(before.map_or_else(Scope::new, Scope::after)));
     }
 
     /// Ends the scope of the operation ([`World::begin_scope`]): what it kept is dropped with the last world that
     /// shares it. Nothing happens outside a scope.
     ///
+    /// # Returns
+    /// The scope, to be handed to the operation after this one ([`World::begin_scope`]).
+    ///
     /// # Cost
     /// O(1).
-    pub fn end_scope(&mut self) {
-        self.scope = None;
+    pub fn end_scope(&mut self) -> Option<Arc<Scope>> {
+        self.scope.take()
     }
 
     /// What the running operation keeps for its own time, none outside one ([`World::begin_scope`]).

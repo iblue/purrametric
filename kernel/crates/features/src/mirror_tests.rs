@@ -831,7 +831,7 @@ fn state_with_a_sheet() -> State {
         .planar_sheet(plane, &profile, face, body)
         .expect("a valid profile");
     ctx.finish().expect("the sheet passes the check");
-    ctx.into_parts().0
+    ctx.into_parts().state
 }
 
 #[test]
@@ -856,7 +856,7 @@ fn a_sheet_is_mirrored_with_the_names_of_its_boundary_and_knit_to_its_image_wher
         let mut ctx = Regeneration::new(&feature, &input, &[], &[], &operation);
         feature.regenerate(&mut ctx)?;
         ctx.finish()?;
-        Ok::<State, FeatureError>(ctx.into_parts().0)
+        Ok::<State, FeatureError>(ctx.into_parts().state)
     };
     let run = |merge: bool| run_at(BasePlane::Right, merge);
     // Added, the sheet is knit to its image along their common edge on the plane x = 0, and both squares, which lie

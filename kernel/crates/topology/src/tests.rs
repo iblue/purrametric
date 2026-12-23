@@ -1138,9 +1138,15 @@ fn the_scope_of_an_operation_is_shared_by_the_clones_of_the_world_until_it_ends(
     #[derive(Default)]
     struct Kept(AtomicUsize);
 
+    impl pm_cache::Slot for Kept {
+        fn after(before: &Kept) -> Kept {
+            Kept(AtomicUsize::new(before.0.load(Ordering::Relaxed)))
+        }
+    }
+
     let mut world = World::new();
     assert!(world.scope().is_none(), "a world has no scope outside an operation");
-    world.begin_scope();
+    world.begin_scope(None);
     let clone = world.clone();
     world
         .scope()
@@ -1155,18 +1161,20 @@ fn the_scope_of_an_operation_is_shared_by_the_clones_of_the_world_until_it_ends(
         .0
         .load(Ordering::Relaxed);
     assert_eq!(seen, 2);
-    world.end_scope();
-    assert!(world.scope().is_none());
+    let ended = world.end_scope().expect("begun");
+    assert!(world.scope().is_none() && world.end_scope().is_none());
     assert!(
         clone.scope().is_some(),
         "ending the scope of one world leaves the clones' own"
     );
-    // A new scope starts empty.
-    world.begin_scope();
-    assert_eq!(
-        world.scope().expect("begun").slot::<Kept>().0.load(Ordering::Relaxed),
-        0
-    );
+    // A new scope starts empty, or with what the scope before it hands on.
+    for (before, kept) in [(None, 0), (Some(&*ended), 2)] {
+        world.begin_scope(before);
+        assert_eq!(
+            world.scope().expect("begun").slot::<Kept>().0.load(Ordering::Relaxed),
+            kept
+        );
+    }
 }
 
 #[test]

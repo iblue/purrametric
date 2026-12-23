@@ -13,15 +13,15 @@
       "vertices": 32,
       "genus": 0,
       "volume": 0.0,
-      "area": 37194.01263478395,
+      "area": 37194.01263474313,
       "centroid": [
         8.320455435750773e-12,
-        -11.901162506103091,
+        -11.901162506103084,
         46.759116062594344
       ],
       "min": [
         -49.18309124833098,
-        -72.75871487368255,
+        -72.75871487368254,
         -0.48925250652318564
       ],
       "max": [
@@ -89,21 +89,21 @@
       "vertices": 8,
       "genus": 0,
       "volume": 0.0,
-      "area": 8003.058274409165,
+      "area": 8002.960504913198,
       "centroid": [
-        0.00018558412713076677,
-        0.00011134644443799857,
-        90.63769510415585
+        0.00014404923653188462,
+        -0.0000328235195148352,
+        90.6382434020721
       ],
       "min": [
-        -45.5115567084835,
-        -42.9735839307763,
-        79.53022334210874
+        -45.51175308726675,
+        -42.973900871222504,
+        79.53136079524845
       ],
       "max": [
-        45.511927876737765,
-        42.973806623665176,
-        101.74516686620296
+        45.51204118573981,
+        42.973835224183475,
+        101.74512600889577
       ],
       "faceNames": [
         "MeowNurbs 2 · Face(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)))), Edge(Fillet 1 · Corner(Vertex(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))))"
@@ -141,21 +141,21 @@
       "feature": "Fillet 1",
       "counters": {
         "BandParts": 92,
-        "BlendSections": 3109,
-        "Classifications": 496,
-        "CurveEvaluations": 265666,
+        "BlendSections": 3101,
+        "Classifications": 508,
+        "CurveEvaluations": 267662,
         "CurveSurfaceIntersections": 516,
         "Fits": 66,
-        "IsolationParts": 4222,
+        "IsolationParts": 4034,
         "LeafCopies": 43,
-        "MarchingSteps": 4019,
-        "MatrixRounds": 4204,
-        "NewtonSolves": 50907,
-        "NewtonSteps": 51364,
-        "NotConverged": 92,
-        "Projections": 30392,
-        "RootSteps": 62494,
-        "SurfaceEvaluations": 335301,
+        "MarchingSteps": 3867,
+        "MatrixRounds": 4174,
+        "NewtonSolves": 50851,
+        "NewtonSteps": 51187,
+        "NotConverged": 98,
+        "Projections": 30507,
+        "RootSteps": 62894,
+        "SurfaceEvaluations": 332871,
         "SurfaceIntersections": 38
       }
     },
@@ -183,77 +183,72 @@
     {
       "feature": "Boolean 1",
       "counters": {
-        "BandParts": 92,
-        "BlendSections": 6,
         "CandidatePairs": 3,
         "Classifications": 36,
-        "CurveEvaluations": 41640,
-        "CurveSurfaceIntersections": 65,
+        "CurveEvaluations": 25596,
+        "CurveSurfaceIntersections": 1,
         "FaceIntersections": 2,
-        "Fits": 4,
         "LeafCopies": 24,
         "MarchingSteps": 126,
-        "MatrixRounds": 90,
-        "NewtonSolves": 3736,
-        "NewtonSteps": 4009,
-        "Projections": 5513,
-        "RootSteps": 2909,
+        "NewtonSolves": 2187,
+        "NewtonSteps": 2043,
+        "Projections": 4058,
+        "RootSteps": 543,
         "SubdivisionPairs": 111,
-        "SurfaceEvaluations": 51432,
+        "SurfaceEvaluations": 19947,
         "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Fillet 3",
       "counters": {
-        "BandParts": 46,
-        "BlendSections": 1465,
+        "BlendSections": 1462,
         "Classifications": 55,
-        "CurveEvaluations": 85185,
-        "CurveSurfaceIntersections": 113,
-        "Fits": 37,
+        "CurveEvaluations": 80068,
+        "CurveSurfaceIntersections": 98,
+        "Fits": 35,
         "IsolationParts": 339,
         "LeafCopies": 47,
         "MarchingSteps": 144,
-        "MatrixRounds": 1072,
-        "NewtonSolves": 6838,
-        "NewtonSteps": 7580,
+        "MatrixRounds": 1027,
+        "NewtonSolves": 6468,
+        "NewtonSteps": 6984,
         "NotConverged": 2,
-        "Projections": 14670,
-        "RootSteps": 3436,
-        "SurfaceEvaluations": 74234,
+        "Projections": 14365,
+        "RootSteps": 3114,
+        "SurfaceEvaluations": 63962,
         "SurfaceIntersections": 3
       }
     },
     {
       "feature": "DeleteFace 3",
       "counters": {
-        "BandParts": 92,
+        "BandParts": 46,
         "BlendSections": 3,
         "Classifications": 23,
-        "CurveEvaluations": 33641,
-        "CurveSurfaceIntersections": 48,
-        "Fits": 4,
+        "CurveEvaluations": 17947,
+        "CurveSurfaceIntersections": 25,
+        "Fits": 2,
         "LeafCopies": 49,
-        "MatrixRounds": 90,
-        "NewtonSolves": 2756,
-        "NewtonSteps": 4068,
-        "Projections": 3035,
-        "RootSteps": 2683,
-        "SurfaceEvaluations": 46793
+        "MatrixRounds": 45,
+        "NewtonSolves": 1231,
+        "NewtonSteps": 1288,
+        "Projections": 2330,
+        "RootSteps": 1479,
+        "SurfaceEvaluations": 16659
       }
     },
     {
       "feature": "MeowNurbs 2",
       "counters": {
-        "CurveEvaluations": 59915,
+        "CurveEvaluations": 59897,
         "Fits": 8,
         "MatrixRounds": 2550,
         "NewtonSolves": 6234,
-        "NewtonSteps": 9522,
+        "NewtonSteps": 9521,
         "Projections": 224,
         "QuadratureIntervals": 952,
-        "SurfaceEvaluations": 140946
+        "SurfaceEvaluations": 140927
       }
     }
   ]

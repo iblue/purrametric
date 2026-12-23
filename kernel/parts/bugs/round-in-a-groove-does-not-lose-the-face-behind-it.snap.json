@@ -210,10 +210,10 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "BandParts": 93,
+        "BandParts": 31,
         "Classifications": 87,
-        "CurveEvaluations": 7971,
-        "CurveSurfaceIntersections": 63,
+        "CurveEvaluations": 7941,
+        "CurveSurfaceIntersections": 57,
         "IsolationParts": 174,
         "LeafCopies": 57,
         "MarchingSteps": 795,
