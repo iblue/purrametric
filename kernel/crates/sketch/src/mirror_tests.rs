@@ -4,11 +4,10 @@
 use std::sync::Arc;
 
 use pm_geometry::{CubicEnds, CurveEval, Ellipse, Frame};
-use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_naming::{Name, Token};
 use pm_numerics::{CONSTRAINT_RESOLUTION, LINEAR_RESOLUTION, Vec3, sqrt};
 
 use crate::constraint::{Constraint, GeometricConstraint as G};
-use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{
     ControlPointSplineEntity, EllipseEntity, EllipticalArcEntity, EntityGeometry, FixedCurveEntity,
@@ -18,14 +17,10 @@ use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
 use crate::test_support::{
-    SOLVED, arc, circle, constrain, empty, entity, ground, line, named, point, sample_text, sketch_name,
+    SOLVED, arc, circle, empty, entities, entity, fix, ground, line, model, named, point, projected, sample_text,
+    sketch_name, with_model,
 };
 use crate::text::TextEntity;
-
-/// Holds the point where it is.
-fn fix(s: &mut Sketch, p: SketchPointId) {
-    constrain(s, Constraint::Geometric(G::Fix { point: p }));
-}
 
 /// A construction line from (x0, y0) to (x1, y1), held at both ends: what is mirrored at.
 fn axis(s: &mut Sketch, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> EntityId {
@@ -56,11 +51,6 @@ fn mirrored(s: &Sketch, sources: &[EntityId], line: EntityId) -> (Sketch, Sketch
         .edit(&[mirror(&before, sources, line)])
         .expect("the sources are mirrored");
     (before, after, created.remove(0))
-}
-
-/// The entities among `names`.
-fn entities(s: &Sketch, names: &[Name]) -> Vec<EntityId> {
-    names.iter().filter_map(|n| s.entity_id(n).ok()).collect()
 }
 
 /// The constraints among `names`.
@@ -469,43 +459,6 @@ fn an_oblique_axis_mirrors_as_well_and_another_axis_makes_another_image() {
     let (_, both, names) = mirrored(&after, &[source], upright);
     assert_eq!(entities(&both, &names).len(), 1);
     assert_eq!(both.entities().count(), after.entities().count() + 1);
-}
-
-/// The name of an object of the model.
-fn model(number: u32) -> Name {
-    Name::numbered(Some(Name::numbered(None, Token::Sketch, 9)), Token::Line, number)
-}
-
-/// What the projection of straight edges of the model from and to these places yields: a line each, on its two ends.
-fn projected(lines: &[(u32, Vec3, Vec3)]) -> Derived {
-    let mut derived = Derived::default();
-    for &(number, from, to) in lines {
-        let ends = [(Token::Start, from), (Token::End, to)]
-            .map(|(role, at)| derived.point(DerivedKey::new(role, vec![model(number)]), at));
-        let [start, end] = ends;
-        derived.entity(
-            DerivedKey::new(Token::Projected, vec![model(number)]),
-            EntityGeometry::Line(LineEntity { start, end }),
-        );
-    }
-    derived
-}
-
-/// A sketch with the straight edges of the model taken in by one derivation; the lines by their numbers from 1 on.
-fn with_model(lines: &[(u32, Vec3, Vec3)]) -> (Sketch, Vec<EntityId>) {
-    let (s, names) = empty()
-        .edit(&[SketchEdit::AddDerivation {
-            kind: DerivationKind::Convert,
-            sources: lines
-                .iter()
-                .map(|&(n, ..)| Reference::restore(EntityKind::Edge, model(n)))
-                .collect(),
-            construction: false,
-            derived: projected(lines),
-        }])
-        .expect("the edges are taken in");
-    let taken = entities(&s, &names[0]);
-    (s, taken)
 }
 
 #[test]

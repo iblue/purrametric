@@ -8,7 +8,7 @@ This document specifies two tools of the planar sketch that make images of what 
 
 The maintainer session decided these; the user has not confirmed them yet.
 
-1. **Trim keeps a held cut-off end on the carrier**, for every entity and not only for images ([below](#trimming-an-image-a-rule-of-trim)).
+1. **Trim keeps a cut-off end that holds the carrier, and only that**, for every entity and not only for images ([below](#trimming-an-image-a-rule-of-trim)).
 2. **A point left with nothing but `Symmetric` goes with its entity**, for every deletion ([below](#deleting-one-side-a-rule-of-deleting)).
 
 Two more, on Chamfer and Conic, are in [sketch-chamfer-conic.md](sketch-chamfer-conic.md).
@@ -50,7 +50,17 @@ Points that sources share are therefore shared by the images, and a half contour
 
 Trim deletes the piece the user clicks. If the end it takes off has a constraint, the point stays with it, but nothing holds the rest of the line on the straight line through that point any more. Measured: a line with both ends fixed has 0 degrees of freedom, and 1 after its end is trimmed off; a mirrored line the same. So a trimmed image would no longer be parallel to the image of its source.
 
-**An end that a cut takes off, that stays because a constraint or the model holds it, stays on the carrier of the remaining piece** (`PointOnCurve`), as the sharp corner of a Sketch Fillet does. This is a rule of `cut.rs` for every entity that takes a point on it, not one for images. An end that stays only because another entity ends there is not held: there the user cuts the corner open. A spline takes no point on it, so the end of a trimmed spline is free, as today.
+**A point that a cut takes off stays only where it holds the straight line or the circle of the piece that is left, and then it stays on it** (`PointOnCurve`), as the sharp corner of a Sketch Fillet does. This is a rule for every entity, not one for images. On that carrier the point has one freedom, its place along it:
+
+| What is on the cut-off end | What it says | The end |
+|---|---|---|
+| nothing | nothing | goes |
+| one equation that decides the place: on a line, a circle or an edge that crosses the carrier; the length of the entity; horizontal with a point, on a slanted line | nothing of the carrier | goes with its relation |
+| one equation that is met all along the carrier: the height of a horizontal line, on a line along which the entity lies | all of the carrier, nothing of the place | goes, its relation passes to the new end |
+| more: on two curves, two dimensions, fixed, mirrored, the middle of another entity; the origin or a point of the model | the carrier runs through this point | stays on the carrier with its relations |
+| an end of another entity | that entity needs it | stays with its relations, on the carrier only if they say something of it |
+
+The first case with a relation is the common one: a line that was snapped to another while it was drawn has one `PointOnCurve` at its end, and after the trim nothing is left of either. An end that stays only because another entity ends there is let go: there the user cuts the corner open. A spline takes no point on it, so nothing holds a trimmed spline through a cut-off point, as today. The same goes for the middle of an arc and the points of a spline that no piece has.
 
 ### Deleting one side: a rule of deleting
 

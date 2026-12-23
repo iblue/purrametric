@@ -5,12 +5,13 @@ use std::sync::Arc;
 use pm_font::test_support::SampleFonts;
 use pm_geometric_algorithms::Turns;
 use pm_geometry::{CarriedParameters, CubicEnds, Frame, PlaneMetric};
-use pm_naming::{Name, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Motion2, Vec2, Vec3, Vector};
 
 use crate::id::SketchObject;
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
+use crate::derivation::{DerivationKind, Derived, DerivedKey};
 use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
@@ -77,6 +78,53 @@ pub(crate) fn arc(
 /// A constraint, without checking or solving.
 pub(crate) fn constrain(s: &mut Sketch, c: Constraint<SketchPointId, EntityId>) -> ConstraintId {
     s.insert_constraint(c).0
+}
+
+/// Holds the point where it is.
+pub(crate) fn fix(s: &mut Sketch, p: SketchPointId) {
+    constrain(s, Constraint::Geometric(GeometricConstraint::Fix { point: p }));
+}
+
+/// The entities among `names`.
+pub(crate) fn entities(s: &Sketch, names: &[Name]) -> Vec<EntityId> {
+    names.iter().filter_map(|n| s.entity_id(n).ok()).collect()
+}
+
+/// The name of an object of the model.
+pub(crate) fn model(number: u32) -> Name {
+    Name::numbered(Some(Name::numbered(None, Token::Sketch, 9)), Token::Line, number)
+}
+
+/// What the projection of straight edges of the model from and to these places yields: a line each, on its two ends.
+pub(crate) fn projected(lines: &[(u32, Vec3, Vec3)]) -> Derived {
+    let mut derived = Derived::default();
+    for &(number, from, to) in lines {
+        let ends = [(Token::Start, from), (Token::End, to)]
+            .map(|(role, at)| derived.point(DerivedKey::new(role, vec![model(number)]), at));
+        let [start, end] = ends;
+        derived.entity(
+            DerivedKey::new(Token::Projected, vec![model(number)]),
+            EntityGeometry::Line(LineEntity { start, end }),
+        );
+    }
+    derived
+}
+
+/// A sketch with the straight edges of the model taken in by one derivation; the lines by their numbers from 1 on.
+pub(crate) fn with_model(lines: &[(u32, Vec3, Vec3)]) -> (Sketch, Vec<EntityId>) {
+    let (s, names) = empty()
+        .edit(&[SketchEdit::AddDerivation {
+            kind: DerivationKind::Convert,
+            sources: lines
+                .iter()
+                .map(|&(n, ..)| Reference::restore(EntityKind::Edge, model(n)))
+                .collect(),
+            construction: false,
+            derived: projected(lines),
+        }])
+        .expect("the edges are taken in");
+    let taken = entities(&s, &names[0]);
+    (s, taken)
 }
 
 /// A reference to the `index`-th object edit `edit` of the batch creates.

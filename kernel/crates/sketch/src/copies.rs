@@ -259,6 +259,31 @@ impl Sketch {
             .ok_or_else(|| SketchError::NoOtherTurn(name.clone()))
     }
 
+    /// Nothing, unless the sketch has copies on other turns and does not go around any more: no system can be built of
+    /// it, since nothing says where the copies lie.
+    ///
+    /// # Errors
+    /// [`SketchError::Lost`] with the copies.
+    ///
+    /// # Cost
+    /// One look at the turns of the Faces; without them O(points + entities).
+    pub(crate) fn refuse_lost_copies(&self) -> Result<(), SketchError> {
+        if self.turn_motion().is_some() {
+            return Ok(());
+        }
+        let points = self.points().filter(|(_, p)| p.copy.is_some());
+        let entities = self.entities().filter(|(_, e)| e.copy.is_some());
+        let mut copies: Vec<Name> = points
+            .map(|(_, p)| p.name.clone())
+            .chain(entities.map(|(_, e)| e.name.clone()))
+            .collect();
+        if copies.is_empty() {
+            return Ok(());
+        }
+        copies.sort();
+        Err(SketchError::Lost(copies))
+    }
+
     /// The geometry of the copy `copy` of an entity: the kind of the original on the copies of its points on the turn,
     /// a circle with its radius, a fixed curve with its curve moved by Rᵗᵘʳⁿ and the Curve on the Faces it keeps, which
     /// is the image of the copy as of its original; made where they do not exist yet.

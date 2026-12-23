@@ -85,23 +85,7 @@ pub(crate) fn solve(
     diagnosis: Diagnosis,
 ) -> Result<Solved, SketchError> {
     Trace::span(Span::SketchSolve, Module::Sketch, || {
-        if sketch.turn_motion().is_none() {
-            let mut copies: Vec<Name> = sketch
-                .points()
-                .filter(|(_, p)| p.copy.is_some())
-                .map(|(_, p)| p.name.clone())
-                .chain(
-                    sketch
-                        .entities()
-                        .filter(|(_, e)| e.copy.is_some())
-                        .map(|(_, e)| e.name.clone()),
-                )
-                .collect();
-            if !copies.is_empty() {
-                copies.sort();
-                return Err(SketchError::Lost(copies));
-            }
-        }
+        sketch.refuse_lost_copies()?;
         let system = System::new(sketch, before);
         let n = system.unknowns();
         let start = system.start();
