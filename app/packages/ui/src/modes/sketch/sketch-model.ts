@@ -95,39 +95,45 @@ export interface SketchLookup {
 /** No objects outside the sketch. */
 export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
 
+/** What an object outside the sketch becomes in it, as far as the UI tells kinds apart (see `outsideKind`). */
+export type OutsideKind = 'point' | 'line' | 'round' | 'ellipse' | 'fixedCurve';
+
 /**
- * What an object outside the sketch becomes in it, as far as the UI tells kinds apart: a vertex or a point of an earlier
- * sketch a point, an edge or a curve on a line a line, on a circle a curve with a radius, on an ellipse an ellipse; none
- * for a face or a construction plane, which the sketch takes only as a whole (see `isPlane`), a construction curve, a
- * piece of a curve of an earlier sketch or of an edge, which a sketch takes only as its whole curve or edge, a piece of
- * an intersection
- * curve or a curve on a surface, for which a sketch has no entity, or a curve of no known kind (the kernel decides the
- * details, e.g. a circle seen edge-on becomes a line, and
- * refuses what does not fit). The ends of a curve of an earlier sketch are points of that sketch, whatever the kind of
- * the curve: a curve the sketch has no entity for, e.g. a spline, still gives it its ends.
+ * What an object outside a sketch that spans `space` becomes in it: a vertex or a point of an earlier sketch or a
+ * construction curve a point; a line a line; a circle or an arc of one a curve with a radius; an ellipse an ellipse; any
+ * other curve, e.g. a construction curve, a fixed curve, the curve as it is. A 3D sketch has no entity for a closed circle
+ * and for an ellipse and takes them as fixed curves. None for a face or a construction plane, which the sketch takes only
+ * as a whole (see `isPlane`), for a piece of a curve of an earlier sketch or of an edge, which it takes only as its whole
+ * curve or edge, and for a curve of no known kind. The kernel decides the details, e.g. a circle seen edge-on becomes a
+ * line, and refuses what does not fit.
  */
-export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'ellipse' | null {
-  if (object.kind === 'vertex' || object.kind === 'sketchPoint' || object.kind === 'curvePoint') {
-    return 'point';
-  }
-  if (
-    object.kind === 'face' ||
-    object.kind === 'plane' ||
-    object.kind === 'curve' ||
-    object.kind === 'sketchPiece' ||
-    object.kind === 'edgePiece'
-  ) {
-    return null;
+export function outsideKind(object: ViewObject, space: SketchView['space']): OutsideKind | null {
+  switch (object.kind) {
+    case 'vertex':
+    case 'sketchPoint':
+    case 'curvePoint':
+      return 'point';
+    case 'curve':
+      return 'fixedCurve';
+    case 'face':
+    case 'plane':
+    case 'sketchPiece':
+    case 'edgePiece':
+      return null;
+    case 'edge':
+    case 'sketchCurve':
+      break;
   }
   switch (object.curve) {
     case 'line':
       return 'line';
     case 'circle':
-      return 'round';
+      return space === 'spatial' && object.closed ? 'fixedCurve' : 'round';
     case 'ellipse':
-      return 'ellipse';
+      return space === 'spatial' ? 'fixedCurve' : 'ellipse';
     case 'nurbs':
     case 'onSurface':
+      return 'fixedCurve';
     case null:
       return null;
   }

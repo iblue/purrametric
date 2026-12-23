@@ -343,27 +343,36 @@ describe('sharedEnd', () => {
 describe('outsideKind', () => {
   const BODIES = new Set([1]);
 
-  it('takes a vertex as a point, and a face, a construction plane and a construction curve as nothing', () => {
-    expect(outsideKind({ kind: 'vertex', bodies: BODIES })).toBe('point');
-    expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'plane' })).toBeNull();
-    expect(outsideKind({ kind: 'curve' })).toBeNull();
+  it('takes vertices and points of earlier sketches and of construction curves as points', () => {
+    expect(outsideKind({ kind: 'vertex', bodies: BODIES }, 'planar')).toBe('point');
+    expect(outsideKind({ kind: 'sketchPoint' }, 'planar')).toBe('point');
+    expect(outsideKind({ kind: 'curvePoint', curve: 1 }, 'spatial')).toBe('point');
   });
 
-  it('takes a point of an earlier sketch as a point, as a vertex', () => {
-    expect(outsideKind({ kind: 'sketchPoint' })).toBe('point');
+  it('takes a face, a construction plane and the pieces of curves and edges as nothing', () => {
+    expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES }, 'planar')).toBeNull();
+    expect(outsideKind({ kind: 'plane' }, 'spatial')).toBeNull();
+    expect(outsideKind({ kind: 'sketchPiece', entity: 1 }, 'planar')).toBeNull();
+    expect(outsideKind({ kind: 'edgePiece', edge: 1 }, 'planar')).toBeNull();
   });
 
-  it('takes an edge or a curve of an earlier sketch by its curve', () => {
-    expect(outsideKind({ kind: 'edge', curve: 'line', bodies: BODIES })).toBe('line');
-    expect(outsideKind({ kind: 'edge', curve: 'circle', bodies: BODIES })).toBe('round');
-    expect(outsideKind({ kind: 'sketchCurve', curve: 'ellipse' })).toBe('ellipse');
+  it('takes an edge or a curve of an earlier sketch by its curve, one without an entity of its own as it is', () => {
+    const edge = { kind: 'edge', closed: false, bodies: BODIES } as const;
+    expect(outsideKind({ ...edge, curve: 'line' }, 'planar')).toBe('line');
+    expect(outsideKind({ ...edge, curve: 'circle' }, 'planar')).toBe('round');
+    expect(outsideKind({ kind: 'sketchCurve', curve: 'ellipse', closed: true }, 'planar')).toBe('ellipse');
+    expect(outsideKind({ ...edge, curve: 'nurbs' }, 'planar')).toBe('fixedCurve');
+    expect(outsideKind({ ...edge, curve: 'onSurface' }, 'planar')).toBe('fixedCurve');
+    expect(outsideKind({ kind: 'curve', closed: false }, 'planar')).toBe('fixedCurve');
+    expect(outsideKind({ kind: 'sketchCurve', curve: null, closed: false }, 'planar')).toBeNull();
   });
 
-  it('takes curves the sketch has no entity for, and curves of no known kind, as nothing', () => {
-    expect(outsideKind({ kind: 'edge', curve: 'nurbs', bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'edge', curve: 'onSurface', bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'sketchCurve', curve: null })).toBeNull();
+  it('takes a closed circle and an ellipse as they are into a 3D sketch, an arc as an arc', () => {
+    const edge = { kind: 'edge', bodies: BODIES } as const;
+    expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'planar')).toBe('round');
+    expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'spatial')).toBe('fixedCurve');
+    expect(outsideKind({ ...edge, curve: 'circle', closed: false }, 'spatial')).toBe('round');
+    expect(outsideKind({ ...edge, curve: 'ellipse', closed: true }, 'spatial')).toBe('fixedCurve');
   });
 });
 

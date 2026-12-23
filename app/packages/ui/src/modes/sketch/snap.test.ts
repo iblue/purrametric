@@ -1191,6 +1191,17 @@ function inSpace(kind: ConstraintKind, selection: readonly number[]) {
   return constraintOps(kind, selection, SPATIAL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
 }
 
+describe('constraintOps with a circle of the model in space, which a 3D sketch takes as it is', () => {
+  it('puts a point on it, and offers neither its centre nor a relation of a round curve', () => {
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [3, MODEL.circle]).length > 0)).toEqual([
+      'pointOnCurve',
+      'pierce',
+    ]);
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.circle]).length > 0)).toEqual([]);
+    expect(CONSTRAINT_KINDS.filter((kind) => inSpace(kind, [LINE_1, MODEL.arc]).length > 0)).toEqual(['tangent']);
+  });
+});
+
 describe('constraintOps on a plane', () => {
   it('puts points and lines on a plane of the frame, a construction plane or a planar face', () => {
     for (const plane of [FRAME_PLANES.Top, MODEL.plane, MODEL.face]) {

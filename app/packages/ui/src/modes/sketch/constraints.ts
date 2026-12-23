@@ -6,7 +6,7 @@
 // sketch. A constraint involves at least one object that can move: not the model, what the sketch took from it, or the
 // origin alone, between which a constraint holds or not whatever the solver does.
 import type { NameId } from '@purrametric/protocol';
-import { named, type Op, type ViewObject } from '@purrametric/store';
+import { named, type Op } from '@purrametric/store';
 
 import {
   commonPoint,
@@ -87,7 +87,7 @@ interface Parts {
   /** The curves that take nothing but a point on them: ellipses and arcs of them. */
   readonly pointOnly: readonly NameId[];
   /**
-   * The curves the sketch has as they are (fixed curves), of the sketch or outside it (see `takenAsFixedCurve`): they
+   * The curves the sketch has as they are (fixed curves), of the sketch or outside it (see `outsideKind`): they
    * take a point on them and, with two ends, a point in their middle.
    */
   readonly fixedCurves: readonly NameId[];
@@ -123,7 +123,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   for (const name of selection) {
     const geometry = lookup.entity(name)?.geometry;
     const object = lookup.outside(name);
-    const kind = object === null ? null : outsideKind(object);
+    const kind = object === null ? null : outsideKind(object, lookup.sketch.space);
     if (isFixed(name, lookup)) {
       fixed.add(name);
     }
@@ -135,7 +135,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
       lines.push(name);
     } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
-    } else if (geometry?.type === 'fixedCurve' || (object !== null && takenAsFixedCurve(object, lookup))) {
+    } else if (geometry?.type === 'fixedCurve' || kind === 'fixedCurve') {
       fixedCurves.push(name);
     } else if ((geometry && isElliptical(geometry)) || kind === 'ellipse') {
       pointOnly.push(name);
@@ -273,32 +273,6 @@ function endsThroughPoints(geometry: ViewGeometry | undefined): boolean {
 }
 
 /**
- * Whether the sketch takes an object outside it as a fixed curve, the curve as it is: a construction curve, an edge or
- * a curve of an earlier sketch that is no line and no circle, and in a 3D sketch an ellipse, for which only a planar
- * sketch has an entity of its own. The kernel decides the details (the image of a curve seen edge-on is a line) and
- * refuses what it cannot take.
- */
-function takenAsFixedCurve(object: ViewObject, lookup: SketchLookup): boolean {
-  if (object.kind === 'curve') {
-    return true;
-  }
-  if (object.kind !== 'edge' && object.kind !== 'sketchCurve') {
-    return false;
-  }
-  switch (object.curve) {
-    case 'nurbs':
-    case 'onSurface':
-      return true;
-    case 'ellipse':
-      return lookup.sketch.space === 'spatial';
-    case 'line':
-    case 'circle':
-    case null:
-      return false;
-  }
-}
-
-/**
  * Whether a curve is one that an open spline through points `spline` of the sketch relates its end to by `kind`: the
  * kernel relates the leg of that end, a line, so the curve is one a line takes the relation with. Tangent: a line, a
  * circle, an arc or a curve the sketch takes as it is (a fixed curve), of the sketch or outside it, wherever the end
@@ -309,8 +283,8 @@ function takenAsFixedCurve(object: ViewObject, lookup: SketchLookup): boolean {
 function takesSplineEnd(kind: Direction, curve: NameId, spline: ViewGeometry, lookup: SketchLookup): boolean {
   const object = lookup.outside(curve);
   if (object !== null) {
-    const outside = outsideKind(object);
-    return outside === 'line' || (kind === 'tangent' && (outside === 'round' || takenAsFixedCurve(object, lookup)));
+    const outside = outsideKind(object, lookup.sketch.space);
+    return outside === 'line' || (kind === 'tangent' && (outside === 'round' || outside === 'fixedCurve'));
   }
   const geometry = lookup.entity(curve)?.geometry;
   if (geometry === undefined) {
@@ -441,13 +415,13 @@ function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly Pi
 }
 
 /**
- * Whether a curve can have a middle, the point that halves its length, for a point to be put on: a line, an arc or a
- * fixed curve with two ends of the sketch; outside it every object the sketch takes as a line, a round curve or a
- * fixed curve, of which only the kernel knows whether it is closed (a full circle), which it refuses.
+ * Whether a curve that a sketch takes as a line, a round curve or a fixed curve has a middle, the point that halves its
+ * length, for a point to be put on: with two ends, not a full circle or another closed curve.
  */
 function hasMiddle(curve: NameId, lookup: SketchLookup): boolean {
-  if (lookup.outside(curve) !== null) {
-    return true;
+  const object = lookup.outside(curve);
+  if (object !== null) {
+    return 'closed' in object && !object.closed;
   }
   const geometry = lookup.entity(curve)?.geometry;
   return (

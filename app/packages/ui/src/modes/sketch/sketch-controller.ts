@@ -448,7 +448,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
    */
   const outsideDirection = (name: NameId, known: SketchLookup, open: Revived<SketchView>) => {
     const outside = known.outside(name);
-    if (outside === null || outsideKind(outside) !== 'line') {
+    if (outside === null || outsideKind(outside, open.space) !== 'line') {
       return null;
     }
     const points = modelPoints(name);
