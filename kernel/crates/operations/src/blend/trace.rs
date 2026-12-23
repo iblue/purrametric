@@ -4894,8 +4894,8 @@ fn verify_springs(pieces: &mut [TracedPiece], world: &World) -> Result<(), Blend
 
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap. `along`
 /// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met. `later`
-/// are the edges the call rounds in later rounds, on the body as it is now: an end of a chain where such an edge goes on
-/// is met by its blend there.
+/// are the edges the call rounds in later rounds, on the body as it is now: an end of a chain where such an edge ends or
+/// goes on takes no cap of its own ([`cap_points`]), the sheet reaches beyond it.
 ///
 /// # Errors
 /// [`BlendError::NoSection`], a geometric limit on a closed chain where the supports alone prove one ([`reported`]);
@@ -13322,14 +13322,13 @@ impl<'w> Builder<'w> {
         // Beyond a change of support the support of the piece need not hold the vertex: the continuation starts on
         // the support of the edge on that side, which does, and crosses a smooth edge onto the support of the piece.
         let origin = support_lanes(edge, piece.convex)[side].face();
-        // The edge goes on past v along the chain with the other convexity, rounded by no chain of the call: a saddle.
-        // One of the same convexity continues the chain where it is not rounded with it (left out, or refused), and a
-        // rounded one, in this round or a later one, has a blend of its own that meets this one there.
+        // The edge goes on past v along the chain with the other convexity, rounded by no chain of this round: a saddle.
+        // One of the same convexity continues the chain where it is not rounded with it (left out, or refused), and one
+        // rounded in this round has a blend that meets this one there. An edge of a later round is as sharp as any
+        // while this round is built, and its blend then ends at the face that capped this one.
         let saddle = |l: LaneRef<'_>| {
             let e = l.edge().id();
-            of_opposite_convexity(piece.convex, l.edge())
-                && !self.chains.iter().any(|c| c.edges.contains(&e))
-                && !self.later.contains(&e)
+            of_opposite_convexity(piece.convex, l.edge()) && !self.chains.iter().any(|c| c.edges.contains(&e))
         };
         let (lane, across) = match at_v(support, false) {
             Some(lane) => (lane, false),

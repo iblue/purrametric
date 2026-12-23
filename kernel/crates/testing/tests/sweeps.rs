@@ -1337,6 +1337,19 @@ fn the_round_of_an_ankle_closes_over_the_faces_of_the_paw_until_the_ball_spans_t
 }
 
 #[test]
+fn the_rounds_of_a_boss_over_the_rim_of_its_disc_end_at_the_wall_of_the_disc() {
+    // The boss hangs 0.1 mm over the rim. At a radius of 0.1 mm the contact of the convex round touches the wall of
+    // the disc in one point, below it reaches the bottom of the overhang in the middle.
+    const RADII: [f64; 6] = [0.05, 0.1, 0.2, 0.3, 0.4, 0.6];
+    let test = part_test("bugs/rounds-of-the-feet-of-bosses-that-hang-over-the-rim-of-their-disc");
+    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let sweep = runner
+        .sweep_fillet(&test, "Fillet 1", &RADII)
+        .expect("the rounds of the bosses");
+    assert_builds_following(&sweep, 1, Volume::Rises);
+}
+
+#[test]
 fn the_cap_must_cross_the_seams_of_a_spherical_corner_in_order() {
     // At 17 mm the intervening arc on the sphere is short but still runs forward.
     // From 18 mm the extensions meet in reverse order and the wall cannot close.
