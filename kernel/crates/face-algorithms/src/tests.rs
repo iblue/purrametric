@@ -11,12 +11,12 @@ use pm_geometric_algorithms::{
     UncertainRegion, Verify,
 };
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
-    Line, Line2, NormalSide, NurbsCurve, OffsetSurface, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, SweepSurface, Torus, Twist,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame,
+    KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsSurface, OffsetSurface, PCurve, PCurveEval, Plane,
+    Sphere, Surface, SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin, sqrt};
+use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, atan, cos, part_bound, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
@@ -990,6 +990,50 @@ fn cylinder_at_angle(phi: f64, radius: f64) -> Surface {
     let to_axis = Vec3::new(sin(phi), 0.0, cos(phi));
     let frame = Frame::new(to_axis * -radius, Vec3::Y, to_axis).expect("perpendicular");
     Surface::Cylinder(Cylinder::new(frame, radius))
+}
+
+/// The strip of straight lines that leave the y axis from y = 0 to y = 1 at right angles, each up to x = 1, where they
+/// stand at the heights of the Bézier curve with the control values `heights` over y: u along the lines, v along y. At
+/// the axis it turns up from the ground by the angle whose tangent is the height.
+fn strip_that_rises_by(heights: [f64; 3]) -> Surface {
+    let knots = |degree: usize| {
+        let ends = [vec![0.0; degree + 1], vec![1.0; degree + 1]].concat();
+        Arc::new(KnotVector::new(degree, ends, false).expect("knots"))
+    };
+    let points = [0.0, 1.0]
+        .into_iter()
+        .flat_map(|x| (0..3).map(move |k| Vec3::new(x, k as f64 / 2.0, x * heights[k])))
+        .collect();
+    let strip = NurbsSurface::new(knots(1), knots(2), points, Vec::new()).expect("regular");
+    Surface::Nurbs(Arc::new(strip))
+}
+
+#[test]
+fn the_faces_of_an_edge_turn_least_between_its_places_at_an_end_or_everywhere_alike() {
+    let mut world = World::new();
+    // The height (1 − y)² − 0.4 y (1 − y) + 0.6 y² is least at y = 0.6, between two of eight places, with 0.28.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([1.0, -0.2, 0.6]), 1.0);
+    for samples in [2, 8, 11] {
+        let (t, angle) = world.edge(edge).least_turn(samples);
+        assert!(
+            (t - 0.6).abs() < 1e-6 && (angle - atan(0.28)).abs() < 1e-10,
+            "{t}, {angle}"
+        );
+    }
+    // Heights that only grow along the edge, or only fall.
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([0.2, 0.4, 0.9]), 1.0);
+    let (t, angle) = world.edge(edge).least_turn(8);
+    assert!(t == 0.0 && (angle - atan(0.2)).abs() < 1e-12, "{t}, {angle}");
+    let edge = two_faces_along_the_y_axis(&mut world, &strip_that_rises_by([0.9, 0.4, 0.2]), 1.0);
+    let (t, angle) = world.edge(edge).least_turn(8);
+    assert!(t == 1.0 && (angle - atan(0.2)).abs() < 1e-12, "{t}, {angle}");
+    // The edges of a box and the rims of a cylinder: at the first place, as everywhere.
+    for body in [unit(&mut world), cylinder(&mut world)] {
+        for edge in world.body(body).edges() {
+            let (t, angle) = edge.least_turn(8);
+            assert!(t == edge.t0() && (angle - FRAC_PI_2).abs() < 1e-12, "{t}, {angle}");
+        }
+    }
 }
 
 /// The tangent of the curve of `edge` at `v`, away from `v`, normalized.

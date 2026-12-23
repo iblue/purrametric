@@ -1043,6 +1043,27 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The normals of both faces; where they are opposite, also their second derivatives.
     fn convexity(self, t: f64) -> Convexity;
 
+    /// Where along the edge its faces turn least against each other, and by how much there: the angle between their
+    /// normals, whichever way the edge opens ([`FaceAlgorithmsEdgeRef::convexity`]).
+    ///
+    /// The angle is asked at `samples` places at equal steps of the parameter, the two ends of the edge among them.
+    /// Beside every place that is no higher than its neighbours, on a ring also across the place where it closes, the
+    /// least angle is sought between those neighbours ([`Extremum`](pm_numerics::Extremum)). A dip that lies between
+    /// two places and shows in neither is not found.
+    ///
+    /// # Parameters
+    /// - `samples`: how many places are asked before the search between them.
+    ///
+    /// # Returns
+    /// The parameter and the angle in [0, π] there; of places with the same angle the first.
+    ///
+    /// # Preconditions
+    /// `samples` ≥ 2; the edge has two lanes that form no slit.
+    ///
+    /// # Cost
+    /// `samples` openings; where they differ, some 30 more per place that is no higher than its neighbours.
+    fn least_turn(self, samples: usize) -> (f64, f64);
+
     /// The wedge between the two faces of the edge at t where they are tangent there with opposite normals: whether the
     /// material between them has no angle or the empty space. The tangent planes do not tell the two apart, the
     /// normal curvatures across the edge do.
@@ -1751,6 +1772,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
 
     fn convexity(self, t: f64) -> Convexity {
         convexity::convexity(self, t)
+    }
+
+    fn least_turn(self, samples: usize) -> (f64, f64) {
+        convexity::least_turn(self, samples)
     }
 
     fn cusp_at(self, t: f64, tol: f64) -> Option<Cusp> {
