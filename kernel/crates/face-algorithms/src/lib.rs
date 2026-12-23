@@ -1233,7 +1233,8 @@ pub trait FaceAlgorithmsEdgeRef {
     ///
     /// # Returns
     /// The section over exactly [t0, t1], in the interior of the face (`along` empty). Empty where the stretch leaves
-    /// the tolerance of the surface or the face, and where it runs along the boundary of the face, which the question
+    /// the tolerance of the surface or the face, where it only passes through the surface within the tolerance (its
+    /// ends and its middle have one foot there), and where it runs along the boundary of the face, which the question
     /// of the edge against the edges of the face answers.
     ///
     /// # Preconditions
@@ -1244,8 +1245,9 @@ pub trait FaceAlgorithmsEdgeRef {
     /// [`IntersectionError::NotConverged`] where the curve on the surface cannot be fitted.
     ///
     /// # Cost
-    /// A projection onto the surface and a classification; for a stretch that lies on the face at its middle the fit
-    /// of its curve on the surface and the measure of its distance ([`pm_geometric_algorithms`]).
+    /// A projection onto the surface and a classification; for a stretch that lies on the face at its middle two more
+    /// projections, the fit of its curve on the surface and the measure of its distance
+    /// ([`pm_geometric_algorithms`]).
     ///
     /// # Examples
     /// ```

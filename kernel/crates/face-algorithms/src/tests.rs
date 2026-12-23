@@ -3709,6 +3709,11 @@ fn a_stretch_of_an_edge_is_a_section_where_it_lies_in_the_face_all_over() {
     assert!(over(&world, along, (-0.25, 0.25)).is_none(), "along its boundary");
     let above = line_edge(&mut world, Vec3::new(0.5, 0.5, 1.1), Vec3::X, 0.25);
     assert!(over(&world, above, (-0.25, 0.25)).is_none(), "above it");
+    // Across the top the edge keeps to it within the tolerance on both sides, in one place.
+    let across = line_edge(&mut world, Vec3::new(0.5, 0.5, 1.0), Vec3::Z, 0.25);
+    let near = world.edge(across).tolerance() + LINEAR_RESOLUTION;
+    assert!(over(&world, across, (-near, near)).is_none(), "through it");
+    assert!(over(&world, across, (0.0, near)).is_none(), "up from it");
 }
 
 #[test]

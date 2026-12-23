@@ -609,9 +609,15 @@ pub(crate) fn section_over(
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     };
+    let foot_at = |t: f64| surface.project(curve.eval(t), face.uv_box());
     // Most stretches between two places on a face leave it in between; their middle says so without a fit.
-    let (foot, distance) = surface.project(curve.eval((t0 + t1) / 2.0), face.uv_box());
-    if !holds(distance) || classify(face, foot) == Containment::Outside {
+    let (middle, distance) = foot_at((t0 + t1) / 2.0);
+    if !holds(distance) || classify(face, middle) == Containment::Outside {
+        return Ok(None);
+    }
+    // One that passes through the face within the tolerance has one foot on it: a place, no way along it.
+    let [start, middle, end] = [foot_at(t0).0, middle, foot_at(t1).0].map(|uv| surface.eval(uv.x, uv.y));
+    if start.coincides(end, tol) && start.coincides(middle, tol) {
         return Ok(None);
     }
     let (pcurve, _) = curve.pcurve_on(surface, t0, t1, false)?;

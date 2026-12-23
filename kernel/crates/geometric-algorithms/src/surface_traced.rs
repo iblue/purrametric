@@ -3995,15 +3995,19 @@ impl<'s> Search<'s> {
         }
     }
 
-    /// True if `raw`, a branch that ends at the crossing `at`, runs through a point of the hints other than the crossing:
-    /// however short it is, the caller has a place on it there, and the branch is what joins that place to the crossing.
+    /// True if `raw`, a branch beside the crossing `at`, joins it to another point of the hints: it ends at the crossing
+    /// within the tolerance and runs through that point. However short it is, the caller has a place on it there, and
+    /// without it the cut has a gap between the two. A branch that stops short of the crossing joins nothing to it.
     ///
     /// # Cost
-    /// A distance and a projection onto the branch per point of the hints.
-    fn runs_to_hint(&self, raw: &Raw, at: Vec3) -> bool {
-        self.through
+    /// Two evaluations of the branch, and a distance and a projection onto it per point of the hints.
+    fn joins_to_hint(&self, raw: &Raw, at: Vec3) -> bool {
+        [raw.t0, raw.t1]
             .iter()
-            .any(|hint| !hint.position.coincides(at, self.tol) && foot_on_raw(raw, hint.position, self.tol).is_some())
+            .any(|&t| raw.curve.eval(t).coincides(at, self.tol))
+            && self.through.iter().any(|hint| {
+                !hint.position.coincides(at, self.tol) && foot_on_raw(raw, hint.position, self.tol).is_some()
+            })
     }
 
     /// The minimum size of the search: [`MIN_FEATURE_FACTOR`] times its tolerance. Below it no node of a tree, no
@@ -7924,8 +7928,8 @@ impl<'s> Search<'s> {
     /// traced towards it with its end fixed there yet is traced anew with that end fixed at the crossing
     /// ([`Search::replace_meeting`]); an end that no tracing brings to the crossing ends short of it
     /// ([`end_short_of_junction`]). A half branch whose seed lies beyond the ranges of the region starts nothing (see
-    /// [`Search::within_ranges`]), and one that stays within `radius` of the crossing is one with it, unless it runs
-    /// through another point of the hints ([`Search::runs_to_hint`]). A branch that leaves a range within `radius` of
+    /// [`Search::within_ranges`]), and one that stays within `radius` of the crossing is one with it, unless it joins it
+    /// to another point of the hints ([`Search::joins_to_hint`]). A branch that leaves a range within `radius` of
     /// the crossing ends at it, and a half branch whose seed lies within the radius of a crossing resolved before starts
     /// nothing. The pieces of a branch split at the crossing within the tolerance end there as they are, without the
     /// zone of touch of their guide (see [`split_at`]).
@@ -8080,7 +8084,7 @@ impl<'s> Search<'s> {
             let Some(raw) = walked else {
                 continue;
             };
-            if at.holds(&raw) && !self.runs_to_hint(&raw, p.position) {
+            if at.holds(&raw) && !self.joins_to_hint(&raw, p.position) {
                 continue;
             }
             let b = branches.len();
@@ -8194,7 +8198,7 @@ impl<'s> Search<'s> {
         // Per part: the piece, its ends at the crossing, its other singular ends.
         let mut built: Vec<Rebuilt> = Vec::with_capacity(parts.len());
         for (part, at_crossing) in parts {
-            if at.holds(&part) && !self.runs_to_hint(&part, at.point.position) {
+            if at.holds(&part) {
                 continue;
             }
             // The seed on the part itself, beyond the radius of the crossing where the surfaces cut across: its first
