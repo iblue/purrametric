@@ -78,7 +78,7 @@ use crate::arrangement::join::seal_tolerances;
 use crate::arrangement::stamp::{Stamped, Stamping};
 use crate::arrangement::table::{Neighbours, Table};
 use crate::arrangement::{
-    ArrangementError, CandidatePair, Imprint, ParticipantId, ParticipantSpec, Participants, inconsistent,
+    ArrangementError, CandidatePair, Imprint, NearFaces, ParticipantId, ParticipantSpec, Participants, inconsistent,
 };
 use crate::imprint::ImprintEdge;
 
@@ -516,7 +516,7 @@ fn step(
         table,
         stamped,
         classes,
-    } = classified(world, bodies, round.tools, false)?;
+    } = classified(world, bodies, round.tools, false, None)?;
     let shared = tool_overlaps(world, &operands, &stamped, &classes, round.boxes);
     if let Some(at) = round.at {
         for (slot, overlap) in progress.overlaps[at..].iter_mut().zip(shared) {
@@ -569,10 +569,12 @@ pub(crate) struct Classified {
 /// arrangement, both imprinted into `world`, and every region of their faces inside, outside or on the other
 /// operand. Between the halves of the imprinting a sheet tool whose cut edges end inside a face of the target is
 /// refused: its rim crosses the target, solid or sheet, so it does not divide it; against a solid tool the chains
-/// close, and a loose end is a bug of the imprinting.
+/// close, and a loose end is a bug of the imprinting. Where the caller knows the pairs of faces that may meet, `near`,
+/// nothing is asked of the others ([`Participants::meeting_only_in`]).
 ///
 /// # Preconditions
-/// As for [`Operands::new`].
+/// As for [`Operands::new`]; every face of the target and every face of the tools that come within their tolerances of
+/// each other are a pair of `near`.
 ///
 /// # Errors
 /// Those of the phases; [`BooleanError::NotDividing`] for a sheet tool whose rim crosses the target.
@@ -584,8 +586,10 @@ fn classified(
     bodies: &[BodyId],
     tools: &[BodyId],
     enclose: bool,
+    near: Option<NearFaces>,
 ) -> Result<Classified, BooleanError> {
-    let operands = Operands::new(world, bodies, tools, enclose);
+    let mut operands = Operands::new(world, bodies, tools, enclose);
+    operands.participants = operands.participants.meeting_only_in(near);
     let table = Table::build(world, &operands.participants, Neighbours::Intersected)?;
     let stamping = Stamping::plan(world, &operands.participants, &table)?;
     // A slit in a sheet result carries no side. A solid needs a closed cut on both participants.
@@ -627,7 +631,7 @@ pub(crate) fn enclose(world: &mut World, a: BodyId, b: BodyId) -> Option<BodyId>
         table,
         stamped,
         classes,
-    } = classified(world, &[a], &[b], true).ok()?;
+    } = classified(world, &[a], &[b], true, None).ok()?;
     world.body_mut(a).set_kind(BodyKind::Solid);
     let mut result = assemble::assemble(world, &operands, &table, &stamped, &classes, BoolOp::Intersect).ok()?;
     let [body] = result.bodies[..] else { return None };

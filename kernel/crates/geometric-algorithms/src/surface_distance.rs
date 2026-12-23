@@ -50,6 +50,48 @@ pub(crate) fn project(surface: &Surface, point: Vec3, uv: Box2) -> (Vec2, f64) {
     }
 }
 
+/// The projection of `point` onto `surface` over `uv` ([`project`]) where it lies within `reach`: the same foot and
+/// distance, none where every point of the surface over `uv` lies farther. The general projection searches only where
+/// the box of a span area comes within the reach ([`project_general_within`]); every other projection is computed and
+/// compared.
+///
+/// # Preconditions
+/// As for [`project`]; `reach` is not NaN.
+///
+/// # Cost
+/// At most that of [`project`]. By the general way, where no area comes within the reach, the boxes of the span areas
+/// and no evaluation.
+pub(crate) fn project_within(surface: &Surface, point: Vec3, uv: Box2, reach: f64) -> Option<(Vec2, f64)> {
+    assert!(!uv.is_empty(), "a projection needs a range, got the empty box");
+    assert!(!reach.is_nan(), "a reach to project within is a number");
+    match surface {
+        Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Offset(_) => {
+            Trace::count(Counter::Projections, 1);
+            project_general_within(surface, point, uv, reach)
+        }
+        Surface::Extrusion(s) => {
+            Trace::count(Counter::Projections, 1);
+            project_general_within(surface, point, extrusion_range(s, point, uv), reach)
+        }
+        Surface::Plane(_)
+        | Surface::Cylinder(_)
+        | Surface::Cone(_)
+        | Surface::Sphere(_)
+        | Surface::Torus(_)
+        | Surface::Sweep(_)
+        | Surface::Blend(_) => Some(project(surface, point, uv)).filter(|&(_, distance)| within_reach(distance, reach)),
+    }
+}
+
+/// True if a point at `distance` lies within `reach`, a point at the reach included.
+fn within_reach(distance: f64, reach: f64) -> bool {
+    compare_exact(
+        distance,
+        reach,
+        "a distance against the bound as given: within it, a point within",
+    ) != Ordering::Greater
+}
+
 /// True if [`project`] projects onto `surface` by the general way ([`project_general`]) over the range as given, so that
 /// one projection prepared over a range ([`OntoSurface`]) gives for each point what [`project`] gives. The types of the
 /// arm of [`project`] that takes the general way.
@@ -84,13 +126,13 @@ pub(crate) fn project_repeatedly<'s>(
 
 /// True if a point of the surface over `uv` lies within `distance` of `point`: for a blend surface its decision
 /// ([`pm_geometry::BlendSurface::within`], to the target of a projection), which stops at the first point within it;
-/// otherwise the distance of the projection ([`project`]) against it.
+/// otherwise whether the projection lies within it ([`project_within`]).
 ///
 /// # Preconditions
 /// As for [`project`]; `distance` is not NaN.
 ///
 /// # Cost
-/// At most that of [`project`].
+/// At most that of [`project`], by the general way that of [`project_within`].
 pub(crate) fn within(surface: &Surface, point: Vec3, uv: Box2, distance: f64) -> bool {
     match surface {
         Surface::Blend(b) => {
@@ -98,13 +140,7 @@ pub(crate) fn within(surface: &Surface, point: Vec3, uv: Box2, distance: f64) ->
             Trace::count(Counter::Projections, 1);
             b.within(point, uv, distance, PROJECTION_TARGET)
         }
-        _ => {
-            compare_exact(
-                project(surface, point, uv).1,
-                distance,
-                "a distance against the bound as given: within it, a point within",
-            ) != Ordering::Greater
-        }
+        _ => project_within(surface, point, uv, distance).is_some(),
     }
 }
 
@@ -269,11 +305,22 @@ fn project_analytic<S: AnalyticSurface + SurfaceEval>(s: &S, p: Vec3, uv: Box2) 
     best.expect("a range outside of which the nearest point lies has a finite side")
 }
 
-/// The extrusion by the general way, on a range made finite. In v the optimum at fixed u is the foot (p − P(u)) · d
+/// The extrusion by the general way, on a range made finite ([`extrusion_range`]).
+fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2) -> (Vec2, f64) {
+    project_general(surface, p, extrusion_range(e, p, uv))
+}
+
+/// The part of the range `uv` of the extrusion `e` that holds the nearest point to `p` over it, finite. In v the optimum at fixed u is the foot (p − P(u)) · d
 /// clamped into [v0, v1]; the foot lies within the range of (p − q) · d over the box of the profile, so cutting [v0,
 /// v1] to it (or to the end nearest to it) changes no clamped value. In u an unbounded range of a periodic profile is
 /// cut to one period.
-fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2) -> (Vec2, f64) {
+///
+/// # Preconditions
+/// `uv` is bounded in u unless the profile is periodic.
+///
+/// # Cost
+/// The box of the profile over the range.
+fn extrusion_range(e: &ExtrusionSurface, p: Vec3, uv: Box2) -> Box2 {
     let (mut u0, mut u1) = (uv.min.x, uv.max.x);
     if !(u0.is_finite() && u1.is_finite()) {
         let period = e
@@ -318,7 +365,7 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
                 smaller_exact(uv.max.y, hi, "a bound cut to the feet; a tie changes no clamped value"),
             )
         };
-    project_general(surface, p, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
+    Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))
 }
 
 /// Projection onto a Sweep from the nearest section candidate at the feet of `p` on the spine. For a profile
@@ -764,6 +811,23 @@ impl General {
     }
 }
 
+/// [`project_general`] where the nearest point lies within `reach` of `p`, none where it lies farther. The boxes of the
+/// span areas hold the surface over `uv`: where none comes within the reach, no point of the surface does, which
+/// needs no search. Otherwise the whole search runs, so the foot is that of [`project_general`] whatever the reach.
+///
+/// # Preconditions
+/// `uv` is finite.
+///
+/// # Cost
+/// The boxes of the span areas, and where one comes within the reach [`project_general`].
+fn project_general_within(s: &Surface, p: Vec3, uv: Box2, reach: f64) -> Option<(Vec2, f64)> {
+    let general = General::new(s, uv);
+    if !general.areas.any_within(p, reach) {
+        return None;
+    }
+    Some(general.project(s, p, uv)).filter(|&(_, distance)| within_reach(distance, reach))
+}
+
 /// The indices of the start values of a direction with `count` of them over `spans` spans that span `k` owns:
 /// [`DISTANCE_SAMPLES`] from its start, the last span also its end.
 fn owned_starts(count: usize, spans: usize, k: usize) -> std::ops::Range<usize> {
@@ -902,6 +966,14 @@ impl NearestAreas {
         if bounds.is_empty() { 0.0 } else { bounds.distance_to(p) }
     }
 
+    /// True if the box of an area comes within `reach` of `p` ([`NearestAreas::reach`]).
+    ///
+    /// # Cost
+    /// A pass over the boxes up to the first within the reach.
+    fn any_within(&self, p: Vec3, reach: f64) -> bool {
+        (0..self.boxes.len()).any(|k| within_reach(self.reach(k, p), reach))
+    }
+
     /// The areas as (distance of their box from `p`, area), nearest first, on equal distances by index; an empty box
     /// at distance 0.
     ///
@@ -1022,6 +1094,8 @@ mod tests {
     use pm_geometry::{Cone, Curve, Cylinder, Ellipse, Frame, Plane, Sphere, Torus};
 
     use super::*;
+    use pm_trace::{TraceLevel, monotonic_clock};
+
     use crate::surface_test_support::{growing_blend, rim_blend};
 
     fn frame() -> Frame {
@@ -1145,6 +1219,71 @@ mod tests {
                 assert_eq!(prepared.get().is_some(), general, "{surface}");
             }
         }
+    }
+
+    /// A quarter of a cylinder about z as a general surface, one of a kind projected in closed form, an extrusion and the
+    /// sweeps, each over a range.
+    fn projected_surfaces() -> Vec<(Surface, Box2)> {
+        let linear =
+            std::sync::Arc::new(pm_geometry::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let corners = vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 3.0, 0.5),
+            Vec3::new(4.0, 0.0, -0.5),
+            Vec3::new(4.0, 3.0, 0.0),
+        ];
+        let patch = pm_geometry::NurbsSurface::new(std::sync::Arc::clone(&linear), linear, corners, Vec::new())
+            .expect("a ruled patch");
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let extrusion = ExtrusionSurface::new(ellipse, frame().z());
+        let blend = rim_blend();
+        let on_blend = blend.domain(b(0.0, 1.0, -PI, PI)).range;
+        [
+            (Surface::Nurbs(std::sync::Arc::new(patch)), b(0.0, 1.0, 0.0, 1.0)),
+            (Surface::Plane(Plane::new(frame())), b(-1.0, 1.0, -0.5, 2.0)),
+            (Surface::Cylinder(Cylinder::new(frame(), 1.5)), b(0.5, 2.0, -0.5, 2.0)),
+            (
+                Surface::Extrusion(std::sync::Arc::new(extrusion)),
+                b(0.0, 2.0, -1.0, 1.0),
+            ),
+            (blend, on_blend),
+        ]
+        .into_iter()
+        .chain(sweeps())
+        .collect()
+    }
+
+    #[test]
+    fn a_projection_within_a_reach_is_the_projection_wherever_that_lies_within_it() {
+        for (surface, uv) in projected_surfaces() {
+            for p in points() {
+                let whole = project(&surface, p, uv);
+                let distance = whole.1;
+                // At the distance itself, the next number below it, and well to either side.
+                let below = f64::from_bits(distance.to_bits() - 1);
+                for reach in [0.0, 0.5 * distance, below, distance, 2.0 * distance, f64::INFINITY] {
+                    let expected = (distance <= reach).then_some(whole);
+                    assert_eq!(
+                        project_within(&surface, p, uv, reach),
+                        expected,
+                        "{surface} at {p:?} within {reach}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_beyond_the_reach_of_every_box_costs_no_evaluation_of_a_general_surface() {
+        let (surface, uv) = projected_surfaces().swap_remove(0);
+        let evaluations = |reach: f64| {
+            let (_, record) = Trace::record(TraceLevel::Spans, "Test 1".to_string(), monotonic_clock, || {
+                project_within(&surface, Vec3::new(2.0, 1.5, 9.0), uv, reach)
+            });
+            record.expect("recorded").counters.get(Counter::SurfaceEvaluations)
+        };
+        assert_eq!(evaluations(5.0), 0);
+        assert!(evaluations(10.0) > 0);
     }
 
     #[test]

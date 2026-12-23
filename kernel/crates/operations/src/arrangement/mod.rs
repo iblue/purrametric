@@ -25,6 +25,8 @@ pub(crate) mod join;
 pub(crate) mod stamp;
 pub(crate) mod table;
 
+use std::collections::BTreeSet;
+
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::Name;
@@ -82,6 +84,49 @@ pub(crate) struct Participant {
 #[derive(Clone, Debug)]
 pub(crate) struct Participants {
     pub(crate) list: Vec<Participant>,
+    /// The pairs of faces of two participants that may meet, where the caller knows them
+    /// ([`Participants::meeting_only_in`]); empty where every pair may.
+    near: Option<NearFaces>,
+}
+
+/// The pairs of faces of two different participants that may meet, in either order: of every other pair it is proven
+/// that the two faces, with their edges and vertices, lie farther apart than the tolerances with which anything of them
+/// is asked against each other.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NearFaces {
+    pairs: BTreeSet<(FaceId, FaceId)>,
+    faces: BTreeSet<FaceId>,
+}
+
+impl NearFaces {
+    /// The pairs `pairs`, each in any order.
+    ///
+    /// # Cost
+    /// O(n log n) for n pairs; three entries of a set per pair.
+    pub(crate) fn new(pairs: impl IntoIterator<Item = (FaceId, FaceId)>) -> NearFaces {
+        let mut near = NearFaces::default();
+        for (a, b) in pairs {
+            near.pairs.insert((a.min(b), a.max(b)));
+            near.faces.extend([a, b]);
+        }
+        near
+    }
+
+    /// Whether `a` and `b` may meet.
+    ///
+    /// # Cost
+    /// A lookup.
+    fn may_meet(&self, a: FaceId, b: FaceId) -> bool {
+        self.pairs.contains(&(a.min(b), a.max(b)))
+    }
+
+    /// Whether `face` may meet any face.
+    ///
+    /// # Cost
+    /// A lookup.
+    fn holds(&self, face: FaceId) -> bool {
+        self.faces.contains(&face)
+    }
 }
 
 impl Participants {
@@ -131,7 +176,68 @@ impl Participants {
                 );
             }
         }
-        Participants { list }
+        Participants { list, near: None }
+    }
+
+    /// These participants with the knowledge that only the pairs of faces of `near` may meet, `None` where nothing is
+    /// known: the pairs of objects none of whose faces may meet are no candidates, and what is asked of the others
+    /// stays the same.
+    ///
+    /// # Preconditions
+    /// Every participant is embedded: the knowledge is about faces of different participants.
+    pub(crate) fn meeting_only_in(self, near: Option<NearFaces>) -> Participants {
+        assert!(
+            near.is_none() || self.list.iter().all(|p| p.embedded),
+            "what faces may meet is known of embedded participants"
+        );
+        Participants { near, ..self }
+    }
+
+    /// The faces, the edges and the vertices of the participant `k` that may meet those of another: all of them where
+    /// nothing is known, otherwise those of the faces that may ([`NearFaces`]).
+    ///
+    /// # Cost
+    /// The lists copied; where something is known a lookup per face, edge and vertex and per face at it.
+    pub(crate) fn that_may_meet(&self, world: &World, k: usize) -> (Vec<FaceId>, Vec<EdgeId>, Vec<VertexId>) {
+        let p = &self.list[k];
+        let Some(near) = &self.near else {
+            return (p.faces.clone(), p.edges.clone(), p.vertices.clone());
+        };
+        let faces = p.faces.iter().copied().filter(|&f| near.holds(f)).collect();
+        let edges = p.edges.iter().copied();
+        let vertices = p.vertices.iter().copied();
+        (
+            faces,
+            edges
+                .filter(|&e| world.edge(e).faces().any(|f| near.holds(f.id())))
+                .collect(),
+            vertices
+                .filter(|&v| world.vertex(v).faces().any(|f| near.holds(f.id())))
+                .collect(),
+        )
+    }
+
+    /// Whether the two objects of `pair` may meet: true where nothing is known, otherwise where a face at one of them
+    /// may meet a face at the other.
+    ///
+    /// # Cost
+    /// A lookup per pair of a face at the one and a face at the other.
+    pub(crate) fn may_meet(&self, world: &World, pair: CandidatePair) -> bool {
+        let Some(near) = &self.near else {
+            return true;
+        };
+        let at_vertex = |v: VertexId| world.vertex(v).faces().map(|f| f.id()).collect::<Vec<FaceId>>();
+        let at_edge = |e: EdgeId| world.edge(e).faces().map(|f| f.id()).collect::<Vec<FaceId>>();
+        let (a, b) = match pair {
+            CandidatePair::VertexVertex(a, b) => (at_vertex(a), at_vertex(b)),
+            CandidatePair::VertexEdge(v, e) => (at_vertex(v), at_edge(e)),
+            CandidatePair::EdgeEdge(a, b) => (at_edge(a), at_edge(b)),
+            CandidatePair::VertexFace(v, f) => (at_vertex(v), vec![f]),
+            CandidatePair::EdgeFace(e, f) => (at_edge(e), vec![f]),
+            CandidatePair::FaceFace(a, b) => (vec![a], vec![b]),
+            CandidatePair::CutFace(cut, f) => (cut.to_vec(), vec![f]),
+        };
+        a.iter().any(|&x| b.iter().any(|&y| near.may_meet(x, y)))
     }
 
     /// The participant of a face, empty for a face of none.

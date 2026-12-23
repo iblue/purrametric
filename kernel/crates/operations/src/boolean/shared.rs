@@ -27,6 +27,7 @@ use pm_numerics::{Box3, BoxTree, Vec3};
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, World};
 use pm_trace::{Module, Span, Trace};
 
+use crate::arrangement::NearFaces;
 use crate::boolean::assemble::{carries, carrying_box, kept};
 use crate::boolean::regions::Class;
 use crate::boolean::{BoolOp, BooleanError, Classified, classified, solids_closed};
@@ -73,8 +74,18 @@ pub struct ContactCurve {
     pub t1: f64,
 }
 
-/// See [`crate::OperationsWorld::shared_region`].
-pub(crate) fn shared_region(world: &mut World, a: BodyId, b: BodyId) -> Result<SharedRegion, BooleanError> {
+/// See [`crate::OperationsWorld::shared_region`]. Where the caller knows the pairs of a face of `a` and a face of `b` that
+/// may meet, `near`, only those are asked against each other.
+///
+/// # Preconditions
+/// As for [`crate::OperationsWorld::shared_region`]; every two faces of the solids that come within their tolerances of
+/// each other are a pair of `near`.
+pub(crate) fn shared_region(
+    world: &mut World,
+    a: BodyId,
+    b: BodyId,
+    near: Option<NearFaces>,
+) -> Result<SharedRegion, BooleanError> {
     Trace::span(Span::SharedRegion, Module::Operations, || {
         assert!(
             a != b,
@@ -92,7 +103,7 @@ pub(crate) fn shared_region(world: &mut World, a: BodyId, b: BodyId) -> Result<S
             stamped,
             classes,
             ..
-        } = classified(world, &[a], &[b], false)?;
+        } = classified(world, &[a], &[b], false, near)?;
         let world = &*world;
         let faces: Vec<FaceId> = classes
             .of_face

@@ -55,9 +55,9 @@ pub(crate) fn on_face(vertex: VertexRef<'_>, face: FaceRef<'_>) -> Option<Vec2> 
     if at_corner {
         return None;
     }
-    let (uv, distance) = face.surface().project(vertex.point(), face.uv_box());
-    let near = classify_value(distance, vertex.tolerance() + LINEAR_RESOLUTION) == Comparison::Within;
-    (near && classify(face, uv) == Containment::Inside).then_some(uv)
+    let reach = vertex.tolerance() + LINEAR_RESOLUTION;
+    let (uv, _) = face.surface().project_within(vertex.point(), face.uv_box(), reach)?;
+    (classify(face, uv) == Containment::Inside).then_some(uv)
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_edge`].

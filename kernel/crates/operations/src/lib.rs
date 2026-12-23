@@ -82,8 +82,8 @@ pub use freeform::{FreeformEdge, FreeformError, FreeformFace, FreeformReport, Fr
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use interference::{
-    Contact, InterferenceCache, InterferenceItem, InterferencePair, InterferenceSolid, Meeting, PairRegion,
-    SharedVolume, Undecided, interference, pair_region,
+    Contact, InterferenceCache, InterferenceFrame, InterferenceItem, InterferencePair, InterferenceSolid, Meeting,
+    PairRegion, SharedVolume, Undecided, interference, pair_region,
 };
 pub use knit::{KnitError, KnitSurvey, Knitted};
 pub use local::{LocalOperationError, RebuildError};
@@ -3717,7 +3717,7 @@ impl OperationsWorld for World {
     }
 
     fn shared_region(&mut self, a: BodyId, b: BodyId) -> Result<SharedRegion, BooleanError> {
-        boolean::shared::shared_region(self, a, b)
+        boolean::shared::shared_region(self, a, b, None)
     }
 
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError> {
