@@ -28,11 +28,11 @@ impl Piece {
     fn over(base: &Surface, region: Box2, radius: f64) -> Option<Self> {
         let (forms, variation) = base.chord_bounds(region)?;
         let bounds = base.first_order_enclosures(region);
-        let project = bounds.cone.dot_bound();
+        let project = bounds.cone.dot_range();
         Some(Self {
             region,
             position: ranges3(&bounds.space),
-            normal: [Vec3::X, Vec3::Y, Vec3::Z].map(|a| Range::new(-project(-a), project(a))),
+            normal: [Vec3::X, Vec3::Y, Vec3::Z].map(project),
             variation,
             clears: forms.clears(radius),
             children: None,

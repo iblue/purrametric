@@ -194,18 +194,38 @@ impl NormalCone {
         )
     }
 
-    /// The bound of [`NormalCone::largest_dot`] for one vector q: max(q∥, q∥ · cos γ) + |q⊥| · sin(min(γ, π/2)), with
-    /// the sine and the cosine found once, for a caller that takes the largest over vectors it visits itself (e.g. to
-    /// stop as soon as the bound is too large). The largest of its values is [`NormalCone::largest_dot`]. Rounded up,
-    /// for q as it stands and every direction of the cone of the stored axis â and half angle: the unit axis a = â / |â|
-    /// lies within e = ||â| − 1| of â; q∥ = q · a within |q| (e + [`DOT_ROUNDINGS`] u |â|) of the computed t = q · â,
-    /// and |q⊥| = |q − (q · a) a| ≤ |q − t a| (the projection is the nearest point of the line) ≤ |q − t â| + |t| e,
-    /// the computed difference within [`DOT_ROUNDINGS`] u (|q| + |t| |â|) of the exact one; the cosine and the sine
-    /// within their error bound ([`Range::sine_cosine`]); every bound rounded up.
+    /// The bound of [`NormalCone::largest_dot`] for one vector q, the upper end of its [`NormalCone::dot_range`], for a
+    /// caller that takes the largest over vectors it visits itself (e.g. to stop as soon as the bound is too large).
+    ///
+    /// # Cost
+    /// As [`NormalCone::dot_range`].
+    pub fn dot_bound(&self) -> impl Fn(Vec3) -> f64 + use<> {
+        let range = self.dot_range();
+        move |q| range(q).hi()
+    }
+
+    /// A range that holds q · e for a vector q and every unit direction e of the cone: with the notation of
+    /// [`NormalCone::largest_dot`] the range of q∥ and q∥ · cos γ, grown on both sides by |q⊥| · sin(min(γ, π/2)); that
+    /// of −q is its negative. The sine and the cosine are found once, for all vectors. Rounded outward, for q as it
+    /// stands and every direction of the cone of the stored axis â and half angle: the unit axis a = â / |â| lies
+    /// within e = ||â| − 1| of â; q∥ = q · a within |q| (e + [`DOT_ROUNDINGS`] u |â|) of the computed t = q · â, and
+    /// |q⊥| = |q − (q · a) a| ≤ |q − t a| (the projection is the nearest point of the line) ≤ |q − t â| + |t| e, the
+    /// computed difference within [`DOT_ROUNDINGS`] u (|q| + |t| |â|) of the exact one; the cosine and the sine within
+    /// their error bound ([`Range::sine_cosine`]).
     ///
     /// # Cost
     /// A sine and a cosine; per vector some twenty operations.
-    pub fn dot_bound(&self) -> impl Fn(Vec3) -> f64 + use<> {
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::NormalCone;
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The heights of a point over the plane of one normal: a single number, within its rounding.
+    /// let height = NormalCone::new(Vec3::Z, 0.0).dot_range()(Vec3::new(5.0, 0.0, 2.0));
+    /// assert!(height.lo() <= 2.0 && height.hi() >= 2.0 && height.hi() - height.lo() < 1e-13);
+    /// ```
+    pub fn dot_range(&self) -> impl Fn(Vec3) -> Range + use<> {
         let (_, c) = Range::sine_cosine(self.half_angle);
         let s = match compare_exact(
             self.half_angle,
@@ -216,6 +236,7 @@ impl NormalCone {
             Ordering::Less => Range::sine_cosine(self.half_angle).0.hi(),
             Ordering::Equal | Ordering::Greater => 1.0,
         };
+        let s = UpperBound::new(s);
         let axis = self.axis;
         let length = Range::point(UpperBound::length(axis).value()).union(Range::point(
             LowerBound::length_over(Range::coordinates_of(axis)).value(),
@@ -223,21 +244,16 @@ impl NormalCone {
         let off = UpperBound::new(length.minus(Range::point(1.0)).largest_magnitude());
         let size = UpperBound::new(length.hi());
         let unit = UpperBound::new(DOT_ROUNDINGS * f64::EPSILON / 2.0);
+        let stray = off + unit * size;
         move |q: Vec3| {
             let t = q.dot(axis);
             // |q| for the errors from its coordinates, |x| + |y| + |z| ≥ |q|, cheaper than a length.
             let magnitude = UpperBound::new(q.x.abs()) + UpperBound::new(q.y.abs()) + UpperBound::new(q.z.abs());
             let reach = UpperBound::new(t.abs());
-            let along = Range::around(t, (magnitude * (off + unit * size)).value());
+            let along = Range::around(t, (magnitude * stray).value());
             let across = UpperBound::length(q - axis * t) + unit * (magnitude + reach * size) + reach * off;
-            let first = larger_exact(
-                along.hi(),
-                along.times(c).hi(),
-                "two bounds of the part along the axis, the larger of which bounds it; a tie changes nothing",
-            );
-            Range::point(first)
-                .plus(Range::point((across * UpperBound::new(s)).value()))
-                .hi()
+            let turned = (across * s).value();
+            along.union(along.times(c)).plus(Range::new(-turned, turned))
         }
     }
 
@@ -289,7 +305,7 @@ impl NormalCone {
     /// None.
     ///
     /// # Cost
-    /// One [`Self::dot_bound`] shared by all axes, two evaluations and an interval product and sum per axis.
+    /// One [`Self::dot_range`] shared by all axes, an evaluation and an interval product and sum per axis.
     ///
     /// # Examples
     /// ```
@@ -301,8 +317,8 @@ impl NormalCone {
     /// assert!(heights.lo() <= 4.0 && heights.hi() >= 7.0);
     /// ```
     pub fn offset_extents(&self, distances: Range) -> impl Fn(Vec3, Range) -> Range + use<> {
-        let bound = self.dot_bound();
-        move |axis, base| base.plus(Range::new(-bound(-axis), bound(axis)).times(distances))
+        let project = self.dot_range();
+        move |axis, base| base.plus(project(axis).times(distances))
     }
 
     /// The ranges of the coordinates x, y, z of the unit directions of the cone: the angle of a direction to axis k
@@ -672,6 +688,26 @@ mod tests {
                 );
             }
             assert!(bound <= q.length() + q.dot(axis).abs() + 1e-12);
+        }
+    }
+
+    #[test]
+    fn the_range_of_a_scalar_product_over_a_cone_ends_at_the_bounds_of_the_vector_and_its_opposite() {
+        let axis = unit(0.2, 0.5, 1.0);
+        for half in [0.0, 0.1, 0.7, 1.4, 2.5, PI] {
+            let cone = NormalCone::new(axis, half);
+            let (range, bound) = (cone.dot_range(), cone.dot_bound());
+            for q in [
+                Vec3::new(0.3, -2.0, 0.8),
+                axis,
+                -axis,
+                axis.any_perpendicular() * 7.0,
+                Vec3::ZERO,
+            ] {
+                assert_eq!(range(q), Range::new(-bound(-q), bound(q)), "{q:?} at {half}");
+                let along = q.dot(axis);
+                assert!(range(q).lo() <= along && along <= range(q).hi(), "{q:?} at {half}");
+            }
         }
     }
 

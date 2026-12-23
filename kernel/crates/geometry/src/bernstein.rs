@@ -99,8 +99,8 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
 /// `noise` ≥ 0.
 ///
 /// # Cost
-/// Two square roots and a scalar product per coefficient, an angle per coefficient near the largest angle, a cosine, no
-/// allocation.
+/// A square root, two scalar products and two divisions per coefficient, an angle per coefficient near the largest
+/// angle, a cosine; a number per coefficient, on the stack up to [`CONE_PLACES`] of them.
 pub fn coefficient_cone_within<P: InnerProductSpace>(
     coefficients: impl Iterator<Item = P> + Clone,
     noise: f64,
@@ -109,11 +109,32 @@ pub fn coefficient_cone_within<P: InnerProductSpace>(
         compare_exact(noise, 0.0, "a bound as given, checked as the precondition") != Ordering::Less,
         "a bound of a rounding is not negative, got {noise}"
     );
+    let count = coefficients.clone().count();
+    if count <= CONE_PLACES {
+        with_places::<CONE_PLACES, _, _>(count, 0.0, |places| cone_in(coefficients, noise, places))
+    } else {
+        cone_in(coefficients, noise, &mut vec![0.0; count])
+    }
+}
+
+/// The most coefficients whose lengths [`coefficient_cone_within`] keeps on the stack: more than the normal of a
+/// rational biquintic patch has (225). A curve may have any number of control points.
+const CONE_PLACES: usize = 1024;
+
+/// [`coefficient_cone_within`] with a place per coefficient, for its length and then for its cosine to the axis.
+/// Compiled once per kind of coefficients, not once per length of the places.
+#[inline(never)]
+fn cone_in<P: InnerProductSpace>(
+    coefficients: impl Iterator<Item = P> + Clone,
+    noise: f64,
+    places: &mut [f64],
+) -> Option<(P, f64)> {
     let mut sum = P::ZERO;
-    let mut any = false;
     let mut shortest = f64::INFINITY;
-    for c in coefficients.clone() {
+    let mut any = false;
+    for (c, place) in coefficients.clone().zip(&mut *places) {
         let l = sqrt(c.dot(c));
+        *place = l;
         if compare_exact(
             l,
             0.0,
@@ -142,30 +163,31 @@ pub fn coefficient_cone_within<P: InnerProductSpace>(
     let axis = sum * (1.0 / length);
     // The largest angle from the axis: the smallest cosine, and the angle of every coefficient whose cosine lies
     // within the rounding of that one, of which the largest bounds the cone.
-    let cosine = |c: P| {
-        let l = sqrt(c.dot(c));
-        // Only a coefficient of length 0 has no direction; it adds no angle.
-        (compare_exact(l, 0.0, "a length as computed: only 0 has no direction") == Ordering::Greater)
-            .then(|| axis.dot(c) / l)
-    };
+    for (c, place) in coefficients.clone().zip(&mut *places) {
+        // Only a coefficient of length 0 has no direction; it adds no angle, as a cosine beyond every other.
+        *place = if equal_exact(place, &0.0, "a length as computed: only 0 has no direction") {
+            f64::INFINITY
+        } else {
+            axis.dot(c) / *place
+        };
+    }
     let least = smallest_exact(
-        coefficients.clone().filter_map(cosine),
+        places.iter().copied(),
         1.0,
         "cosines of angles to one axis, the least of which belongs to the largest angle; a tie changes nothing",
     );
     let reach = least + COSINE_ROUNDING * f64::EPSILON;
     let half = largest_exact(
         coefficients
-            .filter(|&c| {
-                cosine(c).is_some_and(|x| {
-                    compare_exact(
-                        x,
-                        reach,
-                        "a cosine against the least with its rounding: only one beyond holds a smaller angle",
-                    ) != Ordering::Greater
-                })
+            .zip(&*places)
+            .filter(|&(_, &cosine)| {
+                compare_exact(
+                    cosine,
+                    reach,
+                    "a cosine against the least with its rounding: only one beyond holds a smaller angle",
+                ) != Ordering::Greater
             })
-            .map(|c| axis.angle(c)),
+            .map(|(c, _)| axis.angle(c)),
         0.0,
         "angles to one axis, the largest of which bounds the cone; a tie changes nothing",
     ) + ANGULAR_RESOLUTION;
@@ -290,6 +312,10 @@ fn cut_coefficients<P: VectorSpace>(
         (4, 4) => cut_rows(4, 4, points, weights, (t0, t1), (a, b)),
         (6, 1) => cut_rows(6, 1, points, weights, (t0, t1), (a, b)),
         (6, 6) => cut_rows(6, 6, points, weights, (t0, t1), (a, b)),
+        (9, 1) => cut_rows(9, 1, points, weights, (t0, t1), (a, b)),
+        (9, 9) => cut_rows(9, 9, points, weights, (t0, t1), (a, b)),
+        (10, 1) => cut_rows(10, 1, points, weights, (t0, t1), (a, b)),
+        (10, 10) => cut_rows(10, 10, points, weights, (t0, t1), (a, b)),
         (rows, across) => cut_rows(rows, across, points, weights, (t0, t1), (a, b)),
     }
 }
@@ -386,16 +412,18 @@ impl Coordinates<3> for Vec3 {
     }
 }
 
-/// The magnitude of a number from its range, its largest: the norm of a function for
+/// The largest magnitude of the `numbers` in their ranges: the norm of a function for
 /// [`Segment::derivative_bounds_over`].
-pub(crate) fn magnitude_of(r: &[Range; 1]) -> UpperBound {
-    UpperBound::new(r[0].largest_magnitude())
+pub(crate) fn magnitude_of(numbers: &[[Range; 1]]) -> UpperBound {
+    numbers.iter().fold(UpperBound::ZERO, |largest, [number]| {
+        largest.larger(UpperBound::new(number.largest_magnitude()))
+    })
 }
 
-/// The length of a vector of space from the ranges of its coordinates ([`UpperBound::length_over`]): the norm of a
-/// curve in space for [`Segment::derivative_bounds_over`].
-pub(crate) fn length_of(r: &[Range; 3]) -> UpperBound {
-    UpperBound::length_over(*r)
+/// The largest length of the `vectors` of space from the ranges of their coordinates ([`UpperBound::longest_over`]):
+/// the norm of a curve in space for [`Segment::derivative_bounds_over`].
+pub(crate) fn length_of(vectors: &[[Range; 3]]) -> UpperBound {
+    UpperBound::longest_over(vectors.iter().copied())
 }
 
 /// The coordinates of a point as ranges of one number each.
@@ -494,25 +522,7 @@ fn derivative_coefficient_ranges_within<const D: usize, const K: usize, const CA
         // coefficient of each level of de Casteljau at the start; of that, the part up to the end, the first
         // coefficient of each level at the rest.
         let mut middles = [[0.0; D]; CAPACITY];
-        let mut radius = [0.0_f64; D];
-        let mut size = [0.0_f64; D];
-        for i in 0..n {
-            for d in 0..D {
-                let r = coefficients[i][d];
-                let m = r.middle();
-                middles[i][d] = m;
-                radius[d] = larger_exact(
-                    radius[d],
-                    r.reach_from(m).value(),
-                    "radii of one set, the largest of which bounds all; a tie changes nothing",
-                );
-                size[d] = larger_exact(
-                    size[d],
-                    m.abs(),
-                    "magnitudes of one set, the largest of which bounds all; a tie changes nothing",
-                );
-            }
-        }
+        let (radius, size) = Range::middles_of(&coefficients[..n], &mut middles[..n]);
         let step = |a: [f64; D], b: [f64; D], x: f64| -> [f64; D] { std::array::from_fn(|d| a[d] + (b[d] - a[d]) * x) };
         // A part from the start of the piece on leaves every coefficient as it is: a + (b − a) · 0 is a, exactly.
         let from_start =
@@ -534,15 +544,15 @@ fn derivative_coefficient_ranges_within<const D: usize, const K: usize, const CA
         for d in 0..D {
             // Coefficients 0 stay 0 through every step, exactly.
             if compare_exact(
-                size[d] + radius[d],
+                size[d] + radius[d].value(),
                 0.0,
                 "magnitudes as they stand: only 0 is no number to round",
             ) == Ordering::Equal
             {
                 continue;
             }
-            let largest = (UpperBound::new(size[d]) + UpperBound::new(radius[d])) * UpperBound::new(CUT_GROWTH);
-            let grown = UpperBound::new(radius[d]) + steps * largest + UpperBound::new(CUT_UNDERFLOW);
+            let largest = (UpperBound::new(size[d]) + radius[d]) * UpperBound::new(CUT_GROWTH);
+            let grown = radius[d] + steps * largest + UpperBound::new(CUT_UNDERFLOW);
             for (slot, m) in cut.iter_mut().zip(&middles).take(n) {
                 slot[d] = Range::around(m[d], grown.value());
             }
@@ -1663,17 +1673,17 @@ impl<P: VectorSpace> Segment<P> {
     }
 
     /// Bounds of |C⁽ᵏ⁾| over the part [a, b] of the piece for k = 0 … K − 1 (entry k) in each of M seminorms of the
-    /// ranges of the coordinates of a vector (entry i of `norms` and of the result), the value moved by `shift`, all
-    /// from one set of cuts. A piece that is not rational: the
+    /// ranges of the coordinates of a vector (entry i of `norms`, which gives the largest over the vectors it gets, and
+    /// of the result), the value moved by `shift`, all from one set of cuts. A piece that is not rational: the
     /// coefficients of its k-th hodograph cut to the part ([`derivative_coefficient_ranges`]), which hold the
-    /// derivative there as convex combinations. A rational piece C = H / w about the centroid c of its projected points:
-    /// w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾ = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾
+    /// derivative there as convex combinations. A rational piece C = H / w about the centroid c of its projected
+    /// points: w (C − c) = G with G = H − c w polynomial, so by the rule of Leibniz w C⁽ᵐ⁾ = G⁽ᵐ⁾ − Σₖ₌₁ᵐ C(m, k) w⁽ᵏ⁾
     /// (C − c)⁽ᵐ⁻ᵏ⁾, and |C⁽ᵐ⁾| ≤ (|G⁽ᵐ⁾| + Σₖ₌₁ᵐ C(m, k) |w⁽ᵏ⁾| |(C − c)⁽ᵐ⁻ᵏ⁾|) / w_min with |C − c| at most the
     /// largest distance of a projected point of the part from c, the hodographs of G and of w bounded by their
-    /// coefficients cut to the part and w_min the lightest weight of the part (the weights are positive, w their
-    /// convex combination). For m = 1 that is the bound of [`Segment::derivative_bound`]. Every operation on ranges
-    /// rounded outward or as an [`UpperBound`], so that the bounds hold for the piece as stored. The bounds in one
-    /// seminorm do not depend on the others asked with it.
+    /// coefficients cut to the part and w_min the lightest weight of the part (the weights are positive, w their convex
+    /// combination). For m = 1 that is the bound of [`Segment::derivative_bound`]. Every operation on ranges rounded
+    /// outward or as an [`UpperBound`], so that the bounds hold for the piece as stored. The bounds in one seminorm do
+    /// not depend on the others asked with it.
     ///
     /// The bounds of the higher derivatives of a NURBS curve
     /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not, and of the functions of a loft.
@@ -1687,21 +1697,21 @@ impl<P: VectorSpace> Segment<P> {
         &self,
         part: (f64, f64),
         shift: P,
-        norms: impl Fn(&[Range; D]) -> [UpperBound; M] + Copy,
+        norms: impl Fn(&[[Range; D]]) -> [UpperBound; M] + Copy,
     ) -> [[UpperBound; K]; M]
     where
         P: Coordinates<D>,
     {
         let n = self.degree;
         let span = (self.t0, self.t1);
-        let larger =
-            |a: [UpperBound; M], b: [UpperBound; M]| -> [UpperBound; M] { std::array::from_fn(|i| a[i].larger(b[i])) };
-        let largest = |coefficients: &[[Range; D]]| {
-            coefficients
-                .iter()
-                .fold([UpperBound::ZERO; M], |largest, c| larger(largest, norms(c)))
+        let of_moved = |coefficients: &[[Range; D]], by: [Range; D]| {
+            with_places::<SEGMENT_CAPACITY, _, _>(coefficients.len(), [Range::point(0.0); D], |moved| {
+                for (moved, c) in moved.iter_mut().zip(coefficients) {
+                    *moved = std::array::from_fn(|d| c[d].plus(by[d]));
+                }
+                norms(moved)
+            })
         };
-        let moved = |c: &[Range; D], by: [Range; D]| -> [Range; D] { std::array::from_fn(|d| c[d].plus(by[d])) };
         let by = ranges_of(shift);
         let mut bounds = [[UpperBound::ZERO; K]; M];
         let set = |bounds: &mut [[UpperBound; K]; M], k: usize, values: [UpperBound; M]| {
@@ -1712,12 +1722,7 @@ impl<P: VectorSpace> Segment<P> {
         let points = self.point_ranges();
         if !self.rational {
             derivative_coefficient_ranges::<D, K>(&points[..=n], span, part, |k, c| {
-                let values = if k == 0 {
-                    c.iter()
-                        .fold([UpperBound::ZERO; M], |l, c| larger(l, norms(&moved(c, by))))
-                } else {
-                    largest(c)
-                };
+                let values = if k == 0 { of_moved(c, by) } else { norms(c) };
                 set(&mut bounds, k, values);
             });
             return bounds;
@@ -1746,13 +1751,7 @@ impl<P: VectorSpace> Segment<P> {
             }
         });
         let projected = &projected[..=n];
-        set(
-            &mut bounds,
-            0,
-            projected
-                .iter()
-                .fold([UpperBound::ZERO; M], |l, c| larger(l, norms(&moved(c, by)))),
-        );
+        set(&mut bounds, 0, of_moved(projected, by));
         let centre = self.subdivided(part.0, part.1).hull().fold(P::ZERO, |sum, p| sum + p) * (1.0 / (n + 1) as f64);
         let centre = ranges_of(centre);
         // G = H − c w on ranges.
@@ -1763,23 +1762,14 @@ impl<P: VectorSpace> Segment<P> {
         let lightest = LowerBound::new(lightest);
         let mut about = [[UpperBound::ZERO; K]; M];
         let negative: [Range; D] = std::array::from_fn(|d| Range::point(0.0).minus(centre[d]));
-        set(
-            &mut about,
-            0,
-            projected
-                .iter()
-                .fold([UpperBound::ZERO; M], |l, c| larger(l, norms(&moved(c, negative)))),
-        );
+        set(&mut about, 0, of_moved(projected, negative));
         let mut changes = [UpperBound::ZERO; K];
         derivative_coefficient_ranges::<1, K>(&weights[..=n], span, part, |k, c| {
-            changes[k] = c.iter().fold(UpperBound::ZERO, |l, w| {
-                l.larger(UpperBound::new(w[0].largest_magnitude()))
-            });
+            changes[k] = magnitude_of(c);
         });
         let mut centred_bounds = [[UpperBound::ZERO; K]; M];
         derivative_coefficient_ranges::<D, K>(&centred[..=n], span, part, |k, c| {
-            let values = largest(c);
-            set(&mut centred_bounds, k, values);
+            set(&mut centred_bounds, k, norms(c));
         });
         for i in 0..M {
             for m in 1..K {
@@ -3657,6 +3647,18 @@ mod tests {
             .flat_map(|i| (0..=degrees.1).map(move |j| (i, j)))
             .map(|(i, j)| of(i, j))
             .collect()
+    }
+
+    #[test]
+    fn a_cone_holds_more_coefficients_than_lie_on_the_stack() {
+        // The same directions once and many times over: the same cone within the accuracy of a measurement.
+        let few = [Vec3::X, Vec3::new(1.0, 0.4, 0.0), Vec3::ZERO, Vec3::new(2.0, 0.0, -0.6)];
+        let repeats = CONE_PLACES / few.len() + 1;
+        let (axis, half) = coefficient_cone(few.into_iter()).expect("within a right angle");
+        let many = (0..repeats).flat_map(|_| few);
+        let (same_axis, same_half) = coefficient_cone(many).expect("within a right angle");
+        assert!((axis - same_axis).length() < 1e-12, "{axis:?} against {same_axis:?}");
+        assert!((half - same_half).abs() < 1e-12, "{half} against {same_half}");
     }
 
     #[test]

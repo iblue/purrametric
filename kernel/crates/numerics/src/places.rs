@@ -35,19 +35,26 @@ pub fn with_places<const MOST: usize, T: Copy, R>(count: usize, fill: T, body: i
         "a buffer of {count} places where at most {MOST} are needed"
     );
     match count {
-        0..=4 => body(&mut [fill; 4][..count]),
-        5..=8 => body(&mut [fill; 8][..count]),
-        9..=16 => body(&mut [fill; 16][..count]),
-        17..=32 => body(&mut [fill; 32][..count]),
-        33..=64 => body(&mut [fill; 64][..count]),
-        65..=128 => body(&mut [fill; 128][..count]),
-        129..=256 => body(&mut [fill; 256][..count]),
-        257..=512 => body(&mut [fill; 512][..count]),
-        513..=1024 => body(&mut [fill; 1024][..count]),
-        1025..=2048 => body(&mut [fill; 2048][..count]),
-        2049..=4096 => body(&mut [fill; 4096][..count]),
-        _ => body(&mut [fill; MOST][..count]),
+        0..=4 => in_array::<4, _, _>(count, fill, body),
+        5..=8 => in_array::<8, _, _>(count, fill, body),
+        9..=16 => in_array::<16, _, _>(count, fill, body),
+        17..=32 => in_array::<32, _, _>(count, fill, body),
+        33..=64 => in_array::<64, _, _>(count, fill, body),
+        65..=128 => in_array::<128, _, _>(count, fill, body),
+        129..=256 => in_array::<256, _, _>(count, fill, body),
+        257..=512 => in_array::<512, _, _>(count, fill, body),
+        513..=1024 => in_array::<1024, _, _>(count, fill, body),
+        1025..=2048 => in_array::<2048, _, _>(count, fill, body),
+        2049..=4096 => in_array::<4096, _, _>(count, fill, body),
+        _ => in_array::<MOST, _, _>(count, fill, body),
     }
+}
+
+/// [`with_places`] in an array of `N` places. A function of its own for every length: inlined, all the arrays would lie
+/// on the stack of the caller at once.
+#[inline(never)]
+fn in_array<const N: usize, T: Copy, R>(count: usize, fill: T, body: impl FnOnce(&mut [T]) -> R) -> R {
+    body(&mut [fill; N][..count])
 }
 
 #[cfg(test)]
