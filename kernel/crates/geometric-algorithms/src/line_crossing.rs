@@ -23,6 +23,10 @@
 //! segment is left to the general way, which decides it. The answer is therefore the same as the general way gives,
 //! within the accuracy of the root, wherever it is given.
 //!
+//! A curve that runs along the segment has no crossings to find. Where it does so from end to end is certified by the
+//! same coefficients ([`lies_along`]). Whether it comes near the segment at all, and not where, is often told by the
+//! ends of its pieces, which are points of it ([`passes_within`]).
+//!
 //! A line of constant u or v asks less: where a coordinate of the curve takes a value ([`coordinate_meeting`]). A piece
 //! on which the coordinate is monotone takes it once or not at all, also at an end of the piece, where a curve fitted
 //! along a surface has its knots on the knot lines of the surface.
@@ -416,12 +420,7 @@ pub(crate) fn clean_crossings(
     (s0, s1): (f64, f64),
     tol: f64,
 ) -> Option<CurveIntersection> {
-    let ordered = compare_exact(t0, t1, "the ends of a range as given: the order is a precondition")
-        != Ordering::Greater
-        && compare_exact(s0, s1, "the ends of a range as given: the order is a precondition") != Ordering::Greater;
-    if !(ordered && is_finite_range(t0, t1) && is_finite_range(s0, s1))
-        || compare_exact(tol, 0.0, "a tolerance as given: positive is a precondition") != Ordering::Greater
-    {
+    if !is_segment_question((t0, t1), (s0, s1), tol) {
         return None;
     }
     let path = Path::new(line, (t0, t1), tol);
@@ -455,6 +454,118 @@ pub(crate) fn clean_crossings(
         points,
         overlaps: Vec::new(),
     })
+}
+
+/// True if the curve `b` over [s0, s1] surely runs along the segment of `line` over [t0, t1]: every coefficient of its
+/// pieces lies within the tolerance of the line, and by the positions of its two ends along the line it has a stretch
+/// in common with the segment that is longer than the clear distance. The curve is continuous, so over that stretch
+/// each of both has a point of the other within the tolerance beside it, and the stretch ends where one of the ranges
+/// ends: a section, as [`crate::curve_curve`] defines one. False where this does not decide it, and for a curve that is
+/// no piecewise polynomial, which may run along the segment all the same.
+///
+/// # Preconditions
+/// As for [`clean_crossings`]; where they do not hold the answer is false.
+///
+/// # Cost
+/// O(degree) per piece of `b` up to the first that leaves the tolerance; no allocation.
+pub(crate) fn lies_along(line: &Line2, (t0, t1): (f64, f64), b: &PCurve, (s0, s1): (f64, f64), tol: f64) -> bool {
+    if !is_segment_question((t0, t1), (s0, s1), tol) {
+        return false;
+    }
+    let path = Path::new(line, (t0, t1), tol);
+    let mut within = true;
+    // The positions along the line of the start of the first piece and of the end of the last one.
+    let mut ends: Option<(f64, f64)> = None;
+    let complete = b.bernstein_pieces(s0, s1, |piece, shift| {
+        if !within {
+            return;
+        }
+        for point in piece.hull() {
+            let q = point + shift - path.origin;
+            within = within
+                && compare_with_tolerance(path.across.dot(q).abs(), path.tol, PROJECTION_TARGET) == Comparison::Less;
+            let position = path.along.dot(q);
+            ends = Some((ends.map_or(position, |(start, _)| start), position));
+        }
+    });
+    complete
+        && within
+        && ends.is_some_and(|(start, end)| {
+            let (first, last) = path.along_ends;
+            let low = smaller_exact(
+                start,
+                end,
+                "the ends of one curve along a line, the lower of which starts it",
+            );
+            let high = larger_exact(
+                start,
+                end,
+                "the ends of one curve along a line, the higher of which ends it",
+            );
+            let from = larger_exact(
+                low,
+                first,
+                "starts of two stretches, the later of which starts what they share",
+            );
+            let to = smaller_exact(
+                high,
+                last,
+                "ends of two stretches, the earlier of which ends what they share",
+            );
+            compare_with_tolerance(to - from, path.clear(), PROJECTION_TARGET) == Comparison::Greater
+        })
+}
+
+/// True if an end of a piece of the curve `b` over [s0, s1] lies within the tolerance of the segment of `line` over
+/// [t0, t1]: a point of the curve, so the two surely come within the tolerance of each other there. False where no such
+/// point does, which says nothing about the curve between them, and for a curve that is no piecewise polynomial.
+///
+/// # Preconditions
+/// As for [`clean_crossings`]; where they do not hold the answer is false.
+///
+/// # Cost
+/// O(1) per piece of `b` up to the first such point, and the pieces; no allocation.
+pub(crate) fn passes_within(line: &Line2, (t0, t1): (f64, f64), b: &PCurve, (s0, s1): (f64, f64), tol: f64) -> bool {
+    if !is_segment_question((t0, t1), (s0, s1), tol) {
+        return false;
+    }
+    let path = Path::new(line, (t0, t1), tol);
+    let (first, last) = path.along_ends;
+    let is_near = |point: Vec2| {
+        let q = point - path.origin;
+        let position = path.along.dot(q);
+        // Beside the segment, not beyond an end of it, where the distance is that across the line.
+        let beside = |from: f64, to: f64| {
+            compare_exact(
+                from,
+                to,
+                "a position along a line against an end of a segment: at it the point is beside it",
+            ) != Ordering::Greater
+        };
+        beside(first, position)
+            && beside(position, last)
+            && compare_with_tolerance(path.across.dot(q).abs(), path.tol, PROJECTION_TARGET) == Comparison::Less
+    };
+    let mut found = false;
+    b.bernstein_pieces(s0, s1, |piece, shift| {
+        let mut hull = piece.hull();
+        let ends = [hull.next(), hull.last()];
+        found = found || ends.into_iter().flatten().any(|end| is_near(end + shift));
+    });
+    found
+}
+
+/// Whether the ranges of a segment and a curve and the tolerance are as the questions of this module need
+/// them: the ranges ordered and finite, the tolerance positive.
+fn is_segment_question((t0, t1): (f64, f64), (s0, s1): (f64, f64), tol: f64) -> bool {
+    let ordered = |a: f64, b: f64| {
+        compare_exact(a, b, "the ends of a range as given: the order is a precondition") != Ordering::Greater
+    };
+    ordered(t0, t1)
+        && ordered(s0, s1)
+        && is_finite_range(t0, t1)
+        && is_finite_range(s0, s1)
+        && compare_exact(tol, 0.0, "a tolerance as given: positive is a precondition") == Ordering::Greater
 }
 
 /// The parameter in [a, b] at which the coordinate `k` of `curve` (0 for u, 1 for v) is `value`, where the curve is one
@@ -530,7 +641,7 @@ mod tests {
     use std::sync::Arc;
 
     use pm_geometry::{Circle2, Frame2, KnotVector, NurbsCurve2, PCurveEval};
-    use pm_numerics::LINEAR_RESOLUTION;
+    use pm_numerics::{LINEAR_RESOLUTION, sin};
 
     use super::*;
     use crate::PreparedPCurve;
@@ -582,6 +693,140 @@ mod tests {
             TOL,
         )
         .expect("converges")
+    }
+
+    #[test]
+    fn a_curve_that_lies_along_a_segment_is_a_section_to_the_general_way() {
+        // Curves of length 9 of seven spans and of one, that wave about a line in an oblique direction, by shares of
+        // the tolerance below and above it, against segments of the line that hold the curve, lie inside it, down to a
+        // few tolerances long, overhang it at an end down to a few tolerances, or miss it. The general way alone takes
+        // the short ones for a crossing at an end of the segment.
+        let along = Vec2::new(0.8, 0.6);
+        let across = Vec2::new(-0.6, 0.8);
+        let origin = Vec2::new(2.0, -1.0);
+        let clear = CONTACT_PROBE_FACTOR * TOL;
+        let segments = [
+            (-1.0, 10.0),
+            (0.0, 9.0),
+            (3.0, 4.5),
+            (3.1, 3.1 + 100.0 * TOL),
+            (3.1, 3.1 + 2.0 * clear),
+            (3.1, 3.1 + 0.5 * clear),
+            (4.0, 12.0),
+            (8.0, 12.0),
+            (8.0, 9.5),
+            (9.0 - 3.0 * clear, 9.0 + clear),
+            (9.0 - 3.0 * clear, 11.0),
+            (9.0 - 0.5 * clear, 11.0),
+            (9.5, 11.0),
+        ];
+        let (mut decided, mut left, mut near) = (0, 0, 0);
+        for (wave, seed, count) in [0.0, 0.3, 0.9, 1.1, 3.0, 40.0]
+            .into_iter()
+            .flat_map(|wave| (0..5).flat_map(move |seed| [10, 4].map(|count| (wave, seed, count))))
+        {
+            let points = (0..count).map(|k| {
+                let height = wave * TOL * sin(2.4 * f64::from(k * (seed + 1)) + f64::from(seed));
+                origin + along * (9.0 * f64::from(k) / f64::from(count - 1)) + across * height
+            });
+            let curve = cubic(points.collect());
+            let other = range_of(&curve);
+            for (from, to) in segments {
+                let (line, range) = segment(origin + along * from, origin + along * to);
+                let case = format!("wave {wave}, seed {seed}, {count} points, [{from}, {to}]");
+                let common = f64::min(to, 9.0) - f64::max(from, 0.0);
+                let prepared = PreparedPCurve::new(curve.clone(), other.0, other.1);
+                let path = PCurve::Line2(line);
+                let found = crate::curve_curve::intersect_prepared(&path, range, &prepared, TOL).expect("converges");
+                if lies_along(&line, range, &curve, other, TOL) {
+                    decided += 1;
+                    let [section] = found.overlaps.as_slice() else {
+                        panic!("{case}: one section, got {found:?}");
+                    };
+                    assert!(
+                        (section.t1 - section.t0 - common).abs() < 3.0 * TOL,
+                        "{case}: {section:?}"
+                    );
+                } else {
+                    left += 1;
+                    // What clearly runs along the segment is decided.
+                    assert!(wave > 0.9 || common < 1.1 * clear, "not decided: {case}");
+                }
+                // Where the general way decides and finds a section it stays the same one.
+                let whole = general(&line, range, &curve, other);
+                if !whole.overlaps.is_empty() && clean_crossings(&line, range, &curve, other, TOL).is_none() {
+                    assert_eq!(found, whole, "{case}");
+                }
+                let meets = !(found.points.is_empty() && found.overlaps.is_empty());
+                assert_eq!(
+                    crate::curve_curve::touches(&path, range, &prepared, TOL),
+                    meets,
+                    "{case}"
+                );
+                near += usize::from(passes_within(&line, range, &curve, other, TOL));
+            }
+        }
+        assert!(
+            decided > 200 && left > 200 && near > 200,
+            "{decided} decided, {left} left, {near} near"
+        );
+    }
+
+    #[test]
+    fn a_curve_near_a_segment_touches_it_by_an_end_of_a_piece_or_between_them() {
+        let (line, range) = segment(Vec2::ZERO, Vec2::new(5.0, 0.0));
+        let asked = |curve: &PCurve| {
+            let (other, path) = (range_of(curve), PCurve::Line2(line));
+            let prepared = PreparedPCurve::new(curve.clone(), other.0, other.1);
+            let found = crate::curve_curve::intersect_prepared(&path, range, &prepared, TOL).expect("converges");
+            let touches = crate::curve_curve::touches(&path, range, &prepared, TOL);
+            assert_eq!(
+                touches,
+                !(found.points.is_empty() && found.overlaps.is_empty()),
+                "{found:?}"
+            );
+            (passes_within(&line, range, curve, other, TOL), touches)
+        };
+        // Leaves the segment at its start along it, by the third power of the way: the ends of the first pieces lie on
+        // it.
+        let cube = |x: f64| x * x * x;
+        let leaving = (0..12).map(|k| Vec2::new(0.5 * f64::from(k), 1e-4 * cube(f64::from((k - 2).max(0)))));
+        assert_eq!(asked(&cubic(leaving.collect())), (true, true));
+        // One piece that comes down to half the tolerance above the segment in its middle, its ends far above.
+        let low = |least: f64| {
+            let lift = -4.0 * least / 3.0;
+            cubic(vec![
+                Vec2::new(1.0, 1.0),
+                Vec2::new(2.0, -1.0 / 3.0 - lift),
+                Vec2::new(3.0, -1.0 / 3.0 - lift),
+                Vec2::new(4.0, 1.0),
+            ])
+        };
+        assert_eq!(asked(&low(0.5 * TOL)), (false, true));
+        assert_eq!(asked(&low(3.0 * TOL)), (false, false));
+        // Beyond the end of the segment nothing of it is beside.
+        let beyond = cubic((0..5).map(|k| Vec2::new(5.5 + f64::from(k), 0.0)).collect());
+        assert_eq!(asked(&beyond), (false, false));
+    }
+
+    #[test]
+    fn a_curve_that_leaves_the_line_or_is_no_polynomial_is_not_said_to_lie_along_it() {
+        let straight = cubic((0..6).map(|k| Vec2::new(f64::from(k), 0.0)).collect());
+        let bent = cubic(
+            (0..6)
+                .map(|k| Vec2::new(f64::from(k), if k == 5 { 0.1 } else { 0.0 }))
+                .collect(),
+        );
+        let (line, range) = segment(Vec2::ZERO, Vec2::new(5.0, 0.0));
+        let asked = |b: &PCurve| lies_along(&line, range, b, range_of(b), TOL);
+        assert!(asked(&straight) && !asked(&bent));
+        // Its first part alone lies on the line.
+        assert!(lies_along(&line, range, &bent, (0.0, 0.5), TOL));
+        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 1e9));
+        assert!(!lies_along(&line, range, &circle, (0.0, 1e-9), TOL));
+        // Ranges and tolerances that are none.
+        assert!(!lies_along(&line, (1.0, 0.0), &straight, range_of(&straight), TOL));
+        assert!(!lies_along(&line, range, &straight, range_of(&straight), 0.0));
     }
 
     #[test]

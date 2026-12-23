@@ -66,7 +66,7 @@ use crate::create;
 use crate::curve_distance::{
     PreparedCurve, Separation, SpanBoxes, distance_samples, is_longer_than, max_distance_between, project, separation,
 };
-use crate::line_crossing::clean_crossings;
+use crate::line_crossing::{clean_crossings, lies_along, passes_within};
 use crate::{
     CONTACT_PROBE_FACTOR, Contact, CurveIntersection, CurveOverlap, CurvePoint, DISTANCE_SAMPLES, DistanceCheck,
     IntersectionError, PROJECTION_TARGET,
@@ -465,10 +465,13 @@ pub(crate) fn intersect_pcurve(
 /// See [`crate::GeometricAlgorithmsPCurve::intersect_prepared`]: a line against a curve all of whose parts are far
 /// from it or cross it cleanly is answered by those crossings alone ([`clean_crossings`], over the spans the line may
 /// reach); every other pair by the general way ([`intersect_prepared_general`]), which the clean way is an
-/// optimization of.
+/// optimization of. The general way looks for a section from the start values of `b` and finds none on a segment that
+/// lies between two of them; where the coefficients of `b` prove one ([`lies_along`]), it is taken from the ends of
+/// both ranges ([`section_along`]).
 ///
 /// # Cost
-/// That of [`clean_in_reach`] where it answers, otherwise that of [`intersect_prepared_general`] on top.
+/// That of [`clean_in_reach`] where it answers, otherwise that of [`intersect_prepared_general`] on top; where that
+/// finds no section, O(degree) per piece of `b`.
 pub(crate) fn intersect_prepared(
     a: &PCurve,
     (t0, t1): (f64, f64),
@@ -480,7 +483,62 @@ pub(crate) fn intersect_prepared(
     {
         return Ok(found);
     }
+    let found = intersect_prepared_general(a, (t0, t1), b, tol)?;
+    if let PCurve::Line2(line) = a
+        && found.overlaps.is_empty()
+        && lies_along(line, (t0, t1), b.curve(), b.range(), tol)
+        && let Some(section) = section_along(a, (t0, t1), b, tol)
+    {
+        return Ok(section);
+    }
+    Ok(found)
+}
+
+/// The section of `a` over [t0, t1] with `b` between the ends of both ranges ([`Pair::endpoint_overlaps`]), for a pair
+/// proven to run along each other ([`lies_along`]); none where its confirmation fails.
+///
+/// # Cost
+/// That of [`Pair::endpoint_overlaps`].
+fn section_along(a: &PCurve, (t0, t1): (f64, f64), b: &PreparedPCurve, tol: f64) -> Option<CurveIntersection> {
+    let a = PreparedPCurve::new(a.clone(), t0, t1);
+    let (s0, s1) = b.range();
+    let pair = Pair {
+        a: a.image(),
+        b: b.image(),
+        t0,
+        t1,
+        s0,
+        s1,
+        tol,
+        plane: Some(Vec3::Z),
+        beyond: [&nothing_beyond; 2],
+        zones: &[],
+    };
+    let onto = [PreparedCurve::new(pair.a, t0, t1), PreparedCurve::new(pair.b, s0, s1)];
+    let overlaps = pair.endpoint_overlaps(&onto[0], &onto[1]);
+    (!overlaps.is_empty()).then(|| CurveIntersection {
+        points: Vec::new(),
+        overlaps,
+    })
+}
+
+/// See [`crate::GeometricAlgorithmsPCurve::touches`]: a line against a curve that is far from it or crosses it cleanly
+/// is answered by those crossings ([`clean_in_reach`]), one against a curve with a point of its own within the
+/// tolerance by that point ([`passes_within`]), and every other pair by the general way.
+///
+/// # Cost
+/// That of [`clean_in_reach`], and O(pieces) for the points; otherwise that of [`intersect_prepared_general`] on top.
+pub(crate) fn touches(a: &PCurve, (t0, t1): (f64, f64), b: &PreparedPCurve, tol: f64) -> bool {
+    if let PCurve::Line2(line) = a {
+        if let Some(found) = clean_in_reach(a, line, (t0, t1), b, tol) {
+            return !found.points.is_empty();
+        }
+        if passes_within(line, (t0, t1), b.curve(), b.range(), tol) {
+            return true;
+        }
+    }
     intersect_prepared_general(a, (t0, t1), b, tol)
+        .map_or(true, |found| !(found.points.is_empty() && found.overlaps.is_empty()))
 }
 
 /// [`clean_crossings`] of the line `a`, which is `line`, over [t0, t1] with `b`, over the hull of the spans of a NURBS curve that the
