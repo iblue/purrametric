@@ -55,6 +55,16 @@ function inSpace(request: Request): ScriptedAnswer {
     : answer(request);
 }
 
+describe('Opening a sketch', () => {
+  it('looks straight at the plane of a planar sketch and leaves the view of a 3D sketch where it is', async () => {
+    const planar = await openSketchShell();
+    expect(planar.viewer.calls).toContain('lookAt');
+    cleanup();
+    const spatial = await openSketchShell(inSpace);
+    expect(spatial.viewer.calls).not.toContain('lookAt');
+  });
+});
+
 describe('The status line', () => {
   it('gives the pointer in a plane by two coordinates and in space by three', async () => {
     const planar = await openSketchShell();

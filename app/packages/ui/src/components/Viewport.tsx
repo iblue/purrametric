@@ -325,10 +325,17 @@ function useViewerState(viewer: Viewer | null) {
   }, [viewer, motion]);
   const sketchFeature = mode.kind === 'sketch' ? mode.feature : null;
   useEffect(() => {
-    const frame = app.store.getState().sketch?.frame;
-    // A sketch opened again after a reload keeps the camera where it was.
-    if (viewer && sketchFeature !== null && frame && !restoredSketchOpened(app.store.getState(), ui)) {
-      viewer.lookAt(frame);
+    const open = app.store.getState().sketch;
+    // A sketch opened again after a reload keeps the camera where it was, and so does a 3D sketch, which has no plane to
+    // look at.
+    if (
+      viewer &&
+      sketchFeature !== null &&
+      open !== null &&
+      open.space === 'planar' &&
+      !restoredSketchOpened(app.store.getState(), ui)
+    ) {
+      viewer.lookAt(open.frame);
     }
   }, [viewer, sketchFeature, app, ui]);
 }
