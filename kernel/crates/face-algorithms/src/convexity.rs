@@ -114,8 +114,11 @@ pub(crate) fn least_turn(edge: EdgeRef<'_>, samples: usize) -> (f64, f64) {
     );
     let turn = |t: f64| convexity(edge, t).signed_angle().abs();
     let less = |a: f64, b: f64| {
-        let reason = "angles between the normals of one edge, the least of which is sought; a tie keeps the first";
-        compare_exact(a, b, reason) == Ordering::Less
+        compare_exact(
+            a,
+            b,
+            "angles between the normals of one edge, the least of which is sought; a tie keeps the first",
+        ) == Ordering::Less
     };
     let places: Vec<(f64, f64)> = part_bounds(edge.t0(), edge.t1(), samples - 1)
         .map(|t| (t, turn(t)))
