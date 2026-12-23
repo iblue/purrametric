@@ -10,6 +10,7 @@ use pm_features::{BaseAxis, BasePlane, FeaturesReference};
 use pm_geometry::unroll;
 use pm_naming::{Name, Reference};
 use pm_numerics::{CONSTRAINT_RESOLUTION, MODEL_SPACING, Transform, Vec3, atan2, cos, sin};
+use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
 use crate::advanced_tests::{edge, fix};
 use crate::solve_tests::{assert_same_pose, component_state, face, on, round_face, solve, state_of, vertex};
@@ -172,6 +173,84 @@ fn a_wheel_dragged_through_three_turns_takes_its_partner_through_three_times_the
     for (name, before) in [(&a, pose_a), (&b, pose_b)] {
         let after = crate::solve_tests::pose(&fresh, name).unwrap_or(before);
         assert_same_pose(&after, &before);
+    }
+}
+
+/// The most steps of Gauss-Newton a turned planetary gear takes over its solve: the steps to a solution, a slide or two
+/// to the nearest one with their restoring, and the refinement. A solve whose slides do not end takes hundreds.
+const PLANETARY_STEPS: u64 = 12;
+
+#[test]
+fn a_planetary_gear_turned_by_its_sun_follows_at_its_ratio_in_a_few_steps() {
+    // A sun of 12 teeth, a fixed ring of 60 and three planets of 24 on pins locked to the carrier, which turns at
+    // 12 / (12 + 60) of the sun. Each planet is geared to both: with three of them two of the couplings are redundant.
+    let mut document = AssemblyDocument::new("Top".into());
+    let ring = insert(&mut document, round(60.0, 5.0), "Ring", Pose::IDENTITY);
+    let sun = insert(&mut document, round(10.0, 5.0), "Sun", Pose::IDENTITY);
+    let carrier = insert(&mut document, round(40.0, 2.0), "Carrier", Pose::IDENTITY);
+    fix(&mut document, &ring);
+    document.regenerate();
+    let axis = |name: &Name| MateReference::Base {
+        path: OccurrencePath::top(name.clone()),
+        base: BaseGeometry::Axis(BaseAxis::Z),
+    };
+    let plane = |name: &Name| MateReference::Base {
+        path: OccurrencePath::top(name.clone()),
+        base: BaseGeometry::Plane(BasePlane::Top),
+    };
+    let on_axis_and_plane = |document: &mut AssemblyDocument, name: &Name, about: &Name| {
+        add(document, |_| MateKind::Concentric {
+            a: axis(name),
+            b: axis(about),
+        });
+        add(document, |_| MateKind::Coincident {
+            a: plane(name),
+            b: plane(&ring),
+        });
+    };
+    on_axis_and_plane(&mut document, &sun, &ring);
+    on_axis_and_plane(&mut document, &carrier, &ring);
+    for k in 0..3 {
+        let angle = TAU * f64::from(k) / 3.0;
+        let at = Pose::translation(Vec3::new(30.0 * cos(angle), 30.0 * sin(angle), 0.0));
+        let pin = insert(&mut document, round(2.0, 10.0), "Pin", at);
+        let planet = insert(&mut document, round(20.0, 5.0), "Planet", at);
+        document.regenerate();
+        add(&mut document, |_| MateKind::Lock {
+            a: axis(&pin),
+            b: axis(&carrier),
+            relative: Pose::IDENTITY,
+        });
+        on_axis_and_plane(&mut document, &planet, &pin);
+        for (a, b, ratio, reverse) in [(&sun, &planet, 2.0, false), (&planet, &ring, 2.5, true)] {
+            add(&mut document, |_| MateKind::Gear {
+                a: axis(a),
+                b: axis(b),
+                ratio,
+                reverse,
+            });
+        }
+    }
+    assert!(errors(&document).is_empty(), "{:?}", errors(&document));
+    let solution = document.mate_solution(document.root()).expect("solved");
+    assert_eq!(component_state(solution, &carrier), ComponentState::Free(1));
+    let step = 3.0_f64.to_radians();
+    for k in 1..=40 {
+        let angle = step * f64::from(k);
+        let ((), record) = Trace::record(TraceLevel::Spans, "Step 1".to_string(), monotonic_clock, || {
+            document.move_by_mates(&sun, about_z(angle, Vec3::ZERO)).expect("moved");
+            document.regenerate();
+        });
+        assert!(errors(&document).is_empty(), "step {k}: {:?}", errors(&document));
+        let steps = record.expect("recorded").counters.get(Counter::GaussNewtonSteps);
+        assert!(steps <= PLANETARY_STEPS, "step {k}: {steps} steps of Gauss-Newton");
+        // The sun is pulled to its pose by the weight of a drag, so the others hold it back by about 10⁻⁴ of a step.
+        let (turned, followed) = (turn(&document, &sun), turn(&document, &carrier));
+        assert!((turned - angle).abs() < 1e-3 * step, "step {k}: the sun at {turned}");
+        assert!(
+            (followed - turned / 6.0).abs() < 1e-9,
+            "step {k}: the carrier at {followed}"
+        );
     }
 }
 

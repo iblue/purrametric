@@ -310,7 +310,7 @@ impl AssemblyDocument {
             if c.fixed || c.suppressed || request.known.contains(&c.name) {
                 continue;
             }
-            let bounds = self.occurrence_box(c.definition, &Transform::IDENTITY);
+            let bounds = self.definition_box(c.definition);
             let (centre, lever) = lever_of(&bounds);
             unknowns.push(Unknown {
                 stored: c.pose,
@@ -867,7 +867,7 @@ impl AssemblyDocument {
             .expect("a path that walks starts at a member");
         // From the occurrence's definition into the member's coordinates: the pose less the member's own.
         let inner = pose.motion().then(members[member].pose.inverse().motion());
-        let (_, lever) = lever_of(&self.occurrence_box(definition, &Transform::IDENTITY));
+        let (_, lever) = lever_of(&self.definition_box(definition));
         let (element, face) = match reference {
             MateReference::Assembly(_) => unreachable!("handled above"),
             MateReference::Base { .. } if reduce == Reduce::Whole => (Some(MateElement::whole()), false),

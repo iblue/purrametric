@@ -434,6 +434,21 @@ impl AssemblyDocument {
                 }),
         }
     }
+
+    /// The box of the definition `id` in its own coordinates: [`AssemblyDocument::occurrence_box`] without a motion.
+    ///
+    /// # Preconditions
+    /// As for [`AssemblyDocument::occurrence_box`].
+    ///
+    /// # Cost
+    /// For a part that of its bodies once per build ([`crate::Built`]), then O(1); for an assembly that of
+    /// [`AssemblyDocument::occurrence_box`].
+    pub(crate) fn definition_box(&self, id: DefinitionId) -> Box3 {
+        match self.built(id) {
+            Some(built) => built.bounds(),
+            None => self.occurrence_box(id, &Transform::IDENTITY),
+        }
+    }
 }
 
 /// The box of the bodies of `state` placed by `motion`.
