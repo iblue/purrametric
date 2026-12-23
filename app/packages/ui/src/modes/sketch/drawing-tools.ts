@@ -116,8 +116,9 @@ function startPosition(start: LineStart): SketchPosition {
 
 /**
  * The relations of a new line that its end snap implies: of how it lies from its start (`HorizontalLine`, `VerticalLine`,
- * in a 3D sketch `DepthLine`, `Parallel`, `Perpendicular`, `Tangent`), and of what its end is on (`Tangent` at a tangent point; at a foot
- * `Perpendicular`, or on a circle or arc its centre on the line, which runs through it).
+ * in a 3D sketch `DepthLine`, `Parallel`, `Perpendicular`, `Tangent`), and of what its end is on (`Tangent` at a tangent
+ * point; at a foot `Perpendicular`, or on a circle or arc its centre on the line, which runs through it); each with the
+ * object as found on its turn.
  */
 function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatch): void {
   const constrain = (constraint: OpConstraint) => batch.add({ type: 'addConstraint', constraint });
@@ -133,10 +134,10 @@ function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatc
       break;
     case 'parallel':
     case 'perpendicular':
-      constrain({ type: inference.kind, lineA: line, lineB: named(inference.curve) });
+      constrain({ type: inference.kind, lineA: line, lineB: turned(named(inference.curve), inference.turn) });
       break;
     case 'tangent':
-      constrain({ type: 'tangent', curveA: line, curveB: named(inference.curve) });
+      constrain({ type: 'tangent', curveA: line, curveB: turned(named(inference.curve), inference.turn) });
       break;
     case 'angle':
     case undefined:
@@ -145,17 +146,17 @@ function lineRelations(line: Ref, { inference, target }: Snap, batch: SketchBatc
   if (target.kind !== 'offered') {
     return;
   }
-  const { offered } = target;
+  const { offered, turn } = target;
   if (offered.type === 'tangent') {
-    constrain({ type: 'tangent', curveA: line, curveB: named(offered.curve) });
+    constrain({ type: 'tangent', curveA: line, curveB: turned(named(offered.curve), turn) });
   } else if (offered.type === 'foot' && offered.round) {
     constrain({
       type: 'pointOnCurve',
-      point: { type: 'pointOf', curve: offered.curve, role: 'center' },
+      point: turned({ type: 'pointOf', curve: offered.curve, role: 'center' }, turn),
       curve: line,
     });
   } else if (offered.type === 'foot') {
-    constrain({ type: 'perpendicular', lineA: line, lineB: named(offered.curve) });
+    constrain({ type: 'perpendicular', lineA: line, lineB: turned(named(offered.curve), turn) });
   }
 }
 
@@ -299,13 +300,11 @@ function addShape(batch: SketchBatch, shape: OpShape, context: ToolContext): Ref
   return batch.add({ type: 'addShape', shape, construction: context.construction });
 }
 
-/** Keeps a point a click snapped to on the curve drawn through it: `PointOnCurve`. */
-function onCurve(snapped: Snap, curve: Ref, batch: SketchBatch): void {
-  if (snapped.target.kind === 'point') {
-    batch.add({
-      type: 'addConstraint',
-      constraint: { type: 'pointOnCurve', point: named(snapped.target.point), curve },
-    });
+/** Keeps a point a click snapped to, as found on its turn, on the curve drawn through it: `PointOnCurve`. */
+function onCurve({ target }: Snap, curve: Ref, batch: SketchBatch): void {
+  if (target.kind === 'point') {
+    const point = turned(named(target.point), target.turn);
+    batch.add({ type: 'addConstraint', constraint: { type: 'pointOnCurve', point, curve } });
   }
 }
 

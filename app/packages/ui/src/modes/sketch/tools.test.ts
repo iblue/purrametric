@@ -1880,6 +1880,37 @@ describe('the tools on the turns of a Surface Sketch', () => {
     ]);
   });
 
+  it('relates a new line to the copies of what it follows and of what it ends on', () => {
+    // The line comes after its two points, and after the relation of its end where that is on a curve.
+    const [line, lineToCurve] = [created(2), created(3)];
+    const [copyOfLine, copyOfCircle] = [turned(named(4), 1), turned(named(6), 1)];
+    expect(constraintsOf(lineTo(free(45, 9, { kind: 'parallel', curve: 4, turn: 1 })))).toEqual([
+      { type: 'parallel', lineA: line, lineB: copyOfLine },
+    ]);
+    expect(constraintsOf(lineTo(free(45, 9, { kind: 'tangent', curve: 6, turn: 1 })))).toEqual([
+      { type: 'tangent', curveA: line, curveB: copyOfCircle },
+    ]);
+    const endingOn = (kind: SnapKindView) => constraintsOf(lineTo(snapped(45, 5, offered(kind, 1)))).slice(1);
+    expect(endingOn({ type: 'tangent', curve: 6 })).toEqual([
+      { type: 'tangent', curveA: lineToCurve, curveB: copyOfCircle },
+    ]);
+    expect(endingOn({ type: 'foot', curve: 4, round: false })).toEqual([
+      { type: 'perpendicular', lineA: lineToCurve, lineB: copyOfLine },
+    ]);
+    const center = turned({ type: 'pointOf', curve: 6, role: 'center' }, 1);
+    expect(endingOn({ type: 'foot', curve: 6, round: true })).toEqual([
+      { type: 'pointOnCurve', point: center, curve: lineToCurve },
+    ]);
+  });
+
+  it('draws a circle through the copy of a point it is clicked on', () => {
+    const through = snapped(50, 0, { kind: 'point', point: 2, turn: 1 });
+    const drawn = run(CIRCLE_TOOL, [event('down', free(45, 9)), event('down', through)], surfaceContext());
+    expect(constraintsOf(batch(drawn.effects))).toEqual([
+      { type: 'pointOnCurve', point: turned(named(2), 1), curve: created(1) },
+    ]);
+  });
+
   it('drags a point found on another turn by moving the point itself by as much', () => {
     const { effects } = run(
       SELECT_TOOL,
