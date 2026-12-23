@@ -105,7 +105,7 @@ import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
-import { isTopologyOf, sketchProfile } from './views';
+import { isTopologyOf, sketchProfile, viewObjects } from './views';
 import { keptFlat, type OpenFlat } from './surface-sketch';
 import {
   ALL_KINDS,
@@ -1313,8 +1313,24 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /**
+   * Takes the open sketch as the kernel sent it. Where its history changed, what the sketch and the model before it no
+   * longer hold, e.g. a deleted relation, is neither selected nor hovered any more.
+   */
   const setSketch = (sketch: Revived<SketchView>) => {
-    store.setState({ sketch });
+    store.setState(({ sketch: before, selection, hover, views }) => {
+      if (before === null || before.revision === sketch.revision || (selection.length === 0 && hover === null)) {
+        return { sketch };
+      }
+      const objects = [sketch.points, sketch.entities, sketch.constraints, sketch.derivations].flat();
+      const names = new Set(objects.map(({ name }) => name));
+      const held = (name: NameId) => names.has(name) || viewObjects(views.Base).has(name);
+      return {
+        sketch,
+        selection: selection.every(held) ? selection : selection.filter(held),
+        hover: hover !== null && held(hover) ? hover : null,
+      };
+    });
   };
 
   /** Sends a request on the open sketch and takes the sketch of its reply. */

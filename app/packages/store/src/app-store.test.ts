@@ -723,6 +723,45 @@ describe('createApp', () => {
     expect(line).toEqual({ type: 'created', op: 2, index: 0 });
   });
 
+  it('keeps selected and hovered what the sketch and the model before it hold after a change of its history', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const { sketch } = kernel;
+    if (sketch === null) {
+      throw new Error('the kernel opened the sketch');
+    }
+    const [POINT, RELATION, PLANE] = [60, 70, 80];
+    const full: SketchView = {
+      ...sketch,
+      revision: 1,
+      points: [...sketch.points, { name: POINT, position: [1, 2, 0], defined: true, derivation: null, copy: null }],
+      constraints: [{ name: RELATION, constraint: { type: 'fix', point: POINT }, dimension: null }],
+    };
+    const answerWith = (answered: SketchView) =>
+      transport.setScript(() => ({
+        kind: 'ok',
+        body: {
+          type: 'sketch',
+          sketch: answered,
+          views: [{ ...emptyView('Base'), planes: [{ name: PLANE, frame: FRAME }] }],
+        },
+      }));
+    answerWith(full);
+    await app.actions.editSketch([]);
+    app.actions.select([POINT, RELATION, PLANE]);
+    app.actions.setHover(RELATION);
+    // A preview without the relation takes nothing from the selection: the history still has it.
+    answerWith({ ...full, constraints: [] });
+    await app.actions.previewSketch([]);
+    expect(app.store.getState()).toMatchObject({ selection: [POINT, RELATION, PLANE], hover: RELATION });
+    answerWith({ ...full, revision: 2, constraints: [] });
+    await app.actions.editSketch([]);
+    expect(app.store.getState()).toMatchObject({ selection: [POINT, PLANE], hover: null });
+    answerWith({ ...full, revision: 3, points: sketch.points, constraints: [] });
+    await app.actions.undoSketch();
+    expect(app.store.getState().selection).toEqual([PLANE]);
+  });
+
   it('counts the changes of the sketch that wait for their answer, answered or refused, and no preview', async () => {
     const { app, kernel } = await started();
     await openNewSketch(app);
