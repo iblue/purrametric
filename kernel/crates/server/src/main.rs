@@ -113,12 +113,20 @@ fn main() {
     ));
     let sessions = Sessions::new(Arc::new(sink));
     std::thread::scope(|scope| {
+        // The threads of the requests under way. Each is joined once it has ended, none is left to end on its own (as the
+        // helpers of `pm_trace`): the C library of Linux reads the memory of a thread whose handle is dropped while the
+        // thread may give it back.
+        let mut answering: Vec<std::thread::ScopedJoinHandle<'_, ()>> = Vec::new();
         for request in server.incoming_requests() {
+            for ended in answering.extract_if(.., |thread| thread.is_finished()) {
+                ended.join().expect("a request that panics is answered as such");
+            }
             let sessions = &sessions;
             // A thread the system refuses drops its request, which closes the connection: that request finds the
             // kernel unreachable, and the server goes on with the next.
-            if let Err(error) = std::thread::Builder::new().spawn_scoped(scope, move || answer(sessions, request)) {
-                log(format_args!("cannot start a thread for a request: {error}"));
+            match std::thread::Builder::new().spawn_scoped(scope, move || answer(sessions, request)) {
+                Ok(thread) => answering.push(thread),
+                Err(error) => log(format_args!("cannot start a thread for a request: {error}")),
             }
         }
     });
