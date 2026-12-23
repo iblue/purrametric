@@ -34,7 +34,7 @@ fn a_rectangle_bounds_one_region() {
     assert_eq!(r.loops.len(), 1);
     assert_eq!(r.loops[0].segments.len(), 4);
     assert_eq!(r.loops[0].corners.len(), 4);
-    assert!((r.loops[0].signed_area() - 50.0).abs() < 1e-9);
+    assert!((r.loops[0].signed_area().expect("converges") - 50.0).abs() < 1e-9);
     assert_eq!(
         r.name.to_text(),
         "Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / \
@@ -86,7 +86,7 @@ fn a_circle_bounds_a_disc_without_corners() {
     let lane = &regions[0].loops[0];
     assert_eq!(lane.segments.len(), 1);
     assert!(lane.corners.is_empty());
-    assert!((lane.signed_area() - 9.0 * PI).abs() < 1e-9);
+    assert!((lane.signed_area().expect("converges") - 9.0 * PI).abs() < 1e-9);
 }
 
 #[test]
@@ -99,13 +99,13 @@ fn a_circle_in_a_rectangle_is_a_hole() {
     let ring = regions.iter().find(|r| r.loops.len() == 2).expect("a ring");
     assert!(bounds(ring).contains(&("Sketch 1 / Circle 1".to_string(), RegionSide::Right)));
     assert_eq!(bounds(ring).len(), 5);
-    assert!(ring.loops[1].signed_area() < 0.0);
+    assert!(ring.loops[1].signed_area().expect("converges") < 0.0);
     let disc = regions.iter().find(|r| r.loops.len() == 1).expect("a disc");
     assert_eq!(
         bounds(disc),
         vec![("Sketch 1 / Circle 1".to_string(), RegionSide::Left)]
     );
-    let total: f64 = ring.loops.iter().map(|l| l.signed_area()).sum();
+    let total: f64 = ring.loops.iter().map(|l| l.signed_area().expect("converges")).sum();
     assert!((total - (60.0 - 4.0 * PI)).abs() < 1e-9);
 }
 
@@ -124,7 +124,10 @@ fn a_line_through_a_circle_gives_two_halves() {
         circle.clone()
     ]));
     assert!(sides.contains(&vec![("Sketch 1 / Line 1".to_string(), RegionSide::Right), circle]));
-    let total: f64 = regions.iter().map(|r| r.loops[0].signed_area()).sum();
+    let total: f64 = regions
+        .iter()
+        .map(|r| r.loops[0].signed_area().expect("converges"))
+        .sum();
     assert!((total - 4.0 * PI).abs() < 1e-9);
     assert!(regions.iter().all(|r| r.loops[0].segments.len() == 2));
 }
@@ -139,7 +142,7 @@ fn touching_circles_give_two_discs() {
     for r in &regions {
         assert_eq!(r.loops.len(), 1);
         assert_eq!(r.bounds.len(), 1);
-        assert!((r.loops[0].signed_area() - PI).abs() < 1e-9);
+        assert!((r.loops[0].signed_area().expect("converges") - PI).abs() < 1e-9);
     }
     // A circle inside another touching it: the inner disc and the crescent.
     let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
@@ -148,7 +151,7 @@ fn touching_circles_give_two_discs() {
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 2);
     let crescent = regions.iter().find(|r| r.bounds.len() == 2).expect("a crescent");
-    assert!((crescent.loops[0].signed_area() - 3.0 * PI).abs() < 1e-9);
+    assert!((crescent.loops[0].signed_area().expect("converges") - 3.0 * PI).abs() < 1e-9);
 }
 
 /// The regions of the pentagon (0, 0), (8, 0), (10, 3), (8, 6), (0, 6) with a circle of radius 2 around `center`
@@ -169,8 +172,8 @@ fn pentagon_with_circle(center: (f64, f64)) -> (f64, f64) {
         .expect("the pentagon with a hole");
     let disc = regions.iter().find(|r| r.loops.len() == 1).expect("the disc");
     (
-        ring.loops.iter().map(|l| l.signed_area()).sum(),
-        disc.loops[0].signed_area(),
+        ring.loops.iter().map(|l| l.signed_area().expect("converges")).sum(),
+        disc.loops[0].signed_area().expect("converges"),
     )
 }
 
@@ -285,7 +288,7 @@ fn neighbouring_regions_merge_into_one_profile() {
     let lane = &profiles[0].loops[0];
     assert_eq!(lane.segments.len(), 1);
     assert!(lane.corners.is_empty());
-    assert!((lane.signed_area() - 4.0 * PI).abs() < 1e-9);
+    assert!((lane.signed_area().expect("converges") - 4.0 * PI).abs() < 1e-9);
     let one = s.profiles(&names[..1]).expect("profiles");
     assert_eq!(one[0].loops[0].segments.len(), 2);
     let other = Name::numbered(None, pm_naming::Token::Extrude, 1);
@@ -304,7 +307,7 @@ fn a_halved_rectangle_is_one_profile_with_four_corners() {
     let lane = &profiles[0].loops[0];
     assert_eq!(lane.segments.len(), 4);
     assert_eq!(lane.corners[0], Vec3::ZERO);
-    assert!((lane.signed_area() - 60.0).abs() < 1e-9);
+    assert!((lane.signed_area().expect("converges") - 60.0).abs() < 1e-9);
 }
 
 #[test]
@@ -336,7 +339,11 @@ fn trimming_the_overhangs_of_a_line_keeps_the_halves() {
     );
     let regions = trimmed.expect("trims").regions().expect("regions");
     assert_eq!(regions.len(), 2);
-    assert!(regions.iter().all(|r| (r.loops[0].signed_area() - 25.0).abs() < 1e-6));
+    assert!(
+        regions
+            .iter()
+            .all(|r| (r.loops[0].signed_area().expect("converges") - 25.0).abs() < 1e-6)
+    );
 }
 
 /// The chord of the sampling for the meshes of the tests, in mm: coarse enough for few points.
@@ -404,7 +411,7 @@ fn a_circle_touching_two_sides_meshes_every_region_although_it_crosses_them_with
     assert_eq!(regions.len(), 3);
     for region in &regions {
         let (points, triangles) = region.mesh(MESH_CHORD, MESH_ANGLE);
-        let area: f64 = region.loops.iter().map(|l| l.signed_area()).sum();
+        let area: f64 = region.loops.iter().map(|l| l.signed_area().expect("converges")).sum();
         // The chords cut off at most the chord along the boundary, here shorter than 300.
         let sampled = mesh_area(&points, &triangles);
         assert!((sampled - area).abs() <= MESH_CHORD * 300.0, "{sampled} {area}");
@@ -560,7 +567,7 @@ fn an_arc_on_a_circle_across_its_start_is_one_edge_with_it() {
             "offset {offset}"
         );
         assert!(
-            (regions[0].loops[0].signed_area() - 4.0 * PI).abs() < 1e-5,
+            (regions[0].loops[0].signed_area().expect("converges") - 4.0 * PI).abs() < 1e-5,
             "offset {offset}"
         );
     }
@@ -633,12 +640,16 @@ fn a_short_line_tangent_to_two_touching_arcs_lies_on_both() {
     line(&mut s, corner, top);
     let regions = s.regions().expect("regions");
     assert_eq!(regions.len(), 1);
-    let area: f64 = regions[0].loops.iter().map(|l| l.signed_area()).sum();
+    let area: f64 = regions[0]
+        .loops
+        .iter()
+        .map(|l| l.signed_area().expect("converges"))
+        .sum();
     assert!((area - 0.5).abs() < 1e-4, "area {area}");
     let profiles = s.profiles(&[regions[0].name.clone()]).expect("profiles");
     assert_eq!(profiles.len(), 1);
     assert_eq!(profiles[0].loops.len(), 1);
-    assert!((profiles[0].loops[0].signed_area() - 0.5).abs() < 1e-4);
+    assert!((profiles[0].loops[0].signed_area().expect("converges") - 0.5).abs() < 1e-4);
 }
 
 #[test]

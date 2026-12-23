@@ -40,6 +40,7 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'g3':
     case 'concentric':
     case 'equalLength':
+    case 'equalDistance':
     case 'equalRadius':
     case 'midpoint':
     case 'symmetric':
@@ -133,4 +134,12 @@ export function strainLegendMark(locale: Locale, quantity: StrainQuantity, large
   return translate(locale, `strain.largest.${quantity}`, {
     value: displayValue(quantity === 'length' ? 'percent' : 'angle', largest),
   });
+}
+
+/**
+ * What the UI calls a constraint: the name of its kind with its own `name`, which tells it from others of the kind, e.g.
+ * `Tangent Constraint 2`.
+ */
+export function constraintLabel(locale: Locale, constraint: ViewConstraint, name: string): string {
+  return translate(locale, 'sketch.constraintNamed', { kind: translate(locale, constraintKindKey(constraint)), name });
 }

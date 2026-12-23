@@ -985,3 +985,60 @@ fn an_object_on_another_turn_by_its_name_is_refused_where_it_has_none() {
     );
     assert_eq!(sketch.original_of(&unknown), None);
 }
+
+#[test]
+fn entities_are_mirrored_at_the_copy_of_a_line_on_another_turn_and_follow_through_it() {
+    // A source left of the axis x = 3, and a ring, whose line runs from its point to the copy of it one turn on.
+    let line = |start, end| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity { start, end }),
+        construction: false,
+    };
+    let point = |x: f64, y: f64| SketchEdit::AddPoint {
+        position: Vec3::new(x, y, 0.0),
+    };
+    let (sketch, names) = on(Mantle::of(1.0))
+        .edit(&[
+            point(3.0, -1.0),
+            point(3.0, 4.0),
+            line(created(0), created(1)),
+            point(1.0, 1.0),
+            point(2.0, 1.5),
+            line(created(3), created(4)),
+            point(0.5, 2.5),
+            line(created(6), on_turn(created(6), 1)),
+        ])
+        .expect("solves");
+    let [axis, source, ring] = [2, 5, 7].map(|k: usize| named(&names[k][0]));
+    let (after, made) = sketch
+        .edit(&[SketchEdit::Mirror {
+            entities: vec![source, ring],
+            line: on_turn(axis, 1),
+        }])
+        .expect("both have an image");
+    let ends = |s: &Sketch, line: &Name| {
+        let EntityGeometry::Line(l) = &s.entity(s.entity_id(line).expect("a line")).geometry else {
+            panic!("a line");
+        };
+        [at(s, l.start), at(s, l.end)]
+    };
+    let check = |s: &Sketch| {
+        for (source, image) in [(&names[5][0], &made[0][0]), (&names[7][0], &made[0][1])] {
+            for (p, q) in ends(s, source).into_iter().zip(ends(s, image)) {
+                assert!(
+                    (q - Vec2::new(2.0 * (3.0 + TAU) - p.x, p.y)).length() < NEAR,
+                    "{p:?} against {q:?}"
+                );
+            }
+        }
+    };
+    check(&after);
+    // The points of the axis stay where they are, the source is dragged.
+    let held = [0, 1].map(|k: usize| SketchEdit::AddConstraint {
+        constraint: Constraint::Geometric(GeometricConstraint::Fix {
+            point: named(&names[k][0]),
+        }),
+    });
+    let (held, _) = after.edit(&held).expect("solves");
+    let dragged = held.drag(&names[6][0], Vec3::new(0.8, 2.0, 0.0)).expect("drags");
+    check(&dragged);
+}

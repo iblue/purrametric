@@ -220,8 +220,9 @@ impl SweepFeature {
     /// [`FeatureError::Sketch`] if no profile or contour can be formed or the entities form no chain;
     /// [`FeatureError::Operation`] with the errors of the sweep along a path a
     /// valid feature can cause (every one but a profile that is no planar sheet and, for a solid, a twist that does
-    /// not close, see step 8) or of a boolean; [`ParameterError::SurfaceCrossesItself`] for a sheet that runs through
-    /// itself; those of the operation of a solid.
+    /// not close, see step 8) or of a boolean; [`ParameterError::PierceFailed`] for a curve of the path whose crossings
+    /// with the plane of the profile cannot be found; [`ParameterError::SurfaceCrossesItself`] for a sheet that runs
+    /// through itself; those of the operation of a solid.
     ///
     /// # Cost
     /// The profiles and the path of the sketches, per profile O(segments × segments of the path) objects; then the
@@ -519,7 +520,8 @@ impl SweepFeature {
     /// # Errors
     /// Those of [`SweepFeature::chosen_direction`]; [`FeatureError::Operation`]
     /// with the error of a segment that is no motion of the profile, on a closed path, whose frames are closed
-    /// ([`swept_path`]).
+    /// ([`swept_path`]); [`ParameterError::PierceFailed`] with the entity of a segment whose crossings with the plane
+    /// of the profile cannot be found.
     fn placed_path(
         &self,
         ctx: &mut Regeneration<'_>,
@@ -533,7 +535,9 @@ impl SweepFeature {
         let chosen = self.chosen_direction(ctx)?;
         let failure = |entities: &[Name], error: SweepError| path_failure(OperationKind::Sweep, error, entities);
         let sweep_path = swept_path(&path, &place, twist, chosen).map_err(|e| failure(&path.entities, e))?;
-        Ok(match crossing_of_profile(&sweep_path, frame, bounds) {
+        let crossing =
+            crossing_of_profile(&sweep_path, &path.entities, frame, bounds).map_err(FeatureError::Parameter)?;
+        Ok(match crossing {
             Some(crossing) => PlacedPath {
                 path: sweep_path,
                 entities: path.entities,
@@ -845,7 +849,8 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
 /// closes where `twist` makes whole turns.
 ///
 /// # Errors
-/// Those of [`SweepPath::new`] and [`SweepPath::frames_closed`]: a segment that is no motion of the profile.
+/// Those of [`SweepPath::new`] and [`SweepPath::frames_closed`]: a segment that is no motion of the profile;
+/// [`SweepError::UnsupportedPath`] for a segment whose length does not converge.
 fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<Vec3>) -> Result<SweepPath, SweepError> {
     let directions = path
         .directions
@@ -853,10 +858,10 @@ fn swept_path(path: &SketchPath, place: &Transform, twist: f64, chosen: Option<V
         .map(|n| n.map(|n| place.apply_vector(n)).or(chosen))
         .collect();
     let swept = SweepPath::new(path.chain.transformed(place), directions, 0.0)?;
-    let length = swept
-        .chain
-        .length()
-        .expect("a spine is an entity of a sketch or its fit, with its length in closed form or converging");
+    let mut length = 0.0;
+    for (segment, piece) in (0..).zip(swept.chain.pieces()) {
+        length += piece.length().map_err(|_| SweepError::UnsupportedPath(segment))?;
+    }
     SweepPath {
         twist: twist / length,
         ..swept
@@ -910,20 +915,30 @@ fn contours_box(contours: &[SketchContour]) -> Box3 {
         .fold(Box3::empty(), |bounds, c| bounds.union(&c.bounding_box()))
 }
 
-/// Where the profile in the plane `frame`, with the box `bounds` in the coordinates of its sketch, lies on `path`: the
-/// segment and the parameter of the crossing of the path with the plane nearest to the profile (see step 4 of
-/// [`SweepFeature::regenerate`]), or None for the start of the path if it lies in the plane and no crossing is nearer to
-/// the profile by more than the linear resolution. A path that starts in the plane may cross it again nearer to the
-/// profile (a circle crosses a plane through its centre twice, and its start has no meaning; an open path may start in
-/// the plane away from the profile and run through it at the profile): the crossing wins then, because the motion of a
-/// twist or of a curve that is no arc carries a profile only where it lies on the path.
+/// Where the profile in the plane `frame`, with the box `bounds` in the coordinates of its sketch, lies on `path`, whose
+/// segments are the entities `names`: the segment and the parameter of the crossing of the path with the plane nearest
+/// to the profile (see step 4 of [`SweepFeature::regenerate`]), or None for the start of the path if it lies in the
+/// plane and no crossing is nearer to the profile by more than the linear resolution. A path that starts in the plane
+/// may cross it again nearer to the profile (a circle crosses a plane through its centre twice, and its start has no
+/// meaning; an open path may start in the plane away from the profile and run through it at the profile): the crossing
+/// wins then, because the motion of a twist or of a curve that is no arc carries a profile only where it lies on the
+/// path.
 ///
 /// # Returns
 /// None if the path does not reach the plane, otherwise where the profile lies on it.
 ///
+/// # Errors
+/// [`ParameterError::PierceFailed`] with the first segment whose crossings with the plane cannot be found, by its name
+/// in `names`: one that is no line and no conic, which cross a plane in closed form.
+///
 /// # Cost
-/// O(segments of the path).
-fn crossing_of_profile(path: &SweepPath, frame: &Frame, bounds: &Box3) -> Option<Option<(usize, f64)>> {
+/// O(segments of the path) for lines and conics, an intersection of the curve with the plane per other segment.
+fn crossing_of_profile(
+    path: &SweepPath,
+    names: &[Name],
+    frame: &Frame,
+    bounds: &Box3,
+) -> Result<Option<Option<(usize, f64)>>, ParameterError> {
     let start = path.chain.pieces()[0].start();
     let height = (start - frame.origin()).dot(frame.z()).abs();
     // A distance is not negative: within the linear resolution the path starts on the plane of the profile.
@@ -937,7 +952,10 @@ fn crossing_of_profile(path: &SweepPath, frame: &Frame, bounds: &Box3) -> Option
         let crossings = s
             .curve
             .plane_crossings(s.t0, s.t1, frame, LINEAR_RESOLUTION)
-            .expect("the segments of a path are lines and conics, whose crossings are closed forms");
+            .map_err(|error| ParameterError::PierceFailed {
+                edge: names[k].clone(),
+                near: error.near(),
+            })?;
         for t in crossings {
             let distance = s.curve.eval(t).dist(centre);
             let nearer = nearest.is_none_or(|(.., best)| {
@@ -959,10 +977,9 @@ fn crossing_of_profile(path: &SweepPath, frame: &Frame, bounds: &Box3) -> Option
                 Comparison::Within | Comparison::Greater => false,
             }
         });
-        return Some(nearest.filter(|_| nearer).map(|(segment, t, _)| (segment, t)));
+        return Ok(Some(nearest.filter(|_| nearer).map(|(segment, t, _)| (segment, t))));
     }
-    let (segment, t, _) = nearest?;
-    Some(Some((segment, t)))
+    Ok(nearest.map(|(segment, t, _)| Some((segment, t))))
 }
 
 /// The path `path` in the coordinates of its sketch, carried into space by `place`, begun at its end nearest to the

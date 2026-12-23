@@ -1,0 +1,14 @@
+description = "The cut of the tube with a Face of the tub joins two places on the rim of that Face, 0.026 mm apart, along the rim and within the tolerance all the way: it is the rim. Kept beside it, the cut left two Loops that crossed."
+# Checked by the volumes of the tub (228427837.4138) and the tube (9251582.3041) and what the two share (2544485.8575),
+# each built on its own: together 235134933.8604, the kernel 235134933.8983, 2e-10 of the whole apart.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 40
+edges = 96
+vertices = 59
+genus = 0
+volume = 235134933.89831102
+area = 11565663.048170105
+centroid = [19.550548115688045, 10.140387003480026, 457.03629178278277]

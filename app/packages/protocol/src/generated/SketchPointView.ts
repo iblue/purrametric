@@ -19,9 +19,10 @@ position: [number, number, number],
  */
 defined: boolean, 
 /**
- * Separate coincident endpoint of an unbranched corner. A Sketch Fillet merges it with this Point.
+ * The separate end that lies on this one and forms an unbranched corner of two segments with it. A tool that cuts
+ * the corner (Sketch Fillet, Sketch Chamfer) merges the two.
  */
-filletPartner?: NameId, 
+cornerPartner?: NameId, 
 /**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */

@@ -172,6 +172,19 @@ function atDocument({ state }: CommandContext): boolean {
   return documentReady(state) && state.mode.kind === 'model';
 }
 
+/**
+ * Runs a command that belongs after what the user drew in the open sketch: at once, or, while clicks and keys made before
+ * it still wait for the kernel, once the tools took them (see `UiState.sketchInput`).
+ */
+function afterSketchInput(context: CommandContext, run: (context: CommandContext) => void): void {
+  const taken = context.ui.getState().sketchInput?.() ?? null;
+  if (taken === null) {
+    run(context);
+  } else {
+    void taken.then(() => run(context));
+  }
+}
+
 const FILE_COMMANDS: readonly Command[] = [
   command({
     id: 'newPart',
@@ -251,7 +264,10 @@ const FILE_COMMANDS: readonly Command[] = [
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canUndo(context.state) ??
       (atDocument(context) && canUndoDocument(context.state)),
-    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo()),
+    run: (context) =>
+      afterSketchInput(context, ({ app, state }) => {
+        void (MODE_HISTORY[state.mode.kind]?.undo(app) ?? app.actions.undo());
+      }),
   }),
   command({
     id: 'redo',
@@ -262,7 +278,10 @@ const FILE_COMMANDS: readonly Command[] = [
     enabled: (context) =>
       MODE_HISTORY[context.state.mode.kind]?.canRedo(context.state) ??
       (atDocument(context) && canRedoDocument(context.state)),
-    run: ({ app, state }) => void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo()),
+    run: (context) =>
+      afterSketchInput(context, ({ app, state }) => {
+        void (MODE_HISTORY[state.mode.kind]?.redo(app) ?? app.actions.redo());
+      }),
   }),
   command({
     id: 'bugReport',
@@ -405,7 +424,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
     label: 'command.finishSketch',
     tip: 'tip.finishSketch',
     enabled: inSketch,
-    run: ({ app }) => void app.actions.finishSketch(),
+    run: (context) => afterSketchInput(context, ({ app }) => void app.actions.finishSketch()),
   }),
   command({
     id: 'cancelSketch',
@@ -436,7 +455,9 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('insertSplinePoint', 'insertSplinePoint', 'tool.insertSplinePoint', 'tip.tool.insertSplinePoint'),
   toolCommand('extend', 'extend', 'tool.extend', 'tip.tool.extend'),
   toolCommand('fillet', 'sketchFillet', 'tool.fillet', 'tip.tool.fillet'),
+  toolCommand('chamfer', 'sketchChamfer', 'tool.chamfer', 'tip.tool.chamfer'),
   toolCommand('bridge', 'bridge', 'tool.bridge', 'tip.tool.bridge'),
+  toolCommand('mirror', 'sketchMirror', 'tool.mirror', 'tip.tool.mirror'),
   command({
     id: 'construction',
     icon: 'construction',
@@ -1210,7 +1231,8 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       id: 'modify',
       label: 'panel.modify',
       sections: [
-        ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.bridge', 'deleteSelection'],
+        ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.chamfer', 'tool.bridge', 'deleteSelection'],
+        ['tool.mirror'],
         ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
       ],
       promoted: ['tool.trim', 'tool.extend', 'tool.fillet'],

@@ -150,7 +150,8 @@ pub(crate) struct JoinedAreas {
 /// The areas are areas of one arrangement ([`crate::regions::Area`]), each given once.
 ///
 /// # Errors
-/// [`SketchError::IntersectionFailed`] where segments that begin at one corner cannot be ordered.
+/// [`SketchError::IntersectionFailed`] where segments that begin at one corner cannot be ordered;
+/// [`SketchError::Degenerate`] for a curve whose area does not converge.
 ///
 /// # Cost
 /// O(s²) comparisons for the s segments of the areas, O(s) for tracing and joining.
@@ -188,7 +189,10 @@ pub(crate) fn joined_areas(areas: &[&[SketchLoop]]) -> Result<Vec<JoinedAreas>, 
         }
         // A connected profile has exactly one outer contour, of positive area, and its holes have negative areas: the
         // loop of the largest signed area is the outer contour.
-        let areas: Vec<f64> = loops.iter().map(SketchLoop::signed_area).collect();
+        let areas = loops
+            .iter()
+            .map(SketchLoop::signed_area)
+            .collect::<Result<Vec<f64>, _>>()?;
         let outer = (1..loops.len()).fold(0, |best, k| {
             match compare_exact(
                 areas[k],
@@ -226,25 +230,20 @@ pub(crate) fn joined_areas(areas: &[&[SketchLoop]]) -> Result<Vec<JoinedAreas>, 
 /// linear resolution: a length within the linear resolution of it does not surely reach it, and fails as below it.
 ///
 /// # Errors
-/// [`SketchError::BelowMinimumSize`] with every entity a short segment lies on, sorted, each once.
+/// [`SketchError::BelowMinimumSize`] with every entity a short segment lies on, sorted, each once;
+/// [`SketchError::Degenerate`] for a curve whose length does not converge.
 ///
 /// # Cost
 /// A length per segment.
 pub(crate) fn below_minimum_size<'a>(segments: impl Iterator<Item = &'a SketchSegment>) -> Result<(), SketchError> {
     let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
-    let mut short: Vec<Name> = segments
-        .filter(|s| {
-            let length = s
-                .curve
-                .length(s.t0, s.t1)
-                .expect("lines and circles have their length in closed form");
-            match compare_with_tolerance(length, minimum, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            }
-        })
-        .flat_map(|s| s.entities().cloned())
-        .collect();
+    let mut short: Vec<Name> = Vec::new();
+    for segment in segments {
+        match compare_with_tolerance(segment.length()?, minimum, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => short.extend(segment.entities().cloned()),
+            Comparison::Greater => {}
+        }
+    }
     if short.is_empty() {
         return Ok(());
     }

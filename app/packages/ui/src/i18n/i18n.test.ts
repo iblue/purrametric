@@ -229,6 +229,16 @@ describe('the codes of a Surface Sketch', () => {
   });
 });
 
+describe('the codes of the mirror of a sketch', () => {
+  it('have a text in both languages, and an edge outside the sketch is told to be converted first', () => {
+    for (const locale of LOCALES) {
+      const dictionary = DICTIONARIES[locale];
+      expect(Object.hasOwn(dictionary, 'error.Sketch.NoImage')).toBe(true);
+      expect(dictionary['error.Sketch.SourceOutside']).toContain(dictionary['command.convertEntities']);
+    }
+  });
+});
+
 describe('the codes of a chamfer', () => {
   it('have a text in both languages', () => {
     const codes = [
@@ -705,6 +715,12 @@ describe('warningMessage', () => {
   });
 });
 
+/** The notice of a batch refused for `objects` that contradict each other, of which it would have made the object 7. */
+function contradiction(objects: readonly number[]) {
+  const error = { code: 'Sketch.Overconstrained', objects, numbers: [], position: null };
+  return { kind: 'requestFailed', error: { type: 'sketch', error }, unmade: [7] } as const;
+}
+
 describe('errorMessage', () => {
   it('says in which instance and seed feature an error of a copy arose, then words the error itself', () => {
     const error = {
@@ -811,6 +827,16 @@ describe('errorMessage', () => {
     expect(messageText(requestErrorMessage('de', { type: 'sessionLost' }, nameOf))).toBe(
       DICTIONARIES.de['requestError.sessionLost'],
     );
+  });
+
+  it('names a constraint the refused batch would have made as the new one, alone or against others', () => {
+    expect(messageText(noticeMessage('en', contradiction([7]), nameOf))).toBe(
+      'The sketch is over constrained: the new constraint contradicts what already holds.',
+    );
+    expect(messageText(noticeMessage('en', contradiction([3, 7]), nameOf))).toBe(
+      `The sketch is over constrained: ${nameOf(3)} and the new constraint contradict each other.`,
+    );
+    expect(messageText(noticeMessage('de', contradiction([7]), nameOf))).toContain('die neue Bedingung widerspricht');
   });
 
   it('writes the notices', () => {

@@ -11,8 +11,10 @@ import {
   entityPoints,
   framePlaneOf,
   framePlanesAsBase,
+  hasRelation,
   hasTwoEnds,
   isCurveEntity,
+  isFixed,
   isPlane,
   isSpline,
   legPairs,
@@ -36,6 +38,7 @@ import {
   SPATIAL_SKETCH,
   SURFACE_LOOKUP,
   TEST_LOOKUP,
+  TEST_OUTSIDE,
   TEST_SKETCH,
 } from './sketch.fixture';
 
@@ -341,27 +344,52 @@ describe('sharedEnd', () => {
 describe('outsideKind', () => {
   const BODIES = new Set([1]);
 
-  it('takes a vertex as a point, and a face, a construction plane and a construction curve as nothing', () => {
-    expect(outsideKind({ kind: 'vertex', bodies: BODIES })).toBe('point');
-    expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'plane' })).toBeNull();
-    expect(outsideKind({ kind: 'curve' })).toBeNull();
+  it('takes vertices and points of earlier sketches and of construction curves as points', () => {
+    expect(outsideKind({ kind: 'vertex', bodies: BODIES }, 'planar')).toBe('point');
+    expect(outsideKind({ kind: 'sketchPoint' }, 'planar')).toBe('point');
+    expect(outsideKind({ kind: 'curvePoint', curve: 1 }, 'spatial')).toBe('point');
   });
 
-  it('takes a point of an earlier sketch as a point, as a vertex', () => {
-    expect(outsideKind({ kind: 'sketchPoint' })).toBe('point');
+  it('takes a face, a construction plane and the pieces of curves and edges as nothing', () => {
+    expect(outsideKind({ kind: 'face', planar: true, bodies: BODIES }, 'planar')).toBeNull();
+    expect(outsideKind({ kind: 'plane' }, 'spatial')).toBeNull();
+    expect(outsideKind({ kind: 'sketchPiece', entity: 1 }, 'planar')).toBeNull();
+    expect(outsideKind({ kind: 'edgePiece', edge: 1 }, 'planar')).toBeNull();
   });
 
-  it('takes an edge or a curve of an earlier sketch by its curve', () => {
-    expect(outsideKind({ kind: 'edge', curve: 'line', bodies: BODIES })).toBe('line');
-    expect(outsideKind({ kind: 'edge', curve: 'circle', bodies: BODIES })).toBe('round');
-    expect(outsideKind({ kind: 'sketchCurve', curve: 'ellipse' })).toBe('ellipse');
+  it('takes an edge or a curve of an earlier sketch by its curve, one without an entity of its own as it is', () => {
+    const edge = { kind: 'edge', closed: false, bodies: BODIES } as const;
+    expect(outsideKind({ ...edge, curve: 'line' }, 'planar')).toBe('line');
+    expect(outsideKind({ ...edge, curve: 'circle' }, 'planar')).toBe('round');
+    expect(outsideKind({ kind: 'sketchCurve', curve: 'ellipse', closed: true }, 'planar')).toBe('ellipse');
+    expect(outsideKind({ ...edge, curve: 'nurbs' }, 'planar')).toBe('fixedCurve');
+    expect(outsideKind({ ...edge, curve: 'onSurface' }, 'planar')).toBe('fixedCurve');
+    expect(outsideKind({ kind: 'curve', closed: false }, 'planar')).toBe('fixedCurve');
+    expect(outsideKind({ kind: 'sketchCurve', curve: null, closed: false }, 'planar')).toBeNull();
   });
 
-  it('takes curves the sketch has no entity for, and curves of no known kind, as nothing', () => {
-    expect(outsideKind({ kind: 'edge', curve: 'nurbs', bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'edge', curve: 'onSurface', bodies: BODIES })).toBeNull();
-    expect(outsideKind({ kind: 'sketchCurve', curve: null })).toBeNull();
+  it('takes a closed circle and an ellipse as they are into a 3D sketch, an arc as an arc', () => {
+    const edge = { kind: 'edge', bodies: BODIES } as const;
+    expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'planar')).toBe('round');
+    expect(outsideKind({ ...edge, curve: 'circle', closed: true }, 'spatial')).toBe('fixedCurve');
+    expect(outsideKind({ ...edge, curve: 'circle', closed: false }, 'spatial')).toBe('round');
+    expect(outsideKind({ ...edge, curve: 'ellipse', closed: true }, 'spatial')).toBe('fixedCurve');
+  });
+});
+
+describe('isFixed', () => {
+  it('holds for the origin, the model before the sketch and what the sketch took from it', () => {
+    const derived = lookupSketch(
+      {
+        ...TEST_SKETCH,
+        points: TEST_SKETCH.points.map((point) => (point.name === 3 ? { ...point, derivation: 90 } : point)),
+        entities: TEST_SKETCH.entities.map((entity) => (entity.name === 4 ? { ...entity, derivation: 90 } : entity)),
+      },
+      TEST_OUTSIDE,
+    );
+    const names = [TEST_SKETCH.origin, MODEL.vertex, MODEL.line, 3, 4];
+    expect(names.map((name) => isFixed(name, derived))).toEqual(names.map(() => true));
+    expect([5, LINE_1].map((name) => isFixed(name, derived))).toEqual([false, false]);
   });
 });
 
@@ -427,6 +455,69 @@ describe('seenOf', () => {
     expect(seenOf(turned({ type: 'created', op: 0, index: 1 }, 1))).toBeNull();
     expect(seenOf({ type: 'pointOf', curve: 6, role: 'center' })).toBeNull();
     expect(seenOf({ type: 'pierce', curve: 6, near: 7 })).toBeNull();
+  });
+});
+
+/** The derivation `name` that takes the object `source` of the model into the sketch. */
+function taking(name: NameId, source: NameId) {
+  return { name, kind: { type: 'convert' }, sources: [source], construction: true, held: false } as const;
+}
+
+describe('hasRelation', () => {
+  // The test sketch with an edge, a circular edge and a vertex of the model taken in, and a copy one turn on.
+  const [point] = TEST_SKETCH.points;
+  const [line] = TEST_SKETCH.entities;
+  if (!point || !line) {
+    throw new Error('the test sketch has a point and a line');
+  }
+  const lookup = lookupSketch(
+    {
+      ...TEST_SKETCH,
+      points: [
+        ...TEST_SKETCH.points,
+        { ...point, name: 300, derivation: 90 },
+        { ...point, name: 303, copy: { of: 7, turn: 1 } },
+      ],
+      entities: [
+        ...TEST_SKETCH.entities,
+        { ...line, name: 301, derivation: 91 },
+        { ...line, name: 302, geometry: { type: 'circle', center: 7, radius: 3 }, derivation: 92 },
+      ],
+      derivations: [taking(90, MODEL.vertex), taking(91, MODEL.line), taking(92, MODEL.circle)],
+      constraints: [
+        ...TEST_SKETCH.constraints,
+        { name: 80, constraint: { type: 'pointOnCurve', point: 3, curve: 301 }, dimension: null },
+        { name: 81, constraint: { type: 'horizontalPoints', a: 5, b: 300 }, dimension: null },
+        { name: 82, constraint: { type: 'horizontalPoints', a: 5, b: 7 }, dimension: null },
+        { name: 83, constraint: { type: 'horizontalPoints', a: 5, b: 303 }, dimension: null },
+      ],
+    },
+    TEST_OUTSIDE,
+  );
+
+  it('finds a relation of the same kind on the same objects, whichever is named first', () => {
+    expect(hasRelation({ type: 'horizontalLine', line: named(LINE_1) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'verticalLine', line: named(LINE_1) }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: named(7) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(7), b: named(5) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(3), b: named(5) }, lookup)).toBe(false);
+  });
+
+  it('finds one with an object of the model by what the sketch took from it, and one with a copy on its turn', () => {
+    expect(hasRelation({ type: 'pointOnCurve', point: named(3), curve: named(MODEL.line) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'pointOnCurve', point: named(5), curve: named(MODEL.line) }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: named(MODEL.vertex) }, lookup)).toBe(true);
+    const center = { type: 'pointOf', curve: MODEL.circle, role: 'center' } as const;
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: center }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: turned(named(7), 1) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(3), b: turned(named(7), 1) }, lookup)).toBe(false);
+  });
+
+  it('finds none with what a batch creates, with what the sketch did not take, and no dimension', () => {
+    const created = { type: 'created', op: 0, index: 0 } as const;
+    expect(hasRelation({ type: 'horizontalLine', line: created }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'pointOnCurve', point: named(3), curve: named(MODEL.ellipse) }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'pointPointDistance', a: named(1), b: named(2), value: 10 }, lookup)).toBe(false);
   });
 });
 

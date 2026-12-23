@@ -4,8 +4,9 @@ use pm_geometric_algorithms::Polygon;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval};
 use pm_naming::Name;
-use pm_numerics::{Box3, LINEAR_RESOLUTION, Vec3};
+use pm_numerics::{Box3, CONSTRAINT_TARGET, LINEAR_RESOLUTION, Vec3};
 
+use crate::error::SketchError;
 use crate::order::{Departure, departure};
 
 /// A piece of an entity in a loop, and of every other entity lying on it: a stretch that several entities share is a
@@ -169,15 +170,39 @@ impl SketchSegment {
         departure(&self.curve, self.end_parameter(), self.reversed)
     }
 
-    /// ½ ∫ (x dy − y dx) over the segment in the direction of travel: the component z of [`Curve::area_vector`], z = 0
-    /// being the plane of the sketch.
-    pub(crate) fn area(&self) -> f64 {
+    /// 0.5 · ∫ (x dy − y dx) over the segment in the direction of travel, within `target` mm²: the component z of
+    /// [`GeometricAlgorithmsCurve::area_vector_over`], z = 0 being the plane of the sketch.
+    ///
+    /// # Preconditions
+    /// `target` > 0.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the entity where the integral of a curve without a closed form (a curve with
+    /// weights) does not converge.
+    ///
+    /// # Cost
+    /// A closed form for a line, a circle, an ellipse and a NURBS curve without weights, a quadrature otherwise.
+    fn area(&self, target: f64) -> Result<f64, SketchError> {
         let forward = self
             .curve
-            .area_vector(self.t0, self.t1)
-            .expect("the curves of a sketch are those of its entities, each with a closed form of its area")
+            .area_vector_over(self.t0, self.t1, target)
+            .map_err(|_| SketchError::Degenerate(self.entity.clone()))?
             .z;
-        if self.reversed { -forward } else { forward }
+        Ok(if self.reversed { -forward } else { forward })
+    }
+
+    /// The arc length of the segment.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the entity where the length of a curve without a closed form does not
+    /// converge.
+    ///
+    /// # Cost
+    /// That of [`CurveEval::length`].
+    pub(crate) fn length(&self) -> Result<f64, SketchError> {
+        self.curve
+            .length(self.t0, self.t1)
+            .map_err(|_| SketchError::Degenerate(self.entity.clone()))
     }
 }
 
@@ -246,20 +271,34 @@ impl SketchLoop {
         Polygon::closed(points, false)
     }
 
-    /// The signed area: positive if the loop runs counterclockwise seen from +z.
+    /// The signed area: positive if the loop runs counterclockwise seen from +z. The part of curves without a closed
+    /// form is integrated to the constraint target over the diagonal of the box of the loop, a hundredth of the width
+    /// below which an area has no sense.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] with the entity of a segment whose integral does not converge.
     ///
     /// # Cost
-    /// O(segments), closed forms.
-    pub fn signed_area(&self) -> f64 {
-        self.segments.iter().map(SketchSegment::area).sum()
+    /// O(segments): a closed form per line, circle, ellipse and NURBS curve without weights, a quadrature per other
+    /// segment.
+    pub fn signed_area(&self) -> Result<f64, SketchError> {
+        let size = self
+            .segments
+            .iter()
+            .fold(Box3::empty(), |bounds, s| bounds.union(&s.bounding_box()))
+            .diagonal();
+        let target = CONSTRAINT_TARGET * size / self.segments.len() as f64;
+        self.segments.iter().map(|segment| segment.area(target)).sum()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{PI, TAU};
+    use std::sync::Arc;
 
-    use pm_geometry::{Circle, Ellipse, Frame, Line};
+    use pm_geometry::{Circle, Ellipse, Frame, KnotVector, Line, NurbsCurve};
+    use pm_numerics::sqrt;
 
     use super::*;
     use crate::test_support::sketch_name;
@@ -313,7 +352,7 @@ mod tests {
             segments: (0..4).map(|i| line(p[i], p[(i + 1) % 4])).collect(),
             corners: p.to_vec(),
         };
-        assert!((square.signed_area() - 6.0).abs() < 1e-12);
+        assert!((square.signed_area().expect("converges") - 6.0).abs() < 1e-12);
         let reversed = SketchLoop {
             segments: square
                 .segments
@@ -325,7 +364,7 @@ mod tests {
                 .collect(),
             corners: Vec::new(),
         };
-        assert!((reversed.signed_area() + 6.0).abs() < 1e-12);
+        assert!((reversed.signed_area().expect("converges") + 6.0).abs() < 1e-12);
     }
 
     /// A quarter of the circle of radius 10 about the origin from (0, 10) clockwise to a hair past its quadrant point
@@ -366,16 +405,43 @@ mod tests {
         }
     }
 
+    /// The area of one segment, in closed form for these curves.
+    fn area(segment: &SketchSegment) -> f64 {
+        segment.area(1e-9).expect("a closed form")
+    }
+
+    #[test]
+    fn a_curve_with_weights_has_its_area_and_its_length_by_quadrature() {
+        // A quarter of a circle of radius 2 about the origin, exactly as a quadratic with the weight cos 45° in its
+        // middle, closed by its two radii: against the closed form of the circle, both ways round.
+        let (start, corner, end) = (Vec3::X * 2.0, Vec3::new(2.0, 2.0, 0.0), Vec3::Y * 2.0);
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("one span");
+        let weights = vec![1.0, sqrt(0.5), 1.0];
+        let arc = NurbsCurve::new(Arc::new(knots), vec![start, corner, end], weights).expect("regular");
+        let arc = segment(Curve::Nurbs(Arc::new(arc)), 0.0, 1.0, false);
+        assert!((arc.length().expect("converges") - PI).abs() < 1e-9);
+        let sector = SketchLoop {
+            segments: vec![arc, line(end, Vec3::ZERO), line(Vec3::ZERO, start)],
+            corners: vec![start, end, Vec3::ZERO],
+        };
+        assert!((sector.signed_area().expect("converges") - PI).abs() < 1e-7);
+        let back = SketchLoop {
+            segments: sector.segments.iter().rev().map(|s| s.clone().backwards()).collect(),
+            corners: Vec::new(),
+        };
+        assert!((back.signed_area().expect("converges") + PI).abs() < 1e-7);
+    }
+
     #[test]
     fn circles_and_ellipses_have_their_area_off_the_origin() {
         let frame = Frame::new(Vec3::new(3.0, -1.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
         let circle = segment(Curve::Circle(Circle::new(frame, 2.0)), 0.0, TAU, false);
-        assert!((circle.area() - 4.0 * PI).abs() < 1e-12);
+        assert!((area(&circle) - 4.0 * PI).abs() < 1e-12);
         let clockwise = Frame::new(Vec3::new(3.0, -1.0, 0.0), -Vec3::Z, Vec3::X).expect("not parallel");
         let circle = segment(Curve::Circle(Circle::new(clockwise, 2.0)), 0.0, TAU, false);
-        assert!((circle.area() + 4.0 * PI).abs() < 1e-12);
+        assert!((area(&circle) + 4.0 * PI).abs() < 1e-12);
         let ellipse = segment(Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0)), 0.0, TAU, true);
-        assert!((ellipse.area() + 3.0 * PI).abs() < 1e-12);
+        assert!((area(&ellipse) + 3.0 * PI).abs() < 1e-12);
         // A half disc: the arc and its chord.
         let half = SketchLoop {
             segments: vec![
@@ -384,6 +450,6 @@ mod tests {
             ],
             corners: Vec::new(),
         };
-        assert!((half.signed_area() - 2.0 * PI).abs() < 1e-12);
+        assert!((half.signed_area().expect("converges") - 2.0 * PI).abs() < 1e-12);
     }
 }

@@ -1,13 +1,16 @@
+import type { Revived, SketchView } from '@purrametric/protocol';
 import { type OverlayContext, REGION_FILL_CSS } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
-import { hoveredNames, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
+import { DIMENSION_COLORS } from './dimension-painter';
+import { hoveredNames, LABEL_OFFSET, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
 import { insidePolygon } from './projection';
 import { boxesOverlap } from './screen-index';
 import { translate } from '../../i18n/i18n';
 import { sketchLabels } from './labels';
-import { LAID_SQUARE, RATIO, RATIO_SKETCH, SURFACE_SKETCH, TEST_SKETCH } from './sketch.fixture';
+import type { ViewConstraint } from './sketch-model';
+import { LAID_SQUARE, LINE_1, RATIO, RATIO_SKETCH, SURFACE_SKETCH, TEST_SKETCH } from './sketch.fixture';
 import type { Snap, SnapTarget } from './snap';
 import { NO_PREVIEW } from './tools';
 import { Wrapping } from './wrap';
@@ -69,7 +72,9 @@ describe('paintSketch', () => {
       wrapped: null,
       shadows: 1,
     });
-    expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 3, y: 4 }, position: [3, 4, 0] }]);
+    expect(index.snapPoints).toEqual([
+      { offered, turn: 0, screen: { x: 3, y: 4 }, seen: [3, 4, 0], position: [3, 4, 0] },
+    ]);
   });
 
   it('indexes the middle of a curve off the plane where the curve has it, snapping to its image', () => {
@@ -93,7 +98,9 @@ describe('paintSketch', () => {
       wrapped: null,
       shadows: 1,
     });
-    expect(index.snapPoints).toEqual([{ offered, turn: 0, screen: { x: 10, y: 4 }, position: [3, 4, 0] }]);
+    expect(index.snapPoints).toEqual([
+      { offered, turn: 0, screen: { x: 10, y: 4 }, seen: [3, 4, 7], position: [3, 4, 0] },
+    ]);
   });
 
   it('draws every mark of a snap, and a grid, without failing', () => {
@@ -167,38 +174,141 @@ describe('paintSketch', () => {
     const index = indexOf([]);
     expect(index.points.map((point) => point.name)).toContain(3);
     expect(index.curves.map((curve) => curve.name)).toContain(4);
-    expect(index.labels.map((label) => label.constraint)).toEqual([13, 14]);
+    expect(index.labels.map((label) => label.constraint)).toEqual([14, 13]);
   });
 });
 
+/** The boxes of the labels of a sketch, in a view with `scale` pixels per millimetre. */
+function labelsOf(sketch: Revived<SketchView>, scale = 1) {
+  const overlay: OverlayContext = { ...OVERLAY, project: ([x, y]) => ({ x: x * scale, y: y * scale }) };
+  return paintSketch(overlay, {
+    sketch,
+    frame: sketch.frame,
+    selection: new Set(),
+    hover: null,
+    preview: NO_PREVIEW,
+    labels: LABELS,
+    originShown: true,
+    snapPoints: [],
+    snap: null,
+    grid: null,
+    workPlane: null,
+    facing: [0, 0, 1],
+    laid: null,
+    wrapped: null,
+    shadows: 1,
+  }).labels;
+}
+
+/** The places the badges of a constraint of the test sketch, changed by `change`, stand beside, in millimetres. */
+function placesOf(constraint: ViewConstraint, change: (sketch: Revived<SketchView>) => Revived<SketchView> = (s) => s) {
+  // Far enough apart that no badge makes way for another.
+  const scale = 100;
+  const constraints = [{ name: 80, constraint, dimension: null }];
+  return labelsOf({ ...change(TEST_SKETCH), constraints }, scale).map(({ box }) => [
+    ((box.left + box.right) / 2 - LABEL_OFFSET) / scale,
+    ((box.top + box.bottom) / 2 + LABEL_OFFSET) / scale,
+  ]);
+}
+
+/** Has the line 4 of the test sketch run from the end of the line 1000. */
+function joined(sketch: Revived<SketchView>): Revived<SketchView> {
+  return {
+    ...sketch,
+    entities: sketch.entities.map((entity) =>
+      entity.name === 4 ? { ...entity, geometry: { type: 'line', start: 2, end: 5 } } : entity,
+    ),
+  };
+}
+
+/** Has the test sketch take its point 3 and its line 4 from the model. */
+function fromModel(sketch: Revived<SketchView>): Revived<SketchView> {
+  return {
+    ...sketch,
+    points: sketch.points.map((point) => (point.name === 3 ? { ...point, derivation: 90 } : point)),
+    entities: sketch.entities.map((entity) => (entity.name === 4 ? { ...entity, derivation: 90 } : entity)),
+  };
+}
+
 describe('the labels of constraints', () => {
-  it('line up side by side where they would cover each other', () => {
-    const sketch = {
+  it('stand at the points a relation names, not between them and the curve', () => {
+    expect(placesOf({ type: 'pointOnCurve', point: 7, curve: 4 })).toEqual([[20, 0]]);
+    expect(placesOf({ type: 'midpoint', point: 7, curve: 4 })).toEqual([[20, 0]]);
+    expect(placesOf({ type: 'horizontalPoints', a: 2, b: 5 })).toEqual([
+      [10, 0],
+      [10, 5],
+    ]);
+  });
+
+  it('stand in the middle of the curves a relation names, or at the end they share where they meet there', () => {
+    expect(placesOf({ type: 'horizontalLine', line: 4 })).toEqual([[5, 5]]);
+    expect(placesOf({ type: 'parallel', lineA: LINE_1, lineB: 4 })).toEqual([
+      [5, 0],
+      [5, 5],
+    ]);
+    expect(placesOf({ type: 'perpendicular', lineA: LINE_1, lineB: 4 }, joined)).toEqual([[10, 0]]);
+    expect(placesOf({ type: 'equalLength', lineA: LINE_1, lineB: 4 }, joined)).toHaveLength(2);
+  });
+
+  it('stand in the middle of each of two equal distances, not at the point they share', () => {
+    expect(placesOf({ type: 'equalDistance', a: 1, b: 2, c: 1, d: 3 })).toEqual([
+      [5, 0],
+      [0, 2.5],
+    ]);
+  });
+
+  it('stand at what can move beside the origin and what was taken from the model', () => {
+    expect(placesOf({ type: 'verticalPoints', a: 7, b: TEST_SKETCH.origin })).toEqual([[20, 0]]);
+    expect(placesOf({ type: 'verticalPoints', a: 3, b: 5 }, fromModel)).toEqual([[10, 5]]);
+    expect(placesOf({ type: 'parallel', lineA: LINE_1, lineB: 4 }, fromModel)).toEqual([[5, 0]]);
+    // A relation of nothing that can move still shows.
+    expect(placesOf({ type: 'fix', point: 3 }, fromModel)).toEqual([[0, 5]]);
+  });
+
+  it('are drawn for a dimension a preview adds, in its colour, but are nothing to click on', () => {
+    const texts: { readonly text: string; readonly color: string }[] = [];
+    const context = silentContext({
+      measureText: () => ({ width: 0 }),
+      fillStyle: '',
+      fillText(this: { readonly fillStyle: string }, text: string) {
+        texts.push({ text, color: this.fillStyle });
+      },
+    });
+    const { labels } = paintSketch(
+      { ...OVERLAY, context },
+      {
+        // The horizontal constraint 13 and the distance 14 are those of the preview.
+        sketch: { ...TEST_SKETCH, previewed: [13, 14] },
+        frame: TEST_SKETCH.frame,
+        selection: new Set(),
+        hover: null,
+        preview: NO_PREVIEW,
+        labels: LABELS,
+        originShown: false,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+        laid: null,
+        wrapped: null,
+        shadows: 1,
+      },
+    );
+    expect(texts).toEqual([{ text: 'D', color: DIMENSION_COLORS.preview }]);
+    expect(labels).toEqual([]);
+  });
+
+  it('line up side by side where they would cover each other, and make way for a dimension', () => {
+    const labels = labelsOf({
       ...TEST_SKETCH,
       constraints: [
         ...TEST_SKETCH.constraints,
         { name: 15, constraint: { type: 'verticalLine', line: 1000 }, dimension: null },
         { name: 16, constraint: { type: 'fix', point: 1 }, dimension: null },
-      ] as const,
-    };
-    const { labels } = paintSketch(OVERLAY, {
-      sketch,
-      frame: sketch.frame,
-      selection: new Set(),
-      hover: null,
-      preview: NO_PREVIEW,
-      labels: LABELS,
-      originShown: true,
-      snapPoints: [],
-      snap: null,
-      grid: null,
-      workPlane: null,
-      facing: [0, 0, 1],
-      laid: null,
-      wrapped: null,
-      shadows: 1,
+      ],
     });
-    expect(labels.map((label) => label.constraint)).toEqual([13, 14, 15, 16]);
+    expect(labels.map((label) => label.constraint)).toEqual([14, 13, 15, 16]);
     for (const [i, a] of labels.entries()) {
       for (const b of labels.slice(i + 1)) {
         expect(boxesOverlap(a.box, b.box)).toBe(false);

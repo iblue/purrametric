@@ -9,15 +9,16 @@ use pm_naming::{EntityKind, Name, NameBody, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt};
 
 use crate::prelude::*;
-use crate::tests::{block, circle, extrude_with, face_reference, sketch_on};
+use crate::tests::{block, circle, convert, extrude_with, face_reference, sketch_on};
 use crate::{
     BasePlane, CURVATURE_SHAPE_MAX, CURVATURE_SHAPE_MIN, ControlPlace, DEFAULT_CURVATURE_SHAPE, EndCondition,
     ExtrudeExtent, Feature, FeatureError, FeatureParameter, FilletControl, FilletCrossSection, FilletFeature,
     FilletSet, OperationError, Overflow, ParameterError, ParameterGeometry, Part, PlaneChoice, ReferenceError,
     SizeKind, Transition,
 };
-use pm_geometry::{BallCurve, BallSize, BlendSection, Law, curvature_spring_ratio};
+use pm_geometry::{BallCurve, BallSize, BlendSection, Curve, Law, Surface, curvature_spring_ratio};
 use pm_operations::OverflowPolicy;
+use pm_sketch::EntityGeometry;
 
 /// The area (1 − π/4)·r² a blend of radius `r` takes from the cross section of a right-angled edge.
 fn spandrel(r: f64) -> f64 {
@@ -423,6 +424,97 @@ fn a_conic_fillet_takes_its_shoulder_from_rho_and_refuses_one_outside_the_open_r
             ),
             "{rho}: {:?}",
             failure.error
+        );
+    }
+}
+
+/// The block of 20 × 10 × 5 with one edge of its lid rounded by a conic of radius `radius` with its shoulder at `rho`,
+/// and the face at an end of that edge, which the conic bounds: the part, the index of the fillet and the face.
+fn block_with_a_conic_edge(radius: f64, rho: f64) -> (Part, usize, Reference) {
+    let mut part = block().part;
+    let edge = edge_reference(&part, 1, Token::End, Token::Side);
+    let name = part.new_feature_name(Token::Fillet);
+    let sets = vec![FilletSet {
+        targets: vec![edge],
+        size: radius,
+        controls: Vec::new(),
+    }];
+    let fillet = FilletFeature::new(name, sets, true).with_cross_section(FilletCrossSection::Conic { rho });
+    let at = part.insert(Feature::Fillet(fillet));
+    part.regenerate(at).expect("the fillet regenerates");
+    let state = part.state_after(at).expect("computed");
+    let face = state
+        .world()
+        .faces()
+        .iter()
+        .map(|(id, _)| state.world().face(id))
+        .find(|f| {
+            matches!(f.surface(), Surface::Plane(_))
+                && f.edges()
+                    .any(|e| matches!(e.curve(), Curve::Nurbs(n) if n.is_rational()))
+        })
+        .map(|f| f.name().clone())
+        .expect("a planar face at the end of the round, which a curve with weights bounds");
+    let face = Reference::new(state, face).expect("the face exists");
+    (part, at, face)
+}
+
+#[test]
+fn a_face_bounded_by_a_conic_edge_converts_into_a_region_with_its_area() {
+    // The end face of 10 × 5 less the corner between the two sides and the conic: of a triangle of legs r the conic
+    // with the shoulder at rho leaves the triangle less the segment between the conic and its chord.
+    let radius = 2.0;
+    for rho in [0.3, 0.5, 0.75] {
+        let (mut part, _, face) = block_with_a_conic_edge(radius, rho);
+        let at = sketch_on(&mut part, PlaneChoice::On(face.clone()), &[convert(vec![face], false)]);
+        let state = part.state_after(at).expect("computed");
+        let entry = state.sketches().last().expect("the sketch");
+        let conics = entry.sketch.entities().filter(
+            |(_, e)| matches!(&e.geometry, EntityGeometry::FixedCurve(f) if matches!(&*f.curve, Curve::Nurbs(n) if n.is_rational())),
+        );
+        assert_eq!(conics.count(), 1, "the conic comes as it is, with its weights");
+        assert_eq!(
+            entry.regions.len(),
+            1,
+            "rho {rho}: the outline of the face bounds one region"
+        );
+        // Against the face itself, whose area the analysis integrates over its surface.
+        let extruded = extrude_with(&mut part, at, ExtrudeExtent::OneSide(EndCondition::Blind(3.0)), false)
+            .expect("the region extrudes");
+        let state = part.state_after(extruded).expect("computed");
+        let prism = *state.bodies().last().expect("the prism");
+        let volume = state
+            .world()
+            .body(prism)
+            .mass_properties(LINEAR_RESOLUTION)
+            .expect("converges")
+            .volume;
+        // The weight of the middle control point, and the segment of the conic over its chord by Simpson's rule.
+        let weight = rho / (1.0 - rho);
+        let steps = 2000;
+        let part_of = |t: f64| {
+            let d = (1.0 - t) * (1.0 - t) + 2.0 * weight * t * (1.0 - t) + t * t;
+            weight * t * t / (d * d)
+        };
+        let h = 1.0 / f64::from(steps);
+        let sum: f64 = (0..=steps)
+            .map(|i| {
+                let factor = if i == 0 || i == steps {
+                    1.0
+                } else if i % 2 == 0 {
+                    2.0
+                } else {
+                    4.0
+                };
+                factor * part_of(f64::from(i) * h)
+            })
+            .sum();
+        let segment = radius * radius * sum * h / 3.0;
+        let expected = 50.0 - (radius * radius / 2.0 - segment);
+        assert!(
+            (volume - 3.0 * expected).abs() < 1e-6,
+            "rho {rho}: {volume} against {}",
+            3.0 * expected
         );
     }
 }

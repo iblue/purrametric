@@ -43,6 +43,7 @@ import type {
   BasePlaneLabels,
   CameraState,
   CreateViewer,
+  CurvePlace,
   DisplayStyle,
   EmphasisSet,
   Lighting,
@@ -90,7 +91,7 @@ import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { pickCage, pickCageBox } from './pick/cage-picking';
-import { faceAt, occlusion, pick } from './pick/picking';
+import { curveDepth, faceAt, occlusion, pick, type PickCamera } from './pick/picking';
 import { normalizedSection } from './scene/section';
 import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
@@ -531,8 +532,23 @@ class ViewerImpl implements Viewer {
 
   occluded(point: Vec3): boolean {
     const pose = this.currentPose();
+    return this.occlusionFrom({ pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) })(
+      point,
+    );
+  }
+
+  /** What `occluded` tells of points for a camera: nothing hides where the faces are not drawn. */
+  private occlusionFrom(camera: PickCamera): (point: Vec3) => boolean {
+    return this.displayStyle === 'wireframe'
+      ? () => false
+      : occlusion(this.scene.pickingGeometry(), camera, this.section);
+  }
+
+  curveDepth(name: NameId, place: CurvePlace): number | null {
+    const pose = this.currentPose();
     const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
-    return occlusion(this.scene.pickingGeometry(), camera, this.section)(point);
+    const facesHide = this.displayStyle !== 'wireframe';
+    return curveDepth(this.scene.pickingGeometry(), camera, this.section, facesHide, name, place);
   }
 
   setPickable(kinds: readonly PickKind[]): void {
@@ -1137,7 +1153,7 @@ class ViewerImpl implements Viewer {
     // Set up for the first painter that asks: most frames ask nothing, and the picked view may not be assembled.
     let hides: ((point: Vec3) => boolean) | null = null;
     const occluded = (point: Vec3): boolean => {
-      hides ??= occlusion(this.scene.pickingGeometry(), { pose, viewport: this.viewport, reach }, this.section);
+      hides ??= this.occlusionFrom({ pose, viewport: this.viewport, reach });
       return hides(point);
     };
     paintOverlay(

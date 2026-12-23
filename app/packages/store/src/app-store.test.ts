@@ -84,6 +84,11 @@ function wireMesh(face: number, edge: number): FaceMesh {
   };
 }
 
+/** The node of a name the open sketch gives to an object of a kind. */
+function ofSketch(id: number, kind: 'Constraint' | 'Line'): NameNode {
+  return { id, body: { type: 'numbered', owner: SKETCH_NAME, kind, number: id } };
+}
+
 /**
  * A kernel double with a part of sketch features and one sketch, enough for the flows of the store. Names count up
  * from 100 for the objects of the sketch.
@@ -723,6 +728,94 @@ describe('createApp', () => {
     expect(line).toEqual({ type: 'created', op: 2, index: 0 });
   });
 
+  it('tells the constraints a refused batch would have made from those the sketch holds', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const { sketch } = kernel;
+    if (sketch === null) {
+      throw new Error('the kernel opened the sketch');
+    }
+    const [HELD, NEW, LINE] = [70, 71, 72];
+    transport.setScript(() => ({
+      kind: 'ok',
+      body: {
+        type: 'sketch',
+        sketch: { ...sketch, constraints: [{ name: HELD, constraint: { type: 'fix', point: 50 }, dimension: null }] },
+        views: [],
+      },
+    }));
+    await app.actions.editSketch([]);
+    const error = {
+      type: 'sketch',
+      error: { code: 'Sketch.Overconstrained', objects: [HELD, NEW, LINE], numbers: [], position: null },
+    } as const;
+    transport.setScript(() => ({
+      kind: 'failed',
+      error: { ...error, error: { ...error.error, objects: [HELD, NEW, LINE], numbers: [] } },
+      names: [ofSketch(HELD, 'Constraint'), ofSketch(NEW, 'Constraint'), ofSketch(LINE, 'Line')],
+    }));
+    await app.actions.editSketch([]);
+    expect(app.store.getState().notices.at(-1)?.message).toEqual({ kind: 'requestFailed', error, unmade: [NEW] });
+  });
+
+  it('keeps selected and hovered what the sketch and the model before it hold after a change of its history', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const { sketch } = kernel;
+    if (sketch === null) {
+      throw new Error('the kernel opened the sketch');
+    }
+    const [POINT, RELATION, PLANE] = [60, 70, 80];
+    const full: SketchView = {
+      ...sketch,
+      revision: 1,
+      points: [...sketch.points, { name: POINT, position: [1, 2, 0], defined: true, derivation: null, copy: null }],
+      constraints: [{ name: RELATION, constraint: { type: 'fix', point: POINT }, dimension: null }],
+    };
+    const answerWith = (answered: SketchView) =>
+      transport.setScript(() => ({
+        kind: 'ok',
+        body: {
+          type: 'sketch',
+          sketch: answered,
+          views: [{ ...emptyView('Base'), planes: [{ name: PLANE, frame: FRAME }] }],
+        },
+      }));
+    answerWith(full);
+    await app.actions.editSketch([]);
+    app.actions.select([POINT, RELATION, PLANE]);
+    app.actions.setHover(RELATION);
+    // A preview without the relation takes nothing from the selection: the history still has it.
+    answerWith({ ...full, constraints: [] });
+    await app.actions.previewSketch([]);
+    expect(app.store.getState()).toMatchObject({ selection: [POINT, RELATION, PLANE], hover: RELATION });
+    answerWith({ ...full, revision: 2, constraints: [] });
+    await app.actions.editSketch([]);
+    expect(app.store.getState()).toMatchObject({ selection: [POINT, PLANE], hover: null });
+    answerWith({ ...full, revision: 3, points: sketch.points, constraints: [] });
+    await app.actions.undoSketch();
+    expect(app.store.getState().selection).toEqual([PLANE]);
+  });
+
+  it('counts the changes of the sketch that wait for their answer, answered or refused, and no preview', async () => {
+    const { app, kernel } = await started();
+    await openNewSketch(app);
+    const waiting = () => app.store.getState().sketchChanges;
+    const point = { type: 'addPoint', position: [0, 0, 0] } as const;
+    const edits = [app.actions.editSketch([point]), app.actions.undoSketch(), app.actions.endDrag()];
+    expect(waiting()).toBe(3);
+    await Promise.all(edits);
+    expect(waiting()).toBe(0);
+    const preview = app.actions.previewSketch([point]);
+    expect(waiting()).toBe(0);
+    await preview;
+    kernel.failSketchOps = true;
+    const refused = app.actions.editSketch([point]);
+    expect(waiting()).toBe(1);
+    await refused;
+    expect(waiting()).toBe(0);
+  });
+
   it('tells the user when the kernel refuses a batch', async () => {
     const { app, kernel } = await started();
     await openNewSketch(app);
@@ -891,6 +984,7 @@ describe('createApp', () => {
       {
         kind: 'requestFailed',
         error: { type: 'refused', error: { code: 'ExportStl.NoSolid', objects: [], numbers: [], position: null } },
+        unmade: [],
       },
     ]);
   });
@@ -911,6 +1005,7 @@ describe('createApp', () => {
       {
         kind: 'requestFailed',
         error: { type: 'refused', error: { code: 'Export.NoSolid', objects: [], numbers: [], position: null } },
+        unmade: [],
       },
     ]);
   });

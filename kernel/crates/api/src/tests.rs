@@ -29,12 +29,12 @@ use pm_protocol::part::{
     StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
-    SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchChamferSpec, SketchOp,
+    SketchPointView, SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
-use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
+use pm_sketch::{CHAMFER_CREATES, FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;
@@ -42,6 +42,7 @@ mod evaluate;
 mod extrude_curves;
 mod import_codes;
 mod shared_stretches;
+mod sketch_tools;
 mod subd;
 mod subd_codes;
 mod subd_frames;
@@ -5381,7 +5382,7 @@ fn round_all_four_line_arc_corners_with_constrained_midpoints_in_either_order() 
             .flatten()
             .collect();
         assert_eq!(corners.len(), 4);
-        assert_eq!(opened.points.iter().filter(|p| p.fillet_partner.is_some()).count(), 2);
+        assert_eq!(opened.points.iter().filter(|p| p.corner_partner.is_some()).count(), 2);
         assert_eq!(opened.regions.len(), 1);
         if reverse {
             corners.reverse();
@@ -5400,7 +5401,7 @@ fn round_all_four_line_arc_corners_with_constrained_midpoints_in_either_order() 
             assert_eq!(result.regions.len(), 1);
             for before in &opened.points {
                 let Some(after) = result.points.iter().find(|p| p.name == before.name) else {
-                    assert!(before.fillet_partner.is_some_and(|id| corners[..=i].contains(&id)));
+                    assert!(before.corner_partner.is_some_and(|id| corners[..=i].contains(&id)));
                     continue;
                 };
                 assert!(Vec3::from(before.position).coincides(Vec3::from(after.position), LINEAR_RESOLUTION));

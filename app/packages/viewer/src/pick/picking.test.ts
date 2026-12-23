@@ -25,6 +25,7 @@ import {
 import { near } from '../testing/matchers';
 import type { NearOnScreen, PickCamera } from './picking';
 import {
+  curveDepth,
   EDGE_PICK_RADIUS,
   faceAt,
   nearestMeshHit,
@@ -209,6 +210,48 @@ describe('pick', () => {
     );
     const visibleEdgePoint = screen(iso, [10, 0, 20]);
     expect(pick(geometry, [], null, ALL, camera(iso), visibleEdgePoint, true)?.kind).toBe('edge');
+  });
+
+  it('takes no vertex and no edge that the body hides with the pointer beside the body, which meets no face', () => {
+    // From above and a little from the front the bottom edge at the back lies behind the body, three pixels inside its
+    // outline, where the top edge at the back is seen.
+    const tilted: CameraPose = { ...TOP, orientation: [0.007, 0, 0, 0.9999755] };
+    const [hidden, outline] = [screen(tilted, [0, 10, 0]), screen(tilted, [0, 10, 20])];
+    expect(outline.y).toBeLessThan(hidden.y);
+    const beside = { x: outline.x, y: outline.y - 1 };
+    expect(picked(pick(geometry, [], null, ALL, camera(tilted), beside, true))).toBe('edge 26');
+    const corner = screen(tilted, [10, 10, 20]);
+    const besideCorner = { x: corner.x + 2, y: corner.y - 1 };
+    expect(picked(pick(geometry, [], null, ALL, camera(tilted), besideCorner, true))).toBe('vertex 47');
+    const onlyHidden = geometryOf({
+      bodies: [body],
+      faces: faces.map((mesh) => ({
+        ...mesh,
+        edges: mesh.edges.filter(({ edge }) => edge !== 26),
+        vertices: mesh.vertices.filter(({ vertex }) => vertex !== 47),
+      })),
+    });
+    const edges: ReadonlySet<PickKind> = new Set(['edge', 'vertex']);
+    expect(picked(pick(onlyHidden, [], null, edges, camera(tilted), beside, true))).toBe('none');
+    expect(picked(pick(onlyHidden, [], null, edges, camera(tilted), beside, false))).toBe('edge 21');
+  });
+
+  it('takes the vertex and the edge in front of those that lie behind them, wherever the pointer is beside them', () => {
+    // Looking down, the corners and the edges of the bottom lie exactly behind those of the top.
+    for (const [dx, dy] of [
+      [0.1, 0.2],
+      [-0.1, 0.2],
+      [0.2, -0.2],
+      [0, 0],
+    ] as const) {
+      for (const facesHide of [true, false]) {
+        const corner = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [10 + dx, 10 + dy, 20]), facesHide);
+        expect(corner).toMatchObject({ kind: 'vertex', point: [10, 10, 20] });
+        const edge = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [3, 10 + dy, 20]), facesHide);
+        expect(edge).toMatchObject({ kind: 'edge' });
+        expect(edge?.point).toEqual(near([3, 10, 20]));
+      }
+    }
   });
 
   it('takes edges and vertices behind faces where faces hide nothing, as in a wireframe', () => {
@@ -460,6 +503,39 @@ describe('occlusion', () => {
     // A sheet has no inside: its back is no cap and hides only what lies behind it.
     const sheet = geometryOf({ bodies: [{ ...body, solid: false }], faces });
     expect(occlusion(sheet, camera(TOP), section)([0, 0, 5])).toBe(false);
+  });
+});
+
+describe('curveDepth', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const geometry = geometryOf({ bodies: [body], faces, sketches: [squareSketch(60, 61, [50, 51, 52, 53], 5, 5)] });
+  /** The edges at y = 10 of the top and of the bottom. */
+  const [TOP_EDGE, BOTTOM_EDGE] = [26, 21];
+  const middle = { point: [0, 10, 40] as Vec3, direction: [0, 0, 1] as Vec3 };
+
+  it('tells how deep an edge is seen where a line passes it, and that one behind faces is not', () => {
+    const depth = (name: number, facesHide = true) =>
+      curveDepth(geometry, camera(TOP), null, facesHide, name, middle) ?? Number.NaN;
+    expect(depth(TOP_EDGE)).toBeCloseTo(-20);
+    const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric') };
+    expect(curveDepth(geometry, camera(iso), null, true, BOTTOM_EDGE, middle)).toBeNull();
+    expect(curveDepth(geometry, camera(iso), null, false, BOTTOM_EDGE, middle)).not.toBeNull();
+    // Looking down, the bottom edge lies behind the top one: deeper, whether it counts as seen or not.
+    expect(depth(BOTTOM_EDGE, false)).toBeCloseTo(0);
+  });
+
+  it('asks about the place of the line only, and anywhere about every place', () => {
+    const covering = geometryOf({ bodies: [body], faces: faces.filter(({ face }) => face !== 11) });
+    const bottom = curveDepth(covering, camera(TOP), null, true, BOTTOM_EDGE, 'anywhere');
+    expect(bottom).toBeCloseTo(0);
+    expect(curveDepth(geometry, camera(TOP), { normal: [0, 0, 1], offset: 10 }, true, TOP_EDGE, 'anywhere')).toBeNull();
+  });
+
+  it('shows a curve of a sketch over the faces in front of it, and no object that is not there', () => {
+    const curve = curveDepth(geometry, camera(TOP), null, true, 50, 'anywhere');
+    expect(curve).toBeCloseTo(-5);
+    expect(curveDepth(geometry, camera(TOP), null, true, 999, 'anywhere')).toBeNull();
+    expect(curveDepth(null, camera(TOP), null, true, 50, 'anywhere')).toBeNull();
   });
 });
 

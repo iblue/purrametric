@@ -250,6 +250,7 @@ export * from './SeedParameterView';
 export * from './ShapeSpec';
 export * from './ShownBodyView';
 export * from './SideView';
+export * from './SketchChamferSpec';
 export * from './SketchConstraintView';
 export * from './SketchCurveView';
 export * from './SketchDerivationView';

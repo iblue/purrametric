@@ -60,6 +60,39 @@ export function openSketchView(page: Page) {
   });
 }
 
+/** The positions of the ends of every line of the open sketch. */
+export async function lines(page: Page): Promise<readonly (readonly [Position, Position])[]> {
+  const { points, entities } = await openSketchView(page);
+  const at = (name: number): Position => {
+    const point = points.find((candidate) => candidate.name === name);
+    if (!point) {
+      throw new Error('a line lies on points of the sketch');
+    }
+    return point.position;
+  };
+  return entities.flatMap(({ geometry }) =>
+    geometry.type === 'line' ? [[at(geometry.start), at(geometry.end)] as const] : [],
+  );
+}
+
+/** Expects a position, as solved. */
+export function expectAt(actual: Position | undefined, [x, y]: Position): void {
+  if (!actual) {
+    throw new Error('a position');
+  }
+  expect(Math.hypot(actual[0] - x, actual[1] - y)).toBeLessThan(SOLVED);
+}
+
+/** Adds what lies at a position of the sketch to the selection. */
+export async function addToSelection(page: Page, toPage: ToPage, at: Position): Promise<void> {
+  const { x, y } = toPage(at);
+  await page.mouse.move(x, y, { steps: 3 });
+  await page.keyboard.down('Control');
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.keyboard.up('Control');
+}
+
 /** The types of the constraints of the open sketch. */
 export async function constraintTypes(page: Page): Promise<readonly string[]> {
   return (await openSketchView(page)).constraints.map((constraint) => constraint.type);
@@ -188,5 +221,110 @@ export async function addCircle(page: Page, center: Position, radius: number): P
     },
     [center, radius] as const,
   );
+  await settled(page);
+}
+
+/** The half length, the half width and the height of the block of `openSketchOnBlock`, in mm. */
+export const BLOCK = { x: 30, y: 20, height: 20 } as const;
+
+/** A point of the world. */
+export type WorldPoint = readonly [number, number, number];
+
+/** The screen position of a point of the world, in page coordinates. */
+export async function worldToPage(page: Page, point: WorldPoint): Promise<{ readonly x: number; readonly y: number }> {
+  const box = await page.locator('section.viewport canvas').first().boundingBox();
+  const at = await page.evaluate((world) => window.purrametricViewer?.project(world) ?? null, point);
+  if (!box || !at) {
+    throw new Error('the 3D view shows the point');
+  }
+  return { x: box.x + at.x, y: box.y + at.y };
+}
+
+/**
+ * Opens the page and starts a new part with a block about the z axis (see `BLOCK`), standing on Top, and opens a sketch
+ * in the plane at the height `at`, parallel to Top.
+ */
+export async function openSketchOnBlock(page: Page, url: string, at: number): Promise<void> {
+  await page.goto(url);
+  await expect.poll(async () => (await snapshot(page)).connection).toBe('ready');
+  page.once('dialog', (dialog) => void dialog.accept());
+  await fileCommand(page, 'New');
+  await settled(page);
+  await page.evaluate(
+    async ([{ x, y, height }, distance]) => {
+      const app = window.purrametric;
+      if (!app) {
+        throw new Error('the build for the tests exposes the app');
+      }
+      const { actions, store } = app;
+      type Edit = Parameters<typeof actions.edit>[0];
+      type Spec = Extract<Edit, { readonly type: 'insert' }>['spec'];
+      const insert = async (spec: Spec) => {
+        await actions.edit({ type: 'insert', spec, expressions: [] });
+        const feature = store.getState().part?.features.at(-1)?.name;
+        if (feature === undefined) {
+          throw new Error('the feature was inserted');
+        }
+        return feature;
+      };
+      const top = { type: 'base', plane: 'Top' } as const;
+      const outline = await insert({ type: 'sketch', placement: top, flip: false });
+      await actions.openSketch(outline);
+      await actions.editSketch([
+        { type: 'addPoint', position: [-x, -y, 0] },
+        { type: 'addPoint', position: [x, y, 0] },
+        {
+          type: 'addShape',
+          shape: {
+            type: 'rectangle',
+            first: { type: 'created', op: 0, index: 0 },
+            opposite: { type: 'created', op: 1, index: 0 },
+          },
+          construction: false,
+        },
+      ]);
+      await actions.finishSketch();
+      await insert({
+        type: 'extrude',
+        profile: store.getState().views.Main.sketches.flatMap(({ regions }) => regions.map(({ name }) => name)),
+        extent: { type: 'oneSide', end: { type: 'blind', length: height } },
+        flip: false,
+        result: { type: 'solid', operation: { type: 'newBody' } },
+        start: { type: 'sketch' },
+        draft: null,
+        secondDraft: null,
+        direction: null,
+      });
+      await insert({ type: 'plane', definition: { type: 'offset', base: top, distance, reverse: false }, flip: false });
+      const reference = store.getState().views.Main.planes.at(-1)?.name;
+      if (reference === undefined) {
+        throw new Error('the plane was made');
+      }
+      await actions.openSketch(await insert({ type: 'sketch', placement: { type: 'on', reference }, flip: false }));
+    },
+    [BLOCK, at] as const,
+  );
+  await expect.poll(async () => (await snapshot(page)).mode).toBe('sketch');
+  await expect.poll(() => page.evaluate(() => window.purrametricViewer?.moving() ?? true)).toBe(false);
+  await settled(page);
+}
+
+/** Turns the view by a drag of the middle button of `dx` and `dy` pixels, as the user does, and waits until it rests. */
+export async function turnView(page: Page, dx: number, dy: number): Promise<void> {
+  const { x, y } = await viewCentre(page);
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  await page.mouse.up({ button: 'middle' });
+  await settled(page);
+}
+
+/** Clicks at a point of the world as the view shows it, with the pointer moved there first, and waits for the kernel. */
+export async function clickWorld(page: Page, point: WorldPoint, beside: Position = [0, 0]): Promise<void> {
+  const { x, y } = await worldToPage(page, point);
+  await page.mouse.move(x + beside[0], y + beside[1], { steps: 3 });
+  await settled(page);
+  await page.mouse.down();
+  await page.mouse.up();
   await settled(page);
 }
