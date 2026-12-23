@@ -1764,11 +1764,11 @@ pub fn sketch_view(
     writer: &mut EnvelopeWriter,
 ) -> SketchView {
     let analysis = sketch.analysis();
-    let partners = sketch.fillet_partners();
+    let partners = sketch.corner_partners();
     let points = sketch
         .points()
         .map(|(id, p)| SketchPointView {
-            fillet_partner: partners.get(&id).map(|&other| names.id(&sketch.point(other).name)),
+            corner_partner: partners.get(&id).map(|&other| names.id(&sketch.point(other).name)),
             name: names.id(&p.name),
             position: p.position.into(),
             defined: analysis.is_determined(&p.name),

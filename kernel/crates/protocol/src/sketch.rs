@@ -1151,10 +1151,11 @@ pub struct SketchPointView {
     pub position: [f64; 3],
     /// Whether the constraints determine it completely.
     pub defined: bool,
-    /// Separate coincident endpoint of an unbranched corner. A Sketch Fillet merges it with this Point.
+    /// The separate end that lies on this one and forms an unbranched corner of two segments with it. A tool that cuts
+    /// the corner (Sketch Fillet, Sketch Chamfer) merges the two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub fillet_partner: Option<NameId>,
+    pub corner_partner: Option<NameId>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
     /// The point it is the copy of on another turn of a Surface Sketch: it follows its original.

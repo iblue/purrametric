@@ -343,27 +343,26 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * A corner needs exactly two editable Lines or Arcs ending there. The kernel identifies separate
- * endpoints belonging to the same corner and checks the angle and available lengths on preview.
+ * The two editable lines or arcs that end at a point and form a corner there, in the order of the sketch; none if the
+ * point is no corner. The kernel pairs separate ends that lie on each other (`cornerPartner`), and checks the angle and
+ * the lengths on preview.
  *
  * # Cost
  * O(entities with their points).
  */
-export function isCorner(point: NameId, lookup: SketchLookup): boolean {
-  if (lookup.point(point)?.filletPartner !== undefined) {
-    return true;
-  }
-  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
-  return (
-    on.length === 2 &&
-    on.every(
-      ({ geometry, derivation, copy }) =>
-        derivation === null &&
-        copy === null &&
-        (geometry.type === 'line' || geometry.type === 'arc') &&
-        (geometry.start === point || geometry.end === point),
-    )
+export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [NameId, NameId] | null {
+  const partner = lookup.point(point)?.cornerPartner;
+  const ends = partner === undefined ? [point] : [point, partner];
+  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).some((own) => ends.includes(own)));
+  const [first, second] = on;
+  const editable = on.every(
+    ({ geometry, derivation, copy }) =>
+      derivation === null &&
+      copy === null &&
+      (geometry.type === 'line' || geometry.type === 'arc') &&
+      (ends.includes(geometry.start) || ends.includes(geometry.end)),
   );
+  return first && second && on.length === 2 && editable ? [first.name, second.name] : null;
 }
 
 /** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */

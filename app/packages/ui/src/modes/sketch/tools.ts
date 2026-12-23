@@ -430,6 +430,14 @@ export function snapPoint(point: NameId, snapped: Snap, batch: SketchBatch): voi
   }
 }
 
+/** The point of the sketch under the pointer, as found on its turn: the one it hits, else the one it snapped to. */
+export function pointUnder({ hit, snap }: ToolInput): Seen | null {
+  if (hit?.kind === 'point') {
+    return { name: hit.name, turn: hit.turn };
+  }
+  return snap?.target.kind === 'point' ? { name: snap.target.point, turn: snap.target.turn } : null;
+}
+
 /** The effect that sends a batch. */
 export function send(batch: SketchBatch): ToolEffect {
   return { type: 'batch', ops: batch.ops };

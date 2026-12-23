@@ -15,10 +15,10 @@ import {
   placementOps,
 } from './dimensions';
 import {
+  cornerCurves,
   curveEnds,
   entityPoints,
   hasTwoEnds,
-  isCorner,
   isExtendable,
   isSpline,
   piecesThrough,
@@ -30,6 +30,7 @@ import { type Excluded, NOTHING_EXCLUDED, relativeTo, type SketchHit, type Snap 
 import {
   type BridgeEndOptions,
   NO_PREVIEW,
+  pointUnder,
   relate,
   send,
   type SketchTool,
@@ -370,11 +371,10 @@ function filletBatch(point: NameId, context: ToolContext): SketchBatch {
   return batch;
 }
 
-/** The corner under the pointer: the point it hits or snapped to, if that is a corner of two Lines or Arcs. */
+/** The corner under the pointer: the point it is on (see `pointUnder`), if that is a corner of two Lines or Arcs. */
 function cornerAt(input: ToolInput, lookup: SketchLookup): NameId | null {
-  const point =
-    input.hit?.kind === 'point' ? input.hit.name : input.snap?.target.kind === 'point' ? input.snap.target.point : null;
-  return point !== null && isCorner(point, lookup) ? point : null;
+  const point = pointUnder(input);
+  return point !== null && cornerCurves(point.name, lookup) !== null ? point.name : null;
 }
 
 /** The state of the fillet tool: whether the pointer is on a corner it rounds. */
@@ -401,7 +401,7 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
     return { state: { corner: corner !== null }, effects };
   },
   draft: (_, cursor, context) =>
-    cursor.target.kind === 'point' && isCorner(cursor.target.point, context.lookup)
+    cursor.target.kind === 'point' && cornerCurves(cursor.target.point, context.lookup) !== null
       ? filletBatch(cursor.target.point, context)
       : null,
   preview: () => NO_PREVIEW,

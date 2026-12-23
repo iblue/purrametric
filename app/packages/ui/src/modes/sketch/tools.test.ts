@@ -900,14 +900,31 @@ describe('FILLET_TOOL', () => {
   });
 
   it('offers a separate endpoint only when the kernel reports a partner', () => {
-    const lookup = lookupSketch({
+    // Line 1001 starts at point 12 instead, which only the kernel can say lies on point 2.
+    const apart = lookupSketch({
       ...TEST_SKETCH,
-      points: TEST_SKETCH.points.map((p) => (p.name === 2 ? { ...p, filletPartner: 7 } : p)),
+      entities: [
+        ...TEST_SKETCH.entities.filter(({ geometry }) => geometry.type !== 'arc'),
+        {
+          name: 1001,
+          geometry: { type: 'line', start: 12, end: 3 },
+          construction: false,
+          defined: false,
+          polylines: [],
+          derivation: null,
+          copy: null,
+        },
+      ],
+    });
+    const paired = lookupSketch({
+      ...apart.sketch,
+      points: apart.sketch.points.map((p) => (p.name === 2 ? { ...p, cornerPartner: 12 } : p)),
     });
     const tool = instantiate(FILLET_TOOL);
-    expect(tool.draft(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), { ...withCorner(), lookup })).toEqual([
-      fillet,
-    ]);
+    const draft = (lookup: ToolContext['lookup']) =>
+      tool.draft(snapped(10, 0, { kind: 'point', point: 2, turn: 0 }), { ...withCorner(), lookup });
+    expect(draft(apart)).toBeNull();
+    expect(draft(paired)).toEqual([fillet]);
   });
 
   it('takes no end of a single line and no point of a circle for a corner', () => {

@@ -52,6 +52,7 @@ mod constraint;
 mod content;
 mod contours;
 mod copies;
+mod corner;
 mod curve;
 mod curve_on_faces;
 mod cut;
