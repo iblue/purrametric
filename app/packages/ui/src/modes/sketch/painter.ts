@@ -295,6 +295,7 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
           name: entity.name,
           turn: copy.turn,
           screen: copy.screen.map((at) => (found(at, copy.clip) ? at : null)),
+          stroke: entity.geometry.type === 'text',
           positions: copy.positions,
         });
       }

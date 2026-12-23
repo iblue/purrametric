@@ -618,6 +618,20 @@ describe('objectOf', () => {
   });
 });
 
+describe('snap over a text', () => {
+  it('passes over its strokes, which are no curve, and takes a curve beside them; a click finds the text', () => {
+    const text: ScreenIndex = { ...EMPTY_INDEX, curves: [{ ...ROW, name: 70, stroke: true }] };
+    expect(snap({ x: 30, y: 41 }, text, toSketch, null)?.target).toEqual({ kind: 'free' });
+    const line = { ...ROW, screen: ROW.screen.map((at) => at && { x: at.x, y: at.y + 4 }) };
+    expect(snap({ x: 30, y: 41 }, { ...text, curves: [...text.curves, line] }, toSketch, null)?.target).toEqual({
+      kind: 'curve',
+      curve: ROW.name,
+      turn: 0,
+    });
+    expect(hitTest({ x: 30, y: 41 }, text, toSketch)).toMatchObject({ kind: 'curve', name: 70 });
+  });
+});
+
 describe('snap with what it must not snap to', () => {
   // The point 2 and the line 1000 on the main turn: their copies on other turns lie elsewhere.
   const options = {

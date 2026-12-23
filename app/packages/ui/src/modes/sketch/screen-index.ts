@@ -23,6 +23,8 @@ export interface ScreenCurve {
   readonly turn: number;
   /** The positions of its polyline; none where a point lies behind the camera, which breaks the curve. */
   readonly screen: readonly (ScreenPoint | null)[];
+  /** Whether it is a stroke of a text, which the pointer finds as the text and which is no curve to snap to. */
+  readonly stroke?: boolean;
   /**
    * The points of its polyline in the sketch's coordinates, one per entry of `screen` (none at a break), where they are
    * known: the painter gives them, which a snap in space needs.

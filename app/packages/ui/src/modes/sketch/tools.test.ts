@@ -819,6 +819,16 @@ describe('TEXT_TOOL', () => {
     expect(instance.handle({ type: 'escape' }, withText([]))).toEqual([{ type: 'exitTool' }]);
   });
 
+  it('drafts none over a text, which a click takes there, and goes on beside it', () => {
+    const instance = instantiate(TEXT_TOOL);
+    instance.handle(event('move', free(1, 5), onText), withText([]));
+    expect(instance.draft(free(1, 5), withText([]))).toBeNull();
+    expect(instance.marksSnap()).toBe(false);
+    instance.handle(event('move', free(9, 9)), withText([]));
+    expect(instance.draft(free(9, 9), withText([]))).not.toBeNull();
+    expect(instance.marksSnap()).toBe(true);
+  });
+
   it('is what a double click on a text with the selection does', () => {
     const { effects } = run(SELECT_TOOL, [event('doubleClick', free(1, 5), onText)], withText([]));
     expect(effects).toEqual([{ type: 'editText', text: 530 }]);

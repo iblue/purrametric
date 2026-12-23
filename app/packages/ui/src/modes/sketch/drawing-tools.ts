@@ -5,6 +5,7 @@
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
 // creates; only the rubber bands between clicks are the tool's own.
+import type { NameId } from '@purrametric/protocol';
 import { named, type Ref, resolveRef, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 
 import { leavingCurves, leavingPoint, type Leaving } from './guides';
@@ -30,6 +31,7 @@ import {
   type ToolContext,
   type ToolEffect,
   type ToolEvent,
+  type ToolInput,
   type ToolPreview,
   type LineOrigin,
   type ToolStep,
@@ -817,8 +819,16 @@ function textBatch(origin: Snap, context: ToolContext): SketchBatch {
   return batch;
 }
 
-/** The text tool places a text, or nothing while its batch is on its way. */
-type TextState = 'ready' | 'placing';
+/**
+ * What a click of the text tool does: it places a text, or lets the user type the one under the pointer; nothing while
+ * the batch of a text is on its way.
+ */
+type TextState = 'ready' | 'onText' | 'placing';
+
+/** The text under the pointer, or none. */
+function textUnder({ hit }: ToolInput, { lookup }: ToolContext): NameId | null {
+  return hit?.kind === 'curve' ? (selectedText([hit.name], lookup)?.name ?? null) : null;
+}
 
 /**
  * A text: a click places it, upright, with the font and the height of the page of the tool, as the kernel previews it at
@@ -844,6 +854,7 @@ export const TEXT_TOOL: SketchTool<TextState> = {
       case 'refused':
         return stay('ready');
       case 'move':
+        return stay(state === 'placing' ? state : textUnder(event.input, context) === null ? 'ready' : 'onText');
       case 'up':
       case 'enter':
       case 'doubleClick':
@@ -852,10 +863,10 @@ export const TEXT_TOOL: SketchTool<TextState> = {
       case 'down':
         break;
     }
-    const { hit, snap } = event.input;
-    const under = hit?.kind === 'curve' ? selectedText([hit.name], context.lookup) : null;
-    if (under) {
-      return { state, effects: [{ type: 'editText', text: under.name }] };
+    const { snap } = event.input;
+    const under = textUnder(event.input, context);
+    if (under !== null) {
+      return { state, effects: [{ type: 'editText', text: under }] };
     }
     if (selected) {
       return { state, effects: [{ type: 'select', names: [], toggle: false }] };
@@ -866,6 +877,8 @@ export const TEXT_TOOL: SketchTool<TextState> = {
     state === 'ready' && !selectedText(context.selection, context.lookup) ? textBatch(cursor, context) : null,
   preview: () => NO_PREVIEW,
   anchor: () => null,
+  // Over a text the click takes the text.
+  marksSnap: (state) => state !== 'onText',
 };
 
 /** A point entity: a point that means something on its own, e.g. the centre of a hole. */

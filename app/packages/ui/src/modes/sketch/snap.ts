@@ -369,12 +369,12 @@ export function offeredCurves(offered: Revived<SnapKindView>, turn: number): rea
     : [{ name: offered.curve, turn }];
 }
 
-/** The index without the excluded objects. */
-function without(index: ScreenIndex, excluded: Excluded): ScreenIndex {
+/** What of the index the pointer can snap to: without the excluded objects and the strokes of texts. */
+function targetsOf(index: ScreenIndex, excluded: Excluded): ScreenIndex {
   return {
     ...index,
     points: index.points.filter((point) => !excluded(point.name, point.turn)),
-    curves: index.curves.filter((curve) => !excluded(curve.name, curve.turn)),
+    curves: index.curves.filter((curve) => curve.stroke !== true && !excluded(curve.name, curve.turn)),
     midpoints: index.midpoints.filter((middle) => !excluded(middle.line, middle.turn)),
     snapPoints: index.snapPoints.filter(
       (point) => !offeredCurves(point.offered, point.turn).some(({ name, turn }) => excluded(name, turn)),
@@ -876,7 +876,7 @@ export function snap(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const index = without(drawn, options.excluded);
+  const index = targetsOf(drawn, options.excluded);
   const { scope } = options;
   if (scope.kind === 'circle') {
     return snapOnCircle(at, index, toSketch, model, options, scope);
@@ -949,7 +949,7 @@ export function snapInSpace(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const index = without(drawn, options.excluded);
+  const index = targetsOf(drawn, options.excluded);
   const picked = model(at);
   if (options.scope.kind === 'points') {
     return onExistingPoint(at, index, picked, toSketch);
