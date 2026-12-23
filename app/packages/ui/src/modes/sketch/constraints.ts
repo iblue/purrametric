@@ -9,6 +9,7 @@ import { named, type Op, type ViewObject } from '@purrametric/store';
 
 import {
   commonPoint,
+  hasRelation,
   hasTwoEnds,
   isElliptical,
   isLeg,
@@ -164,10 +165,11 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * - fix: one or more points of the sketch (each), not the origin, which is fixed.
  *
  * A kind that relates more than two objects relates each to the same one, the pivot (see `pivotPairs`), so that `n`
- * objects take `n − 1` constraints: the fewest that make them all alike, and none of them redundant.
+ * objects take `n − 1` constraints: the fewest that make them all alike, and none of them redundant. A constraint the
+ * sketch has already is left out, so that a kind that would add nothing new is not offered.
  *
  * # Cost
- * O(selection).
+ * O(selection · (constraints + derivations + entities + points)).
  */
 export function constraintOps(kind: ConstraintKind, selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
   if (selection.every((name) => lookup.outside(name) !== null)) {
@@ -180,19 +182,21 @@ export function constraintOps(kind: ConstraintKind, selection: readonly NameId[]
     return piercing(selection, lookup);
   }
   if (kind === 'curvatureContinuous' || kind === 'g3') {
-    return added(smoothAtEnd(kind, selection, lookup));
+    return added(smoothAtEnd(kind, selection, lookup), lookup);
   }
   const general = conditions(kind, selection, lookup);
   // Tangency of round curves is general, tangency at an end applies to the curves that have their tangent only there,
   // and a spline through points takes a relation of direction at its end: no two of them hold for one selection.
   const atCommonEnd = kind === 'tangent' ? smoothAtEnd(kind, selection, lookup) : [];
   const atEndOfSpline = kind === 'tangent' || kind === 'perpendicular' ? atSplineEnd(kind, selection, lookup) : [];
-  return added([...general, ...atCommonEnd, ...atEndOfSpline]);
+  return added([...general, ...atCommonEnd, ...atEndOfSpline], lookup);
 }
 
-/** The operations that add constraints. */
-function added(constraints: readonly OpConstraint[]): readonly Op[] {
-  return constraints.map((constraint) => ({ type: 'addConstraint', constraint }));
+/** The operations that add constraints, but for those the sketch has already (see `hasRelation`). */
+function added(constraints: readonly OpConstraint[], lookup: SketchLookup): readonly Op[] {
+  return constraints
+    .filter((constraint) => !hasRelation(constraint, lookup))
+    .map((constraint) => ({ type: 'addConstraint', constraint }));
 }
 
 /** The relations that make two curves smooth where they meet, by level: tangency, curvature, change of curvature. */

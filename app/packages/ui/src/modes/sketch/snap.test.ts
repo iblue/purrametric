@@ -886,15 +886,21 @@ describe('constraintOps', () => {
     expect(constraints('fix', [50, 2])).toEqual([]);
   });
 
-  it('offers horizontal on lines and on two points', () => {
-    expect(constraints('horizontal', [LINE_1, 4])).toEqual([
-      { type: 'horizontalLine', line: { type: 'name', name: LINE_1 } },
-      { type: 'horizontalLine', line: { type: 'name', name: 4 } },
+  it('offers horizontal and vertical on lines and on two points', () => {
+    expect(constraints('vertical', [LINE_1, 4])).toEqual([
+      { type: 'verticalLine', line: { type: 'name', name: LINE_1 } },
+      { type: 'verticalLine', line: { type: 'name', name: 4 } },
     ]);
     expect(constraints('vertical', [1, 3])).toEqual([
       { type: 'verticalPoints', a: { type: 'name', name: 1 }, b: { type: 'name', name: 3 } },
     ]);
     expect(constraints('horizontal', [1, LINE_1])).toEqual([]);
+  });
+
+  it('leaves out what the sketch has already, and offers nothing where it has everything', () => {
+    // The line 1000 is horizontal in the test sketch.
+    expect(constraints('horizontal', [LINE_1])).toEqual([]);
+    expect(constraints('horizontal', [LINE_1, 4])).toEqual([{ type: 'horizontalLine', line: ref(4) }]);
   });
 
   it('offers relations of two lines only for two lines', () => {

@@ -654,3 +654,75 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
       return [constraint.point, constraint.curve];
   }
 }
+
+/**
+ * The curve or, of a vertex or a point of an earlier sketch, the point that the sketch took from the object `source` of the
+ * model alone (Convert of one object, as a relation that names it makes it); none if it took none, or several.
+ *
+ * # Cost
+ * O(derivations + entities + points).
+ */
+function takenFrom(source: NameId, { sketch }: SketchLookup): NameId | null {
+  const taking = sketch.derivations.find(
+    ({ kind, sources }) => kind.type === 'convert' && sources.length === 1 && sources[0] === source,
+  );
+  const of = ({ derivation }: { readonly derivation: NameId | null }) =>
+    taking !== undefined && derivation === taking.name;
+  const curves = sketch.entities.filter(of);
+  const [only, second] = curves.length > 0 ? curves : sketch.points.filter(of);
+  return only && !second ? only.name : null;
+}
+
+/**
+ * The point or entity a reference names in the sketch as it is: itself, its copy on another turn, for an object of the
+ * model what the sketch took from it (see `takenFrom`), and for a point of a curve of the model that point of the curve
+ * taken; none where the sketch holds no such object yet, and for a reference into a batch.
+ */
+function objectNow(ref: Ref, lookup: SketchLookup): NameId | null {
+  switch (ref.type) {
+    case 'name':
+      return lookup.outside(ref.name) === null ? ref.name : takenFrom(ref.name, lookup);
+    case 'onTurn': {
+      const original = objectNow(ref.of, lookup);
+      const isCopy = ({ copy }: Pick<Revived<SketchPointView>, 'copy'>) =>
+        copy !== null && copy.of === original && copy.turn === ref.turn;
+      return (lookup.sketch.points.find(isCopy) ?? lookup.sketch.entities.find(isCopy))?.name ?? null;
+    }
+    case 'pointOf': {
+      const curve = takenFrom(ref.curve, lookup);
+      const geometry = curve === null ? undefined : lookup.entity(curve)?.geometry;
+      if (geometry?.type === 'arc') {
+        return geometry[ref.role];
+      }
+      return geometry?.type === 'circle' && ref.role === 'center' ? geometry.center : null;
+    }
+    case 'created':
+    case 'pierce':
+      return null;
+  }
+}
+
+/**
+ * Whether the sketch already has a geometric relation: a constraint of the same kind on the same objects, in any order,
+ * as every kind means the same whichever of its points or curves is named first. A second one would say nothing, and
+ * stay behind where the user deletes the first.
+ *
+ * # Cost
+ * O(constraints + derivations + entities + points).
+ */
+export function hasRelation(relation: OpConstraint, lookup: SketchLookup): boolean {
+  if ('value' in relation) {
+    return false;
+  }
+  const refs = Object.values(relation).filter((field) => typeof field === 'object');
+  const names = refs.map((ref) => objectNow(ref, lookup));
+  return lookup.sketch.constraints.some(({ constraint }) => {
+    const constrained = constrainedNames(constraint);
+    return (
+      constraint.type === relation.type &&
+      constrained.length === names.length &&
+      constrained.every((name) => names.includes(name)) &&
+      names.every((name) => name !== null && constrained.includes(name))
+    );
+  });
+}

@@ -17,6 +17,7 @@ import {
 import {
   curveEnds,
   entityPoints,
+  hasRelation,
   hasTwoEnds,
   isCorner,
   isExtendable,
@@ -61,8 +62,8 @@ export interface SelectState {
 const RELEASED: SelectState = { pressed: null, dragging: false, label: null };
 
 /**
- * What pressing a hit lets the selection tool drag, or none for an object of the model before the sketch, which can
- * only be selected.
+ * What pressing a hit lets the selection tool drag, or none for what can only be selected: an object of the model before
+ * the sketch, what the sketch took from the model, which follows it, and the origin.
  */
 function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Pressed | null {
   switch (hit.kind) {
@@ -72,9 +73,11 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'plane':
       return null;
     case 'point':
-      return lookup.point(hit.name) ? { kind: 'point', point: { name: hit.name, turn: hit.turn }, at } : null;
+      return hit.name !== lookup.origin && lookup.point(hit.name)?.derivation === null
+        ? { kind: 'point', point: { name: hit.name, turn: hit.turn }, at }
+        : null;
     case 'curve':
-      return lookup.entity(hit.name)
+      return lookup.entity(hit.name)?.derivation === null
         ? { kind: 'curve', entity: { name: hit.name, turn: hit.turn }, grab: hit.position, at }
         : null;
   }
@@ -93,8 +96,8 @@ function isHeld(pressed: Pressed, lookup: SketchLookup): boolean {
 }
 
 /**
- * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn; none if it means
- * nothing or the turn is no longer shown.
+ * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn, but for the relations it
+ * has already, e.g. with the curve it slides along; none if it means nothing new or the turn is no longer shown.
  */
 function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEffect | null {
   const turn = lookup.turn(point.turn);
@@ -103,7 +106,8 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEff
   }
   const batch = new SketchBatch();
   snapPoint(point.name, relativeTo(snapped, turn), batch);
-  return batch.ops.length > 0 ? send(batch) : null;
+  const ops = batch.ops.filter((op) => op.type !== 'addConstraint' || !hasRelation(op.constraint, lookup));
+  return ops.length > 0 ? { type: 'batch', ops } : null;
 }
 
 /**

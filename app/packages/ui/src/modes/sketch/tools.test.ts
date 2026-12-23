@@ -1368,6 +1368,14 @@ describe('DIMENSION_TOOL', () => {
   });
 });
 
+/** The batches of the point 7 dragged to (6, 5) on a target and let go there. */
+function slidTo(target: SnapTarget, tools: ToolContext): (readonly Op[])[] {
+  const [there, hit] = [snapped(6, 5, target), point(7)];
+  return batches(
+    run(SELECT_TOOL, [event('down', free(20, 0), hit), event('move', there), event('up', there)], tools).effects,
+  );
+}
+
 describe('SELECT_TOOL', () => {
   it('selects what was clicked and clears the selection on empty space', () => {
     const { effects } = run(SELECT_TOOL, [
@@ -1405,6 +1413,35 @@ describe('SELECT_TOOL', () => {
       { type: 'dragEntity', entity: LINE_1, grab: [5, 0, 0], target: [5, 4, 0] },
       { type: 'endDrag' },
     ]);
+  });
+
+  it('selects what the sketch took from the model and the origin, which cannot move, but drags neither', () => {
+    const derived = { ...TEST_SKETCH.points[1], name: 2, position: [10, 0, 0], derivation: 90 } as const;
+    const lookup = lookupSketch({
+      ...TEST_SKETCH,
+      points: TEST_SKETCH.points.map((held) => (held.name === 2 ? { ...held, ...derived } : held)),
+      entities: TEST_SKETCH.entities.map((held) => (held.name === 4 ? { ...held, derivation: 90 } : held)),
+    });
+    for (const [hit, object] of [
+      [point(2), 2],
+      [point(TEST_SKETCH.origin), TEST_SKETCH.origin],
+      [curve(4), 4],
+    ] as const) {
+      const events = [event('down', free(10, 0), hit), event('move', free(40, 9)), event('up', free(40, 9))];
+      expect(run(SELECT_TOOL, events, { ...context(), lookup }).effects).toEqual([
+        { type: 'select', names: [object], toggle: false },
+      ]);
+    }
+  });
+
+  it('adds no relation again that a dragged point has, e.g. with the curve it slides along', () => {
+    const slides = { name: 80, constraint: { type: 'pointOnCurve', point: 7, curve: 4 }, dimension: null } as const;
+    const lookup = lookupSketch({ ...TEST_SKETCH, constraints: [...TEST_SKETCH.constraints, slides] });
+    const target = { kind: 'curve', curve: 4, turn: 0 } as const;
+    expect(slidTo(target, context())).toHaveLength(1);
+    expect(slidTo(target, { ...context(), lookup })).toEqual([]);
+    // The middle of the line is a relation it has not.
+    expect(slidTo({ kind: 'midpoint', line: 4, turn: 0 }, { ...context(), lookup })).toHaveLength(1);
   });
 
   it('selects objects of the model but drags none of them', () => {

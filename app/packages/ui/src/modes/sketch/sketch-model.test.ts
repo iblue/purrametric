@@ -11,6 +11,7 @@ import {
   entityPoints,
   framePlaneOf,
   framePlanesAsBase,
+  hasRelation,
   hasTwoEnds,
   isCurveEntity,
   isPlane,
@@ -36,6 +37,7 @@ import {
   SPATIAL_SKETCH,
   SURFACE_LOOKUP,
   TEST_LOOKUP,
+  TEST_OUTSIDE,
   TEST_SKETCH,
 } from './sketch.fixture';
 
@@ -427,6 +429,69 @@ describe('seenOf', () => {
     expect(seenOf(turned({ type: 'created', op: 0, index: 1 }, 1))).toBeNull();
     expect(seenOf({ type: 'pointOf', curve: 6, role: 'center' })).toBeNull();
     expect(seenOf({ type: 'pierce', curve: 6, near: 7 })).toBeNull();
+  });
+});
+
+/** The derivation `name` that takes the object `source` of the model into the sketch. */
+function taking(name: NameId, source: NameId) {
+  return { name, kind: { type: 'convert' }, sources: [source], construction: true, held: false } as const;
+}
+
+describe('hasRelation', () => {
+  // The test sketch with an edge, a circular edge and a vertex of the model taken in, and a copy one turn on.
+  const [point] = TEST_SKETCH.points;
+  const [line] = TEST_SKETCH.entities;
+  if (!point || !line) {
+    throw new Error('the test sketch has a point and a line');
+  }
+  const lookup = lookupSketch(
+    {
+      ...TEST_SKETCH,
+      points: [
+        ...TEST_SKETCH.points,
+        { ...point, name: 300, derivation: 90 },
+        { ...point, name: 303, copy: { of: 7, turn: 1 } },
+      ],
+      entities: [
+        ...TEST_SKETCH.entities,
+        { ...line, name: 301, derivation: 91 },
+        { ...line, name: 302, geometry: { type: 'circle', center: 7, radius: 3 }, derivation: 92 },
+      ],
+      derivations: [taking(90, MODEL.vertex), taking(91, MODEL.line), taking(92, MODEL.circle)],
+      constraints: [
+        ...TEST_SKETCH.constraints,
+        { name: 80, constraint: { type: 'pointOnCurve', point: 3, curve: 301 }, dimension: null },
+        { name: 81, constraint: { type: 'horizontalPoints', a: 5, b: 300 }, dimension: null },
+        { name: 82, constraint: { type: 'horizontalPoints', a: 5, b: 7 }, dimension: null },
+        { name: 83, constraint: { type: 'horizontalPoints', a: 5, b: 303 }, dimension: null },
+      ],
+    },
+    TEST_OUTSIDE,
+  );
+
+  it('finds a relation of the same kind on the same objects, whichever is named first', () => {
+    expect(hasRelation({ type: 'horizontalLine', line: named(LINE_1) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'verticalLine', line: named(LINE_1) }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: named(7) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(7), b: named(5) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(3), b: named(5) }, lookup)).toBe(false);
+  });
+
+  it('finds one with an object of the model by what the sketch took from it, and one with a copy on its turn', () => {
+    expect(hasRelation({ type: 'pointOnCurve', point: named(3), curve: named(MODEL.line) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'pointOnCurve', point: named(5), curve: named(MODEL.line) }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: named(MODEL.vertex) }, lookup)).toBe(true);
+    const center = { type: 'pointOf', curve: MODEL.circle, role: 'center' } as const;
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: center }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(5), b: turned(named(7), 1) }, lookup)).toBe(true);
+    expect(hasRelation({ type: 'horizontalPoints', a: named(3), b: turned(named(7), 1) }, lookup)).toBe(false);
+  });
+
+  it('finds none with what a batch creates, with what the sketch did not take, and no dimension', () => {
+    const created = { type: 'created', op: 0, index: 0 } as const;
+    expect(hasRelation({ type: 'horizontalLine', line: created }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'pointOnCurve', point: named(3), curve: named(MODEL.ellipse) }, lookup)).toBe(false);
+    expect(hasRelation({ type: 'pointPointDistance', a: named(1), b: named(2), value: 10 }, lookup)).toBe(false);
   });
 });
 
