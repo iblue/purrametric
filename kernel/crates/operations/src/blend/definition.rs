@@ -35,9 +35,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 
 use super::course::{Placed, Run, RunPlace, places_on};
-use super::trace::{
-    Continuations, angle_misses_at, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes,
-};
+use super::trace::{Continuations, contact_offsets_at, contact_points_at, edge_blend, edge_support, support_lanes};
 use super::{
     BlendChainSpec, BlendError, BlendUnsupported, CONVEXITY_SAMPLES, ControlRef, CourseKind, CourseMarker, Lineage,
     MixedOrder, SectionCourses,
@@ -424,35 +422,23 @@ impl Chosen {
             .map_or(Extent::Ball(size), Extent::Chord)
     }
 
-    /// A place of the edge `e` at which the cross section provably has no second contact point: that of a chamfer given
-    /// by a length and an angle, where the faces turn by no more than the angle and the chord meets the support beside
-    /// the angle nowhere ([`angle_misses_at`]). The place where the faces turn least
-    /// ([`FaceAlgorithmsEdgeRef::least_turn`]); where a curved support meets the chord there, the first of the places
-    /// of the check ([`check`]) at which it does not.
+    /// The place of the edge `e` at which its faces turn least ([`FaceAlgorithmsEdgeRef::least_turn`]), if they turn
+    /// there by no more than the angle of the cross section, that of a chamfer given by a length and an angle: from the
+    /// contact point of the length the chord then starts along the other face or away from it, however short the
+    /// length is ([`EdgeChord::lengths_at`]). Empty for every other cross section.
     ///
-    /// # Preconditions
-    /// The opening of the edge is known, and the direction in which its section is read ([`grow`]).
+    /// Where such a face bends back and meets the chord farther away, that is no contact point of this edge: it does
+    /// not come nearer to the edge as the length gets shorter, and it can lie on the other side of the body.
     ///
     /// # Cost
-    /// O(1) for every other cross section; otherwise the search of the least turn, and per place asked a cross section
-    /// where the faces turn by no more than the angle.
+    /// O(1) for every other cross section, otherwise the search of the least turn.
     fn angle_misses(&self, world: &World, e: EdgeId) -> Option<f64> {
-        let section = in_order_of_supports(&self.own, self.opening.convex, self.along);
-        let chord = section.edge_chord()?;
+        let chord = self.own.edge_chord()?;
         if !matches!(chord, EdgeChord::LengthAngle { .. }) {
             return None;
         }
-        let x = world.edge(e);
-        let reached = |turn: f64| chord.lengths_at(turn).is_some();
-        let (least, turn) = x.least_turn(CONVEXITY_SAMPLES);
-        if reached(turn) {
-            return None;
-        }
-        std::iter::once(least)
-            .chain(part_bounds(x.t0(), x.t1(), CONVEXITY_SAMPLES - 1))
-            .find(|&t| {
-                !reached(x.convexity(t).signed_angle().abs()) && angle_misses_at(x, t, &section, self.opening.convex)
-            })
+        let (t, turn) = world.edge(e).least_turn(CONVEXITY_SAMPLES);
+        chord.lengths_at(turn).is_none().then_some(t)
     }
 
     /// Whether the blends along the edge of the end `a`, this one, and along that of the end `b` at the same vertex `v`
@@ -844,15 +830,15 @@ fn defined(
                     BlendError::LaminarEdge(_) | BlendError::SlitEdge(_) | BlendError::SmoothEdge(_)
                 ) && spec.skip_unblendable
             })?;
+            for (piece, chosen) in &found {
+                if let Some(t) = chosen.angle_misses(world, *piece) {
+                    return Err(BlendError::AngleMisses(*piece, t));
+                }
+            }
             edges.extend(found);
         }
     }
     let refused = grow(world, &mut edges, propagate, splits);
-    for (&edge, chosen) in edges.iter().filter(|(_, chosen)| chosen.given.is_some()) {
-        if let Some(t) = chosen.angle_misses(world, edge) {
-            return Err(BlendError::AngleMisses(edge, t));
-        }
-    }
     let mut controls = BTreeMap::new();
     if specs.iter().any(|s| !s.courses.is_constant()) {
         controls = place_courses(&input, world, specs, &mut edges, splits)?;
@@ -2425,7 +2411,7 @@ fn given_beyond(
 /// # Errors
 /// That of the check of the part; [`BlendUnsupported::RunOut`] for a part that runs out where its ball does not fit (a
 /// mitre of two rounds of the radius of the blend runs out, but the offsets of its supports are their axes) or its
-/// band folds; [`BlendError::AngleMisses`] where the chord of a chamfer given by a length and an angle misses a support
+/// band folds; [`BlendError::AngleMisses`] where the faces turn by no more than the angle of a chamfer
 /// ([`Chosen::angle_misses`]).
 ///
 /// # Cost
@@ -3440,8 +3426,7 @@ mod tests {
             );
             assert_eq!(made.expect("the faces turn by more than 9° everywhere").len(), 1);
             assert!(splits.is_empty());
-            // At 40° the chord misses the other face below the place where the faces turn by as much; the bottom is
-            // named.
+            // Up to some height the faces turn by no more than 40°, least at the bottom, which is named.
             let (missed, splits) = defined_with(
                 &mut world,
                 body,
@@ -3467,39 +3452,44 @@ mod tests {
     }
 
     #[test]
-    fn the_angle_is_asked_of_the_support_that_does_not_carry_the_length() {
-        // A rod of radius 5 cut obliquely: around its rim the faces turn by 38° up to 142°. From the wall a chord at
-        // 40° misses the plane where they turn by less. From the plane it leaves the wall beside the edge there, but
-        // meets the one across the rod, which proves nothing. An edge that is convex and read along itself has the left
-        // side of its section on its right support.
+    fn a_chord_at_an_angle_that_meets_only_the_far_side_of_a_rod_misses_whichever_face_has_the_length() {
+        // A rod of radius 5 cut obliquely: around its rim the faces turn by 38.4° up to 141.6°, least between two of
+        // the places a check asks, all of which turn by more than 40°. From the plane a chord at 40° leaves the wall
+        // beside the edge there and meets the one across the rod, which is no contact of this edge. At 30° each face
+        // carries the length once; an edge that is convex and read along itself has the left side of its section on
+        // its right support.
         let mut world = World::new();
         let (body, rim) = crate::blend_tests::oblique_rod(&mut world, 5.0, 0.9);
-        let mut found = Vec::new();
+        let mut on_the_plane = Vec::new();
         for side in [SupportSide::Left, SupportSide::Right] {
+            let (made, _) = defined_with(
+                &mut world,
+                body,
+                rim,
+                BlendSection::EdgeChord(at_an_angle(side, 0.2, 40.0)),
+            );
+            let Err(BlendError::AngleMisses(x, t)) = made else {
+                panic!("the faces turn by no more than 40° at a place, got {made:?}");
+            };
+            assert_eq!(x, rim);
+            let turn = opening(world.edge(rim), t, 0.2).expect("the rim opens").1.to_degrees();
+            assert!((turn - 38.43).abs() < 0.01, "the least turn is named, not {turn}");
+            let (made, _) = defined_with(
+                &mut world,
+                body,
+                rim,
+                BlendSection::EdgeChord(at_an_angle(side, 0.2, 30.0)),
+            );
+            let chains = made.expect("the faces turn by more than 30° everywhere");
+            let Some(EdgeChord::LengthAngle { side: carries, .. }) = chains[0].section_along(rim).edge_chord() else {
+                panic!("a chord at an angle");
+            };
+            assert_eq!(carries, side.other(), "the sides change places");
             let lanes = support_lanes(world.edge(rim), true);
-            let on_the_plane = matches!(lanes[side.other().index()].face().surface(), Surface::Plane(_));
-            let section = BlendSection::EdgeChord(at_an_angle(side, 0.2, 40.0));
-            let (made, _) = defined_with(&mut world, body, rim, section);
-            match made {
-                Ok(chains) => {
-                    assert!(on_the_plane, "no proof from the plane");
-                    let Some(EdgeChord::LengthAngle { side: carries, .. }) = chains[0].section_along(rim).edge_chord()
-                    else {
-                        panic!("a chord at an angle");
-                    };
-                    assert_eq!(
-                        carries,
-                        side.other(),
-                        "the side the blend takes is the one that was asked"
-                    );
-                }
-                Err(BlendError::AngleMisses(x, _)) => assert!(x == rim && !on_the_plane, "a proof from the wall"),
-                Err(other) => panic!("{other:?}"),
-            }
-            found.push(on_the_plane);
+            on_the_plane.push(matches!(lanes[carries.index()].face().surface(), Surface::Plane(_)));
         }
-        found.sort_unstable();
-        assert_eq!(found, [false, true], "each side carries the length once");
+        on_the_plane.sort_unstable();
+        assert_eq!(on_the_plane, [false, true], "each side carries the length once");
     }
 
     #[test]

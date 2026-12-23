@@ -27,22 +27,17 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
-use std::sync::Arc;
 
-use pm_geometry::{
-    BlendSection, BlendSupport, Blended, Curve, CurveEval, EdgeChord, Line, SectionSolution, SupportSide, SurfaceEval,
-    Symmetry, unroll,
-};
+use pm_geometry::{Blended, Curve, CurveEval, EdgeChord, SectionSolution, SupportSide, SurfaceEval, Symmetry, unroll};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, MODEL_EXTENT,
-    NEWTON_MAX_STEPS, Newton, SolveError, Vec2, Vec3, atan2, classify, compare_exact, cos, sin, solve_small,
+    ANGULAR_RESOLUTION, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, LINEAR_RESOLUTION, NEWTON_MAX_STEPS, Newton,
+    SolveError, Vec2, Vec3, atan2, classify, compare_exact, cos, sin, solve_small,
 };
 use pm_trace::{Counter, Trace};
 
 use super::support::{Orientation, SupportPoint};
 use super::system::{FIRST_SCALE, SectionPlane};
-use super::{Build, grown_section, solution_at};
-use crate::GeometricAlgorithmsCurve;
+use super::{Build, solution_at};
 use crate::meeting::{Walked, first_place};
 
 /// The system of a chord measured from its edge at one x ([`Build::edge_chord_in`]).
@@ -399,48 +394,6 @@ impl Build<'_> {
         let bounds = ([f64::NEG_INFINITY], [f64::INFINITY]);
         Ok(Newton::solve_held(system, [near], bounds, CORRECTOR_TARGET, budget)?[0])
     }
-}
-
-/// The body of
-/// [`GeometricAlgorithmsBlendSurface::angle_misses`](crate::GeometricAlgorithmsBlendSurface::angle_misses), which
-/// documents it.
-pub(super) fn angle_misses(
-    supports: [BlendSupport; 2],
-    section: &BlendSection,
-    edge: Curve,
-    range: (f64, f64),
-    (u, seeds): (f64, [Vec2; 2]),
-    region: Box2,
-) -> bool {
-    let Some(EdgeChord::LengthAngle { side, length, angle }) = section.edge_chord() else {
-        return false;
-    };
-    // The contact point of the given length needs nothing of the chord.
-    let both = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([length; 2])));
-    grown_section(supports, both, edge, range, (u, seeds), |build, s| {
-        let BlendSupport::Surface(other, _) = build.definition.support_at(side.other().index()) else {
-            return Ok(false);
-        };
-        let (from, tangent) = (s.contacts[side.index()], build.section_plane(u).tangent);
-        let back = (s.ball - from) * (1.0 / length);
-        let along = back * cos(angle) + side.quarter_turn(back, tangent) * sin(angle);
-        let Some(along) = along.normalized() else {
-            return Ok(false);
-        };
-        // Up to its poles and the ends of its data: beyond the apex of a cone lies no part of the support.
-        let held = other.held_at_ends(region);
-        if held.is_empty() {
-            return Ok(false);
-        }
-        let region = other.domain(held).range;
-        if region.is_empty() {
-            return Ok(false);
-        }
-        let chord = Curve::Line(Line::new(from, along));
-        let met = chord.intersect_surface(other, 0.0, MODEL_EXTENT, region, LINEAR_RESOLUTION);
-        Ok(met.is_ok_and(|met| met.points.is_empty() && met.sections.is_empty()))
-    })
-    .unwrap_or(false)
 }
 
 /// The place at which a curve on a support first meets the contact curve of a chamfer measured from its edge

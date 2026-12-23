@@ -14,7 +14,8 @@ The measures are taken from the Edge. In the plane across the Edge at each of it
 
 - A **length** is the straight distance of the contact point from E. The contact point is the first point of its Face at that distance, on the way over the Face away from the Edge. The continuation of the Face behind the Edge holds a second point at that distance; it is never taken, however short the length is.
 - The **chamfer** is the chord between the two contact points.
-- An **angle** is that of the triangle of E and both contact points, in the contact point of the given length. The other contact point is the first in which the chord at that angle meets the other Face.
+- An **angle** is that of the triangle of E and both contact points, in the contact point of the given length. The other contact point is the first in which the chord at that angle meets the other Face, on the way over that Face from the Edge.
+- The Faces have to turn by more than the angle at every place of the Edge. Only then does the chord meet the other Face however short the length is, so that the chamfer comes to its Edge as its length gets shorter. A curved Face that turns by less can bend back and meet the chord farther away, but what it meets there is no chamfer of this Edge: on a rod cut obliquely, whose Faces turn by 38.4° at the lowest place of the rim, a chord that leaves the cut at 40° runs down inside the rod and meets the wall on its other side. A chamfer of 1 mm would take the rod apart down to its base.
 
 Nothing else decides: no ball, no centre and no offset. On a plane a length is the length along the Face, so a caliper laid on the Face reads it. On a curved Face the straight distance and the length along the arc differ in the third order of the length over the radius of curvature; the straight one is what a cut at a set distance has, and it needs no integration along the Face.
 
@@ -47,7 +48,7 @@ The equal chamfer keeps its offsets because they are its definition, and with th
 | The angle changes from Edge to Edge of a chain | One chain with one cross section; at the joints both bands have the same contact points. |
 | The Faces turn by an angle that is constant along the Edge, both plane | The chamfer is the one of the two offsets, up to rounding. |
 | The Faces turn by a constant angle, one of them curved | The lengths hold on the curved Face. The former offsets were those of the tangent planes at the Edge, which misses them in the second order of the length over the radius of curvature. |
-| An angle, and the Faces turn by no more than it at a place, so that the chord meets the other Face nowhere | Refused, `Blend.AngleMisses`: the chord runs along that Face or away from it. The place where the Faces turn least is named, or, where a curved other Face meets the chord there, the first of the places asked along the Edge. A plane, cylinder, cone, sphere or torus is asked as far as its surface reaches, any other surface as far as its Face and the length of the chamfer reach together. |
+| An angle, and the Faces turn by no more than it at a place | Refused, `Blend.AngleMisses`, whatever the length: from its contact point the chord starts along the other Face or away from it. The place where the Faces turn least is named. |
 | An angle, the Faces turn by more, and a curved other Face bends away before the chord at the asked length meets it | Refused, `Blend.TooBig`: a shorter length meets it. |
 | A Face bends back before the length is reached, or the two Faces cross before it | Refused, `Blend.TooBig`: no point lies so far, or the contact points pass each other. |
 | The Edge bends more tightly than a contact point is far, on its inner side | Refused, `Blend.TooBig`: the band folds over itself. |
@@ -67,7 +68,7 @@ The sides are those of the chain: `first`, or the length given with the angle, l
 | given, and it shares the chain with one given before | along the chain. Where it runs against the chain and its set names the same two lengths the other way round, it asks for the same chamfer. |
 | taken up by the propagation, also beyond a kink, where the blend begins a chain of its own | in the direction in which the propagation came to it |
 
-So a length stays on its side over every joint, whichever way the curves of the Edges run, and the check of an Edge asks the Face the length lies on and the Face beside the angle as the band does.
+So a length stays on its side over every joint, whichever way the curves of the Edges run, and the check of a joint asks each Face for the length the band has there.
 
 ### A contact point beyond the rim of its Face
 

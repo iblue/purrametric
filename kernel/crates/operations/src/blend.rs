@@ -523,9 +523,9 @@ pub enum BlendError {
     /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a conic, a chord
     /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
-    /// The chord of a chamfer given by a length and an angle meets the face on the other side of the edge nowhere in
-    /// the plane across the edge at t: the faces turn by no more than the angle there, so that the chord starts along
-    /// that face or away from it, and the face does not bend back to it.
+    /// The faces of the edge turn by no more than the angle of a chamfer given by a length and an angle, and least at t:
+    /// from the contact point of the length the chord starts along the other face or away from it, however short the
+    /// length is.
     AngleMisses(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),

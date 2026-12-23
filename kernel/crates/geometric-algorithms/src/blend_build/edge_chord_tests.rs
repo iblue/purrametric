@@ -9,10 +9,10 @@ use pm_geometry::test_support::blend_fixtures::{
 };
 use pm_geometry::test_support::plane;
 use pm_geometry::{
-    BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Circle, Cone, Curve, CurveEval,
-    Cylinder, EdgeChord, Frame, Law, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
+    BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Curve, CurveEval, Cylinder,
+    EdgeChord, Frame, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
 };
-use pm_numerics::{Box2, CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, atan2, cos, sin, sqrt};
+use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, atan2, cos, sin, sqrt};
 
 use super::*;
 use crate::prelude::*;
@@ -253,70 +253,6 @@ fn where_the_edge_opens_ever_differently_the_length_and_the_angle_stay_and_the_o
     // At 38° the edge opens too little for a chord at 40°.
     let missed = from_edge(&parts, at_angle(SupportSide::Left, 0.2, 40.0), (0.0, TAU));
     assert!(matches!(missed, Err(BlendSurfaceError::NoSection(_))), "{missed:?}");
-}
-
-#[test]
-fn a_chord_at_an_angle_provably_misses_where_its_half_line_meets_the_other_support_nowhere() {
-    // Around the rim the normals turn by 38° up to 142°. The chord starts at the length 0.2 on the mantle, where the
-    // way back to the edge leaves the tangent plane at the edge by half the turn of the mantle over that length, 1.1°
-    // at most.
-    let parts = inclined_cylinder(5.0, 3.0, 0.9);
-    let misses = |(left, right, edge): &(Surface, Surface, Curve), section: &BlendSection, u: f64| {
-        let places = seeds(left, right, edge, u);
-        BlendSurface::angle_misses(
-            inside(left),
-            inside(right),
-            section,
-            edge.clone(),
-            (0.0, TAU),
-            (u, places),
-            Box2::unbounded(),
-        )
-    };
-    let at = |parts, side: SupportSide, degrees: f64, u: f64| {
-        misses(parts, &BlendSection::EdgeChord(at_angle(side, 0.2, degrees)), u)
-    };
-    for u in [0.0, 0.8, 2.0, PI] {
-        let turn = opening(&parts, u).to_degrees();
-        assert!(
-            !at(&parts, SupportSide::Left, turn - 2.0, u),
-            "{turn} at {u}: the plane is met"
-        );
-        assert!(
-            at(&parts, SupportSide::Left, turn + 2.0, u),
-            "{turn} at {u}: the plane is missed"
-        );
-        // From the plane towards the mantle: a line that leaves the wall beside the edge meets the one across the rod,
-        // so nothing is proven.
-        for degrees in [turn - 2.0, turn + 2.0] {
-            assert!(
-                !at(&parts, SupportSide::Right, degrees, u),
-                "{degrees} at {u}: the wall is met"
-            );
-        }
-    }
-    // The rim of a cone that widens upwards by 30° above its base: the faces turn by 60° at every place, and the wall
-    // is straight across the rim, whatever side the angle is on.
-    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
-    let cone = Surface::Cone(Cone::new(frame, 5.0, 30f64.to_radians()));
-    let rim = Curve::Circle(Circle::new(frame, 5.0));
-    let rims = (plane(Vec3::ZERO, -Vec3::Z), cone, rim);
-    let turn = opening(&rims, 0.0).to_degrees();
-    for side in [SupportSide::Left, SupportSide::Right] {
-        for u in [0.0, 1.3] {
-            assert!(
-                !at(&rims, side, turn - 1.0, u) && at(&rims, side, turn + 1.0, u),
-                "{turn} at {u}"
-            );
-        }
-    }
-    // No other cross section has an angle that could miss.
-    for section in [
-        BlendSection::EdgeChord(EdgeChord::Lengths([0.2, 0.2])),
-        BlendSection::circular(Law::Constant(0.2)),
-    ] {
-        assert!(!misses(&parts, &section, 0.0));
-    }
 }
 
 #[test]

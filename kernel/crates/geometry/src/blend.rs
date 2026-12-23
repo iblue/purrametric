@@ -642,7 +642,9 @@ pub enum EdgeChord {
     /// The lengths of both contact points, [left, right].
     Lengths([f64; 2]),
     /// The length of one contact point and the angle in it between the chord and the line to the point of the edge.
-    /// The other contact point is the first point in which the chord at this angle meets the other support.
+    /// The other contact point is the first point in which the chord at this angle meets the other support, on the way
+    /// over it from the edge. The supports turn by more than the angle at every place of the edge: only there do both
+    /// contact points come to the edge as the length gets shorter.
     LengthAngle {
         /// The support with the contact point of the given length.
         side: SupportSide,

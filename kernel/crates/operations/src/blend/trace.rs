@@ -74,10 +74,9 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
-    Circle, ContactCurve, Continuation, Curve, CurveEval, CurvePlane, CurveSupport, DomainLimit, EdgeChord, Frame, Law,
-    Line, Line2, PCurve, PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, StandingBall, SupportSide, Surface,
-    SurfaceCurve, SurfaceEval, Symmetry, Touch, circle_across, covers_period, periods_between, representative_from,
-    rest_of_period,
+    Circle, ContactCurve, Continuation, Curve, CurveEval, CurvePlane, CurveSupport, DomainLimit, Frame, Law, Line,
+    Line2, PCurve, PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, StandingBall, SupportSide, Surface, SurfaceCurve,
+    SurfaceEval, Symmetry, Touch, circle_across, covers_period, periods_between, representative_from, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
@@ -659,44 +658,6 @@ pub(super) fn contact_points_at(
         (e.t0(), e.t1()),
         t,
         [left.pcurve().eval(t), right.pcurve().eval(t)],
-    )
-}
-
-/// Whether the chord of a chamfer given by a length and an angle, the section `section` of the blend of `edge` of the
-/// convexity `convex` with its sides in the order of the supports, meets the support beside its angle provably nowhere
-/// at t ([`GeometricAlgorithmsBlendSurface::angle_misses`]).
-///
-/// An analytic support counts as far as its surface reaches. Every other one counts with its face and as far beyond as
-/// the face and the length of the chamfer reach together: what continues it farther away has nothing to do with the
-/// face any more.
-///
-/// # Preconditions
-/// As for [`contact_offsets_at`].
-///
-/// # Cost
-/// As for [`contact_offsets_at`], and the intersection of a line with the support; O(1) for any other section.
-pub(super) fn angle_misses_at(e: EdgeRef<'_>, t: f64, section: &BlendSection, convex: bool) -> bool {
-    let Some(EdgeChord::LengthAngle { side, length, .. }) = section.edge_chord() else {
-        return false;
-    };
-    let lanes = support_lanes(e, convex);
-    let other = lanes[side.other().index()].face();
-    let region = if other.surface().is_analytic() {
-        Box2::unbounded()
-    } else {
-        other
-            .surface()
-            .grown_range(other.uv_box(), other.space_box().diagonal() + length)
-    };
-    let [left, right] = lanes;
-    BlendSurface::angle_misses(
-        edge_support(left, convex),
-        edge_support(right, convex),
-        section,
-        e.curve().clone(),
-        (e.t0(), e.t1()),
-        (t, [left.pcurve().eval(t), right.pcurve().eval(t)]),
-        region,
     )
 }
 
