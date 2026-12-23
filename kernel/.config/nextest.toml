@@ -7,3 +7,20 @@
 [[profile.default.overrides]]
 filter = 'package(pm-testing) & kind(test)'
 priority = 100
+
+# The tests that hold the most memory, 1 to 4 GB: each runs hundreds of parts and spreads them over all threads itself.
+# They run one after the other, and each counts as 12 tests, so that fewer others hold their memory beside it: the whole
+# run stays below the 6 GB the gate gives it on 32 threads. A choice: with fewer beside them the run gets longer, with
+# more it exceeds the limit.
+[test-groups]
+large = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = '''
+test(=every_part_test_of_the_repository_passes)
+| test(=the_expectations_of_every_part_test_are_those_of_a_fine_mesh_of_the_complex)
+| test(=every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused)
+| test(=the_solids_of_the_interoperation_parts_come_back_from_step)
+'''
+test-group = 'large'
+threads-required = 12
