@@ -1,0 +1,16 @@
+description = "The wall reaches 0.0003 mm into the disc and leans inward, so its side leaves the rim within the tolerance and crosses it at two places. Between them the rim lies on that side, and no piece of the top may remain beside it: such a piece has no width. What is left of the side of the disc there is refused, since it lies on the wall within the tolerance."
+
+[fails]
+feature = "Extrude 3"
+error = "Operation.Boolean.Unresolved"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 42312.05904872034
+area = 29468.265382696936
+centroid = [-0.000000000000009092340416235293, 0.000000000000003926237907010695, 1.50015]

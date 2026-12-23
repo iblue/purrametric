@@ -4,7 +4,7 @@ import type { NameId } from '@purrametric/protocol';
 import { named, type Op, type Ref, SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import { type ScreenPoint, staysClick, vec3 } from '@purrametric/viewer/api';
 
-import { offTurn } from './flat';
+import { cornerUnder, type PointedCorner } from './corner';
 import {
   type Candidate,
   chooseCandidate,
@@ -14,23 +14,27 @@ import {
   OFFSET_PAGE,
   placementOps,
 } from './dimensions';
+import { offTurn } from './flat';
 import {
-  cornerCurves,
+  canBeCutBack,
   curveEnds,
   entityPoints,
+  hasRelation,
   hasTwoEnds,
+  isCurveEntity,
   isExtendable,
+  isFixed,
   isSpline,
+  outsideKind,
   piecesThrough,
   type Seen,
   type SketchLookup,
   type ViewGeometry,
 } from './sketch-model';
-import { type Excluded, NOTHING_EXCLUDED, relativeTo, type SketchHit, type Snap } from './snap';
+import { type Excluded, hitName, NOTHING_EXCLUDED, relativeTo, type SketchHit, type Snap } from './snap';
 import {
   type BridgeEndOptions,
   NO_PREVIEW,
-  pointUnder,
   relate,
   send,
   type SketchTool,
@@ -38,7 +42,6 @@ import {
   snapPoint,
   type ToolContext,
   type ToolEffect,
-  type ToolInput,
   type ToolStep,
 } from './tools';
 
@@ -61,14 +64,9 @@ export interface SelectState {
 
 const RELEASED: SelectState = { pressed: null, dragging: false, label: null };
 
-/** The name a hit stands for in the selection. */
-function hitName(hit: SketchHit): NameId {
-  return hit.kind === 'label' ? hit.constraint : hit.name;
-}
-
 /**
- * What pressing a hit lets the selection tool drag, or none for an object of the model before the sketch, which can
- * only be selected.
+ * What pressing a hit lets the selection tool drag, or none for what can only be selected: an object of the model before
+ * the sketch, what the sketch took from the model, which follows it, and the origin.
  */
 function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Pressed | null {
   switch (hit.kind) {
@@ -78,17 +76,31 @@ function pressedOf(hit: SketchHit, lookup: SketchLookup, at: ScreenPoint): Press
     case 'plane':
       return null;
     case 'point':
-      return lookup.point(hit.name) ? { kind: 'point', point: { name: hit.name, turn: hit.turn }, at } : null;
+      return lookup.point(hit.name) && !isFixed(hit.name, lookup)
+        ? { kind: 'point', point: { name: hit.name, turn: hit.turn }, at }
+        : null;
     case 'curve':
-      return lookup.entity(hit.name)
+      return lookup.entity(hit.name) && !isFixed(hit.name, lookup)
         ? { kind: 'curve', entity: { name: hit.name, turn: hit.turn }, grab: hit.position, at }
         : null;
   }
 }
 
+/** Whether the sketch still holds what is pressed. */
+function isHeld(pressed: Pressed, lookup: SketchLookup): boolean {
+  switch (pressed.kind) {
+    case 'point':
+      return lookup.point(pressed.point.name) !== null;
+    case 'curve':
+      return lookup.entity(pressed.entity.name) !== null;
+    case 'label':
+      return lookup.constraint(pressed.constraint) !== null;
+  }
+}
+
 /**
- * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn; none if it means
- * nothing or the turn is no longer shown.
+ * The batch of what a point, as found on its turn, let go at a snap means, seen from that turn, but for the relations it
+ * has already, e.g. with the curve it slides along; none if it means nothing new or the turn is no longer shown.
  */
 function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEffect | null {
   const turn = lookup.turn(point.turn);
@@ -97,7 +109,8 @@ function letGo(point: Seen, snapped: Snap | null, lookup: SketchLookup): ToolEff
   }
   const batch = new SketchBatch();
   snapPoint(point.name, relativeTo(snapped, turn), batch);
-  return batch.ops.length > 0 ? send(batch) : null;
+  const ops = batch.ops.filter((op) => op.type !== 'addConstraint' || !hasRelation(op.constraint, lookup));
+  return ops.length > 0 ? { type: 'batch', ops } : null;
 }
 
 /**
@@ -254,6 +267,7 @@ export const SELECT_TOOL: SketchTool<SelectState> = {
   excluded: ({ pressed }, lookup) => (pressed?.kind === 'point' ? hangingOn(pressed.point, lookup) : NOTHING_EXCLUDED),
   // Only a dragged point is placed by what the pointer snaps to.
   marksSnap: ({ pressed, dragging }) => pressed?.kind === 'point' && dragging,
+  revised: (state, lookup) => (state.pressed === null || isHeld(state.pressed, lookup) ? state : RELEASED),
 };
 
 /**
@@ -371,42 +385,43 @@ function filletBatch(point: NameId, context: ToolContext): SketchBatch {
   return batch;
 }
 
-/** The corner under the pointer: the point it is on (see `pointUnder`), if that is a corner of two Lines or Arcs. */
-function cornerAt(input: ToolInput, lookup: SketchLookup): NameId | null {
-  const point = pointUnder(input);
-  return point !== null && cornerCurves(point.name, lookup) !== null ? point.name : null;
+/** The state of the fillet tool: the corner under the pointer, or none. */
+export interface FilletState {
+  readonly pointed: PointedCorner | null;
 }
 
-/** The state of the fillet tool: whether the pointer is on a corner it rounds. */
-export interface FilletState {
-  readonly corner: boolean;
+/** Whether the fillet tool can round a corner, so that it is marked and previewed. */
+function rounds(pointed: PointedCorner | null, lookup: SketchLookup): pointed is PointedCorner {
+  return pointed !== null && canBeCutBack(pointed.curves, lookup);
 }
 
 /**
  * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
- * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius.
+ * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius. A corner with
+ * a curve taken from the model is not marked; a click on it lets the kernel say why it stays.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',
-  initial: () => ({ corner: false }),
+  initial: () => ({ pointed: null }),
   handle(state, event, context): ToolStep<FilletState> {
     if (event.type === 'escape') {
       return { state, effects: [{ type: 'exitTool' }] };
     }
+    if (event.type === 'applied') {
+      return { state: { pointed: null }, effects: [] };
+    }
     if (event.type !== 'down' && event.type !== 'move') {
       return { state, effects: [] };
     }
-    const corner = cornerAt(event.input, context.lookup);
-    const effects = corner !== null && event.type === 'down' ? [send(filletBatch(corner, context))] : [];
-    return { state: { corner: corner !== null }, effects };
+    const pointed = cornerUnder(event.input, context.lookup, state.pointed);
+    const effects = pointed !== null && event.type === 'down' ? [send(filletBatch(pointed.corner, context))] : [];
+    return { state: { pointed: rounds(pointed, context.lookup) ? pointed : null }, effects };
   },
-  draft: (_, cursor, context) =>
-    cursor.target.kind === 'point' && cornerCurves(cursor.target.point, context.lookup) !== null
-      ? filletBatch(cursor.target.point, context)
-      : null,
+  draft: ({ pointed }, _cursor, context) => (pointed ? filletBatch(pointed.corner, context) : null),
   preview: () => NO_PREVIEW,
   anchor: () => null,
-  marksSnap: ({ corner }) => corner,
+  marksSnap: ({ pointed }) => pointed !== null,
+  revised: () => ({ pointed: null }),
 };
 
 /** An end of a curve of the sketch, as found on a turn (see `Seen`). */
@@ -530,6 +545,8 @@ export const EXTEND_TOOL: SketchTool<ExtendState> = {
   preview: ({ picked }) => (picked ? { ...NO_PREVIEW, picked: [picked.entity, picked.end] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
+  revised: (state, lookup) =>
+    state.picked && lookup.entity(state.picked.entity) && lookup.point(state.picked.end) ? state : NO_END,
 };
 
 /**
@@ -668,6 +685,7 @@ export const BRIDGE_TOOL: SketchTool<BridgeState> = {
       : NO_PREVIEW,
   anchor: () => null,
   marksSnap: () => false,
+  revised: (state, lookup) => (state.first && lookup.entity(state.first.entity) ? state : NO_BRIDGE),
 };
 
 /** The state of the dimension tool. */
@@ -685,16 +703,43 @@ export interface DimensionState {
 const NO_PICKS: DimensionState = { picks: [], candidates: [], cursor: null, placed: null };
 
 /**
+ * What the dimension tool takes over from the selection: the one or two points and curves it is, of the sketch or outside
+ * it, each on the main turn; nothing if the selection holds anything else or more.
+ */
+function selectedPicks({ selection, lookup }: ToolContext): readonly Seen[] {
+  const measurable = (name: NameId) => {
+    const object = lookup.outside(name);
+    return object === null
+      ? lookup.point(name) !== null || isCurveEntity(lookup, name)
+      : outsideKind(object, lookup.sketch.space) !== null;
+  };
+  return selection.length <= 2 && selection.every(measurable) ? selection.map((name) => ({ name, turn: 0 })) : [];
+}
+
+/**
  * The smart dimension. A click on a point, a line, a circle or an arc picks it (two at most), of the sketch or of the
  * model before it (a vertex or an edge, whose reference geometry the kernel takes in), on the turn it is found on (its
  * copy there, which the kernel measures and the dimension names); the kernel offers the
  * dimensions the picks allow, and the one the pointer points at is shown with its label at the pointer (see
  * `chooseCandidate`). A click beside the geometry, on a pick again, or any click after two picks places it with the
- * value it measures, which changes nothing, and opens the editor of its value. Escape drops the picks, then the tool.
+ * value it measures, which changes nothing, and opens the editor of its value. One or two such objects selected when the
+ * tool is chosen are its first picks (see `selectedPicks`). Escape drops the picks, then the tool.
  */
 export const DIMENSION_TOOL: SketchTool<DimensionState> = {
   id: 'dimension',
   initial: () => NO_PICKS,
+  begin(context) {
+    const picks = selectedPicks(context);
+    return picks.length === 0
+      ? { state: NO_PICKS, effects: [] }
+      : {
+          state: { ...NO_PICKS, picks },
+          effects: [
+            { type: 'select', names: [], toggle: false },
+            { type: 'measure', picks },
+          ],
+        };
+  },
   handle(state, event, context): ToolStep<DimensionState> {
     switch (event.type) {
       case 'escape':
@@ -761,6 +806,8 @@ export const DIMENSION_TOOL: SketchTool<DimensionState> = {
   // The label goes on the plane of the first candidate: all of one pick share the points or the normal it is laid by.
   labelOf: ({ candidates }) => candidates[0]?.dimension.geometry ?? null,
   marksSnap: () => false,
+  // The values were measured on the sketch as it was.
+  revised: () => NO_PICKS,
 };
 
 /** Whether two picks are the same object on the same turn. */

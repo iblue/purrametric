@@ -1,0 +1,23 @@
+description = "A round of 12 beside rounds of 5 that reach into its strip. The branch of its cut with one of them stops 0.00016 before the crossing at which their rims touch; within the zone of that touch it is one with the crossing."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 72
+edges = 180
+vertices = 110
+genus = 0
+volume = 128340.32098616619
+area = 20471.80203523411
+centroid = [0.00000000000000042147407753000075, 0.00000000000055076440041481, 16.654269998295348]
+
+[[bodies]]
+name = "Transform 2 · Copy(Extrude 1 · Body())"
+shells = 1
+faces = 75
+edges = 188
+vertices = 115
+genus = 0
+volume = 128335109.01804255
+area = 2046300.0260274357
+centroid = [-0.01735641298553474, 0.005910377730558001, -166.53839433053844]

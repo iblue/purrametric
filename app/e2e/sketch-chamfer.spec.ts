@@ -1,5 +1,6 @@
-// The chamfer tool of the sketcher, as a user meets it: the preview of the kernel at a corner against what the click
-// makes, the three ways to measure it with the side the first number lies on, Escape, undo and redo, the relation of
+// The tools that cut a corner of the sketch, as a user meets them, above all the chamfer: the preview of the kernel at a
+// corner against what the click makes, clicks after the pointer wandered over the corner and faster than the kernel
+// answers, an undo in the middle of the tool, the three ways to measure it with the side the first number lies on, Escape, undo and redo, the relation of
 // an equal chamfer in the list of the page, and the chamfer after the part was saved and opened. Checked against what
 // the kernel reported (the sketch in the store), never against pixels.
 import { readFile } from 'node:fs/promises';
@@ -147,7 +148,7 @@ test('a corner is cut by an equal distance as previewed, undone and redone, and 
   const relation = page.getByRole('listitem').filter({ hasText: 'Equal distance' });
   await expect(relation).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath('relations.png') });
-  await relation.getByRole('button', { name: 'Remove constraint', exact: true }).click();
+  await relation.getByRole('button', { name: 'Delete constraint', exact: true }).click();
   await expect.poll(() => constraintTypes(page)).not.toContain('equalDistance');
   expect((await snapshot(page)).notices).toEqual([]);
 });
@@ -209,4 +210,81 @@ test('a chamfer longer than a side is refused with a message', async ({ page, ke
   await clickAt(page, toPage, CORNER, ON_TOP);
   expect((await openSketchView(page)).entities).toHaveLength(4);
   expect((await snapshot(page)).notices).toHaveLength(1);
+});
+
+/** Wanders over the corner in steps smaller than a pixel apart, as a hand that comes to rest there. */
+async function wanderOverCorner(page: Page, toPage: ToPage, steps: number): Promise<void> {
+  const { x, y } = toPage(CORNER);
+  for (let k = 0; k < steps; k += 1) {
+    // oxlint-disable-next-line no-await-in-loop
+    await page.mouse.move(x - 3 + 0.5 * (k % 4), y + 1);
+    // oxlint-disable-next-line no-await-in-loop
+    await settled(page);
+  }
+}
+
+for (const { tool, field, cuts } of [
+  { tool: 'tool.fillet', field: 'Radius', cuts: 'arc' },
+  { tool: 'tool.chamfer', field: 'Offset', cuts: 'line' },
+] as const) {
+  test(`${tool} keeps its preview while the pointer rests on the corner, and takes the click`, async ({
+    page,
+    kernel,
+  }) => {
+    await openSketch(page, appUrl(kernel));
+    const toPage = await measureView(page);
+    await drawRectangle(page, toPage);
+    await choose(page, tool);
+    await page.getByRole('textbox', { name: field, exact: true }).fill('12');
+    // The preview takes the corner from its lines: after an even and after an odd number of moves it is still there.
+    for (const steps of [1, 2, 3, 4]) {
+      // oxlint-disable-next-line no-await-in-loop
+      await wanderOverCorner(page, toPage, steps);
+      // oxlint-disable-next-line no-await-in-loop
+      await expect.poll(async () => (await openSketchView(page)).entities.length).toBe(5);
+    }
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => window.purrametric?.store.getState().sketch?.previewed.length)).toBe(0);
+    const { entities } = await openSketchView(page);
+    expect(entities.map(({ geometry }) => geometry.type)).toEqual(['line', 'line', 'line', 'line', cuts]);
+    expect((await snapshot(page)).notices).toEqual([]);
+  });
+}
+
+test('every corner is cut by clicks faster than the kernel answers, and one again after an undo', async ({
+  page,
+  kernel,
+}, testInfo) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await drawRectangle(page, toPage);
+  await choose(page, 'tool.chamfer');
+  await page.getByRole('textbox', { name: 'Offset', exact: true }).fill('10');
+  const [x, y] = CORNER;
+  for (const corner of [CORNER, [-x, y], [-x, -y], [x, -y]] as const) {
+    const at = toPage(corner);
+    // oxlint-disable-next-line no-await-in-loop
+    await page.mouse.move(at.x, at.y);
+    // oxlint-disable-next-line no-await-in-loop
+    await page.mouse.down();
+    // oxlint-disable-next-line no-await-in-loop
+    await page.mouse.up();
+  }
+  await expect.poll(async () => (await openSketchView(page)).entities.length).toBe(8);
+  await settled(page);
+  expect(await regions(page)).toBe(1);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('four-corners.png') });
+  // The pointer rests on the last corner: undone, it is previewed there again, and a click cuts it again.
+  await page.keyboard.press('Control+z');
+  await expect
+    .poll(() => page.evaluate(() => window.purrametric?.store.getState().sketch?.previewed.length ?? 0))
+    .toBeGreaterThan(0);
+  await page.mouse.down();
+  await page.mouse.up();
+  await settled(page);
+  expect((await openSketchView(page)).entities).toHaveLength(8);
+  expect(await regions(page)).toBe(1);
+  expect((await snapshot(page)).notices).toEqual([]);
 });

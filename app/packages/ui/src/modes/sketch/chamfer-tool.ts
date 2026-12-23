@@ -1,11 +1,11 @@
 // The chamfer tool of the sketcher: a click on a corner of two lines cuts it as the page measures it. The kernel
 // previews the chamfer with its dimensions at the corner under the pointer.
-import type { NameId, SketchChamferSpec } from '@purrametric/protocol';
+import type { SketchChamferSpec } from '@purrametric/protocol';
 import { named, SketchBatch } from '@purrametric/store';
-import { vec3 } from '@purrametric/viewer/api';
 
-import { cornerCurves, curveEnds, type SketchLookup } from './sketch-model';
-import { NO_PREVIEW, pointUnder, send, type SketchTool, type ToolInput, type ToolStep } from './tools';
+import { cornerUnder, type PointedCorner } from './corner';
+import { canBeCutBack, type SketchLookup } from './sketch-model';
+import { NO_PREVIEW, send, type SketchTool, type ToolStep } from './tools';
 
 /** How a chamfer is measured: one distance for both lines, a distance on each, or a distance and an angle. */
 export type ChamferWay = SketchChamferSpec['type'];
@@ -49,65 +49,26 @@ function chamferSize({ way, first, second, angle }: ChamferOptions): SketchChamf
   }
 }
 
-/** A corner of two lines under the pointer, with the line the pointer is nearer to first. */
-export interface PointedCorner {
-  readonly corner: NameId;
-  readonly lines: readonly [NameId, NameId];
-}
-
-/** The state of the chamfer tool: the corner a click would cut, or none. */
+/** The state of the chamfer tool: the corner of two lines under the pointer, or none. */
 export interface ChamferState {
   readonly pointed: PointedCorner | null;
 }
 
 /**
- * The corner of two lines under the pointer, as `cornerCurves` finds it, or the corner `before` the pointer is still on:
- * its own preview cuts the lines back, so that they end there no more. None for a corner with an arc, which takes no
- * chamfer. The nearer line is the one whose direction from the corner is closer to that of the pointer; at the corner
- * itself the first of the two.
+ * Whether the chamfer tool can cut a corner, so that it is marked and previewed: one of two lines that can be cut back.
+ * Along an arc the distance from the corner would be no length of it.
  */
-function cornerUnder(input: ToolInput, lookup: SketchLookup, before: PointedCorner | null): PointedCorner | null {
-  const point = pointUnder(input);
-  const curves = point && (cornerCurves(point.name, lookup) ?? (before?.corner === point.name ? before.lines : null));
-  if (!point || !curves) {
-    return null;
-  }
-  const corner = lookup.seenPosition(point);
-  const directions = curves.map((name) => {
-    const geometry = lookup.entity(name)?.geometry;
-    const ends = geometry?.type === 'line' ? curveEnds(geometry) : null;
-    if (!ends || !corner) {
-      return null;
-    }
-    // The other end is the one farther from the corner, whether the line ends at it, beside it or is cut back.
-    const away = ends
-      .map((end) => lookup.seenPosition({ name: end, turn: point.turn }))
-      .map((end) => (end ? vec3.sub(end, corner) : vec3.sub(corner, corner)));
-    const far = away.reduce((a, b) => (vec3.length(a) < vec3.length(b) ? b : a));
-    return vec3.scale(far, 1 / vec3.length(far));
-  });
-  const [a, b] = directions;
-  if (!a || !b) {
-    return null;
-  }
-  const pointer = input.position && corner ? vec3.sub(input.position, corner) : a;
-  const [first, second] = curves;
-  return {
-    corner: point.name,
-    lines: vec3.dot(pointer, b) > vec3.dot(pointer, a) ? [second, first] : [first, second],
-  };
+function cuts(pointed: PointedCorner, lookup: SketchLookup): boolean {
+  const lines = pointed.curves.every((name) => lookup.entity(name)?.geometry.type === 'line');
+  return lines && canBeCutBack(pointed.curves, lookup);
 }
 
-/** The batch that cuts the corner as the page measures it; none without a corner. */
-function chamferBatch({ pointed }: ChamferState, options: ChamferOptions): SketchBatch | null {
-  if (pointed === null) {
-    return null;
-  }
-  const [nearer, other] = pointed.lines;
+/** The batch that cuts the corner as the page measures it. */
+function chamferBatch({ corner, curves: [nearer, other] }: PointedCorner, options: ChamferOptions): SketchBatch {
   const batch = new SketchBatch();
   batch.add({
     type: 'chamfer',
-    corner: named(pointed.corner),
+    corner: named(corner),
     first: named(options.swapped ? other : nearer),
     size: chamferSize(options),
   });
@@ -116,7 +77,8 @@ function chamferBatch({ pointed }: ChamferState, options: ChamferOptions): Sketc
 
 /**
  * Cuts the clicked corner of two lines as the page measures it. The kernel previews the chamfer at the corner under the
- * pointer and refuses one that does not fit.
+ * pointer and refuses one that does not fit. A corner with an arc or a curve taken from the model is not marked; a click
+ * on it lets the kernel say why it stays.
  */
 export const CHAMFER_TOOL: SketchTool<ChamferState> = {
   id: 'chamfer',
@@ -132,12 +94,13 @@ export const CHAMFER_TOOL: SketchTool<ChamferState> = {
     if (event.type !== 'down' && event.type !== 'move') {
       return { state, effects: [] };
     }
-    const next = { pointed: cornerUnder(event.input, context.lookup, state.pointed) };
-    const batch = event.type === 'down' ? chamferBatch(next, context.chamfer) : null;
-    return { state: next, effects: batch ? [send(batch)] : [] };
+    const pointed = cornerUnder(event.input, context.lookup, state.pointed);
+    const effects = pointed && event.type === 'down' ? [send(chamferBatch(pointed, context.chamfer))] : [];
+    return { state: { pointed: pointed && cuts(pointed, context.lookup) ? pointed : null }, effects };
   },
-  draft: (state, _cursor, context) => chamferBatch(state, context.chamfer),
-  preview: ({ pointed }, _cursor) => (pointed ? { ...NO_PREVIEW, picked: [pointed.corner] } : NO_PREVIEW),
+  draft: ({ pointed }, _cursor, context) => pointed && chamferBatch(pointed, context.chamfer),
+  preview: () => NO_PREVIEW,
   anchor: () => null,
   marksSnap: ({ pointed }) => pointed !== null,
+  revised: () => ({ pointed: null }),
 };

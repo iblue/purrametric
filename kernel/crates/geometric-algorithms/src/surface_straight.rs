@@ -12,9 +12,10 @@
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval, covers_period,
+    Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    covers_period,
 };
-use pm_numerics::{Box2, Comparison, Range, Transform, Vec2, Vec3, classify, larger_exact};
+use pm_numerics::{Box2, Comparison, Range, Transform, Vec2, Vec3, classify, larger_exact, larger_tolerance};
 
 use crate::create::in_plane;
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
@@ -170,7 +171,10 @@ fn section(
                 .cross(n)
                 .normalized()
                 .expect("the direction lies in the plane, across its normal");
-            let q = p.frame().origin() - d * (p.frame().origin() - origin).dot(d);
+            // The foot of `origin` on the plane, in the plane through `origin` up to the angle between d and the plane
+            // over their distance. The origin of the plane moved along d would leave the plane by that angle over a
+            // way as long as the plane's origin is far, not over the region the angle was compared for.
+            let q = origin - n * (origin - p.frame().origin()).dot(n);
             // Every line along d in the plane meets the section once, at s = (x − q) · w for each of its points x:
             // the lines through the region are those of the region projected along d onto the section, not those of
             // the slice of the region in the plane of the section. A face of the plane across d (a strip running
@@ -305,7 +309,9 @@ pub(crate) fn line_range(x: Vec3, d: Vec3, pa: &PCurve, pb: &PCurve, region: &Se
 
 /// Two straight surfaces along the direction d: their sections at the plane through the middle of the search space
 /// intersected as curves; every point a line along d over the range in which it lies in the region, every common
-/// piece a region with the orientation of the normals at its middle.
+/// piece a region with the orientation of the normals at its middle. A line deviates by its largest distance from the
+/// images of its curves in the parameter planes: rounding where both surfaces run along d, and up to the tolerance
+/// where one runs along it within the tolerance only, or where the sections touch without meeting.
 fn along_direction(a: &Surface, b: &Surface, d: Vec3, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let origin = region.space.center();
     let (Some(sa), Some(sb)) = (
@@ -319,10 +325,21 @@ fn along_direction(a: &Surface, b: &Surface, d: Vec3, region: &SearchRegion, tol
     for p in &x.points {
         let (pa, pb) = (lift(a, p.t, p.position, d), lift(b, p.s, p.position, d));
         if let Some((t0, t1)) = line_range(p.position, d, &pa, &pb, region) {
-            let line = Curve::Line(Line::new(p.position, d));
-            geometry
-                .branches
-                .push(Raw::exact(line, pa, pb, (t0, t1), false, p.contact));
+            let line = Line::new(p.position, d);
+            // The line and both images are affine in the parameter, so their distance is largest at an end.
+            let deviation = [(a, &pa), (b, &pb)]
+                .into_iter()
+                .flat_map(|(surface, pcurve)| {
+                    [t0, t1].map(|t| {
+                        let uv = pcurve.eval(t);
+                        surface.eval(uv.x, uv.y).dist(line.eval(t))
+                    })
+                })
+                .fold(0.0, larger_tolerance);
+            geometry.branches.push(Raw {
+                deviation,
+                ..Raw::exact(Curve::Line(line), pa, pb, (t0, t1), false, p.contact)
+            });
         }
     }
     for o in &x.overlaps {

@@ -1,0 +1,12 @@
+description = "Two rounds of one plane cross at a flat angle, and the cut of both Faces ends in the zone about their touch. The stretch from the touch to the next rim is kept, however short it is."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 4
+faces = 28
+edges = 36
+vertices = 16
+genus = 0
+volume = 3.7404444144035485
+area = 73.06422261994834
+centroid = [0.39209597092888193, -0.000000040536539336899066, 1.463322026428325]

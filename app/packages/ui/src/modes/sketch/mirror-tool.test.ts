@@ -32,9 +32,9 @@ function curve(name: number, turn = 0): SketchHit {
   return { kind: 'curve', name, turn, position: ANYWHERE.position };
 }
 
-/** The tools' context with a selection. */
+/** The tools' context with a selection, after the line was chosen to be picked. */
 function selected(...selection: readonly number[]): ToolContext {
-  return { ...TOOL_CONTEXT, selection };
+  return { ...TOOL_CONTEXT, selection, mirrorPicks: 'line' };
 }
 
 /** The operation that mirrors entities at a line of the sketch. */
@@ -72,20 +72,38 @@ describe('mirrorSources', () => {
 });
 
 describe('mirrorPicks', () => {
-  it('asks for the line at once if something to mirror was selected, and else for the entities', () => {
-    expect(mirrorPicks(null, [LINE_2], TEST_LOOKUP)).toBe('line');
-    expect(mirrorPicks(null, [], TEST_LOOKUP)).toBe('sources');
-    expect(mirrorPicks(null, [1], TEST_LOOKUP)).toBe('sources');
-  });
-
   it('follows the choice as long as there is something to mirror', () => {
     expect(mirrorPicks('sources', [LINE_2], TEST_LOOKUP)).toBe('sources');
     expect(mirrorPicks('line', [LINE_2], TEST_LOOKUP)).toBe('line');
     expect(mirrorPicks('line', [], TEST_LOOKUP)).toBe('sources');
+    expect(mirrorPicks('line', [1], TEST_LOOKUP)).toBe('sources');
   });
 });
 
+/** What the tool begins with when something is selected. */
+function begin(...selection: readonly number[]) {
+  return instantiate(MIRROR_TOOL).begin({ ...TOOL_CONTEXT, selection, mirrorPicks: 'sources' });
+}
+
 describe('MIRROR_TOOL', () => {
+  it('begins with the line if something to mirror is selected, and else with the entities', () => {
+    expect(begin(LINE_2)).toEqual([{ type: 'mirrorPicks', picks: 'line' }]);
+    expect(begin()).toEqual([{ type: 'mirrorPicks', picks: 'sources' }]);
+    expect(begin(1)).toEqual([{ type: 'mirrorPicks', picks: 'sources' }]);
+  });
+
+  it('forgets the line under the pointer after an undo, and asks for entities if it took them away', () => {
+    const tool = instantiate(MIRROR_TOOL);
+    tool.handle(on('move', curve(LINE_1)), selected(CIRCLE));
+    tool.revise(TEST_LOOKUP);
+    expect(tool.draft(ANYWHERE, selected(CIRCLE))).toBeNull();
+    // Nothing is selected any more: a click on a line picks it as an entity.
+    expect(tool.handle(on('down', curve(LINE_1)), selected())).toEqual([
+      { type: 'mirrorPicks', picks: 'sources' },
+      { type: 'select', names: [LINE_1], toggle: true },
+    ]);
+  });
+
   it('previews over a line and mirrors the selection there with a click', () => {
     const tool = instantiate(MIRROR_TOOL);
     const context = selected(CIRCLE, LINE_2);
@@ -148,7 +166,7 @@ describe('MIRROR_TOOL', () => {
     expect(tool.handle({ type: 'escape' }, selected())).toEqual([{ type: 'exitTool' }]);
   });
 
-  it('selects the images and leaves once they are made', () => {
+  it('selects the images and leaves once they are made, and takes no click that was made before', () => {
     const tool = instantiate(MIRROR_TOOL);
     // The circle stands for the image; a point and a constraint were made with it.
     const applied = { type: 'applied', created: [[CIRCLE, 7, 13]] } as const;
@@ -156,7 +174,17 @@ describe('MIRROR_TOOL', () => {
       { type: 'select', names: [CIRCLE], toggle: false },
       { type: 'exitTool' },
     ]);
-    expect(tool.handle({ type: 'applied', created: [[13]] }, selected(LINE_2))).toEqual([{ type: 'exitTool' }]);
+    // The second click of a double click on the line: the images are selected, and are not mirrored in their turn.
+    expect(tool.handle(on('down', curve(LINE_1)), selected(CIRCLE))).toEqual([]);
+    expect(tool.draft(ANYWHERE, selected(CIRCLE))).toBeNull();
+  });
+
+  it('leaves the selection where every image was there already, and stays with a refusal', () => {
+    expect(instantiate(MIRROR_TOOL).handle({ type: 'applied', created: [[13]] }, selected(LINE_2))).toEqual([
+      { type: 'exitTool' },
+    ]);
+    const tool = instantiate(MIRROR_TOOL);
     expect(tool.handle({ type: 'refused' }, selected(LINE_2))).toEqual([]);
+    expect(tool.handle(on('down', curve(LINE_1)), selected(LINE_2))).toHaveLength(1);
   });
 });

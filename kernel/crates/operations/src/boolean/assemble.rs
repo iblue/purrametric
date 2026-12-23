@@ -263,10 +263,19 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Result<Vec<B
     let mut cavities = Vec::new();
     for &s in &shells {
         // A single shell of a solid is its outer shell; only among several does the geometry decide.
-        if shells.len() == 1 || world.shell(s).points_outward(None) {
-            outer.push((s, Vec::new()));
+        let is_outer = if shells.len() == 1 {
+            Some(true)
         } else {
-            cavities.push(s);
+            world.shell(s).try_points_outward(None)
+        };
+        match is_outer {
+            Some(true) => outer.push((s, Vec::new())),
+            Some(false) => cavities.push(s),
+            // It encloses nothing thicker than the tolerances: what the operands leave where they only touch.
+            None => {
+                let face = world.shell(s).faces().next().expect("a shell has faces");
+                return Err(BooleanError::Unresolved(stamped.root[&face.id()]));
+            }
         }
     }
     let indices: Vec<FaceIndex> = if cavities.is_empty() {

@@ -18,6 +18,7 @@ import {
   DEFAULT_POLYGON_SIDES,
   DEFAULT_SPLINE_DEGREE,
   DEFAULT_TEXT_FONT,
+  samePosition,
   type ToolContext,
 } from './tools';
 
@@ -239,9 +240,10 @@ export const TOOL_CONTEXT: ToolContext = {
   filletRadius: DEFAULT_FILLET_RADIUS,
   chamfer: DEFAULT_CHAMFER,
   bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
-  mirrorPicks: null,
+  mirrorPicks: 'sources',
   lookup: TEST_LOOKUP,
   outside: NO_OUTSIDE_CURVES,
+  sameClick: samePosition,
 };
 
 /** The objects of the model before the test sketch. */
@@ -256,6 +258,7 @@ export const MODEL = {
   plane: 208,
   curvedFace: 209,
   helix: 210,
+  arc: 211,
 } as const;
 
 /** The body of the model before the test sketch, which every object of it belongs to. */
@@ -264,15 +267,16 @@ const MODEL_BODIES: ReadonlySet<NameId> = new Set([205]);
 /** The objects of the model before the test sketch, as the view of the model offers them. */
 export const TEST_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map<NameId, ViewObject>([
   [MODEL.vertex, { kind: 'vertex', bodies: MODEL_BODIES }],
-  [MODEL.line, { kind: 'edge', curve: 'line', bodies: MODEL_BODIES }],
-  [MODEL.circle, { kind: 'edge', curve: 'circle', bodies: MODEL_BODIES }],
+  [MODEL.line, { kind: 'edge', curve: 'line', closed: false, bodies: MODEL_BODIES }],
+  [MODEL.circle, { kind: 'edge', curve: 'circle', closed: true, bodies: MODEL_BODIES }],
+  [MODEL.arc, { kind: 'edge', curve: 'circle', closed: false, bodies: MODEL_BODIES }],
   [MODEL.face, { kind: 'face', planar: true, bodies: MODEL_BODIES }],
   [MODEL.curvedFace, { kind: 'face', planar: false, bodies: MODEL_BODIES }],
   [MODEL.plane, { kind: 'plane' }],
-  [MODEL.ellipse, { kind: 'edge', curve: 'ellipse', bodies: MODEL_BODIES }],
-  [MODEL.spline, { kind: 'sketchCurve', curve: 'nurbs' }],
+  [MODEL.ellipse, { kind: 'edge', curve: 'ellipse', closed: false, bodies: MODEL_BODIES }],
+  [MODEL.spline, { kind: 'sketchCurve', curve: 'nurbs', closed: false }],
   [MODEL.splineEnd, { kind: 'sketchPoint' }],
-  [MODEL.helix, { kind: 'curve' }],
+  [MODEL.helix, { kind: 'curve', closed: false }],
 ]);
 
 /** The lookup of the test sketch with the model before it. */

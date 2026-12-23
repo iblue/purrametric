@@ -1,0 +1,16 @@
+description = "As intersect-a-body-with-its-copy-turned-by-a-right-angle, but a thousandth smaller in the last tool of the body: a piece of a Face remains that is narrower than the tolerances and has no inner point. The Boolean is refused, not aborted."
+
+[fails]
+feature = "Mirror 1"
+error = "Operation.Boolean.Unresolved"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 58
+vertices = 38
+genus = 0
+volume = 3.6666156256947446
+area = 19.5540753510885
+centroid = [0.0002859768882415076, -0.00017723041890316287, 0.3751178794479362]

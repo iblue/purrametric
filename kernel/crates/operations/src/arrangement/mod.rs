@@ -7,7 +7,9 @@
 //! |---|---|---|
 //! | 1 Candidates | pairs of vertices, edges and faces of two participants whose boxes meet | `table` |
 //! | 2 Events | vertex–vertex to edge–face: points and sections of edges lying on another participant | `table` |
-//! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `table` |
+//! | 2a Stretches | edges between two neighbouring events, where they lie on a face: more sections | `table` |
+//! | 3 Cut curves | face–face: pieces that end at events, asked again where a cut brings one; coincident faces | `table` |
+//! | 3b Third faces | cut pieces against the third faces they may meet: events on cuts | `table` |
 //! | 4 Groups | all points once into groups, with position and tolerance | `table` |
 //! | 5 Stamping | each participant on its own: vertices, split edges, cut edges, split faces | `stamp` |
 //! | 6 Joining | after the selection: counterparts joined, fans at vertices separated, slits removed | `join` |
@@ -17,6 +19,11 @@
 //! question to which participant an object belongs ([`Participants::of_face`] and its siblings). The
 //! boolean has two; with more, or with one that is not embedded, every cut piece is asked against the third faces it
 //! may meet, so that three faces meeting at a point make an event there ([`table::Table::build`]).
+//!
+//! The answers must fit together: a cut ends at events, and an event on a rim parts the edge there. Within the
+//! tolerance the pairs of lower dimension do not tell every such place, so a cut brings the ones it ends at: the edge
+//! it leaves a face across carries them, the stretches between them that lie on a face are edges of the arrangement
+//! too, and the pairs taken before learn of them. None of this depends on the order of the pairs.
 //!
 //! The building blocks below it (groups of points, splitting edges, imprinting a face) are in `imprint`, which knows
 //! no operation.

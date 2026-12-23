@@ -641,6 +641,7 @@ export const en = {
   'sketch.editOffset': 'Change the distance',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
+  'sketch.newConstraint': 'the new constraint',
   'sketch.removeConstraint': 'Delete constraint',
 
   'toolBody.regionsSection': 'Profile',
@@ -1452,6 +1453,7 @@ export const en = {
     'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
 
   'status.coordinates': 'X {x}   Y {y}',
+  'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
   'busy.working': 'Working… {seconds} s',
   'busy.locating': 'The earlier kernel reads the file… {seconds} s',
 
@@ -2269,7 +2271,8 @@ export const en = {
   'error.Operation.Boolean.NotManifold':
     'The result would not be a manifold: an edge with more than two faces, or a wall of no thickness at a point.',
   'error.Operation.Boolean.SheetOperands': '{o0} is a sheet, which this combination cannot take.',
-  'error.Operation.Boolean.NotDividing': 'The sheet {o0} does not divide the body: its rim lies inside it.',
+  'error.Operation.Boolean.NotDividing':
+    'The sheet {o0} does not divide the body: its rim lies inside it, or it only lies on its faces.',
   'error.Operation.Boolean.Unresolved': 'The cuts do not decide what remains of {o0}: the bodies touch too closely.',
   'error.Operation.Boolean.SeamedRing': 'The closed edge {o0} has a seam in its curve, across which it cannot be cut.',
   'error.Operation.Boolean.Touching': '{o0} and {o1} touch without a common edge.',
@@ -2432,7 +2435,8 @@ export const en = {
     'The axis of a hole touches {o0}; their intersection is not supported yet.',
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'The axis of a hole cannot be intersected with {o0} yet.',
-  'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
+  'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',

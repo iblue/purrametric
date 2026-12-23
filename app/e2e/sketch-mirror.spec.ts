@@ -1,6 +1,7 @@
 // The mirror tool of the sketcher, as a user meets it: what is selected before it or picked in it, the preview of the
-// kernel over a line against what the click makes, Escape at every stage, undo and redo, a line of the model before the
-// sketch, and the images after the part was saved and opened. Checked against what the kernel reported (the sketch in
+// kernel over a line against what the click makes, clicks faster than the kernel answers, Escape at every stage, undo and
+// redo also in the middle of the tool, a line of an earlier sketch and an edge of a body, and the images after the part
+// was saved and opened. Checked against what the kernel reported (the sketch in
 // the store), never against pixels.
 import { readFile } from 'node:fs/promises';
 
@@ -23,12 +24,15 @@ import {
   addCircle,
   addLine,
   addToSelection,
+  BLOCK,
   clickAt,
+  clickWorld,
   constraintTypes,
   expectAt,
   lines,
   measureView,
   openSketch,
+  openSketchOnBlock,
   openSketchView,
   type Position,
   type ToPage,
@@ -333,4 +337,84 @@ test('an edge outside the sketch is no source: the message says to convert it', 
   expect((await openSketchView(page)).entities).toHaveLength(1);
   // The tool waits with what was picked; escape drops it stage by stage.
   await expect(page.getByText(PICK_LINE)).toBeVisible();
+});
+
+/** Clicks at a position of the sketch without waiting for anything, as a hand that knows where it goes. */
+async function clickFast(page: Page, toPage: ToPage, at: Position): Promise<void> {
+  const { x, y } = toPage(at);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.up();
+}
+
+test('clicks faster than the kernel answers pick, mirror once and leave the tool', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await drawHalf(page);
+  const before = await content(page);
+  await choose(page, 'tool.mirror');
+  for (const at of ON_HALF) {
+    // oxlint-disable-next-line no-await-in-loop
+    await clickFast(page, toPage, at);
+  }
+  await page.keyboard.press('Enter');
+  // A double click on the line: its second click comes before the images are there, or once the tool is left.
+  await clickFast(page, toPage, [0, 60]);
+  await clickFast(page, toPage, [0, 60]);
+  await expect.poll(async () => (await content(page)).entities.length).toBe(before.entities.length + 3);
+  await settled(page);
+  await expect(page.getByText(PICK_LINE)).toBeHidden();
+  // One step: a single undo takes everything back.
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => content(page)).toEqual(before);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('an undo in the middle of the tool takes the entity away that was to be mirrored', async ({ page, kernel }) => {
+  await openSketch(page, appUrl(kernel));
+  const toPage = await measureView(page);
+  await addLine(page, [0, -70], [0, 70]);
+  await addLine(page, [20, -10], [60, 30]);
+  await choose(page, 'tool.select');
+  await addToSelection(page, toPage, [40, 10]);
+  await choose(page, 'tool.mirror');
+  await pointAt(page, toPage, [0, 50]);
+  await expect.poll(async () => (await lines(page)).length).toBe(3);
+  // The line drawn last goes, with its selection and the preview of its image, and the tool asks for entities again.
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await lines(page)).length).toBe(1);
+  await expect(page.getByText(PICK_ENTITIES)).toBeVisible();
+  expect((await shown(page)).selected).toEqual([]);
+  // Back again it can be picked and mirrored.
+  await page.keyboard.press('Control+y');
+  await expect.poll(async () => (await lines(page)).length).toBe(2);
+  await clickAt(page, toPage, [40, 10]);
+  await page.keyboard.press('Enter');
+  await clickAt(page, toPage, [0, 50]);
+  const [, , image] = await lines(page);
+  expectAt(image?.[0], [-20, -10]);
+  expectAt(image?.[1], [-60, 30]);
+  expect((await snapshot(page)).notices).toEqual([]);
+});
+
+test('entities are mirrored at an edge of a body', async ({ page, kernel }, testInfo) => {
+  const { x, height } = BLOCK;
+  await openSketchOnBlock(page, appUrl(kernel), height);
+  // Beside the block, whose edge x = 30 is the axis.
+  await addLine(page, [40, -10], [55, 15]);
+  await choose(page, 'tool.mirror');
+  await clickWorld(page, [47.5, 2.5, height]);
+  await expect.poll(async () => (await shown(page)).selected).toHaveLength(1);
+  await page.keyboard.press('Enter');
+  await clickWorld(page, [x, 7, height], [1, 0]);
+  const { entities, points } = await openSketchView(page);
+  const drawn = await lines(page);
+  // The source, the edge taken in as reference geometry, and the image.
+  expect(entities).toHaveLength(3);
+  expect(points).toHaveLength(7);
+  expectAt(drawn[2]?.[0], [2 * x - 40, -10]);
+  expectAt(drawn[2]?.[1], [2 * x - 55, 15]);
+  await viewShown(page);
+  await page.screenshot({ path: testInfo.outputPath('at-an-edge.png') });
+  expect((await snapshot(page)).notices).toEqual([]);
 });

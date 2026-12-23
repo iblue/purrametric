@@ -1,0 +1,12 @@
+description = "The copy lies 17.25 mm beside the body and overlaps it, its planar Faces close to the rounds of the body. The cuts of the two close."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 40
+edges = 107
+vertices = 69
+genus = 2
+volume = 100217.38713152413
+area = 22097.31165199381
+centroid = [-8.625000000005492, 9.513093409918694, 18.9649729852853]

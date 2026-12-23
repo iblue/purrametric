@@ -95,42 +95,60 @@ export interface SketchLookup {
 /** No objects outside the sketch. */
 export const NO_OUTSIDE: ReadonlyMap<NameId, ViewObject> = new Map();
 
+/** What an object outside the sketch becomes in it, as far as the UI tells kinds apart (see `outsideKind`). */
+export type OutsideKind = 'point' | 'line' | 'round' | 'ellipse' | 'fixedCurve';
+
 /**
- * What an object outside the sketch becomes in it, as far as the UI tells kinds apart: a vertex or a point of an earlier
- * sketch a point, an edge or a curve on a line a line, on a circle a curve with a radius, on an ellipse an ellipse; none
- * for a face or a construction plane, which the sketch takes only as a whole (see `isPlane`), a construction curve, a
- * piece of a curve of an earlier sketch or of an edge, which a sketch takes only as its whole curve or edge, a piece of
- * an intersection
- * curve or a curve on a surface, for which a sketch has no entity, or a curve of no known kind (the kernel decides the
- * details, e.g. a circle seen edge-on becomes a line, and
- * refuses what does not fit). The ends of a curve of an earlier sketch are points of that sketch, whatever the kind of
- * the curve: a curve the sketch has no entity for, e.g. a spline, still gives it its ends.
+ * What an object outside a sketch that spans `space` becomes in it: a vertex or a point of an earlier sketch or a
+ * construction curve a point; a line a line; a circle or an arc of one a curve with a radius; an ellipse an ellipse; any
+ * other curve, e.g. a construction curve, a fixed curve, the curve as it is. A 3D sketch has no entity for a closed circle
+ * and for an ellipse and takes them as fixed curves. None for a face or a construction plane, which the sketch takes only
+ * as a whole (see `isPlane`), for a piece of a curve of an earlier sketch or of an edge, which it takes only as its whole
+ * curve or edge, and for a curve of no known kind. The kernel decides the details, e.g. a circle seen edge-on becomes a
+ * line, and refuses what does not fit.
  */
-export function outsideKind(object: ViewObject): 'point' | 'line' | 'round' | 'ellipse' | null {
-  if (object.kind === 'vertex' || object.kind === 'sketchPoint' || object.kind === 'curvePoint') {
-    return 'point';
-  }
-  if (
-    object.kind === 'face' ||
-    object.kind === 'plane' ||
-    object.kind === 'curve' ||
-    object.kind === 'sketchPiece' ||
-    object.kind === 'edgePiece'
-  ) {
-    return null;
+export function outsideKind(object: ViewObject, space: SketchView['space']): OutsideKind | null {
+  switch (object.kind) {
+    case 'vertex':
+    case 'sketchPoint':
+    case 'curvePoint':
+      return 'point';
+    case 'curve':
+      return 'fixedCurve';
+    case 'face':
+    case 'plane':
+    case 'sketchPiece':
+    case 'edgePiece':
+      return null;
+    case 'edge':
+    case 'sketchCurve':
+      break;
   }
   switch (object.curve) {
     case 'line':
       return 'line';
     case 'circle':
-      return 'round';
+      return space === 'spatial' && object.closed ? 'fixedCurve' : 'round';
     case 'ellipse':
-      return 'ellipse';
+      return space === 'spatial' ? 'fixedCurve' : 'ellipse';
     case 'nurbs':
     case 'onSurface':
+      return 'fixedCurve';
     case null:
       return null;
   }
+}
+
+/**
+ * Whether the solver cannot move an object: one of the model before the sketch, a point or an entity the sketch took from
+ * it, which follows it, and the origin.
+ *
+ * # Cost
+ * O(1).
+ */
+export function isFixed(name: NameId, lookup: SketchLookup): boolean {
+  const held = lookup.point(name) ?? lookup.entity(name);
+  return name === lookup.origin || lookup.outside(name) !== null || (held !== null && held.derivation !== null);
 }
 
 /**
@@ -343,9 +361,9 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * The two editable lines or arcs that end at a point and form a corner there, in the order of the sketch; none if the
- * point is no corner. The kernel pairs separate ends that lie on each other (`cornerPartner`), and checks the angle and
- * the lengths on preview.
+ * The two lines or arcs that meet at a point with an end of each, in the order of the sketch, where nothing else is built
+ * on the point; none if they are none or others. Two separate ends that lie on each other are one such point as well,
+ * where the kernel pairs them (`cornerPartner`).
  *
  * # Cost
  * O(entities with their points).
@@ -355,14 +373,26 @@ export function cornerCurves(point: NameId, lookup: SketchLookup): readonly [Nam
   const ends = partner === undefined ? [point] : [point, partner];
   const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).some((own) => ends.includes(own)));
   const [first, second] = on;
-  const editable = on.every(
-    ({ geometry, derivation, copy }) =>
-      derivation === null &&
-      copy === null &&
+  const meet = on.every(
+    ({ geometry }) =>
       (geometry.type === 'line' || geometry.type === 'arc') &&
       (ends.includes(geometry.start) || ends.includes(geometry.end)),
   );
-  return first && second && on.length === 2 && editable ? [first.name, second.name] : null;
+  return first && second && on.length === 2 && meet ? [first.name, second.name] : null;
+}
+
+/**
+ * Whether a tool can cut two curves back from their corner (see `cornerCurves`): neither was taken from the model or is a
+ * copy on another turn. The kernel checks the angle and the lengths on preview.
+ *
+ * # Cost
+ * O(1).
+ */
+export function canBeCutBack(curves: readonly NameId[], lookup: SketchLookup): boolean {
+  return curves.every((name) => {
+    const entity = lookup.entity(name);
+    return entity !== null && entity.derivation === null && entity.copy === null;
+  });
 }
 
 /** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */
@@ -653,4 +683,76 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
     case 'curveFraction':
       return [constraint.point, constraint.curve];
   }
+}
+
+/**
+ * The curve or, of a vertex or a point of an earlier sketch, the point that the sketch took from the object `source` of the
+ * model alone (Convert of one object, as a relation that names it makes it); none if it took none, or several.
+ *
+ * # Cost
+ * O(derivations + entities + points).
+ */
+function takenFrom(source: NameId, { sketch }: SketchLookup): NameId | null {
+  const taking = sketch.derivations.find(
+    ({ kind, sources }) => kind.type === 'convert' && sources.length === 1 && sources[0] === source,
+  );
+  const of = ({ derivation }: { readonly derivation: NameId | null }) =>
+    taking !== undefined && derivation === taking.name;
+  const curves = sketch.entities.filter(of);
+  const [only, second] = curves.length > 0 ? curves : sketch.points.filter(of);
+  return only && !second ? only.name : null;
+}
+
+/**
+ * The point or entity a reference names in the sketch as it is: itself, its copy on another turn, for an object of the
+ * model what the sketch took from it (see `takenFrom`), and for a point of a curve of the model that point of the curve
+ * taken; none where the sketch holds no such object yet, and for a reference into a batch.
+ */
+function objectNow(ref: Ref, lookup: SketchLookup): NameId | null {
+  switch (ref.type) {
+    case 'name':
+      return lookup.outside(ref.name) === null ? ref.name : takenFrom(ref.name, lookup);
+    case 'onTurn': {
+      const original = objectNow(ref.of, lookup);
+      const isCopy = ({ copy }: Pick<Revived<SketchPointView>, 'copy'>) =>
+        copy !== null && copy.of === original && copy.turn === ref.turn;
+      return (lookup.sketch.points.find(isCopy) ?? lookup.sketch.entities.find(isCopy))?.name ?? null;
+    }
+    case 'pointOf': {
+      const curve = takenFrom(ref.curve, lookup);
+      const geometry = curve === null ? undefined : lookup.entity(curve)?.geometry;
+      if (geometry?.type === 'arc') {
+        return geometry[ref.role];
+      }
+      return geometry?.type === 'circle' && ref.role === 'center' ? geometry.center : null;
+    }
+    case 'created':
+    case 'pierce':
+      return null;
+  }
+}
+
+/**
+ * Whether the sketch already has a geometric relation: a constraint of the same kind on the same objects, in any order,
+ * as every kind means the same whichever of its points or curves is named first. A second one would say nothing, and
+ * stay behind where the user deletes the first.
+ *
+ * # Cost
+ * O(constraints + derivations + entities + points).
+ */
+export function hasRelation(relation: OpConstraint, lookup: SketchLookup): boolean {
+  if ('value' in relation) {
+    return false;
+  }
+  const refs = Object.values(relation).filter((field) => typeof field === 'object');
+  const names = refs.map((ref) => objectNow(ref, lookup));
+  return lookup.sketch.constraints.some(({ constraint }) => {
+    const constrained = constrainedNames(constraint);
+    return (
+      constraint.type === relation.type &&
+      constrained.length === names.length &&
+      constrained.every((name) => names.includes(name)) &&
+      names.every((name) => name !== null && constrained.includes(name))
+    );
+  });
 }

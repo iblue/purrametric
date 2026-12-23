@@ -1,9 +1,9 @@
 # Proposed from the result of the kernel: check every value against what the part should be.
-description = "A rounded body with a hole, cut by a sheet at a distance from it. A shell that faces inwards lay in no outer shell; the cut is not resolved, which is told."
+description = "A rounded body with a hole, cut by a sheet that is a copy of some of its Faces. The sheet lies on the body up to Edges beyond which the body goes on to its other side: no piece of it closes a part, so it does not divide the body."
 
 [fails]
 feature = "CutWithSurface 1"
-error = "Operation.Boolean.Unresolved"
+error = "Operation.Boolean.NotDividing"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

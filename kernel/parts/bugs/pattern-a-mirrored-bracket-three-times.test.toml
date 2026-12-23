@@ -1,0 +1,12 @@
+description = "A cut ends on an Edge at a place that the pairs of Faces taken before it do not know. They are asked again, so that the result does not depend on the order of the pairs."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 552
+edges = 1424
+vertices = 880
+genus = 0
+volume = 930429.942187844
+area = 69813.67227175602
+centroid = [0.00000000034107670703851215, -0.000000000000013484279474444072, -0.00000000022883869535397518]

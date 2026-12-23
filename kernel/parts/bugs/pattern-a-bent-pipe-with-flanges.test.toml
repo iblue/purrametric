@@ -1,0 +1,12 @@
+description = "The stretch of an Edge between two places on a Face of the copy lies on that Face within the tolerance. It is an Edge of the arrangement like a cut, and the cuts that end at either place go on along it."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 68
+faces = 655
+edges = 1381
+vertices = 872
+genus = 0
+volume = 393.0000869127449
+area = 1783.9214488059456
+centroid = [2.572020454499441, -0.734999999604484, -0.43920853106142776]

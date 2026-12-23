@@ -56,23 +56,32 @@ async function openSketch() {
 }
 
 describe('the page of the mirror tool', () => {
-  it('asks for entities until there is something to mirror, then for the line, and goes back', async () => {
+  it('asks for entities until there is something to mirror, goes on to the line and back', async () => {
     const app = await openSketch();
     fireEvent.click(barCommand(t('tool.mirror')));
     await screen.findByText(t('sketch.mirrorPicks.sources'));
     const next = () => screen.getByRole('button', { name: t('sketch.mirrorPick.line') });
     expect(next()).toHaveProperty('disabled', true);
-    // Something selected, the tool asks for the line, and its button goes back to the entities and on again.
     await act(async () => app.actions.select([LINE]));
+    fireEvent.click(next());
     await screen.findByText(t('sketch.mirrorPicks.line'));
     fireEvent.click(screen.getByRole('button', { name: t('sketch.mirrorPick.sources') }));
     await screen.findByText(t('sketch.mirrorPicks.sources'));
+    // Without anything to mirror any more it asks for entities, whatever was chosen.
     fireEvent.click(next());
-    await screen.findByText(t('sketch.mirrorPicks.line'));
-    // Another tool and back: with the selection it asks for the line again, whatever was chosen before.
-    fireEvent.click(screen.getByRole('button', { name: t('sketch.mirrorPick.sources') }));
-    fireEvent.click(barCommand(t('tool.line')));
+    await act(async () => app.actions.select([]));
+    await screen.findByText(t('sketch.mirrorPicks.sources'));
+  });
+
+  it('asks for the line at once with something to mirror selected, whatever was chosen before', async () => {
+    const app = await openSketch();
+    await act(async () => app.actions.select([LINE]));
     fireEvent.click(barCommand(t('tool.mirror')));
     await screen.findByText(t('sketch.mirrorPicks.line'));
+    fireEvent.click(screen.getByRole('button', { name: t('sketch.mirrorPick.sources') }));
+    await screen.findByText(t('sketch.mirrorPicks.sources'));
+    fireEvent.click(barCommand(t('tool.line')));
+    fireEvent.click(barCommand(t('tool.mirror')));
+    expect(await screen.findByText(t('sketch.mirrorPicks.line'))).toBeDefined();
   });
 });

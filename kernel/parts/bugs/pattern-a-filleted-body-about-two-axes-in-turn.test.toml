@@ -1,0 +1,12 @@
+description = "The second pattern unites the body with its copy turned by half a turn. Edges of the one cross rounds of the other so close to each other that the cut between two of those places is shorter than the minimum size. It is kept."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 66
+edges = 148
+vertices = 92
+genus = 0
+volume = 144069.84901373382
+area = 19931.785504749616
+centroid = [-0.00000000023118127864541204, 0.000000000001584587428806544, 0.00000000000000035122991229406037]

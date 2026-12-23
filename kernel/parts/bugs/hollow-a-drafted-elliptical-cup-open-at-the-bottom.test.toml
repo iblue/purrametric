@@ -1,0 +1,12 @@
+description = "The walls of the cavity are offsets of walls swept along an ellipse. The normal of such a wall turns only along the ellipse, so the bounds of its derivatives are finite however tall it is, and its cut with the cavity floor is found."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 6260.809571270529
+area = 5231.466933724684
+centroid = [-0.0000000000000011444096779402596, -0.0000000000000013872141007510401, 15.404144487000725]

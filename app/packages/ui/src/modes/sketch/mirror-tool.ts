@@ -42,24 +42,25 @@ export function mirrorSources(names: readonly NameId[], lookup: SketchLookup): r
 }
 
 /**
- * What a click picks now: what the user or the page chose, or, before either chose anything (`chosen` is none), the line
- * if something to mirror was selected before the tool, else the entities. Without anything to mirror always the
- * entities.
+ * What a click picks now: what was chosen, the entities or the line; without anything to mirror always the entities,
+ * e.g. after an undo took the selected ones away.
  */
-export function mirrorPicks(
-  chosen: MirrorPicks | null,
-  selection: readonly NameId[],
-  lookup: SketchLookup,
-): MirrorPicks {
-  return mirrorSources(selection, lookup).length === 0 ? 'sources' : (chosen ?? 'line');
+export function mirrorPicks(chosen: MirrorPicks, selection: readonly NameId[], lookup: SketchLookup): MirrorPicks {
+  return mirrorSources(selection, lookup).length === 0 ? 'sources' : chosen;
 }
 
-/** The state of the mirror tool: the line under the pointer, as found on its turn, where a click would mirror. */
+/** The state of the mirror tool. */
 export interface MirrorState {
+  /** The line under the pointer, as found on its turn, where a click would mirror; none beside a line. */
   readonly line: Seen | null;
+  /**
+   * Whether the images are made and the tool is left: a click made before that was seen, e.g. the second of a double
+   * click on the line, means nothing any more, as the images are the selection now.
+   */
+  readonly done: boolean;
 }
 
-const NO_LINE: MirrorState = { line: null };
+const NO_LINE: MirrorState = { line: null, done: false };
 
 /** The line under the pointer: one of the sketch, or an edge or a curve outside it that is a line; none for others. */
 function lineUnder(hit: SketchHit | null, lookup: SketchLookup): Seen | null {
@@ -67,7 +68,9 @@ function lineUnder(hit: SketchHit | null, lookup: SketchLookup): Seen | null {
     return null;
   }
   const outside = lookup.outside(hit.name);
-  const straight = outside ? outsideKind(outside) === 'line' : lookup.entity(hit.name)?.geometry.type === 'line';
+  const straight = outside
+    ? outsideKind(outside, lookup.sketch.space) === 'line'
+    : lookup.entity(hit.name)?.geometry.type === 'line';
   return straight ? { name: hit.name, turn: hit.turn } : null;
 }
 
@@ -91,15 +94,22 @@ function mirrorBatch({ line }: MirrorState, context: ToolContext): SketchBatch |
 }
 
 /**
- * Mirrors the selected entities at a line. With something to mirror selected, a click on a line (of the sketch or of the
- * model before it) mirrors, with a preview of the kernel over every line; the images become the selection and the tool
- * is left. Without, clicks add entities to the selection and take them out, and Enter goes on to the line. Escape goes
- * back from the line to the entities, then leaves the tool; the selection stays.
+ * Mirrors the selected entities at a line. With something to mirror selected when it is chosen, a click on a line (of
+ * the sketch or of the model before it) mirrors, with a preview of the kernel over every line; the images become the
+ * selection and the tool is left. Without, clicks add entities to the selection and take them out, and Enter goes on to
+ * the line. Escape goes back from the line to the entities, then leaves the tool; the selection stays.
  */
 export const MIRROR_TOOL: SketchTool<MirrorState> = {
   id: 'mirror',
   initial: () => NO_LINE,
+  begin: ({ selection, lookup }) => ({
+    state: NO_LINE,
+    effects: [{ type: 'mirrorPicks', picks: mirrorPicks('line', selection, lookup) }],
+  }),
   handle(state, event, context): ToolStep<MirrorState> {
+    if (state.done) {
+      return { state, effects: [] };
+    }
     const picks = picksIn(context);
     switch (event.type) {
       case 'escape':
@@ -110,11 +120,11 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
       case 'enter':
         return { state, effects: [{ type: 'mirrorPicks', picks: 'line' }] };
       case 'move':
-        return { state: { line: lineUnder(event.input.hit, context.lookup) }, effects: [] };
+        return { state: { ...state, line: lineUnder(event.input.hit, context.lookup) }, effects: [] };
       case 'down': {
         const { hit } = event.input;
         if (picks === 'line') {
-          const next = { line: lineUnder(hit, context.lookup) };
+          const next = { ...state, line: lineUnder(hit, context.lookup) };
           const batch = mirrorBatch(next, context);
           return { state: next, effects: batch ? [send(batch)] : [] };
         }
@@ -125,7 +135,7 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
             mirrorSources(names, context.lookup).length === 0
               ? []
               : [
-                  // The first pick would otherwise be taken for a selection made before the tool.
+                  // Without anything to mirror the line may still be chosen: the first pick is not followed by it.
                   { type: 'mirrorPicks', picks: 'sources' },
                   { type: 'select', names, toggle: true },
                 ],
@@ -137,7 +147,7 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
           return entity !== null && !isLeg(entity, context.lookup.sketch);
         });
         return {
-          state: NO_LINE,
+          state: { line: null, done: true },
           effects: [
             // Where every image was there already, the sources stay selected.
             ...(images.length === 0 ? [] : [{ type: 'select', names: images, toggle: false } as const]),
@@ -156,4 +166,6 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
   preview: ({ line }) => (line ? { ...NO_PREVIEW, picked: [line.name] } : NO_PREVIEW),
   anchor: () => null,
   marksSnap: () => false,
+  // The pointer that rests is taken again in the sketch as it is now.
+  revised: (state) => ({ ...state, line: null }),
 };
