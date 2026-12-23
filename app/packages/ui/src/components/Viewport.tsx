@@ -77,15 +77,24 @@ function typing(target: EventTarget | null): boolean {
   );
 }
 
+/** What the modifiers held during an event of the pointer or a key say to a pointer input. */
+function modifiersOf(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>,
+): Pick<PointerInput, 'toggle' | 'suppressSnap' | 'behind'> {
+  return {
+    toggle: event.ctrlKey || event.metaKey || event.shiftKey,
+    suppressSnap: event.ctrlKey || event.metaKey,
+    behind: event.altKey,
+  };
+}
+
 /** The pointer input of a pointer event, relative to the canvas. */
 function pointerInput(event: ReactPointerEvent | ReactMouseEvent): PointerInput {
   const rect = event.currentTarget.getBoundingClientRect();
   return {
     screen: { x: event.clientX - rect.left, y: event.clientY - rect.top },
     button: event.button,
-    toggle: event.ctrlKey || event.metaKey || event.shiftKey,
-    suppressSnap: event.ctrlKey || event.metaKey,
-    behind: event.altKey,
+    ...modifiersOf(event),
   };
 }
 
@@ -491,6 +500,33 @@ function useKeyboard(controllers: Controllers) {
   }, [app, ui, environment, debug, partTests, bugReporter, controllers]);
 }
 
+/**
+ * Passes a modifier pressed or released while the pointer rests on the view to the controller as a move of the pointer
+ * in place: what the pointer shows depends on the modifiers, and a click would take them, moved or not. `pointer` holds
+ * the pointer as last seen on the view.
+ */
+function useModifiers(controllers: Controllers, pointer: RefObject<PointerInput | null>) {
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      const resting = pointer.current;
+      if (resting === null) {
+        return;
+      }
+      const now = { ...resting, ...modifiersOf(event) };
+      if (now.toggle !== resting.toggle || now.suppressSnap !== resting.suppressSnap || now.behind !== resting.behind) {
+        pointer.current = now;
+        activeController(controllers)?.pointerMove(now);
+      }
+    };
+    window.addEventListener('keydown', listener);
+    window.addEventListener('keyup', listener);
+    return () => {
+      window.removeEventListener('keydown', listener);
+      window.removeEventListener('keyup', listener);
+    };
+  }, [controllers, pointer]);
+}
+
 /** A group of commands in the corner of the view, one below the other; nothing without commands. */
 function CornerGroup({ commands }: { readonly commands: readonly string[] }) {
   if (commands.length === 0) {
@@ -762,6 +798,7 @@ export function Viewport() {
   useEvaluateDisplay(viewer);
   useDebugDrawing(viewer);
   useKeyboard(controllers);
+  useModifiers(controllers, pointer);
   useWheel(section, overlay, controllers);
   const logOpen = useUi((state) => state.logOpen);
   // Only tools that read the pointer from the view (the curvature under it) need it in the state.

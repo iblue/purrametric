@@ -45,6 +45,25 @@ describe('What the pointer shows', () => {
   });
 });
 
+describe('A modifier pressed while the pointer rests', () => {
+  it('changes what the pointer shows as the click takes it: Ctrl a free position, released the snap again', async () => {
+    const { app, overlay, transport } = await openSketchShell();
+    const hover = () => app.store.getState().hover;
+    press('p');
+    fireEvent.pointerMove(overlay, pointerAt(3, 3));
+    expect(hover()).toBe(ORIGIN);
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true });
+    expect(hover()).toBeNull();
+    fireEvent.keyUp(window, { key: 'Control' });
+    expect(hover()).toBe(ORIGIN);
+    // Off the view there is nothing to show.
+    fireEvent.pointerLeave(overlay);
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true });
+    expect(hover()).toBeNull();
+    expect(transport.requestsOf('editSketch')).toEqual([]);
+  });
+});
+
 /** A line from (−60, 40) to (−20, 40) as the kernel has it after the first segment of a chain clicked there. */
 const FIRST = lineBetween(60, [61, [-60, 40]], [62, [-20, 40]]);
 
