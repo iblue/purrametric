@@ -632,6 +632,7 @@ export const en = {
   'sketch.editOffset': 'Change the distance',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
+  'sketch.newConstraint': 'the new constraint',
   'sketch.removeConstraint': 'Delete constraint',
 
   'toolBody.regionsSection': 'Profile',
@@ -1439,6 +1440,7 @@ export const en = {
     'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
 
   'status.coordinates': 'X {x}   Y {y}',
+  'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
   'busy.working': 'Working… {seconds} s',
   'busy.locating': 'The earlier kernel reads the file… {seconds} s',
 
@@ -2420,7 +2422,8 @@ export const en = {
     'The axis of a hole touches {o0}; their intersection is not supported yet.',
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'The axis of a hole cannot be intersected with {o0} yet.',
-  'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
+  'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',

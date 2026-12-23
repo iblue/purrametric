@@ -331,6 +331,11 @@ describe('the frames of the viewer', () => {
     expect(shown()).toBe(false);
     show(20);
     expect(shown()).toBe(true);
+    // Without its faces the cube hides nothing.
+    viewer.setDisplayStyle('wireframe');
+    expect(shown()).toBe(false);
+    viewer.setDisplayStyle('shaded');
+    expect(shown()).toBe(true);
     // Cut at the point, whose inside the cap then shows.
     viewer.setSection({ normal: [0, 0, 1], offset: 15 });
     expect(shown()).toBe(false);

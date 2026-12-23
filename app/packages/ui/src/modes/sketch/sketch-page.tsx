@@ -18,7 +18,7 @@ import type { DimensionEditing } from '../../ui-store';
 import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
 import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
-import { constraintKindKey } from './labels';
+import { constraintLabel } from './labels';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
 import { DRAWING_TOOLS } from './tool-registry';
@@ -106,9 +106,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
   const constraints = new Map(sketch.constraints.map((constraint) => [constraint.name, constraint.constraint]));
   const label = (name: NameId) => {
     const constraint = constraints.get(name);
-    return constraint === undefined
-      ? nameLabel(name)
-      : t('sketch.constraintNamed', { kind: t(constraintKindKey(constraint)), name: ownNameLabel(name) });
+    return constraint === undefined ? nameLabel(name) : constraintLabel(locale, constraint, ownNameLabel(name));
   };
   const applicable = CONSTRAINT_KINDS.map((kind) => commandById(`constraint.${kind}`)).filter((command) =>
     command.enabled(context),

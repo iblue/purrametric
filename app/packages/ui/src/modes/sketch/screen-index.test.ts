@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { boxesOverlap, freeBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
+import { boxesOverlap, freeBox, middleOfPath, nearest, nearestCurve, type ScreenIndex } from './screen-index';
 
 const NO_CURVES: ScreenIndex = { points: [], curves: [], midpoints: [], snapPoints: [], labels: [], origin: null };
 
@@ -87,5 +87,31 @@ describe('freeBox', () => {
       { left: 11, top: 0, right: 20, bottom: 10 },
     ];
     expect(freeBox({ x: 5, y: 5 }, 6, 4, 1, placed).left).toBe(21);
+  });
+});
+
+describe('middleOfPath', () => {
+  it('lies halfway along the path as drawn, not at its middle point', () => {
+    const [start, near, corner, end] = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+      { x: 2, y: 10 },
+    ] as const;
+    expect(middleOfPath([start, corner])).toEqual(near);
+    expect(middleOfPath([start, near, corner, end])).toEqual({ x: 2, y: 4 });
+  });
+
+  it('leaves out what lies behind the camera, and is none without a segment', () => {
+    const [a, b, c, d] = [0, 4, 100, 104].map((x) => ({ x, y: 0 }));
+    expect(middleOfPath([a ?? null, b ?? null, null, c ?? null, d ?? null])).toEqual({ x: 4, y: 0 });
+    expect(middleOfPath([])).toBeNull();
+    expect(middleOfPath([{ x: 1, y: 1 }])).toBeNull();
+    expect(
+      middleOfPath([
+        { x: 1, y: 1 },
+        { x: 1, y: 1 },
+      ]),
+    ).toEqual({ x: 1, y: 1 });
   });
 });

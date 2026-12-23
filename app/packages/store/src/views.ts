@@ -182,18 +182,24 @@ export function sketchCurves(view: ComposedView, sketch: NameId): readonly NameI
  * What an object of a view is: a face with whether its surface is a plane, a vertex, a point of a sketch, an edge or a
  * curve of a sketch with the kind of its curve, a piece of a curve of a sketch with its entity, a piece of an edge with
  * its edge, a construction plane, a construction curve (e.g. a helix) or a named point of one with its curve. A face, an
- * edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies touch, each of them.
+ * edge or a vertex names the bodies it belongs to: one, or for an edge or a vertex where bodies touch, each of them. An
+ * edge, a curve of a sketch and a construction curve are `closed` if they end where they begin.
  */
 export type ViewObject =
   | { readonly kind: 'face'; readonly planar: boolean; readonly bodies: ReadonlySet<NameId> }
   | { readonly kind: 'vertex'; readonly bodies: ReadonlySet<NameId> }
-  | { readonly kind: 'edge'; readonly curve: CurveKind; readonly bodies: ReadonlySet<NameId> }
-  | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null }
+  | {
+      readonly kind: 'edge';
+      readonly curve: CurveKind;
+      readonly closed: boolean;
+      readonly bodies: ReadonlySet<NameId>;
+    }
+  | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null; readonly closed: boolean }
   | { readonly kind: 'sketchPiece'; readonly entity: NameId }
   | { readonly kind: 'edgePiece'; readonly edge: NameId }
   | { readonly kind: 'sketchPoint' }
   | { readonly kind: 'plane' }
-  | { readonly kind: 'curve' }
+  | { readonly kind: 'curve'; readonly closed: boolean }
   | { readonly kind: 'curvePoint'; readonly curve: NameId };
 
 /**
@@ -293,6 +299,26 @@ export function viewMiddle(view: ComposedView, name: NameId): Vec3 | null {
   return viewShapes(view).get(name)?.middle ?? null;
 }
 
+/**
+ * Whether a polyline of `positions` (`x, y, z` per point) from the point `first` to the point `last` ends where it begins:
+ * the kernel samples a closed curve at one place for both ends, so that they are the same numbers.
+ */
+function endsWhereItBegins(positions: ArrayLike<number>, first: number | undefined, last: number | undefined): boolean {
+  return (
+    first !== undefined &&
+    last !== undefined &&
+    [0, 1, 2].every((axis) => {
+      const at = positions[3 * first + axis];
+      return at !== undefined && at === positions[3 * last + axis];
+    })
+  );
+}
+
+/** As `endsWhereItBegins`, for a polyline of all of `positions`; false for one of no point. */
+function isClosed(positions: ArrayLike<number>): boolean {
+  return positions.length > 0 && endsWhereItBegins(positions, 0, positions.length / 3 - 1);
+}
+
 /** The objects of every view asked for so far; a view never changes (a change makes a new one), so they stay valid. */
 const OBJECTS_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, ViewObject>>();
 
@@ -322,7 +348,12 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
   for (const mesh of view.faces.values()) {
     objects.set(mesh.face, { kind: 'face', planar: mesh.planar, bodies: bodiesAt(mesh.face, mesh.body) });
     for (const edge of mesh.edges) {
-      objects.set(edge.edge, { kind: 'edge', curve: edge.curve, bodies: bodiesAt(edge.edge, mesh.body) });
+      objects.set(edge.edge, {
+        kind: 'edge',
+        curve: edge.curve,
+        closed: endsWhereItBegins(mesh.positions, edge.indices[0], edge.indices.at(-1)),
+        bodies: bodiesAt(edge.edge, mesh.body),
+      });
     }
     for (const vertex of mesh.vertices) {
       objects.set(vertex.vertex, { kind: 'vertex', bodies: bodiesAt(vertex.vertex, mesh.body) });
@@ -330,7 +361,9 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
   }
   for (const sketch of view.sketches) {
     for (const curve of sketch.curves) {
-      objects.set(curve.entity, { kind: 'sketchCurve', curve: curve.curve });
+      const [polyline, second] = curve.polylines;
+      const closed = polyline !== undefined && second === undefined && isClosed(polyline);
+      objects.set(curve.entity, { kind: 'sketchCurve', curve: curve.curve, closed });
     }
     for (const { point } of sketch.points) {
       objects.set(point, { kind: 'sketchPoint' });
@@ -342,8 +375,8 @@ export function viewObjects(view: ComposedView): ReadonlyMap<NameId, ViewObject>
   for (const { name } of view.planes) {
     objects.set(name, { kind: 'plane' });
   }
-  for (const { name, points } of view.curves) {
-    objects.set(name, { kind: 'curve' });
+  for (const { name, polyline, points } of view.curves) {
+    objects.set(name, { kind: 'curve', closed: isClosed(polyline) });
     for (const point of points) {
       objects.set(point.name, { kind: 'curvePoint', curve: name });
     }

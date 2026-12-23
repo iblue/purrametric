@@ -23,6 +23,8 @@ export interface ScreenCurve {
   readonly turn: number;
   /** The positions of its polyline; none where a point lies behind the camera, which breaks the curve. */
   readonly screen: readonly (ScreenPoint | null)[];
+  /** Whether it is a stroke of a text, which the pointer finds as the text and which is no curve to snap to. */
+  readonly stroke?: boolean;
   /**
    * The points of its polyline in the sketch's coordinates, one per entry of `screen` (none at a break), where they are
    * known: the painter gives them, which a snap in space needs.
@@ -51,6 +53,8 @@ export interface ScreenSnapPoint {
    */
   readonly turn: number;
   readonly screen: ScreenPoint;
+  /** Where the curve it belongs to has it, off the plane for one off the plane (see `SnapPointView`). */
+  readonly seen: SketchPosition;
   readonly position: SketchPosition;
 }
 
@@ -62,7 +66,7 @@ export interface ScreenBox {
   readonly bottom: number;
 }
 
-/** The label of a constraint on the screen. */
+/** The label of a constraint on the screen; a relation has a badge at each place it holds. */
 export interface ScreenLabel {
   readonly constraint: NameId;
   readonly box: ScreenBox;
@@ -150,6 +154,28 @@ export function nearest<T extends { readonly screen: ScreenPoint }>(
   within: number,
 ): T | null {
   return nearestOnScreen(items, at, within, (item) => item.screen)?.item ?? null;
+}
+
+/**
+ * The point halfway along a path as drawn, whose breaks (none) are no part of it; none for a path without a segment.
+ *
+ * # Cost
+ * O(points).
+ */
+export function middleOfPath(path: readonly (ScreenPoint | null)[]): ScreenPoint | null {
+  const segments = path.flatMap((end, i) => {
+    const start = i === 0 ? null : (path[i - 1] ?? null);
+    return start && end ? [{ start, end, length: screenDistance(start, end) }] : [];
+  });
+  let left = segments.reduce((sum, { length }) => sum + length, 0) / 2;
+  for (const { start, end, length } of segments) {
+    if (left <= length) {
+      const t = length === 0 ? 0 : left / length;
+      return { x: start.x + t * (end.x - start.x), y: start.y + t * (end.y - start.y) };
+    }
+    left -= length;
+  }
+  return segments.at(-1)?.end ?? null;
 }
 
 /** Whether a screen point lies in a box. */
