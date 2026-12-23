@@ -1,11 +1,14 @@
 // Messages for the user as data: the store says what happened, the UI chooses the words.
 import type { SessionLossCause } from '@purrametric/kernel-client';
-import type { ErrorView, RequestError, Revived, TranslationStopView } from '@purrametric/protocol';
+import type { ErrorView, NameId, RequestError, Revived, TranslationStopView } from '@purrametric/protocol';
 
 /** What a notice reports. */
 export type NoticeMessage =
-  /** The kernel refused a request. */
-  | { readonly kind: 'requestFailed'; readonly error: Revived<RequestError> }
+  /**
+   * The kernel refused a request. `unmade` are the constraints the error names that the open sketch does not hold: those
+   * the refused batch would have made, which the user finds nowhere; none for a request to anything else.
+   */
+  | { readonly kind: 'requestFailed'; readonly error: Revived<RequestError>; readonly unmade: readonly NameId[] }
   /** A feature failed in the regeneration after an edit. */
   | { readonly kind: 'featureFailed'; readonly error: Revived<ErrorView> }
   /** The kernel's session ended; the part is restored from the last autosave. */

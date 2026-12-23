@@ -84,6 +84,11 @@ function wireMesh(face: number, edge: number): FaceMesh {
   };
 }
 
+/** The node of a name the open sketch gives to an object of a kind. */
+function ofSketch(id: number, kind: 'Constraint' | 'Line'): NameNode {
+  return { id, body: { type: 'numbered', owner: SKETCH_NAME, kind, number: id } };
+}
+
 /**
  * A kernel double with a part of sketch features and one sketch, enough for the flows of the store. Names count up
  * from 100 for the objects of the sketch.
@@ -723,6 +728,36 @@ describe('createApp', () => {
     expect(line).toEqual({ type: 'created', op: 2, index: 0 });
   });
 
+  it('tells the constraints a refused batch would have made from those the sketch holds', async () => {
+    const { app, kernel, transport } = await started();
+    await openNewSketch(app);
+    const { sketch } = kernel;
+    if (sketch === null) {
+      throw new Error('the kernel opened the sketch');
+    }
+    const [HELD, NEW, LINE] = [70, 71, 72];
+    transport.setScript(() => ({
+      kind: 'ok',
+      body: {
+        type: 'sketch',
+        sketch: { ...sketch, constraints: [{ name: HELD, constraint: { type: 'fix', point: 50 }, dimension: null }] },
+        views: [],
+      },
+    }));
+    await app.actions.editSketch([]);
+    const error = {
+      type: 'sketch',
+      error: { code: 'Sketch.Overconstrained', objects: [HELD, NEW, LINE], numbers: [], position: null },
+    } as const;
+    transport.setScript(() => ({
+      kind: 'failed',
+      error: { ...error, error: { ...error.error, objects: [HELD, NEW, LINE], numbers: [] } },
+      names: [ofSketch(HELD, 'Constraint'), ofSketch(NEW, 'Constraint'), ofSketch(LINE, 'Line')],
+    }));
+    await app.actions.editSketch([]);
+    expect(app.store.getState().notices.at(-1)?.message).toEqual({ kind: 'requestFailed', error, unmade: [NEW] });
+  });
+
   it('keeps selected and hovered what the sketch and the model before it hold after a change of its history', async () => {
     const { app, kernel, transport } = await started();
     await openNewSketch(app);
@@ -949,6 +984,7 @@ describe('createApp', () => {
       {
         kind: 'requestFailed',
         error: { type: 'refused', error: { code: 'ExportStl.NoSolid', objects: [], numbers: [], position: null } },
+        unmade: [],
       },
     ]);
   });
@@ -969,6 +1005,7 @@ describe('createApp', () => {
       {
         kind: 'requestFailed',
         error: { type: 'refused', error: { code: 'Export.NoSolid', objects: [], numbers: [], position: null } },
+        unmade: [],
       },
     ]);
   });

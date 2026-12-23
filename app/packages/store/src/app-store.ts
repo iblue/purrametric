@@ -1265,6 +1265,24 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
+  /** The notice of a request the kernel refused. */
+  const refusalNotice = (error: Revived<RequestError>): NoticeMessage => {
+    const { sketch, names } = store.getState();
+    const isUnmade = (name: NameId) => {
+      const node = names.get(name);
+      return (
+        node?.type === 'numbered' &&
+        node.kind === 'Constraint' &&
+        sketch?.constraints.every((constraint) => constraint.name !== name) === true
+      );
+    };
+    return {
+      kind: 'requestFailed',
+      error,
+      unmade: error.type === 'sketch' ? error.error.objects.filter(isUnmade) : [],
+    };
+  };
+
   /**
    * Sends a request and applies the views of its reply, whatever the caller does with it: the kernel's next view is
    * a change against this one. Reports an unanswered request to the user, a refused one unless `reportRefusal` is
@@ -1282,7 +1300,7 @@ export function createApp(dependencies: AppDependencies): App {
       followInspection(body.type, outcome.body);
       reportTranslation(outcome.body);
     } else if (outcome.kind === 'failed' && reportRefusal) {
-      notify('error', { kind: 'requestFailed', error: outcome.error });
+      notify('error', refusalNotice(outcome.error));
     } else if (outcome.kind === 'unavailable') {
       notify('error', { kind: 'unavailable' });
     }
@@ -1506,7 +1524,7 @@ export function createApp(dependencies: AppDependencies): App {
         const { error } = outcome.error;
         changeCage(() => ({ refusal: error }));
       } else {
-        notify('error', { kind: 'requestFailed', error: outcome.error });
+        notify('error', refusalNotice(outcome.error));
       }
       return { kind: 'refused', error: outcome.error };
     }

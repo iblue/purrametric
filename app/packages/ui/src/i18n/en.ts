@@ -632,6 +632,7 @@ export const en = {
   'sketch.editOffset': 'Change the distance',
   'sketch.constraints': 'Constraints of the selection',
   'sketch.constraintNamed': '{kind} {name}',
+  'sketch.newConstraint': 'the new constraint',
   'sketch.removeConstraint': 'Delete constraint',
 
   'toolBody.regionsSection': 'Profile',
@@ -2420,7 +2421,8 @@ export const en = {
     'The axis of a hole touches {o0}; their intersection is not supported yet.',
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'The axis of a hole cannot be intersected with {o0} yet.',
-  'error.Sketch.Overconstrained': 'The sketch is over constrained: {objects} contradict each other.',
+  'error.Sketch.Overconstrained.one': 'The sketch is over constrained: {o0} contradicts what already holds.',
+  'error.Sketch.Overconstrained.other': 'The sketch is over constrained: {objects} contradict each other.',
   'error.Sketch.ArcDiameterTooSmall':
     'The fixed endpoints of {o0} are farther apart than its diameter. Increase the radius or release an endpoint.',
   'error.Sketch.NotConverged': 'The sketch could not be solved.',
