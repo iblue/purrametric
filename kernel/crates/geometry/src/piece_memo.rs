@@ -15,7 +15,7 @@ use std::sync::Arc;
 use pm_cache::KeyedCache;
 use pm_numerics::{Box2, Box3};
 
-use crate::approximation::{Approximation, KeptApproximation};
+use crate::approximation::KeptApproximation;
 use crate::eval::FirstOrderEnclosures;
 use crate::offset_surface::{FormBounds, Variation};
 
@@ -55,7 +55,7 @@ pub(crate) const PIECE_MEMO_RANGES: usize = 64;
 ///
 /// # Cost
 /// Four locks and maps, initially empty. Per piece about 220 bytes for first order enclosures, 320 for chord
-/// bounds and 200 for an approximation besides the places of its patch; per range 48 bytes per span area. Each
+/// bounds and 400 for an approximation besides the places of its patch; per range 48 bytes per span area. Each
 /// enclosure map keeps up to [`PIECE_MEMO_ENCLOSURES`] pieces, the patches up to [`patches_kept`], the boxes of the
 /// spans up to [`PIECE_MEMO_RANGES`] ranges. A lookup is a read lock and O(log n).
 #[derive(Clone, Debug, Default)]
@@ -113,22 +113,20 @@ impl PieceMemo {
     /// `build` depends only on the surface that owns the memo and on `region`.
     ///
     /// # Cost
-    /// A lookup and a copy of the patch; on a miss `build`, a write lock and two allocations.
+    /// A lookup; on a miss `build` and a write lock.
     pub(crate) fn approximation(
         &self,
         region: Box2,
-        build: impl FnOnce() -> Option<Approximation>,
-    ) -> Option<Approximation> {
+        build: impl FnOnce() -> Option<Arc<KeptApproximation>>,
+    ) -> Option<Arc<KeptApproximation>> {
         let key = region.total_order_key();
         if let Some(kept) = self.patches.get(key) {
-            return kept.map(|kept| kept.approximation());
+            return kept;
         }
         let built = build();
-        let places = built.as_ref().map_or(0, |approximation| approximation.patch.places());
+        let places = built.as_ref().map_or(0, |approximation| approximation.places());
         if self.patches.len() < patches_kept(places) {
-            self.patches.get_or_build(key, || {
-                built.as_ref().map(|approximation| Arc::new(approximation.kept()))
-            });
+            return self.patches.get_or_build(key, || built);
         }
         built
     }
@@ -161,6 +159,7 @@ mod tests {
     use pm_numerics::{Vec2, Vec3};
 
     use super::*;
+    use crate::approximation::Approximation;
     use crate::bernstein::PATCH_CAPACITY;
     use crate::eval::{SurfaceEval, each_enclosure};
     use crate::knots::KnotVector;
@@ -321,6 +320,33 @@ mod tests {
     }
 
     #[test]
+    fn the_searches_share_an_approximation_with_the_memo_and_it_is_what_it_was_made_of() {
+        let line = |ends: [f64; 2]| {
+            Arc::new(KnotVector::new(1, vec![ends[0], ends[0], ends[1], ends[1]], false).expect("knots"))
+        };
+        let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::new(1.0, 1.0, 0.5)];
+        let rational = NurbsSurface::new(line([0.0, 1.0]), line([0.0, 1.0]), points, vec![1.0, 2.0, 1.0, 3.0]);
+        for surface in [wave(), Surface::Nurbs(Arc::new(rational.expect("a regular patch")))] {
+            let piece = region(0.0, 0.25, 0.0, 0.5);
+            let (one, other) = (surface.kept_approximation(piece), surface.kept_approximation(piece));
+            let (one, other) = (one.expect("a patch"), other.expect("a patch"));
+            assert!(Arc::ptr_eq(&one, &other), "asked again");
+            let whole = one.approximation();
+            assert_eq!(shape(surface.approximate(piece)), shape(Some(whole)));
+            assert_eq!((one.region(), one.places()), (piece, whole.patch.hull().count()));
+            assert_eq!(one.patch_box(), Box3::from_points(whole.patch.hull()));
+            assert_eq!(one.oriented_box(), whole.patch.oriented_box());
+            assert_eq!(one.derivative_bounds(), whole.patch.derivative_bounds());
+            assert_eq!(
+                (one.deviation(), one.normal_cone()),
+                (whole.deviation, whole.normal_cone)
+            );
+            let along = Vec3::new(0.3, -0.7, 0.6);
+            assert_eq!(one.extent_along(along), whole.patch.extent_along(along));
+        }
+    }
+
+    #[test]
     fn patches_of_a_higher_degree_are_kept_in_smaller_number() {
         assert_eq!(patches_kept(BICUBIC_PLACES), PIECE_MEMO_ENCLOSURES);
         // A piece without an approximation and a bilinear patch take what is kept beside the points of a patch.
@@ -333,11 +359,11 @@ mod tests {
         // Beyond the most an approximation is built each time it is asked.
         let memo = PieceMemo::default();
         let wave = wave();
-        let approximation = wave.approximate(region(0.0, 0.1, 0.0, 0.1));
-        let most = patches_kept(approximation.as_ref().expect("a wave has patches").patch.places());
+        let approximation = wave.kept_approximation(region(0.0, 0.1, 0.0, 0.1));
+        let most = patches_kept(approximation.as_ref().expect("a wave has patches").places());
         for k in 0..most + 10 {
             let lo = k as f64 * 1e-6;
-            memo.approximation(region(lo, lo + 0.1, 0.0, 0.1), || approximation);
+            memo.approximation(region(lo, lo + 0.1, 0.0, 0.1), || approximation.clone());
         }
         assert_eq!(memo.patches.len(), most);
     }

@@ -1806,6 +1806,20 @@ pub struct Patch {
     pub(crate) rational: bool,
 }
 
+/// The projected points H / w of the coefficients `points` with their `weights`; the points as they stand where there
+/// are none.
+fn projected<'a>(points: &'a [Vec3], weights: Option<&'a [f64]>) -> impl Iterator<Item = Vec3> + Clone + 'a {
+    points.iter().enumerate().map(move |(k, &point)| match weights {
+        Some(weights) => point * (1.0 / weights[k]),
+        None => point,
+    })
+}
+
+/// The range of p · `d` over the points `hull` of a patch, whose convex hull holds it.
+fn extent_of(hull: impl Iterator<Item = Vec3>, d: Vec3) -> Range {
+    Range::hull(hull.map(|x| x.dot(d))).expect("a patch has coefficients")
+}
+
 /// A [`Patch`] as it is kept: only the places its degrees use, on the heap.
 ///
 /// Invariant: `points` holds the (degree_u + 1)(degree_v + 1) places of the patch in their order, `weights` as many or
@@ -1823,6 +1837,24 @@ pub(crate) struct KeptPatch {
 }
 
 impl KeptPatch {
+    /// The number of its control points.
+    pub(crate) fn places(&self) -> usize {
+        self.points.len()
+    }
+
+    /// The rectangle of (u, v) it covers.
+    pub(crate) fn region(&self) -> Box2 {
+        self.region
+    }
+
+    /// [`Patch::extent_along`], without the patch on the stack.
+    ///
+    /// # Cost
+    /// One dot product per coefficient, no allocation.
+    pub(crate) fn extent_along(&self, d: Vec3) -> Range {
+        extent_of(projected(&self.points, self.weights.as_deref()), d)
+    }
+
     /// The patch, on the stack again.
     ///
     /// # Cost
@@ -2409,7 +2441,7 @@ impl Patch {
     /// assert_eq!(patch.extent_along(Vec3::X + Vec3::Y), Range::new(0.0, 2.0));
     /// ```
     pub fn extent_along(&self, d: Vec3) -> Range {
-        Range::hull(self.hull().map(|x| x.dot(d))).expect("a patch has coefficients")
+        extent_of(self.hull(), d)
     }
 
     /// The oriented box of the patch after Li et al. (2026): its axes the frame of the four corners
@@ -2475,13 +2507,8 @@ impl Patch {
 
     /// The projected points H / w: the piece lies in their convex hull.
     pub fn hull(&self) -> impl Iterator<Item = Vec3> + Clone + '_ {
-        (0..self.places()).map(|k| {
-            if self.rational {
-                self.points[k] * (1.0 / self.weights[k])
-            } else {
-                self.points[k]
-            }
-        })
+        let used = self.places();
+        projected(&self.points[..used], self.rational.then_some(&self.weights[..used]))
     }
 
     /// The Bernstein coefficients of the first derivative of a patch that is not rational along u (`along_u`) or v:

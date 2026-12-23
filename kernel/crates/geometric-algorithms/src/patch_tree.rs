@@ -10,8 +10,9 @@
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::sync::Arc;
 
-use pm_geometry::{Approximation, Curve, CurveEval, FirstOrderEnclosures, NormalCone, Surface, SurfaceEval};
+use pm_geometry::{Curve, CurveEval, FirstOrderEnclosures, KeptApproximation, NormalCone, Surface, SurfaceEval};
 use pm_numerics::{
     Box2, Box3, Comparison, OrientedBox, Range, UpperBound, Vec2, Vec3, compare_exact, compare_with_tolerance,
     larger_exact, smaller_exact,
@@ -149,13 +150,15 @@ impl ImageBoxes {
 
     /// Tighten the opposing interval on the normal axis of this box by projecting the other patch's
     /// control points directly. Both deviations and the entire normal displacement enter the gap test.
-    pub(crate) fn parts_from_patch(&self, patch: &Approximation, distance: Option<f64>, tol: f64) -> bool {
+    pub(crate) fn parts_from_patch(&self, patch: &KeptApproximation, distance: Option<f64>, tol: f64) -> bool {
         // The third axis of the frame of the corners is perpendicular to their fitted plane.
         const NORMAL: usize = 2;
         let axis = self.oriented.axes()[NORMAL];
-        let hull = patch.patch.extent_along(axis);
-        let projected = distance.map_or(hull, |d| patch.normal_cone.offset_extents(Range::point(d))(axis, hull));
-        let reach = UpperBound::new(tol) + UpperBound::new(self.deviation) + patch.deviation.position;
+        let hull = patch.extent_along(axis);
+        let projected = distance.map_or(hull, |d| {
+            patch.normal_cone().offset_extents(Range::point(d))(axis, hull)
+        });
+        let reach = UpperBound::new(tol) + UpperBound::new(self.deviation) + patch.deviation().position;
         self.oriented.parts_along(NORMAL, projected, reach.value())
     }
 
@@ -215,10 +218,10 @@ enum PatchState {
     /// Asked for, and the surface has none over the piece ([`Surface::approximate`]).
     Missing,
     /// The approximation of the surface over the piece.
-    Built(Box<Approximation>),
+    Built(Arc<KeptApproximation>),
     /// The approximation of the parent cut to the piece ([`Approximation::restricted`]), with the bounds of the
     /// parent: in a tree enclosed by its patches ([`Tree::patched`]).
-    Inherited(Box<Approximation>),
+    Inherited(Arc<KeptApproximation>),
 }
 
 /// How a tree encloses its nodes.
@@ -273,7 +276,7 @@ impl NodeBounds {
         if !worth {
             return (exact, PatchState::Skipped);
         }
-        let Some(a) = surface.approximate(piece) else {
+        let Some(a) = surface.kept_approximation(piece) else {
             return (exact, PatchState::Missing);
         };
         let alone = NodeBounds::of_patch(&a);
@@ -291,7 +294,7 @@ impl NodeBounds {
             cone: narrower(exact.cone, alone.cone),
             ..alone
         };
-        (bounds, PatchState::Built(Box::new(a)))
+        (bounds, PatchState::Built(a))
     }
 
     /// The exact enclosures of `surface` over `piece` alone, of the first order: the box, the oriented box, the cone
@@ -363,33 +366,33 @@ impl NodeBounds {
     ///
     /// # Cost
     /// O(16) arithmetic per enclosure on a bicubic patch, no evaluation of the surface.
-    fn of_patch(a: &Approximation) -> NodeBounds {
-        let d = a.deviation;
-        let core_space = Box3::from_points(a.patch.hull());
-        let core_cone = if a.normal_cone.is_all() {
+    fn of_patch(a: &KeptApproximation) -> NodeBounds {
+        let (d, cone) = (a.deviation(), a.normal_cone());
+        let core_space = a.patch_box();
+        let core_cone = if cone.is_all() {
             NormalCone::all()
         } else {
             NormalCone::new(
-                a.normal_cone.axis(),
+                cone.axis(),
                 larger_exact(
-                    a.normal_cone.half_angle() - d.normal_angle.value(),
+                    cone.half_angle() - d.normal_angle.value(),
                     0.0,
                     "a half angle less the angle it was grown by, at least none; a tie changes nothing",
                 ),
             )
         };
-        let oriented = a.patch.oriented_box();
+        let oriented = a.oriented_box();
         let grown = Range::new(-d.position.value(), d.position.value());
         // The box of the coefficients grown by the deviation, rounded outward.
         let [x, y, z] =
             [0, 1, 2].map(|k| Range::new(core_space.min.component(k), core_space.max.component(k)).plus(grown));
-        let first = a.patch.derivative_bounds();
+        let first = a.derivative_bounds();
         NodeBounds {
             space: Box3::new(Vec3::new(x.lo(), y.lo(), z.lo()), Vec3::new(x.hi(), y.hi(), z.hi())),
             core_space,
             exact: OrientedBox::new(oriented.axes(), oriented.ranges().map(|r| r.plus(grown))),
             oriented,
-            cone: a.normal_cone,
+            cone,
             core_cone,
             derivatives: Some(Vec2::new(
                 (UpperBound::new(first.x) + d.u_derivative).value(),
@@ -501,7 +504,8 @@ impl Node {
 ///
 /// # Cost
 /// Per node its piece, its enclosures once visited and the indices of its children: about 600 bytes, and its patch
-/// where it has one, about 4.7 KB on the heap; no node is enclosed twice. Once per tree, where a leaf needs it, the
+/// where it has one, shared with the memo of the surface ([`Surface::kept_approximation`]) or, cut from the parent,
+/// about 800 bytes on the heap for a bicubic one; no node is enclosed twice. Once per tree, where a leaf needs it, the
 /// prepared projection.
 pub(crate) struct Tree<'s> {
     surface: &'s Surface,
@@ -615,17 +619,19 @@ impl<'s> Tree<'s> {
     /// A cut patch ([`Approximation::restricted`]), or one approximation of the surface, or the exact enclosures.
     fn of_patches(&self, node: &Node) -> (NodeBounds, PatchState) {
         let from_parent = node.parent.and_then(|p| match self.nodes[p].patch.get() {
-            Some(PatchState::Built(a) | PatchState::Inherited(a)) => Some(a.restricted(node.piece)),
+            Some(PatchState::Built(a) | PatchState::Inherited(a)) => {
+                Some(Arc::new(a.approximation().restricted(node.piece).kept()))
+            }
             Some(PatchState::Skipped | PatchState::Missing) | None => None,
         });
         if let Some(a) = from_parent {
-            return (self.of_patch(&a, node.piece, false), PatchState::Inherited(Box::new(a)));
+            return (self.of_patch(&a, node.piece, false), PatchState::Inherited(a));
         }
         if self.surface.has_conic_parameter_lines() {
             return (NodeBounds::box_and_cone(self.surface, node.piece), PatchState::Skipped);
         }
-        match self.surface.approximate(node.piece) {
-            Some(a) => (self.of_patch(&a, node.piece, true), PatchState::Built(Box::new(a))),
+        match self.surface.kept_approximation(node.piece) {
+            Some(a) => (self.of_patch(&a, node.piece, true), PatchState::Built(a)),
             None => (NodeBounds::box_and_cone(self.surface, node.piece), PatchState::Missing),
         }
     }
@@ -638,7 +644,7 @@ impl<'s> Tree<'s> {
     /// met with the exact box and cone ([`NodeBounds::box_and_cone`]): where the bounds of the higher derivatives blow
     /// up (a blend about the place where its cross section degenerates gave 4·10⁶ mm over a piece of 3 µm), the patch
     /// alone decides nothing down to the minimum size, and the subdivision about such a place exceeded its limit.
-    fn of_patch(&self, a: &Approximation, piece: Box2, own: bool) -> NodeBounds {
+    fn of_patch(&self, a: &KeptApproximation, piece: Box2, own: bool) -> NodeBounds {
         let bounds = NodeBounds::of_patch(a);
         if own && bounds.deviation_exceeds_node() {
             let exact = NodeBounds::box_and_cone(self.surface, piece);
@@ -680,13 +686,13 @@ impl<'s> Tree<'s> {
             return false;
         }
         let piece = self.nodes[i].piece;
-        let Some(a) = self.surface.approximate(piece) else {
+        let Some(a) = self.surface.kept_approximation(piece) else {
             return false;
         };
         let bounds = self.of_patch(&a, piece, true);
         let node = &mut self.nodes[i];
         node.bounds = OnceCell::from(bounds);
-        node.patch = OnceCell::from(PatchState::Built(Box::new(a)));
+        node.patch = OnceCell::from(PatchState::Built(a));
         true
     }
 
@@ -712,13 +718,13 @@ impl<'s> Tree<'s> {
             Some(PatchState::Inherited(_)) => self.refresh(i),
             Some(PatchState::Skipped) => {
                 let piece = self.nodes[i].piece;
-                let Some(a) = self.surface.approximate(piece) else {
+                let Some(a) = self.surface.kept_approximation(piece) else {
                     return false;
                 };
                 let bounds = self.of_patch(&a, piece, true);
                 let node = &mut self.nodes[i];
                 node.bounds = OnceCell::from(bounds);
-                node.patch = OnceCell::from(PatchState::Built(Box::new(a)));
+                node.patch = OnceCell::from(PatchState::Built(a));
                 true
             }
             Some(PatchState::Built(_) | PatchState::Missing) | None => false,
@@ -801,7 +807,7 @@ impl<'s> Tree<'s> {
     ///
     /// # Cost
     /// Those of [`Tree::bounds`].
-    pub(crate) fn approximation(&self, i: usize) -> Option<&Approximation> {
+    pub(crate) fn approximation(&self, i: usize) -> Option<&KeptApproximation> {
         self.bounds(i);
         match self.nodes[i].patch.get() {
             Some(PatchState::Built(a) | PatchState::Inherited(a)) => Some(a),
@@ -1126,14 +1132,15 @@ mod tests {
         let below = Surface::Plane(Plane::new(Frame::new(-Vec3::Z, Vec3::Z, Vec3::X).unwrap()));
         let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
         let b = NodeBounds::exact_of(&below, square).boxes();
-        let mut patch = twisted().approximate(square).unwrap();
+        let mut approximation = twisted().approximate(square).unwrap();
+        let patch = approximation.kept();
         // The hull reaches z = 0. The plane lies one unit below it.
         assert!(b.parts_from_patch(&patch, None, 0.5));
         assert!(!b.parts_from_patch(&patch, None, 1.0));
         assert!(b.parts_from_patch(&patch, Some(1.0), 0.5));
         assert!(!b.parts_from_patch(&patch, Some(-1.0), 0.5));
-        patch.deviation.position = UpperBound::new(0.5);
-        assert!(!b.parts_from_patch(&patch, None, 0.5));
+        approximation.deviation.position = UpperBound::new(0.5);
+        assert!(!b.parts_from_patch(&approximation.kept(), None, 0.5));
     }
 
     #[test]
@@ -1146,11 +1153,11 @@ mod tests {
             let a = tree
                 .approximation(k)
                 .expect("a NURBS within one piece has its exact patch");
-            assert_eq!(a.patch.region(), piece);
+            assert_eq!(a.region(), piece);
             assert_eq!(b.deviation, 0.0);
             assert_eq!(
                 b.core_space,
-                Box3::from_points(a.patch.hull()),
+                Box3::from_points(a.approximation().patch.hull()),
                 "the box of the control points of the piece"
             );
             assert_eq!(
@@ -1158,7 +1165,7 @@ mod tests {
                 s.bounding_box(piece).intersection(&b.core_space),
                 "the meet of both"
             );
-            assert_eq!(b.oriented, a.patch.oriented_box());
+            assert_eq!(b.oriented, a.approximation().patch.oriented_box());
             assert_eq!(b.exact, s.oriented_box(piece));
             assert_eq!(b.cone, s.normal_cone(piece));
             assert!(b.patched && !b.is_coarse());
@@ -1192,15 +1199,15 @@ mod tests {
             let b = *tree.with_patch(k);
             let a = tree.approximation(k).expect("a blend has Taylor patches");
             assert!(b.deviation > 0.0, "a Taylor patch deviates");
-            assert_eq!(b.core_space, Box3::from_points(a.patch.hull()));
+            assert_eq!(b.core_space, Box3::from_points(a.approximation().patch.hull()));
             assert_eq!(
                 b.space,
                 s.bounding_box(piece).intersection(&b.core_space.expanded(b.deviation))
             );
-            assert_eq!(b.oriented, a.patch.oriented_box());
+            assert_eq!(b.oriented, a.approximation().patch.oriented_box());
             let exact = s.normal_cone(piece);
-            let narrower = if a.normal_cone.half_angle() < exact.half_angle() {
-                a.normal_cone
+            let narrower = if a.normal_cone().half_angle() < exact.half_angle() {
+                a.normal_cone()
             } else {
                 exact
             };
@@ -1282,9 +1289,9 @@ mod tests {
         let mut tree = Tree::new(&s, Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)));
         let root = tree.approximation(Tree::ROOT).expect("a Taylor patch across the knot");
         assert!(
-            !root.patch.is_rational() && root.deviation.position.value() > 0.0,
+            !root.approximation().patch.is_rational() && root.deviation().position.value() > 0.0,
             "{:?}",
-            root.deviation
+            root.deviation()
         );
         let kids = tree.children(Tree::ROOT);
         let cut: Vec<f64> = pieces(&tree, kids.clone()).iter().map(|p| p.max.x).collect();
@@ -1489,8 +1496,8 @@ mod tests {
             assert!(tree.inherited(k));
             let inherited = *tree.bounds(k);
             assert_eq!(inherited.deviation, root.deviation);
-            let a = *tree.approximation(k).expect("cut from the root");
-            assert_eq!(a.patch.region(), piece);
+            let a = tree.approximation(k).expect("cut from the root");
+            assert_eq!(a.region(), piece);
             for uv in grid(piece) {
                 let p = s.eval(uv.x, uv.y);
                 assert!(inherited.space.contains(p), "{p:?} at {uv:?}");
@@ -1531,8 +1538,8 @@ mod tests {
         let mut tree = Tree::patched(&extrusion, piece);
         assert!(tree.approximation(Tree::ROOT).is_none() && !tree.bounds(Tree::ROOT).patched);
         assert!(tree.own_approximation(Tree::ROOT));
-        let built = *tree.approximation(Tree::ROOT).expect("built on demand");
-        assert_eq!(built.patch.region(), piece);
+        let built = tree.approximation(Tree::ROOT).expect("built on demand");
+        assert_eq!(built.region(), piece);
         assert!(tree.bounds(Tree::ROOT).patched && !tree.own_approximation(Tree::ROOT));
         // A plane has no patch: nothing to build.
         let p = plane();

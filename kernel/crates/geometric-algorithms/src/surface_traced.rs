@@ -4401,11 +4401,11 @@ impl<'s> Search<'s> {
                 unreachable!("the rims of a leaf with patches are those of nodes with an approximation")
             };
             let piece = RimPiece {
-                segment: own.patch.boundary(at),
-                deviation: own.deviation.position.value(),
-                extent: Box3::from_points(own.patch.hull()).diagonal(),
+                segment: own.approximation().patch.boundary(at),
+                deviation: own.deviation().position.value(),
+                extent: own.patch_box().diagonal(),
             };
-            self.patch_rim_starts(rim, &piece, other, &mut buffers, &mut starts);
+            self.patch_rim_starts(rim, &piece, &other.approximation(), &mut buffers, &mut starts);
             searched.push(rim);
         }
         rims.sort_by(|(x, i), (y, j)| {

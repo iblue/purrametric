@@ -39,8 +39,8 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Box2, LowerBound, Range, UpperBound, Vec2, Vec3, binomial, compare_exact, cross_of_ranges, is_sliver, larger_exact,
-    power_to_bernstein, same_parameter,
+    Box2, Box3, LowerBound, OrientedBox, Range, UpperBound, Vec2, Vec3, binomial, compare_exact, cross_of_ranges,
+    is_sliver, larger_exact, power_to_bernstein, same_parameter,
 };
 
 use crate::bernstein::{KeptPatch, Patch, Segment};
@@ -142,25 +142,33 @@ pub struct Approximation {
     pub normal_cone: NormalCone,
 }
 
-/// An [`Approximation`] as it is kept, its patch by [`KeptPatch`].
+/// An [`Approximation`] as it is kept in number, by a surface for the pieces it was asked for and by the searches for
+/// their nodes, which share it: its patch without the places its degrees leave unused, and the enclosures of the patch
+/// every search asks for first.
+///
+/// Invariant: `space`, `oriented` and `derivatives` are those of the patch ([`Patch::hull`], [`Patch::oriented_box`],
+/// [`Patch::derivative_bounds`]). Established by [`Approximation::kept`].
 ///
 /// # Cost
-/// About 200 bytes and the places of the patch on the heap.
+/// About 400 bytes and the places of the patch on the heap: 384 bytes for a bicubic one.
 #[derive(Clone, Debug)]
-pub(crate) struct KeptApproximation {
+pub struct KeptApproximation {
     patch: KeptPatch,
     deviation: DeviationBounds,
     second_derivatives: [f64; 3],
     least_normal: f64,
     normal_cone: NormalCone,
+    space: Box3,
+    oriented: OrientedBox,
+    derivatives: Vec2,
 }
 
 impl KeptApproximation {
     /// The approximation, on the stack again.
     ///
     /// # Cost
-    /// That of [`KeptPatch::patch`].
-    pub(crate) fn approximation(&self) -> Approximation {
+    /// A copy of the places and the filling of the rest of a [`Patch`], about 4.6 KB.
+    pub fn approximation(&self) -> Approximation {
         Approximation {
             patch: self.patch.patch(),
             deviation: self.deviation,
@@ -169,20 +177,80 @@ impl KeptApproximation {
             normal_cone: self.normal_cone,
         }
     }
+
+    /// The region of the patch.
+    pub fn region(&self) -> Box2 {
+        self.patch.region()
+    }
+
+    /// The number of control points of the patch.
+    pub(crate) fn places(&self) -> usize {
+        self.patch.places()
+    }
+
+    /// The bounds of the deviation of the patch from the surface ([`Approximation::deviation`]).
+    pub fn deviation(&self) -> DeviationBounds {
+        self.deviation
+    }
+
+    /// The cone of the normals of the exact surface ([`Approximation::normal_cone`]).
+    pub fn normal_cone(&self) -> NormalCone {
+        self.normal_cone
+    }
+
+    /// The box of the control points of the patch, which holds the patch, not the surface.
+    pub fn patch_box(&self) -> Box3 {
+        self.space
+    }
+
+    /// The oriented box of the patch ([`Patch::oriented_box`]).
+    pub fn oriented_box(&self) -> OrientedBox {
+        self.oriented
+    }
+
+    /// Bounds of the first derivatives of the patch ([`Patch::derivative_bounds`]).
+    pub fn derivative_bounds(&self) -> Vec2 {
+        self.derivatives
+    }
+
+    /// The range of the patch along `d` ([`Patch::extent_along`]).
+    ///
+    /// # Cost
+    /// One dot product per control point, no allocation.
+    pub fn extent_along(&self, d: Vec3) -> Range {
+        self.patch.extent_along(d)
+    }
 }
 
 impl Approximation {
-    /// The approximation without the places its patch leaves unused, to be kept in number.
+    /// The approximation as it is kept in number.
     ///
     /// # Cost
-    /// That of [`Patch::kept`].
-    pub(crate) fn kept(&self) -> KeptApproximation {
+    /// The enclosures of the patch, O(1) arithmetic per control point, and an allocation, two for a rational patch.
+    ///
+    /// # Examples
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use pm_geometry::{KnotVector, NurbsSurface, Surface};
+    /// # use pm_numerics::{Box2, Vec2, Vec3};
+    /// # let k = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).unwrap());
+    /// # let points = vec![Vec3::ZERO, Vec3::Y, Vec3::X, Vec3::X + Vec3::Y];
+    /// # let surface = Surface::Nurbs(Arc::new(NurbsSurface::new(k.clone(), k, points, vec![]).unwrap()));
+    /// let approximation = surface.approximate(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))).unwrap();
+    /// let kept = approximation.kept();
+    /// assert_eq!(kept.patch_box().max, Vec3::X + Vec3::Y);
+    /// assert_eq!(kept.approximation().patch.value(0.5, 0.5), approximation.patch.value(0.5, 0.5));
+    /// ```
+    pub fn kept(&self) -> KeptApproximation {
         KeptApproximation {
             patch: self.patch.kept(),
             deviation: self.deviation,
             second_derivatives: self.second_derivatives,
             least_normal: self.least_normal,
             normal_cone: self.normal_cone,
+            space: Box3::from_points(self.patch.hull()),
+            oriented: self.patch.oriented_box(),
+            derivatives: self.patch.derivative_bounds(),
         }
     }
 

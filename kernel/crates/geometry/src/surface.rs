@@ -13,7 +13,9 @@ use pm_numerics::{
 };
 use pm_trace::{Counter, Trace};
 
-use crate::approximation::{Approximation, HigherDerivativeBounds, exact_approximation, taylor_patch};
+use crate::approximation::{
+    Approximation, HigherDerivativeBounds, KeptApproximation, exact_approximation, taylor_patch,
+};
 use crate::bernstein::Patch;
 use crate::blend_surface::BlendSurface;
 use crate::cone::Cone;
@@ -874,15 +876,28 @@ impl Surface {
     /// [`SurfaceEval::higher_derivative_bounds`] (one pass over the parts of `region`); a patch of about 4.6 KB on the
     /// stack, no allocation beyond the parts.
     pub fn approximate(&self, region: Box2) -> Option<Approximation> {
+        self.kept_approximation(region).map(|kept| kept.approximation())
+    }
+
+    /// [`Surface::approximate`] as it is kept: shared with the memo of the surface, for a search that holds the
+    /// approximations of many pieces.
+    ///
+    /// # Cost
+    /// A lookup where the surface kept it; otherwise that of [`Surface::approximate`] and of [`Approximation::kept`].
+    pub fn kept_approximation(&self, region: Box2) -> Option<Arc<KeptApproximation>> {
+        let build = || {
+            self.approximate_over(region)
+                .map(|approximation| Arc::new(approximation.kept()))
+        };
         match self.piece_memo() {
-            Some(memo) => memo.approximation(region, || self.approximate_over(region)),
-            None => self.approximate_over(region),
+            Some(memo) => memo.approximation(region, build),
+            None => build(),
         }
     }
 
     /// The memo of what the searches and projections asked of this surface, piece by piece and range by range, for the
     /// types the searches take by subdivision and that have enclosures costly enough to keep: a NURBS, a sweep, a loft,
-    /// a guided loft and an offset surface.
+    /// a guided loft, an offset surface and a blend.
     ///
     /// # Cost
     /// O(1).
@@ -893,13 +908,13 @@ impl Surface {
             Surface::Loft(s) => Some(&s.memo),
             Surface::GuidedLoft(s) => Some(&s.memo),
             Surface::Offset(s) => Some(s.memo.as_ref()),
+            Surface::Blend(s) => Some(s.piece_memo()),
             Surface::Plane(_)
             | Surface::Cylinder(_)
             | Surface::Cone(_)
             | Surface::Sphere(_)
             | Surface::Torus(_)
-            | Surface::Extrusion(_)
-            | Surface::Blend(_) => None,
+            | Surface::Extrusion(_) => None,
         }
     }
 
