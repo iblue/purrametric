@@ -407,6 +407,7 @@ export const en = {
   'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
+  'tip.tool.mirror': 'Mirror the selected entities at a line. The images follow their originals.',
   'tip.constraint.horizontal': 'Make lines horizontal, or points level.',
   'tip.constraint.vertical': 'Make lines vertical, or points one above the other.',
   'tip.constraint.depth': 'Make lines run along z, or points one behind the other along z (3D sketch).',
@@ -455,6 +456,7 @@ export const en = {
   'tool.extend': 'Extend',
   'tool.fillet': 'Sketch Fillet',
   'tool.bridge': 'Bridge',
+  'tool.mirror': 'Mirror entities',
 
   'constraint.horizontal': 'Horizontal',
   'constraint.vertical': 'Vertical',
@@ -608,6 +610,10 @@ export const en = {
   'sketch.bridgeFlip2': 'Leave the curve at end 2 away from end 1',
   'sketch.bridgeContinuity2': 'Continuity at end 2',
   'sketch.bridgeTension2': 'Tension at end 2',
+  'sketch.mirrorPicks.sources': 'Click the entities to mirror; a second click takes one out.',
+  'sketch.mirrorPicks.line': 'Click the line to mirror at.',
+  'sketch.mirrorPick.line': 'Pick the mirror line',
+  'sketch.mirrorPick.sources': 'Change the entities',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Font',
   'sketch.textHeight': 'Height',
@@ -1437,6 +1443,8 @@ export const en = {
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
     'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
+  'hint.tool.mirror':
+    'Select entities, press Enter, then click a line of the sketch or of the model. Images and originals follow each other.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Working… {seconds} s',
@@ -2486,6 +2494,10 @@ export const en = {
   'error.Sketch.LeavesFaces': '{o0} leaves the faces of its sketch. Keep it on the faces.',
   'error.Sketch.Held':
     '{o0} keeps the geometry it was copied with and follows nothing; remove it to take geometry from the model anew.',
+  'error.Sketch.NoImage':
+    '{o0} has no mirror image: a text would run backwards, and a fixed curve is not defined by points of the sketch. Take it out of the selection.',
+  'error.Sketch.SourceOutside':
+    '{o0} does not belong to the sketch. Take it into the sketch with Convert entities first, then mirror it.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
     '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',

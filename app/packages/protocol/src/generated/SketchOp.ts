@@ -92,7 +92,16 @@ corner: SketchRef,
 /**
  * The radius of the arc, in mm.
  */
-radius: number, } | { "type": "showHandle", 
+radius: number, } | { "type": "mirror", 
+/**
+ * The entities, at least one.
+ */
+entities: Array<SketchRef>, 
+/**
+ * The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
+ * takes.
+ */
+line: SketchRef, } | { "type": "showHandle", 
 /**
  * The spline.
  */

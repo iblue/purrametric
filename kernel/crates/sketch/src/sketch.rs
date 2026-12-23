@@ -13,7 +13,7 @@ use crate::analysis::{SketchAnalysis, analyze};
 use crate::constraint::{Constraint, GeometricConstraint, SketchConstraint};
 use crate::curve_on_faces::CurveOnFaces;
 use crate::derivation::{Derivation, DerivationKind, Derived};
-use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, SketchPoint, TurnCopy};
+use crate::entity::{Entity, EntityGeometry, FixedPlaneEntity, LineEntity, SketchPoint, TurnCopy};
 use crate::error::SketchError;
 use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointId};
 use crate::place::{FacesLaidFlat, FacesMemory};
@@ -580,6 +580,14 @@ impl Sketch {
         id == self.origin || point.derivation.is_some() || point.copy.is_some()
     }
 
+    /// True if no solve moves the point: the origin, a point of a derivation, which follows the model, or a copy of one
+    /// on another turn of a Surface Sketch. A point that a constraint fixes is none: the constraint can go.
+    pub(crate) fn is_fixed(&self, id: SketchPointId) -> bool {
+        let point = self.point(id);
+        let original = point.copy.map_or(id, |copy| copy.of);
+        original == self.origin || self.point(original).derivation.is_some()
+    }
+
     /// Why a point cannot be deleted or moved by an edit, as an error: [`SketchError::Origin`] for the origin,
     /// [`SketchError::Derived`] with its name for a point of a derivation or a copy on another turn; nothing for a
     /// point that is not held ([`Sketch::is_held`]).
@@ -953,6 +961,17 @@ impl Sketch {
             .filter(|(_, c)| c.constraint.entities().contains(&entity))
             .map(|(id, _)| id)
             .collect()
+    }
+
+    /// The points of an entity that has to be a line.
+    ///
+    /// # Errors
+    /// [`SketchError::WrongEntityKind`] with the name of an entity of another kind.
+    pub(crate) fn line(&self, id: EntityId) -> Result<&LineEntity<SketchPointId>, SketchError> {
+        match &self.entity(id).geometry {
+            EntityGeometry::Line(line) => Ok(line),
+            _ => Err(SketchError::WrongEntityKind(self.entity(id).name.clone())),
+        }
     }
 
     /// The entities that refer to the point, ascending by ID.

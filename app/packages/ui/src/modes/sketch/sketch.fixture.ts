@@ -9,7 +9,16 @@
 import type { LaidFacesView, NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
+import { NO_OUTSIDE_CURVES } from './guides';
 import { lookupSketch, type SketchLookup } from './sketch-model';
+import {
+  DEFAULT_BRIDGE_END,
+  DEFAULT_FILLET_RADIUS,
+  DEFAULT_POLYGON_SIDES,
+  DEFAULT_SPLINE_DEGREE,
+  DEFAULT_TEXT_FONT,
+  type ToolContext,
+} from './tools';
 
 const NO_POLYLINE = new Float32Array(0);
 
@@ -218,6 +227,20 @@ export const ROUND_LOOKUP: SketchLookup = lookupSketch(ROUND_SKETCH);
 
 /** The lookup of the test sketch. */
 export const TEST_LOOKUP: SketchLookup = lookupSketch(TEST_SKETCH);
+
+/** What the tools read, on the test sketch without a selection: every option as it is until the user sets it. */
+export const TOOL_CONTEXT: ToolContext = {
+  construction: false,
+  text: { text: 'Text', font: DEFAULT_TEXT_FONT, height: 10 },
+  selection: [],
+  polygonSides: DEFAULT_POLYGON_SIDES,
+  splineDegree: DEFAULT_SPLINE_DEGREE,
+  filletRadius: DEFAULT_FILLET_RADIUS,
+  bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
+  mirrorPicks: null,
+  lookup: TEST_LOOKUP,
+  outside: NO_OUTSIDE_CURVES,
+};
 
 /** The objects of the model before the test sketch. */
 export const MODEL = {

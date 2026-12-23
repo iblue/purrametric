@@ -68,6 +68,7 @@ mod history;
 mod id;
 mod lengths;
 mod loops;
+mod mirror;
 mod offset;
 mod order;
 mod path;
@@ -116,6 +117,8 @@ mod end_relation_tests;
 mod fixed_curve_tests;
 #[cfg(test)]
 mod metric_tests;
+#[cfg(test)]
+mod mirror_tests;
 #[cfg(test)]
 mod place_tests;
 #[cfg(test)]

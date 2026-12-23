@@ -33,6 +33,7 @@ import type { Placing } from './assembly/shown';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
+import type { MirrorPicks } from './modes/sketch/mirror-tool';
 import type { WorkPlane } from './modes/sketch/space';
 import {
   type BridgeEndOptions,
@@ -239,6 +240,11 @@ export interface UiState {
   readonly filletRadius: number;
   /** The options of the first and the second end of the bridge tool. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
+  /**
+   * What the clicks of the mirror tool pick, as the user or its page chose since the tool was chosen; none before (see
+   * `mirrorPicks` of the tool).
+   */
+  readonly mirrorPicks: MirrorPicks | null;
   /** The work plane new positions of a 3D sketch go on, unless it is seen edge-on; Tab steps through them. */
   readonly workPlane: WorkPlane;
   /**
@@ -642,6 +648,7 @@ export function createUiStore(
     splineDegree: DEFAULT_SPLINE_DEGREE,
     filletRadius: DEFAULT_FILLET_RADIUS,
     bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
+    mirrorPicks: null,
     workPlane: 'xy',
     unwrapped: null,
     gridShown: false,

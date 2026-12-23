@@ -125,6 +125,12 @@ pub enum SketchError {
     /// other Faces, an object of a sketch that is not on them. Putting it onto the Faces would be a projection. The
     /// object.
     NotOnFaces(Name),
+    /// `Mirror`: the entity has no image of its own kind that follows it: the strokes of a text would run backwards, and
+    /// a fixed curve is not defined by its points. The entity.
+    NoImage(Name),
+    /// `Mirror`: a source is no object of the sketch but one of the model before it, which has to be taken into the
+    /// sketch first (Convert). The object.
+    SourceOutside(Name),
     /// The derivation is held: it has no sources to derive from again, so what it does cannot change. The derivation.
     Held(Name),
 }

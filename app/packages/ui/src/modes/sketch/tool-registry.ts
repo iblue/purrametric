@@ -25,6 +25,7 @@ import {
   SPLIT_TOOL,
   TRIM_TOOL,
 } from './editing-tools';
+import { MIRROR_TOOL } from './mirror-tool';
 import { instantiate, type SketchToolId, type ToolInstance } from './tools';
 
 /** The tools that create geometry, whose entities can be construction geometry. */
@@ -112,6 +113,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(EXTEND_TOOL);
     case 'fillet':
       return instantiate(FILLET_TOOL);
+    case 'mirror':
+      return instantiate(MIRROR_TOOL);
     case 'bridge':
       return instantiate(BRIDGE_TOOL);
   }

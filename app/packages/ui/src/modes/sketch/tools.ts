@@ -10,6 +10,7 @@ import type { ScreenPoint } from '@purrametric/viewer/api';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
+import type { MirrorPicks } from './mirror-tool';
 import { type OpConstraint, type Seen, type SketchLookup, SPANNING_DEGREE } from './sketch-model';
 import {
   type Excluded,
@@ -44,7 +45,8 @@ export type SketchToolId =
   | 'insertSplinePoint'
   | 'extend'
   | 'fillet'
-  | 'bridge';
+  | 'bridge'
+  | 'mirror';
 
 /**
  * What a line being drawn starts on: an existing point, if it starts at one, and the curves its start lies on, each as
@@ -109,6 +111,8 @@ export type ToolEffect =
   | { readonly type: 'measure'; readonly picks: readonly Seen[] }
   /** Let the user type the string of a text, which becomes the selection. */
   | { readonly type: 'editText'; readonly text: NameId }
+  /** Let the clicks of the mirror tool pick the entities to mirror, or the line. */
+  | { readonly type: 'mirrorPicks'; readonly picks: MirrorPicks }
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
@@ -181,6 +185,8 @@ export interface ToolContext {
   readonly filletRadius: number;
   /** The options of the first and the second end of the bridge the bridge tool makes. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
+  /** What a click of the mirror tool was chosen to pick, or none before the user or the page chose (see `mirrorPicks`). */
+  readonly mirrorPicks: MirrorPicks | null;
   /** The selected objects. */
   readonly selection: readonly NameId[];
   readonly lookup: SketchLookup;

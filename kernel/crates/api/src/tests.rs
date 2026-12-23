@@ -42,6 +42,7 @@ mod evaluate;
 mod extrude_curves;
 mod import_codes;
 mod shared_stretches;
+mod sketch_tools;
 mod subd;
 mod subd_codes;
 mod subd_frames;

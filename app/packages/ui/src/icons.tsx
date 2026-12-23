@@ -646,6 +646,10 @@ const BODIES = {
     `<path d="M4 20V11M11 4H20" stroke="${REFERENCE}" stroke-width="1.6"/>` +
     `<path d="M4 11A7 7 0 0 1 11 4" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<circle cx="4" cy="4" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  sketchMirror:
+    `<path d="M12 3v18" stroke="${REFERENCE}" stroke-width="1.6" stroke-dasharray="3 1.8"/>` +
+    `<path d="M9 5.5L3.5 10V18.5H9" stroke="${REFERENCE}" stroke-width="1.6"/>` +
+    `<path d="M15 5.5L20.5 10V18.5H15" stroke="${A}" stroke-width="${ACTION}"/>`,
   dimension:
     `<path d="M4 20V7M20 20V7" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<path d="M6 11H18" stroke="${A}" stroke-width="1.5"/>` +

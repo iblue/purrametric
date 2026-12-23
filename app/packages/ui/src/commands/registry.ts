@@ -437,6 +437,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('extend', 'extend', 'tool.extend', 'tip.tool.extend'),
   toolCommand('fillet', 'sketchFillet', 'tool.fillet', 'tip.tool.fillet'),
   toolCommand('bridge', 'bridge', 'tool.bridge', 'tip.tool.bridge'),
+  toolCommand('mirror', 'sketchMirror', 'tool.mirror', 'tip.tool.mirror'),
   command({
     id: 'construction',
     icon: 'construction',
@@ -1211,6 +1212,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       label: 'panel.modify',
       sections: [
         ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.bridge', 'deleteSelection'],
+        ['tool.mirror'],
         ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
       ],
       promoted: ['tool.trim', 'tool.extend', 'tool.fillet'],

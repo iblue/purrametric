@@ -229,6 +229,16 @@ describe('the codes of a Surface Sketch', () => {
   });
 });
 
+describe('the codes of the mirror of a sketch', () => {
+  it('have a text in both languages, and an edge outside the sketch is told to be converted first', () => {
+    for (const locale of LOCALES) {
+      const dictionary = DICTIONARIES[locale];
+      expect(Object.hasOwn(dictionary, 'error.Sketch.NoImage')).toBe(true);
+      expect(dictionary['error.Sketch.SourceOutside']).toContain(dictionary['command.convertEntities']);
+    }
+  });
+});
+
 describe('the codes of a chamfer', () => {
   it('have a text in both languages', () => {
     const codes = [

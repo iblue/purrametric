@@ -425,6 +425,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.fillet': 'Eine Ecke zwischen Linien oder Bögen mit einem tangentialen Bogen abrunden.',
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
+  'tip.tool.mirror': 'Die gewählten Elemente an einer Linie spiegeln. Die Spiegelbilder folgen ihren Originalen.',
   'tip.constraint.horizontal': 'Linien waagerecht machen oder Punkte auf gleiche Höhe bringen.',
   'tip.constraint.vertical': 'Linien senkrecht machen oder Punkte übereinander bringen.',
   'tip.constraint.depth': 'Linien entlang z legen oder Punkte entlang z hintereinander bringen (3D-Skizze).',
@@ -475,6 +476,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.extend': 'Verlängern',
   'tool.fillet': 'Skizzenverrundung',
   'tool.bridge': 'Brückenkurve',
+  'tool.mirror': 'Elemente spiegeln',
 
   'constraint.horizontal': 'Waagerecht',
   'constraint.vertical': 'Senkrecht',
@@ -630,6 +632,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.bridgeFlip2': 'Kurve an Ende 2 von Ende 1 weg verlassen',
   'sketch.bridgeContinuity2': 'Stetigkeit an Ende 2',
   'sketch.bridgeTension2': 'Spannung an Ende 2',
+  'sketch.mirrorPicks.sources': 'Die Elemente anklicken, die gespiegelt werden; ein zweiter Klick nimmt eines heraus.',
+  'sketch.mirrorPicks.line': 'Die Linie anklicken, an der gespiegelt wird.',
+  'sketch.mirrorPick.line': 'Spiegellinie wählen',
+  'sketch.mirrorPick.sources': 'Elemente ändern',
   'sketch.textString': 'Text',
   'sketch.textFont': 'Schrift',
   'sketch.textHeight': 'Höhe',
@@ -1486,6 +1492,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':
     'Eine Kurve nahe dem Ende klicken, an dem die Brücke beginnt, dann eine Kurve nahe dem Ende, zu dem sie führt. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
+  'hint.tool.mirror':
+    'Elemente wählen, Enter drücken, dann eine Linie der Skizze oder des Modells anklicken. Spiegelbilder und Originale folgen einander.',
 
   'status.coordinates': 'X {x}   Y {y}',
   'busy.working': 'Rechnet… {seconds} s',
@@ -2620,6 +2628,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.LeavesFaces': '{o0} verlässt die Flächen seiner Skizze. Es auf den Flächen halten.',
   'error.Sketch.Held':
     '{o0} behält die Geometrie, mit der es kopiert wurde, und folgt nichts; entfernen Sie es, um Geometrie neu aus dem Modell zu übernehmen.',
+  'error.Sketch.NoImage':
+    '{o0} hat kein Spiegelbild: Ein Text liefe rückwärts, und eine feste Kurve ist nicht durch Punkte der Skizze bestimmt. Das Element aus der Auswahl nehmen.',
+  'error.Sketch.SourceOutside':
+    '{o0} gehört nicht zur Skizze. Das Objekt zuerst mit „Elemente übernehmen“ in die Skizze holen, dann spiegeln.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
     '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Es kürzer als einmal herum machen.',

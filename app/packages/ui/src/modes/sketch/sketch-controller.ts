@@ -125,11 +125,17 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   const unsubscribe = ui.subscribe((state, previous) => {
     if (state.sketchTool !== previous.sketchTool) {
       tool = createTool(state.sketchTool);
+      // What a tool picks next is asked anew each time it is chosen.
+      ui.setState({ mirrorPicks: null });
       waiting.length = 0;
       cursor = null;
       memory = EMPTY_MEMORY;
       syncPreview();
       syncSnapPoints();
+      viewer.requestPaint();
+    }
+    if (state.mirrorPicks !== previous.mirrorPicks) {
+      syncPreview();
       viewer.requestPaint();
     }
     if (state.gridShown !== previous.gridShown) {
@@ -460,6 +466,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     splineDegree: ui.getState().splineDegree,
     filletRadius: ui.getState().filletRadius,
     bridgeEnds: ui.getState().bridgeEnds,
+    mirrorPicks: ui.getState().mirrorPicks,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), toSketchOf(open)),
   });
@@ -491,6 +498,9 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         case 'editText':
           app.actions.select([effect.text]);
           ui.setState({ editedText: effect.text });
+          break;
+        case 'mirrorPicks':
+          ui.setState({ mirrorPicks: effect.picks });
           break;
         case 'exitTool':
           ui.setState({ sketchTool: 'select' });

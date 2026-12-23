@@ -106,8 +106,8 @@ impl<P> SplitPlace<P> {
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
-/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); the others
-/// nothing.
+/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Mirror` the
+/// images, each followed by its legs, then their new points, then the constraints; the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
     /// A new point; in a planar sketch its z is discarded.
@@ -241,6 +241,17 @@ pub enum SketchEdit {
         corner: SketchRef,
         /// The radius of the arc, in mm.
         radius: f64,
+    },
+    /// Mirror entities at a line of the sketch: each gets an image of its kind, an entity of its own that follows it by
+    /// `Symmetric` per point and `EqualRadius` for a circle. A point on the line is shared by the source and the image
+    /// and held on the line, sources that share points have images that share theirs, and what is its own image or has
+    /// one already gets no other. Creates the images in the order of their sources in the sketch, each followed by its
+    /// legs, then the new points, then the constraints. Only in a planar sketch.
+    Mirror {
+        /// The sources, at least one: entities whose points define them, so no text and no fixed curve.
+        entities: Vec<SketchRef>,
+        /// The line; it may be a source as well.
+        line: SketchRef,
     },
     /// Change the value of a dimension; the constraint keeps its name. A typed value replaces an expression: a
     /// dimension that followed one ([`crate::SketchConstraint::expression`]) stops following it. Fills a gap: editing
@@ -833,6 +844,18 @@ impl Sketch {
             SketchEdit::Fillet { corner, radius } => {
                 let corner = point(self, corner)?;
                 self.fillet_corner(corner, *radius)
+            }
+            SketchEdit::Mirror { entities, line } => {
+                let line = entity(self, line)?;
+                self.refuse_spatial(Some(line))?;
+                let mut sources = Vec::with_capacity(entities.len());
+                for source in entities {
+                    sources.push(entity(self, source).map_err(|error| match error {
+                        SketchError::Unknown(name) => SketchError::SourceOutside(name),
+                        other => other,
+                    })?);
+                }
+                self.mirror(&sources, line)
             }
             SketchEdit::ShowHandle { entity: e, end } => {
                 let (e, end) = (entity(self, e)?, point(self, end)?);

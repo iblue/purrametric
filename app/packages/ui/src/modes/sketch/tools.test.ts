@@ -30,7 +30,6 @@ import {
   TRIM_TOOL,
 } from './editing-tools';
 import { dimensionBatch } from '../../components/DimensionEditor';
-import { NO_OUTSIDE_CURVES } from './guides';
 import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch, type ViewGeometry } from './sketch-model';
 import {
@@ -43,11 +42,11 @@ import {
   SURFACE_LOOKUP,
   TEST_LOOKUP,
   TEST_SKETCH,
+  TOOL_CONTEXT,
 } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
 import {
   DEFAULT_BRIDGE_END,
-  DEFAULT_FILLET_RADIUS,
   DEFAULT_POLYGON_SIDES,
   DEFAULT_SPLINE_DEGREE,
   DEFAULT_TEXT_FONT,
@@ -60,20 +59,10 @@ import {
 } from './tools';
 
 /** The text the text tool places. */
-const NEW_TEXT = { text: 'Text', font: DEFAULT_TEXT_FONT, height: 10 };
+const NEW_TEXT = TOOL_CONTEXT.text;
 
 function context(construction = false): ToolContext {
-  return {
-    construction,
-    text: NEW_TEXT,
-    selection: [],
-    polygonSides: DEFAULT_POLYGON_SIDES,
-    splineDegree: DEFAULT_SPLINE_DEGREE,
-    filletRadius: DEFAULT_FILLET_RADIUS,
-    bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
-    lookup: TEST_LOOKUP,
-    outside: NO_OUTSIDE_CURVES,
-  };
+  return { ...TOOL_CONTEXT, construction };
 }
 
 /** The tools' context with the model before the sketch. */

@@ -114,6 +114,18 @@ pub enum SketchOp {
         /// The radius of the arc, in mm.
         radius: f64,
     },
+    /// Mirror entities of the sketch at a line. Each gets an image of its kind that follows it by constraints (its
+    /// points symmetric about the line, the radius of a circle equal) and is an entity of its own otherwise. A point on
+    /// the line belongs to the source and to the image and is held on the line; what is its own image or has one already
+    /// gets no other. Creates the images, each followed by the legs of a spline, then the new points, then the
+    /// constraints. An object of the model before the sketch is no source: it is converted first.
+    Mirror {
+        /// The entities, at least one.
+        entities: Vec<SketchRef>,
+        /// The line: one of the sketch, or a straight edge or a line outside it, whose reference geometry the sketch
+        /// takes.
+        line: SketchRef,
+    },
     /// Show the handle of an open spline at one of its ends: a point where the derivative there puts it and its leg, a
     /// construction line from the end to it; the spline keeps its shape. Creates the point, then the leg; nothing where
     /// the end has a handle already.
