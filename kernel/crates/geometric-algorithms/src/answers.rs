@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use pm_cache::{HandedOn, Slot};
 use pm_geometry::{Carrier, Curve, PCurve, Surface, SurfaceEval};
-use pm_numerics::{Box2, StableHasher, Vec2, compare_exact};
+use pm_numerics::{Box2, StableHasher, Vec2, compare_exact, equal_exact};
 use pm_trace::{Trace, TraceLevel};
 
 use crate::curve_curve::Beyond;
@@ -111,7 +111,7 @@ impl CurveQuestion<'_> {
         same(self.range.0, kept.range.0)
             && same(self.range.1, kept.range.1)
             && same(self.tol, kept.tol)
-            && self.uv == kept.uv
+            && equal_exact(&self.uv, &kept.uv, "the regions of two questions: equal questions only")
             && match (self.continued, kept.continued) {
                 (Some(a), Some(b)) => same(a, b),
                 (None, None) => true,
