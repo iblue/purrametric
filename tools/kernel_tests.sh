@@ -12,6 +12,8 @@
 #
 # The run is a heavy job (`tools/heavy.sh`): it waits until no other one runs on the machine.
 #
+# Every test runs, also after one has failed: a run names all that fail.
+#
 # Shows the output of the tests as they run and that of the doc tests once both are done. Exits with a status other
 # than 0 if the build, the tests or the doc tests fail, after both runs are done. Takes no arguments: it checks
 # everything; a part of the tests runs with cargo directly.
@@ -38,7 +40,7 @@ doc_tests=$!
 trap 'kill "$doc_tests" 2>/dev/null || true; rm -f "$doc_output"' EXIT
 
 tests_status=0
-cargo nextest run --workspace || tests_status=$?
+cargo nextest run --workspace --no-fail-fast || tests_status=$?
 doc_status=0
 wait "$doc_tests" || doc_status=$?
 
