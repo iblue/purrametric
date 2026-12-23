@@ -100,13 +100,9 @@ impl Chain {
         })
     }
 
-    /// The cross section of the chain as the blend of `edge` takes it, its offsets in the order of the supports of that
-    /// edge. The chain gives `left` for the support on the left of its direction, seen from outside the material: for a
-    /// convex edge with the side of the centre inwards, so that for an edge along the chain v grows towards that left;
-    /// for a concave edge with the centre in the air, where v grows towards the right. An edge against the chain turns
-    /// both around. So the offsets change places where the convexity and the running along the chain agree. This is the
-    /// one place of that rule; a circle does not care. The side is that of the chain, not of the edge, whose direction
-    /// may change along one chain while the cross section holds over all of it.
+    /// The cross section of the chain as the blend of `edge` takes it, its sides in the order of the supports of that
+    /// edge ([`in_order_of_supports`]). The side is that of the chain, not of the edge, whose direction may change along
+    /// one chain while the cross section holds over all of it.
     ///
     /// # Preconditions
     /// `edge` belongs to the chain.
@@ -115,14 +111,9 @@ impl Chain {
     /// length from its start.
     ///
     /// # Cost
-    /// O(log edges) and a clone of the courses of an exchanged chamfer.
+    /// O(log edges) and that of [`in_order_of_supports`].
     pub fn section_along(&self, edge: EdgeId) -> Arc<BlendSection> {
-        let own = &self.sections[&edge];
-        if self.convex == self.runs_along[&edge] {
-            BlendSection::swapped(own)
-        } else {
-            own.clone()
-        }
+        in_order_of_supports(&self.sections[&edge], self.convex, self.runs_along[&edge])
     }
 
     /// The cross section of the chain where it is one constant section over every edge: none where a course varies it
@@ -346,12 +337,31 @@ impl Place {
     }
 }
 
+/// The cross section `own`, read in a direction along an edge, with its sides in the order of the supports of that edge
+/// ([`support_lanes`]); `convex` is the convexity of the edge, `along` whether its curve runs in that direction.
+///
+/// The section gives `left` for the support on the left of the direction, seen from outside the material: for a convex
+/// edge with the side of the centre inwards, so that where the edge runs along v grows towards that left; for a concave
+/// edge with the centre in the air, where v grows towards the right. An edge against the direction turns both around. So
+/// the sides change places where the convexity and the running along agree. This is the one place of that rule; a circle
+/// does not care.
+///
+/// # Cost
+/// O(1); a clone of the courses of an exchanged chamfer.
+fn in_order_of_supports(own: &Arc<BlendSection>, convex: bool, along: bool) -> Arc<BlendSection> {
+    if convex == along {
+        BlendSection::swapped(own)
+    } else {
+        own.clone()
+    }
+}
+
 /// An edge to blend with its cross section and whether it was named explicitly.
 ///
 /// Invariant: `own` is `section` where `courses` are constant and no own section was known before; `placed` holds where
 /// `own` is the section of the place of the edge (courses constant, known before, or placed on the run); `radius` is the
 /// largest size of the spec and of the own sections known before ([`SectionCourses::largest_size`]). Established by
-/// [`chains_with`].
+/// [`chains_with`]; `along` by [`grow`].
 #[derive(Clone, Debug)]
 struct Chosen {
     /// The cross section of the spec, its values where no course varies them.
@@ -370,6 +380,10 @@ struct Chosen {
     opening: Opening,
     /// The rank among the edges the caller gave, in the order given; empty for an edge that propagation added.
     given: Option<usize>,
+    /// Whether the direction in which `section` and `own` are read is that of the curve of the edge. An edge the caller
+    /// gave is read along itself, unless one given before it shares its chain; an edge that propagation added in the
+    /// direction in which the chain goes on to it from the edge it was taken up from.
+    along: bool,
 }
 
 impl Chosen {
@@ -400,9 +414,81 @@ impl Chosen {
     }
 
     /// The extent of the blend at an end of the edge with the size `size`: a ball of that radius, or the chord of a
-    /// chamfer measured from the edge, which keeps its own lengths.
+    /// chamfer measured from the edge, which keeps its own lengths, its sides in the order of the supports of the edge.
+    ///
+    /// # Preconditions
+    /// The opening of the edge is known.
     fn extent(&self, size: f64) -> Extent {
-        self.own.edge_chord().map_or(Extent::Ball(size), Extent::Chord)
+        in_order_of_supports(&self.own, self.opening.convex, self.along)
+            .edge_chord()
+            .map_or(Extent::Ball(size), Extent::Chord)
+    }
+
+    /// A place of the edge `e` at which the cross section provably has no second contact point: that of a chamfer given
+    /// by a length and an angle, where the faces turn by no more than the angle and the chord meets the support beside
+    /// the angle nowhere ([`angle_misses_at`]). The place where the faces turn least
+    /// ([`FaceAlgorithmsEdgeRef::least_turn`]); where a curved support meets the chord there, the first of the places of
+    /// the check ([`check`]) at which it does not.
+    ///
+    /// # Preconditions
+    /// The opening of the edge is known, and the direction in which its section is read ([`grow`]).
+    ///
+    /// # Cost
+    /// O(1) for every other cross section; otherwise the search of the least turn, and per place asked a cross section
+    /// where the faces turn by no more than the angle.
+    fn angle_misses(&self, world: &World, e: EdgeId) -> Option<f64> {
+        let section = in_order_of_supports(&self.own, self.opening.convex, self.along);
+        let chord = section.edge_chord()?;
+        if !matches!(chord, EdgeChord::LengthAngle { .. }) {
+            return None;
+        }
+        let x = world.edge(e);
+        let reached = |turn: f64| chord.lengths_at(turn).is_some();
+        let (least, turn) = x.least_turn(CONVEXITY_SAMPLES);
+        if reached(turn) {
+            return None;
+        }
+        std::iter::once(least)
+            .chain(part_bounds(x.t0(), x.t1(), CONVEXITY_SAMPLES - 1))
+            .find(|&t| {
+                !reached(x.convexity(t).signed_angle().abs()) && angle_misses_at(x, t, &section, self.opening.convex)
+            })
+    }
+
+    /// Whether the blends along the edge of the end `a`, this one, and along that of the end `b` at the same vertex `v`
+    /// go on into each other and share the cross section there ([`continues`], [`meet_at_the_cross_section`]).
+    ///
+    /// # Preconditions
+    /// Those of [`continues`]; the opening of the edge is known.
+    ///
+    /// # Cost
+    /// That of [`meet_at_the_cross_section`].
+    fn goes_on_into(&self, world: &World, a: End, b: End, v: VertexId) -> bool {
+        continues(world, a, b, v, self.extent(self.radius))
+            && meet_at_the_cross_section(world, a, b.0, v, self.extent(self.radius_at(a.1)))
+    }
+
+    /// Whether the edge of the end `b`, chosen as `other`, reads its section along itself where this one goes on into it
+    /// at its end `a` and both have the same cross section over all of their chain: in the direction of this one; where
+    /// the edges run against each other and the sections are the same with their sides exchanged, the other way. Empty
+    /// where the cross sections differ, which no chain holds ([`links`]).
+    ///
+    /// # Cost
+    /// The comparison of two sections.
+    fn direction_of(&self, other: &Chosen, a: End, b: End) -> Option<bool> {
+        // Two ends of the same kind: the edges run against each other through the vertex, and the side that is left of
+        // one is right of the other. Their sections then describe one cross section swapped.
+        let opposed = a.1 == b.1;
+        let on = self.along != opposed;
+        if self.courses != other.courses {
+            None
+        } else if self.section == other.section {
+            Some(on)
+        } else if opposed && *self.section == *BlendSection::swapped(&other.section) {
+            Some(!on)
+        } else {
+            None
+        }
     }
 
     /// The rho of a conic own section at the start of the edge, or at its end where `at_end`; none for every other
@@ -531,18 +617,6 @@ impl<'a> Ball<'a> {
         })
     }
 
-    /// Whether the cross section provably has no second contact point at the parameter t of `e`, whose opening there is
-    /// `opening`: that of a chamfer given by a length and an angle, where the faces turn by no more than the angle and
-    /// the face beside it is a plane ([`angle_misses_at`]).
-    ///
-    /// # Cost
-    /// O(1) where the faces turn by more than the angle, and for every other cross section.
-    fn misses(&self, e: EdgeRef<'_>, t: f64, (convex, angle): (bool, f64)) -> bool {
-        self.chord.is_some_and(|chord| {
-            chord.lengths_at(angle).is_none() && angle_misses_at(e, t, &BlendSection::EdgeChord(chord), convex)
-        })
-    }
-
     /// The radius of the ball at the parameter t of the edge: the size there, or for a width the radius of the ball
     /// whose contact points lie that far apart on the planes of the faces at the edge there, infinite where the edge is
     /// smooth. Where the arc length there does not converge, the lever as the size, and the ball has failed
@@ -660,7 +734,8 @@ pub(super) fn chains(
 /// cross sections or courses continue each other; [`BlendUnsupported::RunOut`] for an edge whose opening becomes smooth
 /// inside it without changing its sign, or over more than the sample at an end ([`check`]), and for a control value of
 /// zero; [`BlendError::CannotRunOut`] for a cross section that does not shrink where the blend runs out;
-/// [`BlendError::AngleMisses`] for a chamfer whose angle the faces do not reach somewhere along an edge ([`check`]);
+/// [`BlendError::AngleMisses`] for a chamfer whose angle the faces do not reach somewhere along a given edge
+/// ([`Chosen::angle_misses`]);
 /// [`BlendError::ControlOffRun`], [`BlendError::ControlsCoincide`] and [`BlendError::CourseWithoutLength`] for the
 /// controls of a course.
 ///
@@ -753,6 +828,7 @@ fn defined(
                     convex: false,
                 },
                 given: Some(given),
+                along: true,
             };
             if let Some(known) = edges.get(&edge) {
                 assert!(
@@ -772,6 +848,11 @@ fn defined(
         }
     }
     let refused = grow(world, &mut edges, propagate, splits);
+    for (&edge, chosen) in edges.iter().filter(|(_, chosen)| chosen.given.is_some()) {
+        if let Some(t) = chosen.angle_misses(world, edge) {
+            return Err(BlendError::AngleMisses(edge, t));
+        }
+    }
     let mut controls = BTreeMap::new();
     if specs.iter().any(|s| !s.courses.is_constant()) {
         controls = place_courses(&input, world, specs, &mut edges, splits)?;
@@ -1370,8 +1451,7 @@ fn check_for(
 /// (the faces touch and part again, or a contact curve crosses the edge and back) or over more than the sample at an
 /// end, where a ring does not open to one side at every sample, where no sample opens beyond the places near the ends,
 /// where a contact curve alone meets the edge not surely farther than the minimum size from an end where the faces
-/// open, and where the ball beside the end is not found; [`BlendError::AngleMisses`] at the first sample where the
-/// chord of a chamfer given by a length and an angle meets the plane of the other face nowhere.
+/// open, and where the ball beside the end is not found.
 ///
 /// # Cost
 /// [`CONVEXITY_SAMPLES`] openings and the curvatures of both supports across the edge there, and a cross section of the
@@ -1410,12 +1490,6 @@ fn check(
         .collect();
     if openings.iter().all(|&(_, opens)| opens.is_none()) {
         return Err(BlendError::SmoothEdge(edge));
-    }
-    if let Some(&(t, _)) = openings
-        .iter()
-        .find(|&&(t, opens)| opens.is_some_and(|o| ball.misses(e, t, o)))
-    {
-        return Err(BlendError::AngleMisses(edge, t));
     }
     let sides: Vec<Option<Side>> = openings
         .iter()
@@ -2179,6 +2253,11 @@ const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 /// failure is kept, not raised: the end of the chain there is decided in phase B like every other end, and only where
 /// no face caps it and no end face closes it does the blend fail, with this failure.
 ///
+/// The chain of the edge given first is walked first, from there that of the next given edge it did not reach. So every
+/// edge knows in which direction its cross section is read ([`Chosen::along`]) before the edges beyond it are checked:
+/// an edge that is added goes on in the direction of the chain, also beyond a kink, and a given edge that shares the
+/// cross section of the chain at their common vertex is read in its direction as well.
+///
 /// A run-out is no joint: the pieces on its two sides share no cross section, and from a vertex where the blend runs
 /// out no edge is taken up. Where the blend runs out inside an edge the propagation takes up, the chain runs along it
 /// up to the place nearest to the vertex, and the edge is split there (into `splits`) once that part is admitted. The
@@ -2191,91 +2270,147 @@ fn grow(
     splits: &mut Vec<EdgePieces>,
 ) -> BTreeMap<End, BlendError> {
     let mut refused = BTreeMap::new();
-    let mut queue: Vec<EdgeId> = edges.keys().copied().collect();
-    while let Some(e) = queue.pop() {
-        let blended = edges[&e].clone();
-        // A course that varies over the edge says nothing about the edges beyond it.
-        if !blended.own.is_constant() {
-            continue;
-        }
-        let edge = world.edge(e);
-        let vertices: Vec<(VertexId, bool)> = [(edge.start(), false), (edge.end(), true)]
-            .into_iter()
-            .filter(|&(_, at_end)| blended.opening.run_outs[usize::from(at_end)].is_none())
-            .filter_map(|(v, at_end)| v.map(|v| (v.id(), at_end)))
-            .collect();
-        for (v, at_end) in vertices {
-            // The ends at `v` of the other edges there that are not chosen; of a closed edge both ends.
-            let candidates: Vec<End> = world
-                .vertex(v)
-                .edges()
-                .filter(|f| f.id() != e && !edges.contains_key(&f.id()))
-                .flat_map(|f| [((f.id(), false), f.start()), ((f.id(), true), f.end())])
-                .filter(|(_, x)| x.is_some_and(|x| x.id() == v))
-                .map(|(end, _)| end)
-                .filter(|&b| {
-                    let extent = blended.extent(blended.radius);
-                    continues_within(world, (e, at_end), b, v, extent, Some(kink))
-                })
+    let mut given: Vec<(usize, EdgeId)> = edges
+        .iter()
+        .filter_map(|(&e, chosen)| chosen.given.map(|rank| (rank, e)))
+        .collect();
+    given.sort_unstable();
+    // The given edges whose direction is known: a walk has reached them or started from them.
+    let mut reached: BTreeSet<EdgeId> = BTreeSet::new();
+    for (_, first) in given {
+        let mut queue = if reached.insert(first) { vec![first] } else { Vec::new() };
+        while let Some(e) = queue.pop() {
+            let blended = edges[&e].clone();
+            let edge = world.edge(e);
+            let vertices: Vec<(VertexId, bool)> = [(edge.start(), false), (edge.end(), true)]
+                .into_iter()
+                .filter(|&(_, at_end)| blended.opening.run_outs[usize::from(at_end)].is_none())
+                .filter_map(|(v, at_end)| v.map(|v| (v.id(), at_end)))
                 .collect();
-            let [(f, f_end)] = candidates[..] else {
-                continue;
-            };
-            if !admit(f) {
-                continue;
-            }
-            match continuation(world, (f, f_end), &blended) {
-                Ok(Some((opening, place))) => {
-                    let (piece, rest) = match place {
-                        None => (f, None),
-                        Some(place) => {
-                            // The first piece keeps the start of the edge, the second its end.
-                            let from_start = !f_end;
-                            let pieces = split_at(world, f, &[place]);
-                            let (piece, rest) = if from_start {
-                                (pieces.pieces[0], pieces.pieces[1])
-                            } else {
-                                (pieces.pieces[1], pieces.pieces[0])
-                            };
-                            splits.push(pieces);
-                            (piece, Some(rest))
-                        }
-                    };
-                    edges.insert(
-                        piece,
-                        Chosen {
-                            opening,
-                            given: None,
-                            ..blended.clone()
-                        },
-                    );
-                    queue.push(piece);
-                    // Beyond the place where the blend runs out the edge goes on, and with it the chain of edges: the
-                    // rest is rounded wherever it opens, and the chain goes on from its far end.
-                    for (piece, opening) in
-                        rest.map_or_else(Vec::new, |rest| open_pieces(world, rest, &blended, splits))
-                    {
+            for (v, at_end) in vertices {
+                let ends = ends_at(world, v);
+                if let Some((next, along)) = given_beyond(world, edges, (e, at_end), v, &ends)
+                    && reached.insert(next)
+                {
+                    edges.get_mut(&next).expect("a chosen edge").along = along;
+                    queue.push(next);
+                }
+                // A course that varies over the edge says nothing about the edges beyond it.
+                if !blended.own.is_constant() {
+                    continue;
+                }
+                // The ends at `v` of the other edges there that are not chosen; of a closed edge both ends.
+                let candidates: Vec<End> = ends
+                    .into_iter()
+                    .filter(|b| b.0 != e && !edges.contains_key(&b.0))
+                    .filter(|&b| {
+                        let extent = blended.extent(blended.radius);
+                        continues_within(world, (e, at_end), b, v, extent, Some(kink))
+                    })
+                    .collect();
+                let [(f, f_end)] = candidates[..] else {
+                    continue;
+                };
+                if !admit(f) {
+                    continue;
+                }
+                let next = Chosen {
+                    given: None,
+                    along: blended.along == (at_end != f_end),
+                    ..blended.clone()
+                };
+                match continuation(world, (f, f_end), &next) {
+                    Ok(Some((opening, place))) => {
+                        let (piece, rest) = match place {
+                            None => (f, None),
+                            Some(place) => {
+                                // The first piece keeps the start of the edge, the second its end.
+                                let from_start = !f_end;
+                                let pieces = split_at(world, f, &[place]);
+                                let (piece, rest) = if from_start {
+                                    (pieces.pieces[0], pieces.pieces[1])
+                                } else {
+                                    (pieces.pieces[1], pieces.pieces[0])
+                                };
+                                splits.push(pieces);
+                                (piece, Some(rest))
+                            }
+                        };
                         edges.insert(
                             piece,
                             Chosen {
                                 opening,
-                                given: None,
-                                ..blended.clone()
+                                ..next.clone()
                             },
                         );
                         queue.push(piece);
+                        // Beyond the place where the blend runs out the edge goes on, and with it the chain of edges:
+                        // the rest is rounded wherever it opens, and the chain goes on from its far end.
+                        for (piece, opening) in
+                            rest.map_or_else(Vec::new, |rest| open_pieces(world, rest, &next, splits))
+                        {
+                            edges.insert(
+                                piece,
+                                Chosen {
+                                    opening,
+                                    ..next.clone()
+                                },
+                            );
+                            queue.push(piece);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        refused.insert((e, at_end), error);
                     }
                 }
-                Ok(None) => {}
-                Err(error) => {
-                    refused.insert((e, at_end), error);
-                }
             }
+            queue.sort_unstable_by(|a, b| b.cmp(a));
+            queue.dedup();
         }
-        queue.sort_unstable_by(|a, b| b.cmp(a));
-        queue.dedup();
     }
     refused
+}
+
+/// The ends at the vertex `v` of the edges there, of a closed edge both.
+///
+/// # Cost
+/// O(edges at `v`).
+fn ends_at(world: &World, v: VertexId) -> Vec<End> {
+    world
+        .vertex(v)
+        .edges()
+        .flat_map(|f| [((f.id(), false), f.start()), ((f.id(), true), f.end())])
+        .filter(|(_, x)| x.is_some_and(|x| x.id() == v))
+        .map(|(end, _)| end)
+        .collect()
+}
+
+/// The given edge among `edges` that shares the cross section of the chain at the end `a` of a chosen edge, at the
+/// vertex `v` with the ends `ends`, and whether it is read along itself in the direction of the chain
+/// ([`Chosen::direction_of`]). Empty where no given edge or more than one goes on there, and where its cross section is
+/// another one.
+///
+/// # Cost
+/// That of [`Chosen::goes_on_into`] per end of a given edge at `v`.
+fn given_beyond(
+    world: &World,
+    edges: &BTreeMap<EdgeId, Chosen>,
+    a: End,
+    v: VertexId,
+    ends: &[End],
+) -> Option<(EdgeId, bool)> {
+    let chosen = &edges[&a.0];
+    let beyond: Vec<End> = ends
+        .iter()
+        .copied()
+        .filter(|b| b.0 != a.0 && edges.get(&b.0).is_some_and(|other| other.given.is_some()))
+        .filter(|&b| chosen.goes_on_into(world, a, b, v))
+        .collect();
+    let [b] = beyond[..] else {
+        return None;
+    };
+    Some((b.0, chosen.direction_of(&edges[&b.0], a, b)?))
 }
 
 /// The part of the edge `f` by which a chain of `blended` goes on from its end `at_end`, where `f` continues it: its
@@ -2284,10 +2419,14 @@ fn grow(
 /// that the part opens to one side. None where the part opens to the other side than the chain, which then ends at the
 /// vertex there without a failure.
 ///
+/// # Parameters
+/// - `blended`: what `f` is chosen as, with the opening of the chain and the direction in which it goes on along `f`.
+///
 /// # Errors
 /// That of the check of the part; [`BlendUnsupported::RunOut`] for a part that runs out where its ball does not fit (a
 /// mitre of two rounds of the radius of the blend runs out, but the offsets of its supports are their axes) or its
-/// band folds.
+/// band folds; [`BlendError::AngleMisses`] where the chord of a chamfer given by a length and an angle misses a support
+/// ([`Chosen::angle_misses`]).
 ///
 /// # Cost
 /// That of [`check`] per range, and the surface of the blend over the part where it runs out.
@@ -2332,7 +2471,13 @@ fn continuation(
     if !runs_out_cleanly(world, f, range, &blended.own, &opening) {
         return Err(BlendError::Unsupported(BlendUnsupported::RunOut(f)));
     }
-    Ok((opening.convex == blended.opening.convex).then_some((opening, cut)))
+    if opening.convex != blended.opening.convex {
+        return Ok(None);
+    }
+    match blended.angle_misses(world, f) {
+        Some(t) => Err(BlendError::AngleMisses(f, t)),
+        None => Ok(Some((opening, cut))),
+    }
 }
 
 /// Whether the blend of the cross section `section` along the edge `f` over `range`, which opens as `opening` says,
@@ -2473,21 +2618,10 @@ fn links(world: &World, edges: &BTreeMap<EdgeId, Chosen>) -> Result<BTreeMap<End
             let partners: Vec<End> = ends
                 .iter()
                 .copied()
-                .filter(|&b| {
-                    let chosen = &edges[&a.0];
-                    b != a
-                        && continues(world, a, b, v, chosen.extent(chosen.radius))
-                        && meet_at_the_cross_section(world, a, b.0, v, chosen.extent(chosen.radius_at(a.1)))
-                })
+                .filter(|&b| b != a && edges[&a.0].goes_on_into(world, a, b, v))
                 .collect();
             if let [b] = partners[..] {
-                // Two ends of the same kind: the edges run against each other through the vertex, and the side that is
-                // left of one is right of the other. Their sections then describe one chord swapped.
-                let (first, second) = (&edges[&a.0], &edges[&b.0]);
-                let opposed = a.1 == b.1;
-                let same = first.section == second.section
-                    || (opposed && *first.section == *BlendSection::swapped(&second.section));
-                if !same || first.courses != second.courses {
+                if edges[&a.0].direction_of(&edges[&b.0], a, b).is_none() {
                     return Err(BlendError::ChainConflict(v));
                 }
                 links.insert(a, b);
@@ -2566,7 +2700,9 @@ fn order(world: &World, edges: &BTreeMap<EdgeId, Chosen>, links: &BTreeMap<End, 
 /// whose spec names the section swapped (the links admit that only for a chord against the other edge) has its own
 /// section swapped back, and one whose own section is that of its spec shares the section of the chain. Its direction is that of the edge among them the caller gave
 /// first, along its own parameter, so that it does not depend on the order in which the walk found its edges (`along`,
-/// each edge along the walk); on a closed chain too.
+/// each edge along the walk); on a closed chain too. A chain of edges that propagation added, beyond a kink or a place
+/// where the blend runs out, has the direction in which it was reached ([`Chosen::along`]), so that a chord keeps its
+/// sides there.
 fn chain(
     world: &World,
     edges: &BTreeMap<EdgeId, Chosen>,
@@ -2577,7 +2713,10 @@ fn chain(
 ) -> Chain {
     let first = &edges[&list[0]];
     let reference = list.iter().filter_map(|e| edges[e].given.map(|rank| (rank, *e))).min();
-    let turned = reference.is_some_and(|(_, e)| !along[&e]);
+    let turned = match reference {
+        Some((_, e)) => !along[&e],
+        None => along[&list[0]] != first.along,
+    };
     // The section is read in the direction of the reference, whose own it is; edges against it may name it swapped.
     let section = reference.map_or_else(|| first.section.clone(), |(_, e)| edges[&e].section.clone());
     let convex = first.opening.convex;
@@ -2834,7 +2973,13 @@ mod tests {
         let body = crate::blend_tests::rounded_block(&mut world);
         let (from, to) = (Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
         let edge = crate::blend_tests::edge_between(&world, body, from, to);
-        let made = chains_of(&mut world, body, &[edge], 1.0);
+        let specs = [BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::circular(Law::Constant(1.0))),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        }];
+        let made = chains(&mut world, body, &specs, (|_| true, NARROW_KINK), &mut Vec::new()).expect("the edges open");
         let [chain] = &made[..] else {
             panic!("one chain around the rim, got {}", made.len());
         };
@@ -3263,7 +3408,9 @@ mod tests {
     }
 
     /// The side edge of the loft of two pentagons whose fifth corner stands 0.5 beside the side at the bottom and 5 at
-    /// the top: its faces turn by 11.4° at the bottom and by 90° at the top. With the parameter of its lower end.
+    /// the top, 5 along it from either end: across the edge, which leans outwards by 24.2°, its faces turn by
+    /// 2 atan(0.1 cos 24.2°) = 10.4° at the bottom and by 2 atan(cos 24.2°) = 84.7° at the top. With the parameter of its
+    /// lower end.
     fn edge_that_opens_with_the_height(world: &mut World) -> (BodyId, EdgeId, f64) {
         let (body, halves, vertex) = loft_with_the_corner_at(world, 10.5, 15.0);
         let edge = side_edge(world, halves, vertex);
@@ -3293,7 +3440,7 @@ mod tests {
             );
             assert_eq!(made.expect("the faces turn by more than 9° everywhere").len(), 1);
             assert!(splits.is_empty());
-            // At 40° the chord misses the other face below the place where the faces turn by as much.
+            // At 40° the chord misses the other face below the place where the faces turn by as much; the bottom is named.
             let (missed, splits) = defined_with(
                 &mut world,
                 body,
@@ -3304,22 +3451,91 @@ mod tests {
                 panic!("the angle is not reached at the bottom, got {missed:?}");
             };
             assert!(x == edge && splits.is_empty());
-            let (_, turned) = opening(world.edge(edge), t, 0.4).expect("the edge opens everywhere");
-            assert!(
-                turned.to_degrees() < 40.5,
-                "at the place {t} the faces turn by {turned}"
-            );
+            assert_eq!(t, low);
         }
         let turned_at_the_bottom = opening(world.edge(edge), low, 0.4)
             .expect("the edge opens at the bottom")
             .1;
         assert!(
-            (turned_at_the_bottom.to_degrees() - 11.4).abs() < 0.1,
+            (turned_at_the_bottom.to_degrees() - 10.42).abs() < 0.01,
             "{turned_at_the_bottom}"
         );
         // Two lengths need no angle.
         let lengths = BlendSection::EdgeChord(EdgeChord::Lengths([0.4, 0.2]));
         assert!(defined_with(&mut world, body, edge, lengths).0.is_ok());
+    }
+
+    #[test]
+    fn the_angle_is_asked_of_the_support_that_does_not_carry_the_length() {
+        // A rod of radius 5 cut obliquely: around its rim the faces turn by 38° up to 142°. From the wall a chord at 40°
+        // misses the plane where they turn by less. From the plane it leaves the wall beside the edge there, but meets
+        // the one across the rod, which proves nothing. An edge that is convex and read along itself has the left side
+        // of its section on its right support.
+        let mut world = World::new();
+        let (body, rim) = crate::blend_tests::oblique_rod(&mut world, 5.0, 0.9);
+        let mut found = Vec::new();
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let lanes = support_lanes(world.edge(rim), true);
+            let on_the_plane = matches!(lanes[side.other().index()].face().surface(), Surface::Plane(_));
+            let section = BlendSection::EdgeChord(at_an_angle(side, 0.2, 40.0));
+            let (made, _) = defined_with(&mut world, body, rim, section);
+            match made {
+                Ok(chains) => {
+                    assert!(on_the_plane, "no proof from the plane");
+                    let Some(EdgeChord::LengthAngle { side: carries, .. }) = chains[0].section_along(rim).edge_chord()
+                    else {
+                        panic!("a chord at an angle");
+                    };
+                    assert_eq!(
+                        carries,
+                        side.other(),
+                        "the side the blend takes is the one that was asked"
+                    );
+                }
+                Err(BlendError::AngleMisses(x, _)) => assert!(x == rim && !on_the_plane, "a proof from the wall"),
+                Err(other) => panic!("{other:?}"),
+            }
+            found.push(on_the_plane);
+        }
+        found.sort_unstable();
+        assert_eq!(found, [false, true], "each side carries the length once");
+    }
+
+    #[test]
+    fn every_edge_knows_the_direction_of_its_chain_before_the_chain_is_made() {
+        // The rim of the rounded block whose straight sides run to and fro: from one edge given, and from two that run
+        // against each other, of which the first decides, in either order.
+        let up = Vec3::new(0.0, 0.0, 10.0);
+        let along = [Vec3::new(3.0, 0.0, 0.0) + up, Vec3::new(17.0, 0.0, 0.0) + up];
+        let against = [Vec3::new(20.0, 3.0, 0.0) + up, Vec3::new(20.0, 7.0, 0.0) + up];
+        for given in [vec![along], vec![against], vec![along, against], vec![against, along]] {
+            let mut world = World::new();
+            let body = crate::blend_tests::rounded_block_of_mixed_edges(&mut world);
+            let edges: Vec<EdgeId> = given
+                .iter()
+                .map(|&[a, b]| crate::blend_tests::edge_between(&world, body, a, b))
+                .collect();
+            let specs = [BlendChainSpec {
+                edges: edges.clone(),
+                section: Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0]))),
+                skip_unblendable: false,
+                courses: SectionCourses::default(),
+            }];
+            let propagate = (|_: EdgeId| true, NARROW_KINK);
+            let found = super::defined(&mut world, body, &specs, &BTreeMap::new(), propagate, &mut Vec::new())
+                .expect("the rim opens")
+                .edges;
+            let links = links(&world, &found).expect("one section");
+            let [chain] = &order(&world, &found, &links)[..] else {
+                panic!("one chain around the rim");
+            };
+            assert_eq!(chain.edges.len(), 8);
+            assert!(chain.runs_along[&edges[0]], "the first edge given leads");
+            for (e, chosen) in &found {
+                assert_eq!(chosen.along, chain.runs_along[e], "{e:?} of {given:?}");
+            }
+            assert!(found.values().any(|c| c.along) && found.values().any(|c| !c.along));
+        }
     }
 
     #[test]

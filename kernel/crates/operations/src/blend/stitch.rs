@@ -7208,14 +7208,18 @@ mod tests {
         for lengths in [[1.0, 9.0], [9.0, 1.0]] {
             let section = BlendSection::EdgeChord(EdgeChord::Lengths(lengths));
             let (traced, _) = traced_with_section(&world, body, (vec![edge], &[]), section);
-            let on_x = traced.pieces[0]
-                .blended
-                .contact_at(SupportSide::Left, 5.0)
-                .expect("a section")
-                .y
-                .abs()
-                < 1e-9;
-            let [x, slope] = if on_x { lengths } else { [lengths[1], lengths[0]] };
+            // The supports of the edge take the lengths in the order of the chain, which its direction decides.
+            let contacts = [SupportSide::Left, SupportSide::Right]
+                .map(|side| traced.pieces[0].blended.contact_at(side, 5.0).expect("a section"));
+            let on_x = contacts
+                .iter()
+                .position(|c| c.y.abs() < 1e-9)
+                .expect("a contact point on y = 0");
+            let [x, slope] = [on_x, 1 - on_x].map(|k| contacts[k].dist(Vec3::new(0.0, 0.0, 5.0)));
+            assert!(
+                (x - 1.0).abs() < 1e-9 && (slope - 9.0).abs() < 1e-9
+                    || (x - 9.0).abs() < 1e-9 && (slope - 1.0).abs() < 1e-9
+            );
             // The triangle has the corners 0, x on the first side and `slope` on the second: points of it by their
             // shares of both, which add up to less than 1.
             for i in 1..10 {

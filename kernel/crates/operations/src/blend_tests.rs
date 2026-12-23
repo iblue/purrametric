@@ -6068,9 +6068,30 @@ fn a_line_between_two_cylinders_chamfers_with_the_feet_of_its_centre() {
     assert_valid_with_volume(&mut world, body, lens * height - lost);
 }
 
+/// A rod of the radius `r` about the y axis, cut by the plane through the z axis that is inclined by `phi` radians
+/// against the cross section of the rod: around the rim of the cut the faces turn by π/2 − `phi` up to π/2 + `phi`. The
+/// body and the rim, an ellipse.
+pub(crate) fn oblique_rod(world: &mut World, r: f64, phi: f64) -> (BodyId, EdgeId) {
+    let half = 4.0 * r * tan(phi);
+    let axis = Frame::new(Vec3::new(0.0, -half, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+    let rod = boolean_tests::column_on(world, 1, axis, r, 2.0 * half);
+    let (x, y) = (2.0 * r, 2.0 * r * tan(phi));
+    let above = [(-x, -y), (x, y), (x, 2.0 * half), (-x, 2.0 * half)];
+    let tool = boolean_tests::prism(world, 2, &above);
+    world.boolean(rod, &[tool], BoolOp::Subtract).expect("a slanted cut");
+    name_all(world);
+    let rim = world
+        .body(rod)
+        .edges()
+        .find(|e| matches!(e.curve(), Curve::Ellipse(_)))
+        .expect("the rim of the cut")
+        .id();
+    (rod, rim)
+}
+
 /// The rounded block of [`rounded_prism`] with every straight side of its profile `against` running opposite to the
 /// walk around the outline, so that the edges of a chain around its rim run both ways. Named.
-fn rounded_block_of_mixed_edges(world: &mut World) -> BodyId {
+pub(crate) fn rounded_block_of_mixed_edges(world: &mut World) -> BodyId {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     let arc = |cx: f64, cy: f64, t0: f64, n: u32| ProfileSegment {
         curve: Curve::Circle(Circle::new(
@@ -6141,6 +6162,71 @@ fn a_chamfer_keeps_its_sides_along_a_chain_of_edges_running_both_ways() {
             "the inset {inset} and the drop {drop} from the edge {a:?}"
         );
         assert_valid_with_volume(&mut world, body, rounded_block_volume() - chain_lost(inset, drop));
+    }
+}
+
+#[test]
+fn a_chamfer_keeps_its_sides_over_a_kink_between_edges_that_run_against_each_other() {
+    // The top rim of a prism with a kink of 3° at (10, 0), over which the body read as given goes on, though the bands
+    // share no cross section there: two chains, of which the caller gave an edge of one alone. The other one has the
+    // direction in which the chain came to it, whichever way its own edge runs.
+    let phi = 3.0 * PI / 180.0;
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let far = p(10.0 + 10.0 * cos(phi), 10.0 * sin(phi));
+    let against = |a: Vec3, b: Vec3, n: u32| ProfileSegment {
+        direction: Direction::Against,
+        ..segment(b, a, n)
+    };
+    let corners = vec![p(0.0, 0.0), p(10.0, 0.0), far, p(far.x, 20.0), p(0.0, 20.0)];
+    let up = Vec3::Z * 10.0;
+    // The middle of each edge of the rim and the way from it into the top.
+    let sides = [
+        (p(0.0, 0.0), p(10.0, 0.0), Vec3::Y),
+        (p(10.0, 0.0), far, Vec3::new(-sin(phi), cos(phi), 0.0)),
+    ];
+    for given in 0..2 {
+        let mut world = World::new();
+        let segments = vec![
+            segment(corners[0], corners[1], 1),
+            against(corners[1], corners[2], 2),
+            segment(corners[2], corners[3], 3),
+            segment(corners[3], corners[4], 4),
+            segment(corners[4], corners[0], 5),
+        ];
+        let loops = [ProfileLoop {
+            segments,
+            corners: corners.clone(),
+        }];
+        let body = extruded(&mut world, 1, 0.0, &loops, 10.0);
+        name_all(&mut world);
+        let edges = sides.map(|(a, b, _)| edge_between(&world, body, a + up, b + up));
+        let runs = |k: usize| world.edge(edges[k]).curve().derivative(world.edge(edges[k]).t0());
+        assert!(runs(0).dot(runs(1)) < 0.0, "the edges run against each other");
+        let section = Arc::new(BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])));
+        let options = BlendOptions {
+            propagation: Propagation::BodyAsGiven,
+            ..BlendOptions::default()
+        };
+        let result = blend_sections(&mut world, body, &[(vec![edges[given]], section)], options).expect("both edges");
+        assert_eq!(result.faces.len(), 2);
+        let on_a_band = |p: Vec3| {
+            let on = |f: &pm_topology::FaceId| {
+                let mut lanes = world.face(*f).lanes();
+                lanes.any(|l| l.edge().curve().project(p, l.edge().t0(), l.edge().t1()).1 < 1e-9)
+            };
+            result.faces.iter().any(on)
+        };
+        let insets = sides.map(|(a, b, inwards)| {
+            let middle = (a + b) * 0.5 + up;
+            [1.0, 2.0].map(|inset| on_a_band(middle + inwards * inset))
+        });
+        assert_eq!(
+            insets[0], insets[1],
+            "the edge {given} given: the same length on the top on both sides"
+        );
+        assert!(insets[0][0] != insets[0][1], "one of the lengths lies on the top");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
     }
 }
 
