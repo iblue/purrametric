@@ -1,0 +1,625 @@
+{
+  "test": "bugs/rounds-r8-at-the-waist-of-a-plate-beside-an-older-round-of-6",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 92,
+      "edges": 215,
+      "vertices": 114,
+      "genus": 14,
+      "volume": 21793.079207709467,
+      "area": 12987.052841144316,
+      "centroid": [
+        6.415059199306456,
+        30.40060766740431,
+        -48.02324898189352
+      ],
+      "min": [
+        -19.0,
+        1.050510257216822,
+        -118.5
+      ],
+      "max": [
+        35.00000000416648,
+        37.2,
+        17.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 2))›",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 1))›",
+        "Extrude 10 · Side(Sketch 10 / Circle 1)",
+        "Extrude 11 · End(Sketch 11 · Region() ‹Sketch 11: Twin, Bounded(Sketch 11 / Circle 1 Left)›)",
+        "Extrude 11 · Side(Sketch 11 / Circle 1)",
+        "Extrude 12 · Side(Sketch 12 / Circle 1)",
+        "Extrude 12 · Start(Sketch 12 · Region() ‹Sketch 12: Twin, Bounded(Sketch 12 / Circle 1 Left)›)",
+        "Extrude 13 · Side(Sketch 13 / Circle 1)",
+        "Extrude 13 · Side(Sketch 13 / Circle 2)",
+        "Extrude 13 · Side(Sketch 13 / Circle 3)",
+        "Extrude 13 · Side(Sketch 13 / Circle 4)",
+        "Extrude 14 · Side(Sketch 14 / Line 1)",
+        "Extrude 14 · Side(Sketch 14 / Line 10)",
+        "Extrude 14 · Side(Sketch 14 / Line 11)",
+        "Extrude 14 · Side(Sketch 14 / Line 12)",
+        "Extrude 14 · Side(Sketch 14 / Line 2)",
+        "Extrude 14 · Side(Sketch 14 / Line 3)",
+        "Extrude 14 · Side(Sketch 14 / Line 4)",
+        "Extrude 14 · Side(Sketch 14 / Line 5)",
+        "Extrude 14 · Side(Sketch 14 / Line 6)",
+        "Extrude 14 · Side(Sketch 14 / Line 7)",
+        "Extrude 14 · Side(Sketch 14 / Line 8)",
+        "Extrude 14 · Side(Sketch 14 / Line 9)",
+        "Extrude 14 · Start(Sketch 14 · Region() ‹Sketch 14: Twin, Bounded(Sketch 14 / Line 1 Right, Sketch 14 / Line 2 Right, Sketch 14 / Line 3 Right, Sketch 14 / Line 4 Right)›)",
+        "Extrude 14 · Start(Sketch 14 · Region() ‹Sketch 14: Twin, Bounded(Sketch 14 / Line 5 Left, Sketch 14 / Line 6 Left, Sketch 14 / Line 7 Left, Sketch 14 / Line 8 Left)›)",
+        "Extrude 14 · Start(Sketch 14 · Region() ‹Sketch 14: Twin, Bounded(Sketch 14 / Line 9 Right, Sketch 14 / Line 10 Right, Sketch 14 / Line 11 Right, Sketch 14 / Line 12 Right)›)",
+        "Extrude 15 · Side(Sketch 15 / Arc 1)",
+        "Extrude 15 · Side(Sketch 15 / Arc 2)",
+        "Extrude 15 · Side(Sketch 15 / Arc 3)",
+        "Extrude 15 · Side(Sketch 15 / Arc 4)",
+        "Extrude 15 · Side(Sketch 15 / Line 1)",
+        "Extrude 15 · Side(Sketch 15 / Line 2)",
+        "Extrude 15 · Side(Sketch 15 / Line 3)",
+        "Extrude 15 · Side(Sketch 15 / Line 4)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))›",
+        "Extrude 5 · Side(Sketch 5 / Line 4)",
+        "Extrude 6 · End(Sketch 6 · Region() ‹Sketch 6: Twin, Bounded(Sketch 6 / Circle 1 Left)›)",
+        "Extrude 6 · Start(Sketch 6 · Region() ‹Sketch 6: Twin, Bounded(Sketch 6 / Circle 1 Left)›)",
+        "Extrude 7 · Side(Sketch 7 / Circle 1)",
+        "Extrude 8 · Side(Sketch 8 / Circle 1)",
+        "Extrude 8 · Side(Sketch 8 / Circle 2)",
+        "Extrude 8 · Side(Sketch 8 / Circle 3)",
+        "Extrude 8 · Side(Sketch 8 / Circle 4)",
+        "Extrude 8 · Side(Sketch 8 / Circle 5)",
+        "Extrude 8 · Side(Sketch 8 / Circle 6)",
+        "Extrude 8 · Side(Sketch 8 / Circle 7)",
+        "Extrude 9 · Side(Sketch 9 / Circle 1)",
+        "Extrude 9 · Side(Sketch 9 / Circle 2)",
+        "Extrude 9 · Side(Sketch 9 / Circle 3)",
+        "Extrude 9 · Side(Sketch 9 / Circle 4)",
+        "Extrude 9 · Side(Sketch 9 / Circle 5)",
+        "Extrude 9 · Side(Sketch 9 / Circle 6)",
+        "Extrude 9 · Start(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 1 Left)›)",
+        "Extrude 9 · Start(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 2 Left)›)",
+        "Extrude 9 · Start(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 3 Left)›)",
+        "Extrude 9 · Start(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 4 Left)›)",
+        "Extrude 9 · Start(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 5 Left)›)",
+        "Extrude 9 · Start(Sketch 9 · Region() ‹Sketch 9: Twin, Bounded(Sketch 9 / Circle 6 Left)›)",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 1), Extrude 14 · Side(Sketch 14 / Line 2)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 1), Extrude 14 · Side(Sketch 14 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 10), Extrude 14 · Side(Sketch 14 / Line 11)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 11), Extrude 14 · Side(Sketch 14 / Line 12)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 2), Extrude 14 · Side(Sketch 14 / Line 3)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 3), Extrude 14 · Side(Sketch 14 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 5), Extrude 14 · Side(Sketch 14 / Line 6)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 5), Extrude 14 · Side(Sketch 14 / Line 8)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 6), Extrude 14 · Side(Sketch 14 / Line 7)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 7), Extrude 14 · Side(Sketch 14 / Line 8)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 9), Extrude 14 · Side(Sketch 14 / Line 10)))",
+        "Fillet 1 · Blend(Edge(Extrude 14 · Side(Sketch 14 / Line 9), Extrude 14 · Side(Sketch 14 / Line 12)))",
+        "Fillet 2 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Line 4), Extrude 5 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Line 4 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 5 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Line 4 Left)›), Merged(Extrude 4 · Side(Sketch 4 / Line 1), Extrude 5 · Side(Sketch 5 / Line 1))))",
+        "Fillet 2 · Blend(Edge(Extrude 5 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Line 4 Left)›), Merged(Extrude 4 · Side(Sketch 4 / Line 2), Extrude 5 · Side(Sketch 5 / Line 2))))",
+        "Fillet 2 · Blend(Edge(Extrude 5 · Start(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Line 4 Left)›), Merged(Extrude 4 · Side(Sketch 4 / Line 3), Extrude 5 · Side(Sketch 5 / Line 3))))",
+        "Fillet 3 · Blend(Edge(Extrude 5 · Side(Sketch 5 / Line 4), Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›), Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left)›))))",
+        "Fillet 4 · Blend(Edge(Extrude 4 · Side(Sketch 4 / Line 2), Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left)›))))",
+        "Fillet 5 · Blend(Edge(Extrude 4 · Side(Sketch 4 / Line 1), Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1))› ‹Extrude 4: Twin, Around(Extrude 4 · Side(Sketch 4 / Line 1), Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 2))›)›))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 2))›, Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1))›))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 1), Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1))›))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Arc 1))›, Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))›))",
+        "Fillet 6 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 3 · Side(Sketch 3 / Circle 1) ‹Extrude 3: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2))›))",
+        "Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›), Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left)›))",
+        "Merged(Extrude 1 · Side(Sketch 1 / Arc 2), Extrude 6 · Side(Sketch 6 / Circle 1))",
+        "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left)›), Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›), Extrude 4 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left)›))",
+        "Merged(Extrude 4 · Side(Sketch 4 / Line 1), Extrude 5 · Side(Sketch 5 / Line 1))",
+        "Merged(Extrude 4 · Side(Sketch 4 / Line 2), Extrude 5 · Side(Sketch 5 / Line 2))",
+        "Merged(Extrude 4 · Side(Sketch 4 / Line 3), Extrude 5 · Side(Sketch 5 / Line 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 48,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 544,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 36,
+        "RootSteps": 22,
+        "SurfaceEvaluations": 360
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 21,
+        "Classifications": 26,
+        "CurveEvaluations": 508,
+        "CurveSurfaceIntersections": 28,
+        "FaceIntersections": 7,
+        "IsolationParts": 30,
+        "LeafCopies": 4,
+        "Projections": 104,
+        "RootSteps": 11,
+        "SurfaceEvaluations": 225,
+        "SurfaceIntersections": 7
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 28,
+        "Classifications": 162,
+        "CurveEvaluations": 2077,
+        "CurveSurfaceIntersections": 64,
+        "FaceIntersections": 9,
+        "IsolationParts": 664,
+        "LeafCopies": 21,
+        "Projections": 646,
+        "RootSteps": 150,
+        "SurfaceEvaluations": 808,
+        "SurfaceIntersections": 9
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CandidatePairs": 40,
+        "Classifications": 97,
+        "CurveEvaluations": 1574,
+        "CurveSurfaceIntersections": 94,
+        "FaceIntersections": 10,
+        "IsolationParts": 668,
+        "LeafCopies": 27,
+        "Projections": 429,
+        "RootSteps": 96,
+        "SurfaceEvaluations": 665,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Plane 5",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 5",
+      "counters": {
+        "CandidatePairs": 76,
+        "Classifications": 133,
+        "CurveEvaluations": 2018,
+        "CurveSurfaceIntersections": 133,
+        "FaceIntersections": 13,
+        "LeafCopies": 38,
+        "Projections": 867,
+        "RootSteps": 80,
+        "SurfaceEvaluations": 832,
+        "SurfaceIntersections": 13
+      }
+    },
+    {
+      "feature": "Plane 6",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 6",
+      "counters": {
+        "CandidatePairs": 17,
+        "Classifications": 35,
+        "CurveEvaluations": 1099,
+        "CurveSurfaceIntersections": 86,
+        "FaceIntersections": 4,
+        "IsolationParts": 364,
+        "LeafCopies": 28,
+        "Projections": 407,
+        "RootSteps": 86,
+        "SurfaceEvaluations": 686,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Plane 7",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 7",
+      "counters": {
+        "CandidatePairs": 39,
+        "Classifications": 11,
+        "CurveEvaluations": 1080,
+        "CurveSurfaceIntersections": 126,
+        "FaceIntersections": 18,
+        "IsolationParts": 44,
+        "LeafCopies": 14,
+        "Projections": 246,
+        "RootSteps": 74,
+        "SurfaceEvaluations": 336,
+        "SurfaceIntersections": 18
+      }
+    },
+    {
+      "feature": "Plane 8",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 8",
+      "counters": {
+        "CurveEvaluations": 28
+      }
+    },
+    {
+      "feature": "Extrude 8",
+      "counters": {
+        "CandidatePairs": 57,
+        "Classifications": 77,
+        "CurveEvaluations": 1973,
+        "CurveSurfaceIntersections": 110,
+        "FaceIntersections": 52,
+        "IsolationParts": 504,
+        "LeafCopies": 13,
+        "Projections": 373,
+        "RootSteps": 37,
+        "SurfaceEvaluations": 1068,
+        "SurfaceIntersections": 52
+      }
+    },
+    {
+      "feature": "Plane 9",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 9",
+      "counters": {
+        "CurveEvaluations": 24
+      }
+    },
+    {
+      "feature": "Extrude 9",
+      "counters": {
+        "CandidatePairs": 46,
+        "Classifications": 60,
+        "CurveEvaluations": 2081,
+        "CurveSurfaceIntersections": 122,
+        "FaceIntersections": 56,
+        "IsolationParts": 324,
+        "LeafCopies": 32,
+        "Projections": 295,
+        "RootSteps": 37,
+        "SurfaceEvaluations": 1730,
+        "SurfaceIntersections": 56
+      }
+    },
+    {
+      "feature": "Plane 10",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 10",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 10",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 15,
+        "CurveEvaluations": 261,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 8,
+        "IsolationParts": 708,
+        "LeafCopies": 7,
+        "Projections": 40,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 162,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Plane 11",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 11",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 11",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 12,
+        "CurveEvaluations": 303,
+        "CurveSurfaceIntersections": 14,
+        "FaceIntersections": 11,
+        "IsolationParts": 404,
+        "LeafCopies": 12,
+        "Projections": 37,
+        "RootSteps": 8,
+        "SurfaceEvaluations": 291,
+        "SurfaceIntersections": 11
+      }
+    },
+    {
+      "feature": "Plane 12",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 12",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 12",
+      "counters": {
+        "CandidatePairs": 11,
+        "Classifications": 14,
+        "CurveEvaluations": 313,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 13,
+        "IsolationParts": 588,
+        "LeafCopies": 13,
+        "Projections": 51,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 231,
+        "SurfaceIntersections": 13
+      }
+    },
+    {
+      "feature": "Plane 13",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 13",
+      "counters": {
+        "CurveEvaluations": 16
+      }
+    },
+    {
+      "feature": "Extrude 13",
+      "counters": {
+        "CandidatePairs": 8,
+        "Classifications": 28,
+        "CurveEvaluations": 676,
+        "CurveSurfaceIntersections": 24,
+        "FaceIntersections": 8,
+        "IsolationParts": 176,
+        "LeafCopies": 9,
+        "Projections": 64,
+        "SurfaceEvaluations": 592,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Plane 14",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 14",
+      "counters": {
+        "CurveEvaluations": 132
+      }
+    },
+    {
+      "feature": "Extrude 14",
+      "counters": {
+        "CandidatePairs": 24,
+        "Classifications": 55,
+        "CurveEvaluations": 2172,
+        "CurveSurfaceIntersections": 145,
+        "FaceIntersections": 13,
+        "IsolationParts": 174,
+        "LeafCopies": 18,
+        "Projections": 363,
+        "RootSteps": 41,
+        "SurfaceEvaluations": 997,
+        "SurfaceIntersections": 13
+      }
+    },
+    {
+      "feature": "Plane 15",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 15",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 15",
+      "counters": {
+        "CandidatePairs": 32,
+        "Classifications": 59,
+        "CurveEvaluations": 1528,
+        "CurveSurfaceIntersections": 88,
+        "FaceIntersections": 16,
+        "IsolationParts": 2680,
+        "LeafCopies": 14,
+        "Projections": 276,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 752,
+        "SurfaceIntersections": 16
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 220,
+        "CurveEvaluations": 8445,
+        "CurveSurfaceIntersections": 357,
+        "FaceIntersections": 2,
+        "IsolationParts": 4788,
+        "LeafCopies": 121,
+        "Projections": 1302,
+        "RootSteps": 519,
+        "SurfaceEvaluations": 5123,
+        "SurfaceIntersections": 26
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BandParts": 28,
+        "Classifications": 311,
+        "CurveEvaluations": 14757,
+        "CurveSurfaceIntersections": 702,
+        "FaceIntersections": 26,
+        "IsolationParts": 8424,
+        "LeafCopies": 73,
+        "MarchingSteps": 256,
+        "NewtonSolves": 521,
+        "NewtonSteps": 392,
+        "Projections": 3298,
+        "RootSteps": 3545,
+        "SurfaceEvaluations": 11864,
+        "SurfaceIntersections": 47
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 89,
+        "CurveEvaluations": 4044,
+        "CurveSurfaceIntersections": 222,
+        "FaceIntersections": 22,
+        "IsolationParts": 1096,
+        "LeafCopies": 82,
+        "MarchingSteps": 48,
+        "NewtonSolves": 126,
+        "NewtonSteps": 88,
+        "Projections": 743,
+        "QuadratureIntervals": 48,
+        "RootSteps": 528,
+        "SurfaceEvaluations": 2376,
+        "SurfaceIntersections": 27
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "BandParts": 2,
+        "Classifications": 28,
+        "CurveEvaluations": 3201,
+        "CurveSurfaceIntersections": 288,
+        "FaceIntersections": 10,
+        "IsolationParts": 712,
+        "LeafCopies": 52,
+        "Projections": 510,
+        "RootSteps": 507,
+        "SurfaceEvaluations": 749,
+        "SurfaceIntersections": 12
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "BlendSections": 103,
+        "Classifications": 94,
+        "CurveEvaluations": 9267,
+        "CurveSurfaceIntersections": 331,
+        "FaceIntersections": 24,
+        "Fits": 16,
+        "IsolationParts": 1820,
+        "LeafCopies": 77,
+        "MarchingSteps": 50,
+        "MatrixRounds": 51,
+        "NewtonSolves": 589,
+        "NewtonSteps": 132,
+        "Projections": 3110,
+        "RootSteps": 758,
+        "SurfaceEvaluations": 6753,
+        "SurfaceIntersections": 30
+      }
+    },
+    {
+      "feature": "Fillet 6",
+      "counters": {
+        "BlendSections": 76,
+        "Classifications": 175,
+        "CurveEvaluations": 9734,
+        "CurveSurfaceIntersections": 439,
+        "FaceIntersections": 66,
+        "Fits": 12,
+        "IsolationParts": 2156,
+        "LeafCopies": 111,
+        "MarchingSteps": 296,
+        "MatrixRounds": 24,
+        "NewtonSolves": 1055,
+        "NewtonSteps": 733,
+        "NotConverged": 22,
+        "Projections": 2088,
+        "RootSteps": 714,
+        "SurfaceEvaluations": 17543,
+        "SurfaceIntersections": 75
+      }
+    }
+  ]
+}

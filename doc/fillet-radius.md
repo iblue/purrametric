@@ -168,6 +168,20 @@ The trace records a transfer only after both contacts stand on their Faces. This
 
 The Face beyond the rim can carry the ball at the middle of the Edge and end before the Edge does. The transferred band then reaches only as far as its contact stays on that Face, and the change of support there carries it on to the joint. This is the rule for a band seeded by its neighbour. A Face on the way to the contact that carries no ball at all is passed, towards the last contact found.
 
+## A Face beside the Edge that no ball touches
+
+An Edge can border a Face that is both narrow and more tightly curved than the ball: an older round whose one rim is the Edge itself, as a round leaves it that rolled along that Edge. A ball larger than the older round touches it nowhere from inside, so the Edge has no cross section on its own two Faces, and there is no band whose contact could change its support.
+
+| The Edge has no cross section on its own Faces | The ball stands on |
+| --- | --- |
+| A neighbour at a joint of the chain has a band | The Faces that band gives it at the joint |
+| No neighbour has one, and across one of the Faces lies a smooth rim beside the middle of the Edge | The Face beyond that rim and the other Face of the Edge |
+| The Face beyond the rim does not carry the contact at the middle, the ball cuts the Face between at the middle or at an end, or the two Faces of the Edge become tangent at an end | Nothing: the original failure |
+
+The Face between lies in the strip and is removed. A ball as large as the older round is the same case: it would lie in that round along a whole arc, with its centre on the axis, and from there it reaches the other Face of the Edge only by chance. Such an Edge does not run out, its opening tells on which side the ball rolls. Only where a blend joins the Edge at an end can that ball stand still and close a corner there instead. A smaller ball can touch the older round and then leaves it.
+
+At the [waist of a plate](../kernel/parts/bugs/rounds-r8-at-the-waist-of-a-plate-beside-an-older-round-of-6.test.toml) the older round has 6 mm and meets the side of the belt at an Edge. The round of 8 mm runs from that side to the flat Face behind the older round.
+
 ## A hollow tighter than the ball
 
 Where one side of the chain has a hollow more tightly curved than the ball across the direction of the chain, the ball touches both flanks and passes over the bottom. Along either half of the chain the band is regular up to the bottom, so no band folds and every cross section exists. The two bands meet the joint with the same or a deeper ball and with contacts on different flanks.

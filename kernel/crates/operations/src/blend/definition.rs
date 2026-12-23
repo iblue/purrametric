@@ -1663,7 +1663,9 @@ fn opening(e: EdgeRef<'_>, t: f64, radius: f64) -> Option<(bool, f64)> {
 /// its side of the edge; empty where it does not. `opening` is the opening of the edge there ([`opening`]), its side
 /// and angle; its band is the angle times the radius. Where its band is wider than the band within which a contact curve can meet the edge ([`search_bound`]), the opening tells
 /// the side; within it the cross section of the ball does: each contact point farther than the tolerance of the edge on
-/// its side ([`clearances`]). Empty also where no ball touches both supports there. With the side, the width of the
+/// its side ([`clearances`]). Empty also where no ball touches both supports there, unless a support follows the ball
+/// ([`follows_the_ball`]): the ball that touches such a support lies in it along an arc and reaches the other one
+/// nowhere else, so no contact curve ends at the edge, and the opening tells the side. With the side, the width of the
 /// cross section ([`Side`]).
 ///
 /// # Cost
@@ -1677,7 +1679,9 @@ fn side_at(e: EdgeRef<'_>, t: f64, radius: f64, (convex, angle): (bool, f64)) ->
         Comparison::Greater => return Some(Side { convex, width: band }),
         Comparison::Less | Comparison::Within => {}
     }
-    let clearance = clearances(e, t, radius, convex).ok()?;
+    let Ok(clearance) = clearances(e, t, radius, convex) else {
+        return follows_the_ball(e, t, radius, convex).then_some(Side { convex, width: band });
+    };
     clearance
         .iter()
         .all(|&c| classify(c, tol) == Comparison::Greater)
@@ -1696,6 +1700,31 @@ struct Side {
     width: f64,
 }
 
+/// Whether a support of the edge `e`, whose faces open to `convex`, bends across the edge at t as the ball of radius
+/// `radius` does, e.g. an earlier round of that radius: over a width of the radius the two depart from each other by at
+/// most the tolerance of the edge.
+///
+/// # Cost
+/// The second derivatives of both supports.
+fn follows_the_ball(e: EdgeRef<'_>, t: f64, radius: f64, convex: bool) -> bool {
+    let tol = e.tolerance();
+    e.lanes().any(|lane| {
+        lane.normal_curvature_across(t).is_some_and(|support| {
+            let reach = second_order_reach(support - ball_curvature(radius, convex), tol);
+            match compare_with_tolerance(radius, reach, tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+    })
+}
+
+/// The curvature of the ball of radius `radius` against the normal of a face it touches: it bends away from the normal
+/// out of the material where it lies in the material (`convex`), towards it where it lies in the air.
+fn ball_curvature(radius: f64, convex: bool) -> f64 {
+    if convex { -1.0 / radius } else { 1.0 / radius }
+}
+
 /// The widest band of the ball of radius `radius` at t at which one of its contact curves can meet the edge `e`,
 /// whose faces open to `convex`: there the contact point lies on the edge, the edge within its tolerance on the other
 /// support, and the arc of the cross section between both contact points leaves that support by at most that
@@ -1707,9 +1736,7 @@ struct Side {
 /// # Cost
 /// The second derivatives of both supports.
 fn search_bound(e: EdgeRef<'_>, t: f64, radius: f64, convex: bool) -> f64 {
-    // The ball bends away from the normal of a face out of the material where it lies in the material, towards it
-    // where it lies in the air.
-    let ball = if convex { -1.0 / radius } else { 1.0 / radius };
+    let ball = ball_curvature(radius, convex);
     let reaches = e.lanes().map(|lane| {
         lane.normal_curvature_across(t).map_or(f64::INFINITY, |support| {
             second_order_reach(support - ball, e.tolerance())

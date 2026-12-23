@@ -2498,6 +2498,82 @@ fn a_contact_curve_off_its_support_after_a_change_asks_nothing_of_that_support()
     assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
 }
 
+/// The radius of the round along the inner edge of [`corner_with_a_narrow_round`].
+const NARROW_ROUND: f64 = 2.0;
+
+/// An L-shaped prism, 10 high from z = 0, with a wall x = 0 up to y = 10 and a floor y = 0 up to x = 10, and a round of
+/// [`NARROW_ROUND`] about (1.2, 2) between them that is tangent to the floor at x = 1.2 and meets the wall in the edge
+/// at y = 0.4, at 53° from it. With that edge.
+fn corner_with_a_narrow_round(world: &mut World) -> (BodyId, EdgeId) {
+    let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    let centre = p(1.2, NARROW_ROUND);
+    let corners = vec![
+        p(1.2, 0.0),
+        p(0.0, 0.4),
+        p(0.0, 10.0),
+        p(-5.0, 10.0),
+        p(-5.0, -5.0),
+        p(10.0, -5.0),
+        p(10.0, 0.0),
+    ];
+    let mut segments = vec![ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel"),
+            NARROW_ROUND,
+        )),
+        t0: atan2(-1.6, -1.2),
+        t1: -PI / 2.0,
+        direction: Direction::Against,
+        name: Name::numbered(None, Token::Circle, 1),
+    }];
+    segments.extend((1..corners.len()).map(|i| {
+        let next = corners[(i + 1) % corners.len()];
+        segment(corners[i], next, u32::try_from(i).expect("few corners") + 1)
+    }));
+    let body = extruded(world, 1, 0.0, &[ProfileLoop { segments, corners }], 10.0);
+    name_all(world);
+    let edge = edge_between(world, body, Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.0, 0.4, 10.0));
+    (body, edge)
+}
+
+#[test]
+fn a_ball_too_large_for_the_round_beside_the_edge_stands_on_the_floor_behind_it() {
+    // A ball at least as large as the round touches it nowhere from inside. It touches the wall and the floor, and the
+    // round lies in its strip: the L without the round, of area 125, gains the whole spandrel of the new one.
+    for r in [NARROW_ROUND, 2.5, 4.0, 8.0] {
+        let mut world = World::new();
+        let (body, edge) = corner_with_a_narrow_round(&mut world);
+        let faces = world.body(body).faces().count();
+        let result = fillet(&mut world, body, &[(vec![edge], r)]).unwrap_or_else(|e| panic!("r = {r}: {e:?}"));
+        assert_eq!(result.faces.len(), 1, "r = {r}");
+        assert_eq!(
+            world.body(body).faces().count(),
+            faces,
+            "r = {r}: the new round for the old one"
+        );
+        assert_valid_with_volume(&mut world, body, 10.0 * (125.0 + spandrel(r)));
+    }
+}
+
+#[test]
+fn a_ball_that_fits_the_round_beside_the_edge_touches_it() {
+    // The ball of radius 1 stands 1 from the wall and, inside the round of radius 2 about (1.2, 2), 1 from its centre:
+    // at y = 2 − √(1 − 0.2²). It touches the round, which stays beside the new one.
+    let mut world = World::new();
+    let (body, edge) = corner_with_a_narrow_round(&mut world);
+    let faces = world.body(body).faces().count();
+    fillet(&mut world, body, &[(vec![edge], 1.0)]).expect("a ball that fits");
+    assert_eq!(world.body(body).faces().count(), faces + 1);
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+    assert!(edge_ends_at(&world, body, Vec3::new(0.0, 2.0 - sqrt(0.96), 0.0)));
+}
+
+/// Whether an edge of `body` ends at `p`, by the points of its vertices.
+fn edge_ends_at(world: &World, body: BodyId, p: Vec3) -> bool {
+    world.body(body).vertices().any(|v| v.point().dist(p) < 1e-6)
+}
+
 /// The half angle of the arc of the D-shaped prism: the arc of radius 5 about the origin from −60° to 60°.
 pub(crate) const D_HALF_ANGLE: f64 = PI / 3.0;
 
