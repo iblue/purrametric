@@ -17,6 +17,10 @@ Where concave and convex chains end at a common Vertex, one set of bands changes
 
 A call made again by a local operation starts with the order it was built in, which its blends record, and takes this table where that order fails ([The calls built again](local-face-operations.md#the-calls-built-again)). Every new attempt starts with the same sharp Edges after subdivision. A successful first order takes precedence. If neither closes, report the original failure. The alternative at a Vertex costs at most one more pair of rounds and restores the saved World before building. No geometry from a failed attempt is reused.
 
+The Edges of the second round are as sharp as any while the first is built. Where such an Edge goes on straight past the common Vertex, the convex rim of an overhang turning into the concave foot of the same wall, the support beside both has no Edge at the Vertex that ends the contact of the first round. The Face beyond the other support does: it caps the first round and grows along its cut with that support from the Vertex, as beside an Edge that no chain rounds. The second round ends at the Edge that grew. An Edge rounded in the same round has a band that meets the other one there and gives no such cap.
+
+The [bosses over the rim of a disc](../kernel/parts/bugs/rounds-of-the-feet-of-bosses-that-hang-over-the-rim-of-their-disc.test.toml) show both rounds.
+
 ## Centre travel and controls
 
 **Approved on 2026-12-17.**

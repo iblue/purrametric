@@ -1,0 +1,13 @@
+# Volume checked against the plane outline of the plate, see the description.
+description = "The Fillet of 8 mm (Fillet 6) on the four concave Edges through the thickness of a plate of 6 mm where the outline of a disc of radius 19 mm crosses the two straight sides of a tapering belt, from bug report 2026-12-22-fillet-waist-of-plate. A block stands on the disc beside the belt, and an earlier Fillet of 6 mm in the corner of the block and the disc rolled along the upper one of the two Edges on that side. That Edge lies between the side of the belt and the older round, 2.6 mm wide, whose hollow of 6 mm a ball of 8 mm touches nowhere, so the Edge had no cross section on its own Faces (UnresolvedSection). The ball stands on the side of the belt and on the flat side of the block behind the older round, which lies in its strip and goes. At the lower Edge on that side the ball touches the disc, and the older round of 6 mm between disc and block cuts the new one. The Body before the Fillet is 21674.399031 mm³. In the plane of the plate the Fillet gains 15.922162 mm² at the upper Edge beside the block, 1.277442 mm² at the lower one (the corner of side and disc less what the older round holds of it) and 1.290212 mm² at each of the two others: 118.680 mm³ over the thickness, 118.680177 mm³ built."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 92
+edges = 215
+vertices = 114
+genus = 14
+volume = 21793.079207709467
+area = 12987.052841144316
+centroid = [6.415059199306456, 30.40060766740431, -48.02324898189352]

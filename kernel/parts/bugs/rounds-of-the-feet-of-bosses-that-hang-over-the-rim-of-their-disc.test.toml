@@ -1,0 +1,13 @@
+# Volume checked against the cross sections of both rounds, see the description.
+description = "The Fillet of 0.4 mm on the six Edges between a disc (radius 14.7 mm, 1.5 mm thick) and three cylindrical bosses (radius 2.1 mm, axes 12.7 mm from that of the disc, so that each hangs 0.1 mm over the rim), from bug report 2026-12-22-fillet-boss-over-plate-edge. At the rim of the disc the concave foot of a boss turns into the convex rim of its overhang on the same circle. The convex round is built first; its contact on the wall of the boss runs on past the Vertex, above the foot, where no Edge of that wall ends it. The wall of the disc caps it there and grows up along its cut with the boss, a vertical line above the Vertex; asked for the foot instead, which only the second round blends, it had no cap (NoCap). The concave round then ends at that line. The Body before the Fillet is 1094.793203 mm³. Per boss the foot adds 0.405215 mm³ and the overhang loses 0.022107 mm³, the area of the cross section of either round at each distance from the axis of the boss times the arc of that radius inside and outside the disc: 1.149323 mm³ for the three, 1.149331 mm³ built."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 25
+edges = 42
+vertices = 12
+genus = 7
+volume = 1095.9425347375307
+area = 1794.040514407124
+centroid = [-0.0000000011942592956226683, 0.00000000008642080334884941, 16.72032550114627]
