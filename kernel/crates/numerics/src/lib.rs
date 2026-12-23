@@ -66,6 +66,7 @@ mod matrix3;
 mod motion2;
 mod oriented_box;
 mod parts;
+mod places;
 mod predicates;
 mod quadrature;
 mod quintic_nodes;
@@ -97,17 +98,17 @@ pub use band::{BAND_MAX_PARTS, Band, BandBounds, BandError, BandPart, Verdict};
 pub use bernstein::{
     BERNSTEIN_BOUND_CAPACITY, BERNSTEIN_BOUND_HALVINGS, BERNSTEIN_CAPACITY, BernsteinBound, InnerProductSpace,
     VectorSpace, bernstein_derivative_gram, bernstein_elevate, bernstein_elevation_matrix, bernstein_gram,
-    bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left, bernstein_split_right,
-    bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial, power_derivative, power_derivatives,
-    power_to_bernstein,
+    bernstein_pair_weight, bernstein_product, bernstein_product_of, bernstein_product_over, bernstein_split_left,
+    bernstein_split_right, bernstein_split_rows_left, bernstein_split_rows_right, bernstein_to_power,
+    bernstein_value_and_slope, bernstein_within, binomial, power_derivative, power_derivatives, power_to_bernstein,
 };
 pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};
 pub use compare::{
-    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, first_of_least,
-    larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, proven_sign, sign_of_bound,
-    smaller_exact, smallest_exact,
+    Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, count_at_most, equal_exact,
+    first_of_least, larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, proven_sign,
+    sign_of_bound, smaller_exact, smallest_exact,
 };
 pub use conjugate::{CgSolution, ConjugateGradient};
 pub use constrained::{ConstrainedAccuracy, ConstrainedLeastSquares, ConstrainedSolution, LinearInequality};
@@ -130,6 +131,7 @@ pub use matrix3::Mat3;
 pub use motion2::Motion2;
 pub use oriented_box::OrientedBox;
 pub use parts::{part_at, part_bound, part_bounds, smoothstep};
+pub use places::with_places;
 pub use predicates::{crossing_share, in_circle, orient};
 pub use quadrature::{
     BLOCK_NODES, COLUMN_EXACT_DEGREE, Integrand, KRONROD_EXACT_DEGREE, QUADRATURE_MAX_INTERVALS, Quadrature,

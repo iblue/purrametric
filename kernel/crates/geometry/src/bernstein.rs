@@ -14,9 +14,10 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, BERNSTEIN_CAPACITY, Box2, Box3, Comparison, InnerProductSpace, JetScalar, LowerBound,
-    OrientedBox, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_split_left,
-    bernstein_split_right, bernstein_value_and_slope, binomial, compare_exact, compare_with_tolerance, cos,
-    equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact, smallest_exact, sqrt,
+    OrientedBox, Range, UpperBound, Vec2, Vec3, VectorSpace, bernstein_elevate, bernstein_pair_weight,
+    bernstein_split_rows_left, bernstein_split_rows_right, bernstein_value_and_slope, binomial, compare_exact,
+    compare_with_tolerance, cos, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact,
+    smallest_exact, sqrt, with_places,
 };
 
 use crate::analytic_box::box3;
@@ -215,27 +216,20 @@ fn cone_within(coefficients: impl Iterator<Item = Vec3> + Clone, noise: f64) -> 
 /// value of the product is a sum of them with non-negative weights ([`coefficient_cone_within`]).
 ///
 /// # Parameters
-/// - `f`: the degrees (in u, in v) of the first factor.
-/// - `g`: the degrees of the second factor.
-/// - `pair`: the cross product of coefficient (i1, j1) of the first factor with coefficient (i2, j2) of the second.
+/// - `f`, `g`: the first and the second factor.
 /// - `noise`: a bound of the rounding of a coefficient of the product, in the unit of the product.
 ///
 /// # Returns
 /// The cone; no statement where the coefficients do not lie within π/2 of their axis.
 ///
 /// # Preconditions
-/// f.1 and g.1 at most [`MAX_NURBS_DEGREE`]; `noise` ≥ 0.
+/// `noise` ≥ 0.
 ///
 /// # Cost
-/// A cross product per pair of coefficients, O((f.0 + 1)(f.1 + 1)(g.0 + 1)(g.1 + 1)); the cone over the coefficients of
-/// the product. One allocation of the grid of the product.
-pub fn cross_product_cone(
-    f: (usize, usize),
-    g: (usize, usize),
-    pair: impl Fn(usize, usize, usize, usize) -> Vec3,
-    noise: f64,
-) -> NormalCone {
-    cone_within(Grid::product(f, g, pair).coefficients(), noise)
+/// That of the product, a cross product per pair of coefficients, and the cone over its coefficients. One allocation of
+/// the grid of the product.
+pub fn cross_product_cone(f: VectorNet<'_>, g: VectorNet<'_>, noise: f64) -> NormalCone {
+    cone_within(Grid::cross(f, g).coefficients(), noise)
 }
 
 /// A bound of the speed of a rational Bernstein piece of `degree` over [t0, t1] (a polynomial one has all weights 1),
@@ -273,14 +267,45 @@ fn speed_bound(degree: usize, t0: f64, t1: f64, centred: f64, weight_change: f64
 /// splits off a sliver exactly, de Casteljau at a local parameter near 0 or 1. For the pieces of curves
 /// ([`Segment::subdivided`]) and the rows and columns of patches ([`Patch::subdivided`]) alike.
 ///
-/// `weights` is empty for a piece that is not rational: its weights are 1 and stay 1.
+/// `weights` is empty for a piece that is not rational: its weights are 1 and stay 1. The coefficients of `across`
+/// pieces over the same range are cut at once where they stand in rows, coefficient i of piece j at i · `across` + j: the
+/// columns of a patch.
 ///
 /// # Preconditions
-/// `points` has at least one entry; `weights` has as many or none; t0 < t1.
+/// `across` ≥ 1; `points` has at least one row and whole rows; `weights` has as many entries or none; t0 < t1.
 ///
 /// # Cost
-/// Two steps of de Casteljau on each, O(degree²), no allocation.
-fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, t1): (f64, f64), (a, b): (f64, f64)) {
+/// Two steps of de Casteljau on each, O(degree² · `across`), no allocation.
+fn cut_coefficients<P: VectorSpace>(
+    points: &mut [P],
+    weights: &mut [f64],
+    across: usize,
+    (t0, t1): (f64, f64),
+    (a, b): (f64, f64),
+) {
+    // The sizes of a bicubic and a biquintic patch and of their normals, along either direction: the same function with
+    // them as constants, for which the compiler unrolls the loops.
+    match (points.len() / across, across) {
+        (4, 1) => cut_rows(4, 1, points, weights, (t0, t1), (a, b)),
+        (4, 4) => cut_rows(4, 4, points, weights, (t0, t1), (a, b)),
+        (6, 1) => cut_rows(6, 1, points, weights, (t0, t1), (a, b)),
+        (6, 6) => cut_rows(6, 6, points, weights, (t0, t1), (a, b)),
+        (rows, across) => cut_rows(rows, across, points, weights, (t0, t1), (a, b)),
+    }
+}
+
+/// [`cut_coefficients`] of `rows` rows of `across` coefficients. Inlined at every call, for the calls whose sizes are
+/// constants.
+#[inline(always)]
+fn cut_rows<P: VectorSpace>(
+    rows: usize,
+    across: usize,
+    points: &mut [P],
+    weights: &mut [f64],
+    (t0, t1): (f64, f64),
+    (a, b): (f64, f64),
+) {
+    let points = &mut points[..rows * across];
     if compare_exact(
         a,
         t0,
@@ -288,9 +313,9 @@ fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, 
     ) == Ordering::Greater
     {
         let x = (a - t0) / (t1 - t0);
-        bernstein_split_right(points, x);
+        bernstein_split_rows_right(points, across, x);
         if !weights.is_empty() {
-            bernstein_split_right(weights, x);
+            bernstein_split_rows_right(weights, across, x);
         }
     }
     if compare_exact(
@@ -300,9 +325,9 @@ fn cut_coefficients<P: VectorSpace>(points: &mut [P], weights: &mut [f64], (t0, 
     ) == Ordering::Less
     {
         let x = (b - a) / (t1 - a);
-        bernstein_split_left(points, x);
+        bernstein_split_rows_left(points, across, x);
         if !weights.is_empty() {
-            bernstein_split_left(weights, x);
+            bernstein_split_rows_left(weights, across, x);
         }
     }
 }
@@ -392,16 +417,32 @@ fn ranges_of<const D: usize>(p: impl Coordinates<D>) -> [Range; D] {
 /// O(K · D · n²) operations on ranges for n points, no allocation.
 pub(crate) fn derivative_coefficient_ranges<const D: usize, const K: usize>(
     points: &[[Range; D]],
+    range: (f64, f64),
+    part: (f64, f64),
+    visit: impl FnMut(usize, &[[Range; D]]),
+) {
+    // The degree of nearly every piece is at most 5; its buffers are filled for each call, so they are not laid out for
+    // the highest one.
+    const QUINTIC_POINTS: usize = 6;
+    match points.len() {
+        1..=QUINTIC_POINTS => derivative_coefficient_ranges_within::<D, K, QUINTIC_POINTS>(points, range, part, visit),
+        _ => derivative_coefficient_ranges_within::<D, K, SEGMENT_CAPACITY>(points, range, part, visit),
+    }
+}
+
+/// [`derivative_coefficient_ranges`] with buffers of `CAPACITY` places, at least as many as there are points.
+fn derivative_coefficient_ranges_within<const D: usize, const K: usize, const CAPACITY: usize>(
+    points: &[[Range; D]],
     (t0, t1): (f64, f64),
     (a, b): (f64, f64),
     mut visit: impl FnMut(usize, &[[Range; D]]),
 ) {
     let mut n = points.len();
     assert!(
-        (1..=SEGMENT_CAPACITY).contains(&n),
-        "a piece has 1 to {SEGMENT_CAPACITY} coefficients, got {n}"
+        (1..=CAPACITY).contains(&n),
+        "a piece has 1 to {CAPACITY} coefficients, got {n}"
     );
-    let mut coefficients = [[Range::point(0.0); D]; SEGMENT_CAPACITY];
+    let mut coefficients = [[Range::point(0.0); D]; CAPACITY];
     coefficients[..n].copy_from_slice(points);
     let width = Range::point(t1).minus(Range::point(t0));
     // The fractions of the ends of the part across the piece, the start rounded down and the end up.
@@ -452,7 +493,7 @@ pub(crate) fn derivative_coefficient_ranges<const D: usize, const K: usize>(
         // On midpoints with one radius per coordinate ([`CUT_ROUNDINGS`]): the part from the start on, the last
         // coefficient of each level of de Casteljau at the start; of that, the part up to the end, the first
         // coefficient of each level at the rest.
-        let mut middles = [[0.0; D]; SEGMENT_CAPACITY];
+        let mut middles = [[0.0; D]; CAPACITY];
         let mut radius = [0.0_f64; D];
         let mut size = [0.0_f64; D];
         for i in 0..n {
@@ -1110,6 +1151,7 @@ impl<P: VectorSpace> Segment<P> {
         cut_coefficients(
             &mut s.points[..=n],
             &mut s.weights[..weighted],
+            1,
             (self.t0, self.t1),
             (a, b),
         );
@@ -1924,19 +1966,22 @@ impl Patch {
         let (x, y) = ((u - r.min.x) / (r.max.x - r.min.x), (v - r.min.y) / (r.max.y - r.min.y));
         let (p, q) = (self.degree_u, self.degree_v);
         let row = |i: usize| self.index(i, 0)..=self.index(i, q);
-        let mut h = [Vec3::ZERO; PATCH_POINTS];
-        for (i, at) in h[..=p].iter_mut().enumerate() {
-            *at = bernstein_value_and_slope(&self.points[row(i)], y).0;
-        }
-        let point = bernstein_value_and_slope(&h[..=p], x).0;
+        let point = with_places::<PATCH_POINTS, _, _>(p + 1, Vec3::ZERO, |h| {
+            for (i, at) in h.iter_mut().enumerate() {
+                *at = bernstein_value_and_slope(&self.points[row(i)], y).0;
+            }
+            bernstein_value_and_slope(h, x).0
+        });
         if !self.rational {
             return point;
         }
-        let mut w = [0.0; PATCH_POINTS];
-        for (i, at) in w[..=p].iter_mut().enumerate() {
-            *at = bernstein_value_and_slope(&self.weights[row(i)], y).0;
-        }
-        point * (1.0 / bernstein_value_and_slope(&w[..=p], x).0)
+        let weight = with_places::<PATCH_POINTS, _, _>(p + 1, 0.0, |w| {
+            for (i, at) in w.iter_mut().enumerate() {
+                *at = bernstein_value_and_slope(&self.weights[row(i)], y).0;
+            }
+            bernstein_value_and_slope(w, x).0
+        });
+        point * (1.0 / weight)
     }
 
     /// The point at (u, v) with its first derivatives (S, S_u, S_v), by de Casteljau on the homogeneous coefficients
@@ -2130,6 +2175,22 @@ impl Patch {
         orders: std::ops::RangeInclusive<usize>,
         coefficient: impl Fn(usize) -> [Range; D],
     ) -> MixedBounds {
+        let count = (self.degree_u + 1) * (self.degree_v + 1);
+        with_places::<{ 2 * PATCH_CAPACITY }, _, _>(2 * count, [Range::point(0.0); D], |places| {
+            let (rows, table) = places.split_at_mut(count);
+            self.bounds_of_differences(orders, coefficient, rows, table)
+        })
+    }
+
+    /// [`Patch::coefficient_derivative_bounds`] in the places for its two tables, one per coefficient in each: `rows` for
+    /// the differences along v, `table` for those along u of them.
+    fn bounds_of_differences<const D: usize>(
+        &self,
+        orders: std::ops::RangeInclusive<usize>,
+        coefficient: impl Fn(usize) -> [Range; D],
+        rows: &mut [[Range; D]],
+        table: &mut [[Range; D]],
+    ) -> MixedBounds {
         let (lowest, highest) = (*orders.start(), *orders.end());
         assert!(
             highest <= NEXT_DERIVATIVE_ORDER,
@@ -2148,11 +2209,9 @@ impl Patch {
         // Coefficient (i, l) at place i · across + l, as in the patch; Δvʲ of the coefficients in `rows`, l ≤ q − j.
         let across = q + 1;
         let difference = |a: [Range; D], b: [Range; D]| -> [Range; D] { std::array::from_fn(|c| a[c].minus(b[c])) };
-        let mut rows = [[Range::point(0.0); D]; PATCH_CAPACITY];
-        for (k, slot) in rows.iter_mut().enumerate().take((p + 1) * across) {
+        for (k, slot) in rows.iter_mut().enumerate() {
             *slot = coefficient(k);
         }
-        let mut table = [[Range::point(0.0); D]; PATCH_CAPACITY];
         for j in 0..=q.min(highest) {
             if j > 0 {
                 for i in 0..=p {
@@ -2184,12 +2243,13 @@ impl Patch {
                 if i + j < lowest {
                     continue;
                 }
-                let current = if i == 0 { &rows } else { &table };
-                let largest = (0..=p - i)
-                    .flat_map(|row| (0..=q - j).map(move |l| row * across + l))
-                    .fold(UpperBound::ZERO, |largest, k| {
-                        largest.larger(UpperBound::length_over(current[k]))
-                    });
+                let current: &[_] = if i == 0 { rows } else { table };
+                let largest = UpperBound::longest_over(
+                    current
+                        .chunks_exact(across)
+                        .take(p - i + 1)
+                        .flat_map(|row| row[..=q - j].iter().copied()),
+                );
                 let scale = factor(p, i, r.min.x, r.max.x)
                     .times(factor(q, j, r.min.y, r.max.y))
                     .largest_magnitude();
@@ -2389,45 +2449,28 @@ impl Patch {
         out.degree_u = self.degree_u;
         out.degree_v = self.degree_v;
         out.rational = self.rational;
-        let mut points = [Vec3::ZERO; PATCH_POINTS];
-        let mut weights = [1.0; PATCH_POINTS];
-        let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
-        let (weighted_u, weighted_v) = if self.rational { (nu, nv) } else { (0, 0) };
-        let along_u = (self.region.min.x, self.region.max.x);
-        for j in 0..nv {
-            for i in 0..nu {
-                let k = self.index(i, j);
-                (points[i], weights[i]) = (self.points[k], self.weights[k]);
-            }
-            cut_coefficients(
-                &mut points[..nu],
-                &mut weights[..weighted_u],
-                along_u,
-                (part.min.x, part.max.x),
-            );
-            for i in 0..nu {
-                let k = out.index(i, j);
-                (out.points[k], out.weights[k]) = (points[i], weights[i]);
-            }
-        }
-        // Cut in u; in v still over the range of the patch. Each row is read before it is written, and no other row is
-        // read for it.
+        let across = self.degree_v + 1;
+        let count = (self.degree_u + 1) * across;
+        let (points, weights) = (&mut out.points[..count], &mut out.weights[..count]);
+        points.copy_from_slice(&self.points[..count]);
+        weights.copy_from_slice(&self.weights[..count]);
+        let weights = if self.rational { weights } else { &mut [] };
+        // In u all columns at once, then in v row by row: the coefficients of a row lie side by side.
+        cut_coefficients(
+            points,
+            weights,
+            across,
+            (self.region.min.x, self.region.max.x),
+            (part.min.x, part.max.x),
+        );
         let along_v = (self.region.min.y, self.region.max.y);
-        for i in 0..nu {
-            for j in 0..nv {
-                let k = out.index(i, j);
-                (points[j], weights[j]) = (out.points[k], out.weights[k]);
-            }
-            cut_coefficients(
-                &mut points[..nv],
-                &mut weights[..weighted_v],
-                along_v,
-                (part.min.y, part.max.y),
-            );
-            for j in 0..nv {
-                let k = out.index(i, j);
-                (out.points[k], out.weights[k]) = (points[j], weights[j]);
-            }
+        for (i, row) in points.chunks_exact_mut(across).enumerate() {
+            let weights = if self.rational {
+                &mut weights[i * across..(i + 1) * across]
+            } else {
+                &mut []
+            };
+            cut_coefficients(row, weights, 1, along_v, (part.min.y, part.max.y));
         }
         out.region = part;
     }
@@ -2593,30 +2636,10 @@ impl Patch {
         if a == 0 || b == 0 {
             return NormalBuffer::new(0, 0);
         }
-        let du = |i: usize, j: usize| self.points[self.index(i + 1, j)] - self.points[self.index(i, j)];
-        let dv = |i: usize, j: usize| self.points[self.index(i, j + 1)] - self.points[self.index(i, j)];
-        let mut out;
-        if !self.rational {
-            out = NormalBuffer::new(2 * a - 1, 2 * b - 1);
-            add_product(&mut out.coefficients, (a - 1, b), (a, b - 1), |i1, j1, i2, j2| {
-                du(i1, j1).cross(dv(i2, j2))
-            });
-        } else {
-            out = NormalBuffer::new(3 * a - 1, 3 * b - 1);
-            let w = |i: usize, j: usize| self.weights[self.index(i, j)];
-            let h = |i: usize, j: usize| self.points[self.index(i, j)];
-            let wu = |i: usize, j: usize| w(i + 1, j) - w(i, j);
-            let wv = |i: usize, j: usize| w(i, j + 1) - w(i, j);
-            // H_u × H_v: degree (2a − 1, 2b − 1), then times w.
-            let pair = Grid::product((a - 1, b), (a, b - 1), |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)));
-            out.accumulate(&pair, (a, b), w, 1.0);
-            // H_u × H: degree (2a − 1, 2b), times w_v of degree (a, b − 1).
-            let pair = Grid::product((a - 1, b), (a, b), |i1, j1, i2, j2| du(i1, j1).cross(h(i2, j2)));
-            out.accumulate(&pair, (a, b - 1), wv, -1.0);
-            // H × H_v: degree (2a, 2b − 1), times w_u of degree (a − 1, b).
-            let pair = Grid::product((a, b), (a, b - 1), |i1, j1, i2, j2| h(i1, j1).cross(dv(i2, j2)));
-            out.accumulate(&pair, (a - 1, b), wu, -1.0);
-        }
+        let mut out = with_places::<{ 2 * PATCH_CAPACITY }, _, _>(a * (b + 1) + (a + 1) * b, Vec3::ZERO, |places| {
+            let (along_u, along_v) = places.split_at_mut(a * (b + 1));
+            self.normal_of_differences(along_u, along_v)
+        });
         for side in SurfaceSide::ALL {
             if poles[side.index()] {
                 out.divide_pole(side);
@@ -2624,46 +2647,247 @@ impl Patch {
         }
         out
     }
+
+    /// The numerator of [`Patch::normal_coefficients`] before the division at the poles, for a patch of degrees of at
+    /// least 1. `along_u` and `along_v` take the differences of the neighbouring points along u, a (b + 1), and along v,
+    /// (a + 1) b of them for the degrees (a, b).
+    fn normal_of_differences(&self, along_u: &mut [Vec3], along_v: &mut [Vec3]) -> NormalBuffer {
+        let (a, b) = (self.degree_u, self.degree_v);
+        let points = &self.points[..(a + 1) * (b + 1)];
+        for (slot, (from, to)) in along_u.iter_mut().zip(points.iter().zip(&points[b + 1..])) {
+            *slot = *to - *from;
+        }
+        for (slots, row) in along_v.chunks_exact_mut(b).zip(points.chunks_exact(b + 1)) {
+            for (slot, ends) in slots.iter_mut().zip(row.windows(2)) {
+                *slot = ends[1] - ends[0];
+            }
+        }
+        let (du, dv) = (VectorNet::new((a - 1, b), along_u), VectorNet::new((a, b - 1), along_v));
+        if !self.rational {
+            let mut out = NormalBuffer::new(2 * a - 1, 2 * b - 1);
+            add_cross_product(&mut out.coefficients, du, dv);
+            return out;
+        }
+        let mut out = NormalBuffer::new(3 * a - 1, 3 * b - 1);
+        let h = VectorNet::new((a, b), points);
+        let w = |i: usize, j: usize| self.weights[self.index(i, j)];
+        let wu = |i: usize, j: usize| w(i + 1, j) - w(i, j);
+        let wv = |i: usize, j: usize| w(i, j + 1) - w(i, j);
+        // H_u × H_v: degree (2a − 1, 2b − 1), then times w.
+        out.accumulate(&Grid::cross(du, dv), (a, b), w, 1.0);
+        // H_u × H: degree (2a − 1, 2b), times w_v of degree (a, b − 1).
+        out.accumulate(&Grid::cross(du, h), (a, b - 1), wv, -1.0);
+        // H × H_v: degree (2a, 2b − 1), times w_u of degree (a − 1, b).
+        out.accumulate(&Grid::cross(h, dv), (a - 1, b), wu, -1.0);
+        out
+    }
 }
 
-/// Adds to `values` the Bernstein coefficients of the product of two Bernstein polynomials in two parameters of the
-/// degrees `f` and `g`, whose coefficients combine by `pair` (coefficient (i1, j1) of the first with (i2, j2) of the
-/// second): degree f + g, coefficient (i, j) at i · (f.1 + g.1 + 1) + j. The weights of the pairs in v are found once,
-/// not per pair in u.
+/// A polynomial with vector values in two parameters in Bernstein form over [0, 1]², by its degrees and coefficients:
+/// coefficient (i, j) at i · (degree in v + 1) + j.
+///
+/// Invariant: (degree in u + 1)(degree in v + 1) coefficients. Established by [`VectorNet::new`].
+#[derive(Clone, Copy, Debug)]
+pub struct VectorNet<'a> {
+    degrees: (usize, usize),
+    coefficients: &'a [Vec3],
+}
+
+impl<'a> VectorNet<'a> {
+    /// The polynomial of the `degrees` in u and in v with these coefficients.
+    ///
+    /// # Preconditions
+    /// As many coefficients as the degrees ask for.
+    pub fn new(degrees: (usize, usize), coefficients: &'a [Vec3]) -> VectorNet<'a> {
+        assert!(
+            coefficients.len() == (degrees.0 + 1) * (degrees.1 + 1),
+            "a polynomial of the degrees {degrees:?} has {} coefficients, got {}",
+            (degrees.0 + 1) * (degrees.1 + 1),
+            coefficients.len()
+        );
+        VectorNet { degrees, coefficients }
+    }
+}
+
+/// A vector in a register of four numbers: its coordinates and a place that adds nothing.
+type Padded = [f64; 4];
+
+/// The most vectors [`add_cross_product`] keeps besides its factors, each a net of at most the places of a patch
+/// ([`PATCH_CAPACITY`]) in at most [`PATCH_POINTS`] rows and columns: the second factor twice, and the product. Two nets of
+/// r₁ × c₁ and r₂ × c₂ places have a product of less than (r₁ + r₂)(c₁ + c₂) = r₁c₁ + r₂c₂ + r₁c₂ + r₂c₁.
+const PRODUCT_PLACES: usize = 2 * PATCH_CAPACITY + 2 * PATCH_CAPACITY + 2 * PATCH_POINTS * PATCH_POINTS;
+
+/// Adds to `values` the Bernstein coefficients of the cross product f × g, of the degrees of f plus those of g:
+/// coefficient (i, j) at i · (its degree in v + 1) + j. Coefficient (i1, j1) of f and (i2, j2) of g add their cross
+/// product to coefficient (i1 + i2, j1 + j2), weighted by binom(p, i1) binom(q, i2) / binom(p + q, i1 + i2) in u and as
+/// much in v.
 ///
 /// # Preconditions
-/// `values` has at least (f.0 + g.0 + 1)(f.1 + g.1 + 1) places; f.1 and g.1 below [`PATCH_POINTS`].
+/// `values` holds the places of the product; the factors have at most the places of a patch.
 ///
 /// # Cost
-/// A call of `pair` and a weighted sum per pair of coefficients; the weights on the stack, no allocation.
-fn add_product(
-    values: &mut [Vec3],
-    f: (usize, usize),
-    g: (usize, usize),
-    pair: impl Fn(usize, usize, usize, usize) -> Vec3,
-) {
-    let (nu, nv) = (f.0 + g.0, f.1 + g.1);
+/// A cross product and a weighted sum per pair of coefficients, the three coordinates at once in a register of four
+/// numbers where the platform has it; the buffers on the stack, no allocation.
+fn add_cross_product(values: &mut [Vec3], f: VectorNet<'_>, g: VectorNet<'_>) {
+    let (rows, row) = (f.degrees.0 + g.degrees.0 + 1, f.degrees.1 + g.degrees.1 + 1);
     assert!(
-        (nu + 1) * (nv + 1) <= values.len() && f.1 < PATCH_POINTS && g.1 < PATCH_POINTS,
-        "a product of degree ({nu}, {nv}) fits {} places",
+        values.len() == rows * row,
+        "a product of {rows} rows of {row} places, got {}",
         values.len()
     );
-    let mut weights_v = [[0.0; PATCH_POINTS]; PATCH_POINTS];
-    for (j1, row) in weights_v.iter_mut().enumerate().take(f.1 + 1) {
-        for (j2, w) in row.iter_mut().enumerate().take(g.1 + 1) {
-            *w = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
+    // The normal of a bicubic patch, rational or not, and of a biquintic one, nearly every product there is: the same
+    // function with its degrees
+    // and weights as constants, for which the compiler unrolls the loops.
+    match (f.degrees, g.degrees) {
+        ((2, 3), (3, 2)) => {
+            let weights = (
+                PairWeights::<3, 4>::TABLE.as_flattened(),
+                PairWeights::<4, 3>::TABLE.as_flattened(),
+            );
+            let mut places = [Padded::default(); product_places((2, 3), (3, 2))];
+            add_cross_product_of(
+                (2, 3),
+                (3, 2),
+                weights,
+                values,
+                f.coefficients,
+                g.coefficients,
+                &mut places,
+            );
+        }
+        ((4, 5), (5, 4)) => {
+            let weights = (
+                PairWeights::<5, 6>::TABLE.as_flattened(),
+                PairWeights::<6, 5>::TABLE.as_flattened(),
+            );
+            let mut places = [Padded::default(); product_places((4, 5), (5, 4))];
+            add_cross_product_of(
+                (4, 5),
+                (5, 4),
+                weights,
+                values,
+                f.coefficients,
+                g.coefficients,
+                &mut places,
+            );
+        }
+        ((2, 3), (3, 3)) => {
+            let weights = (
+                PairWeights::<3, 4>::TABLE.as_flattened(),
+                PairWeights::<4, 4>::TABLE.as_flattened(),
+            );
+            let mut places = [Padded::default(); product_places((2, 3), (3, 3))];
+            add_cross_product_of(
+                (2, 3),
+                (3, 3),
+                weights,
+                values,
+                f.coefficients,
+                g.coefficients,
+                &mut places,
+            );
+        }
+        ((3, 3), (3, 2)) => {
+            let weights = (
+                PairWeights::<4, 4>::TABLE.as_flattened(),
+                PairWeights::<4, 3>::TABLE.as_flattened(),
+            );
+            let mut places = [Padded::default(); product_places((3, 3), (3, 2))];
+            add_cross_product_of(
+                (3, 3),
+                (3, 2),
+                weights,
+                values,
+                f.coefficients,
+                g.coefficients,
+                &mut places,
+            );
+        }
+        ((fu, fv), (gu, gv)) => {
+            let (in_u, in_v) = ((fu + 1) * (gu + 1), (fv + 1) * (gv + 1));
+            with_places::<{ 2 * PATCH_POINTS * PATCH_POINTS }, _, _>(in_u + in_v, 0.0, |weights| {
+                let (in_u, in_v) = weights.split_at_mut(in_u);
+                for (weights, f, g) in [(&mut *in_u, fu, gu), (&mut *in_v, fv, gv)] {
+                    for (k, weight) in weights.iter_mut().enumerate() {
+                        *weight = bernstein_pair_weight((f, k / (g + 1)), (g, k % (g + 1)));
+                    }
+                }
+                let (of_f, of_g, weights) = ((fu, fv), (gu, gv), (&*in_u, &*in_v));
+                with_places::<PRODUCT_PLACES, _, _>(product_places(of_f, of_g), Padded::default(), |places| {
+                    add_cross_product_of(of_f, of_g, weights, values, f.coefficients, g.coefficients, places);
+                });
+            });
         }
     }
-    for i1 in 0..=f.0 {
-        for i2 in 0..=g.0 {
-            let fu = binomial(f.0, i1) * binomial(g.0, i2) / binomial(nu, i1 + i2);
-            for (j1, row) in weights_v.iter().enumerate().take(f.1 + 1) {
-                for (j2, &fv) in row.iter().enumerate().take(g.1 + 1) {
-                    let k = (i1 + i2) * (nv + 1) + j1 + j2;
-                    values[k] = values[k] + pair(i1, j1, i2, j2) * (fu * fv);
+}
+
+/// How many vectors [`add_cross_product_of`] keeps for two nets of these degrees: the second twice, and the product.
+const fn product_places((fu, fv): (usize, usize), (gu, gv): (usize, usize)) -> usize {
+    2 * (gu + 1) * (gv + 1) + (fu + gu + 1) * (fv + gv + 1)
+}
+
+/// The weights of the pairs of coefficients of two Bernstein polynomials with `F` and `G` coefficients, as constants.
+struct PairWeights<const F: usize, const G: usize>;
+
+impl<const F: usize, const G: usize> PairWeights<F, G> {
+    /// [`bernstein_pair_weight`] of coefficient i of the first with coefficient j of the second at `[i][j]`.
+    const TABLE: [[f64; G]; F] = {
+        let mut table = [[0.0; G]; F];
+        let mut i = 0;
+        while i < F {
+            let mut j = 0;
+            while j < G {
+                table[i][j] = bernstein_pair_weight((F - 1, i), (G - 1, j));
+                j += 1;
+            }
+            i += 1;
+        }
+        table
+    };
+}
+
+/// [`add_cross_product`] of two nets of the degrees (`fu`, `fv`) and (`gu`, `gv`) with the coefficients `f` and `g`,
+/// with the weights of the pairs in u and in v ([`bernstein_pair_weight`]), that of coefficient i of f with j of g at
+/// i · (degree of g + 1) + j, in the [`product_places`] `places`, all 0. Inlined at every call, for the calls whose
+/// degrees are constants.
+#[inline(always)]
+fn add_cross_product_of(
+    (fu, fv): (usize, usize),
+    (gu, gv): (usize, usize),
+    (in_u, in_v): (&[f64], &[f64]),
+    values: &mut [Vec3],
+    f: &[Vec3],
+    g: &[Vec3],
+    places: &mut [Padded],
+) {
+    let (nu, nv) = (fu + gu, fv + gv);
+    let (of_f, of_g, count) = ((fu + 1) * (fv + 1), (gu + 1) * (gv + 1), (nu + 1) * (nv + 1));
+    let (f, g, values) = (&f[..of_f], &g[..of_g], &mut values[..count]);
+    let (in_u, in_v) = (&in_u[..(fu + 1) * (gu + 1)], &in_v[..(fv + 1) * (gv + 1)]);
+    // The coefficients of g as (z, x, y) and as (y, z, x), and those of the product.
+    let (second, product) = places.split_at_mut(2 * of_g);
+    let (zxy, yzx) = second.split_at_mut(of_g);
+    for k in 0..of_g {
+        let b = g[k];
+        (zxy[k], yzx[k]) = ([b.z, b.x, b.y, 0.0], [b.y, b.z, b.x, 0.0]);
+    }
+    for (i1, (first, in_u)) in f.chunks_exact(fv + 1).zip(in_u.chunks_exact(gu + 1)).enumerate() {
+        let second = zxy.chunks_exact(gv + 1).zip(yzx.chunks_exact(gv + 1));
+        for (i2, ((zxy, yzx), in_u)) in second.zip(in_u).enumerate() {
+            let sums = &mut product[(i1 + i2) * (nv + 1)..][..nv + 1];
+            for (j1, (a, in_v)) in first.iter().zip(in_v.chunks_exact(gv + 1)).enumerate() {
+                let (a_yzx, a_zxy) = ([a.y, a.z, a.x, 0.0], [a.z, a.x, a.y, 0.0]);
+                let sums = &mut sums[j1..][..gv + 1];
+                for (((sum, in_v), zxy), yzx) in sums.iter_mut().zip(in_v).zip(zxy).zip(yzx) {
+                    let weight = in_u * in_v;
+                    *sum = std::array::from_fn(|l| sum[l] + (a_yzx[l] * zxy[l] - a_zxy[l] * yzx[l]) * weight);
                 }
             }
         }
+    }
+    for k in 0..count {
+        let sum = product[k];
+        values[k] = values[k] + Vec3::new(sum[0], sum[1], sum[2]);
     }
 }
 
@@ -2676,22 +2900,21 @@ struct Grid {
 }
 
 impl Grid {
-    /// The product of two Bernstein polynomials of the degrees `f` and `g` whose coefficients combine by `pair`
-    /// ([`add_product`]): degree f + g.
+    /// The cross product f × g ([`add_cross_product`]), of the degrees of both together.
     ///
     /// # Preconditions
-    /// f.1 and g.1 below [`PATCH_POINTS`].
+    /// The factors have at most the places of a patch.
     ///
     /// # Cost
-    /// That of [`add_product`]; one allocation of the places of the product.
-    fn product(f: (usize, usize), g: (usize, usize), pair: impl Fn(usize, usize, usize, usize) -> Vec3) -> Grid {
-        let (degree_u, degree_v) = (f.0 + g.0, f.1 + g.1);
+    /// That of [`add_cross_product`]; one allocation of the places of the product.
+    fn cross(f: VectorNet<'_>, g: VectorNet<'_>) -> Grid {
+        let (degree_u, degree_v) = (f.degrees.0 + g.degrees.0, f.degrees.1 + g.degrees.1);
         let mut grid = Grid {
             degree_u,
             degree_v,
             values: vec![Vec3::ZERO; (degree_u + 1) * (degree_v + 1)],
         };
-        add_product(&mut grid.values, f, g, pair);
+        add_cross_product(&mut grid.values, f, g);
         grid
     }
 
@@ -2740,15 +2963,34 @@ impl NormalBuffer {
             grid.degree_u + s.0,
             grid.degree_v + s.1
         );
-        for i1 in 0..=grid.degree_u {
+        with_places::<{ NORMAL_POINTS * PATCH_POINTS }, _, _>((grid.degree_v + 1) * (s.1 + 1), 0.0, |in_v| {
+            for (j1, in_v) in in_v.chunks_exact_mut(s.1 + 1).enumerate() {
+                for (j2, weight) in in_v.iter_mut().enumerate() {
+                    *weight = bernstein_pair_weight((grid.degree_v, j1), (s.1, j2));
+                }
+            }
+            self.accumulate_weighted(grid, s, scalar, sign, in_v);
+        });
+    }
+
+    /// [`NormalBuffer::accumulate`] with the weights of the pairs in v ([`bernstein_pair_weight`]), that of column j1 of
+    /// the grid with j2 of the scalar polynomial at j1 · (its degree in v + 1) + j2.
+    fn accumulate_weighted(
+        &mut self,
+        grid: &Grid,
+        s: (usize, usize),
+        scalar: impl Fn(usize, usize) -> f64,
+        sign: f64,
+        in_v: &[f64],
+    ) {
+        let row = self.degree_v + 1;
+        for (i1, values) in grid.values.chunks_exact(grid.degree_v + 1).enumerate() {
             for i2 in 0..=s.0 {
-                let fu = binomial(grid.degree_u, i1) * binomial(s.0, i2) / binomial(self.degree_u, i1 + i2);
-                for j1 in 0..=grid.degree_v {
-                    let g = grid.values[i1 * (grid.degree_v + 1) + j1];
-                    for j2 in 0..=s.1 {
-                        let fv = binomial(grid.degree_v, j1) * binomial(s.1, j2) / binomial(self.degree_v, j1 + j2);
-                        let k = self.index(i1 + i2, j1 + j2);
-                        self.coefficients[k] = self.coefficients[k] + g * (scalar(i2, j2) * fu * fv * sign);
+                let in_u = bernstein_pair_weight((grid.degree_u, i1), (s.0, i2));
+                let sums = &mut self.coefficients[(i1 + i2) * row..][..row];
+                for (j1, (value, in_v)) in values.iter().zip(in_v.chunks_exact(s.1 + 1)).enumerate() {
+                    for (j2, (sum, in_v)) in sums[j1..].iter_mut().zip(in_v).enumerate() {
+                        *sum = *sum + *value * (scalar(i2, j2) * in_u * in_v * sign);
                     }
                 }
             }
@@ -2852,26 +3094,18 @@ impl NormalBuffer {
     /// # Cost
     /// Per column and row two steps of de Casteljau, O(degree³) for the buffer; one copy of the buffer.
     pub fn cut(&self, region: Box2, part: Box2) -> NormalBuffer {
-        let (nu, nv) = (self.degree_u + 1, self.degree_v + 1);
+        let nv = self.degree_v + 1;
         let mut out = self.clone();
-        let mut column = [Vec3::ZERO; NORMAL_POINTS];
-        for j in 0..nv {
-            for (i, slot) in column.iter_mut().enumerate().take(nu) {
-                *slot = out.coefficients[i * nv + j];
-            }
-            cut_coefficients(
-                &mut column[..nu],
-                &mut [],
-                (region.min.x, region.max.x),
-                (part.min.x, part.max.x),
-            );
-            for (i, value) in column.iter().enumerate().take(nu) {
-                out.coefficients[i * nv + j] = *value;
-            }
-        }
+        cut_coefficients(
+            &mut out.coefficients,
+            &mut [],
+            nv,
+            (region.min.x, region.max.x),
+            (part.min.x, part.max.x),
+        );
         // The coefficients of a row, along v, lie side by side.
         for row in out.coefficients.chunks_exact_mut(nv) {
-            cut_coefficients(row, &mut [], (region.min.y, region.max.y), (part.min.y, part.max.y));
+            cut_coefficients(row, &mut [], 1, (region.min.y, region.max.y), (part.min.y, part.max.y));
         }
         out
     }
@@ -3339,7 +3573,7 @@ mod tests {
         assert!(segment.weights.iter().all(|&w| w == 1.0));
         // The general case, de Casteljau on the unit weights, gives the same.
         let mut weights = [1.0; 4];
-        cut_coefficients(&mut [0.0; 4], &mut weights, (0.0, 2.0), (0.3, 1.9));
+        cut_coefficients(&mut [0.0; 4], &mut weights, 1, (0.0, 2.0), (0.3, 1.9));
         assert_eq!(weights, [1.0; 4]);
     }
 
@@ -3417,19 +3651,67 @@ mod tests {
         assert_eq!((point.degree, eval(&point, 0.5)), (0, Vec2::ZERO));
     }
 
+    /// The coefficients of a polynomial of `degrees` in their order, coefficient (i, j) as `of` gives it.
+    fn net(degrees: (usize, usize), of: impl Fn(usize, usize) -> Vec3) -> Vec<Vec3> {
+        (0..=degrees.0)
+            .flat_map(|i| (0..=degrees.1).map(move |j| (i, j)))
+            .map(|(i, j)| of(i, j))
+            .collect()
+    }
+
+    #[test]
+    fn a_cross_product_is_the_sum_over_the_pairs_bit_for_bit() {
+        // Rows of every kind, up to the highest degree a patch has on one side.
+        for (f, g) in [
+            ((0, 0), (0, 0)),
+            ((2, 3), (3, 2)),
+            ((1, 4), (2, 3)),
+            ((0, 5), (1, 6)),
+            ((4, 5), (5, 4)),
+            ((3, MAX_PATCH_DEGREE), (2, 7)),
+            ((2, 7), (3, MAX_PATCH_DEGREE)),
+            (
+                (MAX_NURBS_DEGREE, MAX_NURBS_DEGREE),
+                (MAX_NURBS_DEGREE, MAX_NURBS_DEGREE),
+            ),
+            ((MAX_PATCH_DEGREE, 3), (3, MAX_PATCH_DEGREE)),
+        ] {
+            let value = |i: usize, j: usize, k: usize| pm_numerics::sin((17 * i + 5 * j + 3 * k) as f64) - 0.25;
+            let of = |shift: usize| {
+                move |i: usize, j: usize| Vec3::new(value(i, j, shift), value(j, i, shift + 1), value(i, j, shift + 2))
+            };
+            let (a, b) = (net(f, of(0)), net(g, of(7)));
+            let (nu, nv) = (f.0 + g.0, f.1 + g.1);
+            let mut pairs = vec![Vec3::ZERO; (nu + 1) * (nv + 1)];
+            for i1 in 0..=f.0 {
+                for i2 in 0..=g.0 {
+                    let fu = binomial(f.0, i1) * binomial(g.0, i2) / binomial(nu, i1 + i2);
+                    for j1 in 0..=f.1 {
+                        for j2 in 0..=g.1 {
+                            let fv = binomial(f.1, j1) * binomial(g.1, j2) / binomial(nv, j1 + j2);
+                            let k = (i1 + i2) * (nv + 1) + j1 + j2;
+                            let product = a[i1 * (f.1 + 1) + j1].cross(b[i2 * (g.1 + 1) + j2]);
+                            pairs[k] = pairs[k] + product * (fu * fv);
+                        }
+                    }
+                }
+            }
+            let mut product = vec![Vec3::ZERO; pairs.len()];
+            add_cross_product(&mut product, VectorNet::new(f, &a), VectorNet::new(g, &b));
+            let bits =
+                |v: &Vec<Vec3>| -> Vec<[u64; 3]> { v.iter().map(|p| [p.x, p.y, p.z].map(f64::to_bits)).collect() };
+            assert_eq!(bits(&product), bits(&pairs), "{f:?} × {g:?}");
+        }
+    }
+
     #[test]
     fn the_cone_of_a_product_is_the_cone_of_the_general_numerator() {
         // The numerator of a polynomial patch is the product of the differences along u and v.
         let p = sample_patch(false);
         let (a, b) = (p.degree_u, p.degree_v);
-        let du = |i: usize, j: usize| p.points[p.index(i + 1, j)] - p.points[p.index(i, j)];
-        let dv = |i: usize, j: usize| p.points[p.index(i, j + 1)] - p.points[p.index(i, j)];
-        let cone = cross_product_cone(
-            (a - 1, b),
-            (a, b - 1),
-            |i1, j1, i2, j2| du(i1, j1).cross(dv(i2, j2)),
-            0.0,
-        );
+        let du = net((a - 1, b), |i, j| p.points[p.index(i + 1, j)] - p.points[p.index(i, j)]);
+        let dv = net((a, b - 1), |i, j| p.points[p.index(i, j + 1)] - p.points[p.index(i, j)]);
+        let cone = cross_product_cone(VectorNet::new((a - 1, b), &du), VectorNet::new((a, b - 1), &dv), 0.0);
         assert_eq!(cone, p.normal_coefficients([false; 4]).cone());
     }
 

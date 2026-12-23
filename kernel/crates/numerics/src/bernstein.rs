@@ -12,6 +12,7 @@ use std::ops::{Add, Mul, Sub};
 
 use crate::jet::JetScalar;
 use crate::linalg::Matrix;
+use crate::places::with_places;
 use crate::range::Range;
 use crate::vector::{Vec2, Vec3};
 
@@ -130,7 +131,7 @@ static BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE] = {
 /// ([`crate::Jet::times`]) asks for it per product with n and k known at compile time, where the lookup folds to a
 /// constant; called, it took 6 % of the evaluation of a guided loft.
 #[inline]
-pub fn binomial(n: usize, k: usize) -> f64 {
+pub const fn binomial(n: usize, k: usize) -> f64 {
     if n < BINOMIAL_TABLE_SIZE {
         return if k > n { 0.0 } else { BINOMIAL_TABLE[n][k] };
     }
@@ -139,16 +140,39 @@ pub fn binomial(n: usize, k: usize) -> f64 {
 
 /// The binomial coefficient n over k as the rounded product Π (n − i) / (i + 1), 0 for k > n: the general case of
 /// [`binomial`].
-fn binomial_product(n: usize, k: usize) -> f64 {
+const fn binomial_product(n: usize, k: usize) -> f64 {
     if k > n {
         return 0.0;
     }
-    let k = k.min(n - k);
+    let k = if k < n - k { k } else { n - k };
     let mut b = 1.0;
-    for i in 0..k {
+    let mut i = 0;
+    while i < k {
         b = b * (n - i) as f64 / (i + 1) as f64;
+        i += 1;
     }
     b.round()
+}
+
+/// The weight with which coefficient i of a Bernstein polynomial of degree p times coefficient j of one of degree q goes
+/// into coefficient i + j of the product, for `(p, i)` and `(q, j)`: binom(p, i) binom(q, j) / binom(p + q, i + j).
+///
+/// # Preconditions
+/// i ≤ p and j ≤ q.
+///
+/// # Cost
+/// Three lookups of binomials and a division; nothing where it is asked for in a constant.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::bernstein_pair_weight;
+///
+/// // (1 − x) · x is half of the middle polynomial 2 (1 − x) x of degree 2.
+/// assert_eq!(bernstein_pair_weight((1, 0), (1, 1)), 0.5);
+/// ```
+#[inline]
+pub const fn bernstein_pair_weight((p, i): (usize, usize), (q, j): (usize, usize)) -> f64 {
+    binomial(p, i) * binomial(q, j) / binomial(p + q, i + j)
 }
 
 /// The value at x and the derivative with respect to x of the polynomial with the Bernstein coefficients `c`, by de
@@ -159,16 +183,29 @@ fn binomial_product(n: usize, k: usize) -> f64 {
 /// `c` has 1 to [`BERNSTEIN_CAPACITY`] coefficients.
 ///
 /// # Cost
-/// O(n²) operations on the coefficients, a buffer of [`BERNSTEIN_CAPACITY`] coefficients on the stack, no allocation.
+/// O(n²) operations on the coefficients, a buffer of them on the stack ([`with_places`]), no allocation.
 pub fn bernstein_value_and_slope<P: VectorSpace>(c: &[P], x: f64) -> (P, P) {
     assert!(
         !c.is_empty() && c.len() <= BERNSTEIN_CAPACITY,
         "a polynomial in Bernstein form has 1 to {BERNSTEIN_CAPACITY} coefficients, got {}",
         c.len()
     );
-    let n = c.len() - 1;
-    let mut work = [P::ZERO; BERNSTEIN_CAPACITY];
-    work[..=n].copy_from_slice(c);
+    // A cubic and a quintic, nearly every polynomial there is: the same function with its length as a constant, for which
+    // the compiler unrolls the loops.
+    match c.len() {
+        4 => value_and_slope(4, c, x, &mut [P::ZERO; 4]),
+        6 => value_and_slope(6, c, x, &mut [P::ZERO; 6]),
+        length => with_places::<BERNSTEIN_CAPACITY, _, _>(length, P::ZERO, |work| value_and_slope(length, c, x, work)),
+    }
+}
+
+/// [`bernstein_value_and_slope`] of `length` coefficients in as many places `work`. Inlined at every call, for the calls
+/// whose length is a constant.
+#[inline(always)]
+fn value_and_slope<P: VectorSpace>(length: usize, c: &[P], x: f64, work: &mut [P]) -> (P, P) {
+    let n = length - 1;
+    let work = &mut work[..length];
+    work.copy_from_slice(&c[..length]);
     let mut slope = P::ZERO;
     for level in 1..=n {
         if level == n {
@@ -190,18 +227,46 @@ pub fn bernstein_value_and_slope<P: VectorSpace>(c: &[P], x: f64) -> (P, P) {
 /// # Cost
 /// O(n²) operations, no allocation.
 pub fn bernstein_split_left<P: VectorSpace>(c: &mut [P], x: f64) {
-    left_part(c, |a, b| a * (1.0 - x) + b * x);
+    left_part(c, 1, |a, b| a * (1.0 - x) + b * x);
 }
 
-/// Left coefficients by the given affine interpolation on each level.
-fn left_part<P: Copy>(c: &mut [P], interpolate: impl Fn(P, P) -> P) {
-    assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
-    let n = c.len() - 1;
+/// [`bernstein_split_left`] of `across` polynomials at once, coefficient i of polynomial j at i · `across` + j: the rows
+/// of a patch along its columns.
+///
+/// # Preconditions
+/// `across` ≥ 1; `c` is not empty and holds whole rows.
+///
+/// # Cost
+/// O(n² · `across`) operations, no allocation; a step runs along a row, side by side in the lanes of a vector where the
+/// platform has them.
+#[inline(always)]
+pub fn bernstein_split_rows_left<P: VectorSpace>(c: &mut [P], across: usize, x: f64) {
+    left_part(c, across, |a, b| a * (1.0 - x) + b * x);
+}
+
+/// Left coefficients by the given affine interpolation on each level, of `across` polynomials side by side.
+#[inline(always)]
+fn left_part<P: Copy>(c: &mut [P], across: usize, interpolate: impl Fn(P, P) -> P) {
+    let n = degree_of_rows(c, across);
     for level in 1..=n {
         for i in (level..=n).rev() {
-            c[i] = interpolate(c[i - 1], c[i]);
+            for k in i * across..(i + 1) * across {
+                c[k] = interpolate(c[k - across], c[k]);
+            }
         }
     }
+}
+
+/// The degree of the polynomials whose coefficients stand in `c` in rows of `across`.
+#[inline(always)]
+fn degree_of_rows<P>(c: &[P], across: usize) -> usize {
+    assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
+    assert!(
+        c.len().is_multiple_of(across),
+        "{} coefficients in rows of {across}",
+        c.len()
+    );
+    c.len() / across - 1
 }
 
 /// Replaces the Bernstein coefficients `c` over [0, 1] by those of the part [x, 1], by de Casteljau's algorithm in
@@ -214,16 +279,30 @@ fn left_part<P: Copy>(c: &mut [P], interpolate: impl Fn(P, P) -> P) {
 /// # Cost
 /// O(n²) operations, no allocation.
 pub fn bernstein_split_right<P: VectorSpace>(c: &mut [P], x: f64) {
-    right_part(c, |a, b| a * (1.0 - x) + b * x);
+    right_part(c, 1, |a, b| a * (1.0 - x) + b * x);
 }
 
-/// Right coefficients by the given affine interpolation on each level.
-fn right_part<P: Copy>(c: &mut [P], interpolate: impl Fn(P, P) -> P) {
-    assert!(!c.is_empty(), "a polynomial in Bernstein form has a coefficient");
-    let n = c.len() - 1;
+/// [`bernstein_split_right`] of `across` polynomials at once, as [`bernstein_split_rows_left`] splits them.
+///
+/// # Preconditions
+/// `across` ≥ 1; `c` is not empty and holds whole rows.
+///
+/// # Cost
+/// As [`bernstein_split_rows_left`].
+#[inline(always)]
+pub fn bernstein_split_rows_right<P: VectorSpace>(c: &mut [P], across: usize, x: f64) {
+    right_part(c, across, |a, b| a * (1.0 - x) + b * x);
+}
+
+/// Right coefficients by the given affine interpolation on each level, of `across` polynomials side by side.
+#[inline(always)]
+fn right_part<P: Copy>(c: &mut [P], across: usize, interpolate: impl Fn(P, P) -> P) {
+    let n = degree_of_rows(c, across);
     for level in 1..=n {
         for i in 0..=n - level {
-            c[i] = interpolate(c[i], c[i + 1]);
+            for k in i * across..(i + 1) * across {
+                c[k] = interpolate(c[k], c[k + across]);
+            }
         }
     }
 }
@@ -856,8 +935,8 @@ pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
             return BernsteinBound::Undecided(middle);
         }
         let (mut left, mut right) = (coefficients, coefficients);
-        left_part(&mut left[..n], half);
-        right_part(&mut right[..n], half);
+        left_part(&mut left[..n], 1, half);
+        right_part(&mut right[..n], 1, half);
         // The left part on top, so that the parts are visited from 0 to 1.
         stack[top] = (right, middle, b, depth + 1);
         stack[top + 1] = (left, a, middle, depth + 1);
@@ -1080,6 +1159,33 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rows_split_at_once_are_the_polynomials_split_alone_bit_for_bit() {
+        let bits = |c: &[f64]| c.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+        for (rows, across) in [(1, 1), (4, 1), (4, 4), (6, 6), (3, 5), (10, 2)] {
+            let c: Vec<f64> = (0..rows * across).map(|k| crate::math::sin(1.7 * k as f64)).collect();
+            for x in [0.0, 0.3, 1.0] {
+                let (mut left, mut right) = (c.clone(), c.clone());
+                bernstein_split_rows_left(&mut left, across, x);
+                bernstein_split_rows_right(&mut right, across, x);
+                for j in 0..across {
+                    let of = |c: &[f64]| -> Vec<f64> { (0..rows).map(|i| c[i * across + j]).collect() };
+                    let (mut alone_left, mut alone_right) = (of(&c), of(&c));
+                    bernstein_split_left(&mut alone_left, x);
+                    bernstein_split_right(&mut alone_right, x);
+                    assert_eq!(bits(&of(&left)), bits(&alone_left), "{rows} × {across} at {x}");
+                    assert_eq!(bits(&of(&right)), bits(&alone_right), "{rows} × {across} at {x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "5 coefficients in rows of 2")]
+    fn a_part_of_a_row_is_a_bug() {
+        bernstein_split_rows_left(&mut [0.0; 5], 2, 0.5);
     }
 
     #[test]

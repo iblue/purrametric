@@ -100,7 +100,7 @@ use pm_numerics::{
 };
 
 use crate::approximation::HigherDerivativeBounds;
-use crate::bernstein::{Coordinates, Patch, Segment, cross_product_cone, derivative_coefficient_ranges};
+use crate::bernstein::{Coordinates, Patch, Segment, VectorNet, cross_product_cone, derivative_coefficient_ranges};
 use crate::blend::{BallCurve, BallSize, BlendSection, BlendSupport, ContactPoint, SectionThroughError, SupportSide};
 use crate::circle::Circle;
 use crate::continued::ContinuedPieces;
@@ -3506,9 +3506,8 @@ impl BlendSurface {
             + along_size * net.point_rounding
             + up(NET_ROUNDINGS * f64::EPSILON / 2.0) * (along_size * across_size);
         cross_product_cone(
-            (PIECE_DEGREE - 1, ARC_DEGREE),
-            (PIECE_DEGREE, ARC_DEGREE),
-            |i1, j1, i2, j2| along[i1][j1].cross(across[i2][j2]),
+            VectorNet::new((PIECE_DEGREE - 1, ARC_DEGREE), along.as_flattened()),
+            VectorNet::new((PIECE_DEGREE, ARC_DEGREE), across.as_flattened()),
             noise.value(),
         )
     }

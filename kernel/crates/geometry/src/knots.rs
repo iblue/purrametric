@@ -10,7 +10,7 @@
 use std::cmp::Ordering;
 
 use pm_numerics::{
-    Comparison, Vec2, Vec3, VectorSpace, classify, compare_exact, compare_parameters, larger_exact,
+    Comparison, Vec2, Vec3, VectorSpace, classify, compare_exact, compare_parameters, count_at_most, larger_exact,
     parameter_resolution_at, part_bounds, same_parameter,
 };
 
@@ -901,11 +901,8 @@ impl KnotVector {
             return self.first_interval(first);
         }
         // Here knot(first) < t < knot(last + 1): the interval is the last knot at or below t, `first` and the knots
-        // between them that are at or below t, found by a binary search.
-        first
-            + self.knots[first + 1..=last].partition_point(|&knot| {
-                compare_exact(knot, t, "a parameter against a knot: the basis is continuous at it") != Ordering::Greater
-            })
+        // between them that are at or below t.
+        first + count_at_most(&self.knots[first + 1..=last], t)
     }
 
     /// The last interval of positive width at or before `last`: a periodic period may end with knots of

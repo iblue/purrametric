@@ -236,6 +236,42 @@ pub fn proven_sign(lower: f64, upper: f64) -> Ordering {
     }
 }
 
+/// How many of the numbers `ascending` are at most `x`, compared exactly: the place of a parameter among the knots of its
+/// own vector. The count of `partition_point` for the comparison ≤.
+///
+/// # Preconditions
+/// `ascending` does not fall and `x` is exactly comparable with its numbers; none of them is NaN.
+///
+/// # Cost
+/// Halves the numbers down to [`COUNTED`], then counts without a branch, side by side in the lanes of a vector where the
+/// platform has them: where a parameter falls is not to be guessed, and a wrong guess costs more than the count.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::count_at_most;
+///
+/// assert_eq!(count_at_most(&[0.0, 0.0, 1.0, 2.0], 1.0), 3);
+/// assert_eq!(count_at_most(&[0.0, 0.0, 1.0, 2.0], -1.0), 0);
+/// ```
+#[inline]
+pub fn count_at_most(ascending: &[f64], x: f64) -> usize {
+    let (mut below, mut rest) = (0, ascending);
+    while rest.len() > COUNTED {
+        let (low, high) = rest.split_at(rest.len() / 2);
+        if low[low.len() - 1] <= x {
+            below += low.len();
+            rest = high;
+        } else {
+            rest = low;
+        }
+    }
+    below + rest.iter().map(|&number| usize::from(number <= x)).sum::<usize>()
+}
+
+/// How many numbers [`count_at_most`] counts instead of halving them further: 32, eight steps of a vector of four, about
+/// as long as two halvings.
+const COUNTED: usize = 32;
+
 /// The smaller of `a` and `b`, compared exactly ([`compare_exact`]); `a` where they are equal. Instead of `f64::min`,
 /// with the reason why they are exactly comparable at the call.
 ///
@@ -967,5 +1003,20 @@ mod nearest_approach_tests {
         let sides = [Comparison::Within, Comparison::Greater, Comparison::Greater];
         let slopes = [Comparison::Within, Comparison::Within, Comparison::Greater];
         assert_eq!(nearest_approaches(&at, &sides, |i, _| slopes[i]), vec![false; 3]);
+    }
+
+    #[test]
+    fn the_count_of_the_numbers_at_most_x_is_that_of_the_partition() {
+        for length in [0, 1, 2, 31, 32, 33, 64, 65, 200] {
+            // Every number twice, so that ties lie on either side of every halving.
+            let ascending: Vec<f64> = (0..length).map(|i| (i / 2) as f64).collect();
+            for x in (-1..=length + 1).flat_map(|i| [i as f64 / 2.0, i as f64 / 2.0 + 0.25]) {
+                assert_eq!(
+                    count_at_most(&ascending, x),
+                    ascending.partition_point(|&number| number <= x),
+                    "{length} numbers, {x}"
+                );
+            }
+        }
     }
 }
