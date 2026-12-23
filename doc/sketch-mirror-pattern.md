@@ -102,6 +102,7 @@ Deleting an entity takes those of its points that no entity and no constraint us
 | `Sketch.NotOnEntity` | a point of the model on a line of the model within the linear resolution, but farther from it than the resolution a relation holds: it is neither held on the line nor off it |
 | `Sketch.Overconstrained`, `Sketch.NotConverged` | of the solve, as for every edit |
 | `Sketch.SourceOutside { object }` (new) | a source that is no entity of the sketch; the message says to convert it first |
+| `Sketch.AlreadyMirrored { line }` (new) | every source has its image about the line already, or is its own, with its relations: nothing would be made, and the user would see neither a change nor a reason |
 | `BadRequest` | no source |
 
 The edit applies as a whole or not at all: one source without an image refuses it.

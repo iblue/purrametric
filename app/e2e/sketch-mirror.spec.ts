@@ -309,14 +309,16 @@ test('entities are mirrored at a line of an earlier sketch, saved, opened and mi
     made.entities.map(({ geometry }) => geometry.type),
   );
   expect(opened.constraints).toHaveLength(made.constraints.length);
-  // Mirrored once more, every image is there already.
+  // Mirrored once more, every image is there already: the message says so, and there is nothing to undo.
   await choose(page, 'tool.select');
   await addToSelection(page, again, [31, 10]);
   await addToSelection(page, again, [17.5, -15]);
   await choose(page, 'tool.mirror');
   await clickAt(page, again, [5, 30]);
+  await expect(page.getByText('What is selected is mirrored at', { exact: false })).toBeVisible();
   expect((await openSketchView(page)).entities).toHaveLength(opened.entities.length);
-  expect((await snapshot(page)).notices).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('mirrored-already.png') });
+  await expect(page.getByRole('button', { name: 'Undo', exact: true }).first()).toBeDisabled();
 });
 
 test('an edge outside the sketch is no source: the message says to convert it', async ({ page, kernel }) => {

@@ -179,7 +179,7 @@ describe('MIRROR_TOOL', () => {
     expect(tool.draft(ANYWHERE, selected(CIRCLE))).toBeNull();
   });
 
-  it('leaves the selection where every image was there already, and stays with a refusal', () => {
+  it('leaves the selection where only relations were missing, and stays with a refusal', () => {
     expect(instantiate(MIRROR_TOOL).handle({ type: 'applied', created: [[13]] }, selected(LINE_2))).toEqual([
       { type: 'exitTool' },
     ]);

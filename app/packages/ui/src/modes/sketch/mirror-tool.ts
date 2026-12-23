@@ -149,7 +149,7 @@ export const MIRROR_TOOL: SketchTool<MirrorState> = {
         return {
           state: { line: null, done: true },
           effects: [
-            // Where every image was there already, the sources stay selected.
+            // Where only relations were missing, e.g. of a circle about the line, the sources stay selected.
             ...(images.length === 0 ? [] : [{ type: 'select', names: images, toggle: false } as const]),
             { type: 'exitTool' },
           ],

@@ -234,6 +234,7 @@ describe('the codes of the mirror of a sketch', () => {
     for (const locale of LOCALES) {
       const dictionary = DICTIONARIES[locale];
       expect(Object.hasOwn(dictionary, 'error.Sketch.NoImage')).toBe(true);
+      expect(Object.hasOwn(dictionary, 'error.Sketch.AlreadyMirrored')).toBe(true);
       expect(dictionary['error.Sketch.SourceOutside']).toContain(dictionary['command.convertEntities']);
     }
   });

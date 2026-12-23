@@ -362,8 +362,10 @@ fn what_lies_symmetric_about_the_axis_is_related_and_not_doubled() {
     // the ends of the axis itself and the middle of the arc need none.
     assert_eq!(held.len(), 4 + 3 + 1 + 2);
     assert!(!on(mid));
-    // Mirrored one by one it is the same.
-    for source in sources {
+    // Mirrored one by one it is the same; the axis itself has everything already.
+    let nothing = SketchError::AlreadyMirrored(before.entity(axis).name.clone());
+    assert_eq!(before.edit(&[mirror(&before, &[axis], axis)]).err(), Some(nothing));
+    for source in sources.into_iter().filter(|&source| source != axis) {
         let (_, one, names) = mirrored(&s, &[source], axis);
         assert_eq!(entities(&one, &names), Vec::new(), "{:?}", s.entity(source).name);
     }
@@ -403,9 +405,15 @@ fn mirrored_again_nothing_is_made_and_what_was_added_hangs_on_the_image_that_is_
     let c = point(&mut s, 30.0, 30.0);
     sources.push(circle(&mut s, c, 3.0));
     let (_, once, _) = mirrored(&s, &sources, axis);
-    let (_, twice, names) = mirrored(&once, &sources, axis);
-    assert_eq!(names, Vec::<Name>::new());
-    assert_eq!(once.content(), twice.content());
+    let nothing = SketchError::AlreadyMirrored(once.entity(axis).name.clone());
+    assert_eq!(once.edit(&[mirror(&once, &sources, axis)]).err(), Some(nothing.clone()));
+    // An entity that is its own image gets its relation, and has everything then.
+    let mut about = once.clone();
+    let on_axis = point(&mut about, 0.0, 50.0);
+    let round = circle(&mut about, on_axis, 4.0);
+    let (_, held, names) = mirrored(&about, &[round], axis);
+    assert_eq!((entities(&held, &names).len(), relations(&held, &names).len()), (0, 1));
+    assert_eq!(held.edit(&[mirror(&held, &[round], axis)]).err(), Some(nothing));
     // A line from a corner and one from the middle of the arc, mirrored alone.
     let mut more = once.clone();
     let far = point(&mut more, 33.0, -20.0);

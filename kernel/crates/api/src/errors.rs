@@ -1479,6 +1479,9 @@ impl Coded for SketchError {
             SketchError::SourceOutside(name) => {
                 data.segment("SourceOutside").objects([name]);
             }
+            SketchError::AlreadyMirrored(name) => {
+                data.segment("AlreadyMirrored").objects([name]);
+            }
             SketchError::NotOnFaces(name) => {
                 data.segment("NotOnFaces").objects([name]);
             }

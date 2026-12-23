@@ -2641,6 +2641,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     '{o0} hat kein Spiegelbild: Ein Text liefe rückwärts, und eine feste Kurve ist nicht durch Punkte der Skizze bestimmt. Das Element aus der Auswahl nehmen.',
   'error.Sketch.SourceOutside':
     '{o0} gehört nicht zur Skizze. Das Objekt zuerst mit „Elemente übernehmen“ in die Skizze holen, dann spiegeln.',
+  'error.Sketch.AlreadyMirrored': 'Die Auswahl ist an {o0} bereits gespiegelt.',
   'error.Sketch.NotOnFaces': '{o0} liegt nicht auf den Flächen der Skizze. Nur übernehmen, was auf ihnen liegt.',
   'error.Sketch.OverlapsItself':
     '{o0} liegt auf den Flächen über sich selbst: Es läuft um sie herum und auf seinem eigenen Anfang weiter. Es kürzer als einmal herum machen.',

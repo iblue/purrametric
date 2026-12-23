@@ -131,6 +131,9 @@ pub enum SketchError {
     /// `Mirror`: a source is no object of the sketch but one of the model before it, which has to be taken into the
     /// sketch first (Convert). The object.
     SourceOutside(Name),
+    /// `Mirror`: every source has its image about the line already, or is its own, with every relation this takes: there
+    /// is nothing to make. The line.
+    AlreadyMirrored(Name),
     /// The derivation is held: it has no sources to derive from again, so what it does cannot change. The derivation.
     Held(Name),
 }

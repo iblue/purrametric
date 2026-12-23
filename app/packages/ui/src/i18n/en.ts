@@ -2507,6 +2507,7 @@ export const en = {
     '{o0} has no mirror image: a text would run backwards, and a fixed curve is not defined by points of the sketch. Take it out of the selection.',
   'error.Sketch.SourceOutside':
     '{o0} does not belong to the sketch. Take it into the sketch with Convert entities first, then mirror it.',
+  'error.Sketch.AlreadyMirrored': 'What is selected is mirrored at {o0} already.',
   'error.Sketch.NotOnFaces': '{o0} does not lie on the faces of the sketch. Convert only what lies on them.',
   'error.Sketch.OverlapsItself':
     '{o0} lies over itself on the faces: it runs around them and on along its own start. Make it shorter than once around.',
