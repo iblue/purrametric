@@ -67,13 +67,11 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 1010,
+        "CurveEvaluations": 938,
         "CurveSurfaceIntersections": 48,
-        "Fits": 8,
-        "MatrixRounds": 32,
         "Projections": 46,
         "RootSteps": 50,
-        "SurfaceEvaluations": 592
+        "SurfaceEvaluations": 528
       }
     },
     {

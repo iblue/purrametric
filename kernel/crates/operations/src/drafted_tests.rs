@@ -240,6 +240,278 @@ fn a_loop_that_closes_in_a_point_ends_at_its_apex() {
     assert_eq!(faces, 4);
 }
 
+/// The arc about `centre` of radius `r` from the one angle to the other, whichever is larger.
+fn arc(centre: Vec3, r: f64, (from, to): (f64, f64), n: u32) -> ProfileSegment {
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    let (t0, t1, direction) = if from < to {
+        (from, to, Direction::Along)
+    } else {
+        (to, from, Direction::Against)
+    };
+    ProfileSegment {
+        curve: Curve::Circle(Circle::new(frame, r)),
+        t0,
+        t1,
+        direction,
+        name: entity(n),
+    }
+}
+
+/// The rectangle of the sides `w` and `d` about the origin with corners of the radius `r`, joined tangentially.
+fn rounded_rectangle(w: f64, d: f64, r: f64) -> ProfileLoop {
+    let (x, y) = (w / 2.0 - r, d / 2.0 - r);
+    let centres = [(x, y), (-x, y), (-x, -y), (x, -y)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let on = |k: usize, quarter: usize| {
+        let (sin, cos) = sin_cos(FRAC_PI_2 * quarter as f64);
+        centres[k % 4] + Vec3::new(cos, sin, 0.0) * r
+    };
+    let mut segments = Vec::new();
+    let mut corners = Vec::new();
+    for (k, &centre) in centres.iter().enumerate() {
+        let start = FRAC_PI_2 * k as f64;
+        corners.push(on(k, k));
+        segments.push(arc(centre, r, (start, start + FRAC_PI_2), 2 * k as u32 + 1));
+        corners.push(on(k, k + 1));
+        segments.push(segment(on(k, k + 1), on(k + 1, k + 1), 2 * k as u32 + 2));
+    }
+    ProfileLoop { segments, corners }
+}
+
+/// The area of [`rounded_rectangle`] whose boundary has moved inward by `m`: up to `r` a rounded rectangle, then sharp.
+fn area_moved_inward(w: f64, d: f64, r: f64, m: f64) -> f64 {
+    let left = if m < r { r - m } else { 0.0 };
+    (w - 2.0 * m) * (d - 2.0 * m) - (4.0 - PI) * left * left
+}
+
+#[test]
+fn round_corners_that_vanish_on_the_way_go_on_as_sharp_ones() {
+    // Every side moves inward by half the height: the arcs of radius 3 vanish at the height 6, and the end is a sharp
+    // rectangle. Four sides, four cones up to their apexes, two caps.
+    let (w, d, r) = (20.0, 14.0, 3.0);
+    for height in [10.0, -10.0] {
+        let (volume, faces, world) = drafted(&[rounded_rectangle(w, d, r)], height, -0.5).expect("sharp at the end");
+        let area = |s: f64| area_moved_inward(w, d, r, 0.5 * s);
+        assert_volume(volume, integrated(area, 6.0) + integrated(|s| area(6.0 + s), 4.0));
+        assert_eq!((faces, cones_and_conics(&world)), (10, (4, 0)));
+        let apexes = world.vertices().iter().filter(|(_, v)| {
+            let p = v.point();
+            p.z.abs() > 5.9 && p.z.abs() < 6.1 && (p.x.abs() - 7.0).abs() < 1e-9 && (p.y.abs() - 4.0).abs() < 1e-9
+        });
+        assert_eq!(apexes.count(), 4, "each arc shrinks to its centre");
+    }
+}
+
+#[test]
+fn round_corners_that_vanish_at_the_end_leave_a_sharp_cap() {
+    let (w, d, r) = (20.0, 14.0, 3.0);
+    let (volume, faces, world) = drafted(&[rounded_rectangle(w, d, r)], 6.0, -0.5).expect("sharp at the end");
+    assert_volume(volume, integrated(|s| area_moved_inward(w, d, r, 0.5 * s), 6.0));
+    assert_eq!((faces, cones_and_conics(&world).0), (10, 4));
+    let at_end = world
+        .vertices()
+        .iter()
+        .filter(|(_, v)| (v.point().z - 6.0).abs() < 1e-9);
+    assert_eq!(at_end.count(), 4, "one vertex per corner of the cap");
+}
+
+#[test]
+fn a_rounded_square_closes_in_the_apex_of_the_pyramid_of_its_sides() {
+    // The arcs vanish at the height 4, the square of the sides closes at the height 10.
+    let (w, r) = (10.0, 2.0);
+    let (volume, faces, _) = drafted(&[rounded_rectangle(w, w, r)], 15.0, -0.5).expect("a pyramid");
+    let area = |s: f64| area_moved_inward(w, w, r, 0.5 * s);
+    assert_volume(volume, integrated(area, 4.0) + integrated(|s| area(4.0 + s), 6.0));
+    assert_eq!(faces, 9, "the profile, four sides and four cones, no cap at the end");
+}
+
+#[test]
+fn the_round_corners_of_a_hole_vanish_where_the_face_grows() {
+    let corners = [(-15.0, -12.0), (15.0, -12.0), (15.0, 12.0), (-15.0, 12.0)];
+    let outer = polygon(&corners.map(|(x, y)| Vec3::new(x, y, 0.0)));
+    let mut hole = rounded_rectangle(20.0, 14.0, 3.0);
+    hole.segments.reverse();
+    for segment in &mut hole.segments {
+        segment.direction = segment.direction.reversed();
+    }
+    hole.corners[1..].reverse();
+    let (volume, faces, _) = drafted(&[outer, hole], 10.0, 0.5).expect("a sharp hole at the end");
+    let around = |s: f64| (30.0 + s) * (24.0 + s);
+    let inside = |s: f64| area_moved_inward(20.0, 14.0, 3.0, 0.5 * s);
+    let exact = integrated(around, 10.0) - integrated(inside, 6.0) - integrated(|s| inside(6.0 + s), 4.0);
+    assert_volume(volume, exact);
+    assert_eq!(faces, 14);
+}
+
+#[test]
+fn a_short_side_of_a_polygon_vanishes_and_its_neighbours_meet() {
+    // A rectangle with one corner cut off at 45°: the cut is √2 long and loses 2·(√2 − 1) of its length per unit the
+    // sides move, as the turn at each of its ends is 45°.
+    let points = [(0.0, 0.0), (12.0, 0.0), (12.0, 7.0), (11.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let (height, taper) = (8.0, 0.25);
+    let vanishes = sqrt(2.0) / (2.0 * (sqrt(2.0) - 1.0)) / taper;
+    let (volume, faces, world) = drafted(&[polygon(&points)], height, -taper).expect("four corners at the end");
+    let area = |s: f64| {
+        let m = taper * s;
+        let cut = 1.0 - (2.0 - sqrt(2.0)) * m;
+        let cut = if cut > 0.0 { cut } else { 0.0 };
+        (12.0 - 2.0 * m) * (8.0 - 2.0 * m) - 0.5 * cut * cut
+    };
+    let exact = integrated(area, vanishes) + integrated(|s| area(vanishes + s), height - vanishes);
+    assert_volume(volume, exact);
+    assert_eq!(faces, 7);
+    let at_end = world
+        .vertices()
+        .iter()
+        .filter(|(_, v)| (v.point().z - height).abs() < 1e-9);
+    assert_eq!(at_end.count(), 4);
+}
+
+#[test]
+fn a_tooth_worn_off_a_wall_leaves_the_wall_as_it_was() {
+    // A block of 30 × 20 with a tooth on its upper side, 4 wide at the foot and 2 high, its flanks at 60°. While the
+    // sides move by m, the tooth keeps its height and its angles and loses 2·m·tan 30° of its width: first its top
+    // vanishes, then its flanks do in one point, and the two parts of the wall go on as one line.
+    let (foot, high, angle) = (4.0, 2.0, 60.0_f64.to_radians());
+    let half_top = foot / 2.0 - high / tan(angle);
+    let points = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 20.0),
+        (15.0 + foot / 2.0, 20.0),
+        (15.0 + half_top, 20.0 + high),
+        (15.0 - half_top, 20.0 + high),
+        (15.0 - foot / 2.0, 20.0),
+        (0.0, 20.0),
+    ]
+    .map(|(x, y)| Vec3::new(x, y, 0.0));
+    let (height, taper) = (10.0, 0.5);
+    let loss = 2.0 * tan(angle / 2.0);
+    let pointed = 2.0 * half_top / loss / taper;
+    let gone = foot / loss / taper;
+    let (volume, faces, world) = drafted(&[polygon(&points)], height, -taper).expect("a block at the end");
+    let block = |s: f64| (30.0 - 2.0 * taper * s) * (20.0 - 2.0 * taper * s);
+    let width = |s: f64| foot - loss * taper * s;
+    let blunt = integrated(|s| (width(s) - high / tan(angle)) * high, pointed);
+    let sharp = integrated(
+        |s| width(pointed + s) * width(pointed + s) * tan(angle) / 4.0,
+        gone - pointed,
+    );
+    assert_volume(volume, integrated(block, height) + blunt + sharp);
+    assert_eq!(faces, 10);
+    let smooth = world.edges().iter().filter(|(_, e)| e.is_smooth()).count();
+    assert_eq!(smooth, 1, "the two parts of the wall lie on one plane above the tooth");
+}
+
+#[test]
+fn a_round_tip_between_two_hollows_becomes_a_sharp_one() {
+    // A bump on a block of 20 × 12: two hollows of radius 3, tangential to the upper side, and a tip of radius 1 between
+    // them. The tip vanishes in its centre when the sides have moved by 1, and the hollows go on in a sharp corner.
+    let (hollow, tip) = (3.0, 1.0);
+    let (sin, cos) = sin_cos(30.0_f64.to_radians());
+    let (x, y) = ((hollow + tip) * cos, hollow - (hollow + tip) * sin);
+    let deg = |a: f64| a.to_radians();
+    let corners = vec![
+        Vec3::new(-10.0, -12.0, 0.0),
+        Vec3::new(10.0, -12.0, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(x, 0.0, 0.0),
+        Vec3::new(tip * cos, y + tip * sin, 0.0),
+        Vec3::new(-tip * cos, y + tip * sin, 0.0),
+        Vec3::new(-x, 0.0, 0.0),
+        Vec3::new(-10.0, 0.0, 0.0),
+    ];
+    let segments = vec![
+        segment(corners[0], corners[1], 1),
+        segment(corners[1], corners[2], 2),
+        segment(corners[2], corners[3], 3),
+        arc(Vec3::new(x, hollow, 0.0), hollow, (deg(270.0), deg(210.0)), 4),
+        arc(Vec3::new(0.0, y, 0.0), tip, (deg(30.0), deg(150.0)), 5),
+        arc(Vec3::new(-x, hollow, 0.0), hollow, (deg(330.0), deg(270.0)), 6),
+        segment(corners[6], corners[7], 7),
+        segment(corners[7], corners[0], 8),
+    ];
+    let (height, taper) = (6.0, 0.5);
+    let (volume, faces, world) =
+        drafted(&[ProfileLoop { segments, corners }], height, -taper).expect("a sharp tip at the end");
+    let block = |m: f64| (20.0 - 2.0 * m) * (12.0 - 2.0 * m);
+    // Half of the bump above the moved upper side: up to the lines between the centres, without the sector of the
+    // hollow and with that of the tip; then below the hollow alone.
+    let round =
+        |m: f64| x * (y + hollow + 2.0 * m) / 2.0 + PI / 6.0 * ((tip - m) * (tip - m) - (hollow + m) * (hollow + m));
+    let sharp = |m: f64| {
+        let r = hollow + m;
+        let leg = sqrt(r * r - x * x);
+        x * (hollow + m) - 0.5 * (x * leg + r * r * (FRAC_PI_2 - acos(x / r)))
+    };
+    let vanishes = tip / taper;
+    let exact = integrated(|s| block(taper * s), height)
+        + 2.0 * integrated(|s| round(taper * s), vanishes)
+        + 2.0 * integrated(|s| sharp(taper * (vanishes + s)), height - vanishes);
+    assert_volume(volume, exact);
+    assert_eq!((faces, cones_and_conics(&world)), (10, (3, 1)));
+}
+
+#[test]
+fn a_band_whose_round_ends_vanish_ends_in_a_ridge_and_fails() {
+    // A quarter of a ring from 9 to 11 with half circles at its ends: they shrink to their centres when the sides have
+    // moved by 1, where the inner and the outer arc lie on each other.
+    let at = |r: f64, x: f64, y: f64| Vec3::new(x * r, y * r, 0.0);
+    let band = ProfileLoop {
+        corners: vec![
+            at(11.0, 1.0, 0.0),
+            at(11.0, 0.0, 1.0),
+            at(9.0, 0.0, 1.0),
+            at(9.0, 1.0, 0.0),
+        ],
+        segments: vec![
+            arc(Vec3::ZERO, 11.0, (0.0, FRAC_PI_2), 1),
+            arc(at(10.0, 0.0, 1.0), 1.0, (FRAC_PI_2, 3.0 * FRAC_PI_2), 2),
+            arc(Vec3::ZERO, 9.0, (FRAC_PI_2, 0.0), 3),
+            arc(at(10.0, 1.0, 0.0), 1.0, (PI, TAU), 4),
+        ],
+    };
+    assert!(
+        drafted(std::slice::from_ref(&band), 1.0, -0.5).is_ok(),
+        "open at the end"
+    );
+    let result = drafted(&[band], 3.0, -0.5);
+    assert!(
+        matches!(result, Err(SweepError::DraftCollapses(_))),
+        "{:?}",
+        result.map(|(volume, faces, _)| (volume, faces))
+    );
+}
+
+#[test]
+fn a_loop_cut_in_two_on_the_way_fails_although_one_part_is_gone_at_the_end() {
+    // A block of 20 × 12 and one of 4 × 4 joined by a neck 1 wide: the neck closes when the sides have moved by 0.5, the
+    // small block is gone at 2, the large one stays.
+    let points = [
+        (0.0, 0.0),
+        (20.0, 0.0),
+        (20.0, 5.5),
+        (26.0, 5.5),
+        (26.0, 4.0),
+        (30.0, 4.0),
+        (30.0, 8.0),
+        (26.0, 8.0),
+        (26.0, 6.5),
+        (20.0, 6.5),
+        (20.0, 12.0),
+        (0.0, 12.0),
+    ]
+    .map(|(x, y)| Vec3::new(x, y, 0.0));
+    let result = drafted(&[polygon(&points)], 3.0, -1.0);
+    assert!(
+        matches!(
+            result,
+            Err(SweepError::DraftCrosses(..) | SweepError::DraftCollapses(_))
+        ),
+        "{:?}",
+        result.map(|(volume, faces, _)| (volume, faces))
+    );
+}
+
 #[test]
 fn a_draft_that_moves_an_edge_or_a_corner_to_nothing_fails_with_the_edge() {
     // A rectangle 2 × 4 moved inward by 1 at the height 2: its short sides vanish where a ridge remains.

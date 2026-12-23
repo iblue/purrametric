@@ -145,9 +145,9 @@ pub enum SweepError {
     /// edges off the axis: the sheets they sweep would touch in that point alone. A solid holds there, because its caps
     /// close it around the point.
     TouchesAxis(EdgeId, EdgeId),
-    /// A drafted extrusion moves this edge of the profile to nothing before the end, or backwards: a line between two
-    /// corners or an arc no longer than the minimum size, a circle shrunk to its centre, or a corner after this edge
-    /// whose two moved edges stop crossing.
+    /// A drafted extrusion moves this edge of the profile to nothing before the end, or backwards, and its neighbours
+    /// cannot go on without it: a line or an arc no longer than the minimum size, edges that vanish in a ridge, or a
+    /// corner after this edge whose two moved edges stop crossing.
     DraftCollapses(EdgeId),
     /// A drafted extrusion moves these two edges of the profile onto each other: at the end their moved copies meet
     /// elsewhere than at a corner between them.

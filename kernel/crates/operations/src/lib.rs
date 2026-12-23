@@ -501,8 +501,9 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`SweepError::TooShort`] as for the straight extrusion; [`SweepError::Unsupported`] for an edge that is neither
     /// a line nor a circle (a drafted surface over an ellipse or a spline has no type of the geometry yet);
-    /// [`SweepError::DraftCollapses`] where the draft moves an edge to nothing before the end, other than in a loop that
-    /// closes in a point; [`SweepError::DraftCrosses`] where it moves two edges onto each other, also where an outer
+    /// [`SweepError::DraftCollapses`] where the draft moves an edge to nothing before the end, other than one whose
+    /// neighbours go on in a corner of their own (a line, an arc between tangential joins) or a loop that closes in a
+    /// point; [`SweepError::DraftCrosses`] where it moves two edges onto each other, also where an outer
     /// loop closes around a hole. The world is unchanged after an error.
     ///
     /// # Cost

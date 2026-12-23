@@ -564,14 +564,14 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
 /// - `face`: the face of the profile.
 /// - `surface`: the plane of the profile, moved where the cap lies.
 /// - `copy`: the lane of the cap for a lane of the profile (its edge, direction and curve in the parameter plane);
-///   none for the lanes of a loop that has no copy at the cap (a loop that closes before the end of a drafted
-///   extrusion), which the cap leaves out.
+///   none for a lane that has no copy at the cap (an edge that vanishes before the end of a drafted extrusion), which
+///   its loop leaves out; a loop without lanes is no loop of the cap.
 /// - `reversed`: the cap faces the other way than the profile.
 /// - `name`: the name of the cap.
 ///
 /// # Preconditions
-/// `copy` gives a lane for every lane of a loop of the cap, in its direction, on an edge of the result; at least one
-/// loop has a copy.
+/// The lanes `copy` gives for the lanes of a loop, each in its direction and on an edge of the result, follow each other
+/// in a loop; at least one lane has a copy.
 ///
 /// # Cost
 /// O(lanes of the profile), a clone of every curve in the parameter plane.
@@ -588,9 +588,9 @@ pub(crate) fn add_cap(
         .loops
         .iter()
         .filter_map(|lanes| {
-            let lanes = lanes
+            let lanes: Vec<LaneSpec> = lanes
                 .iter()
-                .map(|&l| {
+                .filter_map(|&l| {
                     let lane = world.lane(l);
                     copy(LaneSpec {
                         edge: lane.edge().id(),
@@ -598,9 +598,10 @@ pub(crate) fn add_cap(
                         pcurve: lane.pcurve().clone(),
                     })
                 })
-                .collect::<Option<Vec<LaneSpec>>>()?;
+                .collect();
             let copy = LoopSpec { lanes };
-            Some(if reversed { copy.reversed() } else { copy })
+            let is_closed = copy.lanes.is_empty();
+            (!is_closed).then(|| if reversed { copy.reversed() } else { copy })
         })
         .collect();
     assert!(!loops.is_empty(), "a cap has at least one loop");

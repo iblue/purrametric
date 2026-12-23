@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A plate of 90 x 60 with corners of the radius 10, extruded by 40 with a draft of 24 degrees inward: the round corners shrink to nothing at 22.46, and from there the sides meet in sharp corners."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 125417.94971984948
+area = 16445.539636348167
+centroid = [0.0, 0.00000000000000019114540893005821, 15.742506789723624]

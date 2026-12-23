@@ -57,7 +57,7 @@ From this the surfaces and edges follow, without a further rule:
 
 The corner at the end is the point at which the side edge meets the plane at the end. It is unique, because the side edge stays on the same branch on which it starts at the vertex: for line–arc the corner at every height is a root of a quadratic equation, for arc–arc one of the two intersection points of two circles; the branch is fixed by the sign at the vertex and stays so as long as the discriminant is positive over [0, H]. The discriminant is quadratic in h, its minimum over the interval has a closed form.
 
-**Checked at the end.** Between start and end every quantity runs such that a valid end means a valid body: the length of a line between two corners and the radius of a circle are linear in h, so positive between two positive values; a corner exists throughout if the discriminant is positive over the whole interval; a boundary that overlaps at one place continues to overlap, because all edges move at the same speed in the same direction relative to the region. An ellipse or a spline is checked over the whole height instead: its swept ruling is proven regular over the side face (the proof every sweep surface has), else its moved copy reaches a centre of its curvature on the way and folds.
+**Checked at the end** and at every height where edges vanish (below). Between two of these every quantity runs such that a valid upper end means a valid body: the length of a line between two corners and the radius of a circle are linear in h, so positive between two positive values; a corner exists throughout if the discriminant is positive over the whole interval; a boundary that overlaps at one place continues to overlap, because all edges move at the same speed in the same direction relative to the region. An ellipse or a spline is checked over the whole height instead: its swept ruling is proven regular over the side face (the proof every sweep surface has), else its moved copy reaches a centre of its curvature on the way and folds.
 
 **A loop that closes.** A loop ends where the moved loop no longer encloses an area; its side faces meet in what remains of it. Shown by the references: a square of 10 inward at 12° over 25 becomes a double pyramid (00166866: 8 planar faces, apexes at ±5/tan 12°), a hole that closes up with a draft outward ends as a cone apex in the material (00324043).
 
@@ -65,8 +65,22 @@ The corner at the end is the point at which the side edge meets the plane at the
 |---|---|---|
 | a point | a circle alone that shrinks to its center | cone up to the apex (pole of the surface), without an edge at the end |
 | a point | lines whose corners all meet where the first edge vanishes (square, equilateral triangle, every tangential polygon) | pyramid: every side face a triangle, the side edges run together in one vertex |
-| a ridge | lines of which two opposite ones coincide (rectangle) | not built: `DraftCollapses` |
-| an edge vanishes alone, the loop remains | lines or arcs | not built: `DraftCollapses` (an earlier event of the straight skeleton) |
+| a point | arcs at the corners of such lines (a rounded square) | the arcs vanish first (below), then the pyramid of the lines that stay |
+| a ridge | lines of which two opposite ones coincide (rectangle, also a rounded one) | not built: `DraftCollapses` |
+
+**An edge that vanishes while the loop remains.** The boundary travels up as a front. Where one of its edges shrinks to nothing, its side face ends in a point, and from there on its two neighbours meet in a corner of their own, by the same rule as at a vertex of the profile. A plate with round corners therefore gets sharp ones above the height at which the radius is used up: each cone ends in its apex, and the side edge between the two planes starts there. The way of a loop is cut at the heights where edges vanish, in their order from the start up:
+
+| Edge | Beside it | Vanishes | Then |
+|---|---|---|---|
+| line | two corners that move straight | where its length, linear in h, reaches 0 | its neighbours meet in a new corner |
+| arc | tangential at both ends | where its radius, linear in h, reaches 0, as a whole in its center | its neighbours meet in a new corner |
+| several edges side by side | | at the same height in one point | the edges beside them meet in a new corner; where they lie on one line (a tooth worn off a straight wall), the side edge there is smooth |
+| several edges side by side | | at the same height in different points | not built: `DraftCollapses` |
+| arc | a sharp corner | where the corner has used it up, at a height without a closed form | not built: `DraftCollapses` |
+| line | a corner that bends (a conic) | at a height without a closed form | not built: `DraftCollapses` |
+| arc | tangential, its neighbours running against each other (a slot) | where the two lines reach each other | not built: `DraftCollapses` (a ridge) |
+
+At every such height the front is checked against itself like the profile at the end: a front that is cut in two there loses one of its parts later on, and the end alone would not show it. A height where edges vanish keeps the minimum size from the start, from the end and from the next such height.
 
 A hole that closes is missing in the cap at the end. An outer loop that closes ends the body: there is no cap at the end. An outer loop closes only where the area shrinks (draft inward); every hole then grows into it before it closes (`DraftCrosses`). Which loop lies outside therefore follows from the direction: with a draft inward only an outer loop closes, outward only a hole.
 
@@ -93,7 +107,7 @@ A surface (sheets from contours) has no draft: an open contour has no outside an
 | an edge that is neither a line, a circle, an ellipse nor a spline (a curve on a surface), or whose swept ruling is not built (a spline that leaves the plane of the profile) | `SweepError::Unsupported(edge)`, the same code as for an edge that cannot be revolved: there is no surface for it |
 | a vertex beside an ellipse or a spline that is not tangential | `SweepError::Unsupported(edge)` with the ellipse or the spline: its side edge has no construction yet |
 | an ellipse or a spline whose swept ruling is not proven regular up to the end: its moved copy reaches a centre of its curvature, where it would reverse | `SweepError::DraftCollapses(edge)` |
-| an edge shrinks to nothing by the end or reverses (line between two corners, arc) without the loop closing in a point, or two neighboring moved edges no longer meet | `SweepError::DraftCollapses(edge)` |
+| an edge shrinks to nothing by the end or reverses in a way the table of the edges that vanish (section 2) does not build, or two neighboring moved edges no longer meet | `SweepError::DraftCollapses(edge)` |
 | an outer loop closes while a hole grows into it | `SweepError::DraftCrosses(edge, edge)` |
 | the moved profile at the end crosses itself or another loop | `SweepError::DraftCrosses(edge, edge)` |
 
@@ -178,7 +192,7 @@ The errors are those of the end without an offset, referred to the moved object:
 - **Direction in the UI**: the page selects an edge, a line or a circle of a sketch, a face or a plane; only the translator sets a sketch as the direction (the 3D view does not offer sketches for selection).
 - **Oblique groups that still fail**: 00324564 (cut through all on two sides along the oblique direction: `Check.EdgeTooShort`), 00056282 (now fails earlier at an extrude up to a plane in the plane of the sketch, `EndPlaneNotAhead` with −1.5 · 10⁻¹⁴), 00908503 (`Timeout` after the oblique extrude).
 
-- **A loop that closes in a ridge, and edges that vanish individually.** The rule (section 2, "A loop that closes") is built where a point remains. In CADFS a rectangle ends as a hip roof with a ridge; edges that vanish individually before closing are the earlier events of the straight skeleton of the profile. Both fail cleanly with `DraftCollapses`.
+- **A loop that closes in a ridge, and edges that vanish at a height without a closed form.** The rule (section 2, "A loop that closes") is built where a point remains. In CADFS a rectangle ends as a hip roof with a ridge. An arc beside a sharp corner and a line beside a corner that bends vanish where a conic meets a line or another conic. Both fail cleanly with `DraftCollapses`.
 - **Through All with draft inward** reaches up to the diagonal of the box of the bodies; a draft inward closes the profile there earlier than necessary. Shortening the reach of a side through all to the far side of the box along the side would be a rule for all extrudes through all.
 - From: Surface/Face/Plane and From: Vertex (start plane at an object) are not built; four parts of the library need them (second direction up to an object on the side of the first).
 - **Draft over ellipses and splines** is built where such a curve is alone in its loop or joins its neighbours tangentially (section 2). A sharp corner beside one needs as its side edge the curve in which the swept ruling meets the surface of the neighbour, an intersection without a closed form whose existence over the height (the two moved edges keep crossing) is to be proven as the discriminant proves it for the conics; until then `Unsupported`. No part of the corpus of the earlier application has one.
