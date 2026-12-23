@@ -10,8 +10,8 @@ use pm_geometry::{
     SectionProfile, SectionRejection, SectionSolution, SectionStop,
 };
 use pm_numerics::{
-    Box2, Comparison, Placement, Range, TracedPolyline, VectorSpace, compare_exact, compare_parameters, larger_exact,
-    largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
+    Box2, Comparison, Placement, Range, TracedPolyline, Vec3, VectorSpace, compare_exact, compare_parameters,
+    larger_exact, largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
@@ -442,13 +442,19 @@ impl Build<'_> {
         self.contact_residual(p, s, None)
     }
 
-    /// Distances of the two springs from their targets. For a regular
-    /// roll with a prescribed rate also include the distance of each
-    /// exact radius vector from the fitted normal line.
+    /// Distances of the two springs from their targets: of the point carried on the support from the exact one on the
+    /// support itself ([`Self::contact_on_support`]), and of that on the fitted circle from the exact contact point of
+    /// the ball. For a regular roll with a prescribed rate also include the distance of each exact radius vector from
+    /// the fitted normal line.
+    ///
+    /// On a blend with an end where its supports become tangent the part both sides have in common counts times the
+    /// opening of the supports ([`Self::slide_weight`]): a cross section that slides along the supports by δ leaves them
+    /// by δ times their opening. Beside that end the opening closes to 0, and with it goes what the equations of the
+    /// cross section tell about its place along the supports.
     fn contact_residual(&self, p: &SectionPoint, s: &SectionSolution, rate: Option<SectionPoint>) -> [f64; 2] {
-        std::array::from_fn(|side| {
+        let evaluated = |side: usize| {
             let place = if side == 0 { p.left } else { p.right };
-            let evaluated = match self.definition.support_at(side) {
+            match self.definition.support_at(side) {
                 BlendSupport::Curve(curve) => curve.window(s.x[2 * side]).holds(place.x) == Placement::Within,
                 // A support by a surface has no point beyond the ends of its data ([`Surface::held_at_ends`]).
                 BlendSupport::Surface(surface, _) => {
@@ -457,22 +463,60 @@ impl Build<'_> {
                         && Range::new(held.min.x, held.max.x).holds(place.x) == Placement::Within
                         && Range::new(held.min.y, held.max.y).holds(place.y) == Placement::Within
                 }
-            };
-            if !evaluated {
-                return f64::INFINITY;
             }
-            let (carried, on_circle) = self.definition.carried_contact(p, side);
-            let exact = s.contacts[side];
+        };
+        let contacts = [0, 1].map(|side| evaluated(side).then(|| self.definition.carried_contact(p, side)));
+        let supported = [0, 1].map(|side| self.contact_on_support(s, side));
+        let slide = match contacts {
+            [Some((left, _)), Some((right, _))] => self.slide_weight(s).map(|weight| {
+                let common = (left.position - supported[0]) + (right.position - supported[1]);
+                (common * 0.5, weight)
+            }),
+            _ => None,
+        };
+        std::array::from_fn(|side| {
+            let Some((carried, on_circle)) = &contacts[side] else {
+                return f64::INFINITY;
+            };
+            let (exact, on_support) = (s.contacts[side], supported[side]);
+            let farther = |slid: Vec3| {
+                larger_exact(
+                    carried.position.dist(on_support + slid),
+                    on_circle.dist(exact + slid),
+                    "the farther of two points; a tie changes nothing",
+                )
+            };
+            let plain = farther(Vec3::ZERO);
+            let distance = slide.map_or(plain, |(common, weight)| {
+                smaller_exact(
+                    farther(common) + common.length() * weight,
+                    plain,
+                    "two bounds on one displacement; a tie changes nothing",
+                )
+            });
             let tilt = rate.map_or(0.0, |d| {
                 p.fitted_normal(&d, self.definition.profile(), carried.v)
                     .map_or(f64::INFINITY, |n| n.cross(exact - s.ball).length())
             });
-            largest_exact(
-                [carried.position.dist(exact), on_circle.dist(exact)],
+            larger_exact(
+                distance,
                 tilt,
                 "upper bound on the displacement at the contact, the same at a tie",
             )
         })
+    }
+
+    /// What a cross section beside the solution `s` leaves its supports by, per length it slides along them: the
+    /// opening of the supports there. Asked only on a blend with an end where they become tangent, elsewhere none: a
+    /// slide counts in full.
+    ///
+    /// # Cost
+    /// An evaluation of each support with its first derivatives where it is asked.
+    fn slide_weight(&self, s: &SectionSolution) -> Option<f64> {
+        if self.data.run_outs().iter().all(Option::is_none) {
+            return None;
+        }
+        self.opening_at(&s.x)
     }
 
     /// Per side the largest distance of the contact point that `spline` carries ([`Self::contact_deviation`]) from the

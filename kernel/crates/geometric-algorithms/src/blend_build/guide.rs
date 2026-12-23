@@ -103,7 +103,9 @@ pub(super) fn spine_guides(definition: &BlendDefinition) -> bool {
 /// spine of the piece it continues, interpolated anew ([`NurbsCurve::interpolating`]) through its point at `from` with
 /// its derivative there, its nodes inside `range` and its point at the far end. At the far end the derivative is the
 /// part along `edge` of that of `spine` there, so that its normal plane is the normal plane of the edge; where the piece
-/// runs out there (`far_runs_out`), the derivative of `spine`, whose limit the part reaches as the piece does.
+/// runs out there (`far_runs_out`), the derivative of `spine`, whose limit the part reaches as the piece does. It is
+/// the derivative of `spine` as well where the curve of the edge ends before the far end, as one that comes to a pole
+/// of a support does: no neighbour along the edge holds a ball at a place the edge does not reach.
 ///
 /// So the part holds the ball of the piece at the change, its plane and point there those of `spine`, and at the far
 /// end the ball of the edge on its own supports, whatever they are: the ball that a neighbour along the edge there
@@ -142,7 +144,14 @@ pub(crate) fn part_spine(
         .collect();
     let points: Vec<Vec3> = ts.iter().map(|&t| spine.eval(t)).collect();
     let at_far = spine.derivative(far);
-    let far_rate = if far_runs_out {
+    let edge_reaches = edge.domain(lo, hi).range.is_some_and(|within| {
+        compare_exact(
+            if ahead { within.hi() } else { within.lo() },
+            far,
+            "the part of a request a curve is defined on ends at the end of the request where the curve reaches it",
+        ) == Ordering::Equal
+    });
+    let far_rate = if far_runs_out || !edge_reaches {
         at_far
     } else {
         let along = edge.derivative(far).normalized().ok_or_else(no_section)?;

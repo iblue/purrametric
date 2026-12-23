@@ -21,10 +21,11 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::run_out_opening;
 use pm_geometry::{BallCurve, BallSize, BlendSection, BlendSurfaceError, Coincidence, Curve, CurveEval, Law, Surface};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3, classify,
-    compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact,
+    ANGULAR_RESOLUTION, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3,
+    classify, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact,
     part_bounds, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
@@ -1238,8 +1239,8 @@ fn check_for(
 ///   between them, or at that end ([`meeting_near_end`]): inside the range at the place where it crosses the edge,
 ///   beyond which the stretch up to the end does not open; where the faces open to the other side at the end, at the
 ///   place between them where the opening changes its sign, as between two open samples; at the end where the faces
-///   are tangent there and both contact points lie on their sides where the band closes before it, or a contact point
-///   lies on the edge within its tolerance there.
+///   are tangent there and both contact points lie on their sides as far towards it as the cross section tells, or a
+///   contact point lies on the edge within its tolerance there.
 ///
 /// A place is no object of its own where it does not lie surely farther than the minimum size from an end of the
 /// range or from the place before it: [`MIN_FEATURE_FACTOR`] times the largest tolerance there, of the edge and its
@@ -1446,31 +1447,42 @@ enum Meeting {
 
 /// Where a contact curve of the ball of radius `radius` meets the edge `e` between `end`, the parameter of the sample
 /// at an end of a range where the ball does not touch both supports on their sides ([`side_at`]), and `next`, that of
-/// the sample next to it, where it does and opens to `convex`.
+/// the sample next to it, where it does and opens to `convex`:
 ///
-/// The ball is asked at the last place towards the end where the faces open ([`opening`]): the end itself where they
-/// open there; where they are tangent at the end, the place before it where the band of the opening closes, its width
-/// equal to the tolerance of the Edge, found by bisection on the opening. If this section is unresolved, try
-/// the minimum feature width on the tangent planes, accepting only a span that fits in one Vertex.
-/// Where the faces open to the other side at
-/// the end, they are tangent between both samples instead, and both contact curves meet the edge where the signed
-/// angle of the opening ([`Convexity::signed_angle`]) changes its sign, found by bisection ([`Meeting::Turns`]).
+/// | The faces at the end | The place |
+/// |---|---|
+/// | open to the other side | where the signed angle of the opening ([`Convexity::signed_angle`]) changes its sign ([`Meeting::Turns`]) |
+/// | tangent, no contact point beyond the edge where the ball is asked | the end, where both contact curves meet ([`RunOut::Tangent`]) |
+/// | open to `convex`, no contact point beyond the edge there | the end, closed as [`closing`] says |
+/// | tangent or open to `convex`, a contact point beyond the edge where the ball is asked | where that contact curve crosses the edge ([`Meeting::Inside`]) |
+///
+/// Where the ball is asked:
+///
+/// | The faces at the end | The ball is asked |
+/// |---|---|
+/// | open | at the end |
+/// | tangent within the accuracy of a fit | at the last place before the end at which its cross section tells where its contact points lie ([`run_out_opening`]) |
+/// | tangent within the tolerance of the edge only | where its band closes to the tolerance of the edge ([`Ball::arc`]) |
+///
+/// The edge lies on both faces within its tolerance. Where they open by an angle θ, it may lie beside their intersection
+/// by that tolerance over θ. From the place of the second row on the blend takes the limit at the end, and a contact
+/// point beyond the edge nearer to the end tells nothing about the faces. That limit is theirs only if they are tangent
+/// there: what the angle they lack moves over the way from that place to the end stays within [`FIT_ACCURACY`].
 ///
 /// A section stays on its supports while both signed contact clearances are positive. Where one contact has
-/// passed the Edge at the end, bisect the smaller clearance between the open sample and the end. Either contact
+/// passed the Edge at the place asked, bisect the smaller clearance between it and the open sample. Either contact
 /// can limit the band along that interval, including one that crosses back before the end. Bisection retains a
 /// sampled exit nearest the open side. An excursion between samples can still escape detection.
 ///
 /// # Errors
-/// [`BlendUnsupported::RunOut`] where no ball is found at the place asked although the faces open there, or the
-/// bisection meets a place without one; where the faces are tangent at the end and the band of the ball does not
-/// close between `next` and the end, as that of a width, which keeps its band ([`Ball::arc`]).
+/// [`BlendUnsupported::RunOut`] where no ball is found at the place asked, or the bisection meets a place without one;
+/// where the faces are tangent at the end and the band of the ball does not close there, as that of a width, which
+/// keeps its band ([`Ball::arc`]).
 ///
 /// # Cost
-/// A cross section at the place asked, and where the faces are tangent at the end before it a bisection on the
-/// opening, about 50 openings, repeated once if the section is unresolved. A bisection down to the
-/// parameter resolution on both contacts together, about 50 sections.
-/// Where the faces open to the other side at the end, only a bisection on the opening is needed.
+/// Where the faces open to the other side at the end, or are tangent there, a bisection on the opening, about 50
+/// openings. A cross section at the place asked, and where a contact point lies beyond the edge there a bisection down
+/// to the parameter resolution on both contacts together, about 50 sections.
 fn meeting_near_end(
     e: EdgeRef<'_>,
     (end, next): (f64, f64),
@@ -1479,32 +1491,50 @@ fn meeting_near_end(
 ) -> Result<Meeting, BlendError> {
     let unsupported = || BlendError::Unsupported(BlendUnsupported::RunOut(e.id()));
     let tol = e.tolerance();
-    let (lo, hi) = match compare_exact(end, next, "two samples of one range, constructed in its order") {
-        Ordering::Less => (end, next),
-        Ordering::Greater | Ordering::Equal => (next, end),
-    };
-    // The arc between contacts on the tangent planes must close between the samples. A width
-    // stays open even when the supports are tangent.
-    let closes_at = |width: f64| {
-        let band = |t: f64| (ball.arc(e, t) - width, 0.0);
-        let (at_lo, at_hi) = (band(lo), band(hi));
-        match (Roots::sign(at_lo.0), Roots::sign(at_hi.0)) {
-            (Ordering::Greater, Ordering::Greater) | (Ordering::Less, Ordering::Less) => Err(unsupported()),
-            _ => Ok(Roots::find_in_from(band, (lo, at_lo), (hi, at_hi), 0.0)
-                .expect("the opening between two faces is finite")),
+    // The zero between the samples of a function of the place, given its value at the end and at the sample next to it.
+    let zero_from = |f: &dyn Fn(f64) -> f64, (from, at_from): (f64, f64), at_next: f64| {
+        let f = |t: f64| (f(t), 0.0);
+        let (a, b) = ((from, (at_from, 0.0)), (next, (at_next, 0.0)));
+        match compare_exact(
+            from,
+            next,
+            "a sample of a range and a place between it and the sample at its end, constructed in its order",
+        ) {
+            Ordering::Less => Roots::find_in_from(f, a, b, 0.0),
+            Ordering::Greater | Ordering::Equal => Roots::find_in_from(f, b, a, 0.0),
         }
     };
+    let angle = |t: f64| e.convexity(t).signed_angle();
     let (asked, tangent) = match opening(e, end, ball.lever) {
-        None => (closes_at(tol)?, true),
+        None => {
+            if classify(ball.arc(e, end), tol) == Comparison::Greater {
+                return Err(unsupported());
+            }
+            let told = |t: f64| angle(t).abs() - run_out_opening();
+            let (at_end, at_next) = (told(end), told(next));
+            if !(Roots::sign(at_end) == Ordering::Less && Roots::sign(at_next) == Ordering::Greater) {
+                // The faces are nowhere so nearly tangent, or everywhere: the open sample tells the sides.
+                return Ok(Meeting::AtEnd(RunOut::Tangent));
+            }
+            let finite = "the opening between two faces is finite";
+            let place = zero_from(&told, (end, at_end), at_next).expect(finite);
+            // What the faces lack to be tangent at the end, over the way to the place where the blend leaves for its
+            // limit there: more than the fit resolves, and the limit is not theirs.
+            let missed = angle(end).abs() * e.curve().eval(end).dist(e.curve().eval(place));
+            match classify(missed, FIT_ACCURACY) {
+                Comparison::Less | Comparison::Within => (place, true),
+                Comparison::Greater => {
+                    let open = |t: f64| ball.arc(e, t) - tol;
+                    (zero_from(&open, (end, open(end)), open(next)).expect(finite), true)
+                }
+            }
+        }
         Some((side, _)) if side != convex => {
-            let signed = |t: f64| (e.convexity(t).signed_angle(), 0.0);
-            let t = Roots::find_in(signed, lo, hi, 0.0).expect("the opening between two faces is finite");
+            let t = zero_from(&angle, (end, angle(end)), angle(next)).expect("the opening between two faces is finite");
             return Ok(Meeting::Turns(t));
         }
         Some(_) => (end, false),
     };
-    // A singular solve inside the unresolved end can leave the side of each contact unknown.
-    // Sample at the minimum width of a distinct section and verify its actual span.
     let least = |[left, right]: [f64; 2]| {
         smaller_exact(
             left,
@@ -1512,22 +1542,7 @@ fn meeting_near_end(
             "the lower envelope of two signed distances, independent of which contact attains it",
         )
     };
-    let fits = |offsets: [f64; 2]| is_point(e, offsets[0].abs() + offsets[1].abs());
-    let probe = || {
-        let station = closes_at(MIN_FEATURE_FACTOR * tol)?;
-        let offsets = clearances(e, station, ball.at(station), convex).map_err(|_| unsupported())?;
-        // An outside contact brackets a separate crossing. Only a section that would close at
-        // the tangent end itself must fit in the Vertex there.
-        if !fits(offsets) && classify(least(offsets), tol) != Comparison::Less {
-            return Err(unsupported());
-        }
-        Ok((station, offsets))
-    };
-    let (asked, at_asked) = match clearances(e, asked, ball.at(asked), convex) {
-        Ok(offsets) => (asked, offsets),
-        Err(BlendSurfaceError::NoSection(stop)) if tangent && stop.rejection.is_some() => probe()?,
-        Err(_) => return Err(unsupported()),
-    };
+    let at_asked = clearances(e, asked, ball.at(asked), convex).map_err(|_| unsupported())?;
     if classify(least(at_asked), tol) != Comparison::Less {
         return Ok(Meeting::AtEnd(if tangent {
             RunOut::Tangent
@@ -1539,31 +1554,8 @@ fn meeting_near_end(
     if classify(least(at_next), tol) != Comparison::Greater {
         return Err(unsupported());
     }
-    let clearance = |t: f64| (clearances(e, t, ball.at(t), convex).map_or(f64::NAN, least), 0.0);
-    let from_asked = (asked, (least(at_asked), 0.0));
-    let from_next = (next, (least(at_next), 0.0));
-    let found = match compare_exact(
-        asked,
-        next,
-        "a sample of a range and a place between it and the sample at its end, constructed in its order",
-    ) {
-        Ordering::Less => Roots::find_in_from(clearance, from_asked, from_next, 0.0),
-        Ordering::Greater | Ordering::Equal => Roots::find_in_from(clearance, from_next, from_asked, 0.0),
-    };
-    let t = match found {
-        Ok(t) => t,
-        Err(_) if tangent && fits(at_asked) => {
-            let (station, offsets) = probe()?;
-            let here = Place::on(e, end, 0.0);
-            if here.apart_from(&Place::on(e, station, 0.0), e.largest_tolerance())
-                || classify(least(offsets), tol) == Comparison::Less
-            {
-                return Err(unsupported());
-            }
-            return Ok(Meeting::AtEnd(RunOut::Tangent));
-        }
-        Err(_) => return Err(unsupported()),
-    };
+    let clearance = |t: f64| clearances(e, t, ball.at(t), convex).map_or(f64::NAN, least);
+    let t = zero_from(&clearance, (asked, least(at_asked)), least(at_next)).map_err(|_| unsupported())?;
     let [left, right] = clearances(e, t, ball.at(t), convex).map_err(|_| unsupported())?;
     if classify(least([left, right]), tol) != Comparison::Within {
         return Err(unsupported());
@@ -3264,6 +3256,35 @@ mod tests {
             meeting_near_end(e, (top, next), &Ball::constant(CROSSED_ROUND), false),
             Ok(Meeting::AtEnd(RunOut::Tangent))
         ));
+    }
+
+    /// How far before the point where the cylinders of [`crossed_cylinders`] are tangent a range ends that ends where
+    /// they are tangent within the tolerance of the edge only: there they open by about 7·10⁻⁴, less than tol / r =
+    /// 2·10⁻³ and more than the fit accuracy over the way to the opening of [`run_out_opening`], about 3·10⁻⁴.
+    const SHORT_OF_TANGENT: f64 = 1e-3;
+
+    #[test]
+    fn a_ball_is_asked_closer_to_an_end_where_the_faces_are_tangent_within_the_tolerance_of_the_edge_only() {
+        // Where the faces open by the angle of `run_out_opening`, 3·10⁻³, both contact points lie on the edge within
+        // its tolerance; where the band closes, at 2·10⁻³, one lies beyond it. Up to the tangent point the blend takes
+        // the limit there from the first place on; up to an end before it there is no such limit, and the contact point
+        // beyond the edge counts.
+        let mut world = World::new();
+        let (_, edge, top, next) = crossed_cylinders(&mut world, 0.35 * CROSSED_GAP);
+        let e = world.edge(edge);
+        let ball = Ball::constant(CROSSED_ROUND);
+        let met = meeting_near_end(e, (top, next), &ball, false);
+        assert!(matches!(met, Ok(Meeting::AtEnd(RunOut::Tangent))), "{met:?}");
+        let point = |t: f64| e.curve().eval(t);
+        let before = top + (next - top) * SHORT_OF_TANGENT / point(top).dist(point(next));
+        assert!(
+            opening(e, before, CROSSED_ROUND).is_none(),
+            "tangent within the tolerance"
+        );
+        let lacking = e.convexity(before).signed_angle().abs();
+        assert!((3e-4..run_out_opening()).contains(&lacking), "{lacking}");
+        let met = meeting_near_end(e, (before, next), &ball, false);
+        assert!(matches!(met, Ok(Meeting::Inside { tangent: true, .. })), "{met:?}");
     }
 
     #[test]

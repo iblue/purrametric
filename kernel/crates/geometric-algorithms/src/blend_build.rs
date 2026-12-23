@@ -66,6 +66,7 @@ pub use curvature::{CurvatureBounds, FittedCurvatureStrip, GeometricAlgorithmsBl
 pub use curvature_fit::{GeometricAlgorithmsCurvatureStrip, SupportSearch};
 pub use opening::ExposedSection;
 pub use ridge::BlendRidge;
+pub use run_out::run_out_opening;
 pub use system::BLEND_MARCH_HALVINGS;
 
 #[cfg(test)]
@@ -99,6 +100,7 @@ mod width_tests;
 
 #[cfg(test)]
 pub(crate) use chunks::nearest_solution;
+use support::Closing;
 #[cfg(test)]
 pub(crate) use support::SupportPoint;
 
@@ -109,11 +111,13 @@ pub(crate) use support::SupportPoint;
 /// both from one build or one surface.
 ///
 /// # Cost
-/// Two pointers, `Copy`.
+/// Two pointers and the closings, `Copy`.
 #[derive(Clone, Copy)]
 pub(crate) struct Build<'s> {
     definition: &'s BlendDefinition,
     data: &'s BlendData,
+    /// What closes the gap between the supports at the tangent ends of `definition`.
+    closings: [Option<Closing>; 2],
 }
 
 /// A window ending within parameter resolution of the available
@@ -130,22 +134,24 @@ impl<'s> Build<'s> {
     /// The build `build` before its core.
     ///
     /// # Cost
-    /// O(1).
+    /// That of [`Closing::at_ends`].
     pub(crate) fn of(build: &'s BlendBuild) -> Build<'s> {
         Build {
             definition: build.definition(),
             data: build.data(),
+            closings: Closing::at_ends(build.definition()),
         }
     }
 
     /// The surface `surface`, for a cross section of it or a chunk beyond its data.
     ///
     /// # Cost
-    /// O(1).
+    /// That of [`Closing::at_ends`].
     pub(crate) fn of_surface(surface: &'s BlendSurface) -> Build<'s> {
         Build {
             definition: surface.definition(),
             data: surface.data(),
+            closings: Closing::at_ends(surface.definition()),
         }
     }
 

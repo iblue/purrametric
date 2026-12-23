@@ -70,6 +70,42 @@ The distance trimmed off the guide creates no new Edge. The closing Edge itself 
 
 When two events on a spring belong to one corner, removing the intervening Curve requires a separate check. An interval whose arc length plus the smaller endpoint distance fits in the corner is contained in its tolerance ball. An unresolved length or a longer interval keeps the Curve. A chord to the endpoint or midpoint can rule this out before measuring the arc length. The [drafted rib](../kernel/parts/bugs/close-a-rib-fillet-at-the-end-of-two-earlier-rounds.test.toml) has two short closing Edges between earlier rounds.
 
+### An Edge that ends where its Faces are tangent
+
+A Fillet of an Edge whose two Faces become tangent at its end narrows to that end and closes in a point. An Edge lies on both Faces within its tolerance. Where they open by an angle θ, it can lie beside their intersection by that tolerance over θ. Close to the tangent end this is more than the width of the round, and a contact point that lies beyond the Edge there says nothing about the Faces. The [check of the Edge](../kernel/crates/operations/src/blend/definition.rs) therefore asks for the sides of the contact points only down to the opening at which a cross section is still conditioned (`run_out_opening`, about 0.003). From there on the blend takes the limit at the end instead of solving sections.
+
+| Contact points at that opening | End of the round |
+| --- | --- |
+| Neither lies beyond the Edge | The tangent end, closed in a point. |
+| One lies beyond the Edge | The place where its contact Curve crosses the Edge. The Edge is split there. |
+| The Faces open less than this at the next sample as well | The tangent end. The sample already told the sides. |
+
+The limit belongs to the Faces only if they are tangent at the end. If they lack an angle there that moves a point by more than the accuracy of a fit over the way from that place to the end, they are tangent only within the tolerance of the Edge. The sides are then asked closer to the end, where the band of the round is as narrow as the tolerance of the Edge.
+
+#### Supports that miss each other at the tangent end
+
+At the end both supports should touch in one point. They do so within a tolerance: their points there lie a gap g apart. A cross section near the end lies g / θ from the place it would have if they touched. With g = 4·10⁻⁸ mm and θ = 10⁻³ this is 4·10⁻⁵ mm, forty times the accuracy of the fit, and it grows without a bound towards the end. No smooth round meets such sections.
+
+The [blend](../kernel/crates/geometric-algorithms/src/blend_build/support.rs) therefore builds against a support that is displaced by the gap at the tangent end (`Closing`). Both supports touch there, and the sections close in that point.
+
+| Place | Displacement |
+| --- | --- |
+| The tangent end | The whole gap. |
+| Between the end and the middle of the Edge | A part of the gap that fades out smoothly, with three continuous derivatives. |
+| From the middle of the Edge on | None. The round and its neighbour at the other end share the same ball. |
+
+The displacement never exceeds the gap, so the round lies on the real support within it. The displaced support has its own tangents and normals. The contact points stay in the plane of the cross section, whatever the size of the gap.
+
+#### How far a fitted section leaves its supports
+
+Near the tangent end a cross section hardly knows where it lies along the supports. A slide by δ changes the surface of the round only by about δ · θ, because the supports open by θ. The fit measures the error of the contact points accordingly:
+
+| Part of the error | Counts |
+| --- | --- |
+| Both contact points slide the same way | Times the opening θ, never more than the plain distance. |
+| The contact points move differently | In full. |
+| No tangent end | In full. |
+
 ## A cap on the continuation of an earlier Fillet
 
 An earlier round can be split into several Faces with overlapping Surface extensions. The [sewing search](../kernel/crates/operations/src/blend/stitch.rs) can find a complete cap Curve on the extension of a neighbour even when the cap only trims the round on its own Face.

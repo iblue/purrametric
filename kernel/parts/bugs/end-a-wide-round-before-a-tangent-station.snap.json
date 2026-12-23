@@ -8,16 +8,16 @@
       "name": "Extrude 1 · Body()",
       "solid": true,
       "shells": 1,
-      "faces": 15,
-      "edges": 41,
-      "vertices": 28,
+      "faces": 14,
+      "edges": 35,
+      "vertices": 23,
       "genus": 0,
-      "volume": 397021.7857430971,
-      "area": 39021.500073500436,
+      "volume": 397021.78574726224,
+      "area": 39021.500073519645,
       "centroid": [
-        -0.00894008103774172,
-        -14.997160580621792,
-        -0.32435816272759854
+        -0.008940081053445745,
+        -14.99716058064365,
+        -0.3243581622286746
       ],
       "min": [
         -88.89018541008376,
@@ -36,8 +36,7 @@
         "Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 2›)",
         "Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 3›) ‹Fillet 2: Twin, Around(Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 2›), MeowNurbs 4 · Face(MeowNurbs 2 · Copy(SpatialSketch 2 / Line 1), MeowNurbs 3 · Copy(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2)) ‹MeowNurbs 3: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 4›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 5›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 6›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 1›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 2›, Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 3›))›",
         "Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 3›) ‹Fillet 2: Twin, Around(Fillet 2 · Blend(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2)), MeowNurbs 3 · Face(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 2, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›))›))›",
-        "Fillet 2 · Blend(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 1)) ‹Fillet 2: Twin, Around(Fillet 2 · Blend(Edge(Sweep 1 · Side(Sketch 4 / Arc 1, SpatialSketch 1 / Line 1)) ‹TrimSurface 3: Twin, Rank 1›))›",
-        "Fillet 2 · Blend(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 1)) ‹Fillet 2: Twin›",
+        "Fillet 2 · Blend(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 1))",
         "Fillet 2 · Blend(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2))",
         "MeowNurbs 2 · Face(SpatialSketch 2 / Line 1, Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 2›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 1, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 2›))›)",
         "MeowNurbs 3 · Face(Sweep 1 · SideEdge(Sketch 4 / Arc 1, SpatialSketch 1 / SketchPoint 2), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1› ‹SpatialSketch 1: Piece, Around(SpatialSketch 1 / SketchPoint 2, Vertex(Extrude 1 · Side(Sketch 1 / Circle 1), Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 1›, Edge(Extrude 1 · Side(Sketch 1 / Circle 1)) ‹TrimSurface 2: Twin, Rank 3›))›)",
@@ -252,27 +251,27 @@
         "NewtonSteps": 596,
         "Projections": 919,
         "RootSteps": 767,
-        "SurfaceEvaluations": 18877
+        "SurfaceEvaluations": 19341
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 3432,
-        "Classifications": 476,
-        "CurveEvaluations": 53073,
-        "CurveSurfaceIntersections": 83,
-        "Fits": 36,
-        "LeafCopies": 74,
+        "BlendSections": 3040,
+        "Classifications": 359,
+        "CurveEvaluations": 44616,
+        "CurveSurfaceIntersections": 81,
+        "Fits": 32,
+        "LeafCopies": 73,
         "MarchingSteps": 96,
-        "MatrixRounds": 5541,
-        "NewtonSolves": 10557,
-        "NewtonSteps": 7656,
-        "NotConverged": 14,
-        "Projections": 3772,
+        "MatrixRounds": 4536,
+        "NewtonSolves": 8252,
+        "NewtonSteps": 5597,
+        "NotConverged": 10,
+        "Projections": 3634,
         "QuadratureIntervals": 3,
-        "RootSteps": 2006,
-        "SurfaceEvaluations": 132780
+        "RootSteps": 1592,
+        "SurfaceEvaluations": 113413
       }
     }
   ]

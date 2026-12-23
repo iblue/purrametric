@@ -1539,14 +1539,7 @@ fn the_fillet_of_a_drafted_rib_closes_at_both_earlier_rounds_across_the_nominal_
         .sweep_fillet(&test, "Fillet 8", &RADII)
         .expect("the eighth Fillet joins the two earlier rounds");
     assert_builds_following(&points, 1, Volume::Falls);
-    // At the upper adjacent radius a single planar cap replaces two blend Faces.
-    assert_faces(&points, |r| {
-        if pm_numerics::equal_exact(&r, &(RADIUS + STEP), "an unchanged sample of the input radii") {
-            FACES - 1
-        } else {
-            FACES
-        }
-    });
+    assert_faces(&points, |_| FACES);
 }
 
 #[test]
