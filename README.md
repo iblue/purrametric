@@ -66,7 +66,8 @@ The native kernel, the debugger and the desktop app for Linux, Windows, macOS an
 ## Checking and documentation
 
 ```sh
-tools/gate.sh               # kernel tests, lints over WebAssembly and end-to-end tests
+tools/gate.sh               # every check a change passes before it goes to main
+tools/land.sh               # lands committed changes on main, together with those of other worktrees
 cd app && npm run check     # types, lint, formatting and unit tests of the UI
 cd app && npm run docs      # builds the documentation of the kernel from its code
 ```
