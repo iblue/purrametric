@@ -349,27 +349,40 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
 }
 
 /**
- * A corner needs exactly two editable Lines or Arcs ending there. The kernel identifies separate
- * endpoints belonging to the same corner and checks the angle and available lengths on preview.
+ * Whether two Lines or Arcs and nothing else meet at a point with an end of each, or the kernel identified it as one of
+ * two separate endpoints of the same corner.
  *
  * # Cost
  * O(entities with their points).
  */
 export function isCorner(point: NameId, lookup: SketchLookup): boolean {
-  if (lookup.point(point)?.filletPartner !== undefined) {
-    return true;
-  }
-  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
+  return lookup.point(point)?.filletPartner !== undefined || curvesAtCorner(point, lookup) !== null;
+}
+
+/**
+ * Whether a corner (see `isCorner`) can be rounded: neither curve was taken from the model or is a copy on another turn,
+ * which nothing shortens. The kernel checks the angle and the available lengths on preview.
+ *
+ * # Cost
+ * As `isCorner`.
+ */
+export function isEditableCorner(point: NameId, lookup: SketchLookup): boolean {
   return (
-    on.length === 2 &&
-    on.every(
-      ({ geometry, derivation, copy }) =>
-        derivation === null &&
-        copy === null &&
-        (geometry.type === 'line' || geometry.type === 'arc') &&
-        (geometry.start === point || geometry.end === point),
-    )
+    lookup.point(point)?.filletPartner !== undefined ||
+    curvesAtCorner(point, lookup)?.every(({ derivation, copy }) => derivation === null && copy === null) === true
   );
+}
+
+/** The two Lines or Arcs that meet at a point with an end of each; none if anything else is built on it. */
+function curvesAtCorner(point: NameId, lookup: SketchLookup): Revived<SketchView>['entities'] | null {
+  const on = lookup.sketch.entities.filter(({ geometry }) => entityPoints(geometry).includes(point));
+  return on.length === 2 &&
+    on.every(
+      ({ geometry }) =>
+        (geometry.type === 'line' || geometry.type === 'arc') && (geometry.start === point || geometry.end === point),
+    )
+    ? on
+    : null;
 }
 
 /** The entity types without a curve: a point, a text (whose strokes are no curve of the sketch) and a fixed plane. */

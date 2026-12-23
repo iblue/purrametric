@@ -21,6 +21,7 @@ import {
   hasTwoEnds,
   isCorner,
   isCurveEntity,
+  isEditableCorner,
   isExtendable,
   isSpline,
   outsideKind,
@@ -384,21 +385,22 @@ function filletBatch(point: NameId, context: ToolContext): SketchBatch {
   return batch;
 }
 
-/** The corner under the pointer: the point it hits or snapped to, if that is a corner of two Lines or Arcs. */
+/** The corner under the pointer: the point it hits or snapped to, if two Lines or Arcs meet there. */
 function cornerAt(input: ToolInput, lookup: SketchLookup): NameId | null {
   const point =
     input.hit?.kind === 'point' ? input.hit.name : input.snap?.target.kind === 'point' ? input.snap.target.point : null;
   return point !== null && isCorner(point, lookup) ? point : null;
 }
 
-/** The state of the fillet tool: whether the pointer is on a corner it rounds. */
+/** The state of the fillet tool: whether the pointer is on a corner it can round. */
 export interface FilletState {
   readonly corner: boolean;
 }
 
 /**
  * Rounds the clicked corner of two Lines or Arcs using the radius on the page. The kernel previews the arc at
- * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius.
+ * the corner under the pointer, as it defines it, and refuses a corner that takes no arc of that radius. A corner with
+ * a curve taken from the model is not marked; a click on it lets the kernel say why it stays.
  */
 export const FILLET_TOOL: SketchTool<FilletState> = {
   id: 'fillet',
@@ -412,10 +414,10 @@ export const FILLET_TOOL: SketchTool<FilletState> = {
     }
     const corner = cornerAt(event.input, context.lookup);
     const effects = corner !== null && event.type === 'down' ? [send(filletBatch(corner, context))] : [];
-    return { state: { corner: corner !== null }, effects };
+    return { state: { corner: corner !== null && isEditableCorner(corner, context.lookup) }, effects };
   },
   draft: (_, cursor, context) =>
-    cursor.target.kind === 'point' && isCorner(cursor.target.point, context.lookup)
+    cursor.target.kind === 'point' && isEditableCorner(cursor.target.point, context.lookup)
       ? filletBatch(cursor.target.point, context)
       : null,
   preview: () => NO_PREVIEW,

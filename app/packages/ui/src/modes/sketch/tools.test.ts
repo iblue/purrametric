@@ -962,6 +962,16 @@ describe('FILLET_TOOL', () => {
     expect(batch(effects)).toEqual([fillet]);
   });
 
+  it('marks no corner with a curve taken from the model, and lets the kernel say on a click why it stays', () => {
+    const { sketch } = cornered;
+    const derived = sketch.entities.map((entity) => (entity.name === 1001 ? { ...entity, derivation: 90 } : entity));
+    const tools = { ...withCorner(), lookup: lookupSketch({ ...sketch, entities: derived }) };
+    const at = snapped(10, 0, { kind: 'point', point: 2, turn: 0 });
+    const { instance, effects } = run(FILLET_TOOL, [event('move', at, point(2))], tools);
+    expect([effects, instance.draft(at, tools), instance.marksSnap()]).toEqual([[], null, false]);
+    expect(batch(instance.handle(event('down', at, point(2)), tools))).toEqual([fillet]);
+  });
+
   it('offers the two ends of an arc at a corner and excludes its centre and middle', () => {
     const arc = {
       name: 1002,
