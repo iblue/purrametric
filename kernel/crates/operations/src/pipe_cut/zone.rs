@@ -10,8 +10,8 @@
 //! **The tubes.** A piece of a tube is the circle of the radius in the normal plane at its start carried along the
 //! spine of the Edge by a motion that keeps it in the normal plane: the frame by the normal of the plane of a planar
 //! spine, by the axis of a helix or across the chord of a straight one, defined over the whole Edge; otherwise the
-//! frame that does not turn about the tangent, defined over a piece whose tangents lie in a cone narrower than a right
-//! angle, so that such a spine is halved into pieces. The next piece starts with the circle the last one carried to its
+//! frame that does not turn about the tangent, which has a reference only over a piece whose tangents lie in a narrow
+//! cone, so that such a spine is halved into pieces. The next piece starts with the circle the last one carried to its
 //! end, so that the two share it as one ring Edge. A closed tube (about a ring Edge, or a closed Edge whose ends join
 //! tangentially at its Vertex) is one Face without loops where its surface closes over the range, otherwise its
 //! pieces in a ring. A tube is refused where it folds.
@@ -54,8 +54,8 @@ use pm_trace::Module;
 use super::{PipeCutError, PipeCutSource};
 use crate::align::aligned;
 
-/// The most halvings of the range of an Edge in no plane into pieces whose tangents lie in a cone narrower than a right
-/// angle, where the frame that does not turn about the tangent is defined. A regular curve has such a cone over a short
+/// The most halvings of the range of an Edge in no plane into pieces over which the frame that does not turn about the
+/// tangent has a reference ([`SweepMotion::has_reference`]). A regular curve has such a cone over a short
 /// enough range; 2¹² pieces carry an Edge whose tangent turns by up to that many right angles, a thousand turns, far
 /// beyond any Edge of a part. An Edge that needs more is refused ([`PipeCutError::UnsupportedEdge`]).
 const PIECE_HALVINGS: u32 = 12;
@@ -497,13 +497,14 @@ impl TubePlan {
     }
 }
 
-/// Appends to `out` the pieces of [a, b] of `spine` whose tangents lie in a cone narrower than a right angle, halving
-/// the range up to [`PIECE_HALVINGS`] times; a spine with a frame defined everywhere (`framed`) is not halved.
+/// Appends to `out` the pieces of [a, b] of `spine` over which a frame that does not turn about the tangent has a
+/// reference ([`SweepMotion::has_reference`]), halving the range up to [`PIECE_HALVINGS`] times; a spine with a frame
+/// defined everywhere (`framed`) is not halved.
 ///
 /// # Errors
 /// `()` where a piece would need more halvings.
 fn halved(spine: &Curve, framed: bool, a: f64, b: f64, depth: u32, out: &mut Vec<(f64, f64)>) -> Result<(), ()> {
-    if framed || spine.tangent_cone(a, b).is_narrower_than_right_angle() {
+    if framed || SweepMotion::has_reference(spine, (a, b)) {
         out.push((a, b));
         return Ok(());
     }
@@ -625,7 +626,8 @@ fn phase(own: &Circle, k: &Circle) -> (bool, f64) {
 
 impl JointPlan {
     /// The joint of the ends `ends` of the tubes `tubes` at the Vertex `vertex` by the table of the module: which ends
-    /// share a normal circle (those the joint rule of the Vertex joins tangentially), and the spherical polygon of the
+    /// share a normal circle (those the joint rule of the Vertex joins tangentially, and those whose directions are
+    /// opposite within the tolerance over the radius), and the spherical polygon of the
     /// half-spaces u · tᵢ ≤ 0 of the directions tᵢ in which the ends leave the Vertex.
     ///
     /// # Errors
@@ -656,7 +658,20 @@ impl JointPlan {
         let mut partner: Vec<Option<usize>> = vec![None; n];
         for i in 0..n {
             for j in i + 1..n {
-                match v.joint(run(ends[i], true), run(ends[j], false)) {
+                // Two directions that differ by no more than the tolerance over the radius are one line for the tubes,
+                // whose circles lie on each other within it, though the joint rule tells the two apart.
+                let one_line = leaving[i].is_parallel_within(leaving[j], radius, tol);
+                let joint = match v.joint(run(ends[i], true), run(ends[j], false)) {
+                    JointKind::Corner if one_line => {
+                        if leaving[i].is_same_direction_within(leaving[j], radius, tol) {
+                            JointKind::Reversal
+                        } else {
+                            JointKind::Tangent
+                        }
+                    }
+                    joint => joint,
+                };
+                match joint {
                     JointKind::Corner => {}
                     JointKind::Reversal => return Err(PipeCutError::Cusp(vertex)),
                     JointKind::Tangent => {

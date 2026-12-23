@@ -1,0 +1,79 @@
+{
+  "test": "bugs/cut-0-65-deep-that-starts-0-098-off-its-sketch",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 8,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 1.7734029607122876,
+      "area": 8.148031142927389,
+      "centroid": [
+        -0.0005657795618940055,
+        6.620635790911167e-17,
+        0.6498043371066419
+      ],
+      "min": [
+        -0.6594475000000001,
+        -0.6594475000000001,
+        0.0
+      ],
+      "max": [
+        0.6594475000000001,
+        0.6594475000000001,
+        1.29921
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Circle 1)",
+        "Extrude 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 5,
+        "Classifications": 15,
+        "CurveEvaluations": 564,
+        "CurveSurfaceIntersections": 10,
+        "FaceIntersections": 3,
+        "IsolationParts": 676,
+        "LeafCopies": 4,
+        "Projections": 128,
+        "RootSteps": 14,
+        "SurfaceEvaluations": 273,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

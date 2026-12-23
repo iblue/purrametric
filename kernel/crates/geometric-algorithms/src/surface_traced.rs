@@ -5833,7 +5833,8 @@ impl<'s> Search<'s> {
     /// The gradient at the point `q` of the difference g = f_b − f_a of the heights `heights` of both surfaces, in the
     /// orthonormal basis `axes` of their plane: the slopes of both surfaces at the feet of q, found from the feet
     /// `near`, which the feet found replace. The surfaces are evaluated over their whole domains. Empty where a foot is
-    /// not found or a normal there turns away from that of the heights by a right angle or more.
+    /// not found, or a surface has no normal there or one that turns away from that of the heights by a right angle or
+    /// more.
     ///
     /// # Cost
     /// Two feet and two normals.
@@ -5850,8 +5851,8 @@ impl<'s> Search<'s> {
                 Comparison::Less | Comparison::Within => None,
             }
         };
-        let ga = slope(self.a.normal(uv_a.x, uv_a.y))?;
-        let gb = slope(self.b.normal(uv_b.x, uv_b.y) * heights.sign)?;
+        let ga = slope(self.a.normal_off_folds(uv_a.x, uv_a.y)?)?;
+        let gb = slope(self.b.normal_off_folds(uv_b.x, uv_b.y)? * heights.sign)?;
         *near = (uv_a, uv_b);
         Some(gb - ga)
     }

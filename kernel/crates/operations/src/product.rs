@@ -644,10 +644,55 @@ pub(crate) fn add_side(world: &mut World, shell: ShellId, swept: &Swept, facing:
     world.add_face(shell, surface, facing, name, None, loops);
 }
 
+/// Gives every fan of faces at a vertex of `body` a vertex of its own ([`World::separate_fans`]): the faces of a sheet
+/// that meet in a point and nowhere around it hang together there by no edge, and one vertex between them would pinch
+/// the sheet, e.g. two offset faces whose common neighbour is not among them. A closed edge whose two ends lie in two
+/// fans (a hole of a face that touches the rim of the face in one point) is split at the middle of its range first, so
+/// that each half ends in one of them.
+///
+/// # Parameters
+/// - `world`: the world of the body.
+/// - `body`: the body whose vertices are asked.
+///
+/// # Cost
+/// A count of the fans per vertex of the body, O(lanes at it); a vertex and an edge per closed edge that is split.
+pub(crate) fn separate_pinches(world: &mut World, body: BodyId) {
+    let pinched: Vec<VertexId> = world
+        .body(body)
+        .vertices()
+        .filter(|v| v.fans() > 1)
+        .map(|v| v.id())
+        .collect();
+    for vertex in pinched {
+        let joined: Vec<VertexId> = world
+            .separate_fans(vertex)
+            .into_iter()
+            .filter(|&v| world.vertex(v).fans() > 1)
+            .collect();
+        for vertex in joined {
+            let closed: Vec<EdgeId> = world
+                .vertex(vertex)
+                .edges()
+                .filter(|e| e.start().map(|v| v.id()) == e.end().map(|v| v.id()))
+                .map(|e| e.id())
+                .collect();
+            for edge in closed {
+                let e = world.edge(edge);
+                let t = (e.t0() + e.t1()) / 2.0;
+                let (middle, tol) = (e.curve().eval(t), e.tolerance());
+                let between = world.add_vertex(middle, Some(tol), None);
+                world.split_edge(edge, t, between);
+            }
+            world.separate_fans(vertex);
+        }
+    }
+}
+
 /// The sheets of `body`, a sheet whose faces may fall into several connected pieces: its shells regrouped by the
 /// connectivity of its faces, the first piece stays `body`, every further one becomes a new sheet of the same name. A
 /// sheet has one shell, so pieces that share no edge are bodies of their own, e.g. the sheets of two contours of a
-/// profile of curves, or the pieces of a sheet a solid cut apart.
+/// profile of curves, or the pieces of a sheet a solid cut apart. Pieces that share a vertex get one each, also where
+/// they hang together elsewhere ([`separate_pinches`]).
 ///
 /// # Parameters
 /// - `world`: the world of the body.
@@ -662,6 +707,7 @@ pub(crate) fn add_side(world: &mut World, shell: ShellId, swept: &Swept, facing:
 /// # Cost
 /// O(faces of the world + lanes of the body) for regrouping, a body per further piece.
 pub(crate) fn sheet_bodies(world: &mut World, body: BodyId) -> Vec<BodyId> {
+    separate_pinches(world, body);
     let shells = world.regroup_shells(body);
     let mut bodies = vec![body];
     for &shell in &shells[1..] {

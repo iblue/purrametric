@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A curvature round r = 0.5 on a hollow body with five bosses and an older round. A line in the parameter plane was asked for without a direction."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 139
+edges = 382
+vertices = 254
+genus = 0
+volume = 48720.847700635284
+area = 51814.60300320611
+centroid = [0.08931028790540714, -0.19963959226662842, 7.872720149087022]

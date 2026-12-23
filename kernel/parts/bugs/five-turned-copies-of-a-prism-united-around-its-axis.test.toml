@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Five copies of a prism around the axis Z, united. The union walked along the edges of one corner in a circle and lost a face."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 32
+edges = 90
+vertices = 60
+genus = 0
+volume = 2592116.858673104
+area = 148696.17536722968
+centroid = [-0.00000000000000192278859503011, -0.000000000000001762556212110934, 23.698872118421008]

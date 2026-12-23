@@ -1,0 +1,26 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A sheet offset from a block with two chamfers, thickened by 1.34. An edge of the sheet is drawn into a point: it collapses, which is told."
+
+[fails]
+feature = "Thicken 1"
+error = "Operation.Thicken.Collapses"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 34
+edges = 72
+vertices = 40
+genus = 0
+volume = 304676.9311969384
+area = 27191.9257841114
+centroid = [-0.0000000000000016251671741709023, 0.00000000000000008887632983747122, 22.373857028607492]
+
+[[bodies]]
+name = "OffsetSurface 6 · Body()"
+shells = 1
+faces = 4
+edges = 15
+vertices = 12
+genus = 0
+area = 322.13469160970186

@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A cut 0.65 deep that starts 0.098 off its sketch plane. A vertex of the result lay farther off its curves than its tolerance, which the sealing did not measure."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 8
+vertices = 4
+genus = 0
+volume = 1.7734029607122876
+area = 8.148031142927389
+centroid = [-0.0005657795618940055, 0.00000000000000006620635790911167, 0.6498043371066419]

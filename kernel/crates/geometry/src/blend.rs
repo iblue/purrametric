@@ -649,9 +649,11 @@ pub enum BlendSection {
     /// the edge. An offset may be below 0, a centre beyond its support, so that every chord between two contact points
     /// has a section; the contacts are still the feet of C.
     ///
-    /// Invariant: both courses are positive along the edge, or one is below 0 and both feet lie on their supports. The
-    /// caller establishes it (two positive lengths along the supports always give that; a feature checks its measures,
-    /// the operation the minimum size). Only the fold knows a centre beyond a support: between supports without a
+    /// Invariant: one course at least is positive along the edge. The caller establishes it (two positive lengths along
+    /// the supports always give that; a feature checks its measures, the operation the minimum size). A foot lies
+    /// beyond the edge, off its support, where the edge opens too far for how unlike the offsets are: with the normals
+    /// at the angle a, where the smaller offset is at most cos a times the larger one. Such offsets have no cross
+    /// section there. Only the fold knows a centre beyond a support: between supports without a
     /// symmetry the procedural surface finds no first cross section and the blend reports that.
     Chamfer(Law, Law),
 }
@@ -1842,6 +1844,35 @@ struct ChordSection<'a> {
     tangent: Vec3,
 }
 
+impl ChordSection<'_> {
+    /// How far each foot lies from the edge on its support, along the support at the foot, against the linear
+    /// resolution: `Greater` on the side of the edge where the support lies, `Within` at the edge, `Less` beyond it.
+    ///
+    /// With the normal n of a support on the side of its positive offset, the left support runs from the edge along
+    /// n × T and the right one along T × n, however the supports open.
+    ///
+    /// # Cost
+    /// O(1), two cross products.
+    fn feet_beside_the_edge(&self) -> [Comparison; 2] {
+        let along = [SupportSide::Left, SupportSide::Right].map(|side| {
+            let k = side.index();
+            // The offset is the signed length of this vector along the normal, so their product points along it.
+            let normal = self.plane.vector((self.centre - self.feet[k]) * self.offsets[k]);
+            match side {
+                SupportSide::Left => normal.cross(self.tangent),
+                SupportSide::Right => self.tangent.cross(normal),
+            }
+        });
+        [0, 1].map(|k| {
+            let from_edge = self.plane.vector(self.feet[k] - self.edge_point);
+            match along[k].normalized() {
+                Some(direction) => classify(from_edge.dot(direction), LINEAR_RESOLUTION),
+                None => Comparison::Within,
+            }
+        })
+    }
+}
+
 /// The cross section at t0 of a ball whose curve between the contact points is not its arc (a conic, a
 /// curvature-continuous curve), as far as it does not depend on the motion: the centre of the ball, the feet of that
 /// centre, in the coordinates of the plane of the cross section, and the curve.
@@ -2622,9 +2653,9 @@ impl Surface {
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at t0 where the centre is not decided: moving a direction of a support by the
     /// angular resolution would move the centre by more than the linear resolution (a blade of material, where the
-    /// offsets run almost parallel and meet far off), the chord runs through the centre, or a contact point lies beyond
-    /// the axis. [`BlendSurfaceError::TooNarrow`] where the contact points lie closer than [`MIN_CHORD_WIDTH`], also
-    /// exactly on each other.
+    /// offsets run almost parallel and meet far off), the chord runs through the centre, a contact point lies beyond
+    /// the edge, off its support, or beyond the axis. [`BlendSurfaceError::TooNarrow`] where the contact points lie
+    /// closer than [`MIN_CHORD_WIDTH`], also exactly on each other.
     ///
     /// # Cost
     /// O(1), a few dozen floating-point operations and the surface, no fit.
@@ -2663,6 +2694,19 @@ impl Surface {
         if classify(leverage, LINEAR_RESOLUTION * to_left.cross(to_right).abs()) == Comparison::Greater {
             return no_section;
         }
+        // A foot beyond the edge lies off its support, and no chord joins the supports. Both feet lie beyond it only
+        // for supports given in the wrong order.
+        let plane = cross.plane;
+        let on_supports = cross.feet_beside_the_edge();
+        assert!(
+            on_supports.iter().any(|&place| place != Comparison::Less),
+            "the left support of a blend lies at negative place on the cross section, the right one at positive: both \
+             feet {cl:?} and {cr:?} lie beyond the edge {:?} in the plane of the cross section",
+            cross.edge_point
+        );
+        if on_supports.iter().any(|&place| place != Comparison::Greater) {
+            return no_section;
+        }
         let middle = (cl + cr) * 0.5;
         let x = (cr - cl) * (1.0 / width);
         // The side of the chord away from the centre; with the centre on the chord there is none. Beyond a support the
@@ -2685,7 +2729,6 @@ impl Surface {
             Comparison::Within => return no_section,
         };
         let half = width / 2.0;
-        let plane = cross.plane;
         let (mut along, mut shoulder) = (plane.vector(x), plane.vector(away));
         let (mid, centre) = (plane.point(middle), plane.point(cross.centre));
         assert!(
@@ -2694,8 +2737,8 @@ impl Surface {
                 0.0,
                 "the direction of the chord is parallel to e × T: the product is ±1, far from zero",
             ) == Ordering::Greater,
-            "the left support of a blend lies at negative place on the cross section, the right one at positive: the \
-             chord runs from {cl:?} to {cr:?} in the plane of the cross section"
+            "the feet lie on their supports, so the chord runs from the left one to the right one: from {cl:?} to \
+             {cr:?} in the plane of the cross section"
         );
         let mut range = (
             -half * (1.0 + 2.0 * CHORD_RANGE_MARGIN),

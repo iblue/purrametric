@@ -1337,7 +1337,8 @@ fn on_its_side(
 /// points lie within its length times the bound of the derivative along the cross sections at the joint. Where every
 /// piece is beyond the slab, down to the joint after [`MAX_SIDE_HALVINGS`] halvings (the cross section of the strip
 /// stands off the plane on its side, as on the half of two tilted cross circles where they gape), the strip has no
-/// sliver and its reach is 0. Empty where a piece lies beyond its slack on the other side, or the bound is missing.
+/// sliver and its reach is 0. Empty where a piece lies beyond its slack on the other side, or the bound is missing or
+/// infinite.
 ///
 /// # Cost
 /// Per halving a box of the surface over what is asked about in a piece, and a bound of the derivative over the
@@ -1415,9 +1416,13 @@ fn strip_on_its_side(
     }
     let mut speed: f64 = 0.0;
     for held in asked_in(asked, sliver, axis) {
+        let bound = local.derivative_bounds(held)?.component(axis);
+        if !bound.is_finite() {
+            return None;
+        }
         speed = larger_exact(
             speed,
-            local.derivative_bounds(held)?.component(axis),
+            bound,
             "bounds of the derivative over the parts of a sliver, the largest of which bounds all",
         );
     }

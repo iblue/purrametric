@@ -229,7 +229,8 @@ impl SurfaceDerivatives {
         })
     }
 
-    /// The first and second fundamental form for the normal of [`SurfaceDerivatives::normal`]; empty where it is.
+    /// The first and second fundamental form for the normal of [`SurfaceDerivatives::normal`]; empty where it is, and
+    /// where the tangents are so nearly parallel that the squared area of the first form is lost to rounding.
     ///
     /// # Preconditions
     /// `order` ≥ 2.
@@ -241,14 +242,20 @@ impl SurfaceDerivatives {
         );
         let n = self.normal()?;
         let (su, sv) = (self.at(1, 0), self.at(0, 1));
-        Some(FundamentalForms {
+        let forms = FundamentalForms {
             e: su.dot(su),
             f: su.dot(sv),
             g: sv.dot(sv),
             l: self.at(2, 0).dot(n),
             m: self.at(1, 1).dot(n),
             n: self.at(0, 2).dot(n),
-        })
+        };
+        let regular = compare_exact(
+            forms.e * forms.g - forms.f * forms.f,
+            0.0,
+            "a squared area as computed, which the curvatures divide by: positive or lost to rounding",
+        ) == Ordering::Greater;
+        regular.then_some(forms)
     }
 
     /// The normal curvature in the unit tangent direction `direction` and its derivative by arc length along the

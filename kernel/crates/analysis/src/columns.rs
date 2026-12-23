@@ -43,7 +43,7 @@ use pm_geometry::{Line2, PCurve, PCurveEval, Singularity, Surface, SurfaceDeriva
 use pm_numerics::{
     BLOCK_NODES, Box2, Integrand, Quadrature, QuadratureTarget, SolveError, Vec2, compare_exact, same_parameter,
 };
-use pm_topology::FaceRef;
+use pm_topology::{FaceRef, LaneRef};
 
 use crate::tessellate::{Outline, RimSide, same_uv};
 
@@ -130,10 +130,11 @@ impl<'w> Columns<'w> {
             Some(_) => outline.region().min.y,
             None => outline.region().center().y,
         };
-        let rim = outline.rim(|lane| {
+        let samples = |lane: LaneRef<'w>| {
             let edge = lane.edge();
             edge.curve().sample_runs(edge.t0(), edge.t1(), chord, Some(angle))
-        });
+        };
+        let rim = outline.rim(samples, false);
         let (pu, pv) = surface.periods();
         let placed = |(uv, sheet): (Vec2, [i32; 2])| {
             let by = |k: usize, period: Option<f64>| period.map_or(0.0, |p| f64::from(sheet[k]) * p);

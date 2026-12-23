@@ -14,8 +14,8 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, atan2, classify as classify_value, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, is_tangent_within, larger_exact, largest_exact,
-    parameter_resolution_at, parameter_step,
+    compare_parameters, compare_with_tolerance, equal_exact, first_order_reach, is_tangent_within, larger_exact,
+    largest_exact, parameter_resolution_at, parameter_step, sin,
 };
 use pm_topology::{Direction, LanePos};
 use pm_trace::{Counter, Module, Trace};
@@ -83,12 +83,7 @@ pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Opti
     Trace::count(Counter::Classifications, 1);
     // A loop bounds an area, so its box has width and height, and this place lies beyond it.
     let beyond = reach.max + (reach.max - reach.min);
-    let side = side_by_crossings(source, beyond, None).unwrap_or_else(|sum| {
-        inconsistent(
-            source,
-            format!("the crossings of the path to {beyond:?} beyond the box of a face sum to {sum}, neither 0 nor -1"),
-        )
-    });
+    let side = side_by_crossings(source, beyond, None).ok().flatten();
     side.map(|side| side == Containment::Outside)
 }
 
@@ -101,18 +96,26 @@ pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Opti
 /// of a place beyond the box of the lanes.
 ///
 /// # Cost
-/// O(lanes × shifts by periods) intersections in the parameter plane per path; only where all coarse paths fail, one
-/// Lipschitz bound of the surface and the paths again ([`spatial_tolerance`]), and only where those fail too, two
-/// points per lane and the paths once more ([`closing_tolerance`]).
+/// O(lanes × shifts by periods) intersections in the parameter plane per path; only where all coarse paths fail, two
+/// points per lane, one Lipschitz bound of the surface and the paths again ([`spatial_tolerance`]), and only where
+/// those fail too the paths once more ([`finest_tolerance`]).
 fn side_by_crossings<'w, S: FaceSource<'w>>(
     source: S,
     uv: Vec2,
     index: Option<&LaneIndex>,
 ) -> Result<Option<Containment>, i32> {
+    let found;
+    let openings = match index {
+        Some(index) => index.openings(),
+        None => {
+            found = openings(source);
+            &found[..]
+        }
+    };
     // When every move on the first lane is degenerate, the next lanes serve as references in turn: the left of every
     // lane is inside, and a point on the extension of a straight lane cannot be classified from that lane. With an
     // index the lanes nearest to the point come first, so that the path crosses few lanes.
-    let from = |reference: LanePos, tol: f64| -> Option<Result<Containment, i32>> {
+    let from = |reference: LanePos, tol: f64, openings: &[[Vec2; 2]]| -> Option<Result<Containment, i32>> {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
         let middle = (t0 + t1) / 2.0;
@@ -122,7 +125,7 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
             // Every copy of the point by whole periods has the side of the point, since the lanes are taken at every
             // shift: the path runs to the copy nearest to its start, the short way.
             let end = source.surface().unrolled(uv, start);
-            match crossing_sum(source, start, end, reference, index, tol)? {
+            match crossing_sum(source, (start, end), reference, (index, openings), tol)? {
                 0 => Some(Ok(Containment::Inside)),
                 -1 => Some(Ok(Containment::Outside)),
                 sum => Some(Err(sum)),
@@ -131,18 +134,25 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
     };
     // A path can graze a vertex or a lane within the tolerance though the point is clear of the boundary in space, which
     // was decided before and stays final: where every path does, the crossings are resolved at finer tolerances.
-    let paths = |tol| match index {
-        Some(ix) => ix.nearest_first(uv).find_map(|reference| from(reference, tol)),
-        None => source.lanes().find_map(|reference| from(reference, tol)),
+    let paths = |tol: f64, openings: &[[Vec2; 2]]| match index {
+        Some(ix) => ix
+            .nearest_first(uv)
+            .find_map(|reference| from(reference, tol, openings)),
+        None => source.lanes().find_map(|reference| from(reference, tol, openings)),
     };
-    // Finer than the coarse paths: at the same tolerance they are the same paths.
+    if let Some(side) = paths(UV_CROSSING_TOL, openings) {
+        return side.map(Some);
+    }
+    // A finer path may pass between two lanes at any vertex: every joint closes its loop. At the coarse tolerance they
+    // are the same paths.
+    let joints: Vec<[Vec2; 2]> = source.lanes().filter_map(|lane| joint(source, lane)).collect();
     let finer = |tol: f64| match compare_parameters(tol, UV_CROSSING_TOL) {
-        Comparison::Less => paths(tol),
+        Comparison::Less => paths(tol, &joints),
         Comparison::Within | Comparison::Greater => None,
     };
-    paths(UV_CROSSING_TOL)
-        .or_else(|| spatial_tolerance(source, uv).and_then(finer))
-        .or_else(|| finer(closing_tolerance(source, uv)))
+    spatial_tolerance(source, uv)
+        .and_then(finer)
+        .or_else(|| finer(finest_tolerance(source, uv)))
         .transpose()
 }
 
@@ -172,30 +182,36 @@ fn spatial_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<f64> 
     }
 }
 
-/// The finest parameter tolerance at which the loops of `source` are closed: the largest gap in the parameter plane
-/// between the end of a lane and the start of the next one, at least the parameter resolution over the boundary and
-/// `uv`. A path that slips through such a gap crosses the boundary without meeting a lane, but passes within this
-/// tolerance of the end of one, so that a path clean at this tolerance counts every crossing.
+/// The parameter resolution over the boundary of `source` and `uv` ([`parameter_resolution_at`]): the finest tolerance
+/// of a path.
 ///
 /// A point just beyond a vertex needs it: every path to it from inside the face passes the vertex at a fraction of its
 /// distance from it, the sine of the angle between them, and near a corner between two lanes at a small angle that is
 /// a small fraction for all of them. The point can lie clear of the vertex in space while no path does.
 ///
-/// Where the loop jumps along a pole of the surface nothing is open: the path stays in the domain, which ends there.
-///
 /// # Cost
-/// Two evaluations of a curve in the parameter plane per lane.
-fn closing_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
-    let surface = source.surface();
-    let (min, max) = {
-        let reach = source.uv_box().union(&Box2::from_points([uv]));
-        (reach.min, reach.max)
-    };
-    let magnitude = largest_exact(
-        [min.x.abs(), min.y.abs(), max.x.abs(), max.y.abs()],
+/// The range of the face in the parameter plane.
+fn finest_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
+    let reach = source.uv_box().union(&Box2::from_points([uv]));
+    parameter_resolution_at(largest_exact(
+        [
+            reach.min.x.abs(),
+            reach.min.y.abs(),
+            reach.max.x.abs(),
+            reach.max.y.abs(),
+        ],
         0.0,
         "magnitudes of the coordinates of a box, of which the largest bounds the resolution; a tie changes nothing",
-    );
+    ))
+}
+
+/// The joint of `lane` with the next one of its loop in the parameter plane: the end of the lane and the start of the
+/// next one, in the turn of the surface in which it lies nearest to that end. Empty at a pole of the surface, where the
+/// loop jumps along the parameter that names one point.
+///
+/// # Cost
+/// Two evaluations of a curve in the parameter plane and a question to the poles of the surface.
+fn joint<'w, S: FaceSource<'w>>(source: S, lane: LanePos) -> Option<[Vec2; 2]> {
     let ends = |lane: LanePos| {
         let (edge, pcurve) = (source.lane_edge(lane), source.lane_pcurve(lane));
         let (start, end) = (pcurve.eval(edge.t0()), pcurve.eval(edge.t1()));
@@ -204,23 +220,80 @@ fn closing_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
             Direction::Against => (end, start),
         }
     };
-    let gaps = source.lanes().map(|lane| {
-        let next = LanePos {
-            index: (lane.index + 1) % source.lane_count(lane.r#loop),
-            ..lane
-        };
-        let (end, start) = (ends(lane).1, ends(next).0);
-        if surface.is_pole(end, LINEAR_RESOLUTION) {
-            0.0
-        } else {
-            (surface.unrolled(start, end) - end).length()
-        }
-    });
-    largest_exact(
-        gaps,
-        parameter_resolution_at(magnitude),
-        "the gaps of the loops of a face, of which the largest is covered; a tie changes nothing",
-    )
+    let next = LanePos {
+        index: (lane.index + 1) % source.lane_count(lane.r#loop),
+        ..lane
+    };
+    let (end, start) = (ends(lane).1, ends(next).0);
+    let surface = source.surface();
+    (!surface.is_pole(end, LINEAR_RESOLUTION)).then(|| [end, surface.unrolled(start, end)])
+}
+
+/// The openings of the loops of `source` in the parameter plane that a path at [`UV_CROSSING_TOL`] may pass: the joints
+/// ([`joint`]) at the vertices whose local tolerance is above the linear resolution. There the end of a lane and the
+/// start of the next one may lie apart by as much as that tolerance, far more than a path keeps from the end of a lane,
+/// and a path between them passes the boundary without meeting a lane, or meets the end of a lane that runs past the
+/// other. The segment over the opening closes the loop: crossed like a lane ([`crossing_sum`]), it makes the count that
+/// of a closed curve. A finer path asks every joint of the loops ([`side_by_crossings`]).
+///
+/// # Cost
+/// The tolerances of the vertices of every lane, and a joint at each above the linear resolution; an allocation only
+/// where there is one.
+pub(crate) fn openings<'w, S: FaceSource<'w>>(source: S) -> Vec<[Vec2; 2]> {
+    source
+        .lanes()
+        .filter(|&lane| {
+            compare_exact(
+                source.lane_edge(lane).largest_vertex_tolerance(),
+                LINEAR_RESOLUTION,
+                "a stored tolerance against the resolution it is at least: beyond it the vertex has one of its own",
+            ) == Ordering::Greater
+        })
+        .filter_map(|lane| joint(source, lane))
+        .collect()
+}
+
+/// What the path from `start` along the unit `direction` over `length` adds to its sum ([`crossing_sum`]) by crossing
+/// the segments `openings` ([`openings`]), each shifted by the multiples of the periods at which it can reach the path.
+///
+/// Decided exactly by the sides of the two ends of a segment: a path within the tolerance of either of them meets the
+/// lane that ends there within it, and is degenerate by that hit.
+///
+/// # Cost
+/// Two cross products per opening and shift.
+fn across_openings(
+    openings: &[[Vec2; 2]],
+    (start, direction, length): (Vec2, Vec2, f64),
+    periods: (Option<f64>, Option<f64>),
+) -> i32 {
+    let reach = Box2::from_points([start, start + direction * length]);
+    let exceeds = |a: f64, b: f64| {
+        compare_exact(
+            a,
+            b,
+            "offsets of the ends of an opening from a path that passes neither within its tolerance",
+        ) == Ordering::Greater
+    };
+    openings
+        .iter()
+        .flat_map(|&[end, next]| {
+            shifts(move || Box2::from_points([end, next]), reach, periods).map(move |shift| [end + shift, next + shift])
+        })
+        .map(|[end, next]| {
+            let (from, to) = (direction.cross(end - start), direction.cross(next - start));
+            let to_left = match (exceeds(from, 0.0), exceeds(to, 0.0)) {
+                (true, false) => true,
+                (false, true) => false,
+                (true, true) | (false, false) => return 0,
+            };
+            let along = (end - start).dot(direction) + from / (from - to) * (next - end).dot(direction);
+            match (exceeds(along, 0.0), exceeds(length, along), to_left) {
+                (true, true, true) => 1,
+                (true, true, false) => -1,
+                (false, _, _) | (_, false, _) => 0,
+            }
+        })
+        .sum()
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
@@ -274,10 +347,16 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
     best.map(|(_, lane, t)| Containment::Boundary(lane, t))
 }
 
-/// The signed sum of the crossings of the path from `start` (on the reference lane, at its parameter) to `end`; empty
+/// The signed sum of the crossings of the path from `start` (on the reference lane, at its parameter) to `end` with the
+/// lanes and with the segments `openings` that close their loops ([`openings`]); empty
 /// if the path is degenerate: through a vertex, touching or along a lane, or ending exactly on a lane in (u, v). The
 /// path begins on the left of the reference lane, the side of the face: at the start, the reference lane counts only
 /// if the path leaves to its right, the partner on a slit only if it leaves to its left.
+///
+/// A path that leaves its lane at a small angle stays within the tolerance of it over a stretch far longer than the
+/// tolerance ([`first_order_reach`]), and the intersection reports the one meeting of that stretch anywhere in it, not
+/// at the start. Where it reports none at the start, the first meeting with the lane within the stretch is that of the
+/// start. E.g. from the middle of a ring to a point 2.3 · 10⁻⁵ beside it, half a turn on.
 ///
 /// A point within [`UV_CROSSING_TOL`] of a lane in (u, v) need not lie within the tolerance of its edge in space,
 /// which decided the boundary before: on a cylinder of radius 2 a point 1.3·10⁻⁵ from an edge along u lies
@@ -294,10 +373,9 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 /// within about the tolerance, and the two crossings are one hit whose tangent may be that of either.
 fn crossing_sum<'w, S: FaceSource<'w>>(
     source: S,
-    start: Vec2,
-    end: Vec2,
+    (start, end): (Vec2, Vec2),
     reference: LanePos,
-    index: Option<&LaneIndex>,
+    (index, openings): (Option<&LaneIndex>, &[[Vec2; 2]]),
     tol: f64,
 ) -> Option<i32> {
     let path = end - start;
@@ -311,6 +389,10 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
     let direction = path * (1.0 / length);
     let reference_edge = source.lane_edge(reference).id();
     let mut sum = 0;
+    // Of the reference lane and of its partner on a slit: whether a meeting at the start was reported, and the first
+    // one in the stretch beside the lane, with whether the path goes to its left there.
+    let mut met_at_start = [false; 2];
+    let mut beside: [Option<(f64, bool)>; 2] = [None; 2];
     for_each_hit(source, start, direction, length, index, tol, |hit| {
         let tangent = source.uv_tangent(hit.lane, hit.s);
         let turn = tangent.cross(direction);
@@ -327,7 +409,10 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
             "the cross product of a path and a lane it is not tangent to, which is not zero",
         ) == Ordering::Greater;
         let at_start = at_path_start(hit.t, tol);
-        if !hit.shifted && at_start && source.lane_edge(hit.lane).id() == reference_edge {
+        let on_own_edge = !hit.shifted && source.lane_edge(hit.lane).id() == reference_edge;
+        let own = usize::from(hit.lane != reference);
+        if on_own_edge && at_start {
+            met_at_start[own] = true;
             if hit.contact == Contact::Tangential {
                 // The path leaves along the lane: which side it takes is not decided by the tangents.
                 return None;
@@ -373,9 +458,30 @@ fn crossing_sum<'w, S: FaceSource<'w>>(
             Comparison::Less => {}
         }
         sum += if to_left { 1 } else { -1 };
+        let in_stretch = || match classify_value(hit.t, first_order_reach(sin(angle), tol)) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        let is_first = beside[own].is_none_or(|(t, _)| {
+            compare_exact(
+                hit.t,
+                t,
+                "places along one path, the first of which counts; a tie is one place",
+            ) == Ordering::Less
+        });
+        if on_own_edge && is_first && in_stretch() {
+            beside[own] = Some((hit.t, to_left));
+        }
         Some(())
     })?;
-    Some(sum)
+    for (own, met) in met_at_start.into_iter().enumerate() {
+        if let (false, Some((_, to_left))) = (met, beside[own]) {
+            // Counted as a crossing from the other side; at the start only the change of side counts.
+            let crossed = if to_left { 1 } else { -1 };
+            sum += i32::from(to_left) - i32::from(own == 0) - crossed;
+        }
+    }
+    Some(sum + across_openings(openings, (start, direction, length), source.surface().periods()))
 }
 
 /// True if the hit at the arc length `t` along a path of the point-in-face test lies at its start: within

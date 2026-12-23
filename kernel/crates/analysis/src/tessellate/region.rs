@@ -11,14 +11,15 @@ use pm_geometric_algorithms::{Triangulation, TriangulationError};
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between};
 use pm_numerics::{Vec2, same_parameter, smallest_exact, total_order_key};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, FaceId, FaceRef, LaneRef, World};
+use pm_topology::{FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, map_slots};
 
+use super::beside::{Samples, Sampling, match_lanes};
 use super::edges::{SpanSamples, edge_samples};
+use super::invalid_face;
 use super::lay::Lay;
 use super::refine::triangulate;
 use super::rim::{Outline, Rim};
-use super::{finer_boundary_chord, invalid_face};
 use crate::mesh::{BoundaryMesh, MeshQuality};
 
 /// A side of the triangulation of a [`PlaneRegion`] that lies on a lane: the chord from `uv.0` to `uv.1`, whose
@@ -64,36 +65,28 @@ pub(crate) struct PlaneRegion<'w> {
 
 impl<'w> PlaneRegion<'w> {
     /// The region of `face`, its lanes sampled to `quality` with only the points the chord and the angle ask for
-    /// ([`SpanSamples::AsNeeded`]); where the polygons of two loops cross because the loops lie closer than the chord,
-    /// the boundary is sampled at half the chord, and so on until they do not.
+    /// ([`SpanSamples::AsNeeded`]); where its polygons cross because its lanes lie closer than the chord, the boundary
+    /// takes its next sampling ([`Sampling::finer`]), and so on until they do not.
     ///
     /// # Preconditions
-    /// The face is bounded: where no loop closes it, its surface ends. Loops that still cross when sampled at half the
-    /// minimum size, and loops that bound no region, raise [`pm_errors::BugKind::Inconsistent`] with the face.
+    /// The face is bounded: where no loop closes it, its surface ends. Loops whose polygons still cross with the last
+    /// sampling, and loops that bound no region, raise [`pm_errors::BugKind::Inconsistent`] with the face.
     ///
     /// # Cost
-    /// O(boundary points · log boundary points) for the triangulation, repeated for every halving of the chord.
+    /// O(boundary points · log boundary points) for the triangulation, repeated for every sampling.
     pub(crate) fn new(face: FaceRef<'w>, quality: MeshQuality) -> PlaneRegion<'w> {
-        let mut chord = quality.chord();
-        loop {
-            let sampled = PlaneRegion::with_samples(face, quality, |lane| {
-                edge_samples(lane.edge(), chord, quality.angle(), SpanSamples::AsNeeded)
-            });
-            match sampled {
-                Ok(region) => return region,
-                Err(TriangulationError::Open) => invalid_face(face, "its loops bound no region".to_string()),
-                // The polylines of two loops cross because the loops lie closer than the chord: sample the boundary
-                // finer.
-                Err(TriangulationError::Crossing) => {
-                    chord = finer_boundary_chord(chord)
-                        .unwrap_or_else(|| invalid_face(face, format!("its loops cross at a chord of {chord}")));
-                }
-            }
-        }
+        regions_sampled(
+            face.world(),
+            &[(face.id(), quality.chord())],
+            quality,
+            SpanSamples::AsNeeded,
+        )
+        .pop()
+        .expect("one region per face asked")
     }
 
-    /// The region of `face` with the samples `samples` gives for the edge of each of its lanes, ascending along the
-    /// curve of the edge.
+    /// The region of `face` with the samples `samples` of its edges; with `matched` samples across from each other
+    /// within the tolerances of their edges are one point ([`Outline::rim`]).
     ///
     /// # Errors
     /// [`TriangulationError::Crossing`] if the polygons of two loops cross with these samples;
@@ -104,11 +97,12 @@ impl<'w> PlaneRegion<'w> {
     fn with_samples(
         face: FaceRef<'w>,
         quality: MeshQuality,
-        samples: impl Fn(LaneRef<'w>) -> Vec<f64>,
+        samples: &Samples,
+        matched: bool,
     ) -> Result<PlaneRegion<'w>, TriangulationError> {
         let outline = Outline::new(face);
         let lay = Lay::new(face.surface(), outline.region(), quality, outline.closes());
-        let rim = outline.rim(samples);
+        let rim = outline.rim(|lane| samples[&lane.edge().id()].to_vec(), matched);
         let (tri, uvs, _, _) = triangulate(face.surface(), &lay, &rim.chains, None, true)?;
         Ok(PlaneRegion {
             face,
@@ -196,45 +190,58 @@ impl<'w> PlaneRegion<'w> {
 /// The regions of the faces `asked` of `world`, in their order, each with the chord it samples its boundary from: the
 /// edges of these faces are sampled by their curves, every one at the finest chord of the faces among them at it and
 /// with the angle of `quality`, so that two of the faces meet at an edge between them in the same points. A face
-/// whose loops cross with these samples, because they lie closer than its chord, asks for the finer chord
-/// ([`finer_boundary_chord`]), and the regions are made again. No face beside these is asked for anything.
+/// whose polygons cross with these samples, because its lanes lie closer than its chord, takes its next sampling
+/// ([`Sampling::finer`]), and the regions are made again. No face beside these is asked for anything.
 ///
 /// # Preconditions
-/// The faces exist, each once, and are bounded; every chord is positive and at most that of `quality`. Loops that
-/// still cross at the finest chord, and loops that bound no region, raise [`pm_errors::BugKind::Inconsistent`] with the
-/// face.
+/// The faces exist, each once, and are bounded; every chord is positive and at most that of `quality`. Loops whose
+/// polygons still cross with the last sampling, and loops that bound no region, raise
+/// [`pm_errors::BugKind::Inconsistent`] with the face.
 ///
 /// # Cost
 /// The samples of the edges of the faces and one triangulation of the boundary per face, spread over the threads; once
-/// more for every round in which the loops of a face cross.
+/// more for every round in which the polygons of a face cross.
 pub(crate) fn regions_among<'w>(
     world: &'w World,
     asked: &[(FaceId, f64)],
     quality: MeshQuality,
 ) -> Vec<PlaneRegion<'w>> {
-    let mut chords: BTreeMap<FaceId, f64> = asked.iter().copied().collect();
+    regions_sampled(world, asked, quality, SpanSamples::Every)
+}
+
+/// [`regions_among`] with the samples at the boundaries of the spans as `spans` says.
+///
+/// # Preconditions
+/// As for [`regions_among`].
+///
+/// # Cost
+/// As for [`regions_among`].
+fn regions_sampled<'w>(
+    world: &'w World,
+    asked: &[(FaceId, f64)],
+    quality: MeshQuality,
+    spans: SpanSamples,
+) -> Vec<PlaneRegion<'w>> {
+    let mut samplings: BTreeMap<FaceId, Sampling> = asked.iter().map(|&(f, chord)| (f, Sampling::at(chord))).collect();
     loop {
-        let mut samples: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
+        let mut samples: Samples = BTreeMap::new();
         for &(f, _) in asked {
             for lane in world.face(f).lanes() {
                 let edge = lane.edge();
                 samples.entry(edge.id()).or_insert_with(|| {
                     let chord = smallest_exact(
-                        edge.faces().filter_map(|at| chords.get(&at.id()).copied()),
+                        edge.faces()
+                            .filter_map(|at| samplings.get(&at.id()).map(|sampling| sampling.chord)),
                         quality.chord(),
                         "chords asked for by the faces at an edge, the finest of which serves all; a tie changes nothing",
                     );
-                    edge_samples(edge, chord, quality.angle(), SpanSamples::Every)
+                    edge_samples(edge, chord, quality.angle(), spans).into()
                 });
             }
         }
+        match_lanes(world, &samplings, asked.iter().map(|&(f, _)| f), &mut samples);
         let regions = map_slots(Module::Analysis, asked, |&(f, _)| {
-            PlaneRegion::with_samples(world.face(f), quality, |lane| {
-                samples
-                    .get(&lane.edge().id())
-                    .expect("every edge of a face asked is sampled")
-                    .clone()
-            })
+            PlaneRegion::with_samples(world.face(f), quality, &samples, samplings[&f].matched)
         });
         let mut crossed = false;
         for (&(f, _), region) in asked.iter().zip(&regions) {
@@ -242,11 +249,7 @@ pub(crate) fn regions_among<'w>(
                 Ok(_) => {}
                 Err(TriangulationError::Open) => invalid_face(world.face(f), "its loops bound no region".to_string()),
                 Err(TriangulationError::Crossing) => {
-                    let chord = chords[&f];
-                    let finer = finer_boundary_chord(chord).unwrap_or_else(|| {
-                        invalid_face(world.face(f), format!("its loops cross at a chord of {chord}"))
-                    });
-                    chords.insert(f, finer);
+                    samplings.insert(f, samplings[&f].finer(world.face(f)));
                     crossed = true;
                 }
             }

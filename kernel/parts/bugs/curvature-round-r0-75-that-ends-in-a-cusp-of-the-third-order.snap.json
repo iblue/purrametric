@@ -1,0 +1,219 @@
+{
+  "test": "bugs/curvature-round-r0-75-that-ends-in-a-cusp-of-the-third-order",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 54,
+      "edges": 112,
+      "vertices": 60,
+      "genus": 0,
+      "volume": 206204.44715521092,
+      "area": 24333.18705739103,
+      "centroid": [
+        66.40068006940243,
+        20.3992045213569,
+        -0.2050759691397028
+      ],
+      "min": [
+        -5.551115123125783e-17,
+        -25.443485699210314,
+        -25.443485746476323
+      ],
+      "max": [
+        116.3757548097058,
+        94.3534611591833,
+        25.443485746476323
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Line 3)))",
+        "Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 7), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 1), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 2), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 3), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 1), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 3), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 4), Revolve 1 · Side(Sketch 1 / Line 8)))",
+        "Extrude 3 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left, Sketch 4 / Arc 1 Left, Sketch 4 / Arc 2 Left, Sketch 4 / Arc 3 Left, Sketch 4 / Arc 4 Left)›)",
+        "Extrude 3 · Side(Sketch 4 / Arc 1)",
+        "Extrude 3 · Side(Sketch 4 / Arc 2)",
+        "Extrude 3 · Side(Sketch 4 / Arc 3)",
+        "Extrude 3 · Side(Sketch 4 / Arc 4)",
+        "Extrude 3 · Side(Sketch 4 / Line 1)",
+        "Extrude 3 · Side(Sketch 4 / Line 3)",
+        "Extrude 3 · Side(Sketch 4 / Line 4)",
+        "Extrude 3 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left, Sketch 4 / Arc 1 Left, Sketch 4 / Arc 2 Left, Sketch 4 / Arc 3 Left, Sketch 4 / Arc 4 Left)›)",
+        "Fillet 5 · Blend(Edge(Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Arc 2)), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 2), Revolve 1 · Side(Sketch 1 / Line 8))))))",
+        "Fillet 5 · Blend(Edge(Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Arc 3)), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 3), Revolve 1 · Side(Sketch 1 / Line 8))))))",
+        "Fillet 5 · Blend(Edge(Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Line 3)), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 3), Revolve 1 · Side(Sketch 1 / Line 8))))))",
+        "Fillet 5 · Blend(Edge(Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Line 4)), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 4), Revolve 1 · Side(Sketch 1 / Line 8))))))",
+        "Mirror 1 · Copy(Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 2), Revolve 1 · Side(Sketch 1 / Line 3))))",
+        "Mirror 1 · Copy(Chamfer 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 7), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 1), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 2), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 3), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 1), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 3), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 4), Revolve 1 · Side(Sketch 1 / Line 8))))",
+        "Mirror 1 · Copy(Extrude 3 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left, Sketch 4 / Arc 1 Left, Sketch 4 / Arc 2 Left, Sketch 4 / Arc 3 Left, Sketch 4 / Arc 4 Left)›))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Arc 1))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Arc 2))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Arc 3))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Arc 4))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Line 1))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Line 3))",
+        "Mirror 1 · Copy(Extrude 3 · Side(Sketch 4 / Line 4))",
+        "Mirror 1 · Copy(Extrude 3 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Line 1 Left, Sketch 4 / Line 2 Left, Sketch 4 / Line 3 Left, Sketch 4 / Line 4 Left, Sketch 4 / Arc 1 Left, Sketch 4 / Arc 2 Left, Sketch 4 / Arc 3 Left, Sketch 4 / Arc 4 Left)›))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 2))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 3))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 4))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 5))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 6))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 7))",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 8)) ‹Mirror 1: Twin, Around(Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 1), Revolve 1 · Side(Sketch 1 / Line 8)))), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 1), Revolve 1 · Side(Sketch 1 / Line 8)))))›",
+        "Mirror 1 · Copy(Revolve 1 · Side(Sketch 1 / Line 8)) ‹Mirror 1: Twin, Around(Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 3), Revolve 1 · Side(Sketch 1 / Line 8)))), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 4), Revolve 1 · Side(Sketch 1 / Line 8)))), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 2), Revolve 1 · Side(Sketch 1 / Line 8)))), Mirror 1 · Copy(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 3), Revolve 1 · Side(Sketch 1 / Line 8)))))›",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 6)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)",
+        "Revolve 1 · Side(Sketch 1 / Line 8) ‹Mirror 1: Piece, Around(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 1), Revolve 1 · Side(Sketch 1 / Line 8))), Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 1), Revolve 1 · Side(Sketch 1 / Line 8))))›",
+        "Revolve 1 · Side(Sketch 1 / Line 8) ‹Mirror 1: Piece, Around(Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 3), Revolve 1 · Side(Sketch 1 / Line 8))), Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Line 4), Revolve 1 · Side(Sketch 1 / Line 8))), Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 2), Revolve 1 · Side(Sketch 1 / Line 8))), Chamfer 2 · Blend(Edge(Extrude 3 · Side(Sketch 4 / Arc 3), Revolve 1 · Side(Sketch 1 / Line 8))))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 92,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 407,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 2,
+        "Projections": 8,
+        "SurfaceEvaluations": 400,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 14,
+        "CurveEvaluations": 340,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 4,
+        "LeafCopies": 18,
+        "Projections": 12,
+        "SurfaceEvaluations": 416,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 92,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 99,
+        "Classifications": 80,
+        "CurveEvaluations": 3108,
+        "CurveSurfaceIntersections": 185,
+        "FaceIntersections": 24,
+        "IsolationParts": 2569,
+        "LeafCopies": 9,
+        "MarchingSteps": 16,
+        "NewtonSolves": 48,
+        "NewtonSteps": 76,
+        "Projections": 995,
+        "RootSteps": 638,
+        "SubdivisionPairs": 78,
+        "SurfaceEvaluations": 1534,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "BandParts": 6,
+        "BlendSections": 309,
+        "Classifications": 104,
+        "CurveEvaluations": 8843,
+        "CurveSurfaceIntersections": 410,
+        "FaceIntersections": 30,
+        "Fits": 9,
+        "IsolationParts": 1752,
+        "LeafCopies": 63,
+        "MarchingSteps": 32,
+        "MatrixRounds": 137,
+        "NewtonSolves": 949,
+        "NewtonSteps": 763,
+        "Projections": 2010,
+        "RootSteps": 1180,
+        "SubdivisionPairs": 118,
+        "SurfaceEvaluations": 10345,
+        "SurfaceIntersections": 34
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 540,
+        "Classifications": 125,
+        "CurveEvaluations": 21113,
+        "CurveSurfaceIntersections": 841,
+        "FaceIntersections": 164,
+        "Fits": 16,
+        "IsolationParts": 19209,
+        "LeafCopies": 57,
+        "MarchingSteps": 160,
+        "MatrixRounds": 399,
+        "NewtonSolves": 596,
+        "NewtonSteps": 748,
+        "NotConverged": 3,
+        "Projections": 3700,
+        "RootSteps": 13498,
+        "SubdivisionPairs": 421,
+        "SurfaceEvaluations": 22666,
+        "SurfaceIntersections": 164
+      }
+    },
+    {
+      "feature": "Fillet 5",
+      "counters": {
+        "BandParts": 277,
+        "Classifications": 78,
+        "CurveEvaluations": 73063,
+        "CurveSurfaceIntersections": 524,
+        "FaceIntersections": 90,
+        "Fits": 6,
+        "IsolationParts": 1102,
+        "LeafCopies": 84,
+        "MarchingSteps": 238,
+        "MatrixRounds": 78,
+        "NewtonSolves": 2684,
+        "NewtonSteps": 3119,
+        "NotConverged": 28,
+        "Projections": 3116,
+        "RootSteps": 6816,
+        "SubdivisionPairs": 232,
+        "SurfaceEvaluations": 60035,
+        "SurfaceIntersections": 94
+      }
+    }
+  ]
+}

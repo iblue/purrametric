@@ -97,10 +97,13 @@ impl Sheet {
     /// The PCurves on the continuation of an Edge are built once, before the Edge can be split.
     ///
     /// # Preconditions
-    /// The sheet has a piece. Each Curve bounds at most two pieces. Its supporting Faces and
+    /// The sheet has a piece. Each Curve but a contact Curve bounds at most two pieces. Its supporting Faces and
     /// Edges still belong to `world` and have their original Lanes.
     ///
     /// # Errors
+    /// [`BlendError::Unclosed`] with the support for a contact Curve that more than two pieces share: the blends of
+    /// Edges on one line (an Edge interrupted by cuts), each of which covers the whole line, so that they cover one
+    /// another.
     /// [`BlendError::IntersectionFailed`] if a Lane cannot be continued, or
     /// [`BlendError::UnverifiedBoundary`] for the first unverified interval of a boundary.
     ///
@@ -111,13 +114,18 @@ impl Sheet {
         let mut rims = vec![RimUses::default(); self.curves.len()];
         for (p, piece) in self.pieces.iter().enumerate() {
             for u in piece.loops.iter().flatten() {
-                let slot = rims[u.curve]
-                    .uses
-                    .iter_mut()
-                    .find(|x| x.is_none())
-                    .expect("at most two Lanes on an Edge");
-                *slot = Some((p, u.direction));
                 let c = &self.curves[u.curve];
+                let slot = rims[u.curve].uses.iter_mut().find(|x| x.is_none());
+                let Some(slot) = slot else {
+                    let (SheetCurveKind::Contact(face, _) | SheetCurveKind::Off(face, _)) = c.kind else {
+                        unreachable!(
+                            "only blends that touch one Face share a Curve beyond two, got {:?}",
+                            c.kind
+                        );
+                    };
+                    return Err(BlendError::Unclosed(face, None));
+                };
+                *slot = Some((p, u.direction));
                 let tol = floored_tolerance(c.tol);
                 // A proof over a range that holds the curve's, at a tolerance within that of the curve, holds over the
                 // curve's range at the curve's tolerance: it bounds the distance at every place of its range.

@@ -1711,7 +1711,7 @@ fn the_image_of_a_closed_edge_closes_with_the_period_of_the_edge() {
         let old = world.edge(rim);
         assert!(old.is_ring());
         let period = old.curve().period().expect("a rim closes");
-        let (image, (t0, t1), _) = plan.edge(rim);
+        let (image, (t0, t1), _) = plan.edge(rim).expect("the rim keeps its image");
         assert_eq!(image.period(), Some(period), "the image of the rim");
         assert!(near(t1 - t0, period));
         // It lies on the sphere of radius 12, over the point of the rim.

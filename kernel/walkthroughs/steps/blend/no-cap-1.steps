@@ -111,7 +111,7 @@ ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0
 ssi.branch | branch 0: nurbs degree 5 with 102 points over [0.0000, 18.5137], closed: false, seed 0.000000011116129884217088 from its start
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Junction, Boundary(None)]
-blend.C2 | 5 cuts: piece 0 x Face(FaceId(34)), piece 2 x Face(FaceId(3)), piece 3 x Face(FaceId(30)), piece 3 x Face(FaceId(30)), piece 4 x Face(FaceId(3)); 28 points
-blend.C3 | 28 points in 23 groups
+blend.C2 | 5 cuts: piece 0 x Face(FaceId(34)), piece 2 x Face(FaceId(3)), piece 3 x Face(FaceId(30)), piece 3 x Face(FaceId(30)), piece 4 x Face(FaceId(3)); 27 points
+blend.C3 | 27 points in 23 groups
 blend.C4 | 4 strips: [FaceId(3), FaceId(31), FaceId(32), FaceId(64)]
 blend.failed | NoCap(VertexId(34))

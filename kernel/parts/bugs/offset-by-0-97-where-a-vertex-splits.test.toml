@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Two rounds and an offset of the body by 0.97. The new edges at a vertex end apart: the vertex splits, which is told."
+
+[fails]
+feature = "OffsetSurface 6"
+error = "Operation.Offset.VertexSplits"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 56
+vertices = 32
+genus = 0
+volume = 123522.9570822188
+area = 14227.69521620243
+centroid = [-0.00000000000000007579683270658296, -4.0248843264739085, 22.339307092797792]

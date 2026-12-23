@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 1 beside an older round and a chamfer. The pieces of the body the blend takes were no part of what its band sweeps, which aborted in the sewing."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 32
+edges = 70
+vertices = 40
+genus = 0
+volume = 18453.400995802567
+area = 19223.466767578895
+centroid = [-9.517570981987152, -0.000000000000018923229333676133, 4.041372688692025]

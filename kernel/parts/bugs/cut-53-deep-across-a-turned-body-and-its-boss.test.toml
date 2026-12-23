@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A cut 53 deep across a turned body with a boss. An edge of a section runs along another one that was imprinted, whose events it did not take over."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 11
+edges = 14
+vertices = 5
+genus = 0
+volume = 46226.86473565469
+area = 10723.99224164438
+centroid = [0.000000000000004438909726034885, 1.2754093978377985, 4.034198983384728]

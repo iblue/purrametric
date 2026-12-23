@@ -2185,7 +2185,8 @@ impl PieceCap {
     /// `place`), the farthest place of the cap outwards and the innermost, and the side of the cap edges away from the
     /// piece, which the left contact curve `left_contact` tells at the left cap point, where it runs along the edge
     /// into the piece. None where the cap runs along that contact curve there, on the blend surface `surface` of the
-    /// piece of the width `width`.
+    /// piece of the width `width`, or where that contact curve ends before the left cap point, which then belongs to
+    /// another blend.
     ///
     /// # Preconditions
     /// `segments` holds one cap edge more than `joints`, in the order of the way, each on `surface`.
@@ -2235,6 +2236,9 @@ impl PieceCap {
         let tol = segments.iter().fold(points[0].tol, |t, s| larger_tolerance(t, s.tol));
         let along = first.along(t)?;
         let normal = surface.normal(uv.x, uv.y).normalized()?;
+        if !left_contact.evaluated_at(places[0]) {
+            return None;
+        }
         let inwards = left_contact.derivative(places[0]).normalized()? * -outwards;
         let side = normal.cross(along).normalized()?;
         let outside = match side.side_within(inwards, width, tol) {

@@ -1,0 +1,118 @@
+{
+  "test": "bugs/row-of-three-lofts-united-that-pass-a-place-without-a-normal",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 28,
+      "edges": 72,
+      "vertices": 48,
+      "genus": 0,
+      "volume": 511840.93717125774,
+      "area": 42760.50888474117,
+      "centroid": [
+        9.158457034292732e-13,
+        3.2394064513371853e-14,
+        -7.118129025002649
+      ],
+      "min": [
+        -31.500000000000227,
+        -31.500000000000384,
+        -101.50000000000269
+      ],
+      "max": [
+        31.500000000000227,
+        31.500000000000384,
+        101.50000000010402
+      ],
+      "faceNames": [
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 3))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 4))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 3))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 4))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left, Sketch 2 / Arc 1 Left, Sketch 2 / Arc 2 Left, Sketch 2 / Arc 3 Left, Sketch 2 / Arc 4 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 4)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 17621,
+        "CurveSurfaceIntersections": 16,
+        "Fits": 16,
+        "MatrixRounds": 962,
+        "Projections": 17,
+        "QuadratureIntervals": 20,
+        "RootSteps": 14190,
+        "SurfaceEvaluations": 9154
+      }
+    },
+    {
+      "feature": "LinearPattern 1",
+      "counters": {
+        "CandidatePairs": 729,
+        "Classifications": 129,
+        "CurveEvaluations": 149389,
+        "CurveSurfaceIntersections": 368,
+        "FaceIntersections": 117,
+        "Fits": 20,
+        "IsolationParts": 3722,
+        "LeafCopies": 7,
+        "MarchingSteps": 518,
+        "MatrixRounds": 1500,
+        "NewtonSolves": 2396,
+        "NewtonSteps": 3125,
+        "NotConverged": 10,
+        "Projections": 2024,
+        "RootSteps": 45967,
+        "SubdivisionPairs": 1344,
+        "SurfaceEvaluations": 80386,
+        "SurfaceIntersections": 117
+      }
+    }
+  ]
+}

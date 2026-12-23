@@ -58,8 +58,15 @@ An Edge is sampled once for all Faces at it, so that their meshes meet at it poi
 - **By its Curve:** chords that deviate from the Curve by at most the chord, tangents of neighbouring samples at most the angle apart, a sample at every boundary between two spans of the Curve.
 - **Next to a Vertex:** a sample that lies in the ball of the Vertex, or on another Edge of the same Face at that Vertex, is left out; the Vertex is its point. Decided per Edge, so that every Face at it keeps the same samples.
 - **By its Faces.** Before triangulation each Face asks for the halvings by which every side on its Lanes meets the same quality as any other side and follows the Lane in the chart ([The rounds](#6-the-rounds)). The triangulation uses the straight segment between the samples in the chart as its rim. To check it, the Face maps the midpoint of that segment back to (u, v) and evaluates the Surface there. The point must lie within the chord of the segment in space. Even a Lane straight in both (u, v) and space can bend in the chart, letting triangles reach past the Edge. On a plane the chart is affine and the check always passes. The Face checks both halves of each split in the same round.
-- **Where two Loops lie closer than the chord,** their polylines may cross. The Face then asks for all its Edges to be sampled at half the chord, and again, down to half the smallest size of a feature, where the Loops of a valid Face cannot cross. An Edge is sampled at the finest chord its Faces ask for.
-- **Where a Loop turns over at the chord,** the same holds. Two Edges that lie closer than the chord can change places without a crossing: one has a sample or a Vertex between its ends that lies beyond the straight side of the other, and the triangle between them lies right of every Lane instead of left. A Face asks for half the chord if it lies right of a side of its rim and not left of it.
+- **Where two Lanes lie closer than the chord,** their polylines may cross. A finer chord alone does not always end that: beside a point where two Edges touch, or a Vertex they leave in one direction, there is at every chord a place where they lie closer still. So the Face first asks for its Lanes to be **matched**: along a stretch where two Lanes run beside each other within four chords and at less than about 14° to each other, every sample of one gets a sample of the other across from it. The sides between two such pairs do not cross where the Curves do not. Two samples across from each other within the tolerances of their Edges are one point of the Face. If the polylines still cross, the Face asks for half the chord with its Lanes matched, and again, down to half the smallest size of a feature, where the Loops of a valid Face cannot cross. An Edge is sampled at the finest chord its Faces ask for.
+
+  | Polylines of a Face | Next |
+  |---|---|
+  | do not cross | the Face stays as it is |
+  | cross, its Lanes not matched | its Lanes matched, at the same chord |
+  | cross, its Lanes matched | half the chord, its Lanes matched |
+  | cross at half the smallest size of a feature, its Lanes matched | the Face is not valid |
+- **Where a Loop turns over at the chord,** the same steps are taken. Two Edges that lie closer than the chord can change places without a crossing: one has a sample or a Vertex between its ends that lies beyond the straight side of the other, and the triangle between them lies right of every Lane instead of left. A Face asks for the next step if it lies right of a side of its rim and not left of it.
 - **Where two Edges have one side,** the Face has no triangle between them. A Face narrower than the chord between two Edges that are both straight as far as the chord tells (a sliver a Boolean leaves between two Curves from one Vertex to another) has the points of its Lanes and no triangle there. Its neighbours meet along that side, so the mesh of the Body stays closed. That is no reason for a finer chord: the mesh lies within the chord of the Face, and more triangles would show nothing. If an Edge of it gets a sample later, from the Face across it, the Face is triangulated anew with all its samples, because the triangulation has no triangle from which to lead the side.
 - **No sample for a seam.** The triangulation has no seam ([The rim of a Face](#2-the-rim-of-a-face)), so no Loop gets a sample where one would cross it.
 
@@ -161,14 +168,14 @@ The refinement looks at every triangle the triangulation changed and decides by 
 
 A side on a Lane belongs to an Edge, and so to every Face at it. The Faces are refined in rounds:
 
-1. Every Edge is sampled by its Curve. Every Face asks for the halvings by which the sides on its Lanes meet its quality; a Face whose Loops cross asks for half the chord. The Edges take them.
+1. Every Edge is sampled by its Curve. Every Face asks for the halvings by which the sides on its Lanes meet its quality; a Face whose Loops cross asks for its Lanes to be matched, then for half the chord. The Edges take them.
 2. Every Face is triangulated with its lattice and refined as far as it can be without a new sample. It records every side on a Lane that a row of the table asks to halve, and goes on with its other triangles.
 3. Every Edge takes the halvings asked for it, by whichever of its Faces. Every Face at an Edge that changed takes the new samples into its triangulation and goes on refining from where it stood.
 4. Steps 2 and 3 repeat until no Face asks.
 
 A round is a function of the state before it: the Faces of a round work side by side on separate threads, each on its own triangulation, and the halvings of an Edge are a set that does not depend on who asked first. So the result is a function of the Faces.
 
-A new sample can lie beyond another side of the rim of a Face whose Loops lie closer than the chord. That Face then asks for half the chord, and its group is tessellated again from the samples of the Curves; the other groups stand.
+A new sample can lie beyond another side of the rim of a Face whose Loops lie closer than the chord. That Face then takes the next step of the table in [The samples of an Edge](#1-the-samples-of-an-edge), and its group is tessellated again from the samples of the Curves; the other groups stand.
 
 **Groups.** A request joins the Faces at its Edge. Faces that no chain of Edges with requests joins never influence each other, so the tessellation of a group is a function of the Faces of the group alone, and the tessellation of a World is that of its groups.
 
@@ -202,7 +209,7 @@ For a Face with b samples on its rim and n points in all:
 ## Where the code lives
 
 - `kernel/crates/geometric-algorithms/src/triangulation.rs`: the triangulation.
-- `kernel/crates/analysis/src/tessellate/`: `edges` (the samples of an Edge by its Curve), `rim`, `lay` (steps and chart), `lattice`, `handler` with one module per type and `handler/measured` for the measured foot, `refine`, `rounds` (rounds, groups, update), `unroll` (the mesh of a Face), `region` (the Face before any refinement: for the mass properties with samples of its own, and for the boundary mesh of a Face, the region it covers in its parameters, with the samples of the Edges shared among the Faces asked). The handler is chosen once per Face; the refinement is generic over it, so that its inner loop makes no dynamic call.
+- `kernel/crates/analysis/src/tessellate/`: `edges` (the samples of an Edge by its Curve), `beside` (the matching samples of Lanes that run beside each other), `rim`, `lay` (steps and chart), `lattice`, `handler` with one module per type and `handler/measured` for the measured foot, `refine`, `rounds` (rounds, groups, update), `unroll` (the mesh of a Face), `region` (the Face before any refinement: for the mass properties with samples of its own, and for the boundary mesh of a Face, the region it covers in its parameters, with the samples of the Edges shared among the Faces asked). The handler is chosen once per Face; the refinement is generic over it, so that its inner loop makes no dynamic call.
 - The closed forms are the distances the analytic Surfaces of `kernel/crates/geometry` have anyway (`AnalyticSurface::signed_distance`).
 
 ## Tests and measures
@@ -219,6 +226,7 @@ For a Face with b samples on its rim and n points in all:
 - The plane that is not judged is tested against the same plane judged like any other Surface: the same mesh.
 - The bench reports a digest of all meshes of a part, bit by bit, by which two builds are compared: a change meant only to save time must leave every digest as it was.
 - A Face narrower than the chord is tested on a prism over a crescent between two arcs: no triangle where both arcs are one side, a finer chord where the Loop turns over, and a sample that comes later against the Face triangulated with it from the start.
+- Holes that touch each other or a side of their Face in a point, and a Face that ends in a cusp, are meshed: their area is that of the Face within what the chord allows.
 - An update gives the tessellation from scratch in every bit, over sequences of edits; the tessellation is the same with one thread and with many.
 - The bench (`tess_bench`) reports per type of Surface the time, the evaluations, the triangles and their stretch, and measures the quality of every mesh at independent places.
 

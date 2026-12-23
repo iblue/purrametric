@@ -76,7 +76,7 @@ use pm_geometry::{
     BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
     Circle, ContactCurve, Continuation, Curve, CurveEval, CurvePlane, CurveSupport, DomainLimit, Frame, Law, Line,
     Line2, PCurve, PCurveEval, Plane, RunOutEnd, RunOutStart, Sphere, StandingBall, SupportSide, Surface, SurfaceCurve,
-    SurfaceEval, Symmetry, Touch, circle_across, covers_period, rest_of_period,
+    SurfaceEval, Symmetry, Touch, circle_across, covers_period, periods_between, representative_from, rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
@@ -1820,8 +1820,20 @@ impl TracedPiece {
             .expect("only a side whose contact point is a pole, or that ends at an apex, has no contact curve")
     }
 
+    /// Whether the side `side` has a contact point at u ([`Self::contact_point`]): false beyond an end of the data of
+    /// its contact curve, where no section of the blend stands.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn has_contact_at(&self, side: usize, u: f64) -> bool {
+        self.contacts[side].as_ref().is_none_or(|c| c.curve.evaluated_at(u))
+    }
+
     /// The contact point of the side `side` at u: on its contact curve, or the pole; at an apex, where the band ends
     /// on that side, the apex.
+    ///
+    /// # Preconditions
+    /// The side has one at u ([`Self::has_contact_at`]).
     pub fn contact_point(&self, side: usize, u: f64) -> Vec3 {
         match (&self.contacts[side], self.apex_on(side)) {
             (Some(c), _) => c.curve.eval(u),
@@ -6672,7 +6684,7 @@ fn walk_beyond(
         // The blend over [lo, hi], with the course of the section over that part of the edge; an error where the course
         // has no place there.
         let blend = |(lo, hi): (f64, f64)| -> Result<Result<Blended, BlendSurfaceError>, BlendError> {
-            let section = chain.section_over(world, piece.edge, (lo, hi))?;
+            let section = chain.section_over(world, piece.edge, (lo, hi), along.of(e).as_deref())?;
             let start = match run_out {
                 Some((_, touch)) if reaches_run_out(if upper { hi } else { lo }) => {
                     let mut ends = [None, None];
@@ -7454,7 +7466,9 @@ impl Stand {
         let e = world.edge(edge);
         // The reason, if it has no cross section somewhere.
         let blend = |range: (f64, f64), at: f64, seeds: [Vec2; 2]| -> Result<Blended, Option<SectionStop>> {
-            let section = chain.section_over(world, edge, range).map_err(|_| None)?;
+            let section = chain
+                .section_over(world, edge, range, along.of(e).as_deref())
+                .map_err(|_| None)?;
             Surface::blend_opening(
                 &self.supports[0],
                 &self.supports[1],
@@ -9317,6 +9331,7 @@ fn covered_edge(
                     );
                     let on_edge = e.curve().eval(u);
                     let covered = inside
+                        && contact.curve.evaluated_at(u)
                         && matches!(
                             compare_with_tolerance(
                                 point.dist(on_edge),
@@ -9982,6 +9997,10 @@ impl<'w> Builder<'w> {
                     range.1 = t1 + reach;
                 }
             }
+        }
+        // The corners at both ends take the whole edge: no cross section of the piece is left between them.
+        if at_corner.iter().any(Option::is_some) && compare_parameters(range.0, range.1) != Comparison::Less {
+            return Err(BlendError::NoSection(edge, SectionStop::limit(range.0)));
         }
         let width = larger_exact(
             widths[0],
@@ -11115,9 +11134,10 @@ impl<'w> Builder<'w> {
                         .enumerate()
                         .any(|(l, u)| matches!(ends[i][l], PieceEnd::Joint(..)) && cap.rim_end_at(u) == Some(side));
                 }
-                piece
-                    .contact_point(side, cap.places[side])
-                    .coincides(point.position, point.tol + piece.contact_tolerance(side) + cap.tol)
+                piece.has_contact_at(side, cap.places[side])
+                    && piece
+                        .contact_point(side, cap.places[side])
+                        .coincides(point.position, point.tol + piece.contact_tolerance(side) + cap.tol)
             });
             if !on_contacts
                 || cap
@@ -14654,6 +14674,7 @@ impl<'w> Builder<'w> {
             face = support_lanes(edge, piece.convex)[side].face().id();
         }
         let end = section.surface.surface();
+        let whole = end.defined_region().unwrap_or_else(Box2::unbounded);
         let mut from = v.point();
         let mut passed: Vec<(FaceId, Option<RimExit>)> = Vec::new();
         while face != support {
@@ -14666,7 +14687,7 @@ impl<'w> Builder<'w> {
                 };
                 let met = x
                     .curve()
-                    .intersect_surface(&end, x.t0(), x.t1(), Box2::unbounded(), x.tolerance())
+                    .intersect_surface(&end, x.t0(), x.t1(), whole, x.tolerance())
                     .map_err(|_| BlendError::NoCap(v.id()))?;
                 for t in met.points.iter().map(|p| p.t) {
                     let point = x.curve().eval(t);
@@ -15644,6 +15665,7 @@ impl<'w> Builder<'w> {
             );
             let along = is_along(alpha);
             let ends = if along { [s.start, s.end] } else { [s.end, s.start] };
+            let range = self.between_corners(on_edge.0, range, ends);
             return self.edge_use(piece, contact, on_edge, range, ends.map(Some));
         }
         Ok(self.contact_or_shared(
@@ -15653,6 +15675,24 @@ impl<'w> Builder<'w> {
             (s.t0, s.t1),
             [Some(s.start), Some(s.end)],
         ))
+    }
+
+    /// The range of a curve of the sheet on `edge` between the corners `ends`, which lie at about `near` on it: their
+    /// parameters there ([`SheetCorner::parameter_on`]), on a ring edge in the turn of `near`. C1 splits the edge at
+    /// the corners, not at the places of the ends of a contact curve on it, which lie beside them: a corner between two
+    /// pieces is placed by the first of them (1.1·10⁻⁷ away on a rim at a joint of two rounds), and two curves within
+    /// their tolerances of each other end 8·10⁻⁶ apart, where the edge has no data any more.
+    ///
+    /// # Cost
+    /// O(1).
+    fn between_corners(&self, edge: EdgeId, near: (f64, f64), ends: [usize; 2]) -> (f64, f64) {
+        let e = self.world.edge(edge);
+        let turn = e.curve().period().filter(|_| e.is_ring());
+        let at = |corner: usize, near: f64| {
+            let t = self.corners.corners[corner].parameter_on(e, near);
+            turn.map_or(t, |period| t + periods_between(t, near, period) * period)
+        };
+        (at(ends[0], near.0), at(ends[1], near.1))
     }
 
     /// The use of the contact curve `contact` of a blend on `surface` over `range` between the corners `ends` (none
@@ -15892,21 +15932,40 @@ impl<'w> Builder<'w> {
         let e = self.world.edge(edge);
         // Every step of the bisections below projects onto the edge, so it is prepared once.
         let projection = PreparedCurve::new(e.curve(), e.t0(), e.t1());
-        let on_edge = |u: f64| projection.project(contact.curve.eval(u)).0;
-        // The ends of the curve are the parameters of its corners on the edge, where C1 splits it, not the feet of the
-        // ends of the segment: a corner between two pieces is placed by the first of them, and the foot of the end of
-        // the other lies beside it (1.1·10⁻⁷ on a rim at a joint of two rounds), so that its curve on the blend, fitted
-        // over the feet, did not reach the end of its edge. The order is that of the feet.
+        let foot = |u: f64| projection.project(contact.curve.eval(u)).0;
+        // On a ring edge the segment may run across the seam of the ring, where the feet jump by a period: they are
+        // counted on from place to place along the segment, from the turn in which its lower end lies in the range of
+        // the ring, where C1 splits it.
+        let turn = e.curve().period().filter(|_| e.is_ring());
+        let next_to = |s: f64, near: f64| turn.map_or(s, |period| s + periods_between(s, near, period) * period);
+        let mut places: Vec<(f64, f64)> = Vec::with_capacity(ON_EDGE_INTERVALS + 1);
+        for u in part_bounds(s.t0, s.t1, ON_EDGE_INTERVALS) {
+            let on = foot(u);
+            places.push((u, places.last().map_or(on, |&(_, before)| next_to(on, before))));
+        }
+        if let (Some(period), Some(&(_, first)), Some(&(_, last))) = (turn, places.first(), places.last()) {
+            let lower = smaller_exact(
+                first,
+                last,
+                "the feet of the two ends of a segment on a ring edge, ordered; a tie changes nothing",
+            );
+            let moved = representative_from(lower, e.t0(), period) - lower;
+            places.iter_mut().for_each(|(_, on)| *on += moved);
+        }
+        let interval = (s.t1 - s.t0) / ON_EDGE_INTERVALS as f64;
+        let on_edge = |u: f64| {
+            let k = ((u - s.t0) / interval).round() as usize;
+            next_to(foot(u), places[k.min(ON_EDGE_INTERVALS)].1)
+        };
         let (p0, p1) = (on_edge(s.t0), on_edge(s.t1));
-        let corners = &self.corners.corners;
-        let (s0, s1) = (corners[s.start].parameter_on(e, p0), corners[s.end].parameter_on(e, p1));
         let along =
             compare_exact(p0, p1, "parameters on one edge, of which the order is the direction") == Ordering::Less;
-        let (range, ends) = if along {
-            ((s0, s1), [s.start, s.end])
+        let (feet, ends) = if along {
+            ((p0, p1), [s.start, s.end])
         } else {
-            ((s1, s0), [s.end, s.start])
+            ((p1, p0), [s.end, s.start])
         };
+        let range = self.between_corners(edge, feet, ends);
         let failed = || BlendError::CannotExtend(ExtendTarget::Edge(piece.edge), DomainLimit::NoSection);
         // The corners of a segment shorter than the parameter resolution of the edge, or placed across each other by
         // the pieces before, bound no curve on the edge.

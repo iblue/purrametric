@@ -37,7 +37,6 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, FaceRef, ShellId, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::arrangement::inconsistent;
 use crate::arrangement::join::{join, remove_slits, separate_fans};
 use crate::arrangement::stamp::Stamped;
 use crate::arrangement::table::Table;
@@ -108,7 +107,7 @@ pub(crate) fn assemble(
         let fans = separate_fans(world, &joined.at)?;
         let mut edges = joined.anew;
         edges.extend(fans.edges);
-        let pieces = arrange(world, ops, stamped);
+        let pieces = arrange(world, ops, stamped)?;
         let mut touching: BTreeSet<[BodyId; 2]> = BTreeSet::new();
         let mut touch = |a: BodyId, b: BodyId| {
             if a != b {
@@ -233,9 +232,14 @@ pub(crate) fn body_of_vertex(world: &World, vertex: VertexId) -> Option<BodyId> 
 /// innermost outer shell that contains it, and gives every piece a body: the first piece with faces of an operand
 /// body keeps that body (the target first), further pieces become new bodies named after the first operand body
 /// (target, then tool) whose faces they contain. Bodies left without shells are removed.
-fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> {
+///
+/// # Errors
+/// [`BooleanError::Unresolved`] with the face of an operand: on a piece of a torus whose loops bound no region
+/// ([`OrientedFaceRef::windings_cancel`]), since a cut around its tube was not found; or on a cavity that lies in no
+/// outer shell, where the pieces that were kept bound no material together.
+fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Result<Vec<BodyId>, BooleanError> {
     if ops.sheet_result {
-        return arrange_sheets(world, ops);
+        return Ok(arrange_sheets(world, ops));
     }
     let home = ops.bodies[0];
     for &b in &ops.bodies[1..] {
@@ -250,6 +254,9 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
         for f in faces {
             world.move_face(f, first);
         }
+    }
+    if let Some(face) = world.body(home).faces().find(|f| !f.windings_cancel()) {
+        return Err(BooleanError::Unresolved(stamped.root[&face.id()]));
     }
     let shells = world.regroup_shells(home);
     let mut outer: Vec<(ShellId, Vec<ShellId>)> = Vec::new();
@@ -302,7 +309,7 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
                         .then(i.cmp(j))
                     })
             })
-            .unwrap_or_else(|| inconsistent(vec![first.name().clone()], "a cavity lies in no outer shell".to_string()));
+            .ok_or_else(|| BooleanError::Unresolved(stamped.root[&first.id()]))?;
         outer[container].1.push(c);
     }
     let mut taken: BTreeSet<usize> = BTreeSet::new();
@@ -332,7 +339,7 @@ fn arrange(world: &mut World, ops: &Operands, stamped: &Stamped) -> Vec<BodyId> 
             world.remove_body(b);
         }
     }
-    result
+    Ok(result)
 }
 
 /// The diagonal of the box of the faces of a shell: of two outer shells that contain a cavity, the inner one is the

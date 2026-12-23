@@ -866,8 +866,8 @@ fn path_of_vertex(world: &World, p: &Profile, v: VertexId, place: &Transform, mo
 /// ([`SweepMotion::minimizing`], over the range of `s`).
 ///
 /// # Preconditions
-/// Those of the constructor taken; a segment without a direction lies in a plane or has a tangent cone narrower than a
-/// right angle.
+/// Those of the constructor taken; a segment without a direction lies in a plane or has a reference
+/// ([`SweepMotion::has_reference`]).
 fn carrying(s: &ChainPiece, direction: Option<Vec3>, at: f64, twist: Twist) -> SweepMotion {
     match direction {
         Some(d) => SweepMotion::new(s.curve.clone(), d, at, twist),
@@ -924,8 +924,8 @@ impl Motion {
             }
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => {}
             Curve::Nurbs(_) => {
-                // A cone not narrower than a right angle may hold a tangent that turned half a turn.
-                if !s.curve.tangent_cone(s.t0, s.t1).is_narrower_than_right_angle() {
+                // Without a reference the frame may meet a tangent along it.
+                if !SweepMotion::has_reference(&s.curve, (s.t0, s.t1)) {
                     return unsupported;
                 }
             }

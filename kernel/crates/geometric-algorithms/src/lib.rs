@@ -1192,7 +1192,8 @@ pub trait GeometricAlgorithmsCurve {
     /// both curves and at t0. Not a proof (a deviation narrower than the spacing stays undetected), but
     /// deterministic. Zero without a sample for a curve defined as `pcurve` on `surface` (a curve on a surface with
     /// that surface and that curve in the parameter plane): it is then evaluated by the same functions on the same
-    /// values.
+    /// values. Infinite where `pcurve` leaves the part of the parameter plane `surface` has data for
+    /// ([`Surface::evaluated_at`]).
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.

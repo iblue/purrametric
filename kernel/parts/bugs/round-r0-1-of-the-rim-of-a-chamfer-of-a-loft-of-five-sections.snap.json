@@ -1,0 +1,176 @@
+{
+  "test": "bugs/round-r0-1-of-the-rim-of-a-chamfer-of-a-loft-of-five-sections",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 42,
+      "edges": 96,
+      "vertices": 56,
+      "genus": 0,
+      "volume": 256500.66946750184,
+      "area": 26123.011791101115,
+      "centroid": [
+        0.03844259893517168,
+        0.013693418945985018,
+        69.23544327812019
+      ],
+      "min": [
+        -95.71638835663487,
+        -64.85207480571788,
+        -174.16897859089792
+      ],
+      "max": [
+        95.03795796853093,
+        64.8115239685663,
+        391.3670320124294
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)))",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)))",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›",
+        "Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1))›",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)))))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)))))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))))›))",
+        "Fillet 2 · Blend(Edge(Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›), Chamfer 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1), Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›))) ‹Chamfer 1: Twin, Around(Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1))›))",
+        "Loft 1 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 1, Sketch 4 / Arc 1, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 2, Sketch 4 / Arc 2, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 3, Sketch 4 / Arc 3, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Arc 4, Sketch 4 / Arc 4, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 1, Sketch 4 / Line 1, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 2, Sketch 4 / Line 2, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 3, Sketch 4 / Line 3, Sketch 5 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / InterpolatingSpline 1, Sketch 2 / Ellipse 1, Sketch 3 / Line 4, Sketch 4 / Line 4, Sketch 5 / Circle 1)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "MatrixRounds": 6
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 178459,
+        "Fits": 40,
+        "MatrixRounds": 4077,
+        "NewtonSolves": 240,
+        "NewtonSteps": 565,
+        "Projections": 618,
+        "QuadratureIntervals": 492,
+        "RootSteps": 47100,
+        "SurfaceEvaluations": 49392
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BlendSections": 1081,
+        "Classifications": 124,
+        "CurveEvaluations": 428385,
+        "CurveSurfaceIntersections": 260,
+        "Fits": 112,
+        "LeafCopies": 69,
+        "MatrixRounds": 872,
+        "NewtonSolves": 5332,
+        "NewtonSteps": 5562,
+        "Projections": 6194,
+        "RootSteps": 45210,
+        "SurfaceEvaluations": 119806
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 1260,
+        "Classifications": 122,
+        "CurveEvaluations": 333196,
+        "CurveSurfaceIntersections": 362,
+        "Fits": 68,
+        "LeafCopies": 92,
+        "MatrixRounds": 904,
+        "NewtonSolves": 9057,
+        "NewtonSteps": 5836,
+        "NotConverged": 4,
+        "Projections": 11012,
+        "QuadratureIntervals": 8,
+        "RootSteps": 11792,
+        "SurfaceEvaluations": 167438
+      }
+    }
+  ]
+}

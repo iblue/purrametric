@@ -1,0 +1,22 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A side of a turned body with a boss, offset and trimmed by the plane Right: the sheet hung together in a single vertex."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+edges = 11
+vertices = 4
+genus = 0
+volume = 149490.99689505814
+area = 18227.81890476862
+centroid = [-0.000000000000001994021192940576, -0.0000000000000016403939970050208, 16.81257590617464]
+
+[[bodies]]
+name = "OffsetSurface 7 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 5
+genus = 0
+area = 2168.362561759666

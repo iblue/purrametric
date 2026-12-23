@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 1 on a mirrored body whose band leaves the wall beside it on the other side. The continuation of an older round was asked beyond the end of its data."
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.Breakthrough"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 3
+faces = 29
+edges = 48
+vertices = 23
+genus = 0
+volume = 83022.00266158742
+area = 17266.78068197857
+centroid = [-0.03433364455044674, -0.005999067744454565, 10.735361308905269]

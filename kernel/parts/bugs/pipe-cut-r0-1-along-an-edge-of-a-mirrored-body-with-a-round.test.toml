@@ -1,0 +1,11 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A pipe cut r = 0.1 along an edge of a mirrored body with a round. The frame of the pipe has no reference direction over the whole run."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 49
+vertices = 34
+genus = 0
+area = 15799.405670351445

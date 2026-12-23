@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A block with a turned cut, two older rounds and a hole, an edge rounded r = 1.5. The search for the end of the round asked a periodic surface at a place that is not finite."
+
+[fails]
+feature = "Fillet 8"
+error = "Operation.Blend.NoCap"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 52
+vertices = 34
+genus = 0
+volume = 256761.28693756135
+area = 27245.024570831643
+centroid = [-0.6666942285688312, -0.8047769994276479, 18.003056847621508]

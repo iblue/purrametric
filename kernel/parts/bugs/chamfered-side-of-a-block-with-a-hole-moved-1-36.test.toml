@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A side with a chamfer of a block with a hole moved by 1.36. A face of the image had loops that count a place twice; the chamfer is in the way, which is told."
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.Blend"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 26
+edges = 52
+vertices = 24
+genus = 4
+volume = 349629.5661548124
+area = 39963.653309065056
+centroid = [-0.0000000000000005049076833009619, 0.0000000000000012117784399223087, 14.785961453921145]

@@ -1,0 +1,159 @@
+{
+  "test": "bugs/pipe-cut-r0-1-around-a-face-of-a-hollow-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body() ‹PipeCut 2: Piece, Around(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 4))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 18,
+      "edges": 56,
+      "vertices": 40,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 21616.182451827604,
+      "centroid": [
+        3.019806626980426e-14,
+        0.0,
+        40.438862115168924
+      ],
+      "min": [
+        -27.482020861431533,
+        -27.555863331798736,
+        -2.5334812372990187e-12
+      ],
+      "max": [
+        27.482020861431593,
+        27.555863331798736,
+        80.87772423034038
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 4))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Left, Sketch 2 / Line 2 Left, Sketch 2 / Line 3 Left, Sketch 2 / Line 4 Left, Sketch 2 / Arc 1 Left, Sketch 2 / Arc 2 Left, Sketch 2 / Arc 3 Left, Sketch 2 / Arc 4 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 4)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    },
+    {
+      "name": "Loft 1 · Body() ‹PipeCut 2: Piece, Around(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 8,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1602.1849264691436,
+      "centroid": [
+        0.0000339470103352113,
+        -0.000010397732664202408,
+        2.5
+      ],
+      "min": [
+        -22.486635632013957,
+        -22.559202961240494,
+        2.5
+      ],
+      "max": [
+        22.486703526034628,
+        22.559182165775166,
+        2.5
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 27779,
+        "CurveSurfaceIntersections": 16,
+        "Fits": 16,
+        "MatrixRounds": 1642,
+        "Projections": 17,
+        "QuadratureIntervals": 20,
+        "RootSteps": 22308,
+        "SurfaceEvaluations": 15426
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 130,
+        "CurveEvaluations": 692970,
+        "CurveSurfaceIntersections": 40,
+        "FaceIntersections": 8,
+        "IsolationParts": 171428,
+        "LeafCopies": 7,
+        "MarchingSteps": 320,
+        "NewtonSolves": 6724,
+        "NewtonSteps": 9504,
+        "NotConverged": 27,
+        "Projections": 2995,
+        "QuadratureIntervals": 436,
+        "RootSteps": 25365,
+        "SubdivisionPairs": 120,
+        "SurfaceEvaluations": 516757,
+        "SurfaceIntersections": 24
+      }
+    },
+    {
+      "feature": "PipeCut 2",
+      "counters": {
+        "CandidatePairs": 216,
+        "Classifications": 196,
+        "CurveEvaluations": 1587356,
+        "CurveSurfaceIntersections": 1281,
+        "FaceIntersections": 64,
+        "Fits": 33,
+        "IsolationParts": 2788,
+        "LeafCopies": 42,
+        "MarchingSteps": 1405,
+        "MatrixRounds": 4111,
+        "NewtonSolves": 27350,
+        "NewtonSteps": 36896,
+        "NotConverged": 120,
+        "Projections": 129548,
+        "QuadratureIntervals": 607,
+        "RootSteps": 44706,
+        "SubdivisionPairs": 140348,
+        "SurfaceEvaluations": 553801,
+        "SurfaceIntersections": 64
+      }
+    }
+  ]
+}

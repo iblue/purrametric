@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A curvature round r = 0.75 on a mirrored body. Two edges of its face leave a vertex with one direction and one curvature: their polygons crossed at every chord of the mesh."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 54
+edges = 112
+vertices = 60
+genus = 0
+volume = 206204.44715521092
+area = 24333.18705739103
+centroid = [66.40068006940243, 20.3992045213569, -0.2050759691397028]

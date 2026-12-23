@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 1.5 on a patterned body cut by a plane. A face of the body was asked for its inside while its loops crossed."
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 36
+vertices = 24
+genus = 0
+volume = 5297.5722655463105
+area = 1820.671646942804
+centroid = [4.125864979321852, 2.0217858145240304, 7.060270243409398]

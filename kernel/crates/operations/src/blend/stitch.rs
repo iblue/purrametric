@@ -71,6 +71,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+#[cfg(any(test, feature = "verify-special-cases"))]
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, FaceExtent, settle_uncertain};
@@ -1645,7 +1646,7 @@ pub(super) fn boundary<'a>(
         chosen
     };
     let chosen = chosen?;
-    check_lost(world, traced, &lost, &strips);
+    check_lost(world, traced, &lost, &strips).map_err(of_the_body)?;
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C6", || {
         let mut values: Vec<std::sync::Arc<dyn pm_trace::TraceValue>> = Vec::new();
         for (k, r) in all_regions.iter().enumerate() {
@@ -1764,6 +1765,11 @@ impl Boundary<'_> {
         // edge at that key has its own lifetime, even where the face using its counterpart has gone.
         created.extend(cuts.iter().filter_map(|c| c.edge));
         created.extend(sheet_body.dissolve(world, shell));
+        // The sheet lies in one Shell of the Body so far. Where the Body has more, a cavity, each piece goes to the
+        // Shell it is sewn to: a Face and its growth merge within one.
+        if world.body(body).shells().nth(1).is_some() {
+            world.regroup_shells(body);
+        }
         // Collect all the rims before merging. Two end Faces can share an Edge.
         let mut flush_rims = Vec::new();
         for &(g, face) in &grown {
@@ -1817,12 +1823,21 @@ impl Boundary<'_> {
                 }
                 SheetCurveKind::Contact(..) | SheetCurveKind::Off(..) | SheetCurveKind::RunOut(..) => Some(true),
                 SheetCurveKind::Cap(..) => Some(false),
-                SheetCurveKind::OnEdge(edge)
-                    if traced.pieces.iter().any(|piece| piece.rolls_on.contains(&Some(edge))) =>
-                {
-                    // A cliff edge constrains the contact point, not the tangent plane. Keeping a formerly smooth
-                    // edge may create a crease; its earlier smooth flag no longer describes the new pair of faces.
-                    Some(false)
+                SheetCurveKind::OnEdge(_) => {
+                    // The flag of an edge of the body describes the two faces it had. With a face of the sheet beside
+                    // it (the band on a cliff edge, which fixes the contact point and not the tangent plane, or an end
+                    // face on the tangent edge where the chain stops) it is another joint, measured like every new one.
+                    for e in pieces_of(&split_pieces, curve_edges[i]) {
+                        let Some(edge) = world.edges().try_get(e).map(|_| world.edge(e)) else {
+                            continue;
+                        };
+                        if edge.faces().any(|f| faces.iter().any(|&(_, new)| new == f.id())) {
+                            world.edge_mut(e).set_smooth(false);
+                            let smooth = world.edge(e).joins_smoothly_along(super::CONVEXITY_SAMPLES);
+                            world.edge_mut(e).set_smooth(smooth);
+                        }
+                    }
+                    None
                 }
                 _ => None,
             };
@@ -2824,33 +2839,25 @@ fn piece_region(piece: &super::trace::TracedPiece) -> Box2 {
     piece.blended.surface_region(piece.range, piece.blended.section_range())
 }
 
-/// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction; of the two pieces
-/// of a ring split at these two vertices, the one nearer to `near`, a point of the curve that lies on it.
+/// The piece of the (split) edge `edge` between the vertices `start` and `end`, in either direction, that the point
+/// `on` of its curve lies on: of a ring split at these two vertices, one of its two pieces. Empty where the edge is
+/// split once more between them: a corner of another blend lies on the stretch.
 ///
 /// # Cost
-/// O(pieces); a projection per piece between the vertices if there is more than one.
+/// O(pieces); a projection per piece between the vertices.
 fn piece_between(
     world: &World,
     splits: &[EdgePieces],
     edge: EdgeId,
     (start, end): (Option<VertexId>, Option<VertexId>),
-    near: Vec3,
+    on: Vec3,
 ) -> Option<EdgeId> {
-    pieces_of(splits, edge)
-        .into_iter()
-        .filter(|&e| {
-            let x = world.edge(e);
-            let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
-            (s == start && t == end) || (s == end && t == start)
-        })
-        .min_by(|&p, &q| {
-            let off = |e: EdgeId| world.edge(e).project(near).1;
-            compare_exact(
-                off(p),
-                off(q),
-                "the pieces between the vertices of a split ring: the curve lies on one, the other is far off",
-            )
-        })
+    pieces_of(splits, edge).into_iter().find(|&e| {
+        let x = world.edge(e);
+        let (s, t) = (x.start().map(|v| v.id()), x.end().map(|v| v.id()));
+        let is_between = (s == start && t == end) || (s == end && t == start);
+        is_between && classify(x.project(on).1, x.tolerance()) != Comparison::Greater
+    })
 }
 
 /// The edge itself or the pieces it was split into, in the direction of its curve: the splits in the order they
@@ -2909,7 +2916,8 @@ fn near_vertices(world: &World, faces: &[FaceId], points: &[SewPoint]) -> Vec<Ve
 
 /// C2, the events of the rims of the sheet on its pieces: every curve of the sheet against every piece of a blend
 /// whose box it meets, except the curves of the piece itself, of the pieces joined to it at a cross curve (they meet
-/// it there) and those that lie on the faces `passed[i]` the piece passes ([`SheetCurveKind::lies_on_any`]). Every
+/// it there), those that lie on the faces `passed[i]` the piece passes ([`SheetCurveKind::lies_on_any`]) and those that
+/// bound no piece (the extension of an edge no piece ends on). Every
 /// point inside the curve and inside the piece becomes a point of the table on the edge of the curve, but where the
 /// curve lies on a face on the surface of a support of the piece (`on_supports[i]`, with the sides whose supports'
 /// surfaces it lies on) and the point lies where the blend touches that surface along a contact curve, at the place of
@@ -2945,6 +2953,7 @@ fn rim_events(
         .flat_map(|i| (0..sheet.curves.len()).map(move |k| (i, k)))
         .filter(|&(i, k)| {
             boxes[k].intersects(&bands[i].space)
+                && rims[k].pieces().next().is_some()
                 && !rims[k]
                     .blends(traced)
                     .any(|j| j == i || !bands[j].crosses.is_disjoint(&bands[i].crosses))
@@ -4678,6 +4687,9 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
             // In the parameter of the edge, which a contact curve lying on it may run at another rate: its contact
             // point at u lies on the stretch or beyond it, where another round on the same circle takes over.
             SheetCurveKind::OnEdge(_) => piece.contacts.iter().flatten().any(|contact| {
+                if !contact.curve.evaluated_at(u) {
+                    return false;
+                }
                 let at = contact.curve.eval(u);
                 let (s, _) = c.curve.project(at, c.t0, c.t1);
                 classify(at.dist(c.curve.eval(s)), c.tol + contact.tolerance()) != Comparison::Greater
@@ -4813,7 +4825,8 @@ fn imprinted_faces<'w>(
 /// with the other edges no lane uses in C7.
 ///
 /// # Errors
-/// [`BlendError::IntersectionFailed`] if the crossings with the boundary of the face fail.
+/// [`BlendError::IntersectionFailed`] if the crossings with the boundary of the face fail; [`BlendError::Unclosed`]
+/// with a piece of a support whose imprint left it loops that bound no region.
 ///
 /// # Cost
 /// For a cut with a face that does not grow one classification and the crossings of the cut with its lanes.
@@ -4831,9 +4844,15 @@ fn lies_beyond_its_face(
         return Ok(false);
     }
     // A support of another blend is split by its imprint, into the pieces its cuts are asked of.
+    let middle = cut.on_other.eval((cut.t0 + cut.t1) / 2.0);
     for face in imprinted_faces(world, support_pieces, &f) {
-        let meets = face
-            .meets(
+        match face.try_classify(middle) {
+            Some(Containment::Outside) => {}
+            Some(_) => return Ok(false),
+            None => return Err(BlendError::Unclosed(face.id(), None)),
+        }
+        let crossings = face
+            .crossings(
                 &cut.curve,
                 &cut.on_other,
                 cut.t0,
@@ -4841,7 +4860,7 @@ fn lies_beyond_its_face(
                 floored_tolerance(cut.deviation),
             )
             .map_err(|why| failed(traced.pieces[cut.piece].edge, SewPartner::Face(face.id()), why))?;
-        if meets {
+        if !crossings.is_empty() {
             return Ok(false);
         }
     }
@@ -5525,7 +5544,7 @@ impl Replacement {
             on_paths.extend(r.cuts);
             runs.push(r.run);
         }
-        world.try_reroute_loops(runs, &remove).map_err(|why| {
+        crate::align::reroute(world, runs, &remove).map_err(|why| {
             let e = world.edge(why.edge);
             let ends = [e.t0(), e.t1()].map(|t| e.curve().eval(t));
             BlendError::Unclosed(why.face, Some(Box::new(ends)))
@@ -6832,13 +6851,14 @@ impl Traced {
     /// sectors removed or filled by the band. A convex round removes all that lies beyond its sheet in the sector, also
     /// a boss that rises past the Edge; a concave one fills the corner up to the Edge and no farther
     /// ([`BallSector::fill_reach`]), so that a Face behind the supports stays. An empty result only establishes
-    /// agreement at this point. The divisions at the contact and wall intervals are required.
+    /// agreement at this point. A Face narrower than the minimum size has no point in its interior and is no witness.
+    /// The divisions at the contact and wall intervals are required.
     ///
     /// # Cost
     /// One interior point and at most one section through it per piece, for a concave piece with a projection onto its
     /// Edge.
     fn outside_removal(&self, world: &World, face: FaceRef<'_>) -> Option<Vec3> {
-        let x = face.point(face.inner_point());
+        let x = face.point(face.inner_points().next()?);
         let covered = self.pieces.iter().any(|piece| {
             ball_sector(piece, x).is_some_and(|sector| {
                 // Within the resolution of the sphere of the ball, the point lies on the rim of the spandrel.
@@ -6864,31 +6884,26 @@ impl Traced {
 
 /// Part of phase D, here because C7 removes the lost faces: every lost face that is no strip (consumed in C5 or lost
 /// with them) lies beyond the sheet of a piece of the round, which the round removes (convex) or fills (concave).
-/// Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_point`]): beyond the ball of some piece,
-/// in the sector of its cross section ([`ball_sector`]), for a concave one also within the reach of its fill. A lost
-/// face outside every spandrel is a wrong decision of C5 and a bug ([`BugKind::Check`] with the face and the point),
-/// not a result.
+/// Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_points`]): beyond the ball of some piece,
+/// in the sector of its cross section ([`ball_sector`]), for a concave one also within the reach of its fill. The loss
+/// spreads from face to face over the edges no cut separates ([`spread_lost`]), so it also reaches a face the round
+/// leaves alone where a cut between them is missing.
 ///
 /// The limit: one point per face, so that a face only partly outside the spandrels is found only where its point lies
 /// there.
 ///
+/// # Errors
+/// [`BlendError::Unclosed`] with the first lost face that lies beyond no sheet: its boundary has no continuation where
+/// the round separates it from what it takes.
+///
 /// # Cost
 /// Per lost face that is no strip an inner point and a cross section per piece.
-fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &[FaceId]) {
-    for &f in lost {
-        if strips.binary_search(&f).is_ok() || world.faces().try_get(f).is_none() {
-            continue;
-        }
-        let face = world.face(f);
-        if let Some(x) = traced.outside_removal(world, face) {
-            Bug::raise(
-                BugKind::Check,
-                Module::Operations,
-                vec![face.name().clone()],
-                format!("the blend loses {f:?}, which lies beyond no sheet of the round at {x:?}"),
-            );
-        }
-    }
+fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &[FaceId]) -> Result<(), BlendError> {
+    lost.iter()
+        .filter(|f| strips.binary_search(f).is_err())
+        .filter_map(|&f| world.faces().try_get(f).map(|_| world.face(f)))
+        .find(|&face| traced.outside_removal(world, face).is_some())
+        .map_or(Ok(()), |face| Err(BlendError::Unclosed(face.id(), None)))
 }
 
 /// The normal of the face a piece becomes at the point p of its surface: the normal of the surface, against it for

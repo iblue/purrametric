@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Two holes through a body that start at the part, one from a point in front of its boundary: the first crossing found was where the axis leaves the body."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 16
+genus = 2
+volume = 9741.226600198554
+area = 10418.42014004917
+centroid = [-8.565297734510915, 0.000000000000000010937691921370113, 8.671995494771014]

@@ -4,7 +4,6 @@
 use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 use std::sync::Arc;
 
-use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveOverlap, CurveSurfacePoint, Hints, IntersectionAnswers, IntersectionBranch,
@@ -3506,7 +3505,7 @@ fn faces_whose_boxes_miss_by_rounding_are_searched_along_their_known_edge() {
 }
 
 #[test]
-fn inconsistent_loops_are_a_bug() {
+fn planned_loops_that_count_a_place_twice_bound_no_region() {
     let mut world = World::new();
     let body = unit(&mut world);
     let (top, disk) = holed(&mut world, body);
@@ -3546,8 +3545,10 @@ fn inconsistent_loops_are_a_bug() {
         None,
         "an unfinished boundary can be rejected before insertion"
     );
-    let payload = Bug::guard(move || face.try_classify_against(&loops, probe)).expect_err("counted twice");
-    assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+    assert_eq!(face.try_classify_against(&loops, probe), None, "counted twice");
+    // Around the outer loop run twice every place counts twice, also the one beyond the box.
+    let twice = [planned(top, true), planned(top, true)];
+    assert_eq!(face.try_lies_within_against(&twice, face.uv_box()), None);
 }
 
 #[test]

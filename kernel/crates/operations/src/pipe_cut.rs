@@ -31,9 +31,10 @@ use std::collections::BTreeSet;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, SurfaceEval};
+use pm_geometry::Curve;
 use pm_naming::{FIRST_NUMBER, Name, Token};
 use pm_numerics::{Box3, Comparison, Vec3, compare_exact, compare_with_tolerance, floored_tolerance};
+use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
 use crate::arrangement::join::{remove_slits, seal_tolerances};
@@ -205,15 +206,18 @@ fn cut_body(
         .filter(|&(&f, &root)| participants.of_face(root) == Some(BODY) && world.faces().try_get(f).is_some())
         .map(|(&f, _)| f)
         .collect();
-    let removed: BTreeSet<FaceId> = pieces
-        .iter()
-        .copied()
-        .filter(|&f| {
-            let face = world.face(f);
-            let uv = face.inner_point();
-            inside(reach, face.surface().eval(uv.x, uv.y), radius)
-        })
-        .collect();
+    let mut removed: BTreeSet<FaceId> = BTreeSet::new();
+    for &f in &pieces {
+        let face = world.face(f);
+        // A piece narrower than the minimum size has no point in its interior that tells its side.
+        let uv = face
+            .inner_points()
+            .next()
+            .ok_or_else(|| PipeCutError::NoRing(stamped.root[&f]))?;
+        if inside(reach, face.point(uv), radius) {
+            removed.insert(f);
+        }
+    }
     // Each edge imprinted into a Face that is still there, with its two lanes in pieces of that Face: a rim between
     // a kept and a removed piece is named, one between two kept pieces may separate nothing. A piece of an Edge of the
     // Body lying on the zone has its lanes in two Faces, or one, and keeps its name.
@@ -259,7 +263,7 @@ fn cut_body(
         .into_iter()
         .filter(|&e| world.edges().try_get(e).is_some())
         .collect();
-    seal_tolerances(world, &alive)?;
+    seal_tolerances(world, &alive).map_err(ArrangementError::from)?;
     Ok(sheets)
 }
 

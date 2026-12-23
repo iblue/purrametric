@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "An extrusion united with a subdivision body, an edge rounded r = 1.5. The march of the ball evaluated a contact beyond the data of its curve in the plan of the band."
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 112
+edges = 246
+vertices = 136
+genus = 0
+volume = 108798.04221908555
+area = 13912.17099251126
+centroid = [14.625711961447047, -36.75703987337652, 30.081029976882277]

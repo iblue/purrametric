@@ -1,0 +1,20 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A pipe cut r = 1 along an edge of a rounded loft. A surface of the pipe was asked beyond the range its frame is defined in."
+
+[[bodies]]
+name = "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›"
+shells = 1
+faces = 2
+edges = 5
+vertices = 4
+genus = 0
+area = 11523.793673391212
+
+[[bodies]]
+name = "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))))›"
+shells = 1
+faces = 2
+edges = 5
+vertices = 4
+genus = 0
+area = 621.6438805670527

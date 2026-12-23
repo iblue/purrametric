@@ -11,8 +11,6 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
-use pm_geometric_algorithms::LoopPiece;
-use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{PCurve, PCurveEval, Surface, SurfaceEval, representative_from};
 use pm_numerics::{
     DisjointSets, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range, Vec2, Vec3, clamp_exact, compare_exact,
@@ -21,11 +19,11 @@ use pm_numerics::{
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
-    Direction, EdgeId, FaceId, FaceRef, Facing, LaneId, LaneRef, LaneSpec, LoopId, LoopRef, LoopSpec, VertexId, World,
+    Direction, EdgeId, FaceId, FaceRef, LaneId, LaneRef, LaneSpec, LoopId, LoopRef, LoopSpec, VertexId, World,
 };
 use pm_trace::Module;
 
-use crate::align::aligned;
+use crate::align::{align_loop, align_loops, aligned};
 
 /// A point to be grouped.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -307,57 +305,6 @@ fn attached(world: &World, face: FaceId, chain: &Chain, start: Option<Vec2>) -> 
     }
 }
 
-/// Aligns every loop of `face` as a face needs it (see [`GeometricAlgorithmsSurface::align_loop`]): the curves of its
-/// lanes moved by multiples of the periods so that they form a chain whose first lane begins in [0, P). After a split
-/// the lanes of a loop come from the old loops and from the chains, and a chain that winds around the surface ends a
-/// period away from where the old lanes continue.
-pub(crate) fn align_loops(world: &mut World, face: FaceId) {
-    if !world.face(face).surface().is_periodic() {
-        return;
-    }
-    let loops: Vec<LoopId> = world.face(face).loops().map(|l| l.id()).collect();
-    for l in loops {
-        align_loop(world, l, false);
-    }
-}
-
-/// Aligns one loop as [`align_loops`] does every loop of a face, or with `in_place` only so that its curves form a
-/// chain, the first lane where it lies: between the steps of [`imprint_face`] a loop stays in the copy of the
-/// parameter plane its piece was tested in, and only the end puts every loop of every piece into [0, P).
-///
-/// # Cost
-/// O(1) on a surface without periods, else O(lanes of the loop) evaluations and a clone of every curve.
-fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
-    let surface = world.r#loop(l).face().surface().clone();
-    if !surface.is_periodic() {
-        return;
-    }
-    let anchor = in_place.then(|| world.r#loop(l).lanes().next().expect("a loop has a lane").start_uv());
-    let lanes: Vec<(LaneId, LoopPiece)> = world
-        .r#loop(l)
-        .lanes()
-        .map(|lane| {
-            let e = lane.edge();
-            let piece = LoopPiece {
-                pcurve: lane.pcurve().clone(),
-                t0: e.t0(),
-                t1: e.t1(),
-                reversed: lane.direction() == Direction::Against,
-            };
-            (lane.id(), piece)
-        })
-        .collect();
-    let pieces: Vec<LoopPiece> = lanes.iter().map(|(_, p)| p.clone()).collect();
-    let r#loop = world.r#loop(l);
-    let left = r#loop.face().facing() == Facing::Outward;
-    let tol = largest_tolerance(r#loop.lanes().map(|lane| lane.edge().largest_vertex_tolerance()));
-    for ((id, piece), aligned) in lanes.into_iter().zip(surface.align_loop(&pieces, anchor, left, tol)) {
-        if aligned != piece.pcurve {
-            world.lane_mut(id).set_pcurve(aligned);
-        }
-    }
-}
-
 /// Aligns the loops that run along the edges just inserted into `pieces` (the piece split or joined and the new one,
 /// if any) in place and checks that every loop of these pieces is aligned ([`World::check_aligned`]), so that every
 /// decision of the next step reads windings and tests points against aligned loops. Called right after each
@@ -521,36 +468,35 @@ fn loops_at(world: &World, piece: FaceId, v: VertexId) -> BTreeSet<LoopId> {
 /// end is the loop of the lane the chain attaches to there ([`attachment`]); a vertex on one loop only spares the
 /// departure.
 ///
+/// # Errors
+/// [`NoRing`] where an end lies on several loops and at none of them at the place the chain leaves from
+/// ([`attachment`]).
+///
 /// # Cost
 /// O(edges at both ends); where an end lies on several loops, its departure and its attachment.
-fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
+fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Result<Option<Insertion>, NoRing> {
     let first = &chain.lanes[0];
     let last = &chain.lanes[chain.lanes.len() - 1];
     let (Some(s), Some(t)) = (first.start_vertex(world), last.end_vertex(world)) else {
-        return Some(Insertion::Ring);
+        return Ok(Some(Insertion::Ring));
     };
     let (ls, lt) = (loops_at(world, piece, s), loops_at(world, piece, t));
     if chain.closed && ls.is_empty() {
-        return Some(Insertion::Ring);
+        return Ok(Some(Insertion::Ring));
     }
     if ls.is_empty() || lt.is_empty() {
-        return None;
+        return Ok(None);
     }
     let face = world.face(piece);
     let loop_at = |v: VertexId, loops: &BTreeSet<LoopId>, lane: &LaneSpec, reversed: bool| match loops.first() {
-        Some(&only) if loops.len() == 1 => only,
-        _ => world
-            .lane(attachment(
-                world,
-                piece,
-                v,
-                Departure::of_spec(face, world, lane, reversed),
-            ))
-            .r#loop()
-            .id(),
+        Some(&only) if loops.len() == 1 => Ok(only),
+        _ => {
+            let leaving = Departure::of_spec(face, world, lane, reversed);
+            Ok(world.lane(attachment(world, piece, v, leaving)?).r#loop().id())
+        }
     };
-    let (a, b) = (loop_at(s, &ls, first, false), loop_at(t, &lt, last, true));
-    Some(if a == b { Insertion::Split } else { Insertion::Join })
+    let (a, b) = (loop_at(s, &ls, first, false)?, loop_at(t, &lt, last, true)?);
+    Ok(Some(if a == b { Insertion::Split } else { Insertion::Join }))
 }
 
 /// How a curve leaves a vertex in the parameter plane: its unit tangent there, its signed curvature in that direction
@@ -812,7 +758,11 @@ impl Departure {
 /// between whose beginning lane and the reversed ending lane before it the chain lies, counterclockwise from the
 /// beginning lane, on the side of the face. The place is compared first, within the minimum size of the tolerance of
 /// `v` ([`SurfaceEval::is_same_place`]), then the angles.
-fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> LaneId {
+///
+/// # Errors
+/// [`NoRing`] where no lane begins at `v` at that place: the curve of the chain in the parameter plane does not start
+/// where the boundary of the piece passes the vertex, so that it bounds nothing with it.
+fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> Result<LaneId, NoRing> {
     let face = world.face(piece);
     let reach = MIN_FEATURE_FACTOR * world.vertex(v).tolerance();
     let candidates: Vec<LaneId> = face
@@ -822,19 +772,17 @@ fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> 
         .map(|l| l.id())
         .collect();
     if let [only] = candidates[..] {
-        return only;
+        return Ok(only);
     }
     for &c in &candidates {
         let lane = world.lane(c);
         let out = Departure::of_lane(lane, false);
         let back = Departure::of_lane(lane.previous(), true);
         if out.before(leaving, back) {
-            return c;
+            return Ok(c);
         }
     }
-    *candidates
-        .first()
-        .unwrap_or_else(|| inconsistent(world, piece, "a chain attaches at a vertex of no loop"))
+    candidates.first().copied().ok_or(NoRing(piece))
 }
 
 /// The planned lanes of a loop of the world from `from` to before `to`, the whole loop if they are equal.
@@ -1189,7 +1137,8 @@ pub(crate) struct NoRing(pub(crate) FaceId);
 ///
 /// # Errors
 /// [`NoRing`] for a net of chains inside a piece that has a chain ending where no other goes on, if `free` refuses
-/// it; for a piece without area, against which nothing is inside or outside. The pieces inserted before it stay.
+/// it; for a piece without area, against which nothing is inside or outside; for a chain that attaches to no loop at
+/// its end ([`attachment`]). The pieces inserted before it stay.
 pub(crate) fn try_imprint_face(
     world: &mut World,
     face: FaceId,
@@ -1201,10 +1150,12 @@ pub(crate) fn try_imprint_face(
     let mut piece_of = vec![face; chains.len()];
     let mut pending: Vec<usize> = (0..chains.len()).collect();
     while !pending.is_empty() {
-        let next = pending
-            .iter()
-            .filter_map(|&c| insertion(world, piece_of[c], &chains[c]).map(|kind| (kind, c)))
-            .min();
+        let mut next: Option<(Insertion, usize)> = None;
+        for &c in &pending {
+            if let Some(kind) = insertion(world, piece_of[c], &chains[c])? {
+                next = Some(next.map_or((kind, c), |first| first.min((kind, c))));
+            }
+        }
         let edges_of = |lanes: &[LaneSpec]| -> Vec<EdgeId> { lanes.iter().map(|l| l.edge).collect() };
         let (piece, new, inserted) = match next {
             Some((kind, c)) => {
@@ -1223,7 +1174,7 @@ pub(crate) fn try_imprint_face(
                     Some(NetPart::Path(lanes, used)) => {
                         pending.retain(|c| !used.contains(c));
                         let chain = Chain { lanes, closed: false };
-                        let kind = insertion(world, piece, &chain).expect("a path runs from a loop to a loop");
+                        let kind = insertion(world, piece, &chain)?.expect("a path runs from a loop to a loop");
                         (piece, insert(world, piece, &chain, kind)?, edges_of(&chain.lanes))
                     }
                     Some(NetPart::Slit(lanes, used)) => {
@@ -1361,7 +1312,7 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> R
     if kind == Insertion::Slit {
         let first = &chain.lanes[0];
         let s = first.start_vertex(world).expect("a slit begins at a vertex of a loop");
-        let at_start = attachment(world, piece, s, Departure::of_spec(face, world, first, false));
+        let at_start = attachment(world, piece, s, Departure::of_spec(face, world, first, false))?;
         let attached = attached(world, piece, chain, Some(world.lane(at_start).start_uv()));
         world.insert_slit(piece, at_start, attached.lanes);
         return Ok(None);
@@ -1373,14 +1324,14 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> R
         let t = last.end_vertex(world).expect("an open chain has ends");
         let leaving = Departure::of_spec(face, world, first, false);
         let returning = Departure::of_spec(face, world, last, true);
-        (
-            attachment(world, piece, s, leaving),
-            attachment(world, piece, t, returning),
+        Ok((
+            attachment(world, piece, s, leaving)?,
+            attachment(world, piece, t, returning)?,
             leaving,
             returning,
-        )
+        ))
     };
-    let (mut at_start, mut at_end, leaving, returning) = ends(chain);
+    let (mut at_start, mut at_end, leaving, returning) = ends(chain)?;
     let reversed;
     let mut chain = chain;
     if kind == Insertion::Split && at_start == at_end {
@@ -1391,7 +1342,7 @@ fn insert(world: &mut World, piece: FaceId, chain: &Chain, kind: Insertion) -> R
         if out.before(leaving, returning) {
             reversed = chain.reversed();
             chain = &reversed;
-            (at_start, at_end, _, _) = ends(chain);
+            (at_start, at_end, _, _) = ends(chain)?;
         }
     }
     let attached = attached(world, piece, chain, Some(world.lane(at_start).start_uv()));
@@ -1427,10 +1378,11 @@ fn inconsistent(world: &World, face: FaceId, detail: &str) -> ! {
 mod tests {
     use std::f64::consts::TAU;
 
+    use pm_geometric_algorithms::prelude::*;
     use pm_geometry::{Circle, Curve, Frame, Line, Plane, Surface};
     use pm_naming::{Name, Token};
     use pm_numerics::LINEAR_RESOLUTION;
-    use pm_topology::{BodyId, CheckScope};
+    use pm_topology::{BodyId, CheckScope, Facing};
 
     use super::*;
     use crate::prelude::*;

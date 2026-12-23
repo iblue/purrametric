@@ -124,19 +124,33 @@ pub struct Region {
 
 impl Region {
     /// The triangulation of the region in the sketch's coordinates: its loops as polygons sampled within `chord` and
-    /// `angle` ([`SketchLoop::polygon`]), triangulated with the loops as boundary. Returns the points (z = 0) and
-    /// three indices per triangle, counterclockwise seen from +z.
+    /// `angle` ([`SketchLoop::polygon`]), triangulated with the loops as boundary. Where two curves lie closer to each
+    /// other than the chord, the polygons may cross: the loops are then sampled at half the chord, and so on, down to
+    /// the linear resolution, within which the loops of a region touch only at nodes. Returns the points (z = 0) and
+    /// three indices per triangle, counterclockwise seen from +z; both empty where the polygons still cross there.
     ///
     /// # Preconditions
-    /// `chord` > 0; `angle` > 0; the sampled loops do not cross: the loops of a region touch only at nodes, and a
-    /// chord stays within the region except on curves closer than it, which the regions' minimum distance rules out
-    /// for a chord far below the size of the sketch.
+    /// `chord` > 0; `angle` > 0.
     ///
     /// # Cost
-    /// The sampling of every segment and the triangulation, O(n^1.5) for n points.
+    /// The sampling of every segment and the triangulation, O(n^1.5) for n points; both once more per halving.
     pub fn mesh(&self, chord: f64, angle: f64) -> (Vec<Vec3>, Vec<u32>) {
-        let polygons: Vec<Polygon> = self.loops.iter().map(|l| l.polygon(chord, angle)).collect();
-        let triangulation = Triangulation::new(&polygons).expect("the sampled loops of a region do not cross");
+        let mut chord = chord;
+        let triangulation = loop {
+            let polygons: Vec<Polygon> = self.loops.iter().map(|l| l.polygon(chord, angle)).collect();
+            if let Ok(triangulation) = Triangulation::new(&polygons) {
+                break triangulation;
+            }
+            let finest = compare_exact(
+                chord,
+                LINEAR_RESOLUTION,
+                "a chord halved from the one asked for against the finest one, at which it is not halved again",
+            ) != Ordering::Greater;
+            if finest {
+                return (Vec::new(), Vec::new());
+            }
+            chord /= 2.0;
+        };
         let points = triangulation.points().iter().map(|p| p.with_z(0.0)).collect();
         let triangles = triangulation
             .triangles()

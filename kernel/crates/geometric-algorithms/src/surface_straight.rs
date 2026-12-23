@@ -14,11 +14,16 @@ use std::f64::consts::TAU;
 use pm_geometry::{
     Circle, Curve, CurveEval, ExtrusionSurface, Frame, Line, Line2, PCurve, Plane, Surface, SurfaceEval, covers_period,
 };
-use pm_numerics::{Box2, Comparison, Range, Transform, Vec2, Vec3, classify};
+use pm_numerics::{Box2, Comparison, Range, Transform, Vec2, Vec3, classify, larger_exact};
 
 use crate::create::in_plane;
 use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, Contact, GeometricAlgorithmsCurve, SearchRegion};
+
+/// The least lever over which two directions are compared here, in tolerances: over a thousand of them an angle counts
+/// as none up to a thousandth. In a region no wider than the tolerance every direction would be parallel and
+/// perpendicular to every other.
+const LEAST_LEVER: f64 = 1e3;
 
 /// The direction of a cylinder or an extrusion; empty for every other surface.
 fn direction_of(surface: &Surface) -> Option<Vec3> {
@@ -63,7 +68,11 @@ pub(crate) fn parallel(
         return Ok(parallel(b, a, &region.swapped(), tol)?.map(Geometry::swapped));
     }
     let d = direction_of(b).expect("b is a cylinder or an extrusion");
-    let size = region.space.diagonal();
+    let size = larger_exact(
+        region.space.diagonal(),
+        LEAST_LEVER * tol,
+        "the size of a region against the least lever a direction is measured over; a tie changes nothing",
+    );
     let along_d = |u: Vec3| u.is_parallel_within(d, size, tol);
     match a {
         Surface::Plane(p) => {

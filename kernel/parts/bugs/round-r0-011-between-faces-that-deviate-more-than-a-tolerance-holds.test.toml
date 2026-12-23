@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "The common part of two prisms, two edges rounded r = 0.011. An edge of the result deviates by more than a stored tolerance may hold, which the blend tells instead of the full check."
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.ToleranceExceeded"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 113.01329271605265
+area = 143.20008869373942
+centroid = [0.87682737876956, 0.00000000000000013920527630193467, 1.778882394630839]

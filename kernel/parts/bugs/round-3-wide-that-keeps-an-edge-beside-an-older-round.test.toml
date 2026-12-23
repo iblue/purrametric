@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A block with a cut and an older round, a round 3 wide by its chord that keeps the edge beside it. A curve on a face was evaluated beyond the end of its data."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 27
+edges = 66
+vertices = 40
+genus = 1
+volume = 82905.55536341577
+area = 15612.384306091768
+centroid = [51.65617517501912, -0.00000000000483274302898365, 15.765928365171582]

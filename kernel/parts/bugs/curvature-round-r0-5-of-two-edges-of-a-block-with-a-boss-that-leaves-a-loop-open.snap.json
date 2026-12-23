@@ -1,0 +1,118 @@
+{
+  "test": "bugs/curvature-round-r0-5-of-two-edges-of-a-block-with-a-boss-that-leaves-a-loop-open",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Fillet 1",
+    "error": "Operation.Blend.Unclosed"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 7,
+      "vertices": 3,
+      "genus": 0,
+      "volume": 6082.117808183324,
+      "area": 2055.508684542582,
+      "centroid": [
+        -0.5345448281383822,
+        -0.18183087854068933,
+        8.212614485752805
+      ],
+      "min": [
+        -14.950037716605518,
+        -8.72857385085146,
+        -8.000010000000001
+      ],
+      "max": [
+        14.12857385085146,
+        8.72857385085146,
+        18.000000000000004
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Ellipse 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Extrude 3 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / InterpolatingSpline 1 Left)›)",
+        "Extrude 3 · Side(Sketch 3 / InterpolatingSpline 1)",
+        "Extrude 3 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / InterpolatingSpline 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 7078,
+        "Fits": 1,
+        "MatrixRounds": 620,
+        "QuadratureIntervals": 176,
+        "SurfaceEvaluations": 3333
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "MatrixRounds": 8
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "BandParts": 31,
+        "CandidatePairs": 9,
+        "Classifications": 62,
+        "CurveEvaluations": 20507,
+        "CurveSurfaceIntersections": 14,
+        "FaceIntersections": 3,
+        "Fits": 3,
+        "IsolationParts": 721,
+        "LeafCopies": 8,
+        "MarchingSteps": 48,
+        "MatrixRounds": 31,
+        "NewtonSolves": 780,
+        "NewtonSteps": 1471,
+        "NotConverged": 7,
+        "Projections": 1564,
+        "QuadratureIntervals": 20,
+        "RootSteps": 3884,
+        "SubdivisionPairs": 86,
+        "SurfaceEvaluations": 11482,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BandParts": 62,
+        "BlendSections": 1152,
+        "Classifications": 77,
+        "CurveEvaluations": 210488,
+        "CurveSurfaceIntersections": 105,
+        "Fits": 1,
+        "IsolationParts": 1346,
+        "LeafCopies": 23,
+        "MarchingSteps": 269,
+        "MatrixRounds": 8610,
+        "NewtonSolves": 21057,
+        "NewtonSteps": 32268,
+        "NotConverged": 24,
+        "Projections": 3377,
+        "RootSteps": 3144,
+        "SubdivisionPairs": 158,
+        "SurfaceEvaluations": 322236,
+        "SurfaceIntersections": 8,
+        "UncertainRegions": 1
+      }
+    }
+  ]
+}

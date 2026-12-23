@@ -12,7 +12,9 @@
 //!
 //! 1. [`edges`]: the samples of an edge by its curve (deviation of the chords at most the chord, tangents of
 //!    neighbouring samples at most the angle apart, a sample at every boundary of a span), without the samples next to
-//!    a vertex that are no points of their own there. The halvings its faces ask for come on top ([`rounds`]).
+//!    a vertex that are no points of their own there. The halvings its faces ask for come on top ([`rounds`]), and
+//!    where two lanes of a face lie closer than the chord, so that their polygons cross, samples at matching places
+//!    of both ([`beside`]).
 //! 2. [`rim`]: the chain of every loop in (u, v), run so that the face lies left, with one point per vertex; a side
 //!    along a pole where a loop passes one, and a ring of sides along the end of the surface where no loop closes the
 //!    face. A loop that winds around a period closes one period on; nothing is cut.
@@ -29,6 +31,7 @@
 //! Stages 3 to 5 also mesh a rectangle of a surface without a face ([`mesh_patch`]), for drawing a surface in the
 //! trace: its four sides are sides of the mesh, so it needs no round.
 
+mod beside;
 mod edges;
 mod handler;
 mod lattice;
@@ -72,9 +75,10 @@ pub(crate) const MESH_MAX_POINTS: usize = 1 << 18;
 pub(crate) const PERIOD_PIECES: usize = 4;
 
 /// The finest chord at which a face samples its boundary so that the polygons of its loops do not cross: half the
-/// minimum size of a feature at the linear resolution. Two loops of a valid face lie at least the minimum size apart,
-/// so their polylines, each within the chord of its curve, cannot cross below half of it; a face whose polygons still
-/// cross there is not valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
+/// minimum size of a feature at the linear resolution. Two lanes of a valid face lie at least the minimum size apart,
+/// so that their polylines, each within the chord of its curve, cannot cross below half of it, or they run into a point
+/// at which they touch, and beside it their samples match ([`beside`]); a face whose polygons still cross there is not
+/// valid. Depends on [`MIN_FEATURE_FACTOR`] and [`LINEAR_RESOLUTION`].
 pub const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION / 2.0;
 
 /// The chord at which a boundary is sampled again whose polygons crossed when it was sampled at `chord`, because two of

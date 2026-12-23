@@ -37,9 +37,9 @@ use pm_numerics::{
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneRef, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
+use crate::align::align_loops;
 use crate::align::aligned;
 use crate::blend::flag_smooth_edges;
-use crate::imprint::align_loops;
 use crate::merge::close_empty_faces;
 use crate::recognize::recognize_blends;
 use crate::unnamed;
@@ -909,9 +909,9 @@ fn natural_range(curve: &Curve) -> Option<(f64, f64)> {
     }
 }
 
-/// Fails for a face on a surface without the fitting of curves in its parameter plane, for a face that runs through
-/// an edge twice in the same direction (or more than twice: no boundary of a face runs so), for a face without loops
-/// on a surface that does not close by itself (see [`closes_by_itself`]) and for a point of a face off its surface;
+/// Fails for a face on a surface without the fitting of curves in its parameter plane, for a face that runs through an
+/// edge twice in the same direction (or more than twice: no boundary of a face runs so), for a face without loops on a
+/// surface that does not close by itself ([`Surface::closes_by_itself`]) and for a point of a face off its surface;
 /// then for the first edge through which more than [`LANES_PER_EDGE`] lanes run over all faces.
 ///
 /// # Cost
@@ -937,7 +937,7 @@ fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
         if uses.values().any(|&(along, against)| along > 1 || against > 1) {
             return Err(ImportError::Seam(i));
         }
-        if face.loops.is_empty() && !closes_by_itself(&face.surface) {
+        if face.loops.is_empty() && !face.surface.closes_by_itself() {
             return Err(ImportError::Unbounded(i));
         }
         if !face.points.is_empty() {
@@ -956,15 +956,6 @@ fn check_faces(spec: &BoundarySpec) -> Result<(), ImportError> {
         Some(edge) => Err(ImportError::NonManifold(edge)),
         None => Ok(()),
     }
-}
-
-/// True if the whole `surface` bounds a region of space without any edge: a sphere, a torus of any kind (a spindle
-/// closes at its poles), a surface periodic in both directions.
-///
-/// # Cost
-/// O(1).
-fn closes_by_itself(surface: &Surface) -> bool {
-    matches!(surface, Surface::Sphere(_) | Surface::Torus(_)) || surface.is_doubly_periodic()
 }
 
 /// The curve of the lane of edge `e` in the parameter plane of `surface`: exact where the curve lies in a plane,

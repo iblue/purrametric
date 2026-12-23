@@ -58,8 +58,9 @@ pub(crate) enum Holder<'c> {
 pub(crate) struct Walk {
     /// Whether the parameter lies beyond the end of the data by more than the parameter resolution.
     pub past: bool,
-    /// Where the data and the pieces end on the way: the end of the data where the parameter does not lie past it,
-    /// otherwise the far end of the last piece reached.
+    /// How far the data and the pieces go on the way: to the end of the data where the parameter does not lie past it,
+    /// otherwise to the far end of the last piece reached, or to the parameter where it lies beyond that end but within
+    /// the parameter resolution, where the piece still holds it.
     pub reached: f64,
     /// Why the curve ends before the parameter: the reason of the end of the data where nothing continues it, or why
     /// the continuation ends. Empty where it reaches the parameter or the parameter does not lie past the data.
@@ -204,7 +205,7 @@ impl<E: PieceEnds> ContinuedPieces<E> {
                     if !Self::past(r, end, wanted) {
                         return Walk {
                             past: true,
-                            reached,
+                            reached: end_of(Range::spanning(reached, wanted), end),
                             ended: None,
                         };
                     }
@@ -246,9 +247,9 @@ impl<E: PieceEnds> ContinuedPieces<E> {
     }
 
     /// The parts of [t0, t1] on the data of `curve` and on the pieces of its continuation, in order, each with its
-    /// curve, up to where the course ends; a side that does not reach past the data by more than the parameter
-    /// resolution keeps the end of the request, and a part at an end of the request within the resolution of the next
-    /// is no part of its own (see [`is_sliver`]): the next one reaches to that end.
+    /// curve, up to where the course ends; a side that does not reach past the data, or past the piece that holds it,
+    /// by more than the parameter resolution keeps the end of the request, and a part at an end of the request within
+    /// the resolution of the next is no part of its own (see [`is_sliver`]): the next one reaches to that end.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite; `curve` is the curve these pieces continue.
@@ -274,11 +275,23 @@ impl<E: PieceEnds> ContinuedPieces<E> {
         if let Some(r) = Range::checked(lo, hi).and_then(|data| request.meet_exact(data)) {
             parts.push((r.lo(), r.hi(), curve));
         }
-        self.walk(curve, 1, t1, |piece| {
+        let high = self.walk(curve, 1, t1, |piece| {
             if let Some(r) = request.meet_exact(range_of(piece)) {
                 parts.push((r.lo(), r.hi(), &piece.curve));
             }
         });
+        if let Some(first) = parts.first_mut()
+            && low.past
+            && low.ended.is_none()
+        {
+            first.0 = t0;
+        }
+        if let Some(last) = parts.last_mut()
+            && high.past
+            && high.ended.is_none()
+        {
+            last.1 = t1;
+        }
         if parts.len() > 1 && is_sliver(parts[0].0, parts[0].1) {
             let (start, _, _) = parts.remove(0);
             parts[0].0 = start;
@@ -328,5 +341,57 @@ impl<E: PieceEnds> ContinuedPieces<E> {
         };
         (data.start == Some(DomainLimit::EndOfData) && Self::past(range, 0, t0))
             || (data.end == Some(DomainLimit::EndOfData) && Self::past(range, 1, t1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_numerics::Range;
+
+    use super::{ContinuedPieces, PieceEnds};
+    use crate::domain::{CurveDomain, DomainLimit};
+    use crate::test_support::blend_fixtures::box_edge_as_data;
+
+    /// Pieces of the length 5.
+    struct Fives;
+
+    impl PieceEnds for Fives {
+        fn stop_after(&self, end: usize, from: f64) -> f64 {
+            if end == 0 { from - 5.0 } else { from + 5.0 }
+        }
+    }
+
+    #[test]
+    fn a_request_that_a_piece_reaches_within_the_parameter_resolution_ends_at_the_request_without_a_reason() {
+        // The data reach over [0, 10] and the pieces up to −20 and 20.
+        let (_, _, edge, continuation) = box_edge_as_data((-20.0, 20.0));
+        let pieces = ContinuedPieces::new(continuation, Fives);
+        // Below the parameter resolution at 15.
+        let beside = 1e-12;
+        for (request, range, start, end) in [
+            // Inside the first piece, at its end, and beyond it by less and by more than the parameter resolution.
+            ((2.0, 13.0), (2.0, 13.0), None, None),
+            ((2.0, 15.0), (2.0, 15.0), None, None),
+            ((2.0, 15.0 + beside), (2.0, 15.0 + beside), None, None),
+            ((-5.0 - beside, 8.0), (-5.0 - beside, 8.0), None, None),
+            ((2.0, 15.1), (2.0, 15.1), None, None),
+            // Beyond the last piece: its end, with the reason.
+            ((2.0, 21.0), (2.0, 20.0), None, Some(DomainLimit::Singular)),
+            ((-21.0, 8.0), (-20.0, 8.0), Some(DomainLimit::Singular), None),
+        ] {
+            assert_eq!(
+                pieces.domain(&edge, request.0, request.1),
+                CurveDomain {
+                    range: Some(Range::new(range.0, range.1)),
+                    start,
+                    end
+                },
+                "{request:?}"
+            );
+            // The parts cover the domain, each from where the one before it ends.
+            let parts = pieces.parts(&edge, request.0, request.1);
+            assert_eq!((parts[0].0, parts[parts.len() - 1].1), range, "{request:?}");
+            assert!(parts.windows(2).all(|w| w[0].1 == w[1].0), "{request:?}");
+        }
     }
 }

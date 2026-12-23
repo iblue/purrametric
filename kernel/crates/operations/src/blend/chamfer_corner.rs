@@ -440,8 +440,7 @@ impl Plan {
                 path: r.path.iter().map(|&(e, d)| lane(e, r.face, d)).collect(),
             })
             .collect();
-        world
-            .try_reroute_loops(runs, &Default::default())
+        crate::align::reroute(world, runs, &Default::default())
             .expect("the new edges have no lanes, and every replaced edge goes with both its lanes");
         // A contact curve that runs on stays the contact curve of its band.
         for (e, planned) in self.edges.iter().enumerate() {

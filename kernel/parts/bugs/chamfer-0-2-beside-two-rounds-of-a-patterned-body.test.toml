@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.2 beside two older rounds on a patterned body. A face of the chamfer had loops that count a place twice."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 143
+edges = 360
+vertices = 218
+genus = 1
+volume = 55574.31403772424
+area = 31756.61641780206
+centroid = [0.00010687547065317305, -0.0004058934564299496, 6.479743371833554]

@@ -1,5 +1,7 @@
 use std::f64::consts::{FRAC_PI_4, PI};
 
+use pm_numerics::{cos, part_bounds, sin};
+
 use super::*;
 use crate::ellipse::Ellipse;
 use crate::extrusion::ExtrusionSurface;
@@ -1093,7 +1095,7 @@ fn the_formulas_of_a_spine_across_its_direction_are_the_general_ones() {
         let general = SweepMotion::with_binormal(
             fixed.spine().clone(),
             fixed.direction(),
-            Binormal::Turning,
+            (Binormal::Turning, Range::ALL),
             at,
             fixed.twist(),
         );
@@ -1173,7 +1175,7 @@ fn a_spine_in_its_plane_within_the_linear_resolution_has_the_axes_of_the_general
         tangent.dot(Vec3::Z).abs() > ANGULAR_RESOLUTION,
         "the tangent leans on the plane"
     );
-    let general = SweepMotion::with_binormal(spine, Vec3::Z, Binormal::Turning, at, Twist::Rate(0.0));
+    let general = SweepMotion::with_binormal(spine, Vec3::Z, (Binormal::Turning, Range::ALL), at, Twist::Rate(0.0));
     let (a, b) = (fixed.start(), general.start());
     assert_eq!((a.x(), a.y(), a.z()), (b.x(), b.y(), b.z()));
     assert_eq!(a.z(), tangent);
@@ -1487,8 +1489,13 @@ fn along_a_spine_in_a_plane_the_minimizing_frame_is_the_frame_of_the_plane() {
         );
         // The general frame, by a reference across the tangents, integrated.
         let reference = spine.tangent_cone(0.1, 0.7).axis().any_perpendicular();
-        let minimizing =
-            SweepMotion::with_binormal(spine.clone(), reference, Binormal::Minimizing, 0.3, Twist::Rate(0.0));
+        let minimizing = SweepMotion::with_binormal(
+            spine.clone(),
+            reference,
+            (Binormal::Minimizing, Range::ALL),
+            0.3,
+            Twist::Rate(0.0),
+        );
         for v in [0.1, 0.3, 0.55, 0.7] {
             let p = Vec3::new(0.3, -0.2, 0.4);
             let (a, b) = (
@@ -1568,6 +1575,69 @@ fn the_minimizing_frame_is_continuous_across_a_knot_of_its_spine() {
         before.apply_point(p).dist(after.apply_point(p)) < 1e-7,
         "from the second span back"
     );
+}
+
+/// A closed curve of one span that runs out of its plane: over a half of it the tangents stay narrower than a right
+/// angle, and over the other half they run back through every direction across the first.
+fn closed_space_spine() -> Curve {
+    let circle = |t: f64| Vec3::new(10.0 * cos(TAU * t), 10.0 * sin(TAU * t), 2.0 * sin(2.0 * TAU * t));
+    let count = 8;
+    let knots = KnotVector::new(3, (0..=count).map(|k| k as f64 / count as f64).collect(), true).expect("valid knots");
+    let points = (0..count).map(|k| circle(k as f64 / count as f64)).collect();
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+#[test]
+fn a_minimizing_motion_ends_where_its_reference_would_lie_along_a_tangent() {
+    let spine = closed_space_spine();
+    let (t0, t1) = (0.0, 0.25);
+    let motion = SweepMotion::minimizing(spine.clone(), (t0, t1), t0, Twist::Rate(0.0));
+    let (lo, hi) = motion.reach().ends();
+    // The reach holds the range, goes on beyond it, and keeps the angle of the reference to the tangents.
+    assert!(lo < t0 && hi > t1 && hi - lo < 1.0, "[{lo}, {hi}]");
+    let lean = |t: f64| {
+        spine
+            .derivative(t)
+            .normalized()
+            .expect("a tangent")
+            .dot(motion.direction())
+            .abs()
+    };
+    for t in part_bounds(lo, hi, 200) {
+        assert!(lean(t) < sin(REFERENCE_CONE) + 1e-12, "{t}");
+    }
+    // Around the whole curve some tangent lies along the reference, near enough for its turn to have no bound.
+    assert!(
+        part_bounds(0.0, 1.0, 2000).any(|t| lean(t) > 0.99),
+        "the spine turns through the reference"
+    );
+    // The motion is defined over all of the reach, continuous and without a turn about the tangent.
+    for t in part_bounds(lo, hi, 20) {
+        let f = motion.moving(t, 1);
+        assert!(f.omega[0].dot(f.tangent).abs() < 1e-9, "no turn about T at {t}");
+    }
+    let p = Vec3::new(10.5, 0.0, 0.4);
+    for t in part_bounds(lo, hi, 400).collect::<Vec<_>>().windows(2) {
+        let step = motion
+            .transform(t[0])
+            .apply_point(p)
+            .dist(motion.transform(t[1]).apply_point(p));
+        assert!(step < 100.0 * (t[1] - t[0]), "{t:?}");
+    }
+    // The surface ends there with the reason, and has no period along a part of its spine.
+    let binormal = motion.axes(spine.derivative(t0).normalized().expect("a tangent")).1;
+    let surface = SweepSurface::along(ring_about(&spine, binormal, t0, 0.4), motion);
+    let domain = surface.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(1.0, 1.0)));
+    assert_eq!((domain.range.min.y, domain.range.max.y), (lo, hi));
+    assert_eq!(domain.limit(SurfaceSide::VMin), Some(DomainLimit::Singular));
+    assert_eq!(domain.limit(SurfaceSide::VMax), Some(DomainLimit::Singular));
+    assert_eq!(surface.periods().1, None);
+    // Within the reach the request ends the domain.
+    let inside = surface.domain(Box2::new(Vec2::new(0.0, t0), Vec2::new(1.0, t1)));
+    assert_eq!((inside.range.min.y, inside.range.max.y), (t0, t1));
+    assert_eq!(inside.limits, [None; 4]);
 }
 
 #[test]

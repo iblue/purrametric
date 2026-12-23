@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A loft of five sections, chamfered, the rim of the chamfer rounded r = 0.1. Two pieces of the course of the round ended within the parameter resolution of each other and left an empty piece between them."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 42
+edges = 96
+vertices = 56
+genus = 0
+volume = 256500.66946750184
+area = 26123.011791101115
+centroid = [0.03844259893517168, 0.013693418945985018, 69.23544327812019]

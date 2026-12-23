@@ -9,13 +9,13 @@ use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, GeometricAlgorith
 use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Cone, Curve, CurveEval, Cylinder, Ellipse,
-    ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsSurface, PCurve, ParameterAxis, Plane,
-    Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
+    ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsCurve, NurbsCurve2, NurbsSurface, PCurve,
+    ParameterAxis, Plane, Sphere, Surface, SurfaceCurve, SurfaceDerivatives, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
     Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Quadrature, QuadratureTarget, SolveError, Transform,
-    Vec2, Vec3,
+    Vec2, Vec3, cos, sin,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -859,7 +859,7 @@ fn square_with_a_hole_at(world: &mut World, centre: Vec2) -> FaceId {
 
 /// The square [0, 4]² in the plane z = 0 as a sheet with a hole of radius 1 about each of `centres`, each a ring of
 /// one edge without a vertex; its edges are the four sides from the corner (0, 0) counterclockwise, then the holes.
-fn square_with_holes_at(world: &mut World, centres: &[Vec2]) -> FaceId {
+pub(crate) fn square_with_holes_at(world: &mut World, centres: &[Vec2]) -> FaceId {
     let rings = centres
         .iter()
         .map(|&centre| {
@@ -929,14 +929,7 @@ fn a_square_with_a_hole() {
     let face = square_with_a_hole(&mut world);
     let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
     check_orientation(&mesh);
-    let area: f64 = mesh
-        .triangles
-        .chunks(3)
-        .map(|t| {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
-            (b - a).cross(c - a).length() / 2.0
-        })
-        .sum();
+    let area = mesh_area(&mesh);
     let expected = 16.0 - std::f64::consts::PI;
     assert!((area - expected).abs() < 0.05, "the hole is left out: {area}");
     assert!(
@@ -949,6 +942,115 @@ fn a_square_with_a_hole() {
     let on_boundary: std::collections::BTreeSet<u32> =
         mesh.edges.iter().flat_map(|e| e.indices.iter().copied()).collect();
     assert_eq!(on_boundary.len(), mesh.points.len(), "no point inside the square");
+}
+
+/// The area of the triangles of `mesh`.
+fn mesh_area(mesh: &FaceMesh) -> f64 {
+    mesh.triangles
+        .chunks(3)
+        .map(|t| {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            (b - a).cross(c - a).length() / 2.0
+        })
+        .sum()
+}
+
+#[test]
+fn holes_that_touch_each_other_or_a_side_of_their_face_in_a_point_mesh() {
+    // Two holes of radius 1 that touch each other in the middle of the square, at a point where neither has a sample of
+    // its own, and at one where both have, a quadrant point; two that touch besides the sides x = 0 and x = 4, straight
+    // lines without a sample inside.
+    let between = |angle: f64| {
+        let d = Vec2::new(cos(angle), sin(angle));
+        [Vec2::new(2.0, 2.0) - d, Vec2::new(2.0, 2.0) + d]
+    };
+    for (centres, touches) in [
+        (between(0.5), 1),
+        (between(1.0), 1),
+        (between(FRAC_PI_4), 1),
+        ([Vec2::new(1.0, 2.0), Vec2::new(3.0, 2.0)], 3),
+    ] {
+        let mut world = World::new();
+        let face = square_with_holes_at(&mut world, &centres);
+        for quality in [quality(), MeshQuality::new(0.001, 0.1)] {
+            let mesh = Tessellation::new(&world, quality).face(face).expect("a mesh").clone();
+            check_orientation(&mesh);
+            assert!(mesh.complete);
+            let expected = 16.0 - TAU;
+            assert!(
+                (mesh_area(&mesh) - expected).abs() < 2.0 * TAU * quality.chord(),
+                "both holes are left out for {centres:?}"
+            );
+            // Beside the four corners only the touches lie on two of the edges, and only where an edge has a sample
+            // there: elsewhere the polygons of the holes, which lie inside their circles, do not reach the touch.
+            let mut on: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
+            for edge in &mesh.edges {
+                let points: std::collections::BTreeSet<u32> = edge.indices.iter().copied().collect();
+                points.into_iter().for_each(|i| *on.entry(i).or_default() += 1);
+            }
+            assert!(on.values().filter(|&&edges| edges > 1).count() <= 4 + touches);
+        }
+        let region = crate::tessellate::PlaneRegion::new(world.face(face), quality());
+        let area: f64 = region.triangles().map(|[a, b, c]| (b - a).cross(c - a) / 2.0).sum();
+        assert!((area - (16.0 - TAU)).abs() < 2.0 * TAU * quality().chord());
+    }
+}
+
+#[test]
+fn a_face_that_ends_in_a_cusp_meshes() {
+    // Between y = x²/10 and y = x²/10 + 3x³/10 over [0, 1], which leave the corner at (0, 0) with one direction and one
+    // curvature: beside it their polygons cross at every chord unless their samples match. The upper curve has spans of
+    // a hundredth of its length there, whose boundaries are samples; the lower one is a single span.
+    let mut world = World::new();
+    let shell = sheet(&mut world, 5);
+    let cubic = |c: f64, breaks: &[f64]| {
+        let (lower, upper) = (vec![0.0; 4], vec![1.0; 4]);
+        let knots: Vec<f64> = lower.into_iter().chain(breaks.iter().copied()).chain(upper).collect();
+        // The blossom of x and of y = x²/10 + c x³ at three knots in a row.
+        let points: Vec<Vec2> = knots[1..knots.len() - 1]
+            .windows(3)
+            .map(|k| {
+                let (s, p, q) = (
+                    k[0] + k[1] + k[2],
+                    k[0] * k[1] + k[1] * k[2] + k[2] * k[0],
+                    k[0] * k[1] * k[2],
+                );
+                Vec2::new(s / 3.0, p / 30.0 + c * q)
+            })
+            .collect();
+        let lifted = points.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
+        let knots = Arc::new(KnotVector::new(3, knots, false).expect("knots of a cubic"));
+        (
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::new(knots.clone(), lifted, Vec::new()).expect("a cubic"),
+            )),
+            PCurve::Nurbs2(Arc::new(NurbsCurve2::new(knots, points, Vec::new()).expect("a cubic"))),
+        )
+    };
+    let fine: Vec<f64> = (1..=20).map(|k| f64::from(k) / 100.0).collect();
+    let (low, high) = (cubic(0.0, &[]), cubic(0.3, &fine));
+    let v = [Vec3::ZERO, Vec3::new(1.0, 0.1, 0.0), Vec3::new(1.0, 0.4, 0.0)].map(|p| world.add_vertex(p, None, None));
+    let lane =
+        |world: &mut World, (curve, pcurve): (Curve, PCurve), to: f64, (a, b): (usize, usize), direction| LaneSpec {
+            edge: world.add_edge(curve, 0.0, to, Some(v[a]), Some(v[b]), None, None),
+            direction,
+            pcurve,
+        };
+    let side = (
+        Curve::Line(Line::new(Vec3::new(1.0, 0.1, 0.0), Vec3::Y)),
+        PCurve::Line2(Line2::new(Vec2::new(1.0, 0.1), Vec2::new(0.0, 1.0))),
+    );
+    let lanes = vec![
+        lane(&mut world, low, 1.0, (0, 1), Direction::Along),
+        lane(&mut world, side, 0.3, (1, 2), Direction::Along),
+        lane(&mut world, high, 1.0, (0, 2), Direction::Against),
+    ];
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    let face = world.add_face(shell, plane, Facing::Outward, name(14), None, vec![LoopSpec { lanes }]);
+    name_all(&mut world);
+    let mesh = Tessellation::new(&world, quality()).face(face).expect("a mesh").clone();
+    check_orientation(&mesh);
+    assert!((mesh_area(&mesh) - 0.3 / 4.0).abs() < 2.0 * quality().chord());
 }
 
 #[test]

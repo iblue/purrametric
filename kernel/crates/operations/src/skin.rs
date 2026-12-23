@@ -45,6 +45,7 @@
 //! The plan of all new geometry is made before the world changes ([`planned`]), then the body is built from it: a
 //! sheet of the faces given, or a solid of all faces of a solid.
 
+use crate::product::separate_pinches;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -589,6 +590,10 @@ pub struct Skin {
     /// The faces given with an image that differs from the face as a point set, ascending: a face with an image that
     /// is not listed has its surface, its edges and its vertices where they were.
     pub changed: Vec<FaceId>,
+    /// The first vertex given at whose image the new edges end farther from its point than the tolerances of the point
+    /// and of the edges allow: the plan does not close there, and whoever builds the skin takes it back
+    /// ([`faces_hold`]). None for every skin the operations return.
+    pub(crate) apart: Option<VertexId>,
 }
 
 impl Skin {
@@ -1089,17 +1094,13 @@ impl Plan {
     }
 
     /// The new curve of the edge `edge` of the faces of the plan, its range on it, and whether it runs against the
-    /// old curve.
+    /// old curve. None where a gap draws the edge into a point ([`gap`]).
     ///
     /// # Preconditions
     /// The edge is one of the faces the plan was made for, and no step: the faces on its sides move by one distance.
-    pub(crate) fn edge(&self, edge: EdgeId) -> (&Curve, (f64, f64), bool) {
-        let at = self
-            .edges
-            .iter()
-            .position(|(image, _)| *image == Image::Of(edge))
-            .expect("an edge of the faces of the plan, no step");
-        (&self.edges[at].1.curve, self.ranges[at], self.edges[at].1.reversed)
+    pub(crate) fn edge(&self, edge: EdgeId) -> Option<(&Curve, (f64, f64), bool)> {
+        let at = self.edges.iter().position(|(image, _)| *image == Image::Of(edge))?;
+        Some((&self.edges[at].1.curve, self.ranges[at], self.edges[at].1.reversed))
     }
 
     /// The point of the vertex `vertex` at which the image of the edge `edge` ends at its end `end` (0 its start, 1 its
@@ -2096,16 +2097,24 @@ fn hold_crease(edge: EdgeRef<'_>, index: &BTreeMap<FaceId, usize>, moving: &[Mov
 /// a curve of the face beside the image of the curve. With the largest distance of the curve from it in space, which
 /// holds the distance of the curve from the offset and the error of the fit. The special case of a curve on the
 /// offset is `near` itself, which the caller keeps where it holds the curve within the linear resolution.
+/// On a ring edge (`ring`) it repeats after the range, moving on by as much as `near` does over it.
+///
+/// # Preconditions
+/// On a ring edge `range` is a period of the curve, and `near` repeats after it.
 ///
 /// # Returns
 /// None where a foot is not found within the region of the plan or the fit does not reach its accuracy.
 ///
 /// # Cost
 /// That of the fit ([`Surface::fit_pcurve`]) with a foot per place, and the measurement of the curve against it.
-fn feet_of(curve: &Curve, range: (f64, f64), plan: &FacePlan, near: &PCurve) -> Option<(PCurve, f64)> {
+fn feet_of(curve: &Curve, range: (f64, f64), ring: bool, plan: &FacePlan, near: &PCurve) -> Option<(PCurve, f64)> {
     let surface = &plan.surface;
+    let winding = ring.then(|| {
+        near.repeat_shift()
+            .unwrap_or_else(|| near.eval(range.1) - near.eval(range.0))
+    });
     let exact = |t: f64| surface.foot(curve.eval(t), near.eval(t), plan.region, PROJECTION_TARGET);
-    let (pcurve, _) = surface.fit_pcurve(vec![range.0, range.1], None, exact).ok()?;
+    let (pcurve, _) = surface.fit_pcurve(vec![range.0, range.1], winding, exact).ok()?;
     let off = curve.deviation_on_surface(surface, &pcurve, range.0, range.1);
     Some((pcurve, off))
 }
@@ -3467,7 +3476,8 @@ fn edge_plan(
                 if !there.identity || matches!(kind, EdgeKind::Slide(_)) {
                     let mut off = curve.deviation_on_surface(&there.surface, &pcurve, range.0, range.1);
                     if classify(off, LINEAR_RESOLUTION) == Comparison::Greater {
-                        (pcurve, off) = feet_of(&curve, range, there, &pcurve).ok_or(SkinError::EdgeLost(edge.id()))?;
+                        (pcurve, off) = feet_of(&curve, range, edge.is_ring(), there, &pcurve)
+                            .ok_or(SkinError::EdgeLost(edge.id()))?;
                     }
                     deviation = larger_tolerance(deviation, larger_tolerance(off, there.deviation));
                 }
@@ -6571,6 +6581,9 @@ pub(crate) fn offset_faces(
         .map(|plan| built(world, plan, BodyKind::Sheet, &name))
         .collect();
     faces_hold(world, skins.iter())?;
+    for skin in &skins {
+        separate_pinches(world, skin.body);
+    }
     Ok(skins)
 }
 
@@ -6694,7 +6707,8 @@ fn first_folded(world: &World, images: &[(FaceId, FaceId)]) -> Option<FaceId> {
     images.iter().find(|(_, new)| folds.contains(new)).map(|&(old, _)| old)
 }
 
-/// Checks that no face of the skins `skins`, as they were built, folds over itself ([`Skin::folded`]): sheets, and the
+/// Checks that the skins `skins`, as they were built, close at their vertices ([`Skin::apart`]) and that no face of
+/// them folds over itself ([`Skin::folded`]): sheets, and the
 /// patch of a body at distance 0 ([`patched`]) before its other checks. The fold check takes points in a face, which
 /// only loops that bound a region have, so the loops of the faces it asks are asked first
 /// ([`AnalysisFaceRef::loop_crossings`]): those whose image may fold ([`Skin::foldable_images`]). The loops of the
@@ -6702,7 +6716,8 @@ fn first_folded(world: &World, images: &[(FaceId, FaceId)]) -> Option<FaceId> {
 /// ([`Skin::invalid_region`]).
 ///
 /// # Errors
-/// [`SkinError::LoopsPass`] with the first face given whose image may fold and has loops that cross, else
+/// [`SkinError::VertexSplits`] with the first vertex at which a skin does not close, else [`SkinError::LoopsPass`] with
+/// the first face given whose image may fold and has loops that cross, else
 /// [`SkinError::SurfaceEnds`] with the first face given whose image folds, both in the order of the skins and their
 /// faces; every skin is removed then.
 ///
@@ -6713,16 +6728,21 @@ pub(crate) fn faces_hold<'a>(
     world: &mut World,
     skins: impl Iterator<Item = &'a Skin> + Clone,
 ) -> Result<(), SkinError> {
-    let asked: Vec<(FaceId, FaceId)> = skins
-        .clone()
-        .flat_map(|skin| skin.foldable_images(world).copied())
-        .collect();
-    let crossed = asked
-        .iter()
-        .find(|(_, new)| !world.face(*new).loop_crossings().is_empty());
-    let failure = match crossed {
-        Some(&(old, _)) => Some(SkinError::LoopsPass(old)),
-        None => first_folded(world, &asked).map(SkinError::SurfaceEnds),
+    let failure = match skins.clone().find_map(|skin| skin.apart) {
+        Some(vertex) => Some(SkinError::VertexSplits(vertex)),
+        None => {
+            let asked: Vec<(FaceId, FaceId)> = skins
+                .clone()
+                .flat_map(|skin| skin.foldable_images(world).copied())
+                .collect();
+            let crossed = asked
+                .iter()
+                .find(|(_, new)| !world.face(*new).loop_crossings().is_empty());
+            match crossed {
+                Some(&(old, _)) => Some(SkinError::LoopsPass(old)),
+                None => first_folded(world, &asked).map(SkinError::SurfaceEnds),
+            }
+        }
     };
     let Some(failure) = failure else {
         return Ok(());
@@ -6802,6 +6822,10 @@ pub(crate) fn solid_skin(
         return Ok(None);
     }
     let skin = built(world, &plan, BodyKind::Solid, name);
+    if let Some(vertex) = skin.apart {
+        world.remove_body(skin.body);
+        return Err(SkinError::VertexSplits(vertex));
+    }
     // The plan holds every face, edge and vertex where its neighbours put it; faces apart may still run into each
     // other. Such a body is no solid: it is taken back. Two faces that did not change did not cut each other in the
     // solid given.
@@ -6883,7 +6907,9 @@ pub(crate) fn solid_skin(
 ///   nothing (its two edges along one arc): it bounds no region. Loops that wind around the surface turn neither way
 ///   and are none of these. On a surface with a
 ///   pole the turn says as little as the winding: a hole around one pole is the outer loop of the face around the
-///   other.
+///   other;
+/// - or without loops on a surface that does not close by itself ([`Surface::closes_by_itself`]): it bounds nothing (a
+///   column whose rims at both ends closed and vanished).
 ///
 /// The windings counted the other way where the image faces the other side. None where every image bounds its region
 /// as the face did. The checks of a plan see only loops that keep their lanes ([`loop_sides`]); this one sees the loops as
@@ -6958,7 +6984,8 @@ pub(crate) fn unwound(world: &World, faces: impl IntoIterator<Item = (FaceId, Fa
         let wound = kept(ParameterAxis::U, was.0, now.0) && kept(ParameterAxis::V, was.1, now.1);
         let poles = surface.is_closed_by_pole(ParameterAxis::U) || surface.is_closed_by_pole(ParameterAxis::V);
         let bounded = poles || kinds.iter().zip(&kinds_were).all(|(now, was)| now <= was);
-        (!(wound && bounded)).then(|| faces[0])
+        let open = image.loops().next().is_none() && !surface.closes_by_itself();
+        (open || !(wound && bounded)).then(|| faces[0])
     })
 }
 
@@ -7255,7 +7282,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                         }
                     }
                     LoopSpec {
-                        lanes: chained(world, &face.surface, face.facing, lanes),
+                        lanes: crate::align::chained(world, &face.surface, face.facing, lanes),
                     }
                 })
                 // A loop of a ring that closes on the face is gone: the face covers the side beyond it.
@@ -7315,7 +7342,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
                         })
                         .collect();
                     LoopSpec {
-                        lanes: chained(world, &step.surface, step.facing, lanes),
+                        lanes: crate::align::chained(world, &step.surface, step.facing, lanes),
                     }
                 })
                 .collect();
@@ -7331,23 +7358,25 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
         }
         // A new vertex covers the ends of the curves of its edges and of their curves on the faces. Each of those lies
         // within the tolerance of its edge of the curve, whose end lies within the planned tolerance of the point: the
-        // vertex takes the largest distance measured, which is at most their sum.
-        for &(_, new) in &vertices {
+        // vertex takes the largest distance measured, which is at most their sum where the plan closes.
+        let mut apart = None;
+        for &(old, new) in &vertices {
             let vertex = world.vertex(new);
             let deviation = vertex.deviation();
             let bound = vertex.tolerance()
                 + vertex
                     .edges()
                     .fold(0.0, |most, edge| larger_tolerance(most, edge.tolerance()));
-            assert!(
-                compare_exact(
-                    deviation,
-                    bound,
-                    "a measured deviation against the bound the tolerances of its objects give, as the full check compares"
-                ) != Ordering::Greater,
-                "the ends at a new vertex lie within the tolerances of its point and its edges: {deviation} against {bound}"
-            );
-            world.vertex_mut(new).raise_tol(deviation);
+            let closes = compare_exact(
+                deviation,
+                bound,
+                "a measured deviation against the bound the tolerances of its objects give, as the full check compares",
+            ) != Ordering::Greater;
+            if closes {
+                world.vertex_mut(new).raise_tol(deviation);
+            } else {
+                apart = apart.or(Some(old));
+            }
         }
         world.regroup_shells(body);
         let mut skin = Skin {
@@ -7359,6 +7388,7 @@ pub(crate) fn built(world: &mut World, plan: &Plan, kind: BodyKind, name: impl F
             points: vertex_of.into_iter().collect(),
             corners: corner_of.into_iter().collect(),
             changed,
+            apart,
         };
         // The vertices of a lens drawn together to one edge, and the images of the vertices that split a run at a pole
         // only for the parameter plane: their two edges are one wherever the curves of their lanes can run through
@@ -7446,14 +7476,12 @@ fn made_one(world: &mut World, skin: &mut Skin) {
             sets.union(a, b);
         }
     }
-    let around: Vec<Vec<EdgeId>> = joining
+    let around: BTreeMap<VertexId, Vec<EdgeId>> = joining
         .iter()
-        .flat_map(|&edge| {
-            world
-                .edge(edge)
-                .vertices()
-                .map(|v| v.edges().map(|e| e.id()).collect())
-                .collect::<Vec<_>>()
+        .flat_map(|&edge| world.edge(edge).vertices())
+        .map(|v| {
+            let others = v.edges().map(|e| e.id()).filter(|e| !joining.contains(e));
+            (v.id(), others.collect())
         })
         .collect();
     crate::merge::merge_faces_along(world, &joining);
@@ -7473,52 +7501,41 @@ fn made_one(world: &mut World, skin: &mut Skin) {
         *new = left[index[new]];
     }
     skin.corners.retain(|(_, edge)| !joining.contains(edge));
-    for at in around {
-        let Some(kept) = at.iter().copied().find(|&e| world.edges().try_get(e).is_some()) else {
-            continue;
-        };
-        for edge in skin
-            .edges
-            .iter_mut()
-            .map(|(_, new)| new)
-            .chain(skin.corners.iter_mut().map(|(_, new)| new))
-        {
-            if world.edges().try_get(*edge).is_none() && at.contains(edge) {
-                *edge = kept;
-            }
+    // The edges at a vertex that is gone ran on through it and are one; a run through several such vertices is one
+    // edge.
+    let runs: Vec<&Vec<EdgeId>> = around
+        .iter()
+        .filter(|(vertex, _)| world.vertices().try_get(**vertex).is_none())
+        .map(|(_, edges)| edges)
+        .collect();
+    let merged: Vec<EdgeId> = runs
+        .iter()
+        .copied()
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let place: BTreeMap<EdgeId, usize> = merged.iter().enumerate().map(|(k, &e)| (e, k)).collect();
+    let mut sets = DisjointSets::new(merged.len());
+    for run in runs {
+        for edge in run.iter().skip(1) {
+            sets.union(place[&run[0]], place[edge]);
         }
+    }
+    let mut left_of: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
+    for group in sets.groups_of(&merged) {
+        if let Some(&kept) = group.iter().find(|&&e| world.edges().try_get(e).is_some()) {
+            left_of.extend(group.iter().map(|&e| (e, kept)));
+        }
+    }
+    let edges = skin.edges.iter_mut().map(|(_, new)| new);
+    for edge in edges.chain(skin.corners.iter_mut().map(|(_, new)| new)) {
+        *edge = left_of.get(edge).copied().unwrap_or(*edge);
     }
     skin.vertices
         .retain(|&(_, new)| world.vertices().try_get(new).is_some());
     skin.points.retain(|&(_, new)| world.vertices().try_get(new).is_some());
-}
-
-/// The planned lanes `lanes` of a new loop on `surface`, of a face facing `facing`, with their curves in the parameter
-/// plane moved by whole periods so that they form a chain from where the first one begins ([`crate::align::aligned`]).
-/// Each curve of the plan is laid near the curve of its old lane, or near the point it was found from, which keeps a
-/// chain only where the loop winds around the surface as the old one did. Where a pole of the surface passes through
-/// the loop (the hole of a face around a pole of a sphere that grows or shrinks past it), the winding of the loop
-/// changes, and only the curves moved after each other form a chain. The first lane keeps its curve.
-///
-/// # Preconditions
-/// The edges of the lanes exist in `world`.
-///
-/// # Cost
-/// Nothing on a surface without periods; else two evaluations and a clone of the curve per lane.
-fn chained(world: &World, surface: &Surface, facing: Facing, lanes: Vec<LaneSpec>) -> Vec<LaneSpec> {
-    let Some(first) = lanes.first().filter(|_| surface.is_periodic()) else {
-        return lanes;
-    };
-    let anchor = first.pcurve.eval(first.range(world).0);
-    let ranged: Vec<(LaneSpec, f64, f64)> = lanes
-        .into_iter()
-        .map(|lane| {
-            let edge = world.edge(lane.edge);
-            let (t0, t1) = (edge.t0(), edge.t1());
-            (lane, t0, t1)
-        })
-        .collect();
-    crate::align::aligned(world, surface, ranged, Some(anchor), facing)
 }
 
 /// Merges the two edges at each vertex of `vertices` of the new body of `skin` where the vertex carries no shape: it

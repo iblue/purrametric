@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Rounds of r = 0.2 and r = 0.3 in one feature on a turned, chamfered and patterned body. Both ends of a band were taken from the shells before they were told apart."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 36
+edges = 75
+vertices = 47
+genus = 0
+volume = 170237.00842418819
+area = 20730.47817495221
+centroid = [32.90201800633021, 0.00000015256676703633331, -9.75001303869142]

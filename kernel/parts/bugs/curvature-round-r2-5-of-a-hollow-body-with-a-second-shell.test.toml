@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A rounded block, hollowed, then a curvature round r = 2.5: the edges of the outer shell were merged before the shells were told apart."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 32
+edges = 81
+vertices = 53
+genus = 0
+volume = 42714.259594864096
+area = 42732.68751403336
+centroid = [0.19897745609891734, -0.126953095860941, 9.826777234973015]

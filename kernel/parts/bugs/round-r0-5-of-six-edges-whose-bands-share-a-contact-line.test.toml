@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A block with a cut, six edges rounded r = 0.5. A third band ended on the contact line two bands share."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Unsupported.Overflow"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 37
+vertices = 24
+genus = 6
+volume = 10445.542217823375
+area = 9018.246162295749
+centroid = [-0.00000000000004150992070731886, 0.0000000000000010778725967290196, 16.890886750951136]

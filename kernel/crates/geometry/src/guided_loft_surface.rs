@@ -2167,11 +2167,12 @@ impl SurfaceEval for GuidedLoftSurface {
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
-        let d = self.derivatives(u, v, 1);
-        d.at(1, 0)
-            .cross(d.at(0, 1))
-            .normalized()
+        self.normal_off_folds(u, v)
             .expect("a guided loft surface is regular where it is used")
+    }
+
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
+        self.derivatives(u, v, 1).normal()
     }
 
     /// Those of the loft: 1 in u where every piece is a whole ring, which the map keeps, the same for all of u; never

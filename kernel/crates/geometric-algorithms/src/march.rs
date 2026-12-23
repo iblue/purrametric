@@ -1145,6 +1145,13 @@ impl SurfacePair {
     /// orientation S_u × S_v (a, b) of the sheet, which every iterate keeps ([`on_sheet`]); a step onto the other sheet
     /// of a fold is shrunk like one that does not improve ([`Newton::solve_held`]).
     ///
+    /// The point lies in the turn of a periodic surface in which it lies nearest to the start
+    /// ([`SurfacePair::unrolled`]): where the surfaces nearly touch, a step of Newton may run past a period, and the
+    /// point it converges on is the same place a whole number of periods away. The nodes of a branch and the pieces
+    /// between them take (u, v) as they are, so a point in another turn would bend the curve in the parameter plane
+    /// by a period. The parameter the condition fixes keeps its value, and where `within` holds only the turn Newton
+    /// found, the point stays in that one.
+    ///
     /// # Preconditions
     /// The normal of a plane is a unit vector, the direction of a node ([`GuideNode::direction`]).
     fn correct_held(
@@ -1160,7 +1167,7 @@ impl SurfacePair {
                 "the plane of a corrector has a unit normal (the direction of a node), got {normal:?}"
             );
         }
-        match (self.implicit, condition) {
+        let found = match (self.implicit, condition) {
             (Some(implicit), Condition::Plane { .. }) => {
                 self.reduced(implicit, start, condition, (within, sheet, budget))
             }
@@ -1168,7 +1175,22 @@ impl SurfacePair {
                 self.reduced(implicit, start, condition, (within, sheet, budget))
             }
             _ => self.full(start, condition, (within, sheet, budget)),
-        }
+        }?;
+        let near = match condition {
+            Condition::Plane { .. } => start,
+            Condition::Parameter { side, axis, value } => {
+                start.with_uv(side, start.uv(side).with_component(axis.index(), value))
+            }
+        };
+        let nearest = self.unrolled(found, &near);
+        Ok([Side::A, Side::B].into_iter().fold(found, |point, side| {
+            let uv = nearest.uv(side);
+            if within[side.index()].contains(uv) {
+                point.with_uv(side, uv)
+            } else {
+                point
+            }
+        }))
     }
 
     /// The corrector of [`SurfacePair::correct`] held on the sheets `sheet` (the orientations S_u × S_v of a and b
@@ -1228,18 +1250,25 @@ impl SurfacePair {
     /// times the sine of the angle between the normals of both surfaces there, at least the rounding at the size of the
     /// coordinates ([`residual_rounding_at`]). A point within r of both surfaces lies up to r / sin θ off their
     /// intersection where they meet at the angle θ, so the scaled target makes the points as accurate along the branch
-    /// as across it. The target is taken where Newton starts, after the one clamp of the start into its bounds.
+    /// as across it. The target is taken where Newton starts, after the one clamp of the start into its bounds. A start
+    /// on a fold of a surface, where it has no normal, tells no angle: there the target is that rounding, which holds
+    /// at every angle.
     ///
     /// # Preconditions
     /// `start` lies where both surfaces are evaluated.
     fn target(&self, start: GuidePoint) -> f64 {
-        let na = self.a.normal(start.uv_a.x, start.uv_a.y);
-        let nb = self.b.normal(start.uv_b.x, start.uv_b.y);
-        let sine = smaller_exact(
-            na.cross(nb).length(),
-            1.0,
-            "a sine, at most 1 but for rounding, which the bound removes; a tie changes nothing",
+        let normals = (
+            self.a.normal_off_folds(start.uv_a.x, start.uv_a.y),
+            self.b.normal_off_folds(start.uv_b.x, start.uv_b.y),
         );
+        let sine = match normals {
+            (Some(na), Some(nb)) => smaller_exact(
+                na.cross(nb).length(),
+                1.0,
+                "a sine, at most 1 but for rounding, which the bound removes; a tie changes nothing",
+            ),
+            (None, _) | (_, None) => 0.0,
+        };
         let rounding = residual_rounding_at(start.position.max_norm());
         larger_exact(
             CORRECTOR_TARGET * sine,
@@ -2823,13 +2852,33 @@ impl TracedBranch {
         chain
     }
 
+    /// The start of the corrector at t between `nodes` ([`TracedBranch::guide_at`]), its (u, v) on each surface those
+    /// of the chord where the guide lies beyond the window of a search about it ([`Surface::search_window`]). Beside a
+    /// place where S_u or S_v vanishes the second derivatives of (u, v) at a node grow without bound, and the
+    /// polynomial between two nodes runs far off the surface: it predicts nothing there.
+    ///
+    /// # Cost
+    /// The point of the guide and the span widths of both surfaces at the chord.
+    fn predicted(&self, nodes: &[GuideNode], t: f64) -> (GuidePoint, Vec3, [Vec2; 2]) {
+        let (near, tangent, chord) = TracedBranch::guide_at(nodes, t);
+        let near = [Side::A, Side::B].into_iter().fold(near, |point, side| {
+            let on_chord = chord[side.index()];
+            if self.pair.surface(side).search_window(on_chord).contains(point.uv(side)) {
+                point
+            } else {
+                point.with_uv(side, on_chord)
+            }
+        });
+        (near, tangent, chord)
+    }
+
     /// The exact point at t between `nodes`: the point of the guide pulled onto both surfaces in the plane
     /// perpendicular to the tangent of the guide; in a zone of touch the foot of the guide on a and the foot of that
     /// on b. At a pole the parameter that does not determine the point is that of the guide, the limit along the
     /// branch (see [`SurfacePair::off_pole`]). On an analytic surface the start value in (u, v) is the inverse of the
     /// position of the guide, unrolled next to the chord of the two nodes around t in (u, v).
     fn exact_on(&self, nodes: &[GuideNode], t: f64) -> Result<GuidePoint, SolveError> {
-        let (near, tangent, chord) = TracedBranch::guide_at(nodes, t);
+        let (near, tangent, chord) = self.predicted(nodes, t);
         if self.in_zone(t) {
             // In the zone of touch: the foot of the guide on a, and its foot on b.
             let uv_a = self.pair.foot(Side::A, near.position, near.uv_a)?;
@@ -2856,11 +2905,11 @@ impl TracedBranch {
         chord: [Vec2; 2],
         correct: impl FnOnce(Vec2, Vec2) -> Result<GuidePoint, SolveError>,
     ) -> Result<GuidePoint, SolveError> {
-        let inverse = |s: &Surface, uv: Vec2, chord: Vec2| s.uv_of(near.position, chord).unwrap_or(uv);
-        let exact = correct(
-            inverse(&self.pair.a, near.uv_a, chord[0]),
-            inverse(&self.pair.b, near.uv_b, chord[1]),
-        )?;
+        let start = [Side::A, Side::B].map(|side| {
+            let s = self.pair.surface(side);
+            s.uv_of(near.position, chord[side.index()]).unwrap_or(near.uv(side))
+        });
+        let exact = correct(start[0], start[1])?;
         Ok(GuidePoint {
             uv_a: self.pair.off_pole(Side::A, exact.uv_a, near.uv_a),
             uv_b: self.pair.off_pole(Side::B, exact.uv_b, near.uv_b),
@@ -3281,7 +3330,7 @@ impl TracedBranch {
         if self.in_zone(t) {
             return self.exact_on(piece, t);
         }
-        let (near, tangent, chord) = TracedBranch::guide_at(piece, t);
+        let (near, tangent, chord) = self.predicted(piece, t);
         let on_chord = GuidePoint {
             position: near.position,
             uv_a: chord[0],
@@ -4434,6 +4483,38 @@ mod tests {
             uv_b: uv(&cylinder),
         };
         TracedBranch::new(SurfacePair::new(plane, cylinder, Some(Side::A)), seed, false)
+    }
+
+    /// A search may guess the place where a surface folds, e.g. beyond two rings where their loft has shrunk to a
+    /// point: it has no normal there and no way along itself, so the corrector fails, as it does from any other bad
+    /// guess.
+    #[test]
+    fn a_corrector_that_starts_where_a_surface_folds_fails() {
+        // The radius 2 at z = 0 and 1 at z = 1, a cone with its point at z = 2, cut by the plane x = 0.5.
+        let ring = |z: f64, radius: f64| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
+            pm_geometry::LoftSection::new(
+                Curve::Circle(pm_geometry::Circle::new(frame, radius)),
+                pm_geometry::SectionMap::Affine {
+                    t_start: 0.0,
+                    t_end: std::f64::consts::TAU,
+                },
+            )
+        };
+        let blend = pm_geometry::LoftBlend::new(&[0.0, 1.0]);
+        let loft = pm_geometry::LoftSurface::new(vec![ring(0.0, 2.0), ring(1.0, 1.0)], blend);
+        let frame = Frame::new(Vec3::new(0.5, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let (loft, plane) = (Surface::Loft(Arc::new(loft)), Surface::Plane(Plane::new(frame)));
+        let near = Vec3::new(0.5, 1.2, 0.7);
+        let on_plane = plane.uv_of(near, Vec2::ZERO).expect("analytic");
+        let implicit = Some(Side::B);
+        let pair = SurfacePair::new(loft, plane, implicit);
+        // From the point itself, and from a good guess beside the point of the curve, where the corrector succeeds.
+        assert!(pair.correct(near, Vec3::Y, Vec2::new(0.2, 2.0), on_plane).is_err());
+        let found = pair
+            .correct(near, Vec3::Y, Vec2::new(0.2, 0.7), on_plane)
+            .expect("a good guess");
+        assert!(found.position.dist(near) < 1e-9, "{:?}", found.position);
     }
 
     /// An end fixed for a zone ends the nodes of a chunk where it lies ahead of the first of them, or on it; where it
