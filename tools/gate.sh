@@ -1,34 +1,31 @@
 #!/usr/bin/env bash
-# The slow steps of the gate side by side: the kernel's tests and the examples of its doc comments
-# (`tools/kernel_tests.sh`), the kernel's own lints over the WebAssembly target
-# (`cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown`) and the end-to-end tests of the app
-# (`npm run e2e`).
+# The gate: every check a change passes before it goes to main.
 #
-# A build holds cargo's lock of the kernel's build directory, so the builds run first, one after the other, as the step
-# `build`: the tests and the libraries of the kernel in the profile of the tests
-# (`cargo nextest run --workspace --no-run`, the build of `tools/kernel_tests.sh`), then the debug server the
-# end-to-end tests talk to (`cargo build -p pm-server`, the build of their servers). The two are two calls of cargo,
-# as they build in two profiles (the tests in `test`, the server in `dev`), which share no artifacts. The lints build
-# with a toolchain of their own into a build directory of their own, so they start at once, beside the builds. Then
-# the tests, the doc tests and the end-to-end tests run side by side and build nothing: each step finds its build done.
+#     tools/gate.sh       # from anywhere in the repository
+#
+# First the steps that compile the kernel, one after the other, so that one build at a time holds memory: the formatting
+# (`fmt`), clippy (`clippy`), the kernel's own lints over the native and over the WebAssembly target (`dylint`,
+# `dylint-wasm`), and the tests with the libraries in the profile of the tests (`build`), the build of
+# `tools/kernel_tests.sh`. It also makes the debug server the end-to-end tests talk to, since that crate has an
+# integration test: they run this one (`PM_SERVER_PROGRAM`), so the kernel is not built again in another profile. Beside
+# these steps run the checks of the app (`app-check`: types, lint, formatting and unit tests).
+#
+# Then, unless the build failed, the kernel's tests with the examples of its doc comments (`kernel-tests`) and the
+# end-to-end tests of the app (`e2e`) side by side. Both find their build done.
 #
 # The end-to-end tests take the processors first and the kernel's tests fill what they leave (`FILLER_NICENESS`): the
 # end-to-end tests are the longer chain (pages that each wait for their own rendering and kernel), the kernel's tests
 # the larger amount of work in shorter pieces, so that both end together instead of the end-to-end tests running on
 # after the kernel's tests are done.
 #
-# Every step runs under a memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`: `BUILD_MEMORY_LIMIT` for
-# a step that compiles, `MEMORY_LIMIT` for a step that runs what was built) and writes into a log of its own. A line
-# tells when each step started and when it ended, with its status and its wall time. At the end the log of every step
-# that failed follows in full, and of every step that passed the lines in which it sums up what it ran (nextest's
-# summary and one line per crate of the doc tests, Playwright's counts, the ends of the builds and of the lints' check,
-# and the lints' warnings). Exits with a status other than 0 if a build or a step failed, after every step that started
-# has ended.
+# The gate is a heavy job (`tools/heavy.sh`): it waits until no other one runs on the machine. Every step runs under a
+# memory limit of its own (`systemd-run --user --scope -p MemoryMax=…`: `BUILD_MEMORY_LIMIT` for a step that compiles,
+# `MEMORY_LIMIT` for any other) and writes into a log of its own. A line tells when each step started and when it ended,
+# with its status and its wall time. At the end the log of every step that failed follows in full, and of every step
+# that passed the lines in which it sums up what it ran. Exits with a status other than 0 if a step failed, after every
+# step that started has ended.
 #
-#     tools/gate.sh       # from anywhere in the repository
-#
-# Takes no arguments: it checks everything. The fast checks (`cargo fmt`, `cargo clippy`, the native lints,
-# `npm run check`) run on their own.
+# Takes no arguments: it checks everything.
 
 set -uo pipefail
 
@@ -41,6 +38,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 kernel=$root/kernel
 app=$root/app
 
+if [[ -z ${PURRAMETRIC_HEAVY_JOB:-} ]]; then
+  exec "$root/tools/heavy.sh" --own-limits "$root/tools/gate.sh"
+fi
+
 logs=$(mktemp -d)
 # The steps still running when the script ends early are ended with it.
 trap 'jobs -pr | xargs -r kill 2>/dev/null; rm -rf "$logs"' EXIT
@@ -50,7 +51,7 @@ trap 'jobs -pr | xargs -r kill 2>/dev/null; rm -rf "$logs"' EXIT
 MEMORY_LIMIT=6G
 
 # The memory a step that compiles may take: what every compilation of the repository is started with. Above
-# `MEMORY_LIMIT`, because a compiler holds a whole crate, and a link of the release profile the whole kernel, at once.
+# `MEMORY_LIMIT`, because every compiler beside the others holds a whole crate at once.
 BUILD_MEMORY_LIMIT=8G
 
 # Runs a command under a memory limit (the first argument), in a scope of its own.
@@ -100,20 +101,43 @@ await_one() {
   fi
 }
 
+# The steps that compile the kernel, in the order they run: the quick ones first, and the build of the tests last, which
+# the tests follow.
+compile_steps=(fmt clippy dylint dylint-wasm build)
+
+# Starts the next of the steps that compile, if one is left.
+start_next_compile() {
+  ((${#compile_steps[@]} > 0)) || return 0
+  local name=${compile_steps[0]}
+  compile_steps=("${compile_steps[@]:1}")
+  local compile=(start "$name" "$kernel" '^(warning|error)|Finished' "$BUILD_MEMORY_LIMIT")
+  case $name in
+    fmt) "${compile[@]}" cargo fmt --all -- --check ;;
+    clippy) "${compile[@]}" cargo clippy --workspace --all-targets -- -D warnings ;;
+    dylint) "${compile[@]}" cargo dylint --all -- --all-targets ;;
+    dylint-wasm) "${compile[@]}" cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown ;;
+    build) "${compile[@]}" cargo nextest run --workspace --no-run ;;
+  esac
+}
+
 begin=$SECONDS
-start dylint-wasm "$kernel" '^(warning|error)|Finished' "$BUILD_MEMORY_LIMIT" \
-  cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
-start build "$kernel" 'Finished' "$BUILD_MEMORY_LIMIT" \
-  sh -c 'cargo nextest run --workspace --no-run && cargo build -p pm-server'
+start app-check "$app" '^ +(Test Files|Tests) ' "$MEMORY_LIMIT" npm run check
+start_next_compile
 
 while ((${#step_of[@]} > 0)); do
   await_one
-  # The tests and the end-to-end tests run once their builds are done, and not after a failed build.
-  if [[ $ended == build ]] && ((ended_status == 0)); then
-    start kernel-tests "$root" '^ +Summary |^test result:' "$MEMORY_LIMIT" \
-      nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
-    start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' "$MEMORY_LIMIT" npm run e2e
-  fi
+  case $ended in
+    fmt | clippy | dylint | dylint-wasm) start_next_compile ;;
+    build)
+      # Not after a failed build: the tests would run what an earlier one left.
+      if ((ended_status == 0)); then
+        start kernel-tests "$root" '^ +Summary |^test result:' "$MEMORY_LIMIT" \
+          nice -n "$FILLER_NICENESS" tools/kernel_tests.sh
+        start e2e "$app" '^ +[0-9]+ (passed|failed|flaky|skipped|did not run)' "$MEMORY_LIMIT" \
+          env PM_SERVER_PROGRAM="$kernel/target/debug/pm-server" npm run e2e
+      fi
+      ;;
+  esac
 done
 
 for name in "${passed[@]}"; do

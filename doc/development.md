@@ -27,7 +27,9 @@ doc/ui                  documentation of the UI (English), e.g. the Command Tool
 tools/walkthroughs      builds the documentation of the kernel from code, catalogs and recordings
 tools/float_comparisons.py counts the messages of the lint float_comparison per crate
 tools/kernel_tests.sh   runs the kernel's tests and the examples of its doc comments side by side
-tools/gate.sh           runs the slow steps of the gate side by side (kernel tests, lints over WebAssembly, e2e)
+tools/heavy.sh          runs a heavy command (a large build, all tests) once no other one runs on the machine
+tools/gate.sh           the gate: every check a change passes before it goes to main
+tools/land.sh           lands the commits of all worktrees that are ready, with one run of the gate
 tools/package.sh        builds the packages of the desktop app for every target of the machine
 tools/notices.py        writes the licenses a package of the desktop app carries; its tests: cd tools && python3 -m unittest test_notices
 ```
@@ -129,13 +131,44 @@ Linux builds AppImage, DEB, RPM, Flatpak, Snap and tar.gz of its processor, and 
 
 ## Checking
 
-The slow steps of the gate run side by side with one command, from anywhere in the repository:
+Every check a change passes before it goes to main runs with one command, from anywhere in the repository:
 
 ```sh
 tools/gate.sh
 ```
 
-It builds the kernel's tests and then the debug server (two calls of cargo, one after the other, as a build holds the lock of the build directory), starts the lints over WebAssembly at once (they build into their own directory), and then runs `tools/kernel_tests.sh`, `cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown` and `npm run e2e` side by side, each under its own memory limit of 6 GiB. It prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if a build or a step failed. The fast checks below (`cargo fmt`, `cargo clippy`, the native lints, `npm run check`) run on their own.
+First it compiles, one step after the other so that one build at a time holds memory: `cargo fmt`, `cargo clippy`, the kernel's own lints over the native and the WebAssembly target, and the kernel's tests; beside that run the checks of the app (`npm run check`). Then `tools/kernel_tests.sh` and `npm run e2e` run side by side. The end-to-end tests use the debug server that the build of the tests made (`PM_SERVER_PROGRAM`), so the kernel is not built again for them. Every step has a memory limit of its own, 8 GiB for one that compiles and 6 GiB for any other. The gate prints a line when a step ends, then the summary of every step that passed and the whole output of every step that failed, and fails if one failed.
+
+### One heavy job at a time
+
+Builds of several worktrees at once take the memory of the machine and make each other slower. `tools/heavy.sh <command>` therefore runs one heavy job at a time on the machine: it waits for its turn and for 20 GiB of free memory, then runs the command with at most 8 GiB and five compilers. The gate and `tools/kernel_tests.sh` are heavy jobs on their own; call it for any other large build:
+
+```sh
+tools/heavy.sh cargo nextest run -p pm-operations
+```
+
+The turn is the lock of the file `/tmp/purrametric-build.lock`; `flock /tmp/purrametric-build.lock <command>` takes the same turn.
+
+### Landing changes on main
+
+```sh
+tools/land.sh      # in the worktree of the change, with everything committed
+```
+
+It marks the commits of the worktree as ready and waits for its turn. The landing whose turn it is merges everything that is ready by then in the worktree `../purrametric-land`, runs the gate once over the result and pushes it. So of several changes that wait, the first landing takes them all, and the other calls find theirs on main.
+
+| Case | What happens |
+| --- | --- |
+| The gate passes | everything in it is pushed; every call ends with 0 |
+| The gate fails for several changes | the caller's change runs alone: pushed if it passes, else the call fails; every other one then lands or fails alone on its own turn |
+| The gate fails for one change | nothing is pushed, the call fails |
+| A change conflicts with main | the call fails: merge main into it first |
+| A change conflicts with another one that is ready | it waits for the next landing |
+| Main moved while the gate ran | main is merged in and pushed without a second gate |
+
+The changes that are ready are refs under `refs/ready/` (`git for-each-ref refs/ready`); a call that ends takes its own away.
+
+### The checks one by one
 
 Kernel, in the directory `kernel/`:
 
@@ -149,7 +182,7 @@ cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
 
 `cargo dylint --all -- --all-targets` runs the own lints from `kernel/lints/`, also over binaries, benches and examples (builds of tests stay excluded). `float_comparison` reports comparisons of floating-point numbers outside `pm-numerics`; it warns until a crate has no message any more and forbids it there. `python3 tools/float_comparisons.py` counts the messages per crate (`--places` lists them). The UI tests of a lint run in its directory with `cargo test` (e.g. in `kernel/lints/float_comparison/`).
 
-`cargo nextest run --workspace` runs all tests of the kernel, each in a process of its own and as many side by side as the machine has processors; the integration tests of `pm-testing`, which hold the longest tests, start first (`kernel/.config/nextest.toml`). nextest does not know the examples of the doc comments; they run with `cargo test --workspace --doc`, one crate after the other on about one processor. `tools/kernel_tests.sh` runs both: it builds the tests and the libraries once (`cargo nextest run --workspace --no-run`), then runs the tests and the doc tests side by side, against that build, so that the doc tests take the processors the tests leave free instead of running after them. It shows the output of the tests as they run and that of the doc tests at the end, and fails if either fails. `cargo test --workspace` checks both together and stays valid, but runs one test binary after the other, and each waits for its longest test: on 16 processors the tests take about 4.5 minutes this way instead of 2.
+`cargo nextest run --workspace` runs all tests of the kernel, each in a process of its own and as many side by side as the machine has processors; the integration tests of `pm-testing`, which hold the longest tests, start first (`kernel/.config/nextest.toml`). nextest does not know the examples of the doc comments; they run with `cargo test --workspace --doc`, one crate after the other on about one processor. `tools/kernel_tests.sh` runs both: it builds the tests and the libraries once (`cargo nextest run --workspace --no-run`), then runs the tests and the doc tests side by side, against that build, so that the doc tests take the processors the tests leave free instead of running after them. It shows the output of the tests as they run and that of the doc tests at the end, and fails if either fails. It is a heavy job and waits for its turn. `cargo test --workspace` checks both together and stays valid, but runs one test binary after the other, and each waits for its longest test: on 16 processors the tests take about 4.5 minutes this way instead of 2.
 
 The test run also runs all part tests, spread over all processors; none may fail. Changed tests pass and are listed. Individually and with approval:
 
@@ -280,7 +313,7 @@ npm run e2e        # end-to-end tests in Chromium, against the native kernel beh
 npm run e2e:wasm   # the same tests against the kernel as WebAssembly in a web worker (builds the module first)
 ```
 
-The tests run against the app as built for them (`npm run dev:native -- --built`: optimized as for production, with the app on the window for the tests to read), which Vite's preview server serves. The gate runs `npm run e2e`: the tests take as long on either kernel, and the debug server builds in seconds after a change of the kernel, where the WebAssembly module takes minutes. The end-to-end tests run side by side, one page per two threads of the processors and at most six (each page takes up to about 0.65 GiB, and everything runs under a limit of 6 GiB), each page with its own kernel: a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other, or an instance of the WebAssembly module.
+The tests run against the app as built for them (`npm run dev:native -- --built`: optimized as for production, with the app on the window for the tests to read), which Vite's preview server serves. The gate runs `npm run e2e`: the tests take as long on either kernel, and the debug server is there when the kernel's tests are built (alone, `npm run e2e` builds it, in the profile `dev`), where the WebAssembly module takes minutes. The end-to-end tests run side by side, one page per two threads of the processors and at most six (each page takes up to about 0.65 GiB, and everything runs under a limit of 6 GiB), each page with its own kernel: a session of the debug server, which handles the requests of different sessions side by side and those of one session one after the other, or an instance of the WebAssembly module.
 
 For the end-to-end tests Playwright needs its browser once: `npx playwright install chromium`.
 
