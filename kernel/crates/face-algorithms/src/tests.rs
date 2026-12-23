@@ -1036,9 +1036,9 @@ fn the_faces_of_an_edge_turn_least_between_its_places_at_an_end_or_everywhere_al
     }
 }
 
-/// The rim of a rod of radius 1 about the z axis under a plane through the origin that falls along x by the angle `phi`:
-/// an ellipse without a vertex, lowest at its parameter 0, whose range begins at `from`. The wall and the cut are a sheet
-/// that is open at the foot of the rod.
+/// The rim of a rod of radius 1 about the z axis under a plane through the origin that falls along x by the angle
+/// `phi`: an ellipse without a vertex, lowest at its parameter 0, whose range begins at `from`. The wall and the cut
+/// are a sheet that is open at the foot of the rod.
 fn rim_of_a_falling_cut(world: &mut World, phi: f64, from: f64) -> EdgeId {
     const FOOT: f64 = -3.0;
     let normal = Vec3::new(sin(phi), 0.0, cos(phi));

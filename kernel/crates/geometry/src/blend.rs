@@ -5804,7 +5804,7 @@ mod tests {
         let half = 1e-4;
         for symmetry in [
             Symmetry::Translation(Vec3::new(0.6, 0.0, 0.8)),
-            Symmetry::Rotation(axis.clone()),
+            Symmetry::Rotation(axis),
         ] {
             for p in [Vec3::ZERO, Vec3::new(3.0, 1.0, -4.0), Vec3::new(-20.0, 7.0, 2.0)] {
                 let [before, after] = [-half, half].map(|dt| symmetry.motion(dt).apply_point(p));

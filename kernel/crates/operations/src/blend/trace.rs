@@ -93,8 +93,8 @@ use pm_topology::{
 use pm_trace::{Module, Span, Trace};
 
 use super::cap::{
-    CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd, PieceCap, SideWay,
-    UnitedFaces, cap_points, side_way, walks_to_contacts,
+    BlendAtEnd, CapAgainst, CapCut, CapEnd, CapPoint, CapPointOn, CapSeam, CapSegment, EdgeCrossing, MitreEnd,
+    PieceCap, SideWay, UnitedFaces, cap_points, side_way, walks_to_contacts,
 };
 use super::definition::{Chain, End, RunOut, ends_in_a_crease, smooth_for_ball};
 use super::sheet::{
@@ -1074,8 +1074,14 @@ impl TracedPiece {
         let [Some(a), Some(b)] = self.supports.map(lane) else {
             return None;
         };
-        let of = ((self.supports, [a, b]), (&self.blended, &*section), chain.convex);
-        let outer = side_way(world, self.edge, k, of, along, 1 - common)?;
+        let at_end = BlendAtEnd {
+            supports: self.supports,
+            lanes: [a, b],
+            blended: &self.blended,
+            section: &section,
+            convex: chain.convex,
+        };
+        let outer = side_way(world, self.edge, k, at_end, along, 1 - common)?;
         let opposite = outer.faces.first()?;
         (*opposite != self.supports[common] && other.supports.contains(opposite)).then_some(MitreSide { common, outer })
     }

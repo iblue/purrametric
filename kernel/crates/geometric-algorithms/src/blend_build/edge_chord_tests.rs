@@ -12,7 +12,7 @@ use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Curve, CurveEval, Cylinder,
     EdgeChord, Frame, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
 };
-use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, atan2, cos, sin, sqrt};
+use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, asin, atan2, cos, sin, sqrt};
 
 use super::*;
 use crate::prelude::*;
@@ -682,10 +682,7 @@ fn a_solve_finds_a_contact_point_only_where_its_support_leads_from_the_edge() {
     let lengths = EdgeChord::Lengths([1.2, 0.5]);
     for start in [0.2, 1.0, 2.5] {
         let found = solved(lengths, start).expect("the point the wall reaches first");
-        assert!(
-            (found - 2.0 * 0.6f64.asin()).abs() < SECTION_MATCH,
-            "from {start}: {found}"
-        );
+        assert!((found - 2.0 * asin(0.6)).abs() < SECTION_MATCH, "from {start}: {found}");
     }
     for start in [-0.2, -1.0, 4.5, 5.0] {
         let found = solved(lengths, start);

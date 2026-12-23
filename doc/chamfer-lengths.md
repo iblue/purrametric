@@ -23,7 +23,7 @@ In the code this is a cross section of its own, `BlendSection::EdgeChord`, besid
 
 ## Why no ball
 
-Until now the two lengths were turned into two constant offsets of the Faces, those of a centre whose feet are the contact points. That is exact for one angle between the Faces. Where the angle changes the offsets were those of a right angle: 0.1 and 0.07 became 0.25 and 0.24 on an Edge of 142°. Two ways were open to keep the lengths: offsets that change along the Edge and are solved at each place, or contact points found without a centre.
+Before, the two lengths were turned into two constant offsets of the Faces, those of a centre whose feet are the contact points. That is exact for one angle between the Faces. Where the angle changes the offsets were those of a right angle: 0.1 and 0.07 became 0.25 and 0.24 on an Edge of 142°. Two ways were open to keep the lengths: offsets that change along the Edge and are solved at each place, or contact points found without a centre.
 
 | | Offsets solved at each place | Contact points found directly |
 |---|---|---|

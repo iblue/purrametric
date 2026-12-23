@@ -287,10 +287,16 @@ pub(super) fn cap_points(
     if !walks_to_contacts(section) {
         return None;
     }
-    let of = ((blend.faces, blend.lanes), (&blend.blended, section), convex);
+    let at_end = BlendAtEnd {
+        supports: blend.faces,
+        lanes: blend.lanes,
+        blended: &blend.blended,
+        section,
+        convex,
+    };
     let [left, right] = [
-        side_way(world, edge, k, of, along, 0)?,
-        side_way(world, edge, k, of, along, 1)?,
+        side_way(world, edge, k, at_end, along, 0)?,
+        side_way(world, edge, k, at_end, along, 1)?,
     ];
     let (around_faces, around_joints) = around(world, v, blend)?;
     // From the left cap point back to the vertex, around it, and out to the right cap point.
@@ -477,17 +483,34 @@ fn lifted<'a>(support: &'a Surface, pcurve: &PCurve, lift: f64) -> LiftedCurve<'
     }
 }
 
-/// The way of the side `side` of the cap of the end `k` (0 at t0, 1 at t1) of the blended `edge`, whose blend `blended`
-/// with the cross section `section` stands on the faces `supports` and is of the convexity `convex`: the walk along the
-/// loop of the support of that side from the vertex, away from the edge of `lanes[side]` (the lane of that support at
-/// the vertex the walk starts from), up to its cap point, with the faces beyond the edges walked and the joints between
-/// them ([`cap_points`]). The lanes of the blended edge in its faces where the ball stands on those; for the part of
-/// a blend beyond a change of support across a crease at the vertex (the round between), the lanes there of the edges
-/// of the rounds on its two supports. None where that side has no cap point there.
+/// The blend of an edge at an end of it, as the walks to its cap points read it ([`side_way`]).
+///
+/// Invariant: each lane is a lane of the support of its side and has an end at the vertex of that end; of a chamfer
+/// measured from its edge, `supports` are those of `blended`. Established by [`cap_points`] and by the caller of
+/// [`side_way`].
+#[derive(Clone, Copy)]
+pub(super) struct BlendAtEnd<'a> {
+    /// The faces the contact points stand on, left and right.
+    pub supports: [FaceId; 2],
+    /// The lane of each support at the vertex from which its walk starts. The lanes of the blended edge in its faces
+    /// where the ball stands on those; for the part of a blend beyond a change of support across a crease at the vertex
+    /// (the round between), the lanes there of the edges of the rounds on its two supports.
+    pub lanes: [LaneId; 2],
+    /// The blend surface over the edge.
+    pub blended: &'a Blended,
+    /// The cross section of that surface at the edge.
+    pub section: &'a BlendSection,
+    /// Whether the edge is convex.
+    pub convex: bool,
+}
+
+/// The way of the side `side` of the cap of the end `k` (0 at t0, 1 at t1) of the blended `edge`: the walk along the
+/// loop of the support of that side from the vertex, away from the edge of its lane there, up to its cap point, with
+/// the faces beyond the edges walked and the joints between them ([`cap_points`]). None where that side has no cap
+/// point there.
 ///
 /// # Preconditions
-/// The end of the edge is an open end of its chain at a vertex; each lane of `lanes` is a lane of the support of its
-/// side and has an end at that vertex. Of a chamfer measured from its edge, `supports` are those of `blended`.
+/// The end of the edge is an open end of its chain at a vertex, and `blend` is its blend there.
 ///
 /// # Cost
 /// A walk along the edges of the loop up to the cap point ([`ContactWalk::first`] and two misses per edge), and up to
@@ -496,10 +519,17 @@ pub(super) fn side_way<'a>(
     world: &'a World,
     edge: EdgeId,
     k: usize,
-    ((supports, lanes), (blended, section), convex): (([FaceId; 2], [LaneId; 2]), (&'a Blended, &BlendSection), bool),
+    blend: BlendAtEnd<'a>,
     along: &Continuations,
     side: usize,
 ) -> Option<SideWay> {
+    let BlendAtEnd {
+        supports,
+        lanes,
+        blended,
+        section,
+        convex,
+    } = blend;
     let e = world.edge(edge);
     let v = if k == 0 { e.start() } else { e.end() }?.id();
     let outwards = -e.direction_at(v).1?;
@@ -610,20 +640,19 @@ pub(super) fn side_way<'a>(
         // Where the support goes on behind the vertex where the chain ends (the inner corner of an L), the continuation
         // of its edge behind the vertex is the foot of the face beyond inside the support: the first place on it at
         // which the contact point lies on it is the cap point, whatever the blend does along the edge itself.
-        if at == v {
-            if let Some((point, beyond)) =
+        if at == v
+            && let Some((point, beyond)) =
                 continued_point((x, support), &walk, along, (world.vertex(v), origin, outwards), 0.0)
-                && matches!(point.on, CapPointOn::Continued(..))
-            {
-                return Some(SideWay {
-                    point,
-                    beyond,
-                    faces,
-                    joints,
-                    foot,
-                    exit: None,
-                });
-            }
+            && matches!(point.on, CapPointOn::Continued(..))
+        {
+            return Some(SideWay {
+                point,
+                beyond,
+                faces,
+                joints,
+                foot,
+                exit: None,
+            });
         }
         // The contact point comes nearer along the edge without lying on it: the cap point lies farther along the loop.
         let (entered, left) = (walk.miss(on_x, from).ok()?, walk.miss(on_x, to).ok()?);

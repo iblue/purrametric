@@ -515,7 +515,7 @@ impl Extent {
     /// How far from the edge lies what turns with the plane of the cross section where the supports open by the angle
     /// `opening`: the centre of the ball r / cos(opening / 2) from it, or the farther contact point of the chord, which
     /// between planes lies at the longer of its lengths; for a chord at an angle that meets no plane there, its lever.
-    fn from_edge(self, opening: f64) -> f64 {
+    fn distance_from_edge(self, opening: f64) -> f64 {
         match self {
             Extent::Ball(radius) => radius / cos(opening / 2.0),
             Extent::Chord(chord) => chord
@@ -1930,8 +1930,8 @@ fn faces(edge: EdgeRef<'_>) -> Vec<FaceId> {
 
 /// Whether the two guides continue one another at the Vertex within the tolerance of a shared section.
 /// Both must open to the same side. The angle of their outgoing Curve tangents against continuation moves
-/// what turns with the plane of the cross section over its distance from the edge ([`Extent::from_edge`]). The supports
-/// themselves must join where the contacts pass between them ([`meet_at_the_cross_section`]).
+/// what turns with the plane of the cross section over its distance from the edge ([`Extent::distance_from_edge`]). The
+/// supports themselves must join where the contacts pass between them ([`meet_at_the_cross_section`]).
 ///
 /// # Preconditions
 /// The ends are distinct and meet at `v`.
@@ -1962,7 +1962,7 @@ fn continues_within(world: &World, a: End, b: End, v: VertexId, extent: impl Int
     let (Some(de), Some(df)) = (de.normalized(), df.normalized()) else {
         return false;
     };
-    let allowed = larger_tolerance(MAX_LOCAL_TOL / extent.from_edge(phi), ANGULAR_RESOLUTION);
+    let allowed = larger_tolerance(MAX_LOCAL_TOL / extent.distance_from_edge(phi), ANGULAR_RESOLUTION);
     let admitted = |angle| {
         classify(angle, allowed) != Comparison::Greater
             || kink.is_some_and(|k| compare_with_tolerance(angle, k, ANGULAR_RESOLUTION) != Comparison::Greater)
@@ -3573,11 +3573,11 @@ mod tests {
         use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, SQRT_2};
         let ball = Extent::from(2.0);
         assert_eq!(ball.size(), 2.0);
-        assert!((ball.from_edge(FRAC_PI_2) - 2.0 * SQRT_2).abs() < 1e-12);
+        assert!((ball.distance_from_edge(FRAC_PI_2) - 2.0 * SQRT_2).abs() < 1e-12);
         assert_eq!(*ball.section(), BlendSection::circular(Law::Constant(2.0)));
         let lengths = Extent::Chord(EdgeChord::Lengths([0.5, 2.0]));
         for angle in [0.1, FRAC_PI_2, 3.0] {
-            assert_eq!((lengths.size(), lengths.from_edge(angle)), (2.0, 2.0));
+            assert_eq!((lengths.size(), lengths.distance_from_edge(angle)), (2.0, 2.0));
         }
         assert_eq!(
             *lengths.section(),
@@ -3587,8 +3587,8 @@ mod tests {
         // where the chord misses the plane only the given length is known.
         let angle = Extent::Chord(at_an_angle(SupportSide::Left, 1.0, 60.0));
         assert_eq!(angle.size(), 1.0);
-        assert!((angle.from_edge(FRAC_PI_2) - pm_numerics::sqrt(3.0)).abs() < 1e-12);
-        assert_eq!(angle.from_edge(FRAC_PI_4), 1.0);
+        assert!((angle.distance_from_edge(FRAC_PI_2) - pm_numerics::sqrt(3.0)).abs() < 1e-12);
+        assert_eq!(angle.distance_from_edge(FRAC_PI_4), 1.0);
     }
 
     /// The top edge of a box of 10 along x, between its front (y = 0) and its top (z = 10): convex, a right angle.
