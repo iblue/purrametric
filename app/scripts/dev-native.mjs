@@ -19,6 +19,9 @@
 // With `--built` the web app is built for the end-to-end tests (mode `e2e`: optimized as for production, with the app on
 // the window) and Vite's preview server serves the build, with the same proxy to the kernel, instead of the development
 // server serving every module on its own; React runs its production build. The build takes less than a second.
+//
+// With the environment variable `PM_SERVER_PROGRAM` the kernel is the debug server at this path, as it is: nothing of the
+// kernel is built. The gate names the one that its build of the kernel's tests made.
 import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -40,6 +43,12 @@ if (values.debug && values.built) {
   throw new Error('--debug runs the kernel under the development server, which --built replaces: give one of them');
 }
 
+/** The debug server to run instead of building one, or undefined to build it. */
+const serverProgram = process.env.PM_SERVER_PROGRAM;
+if (values.debug && serverProgram !== undefined) {
+  throw new Error('--debug needs the kernel in its own profile, PM_SERVER_PROGRAM names a built one: give one of them');
+}
+
 /** The cargo profile of the kernel under gdb, and the directory of its binaries under `target`. */
 const DEBUG_PROFILE = 'debugging';
 
@@ -50,7 +59,9 @@ const E2E_OUT = 'dist-e2e';
 // directory, where it reads the kernel's configuration (kernel/.cargo/config.toml) as every other build of the kernel
 // does: a build with another configuration would overwrite theirs and be overwritten by them.
 const profile = values.debug ? ['--profile', DEBUG_PROFILE] : [];
-execFileSync('cargo', ['build', '-p', 'pm-server', ...profile], { cwd: kernel, stdio: 'inherit' });
+if (serverProgram === undefined) {
+  execFileSync('cargo', ['build', '-p', 'pm-server', ...profile], { cwd: kernel, stdio: 'inherit' });
+}
 
 const kernelArgs = values['kernel-port'] === undefined ? [] : ['--port', values['kernel-port']];
 // The pages talk to the native kernel this script starts, unless their address asks for another.
@@ -85,11 +96,15 @@ const web = spawn(
     env,
   },
 );
+const [program, programArgs] =
+  serverProgram === undefined
+    ? ['cargo', ['run', '-p', 'pm-server', '--', ...kernelArgs]]
+    : [serverProgram, kernelArgs];
 // Under --debug the development server runs the kernel under gdb itself.
 const children = values.debug
   ? [web]
   : [
-      spawn('cargo', ['run', '-p', 'pm-server', '--', ...kernelArgs], {
+      spawn(program, programArgs, {
         cwd: kernel,
         stdio: 'inherit',
       }),

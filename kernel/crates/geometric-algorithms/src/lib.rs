@@ -1384,6 +1384,41 @@ pub trait GeometricAlgorithmsSurface {
     /// profile is periodic.
     fn project(&self, point: Vec3, uv: Box2) -> (Vec2, f64);
 
+    /// The nearest point of the surface over `uv` to `point` ([`GeometricAlgorithmsSurface::project`]) where it lies
+    /// within `reach`, for a caller to whom a surface farther away is no answer, e.g. whether a vertex lies on a face.
+    ///
+    /// # Parameters
+    /// - `point`: the point, in the coordinates of the surface.
+    /// - `uv`: the range of the surface searched.
+    /// - `reach`: the largest distance that counts, in model units; a point exactly at it counts.
+    ///
+    /// # Returns
+    /// ((u, v), distance) as [`GeometricAlgorithmsSurface::project`] gives them, to the bit; none where the distance
+    /// is larger than `reach`.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsSurface::project`]; `reach` is not NaN.
+    ///
+    /// # Cost
+    /// At most that of [`GeometricAlgorithmsSurface::project`]. On a surface searched by its span areas (NURBS, loft,
+    /// guided loft, offset, straight, extrusion) a point farther than `reach` from the box of every area costs these
+    /// boxes and no evaluation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::GeometricAlgorithmsSurface;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes")));
+    /// let square = Box2::new(Vec2::ZERO, Vec2::new(4.0, 4.0));
+    /// // The point lies 3 above the plane: within 3, not within 2.
+    /// let above = Vec3::new(1.0, 2.0, 3.0);
+    /// assert_eq!(plane.project_within(above, square, 3.0), Some(plane.project(above, square)));
+    /// assert_eq!(plane.project_within(above, square, 2.0), None);
+    /// ```
+    fn project_within(&self, point: Vec3, uv: Box2, reach: f64) -> Option<(Vec2, f64)>;
+
     /// Intersects the unbounded surfaces self (a) and `other` (b) within `region`, split at the points of `hints`
     /// and with its known branches taken over. `tol` decides between crossing, touching and lying on each other, and
     /// the positions (parallel, perpendicular, the same axis) by the rule for directions over the space of the region.
@@ -3096,6 +3131,10 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn project(&self, point: Vec3, uv: Box2) -> (Vec2, f64) {
         surface_distance::project(self, point, uv)
+    }
+
+    fn project_within(&self, point: Vec3, uv: Box2, reach: f64) -> Option<(Vec2, f64)> {
+        surface_distance::project_within(self, point, uv, reach)
     }
 
     fn intersect(

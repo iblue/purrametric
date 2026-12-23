@@ -10,6 +10,8 @@
 #
 #     tools/kernel_tests.sh       # from anywhere in the repository
 #
+# The run is a heavy job (`tools/heavy.sh`): it waits until no other one runs on the machine.
+#
 # Shows the output of the tests as they run and that of the doc tests once both are done. Exits with a status other
 # than 0 if the build, the tests or the doc tests fail, after both runs are done. Takes no arguments: it checks
 # everything; a part of the tests runs with cargo directly.
@@ -21,7 +23,12 @@ if (($# > 0)); then
   exit 2
 fi
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../kernel"
+tools=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ -z ${PURRAMETRIC_HEAVY_JOB:-} ]]; then
+  exec "$tools/heavy.sh" "$tools/kernel_tests.sh"
+fi
+
+cd "$tools/../kernel"
 
 cargo nextest run --workspace --no-run
 

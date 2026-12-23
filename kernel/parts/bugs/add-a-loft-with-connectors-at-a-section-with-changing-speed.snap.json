@@ -369,9 +369,9 @@
     {
       "feature": "Sketch 11",
       "counters": {
-        "GaussNewtonSteps": 284,
+        "GaussNewtonSteps": 25,
         "LeafCopies": 3,
-        "MatrixRounds": 3408
+        "MatrixRounds": 312
       }
     },
     {

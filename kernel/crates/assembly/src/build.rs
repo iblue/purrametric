@@ -1,14 +1,16 @@
 //! The regeneration of a document: the final state of every part definition, independent of the position of its
 //! rollback marker, and of every mirror image of a part, each built once per revision of its content.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use pm_features::{CopyOf, FeatureFailure, Part, State};
 use pm_naming::{FIRST_NUMBER, Name, Token};
+use pm_numerics::{Box3, Transform};
 use pm_topology::ImageError;
 use pm_trace::{Module, map_slots};
 
 use crate::definition::{Content, DefinitionId};
+use crate::derive::bodies_box;
 use crate::document::AssemblyDocument;
 
 /// Why a definition does not build all it should.
@@ -32,6 +34,30 @@ pub struct Built {
     pub state: State,
     /// What failed, none if everything built.
     pub failure: Option<BuildFailure>,
+    /// The box of the bodies of `state` in the coordinates of the definition, once it was asked for.
+    bounds: OnceLock<Box3>,
+}
+
+impl Built {
+    /// What the content at `revision` built: `state`, and what failed.
+    pub(crate) fn new(revision: u64, state: State, failure: Option<BuildFailure>) -> Built {
+        Built {
+            revision,
+            state,
+            failure,
+            bounds: OnceLock::new(),
+        }
+    }
+
+    /// The box of the bodies in the coordinates of the definition; empty without bodies.
+    ///
+    /// # Cost
+    /// The box of every body on the first call, then O(1): the levers of the mates ask for it at every solve.
+    pub(crate) fn bounds(&self) -> Box3 {
+        *self
+            .bounds
+            .get_or_init(|| bodies_box(&self.state, &Transform::IDENTITY))
+    }
 }
 
 /// The copy under which a mirror image names the objects of its original: `Mirrored Definition 1 · Copy(name)`.
@@ -71,11 +97,12 @@ impl AssemblyDocument {
             if let Some(computed) = computed {
                 Arc::make_mut(&mut entry.definition).content = Content::Part(Box::new(computed));
             }
-            entry.built = Some(Arc::new(Built {
-                revision: *revision,
-                state: built.0,
-                failure: built.1.map(BuildFailure::Feature),
-            }));
+            let (state, failure) = built;
+            entry.built = Some(Arc::new(Built::new(
+                *revision,
+                state,
+                failure.map(BuildFailure::Feature),
+            )));
         }
         for at in 0..self.table.len() {
             let Content::Mirror { of } = self.table[at].definition.content else {
@@ -95,16 +122,8 @@ impl AssemblyDocument {
                 continue;
             }
             let built = match source.state.mirror_image(&mirrored_copy()) {
-                Ok(state) => Built {
-                    revision: source.revision,
-                    state,
-                    failure: source.failure.clone(),
-                },
-                Err(error) => Built {
-                    revision: source.revision,
-                    state: State::empty(),
-                    failure: Some(BuildFailure::Image(error)),
-                },
+                Ok(state) => Built::new(source.revision, state, source.failure.clone()),
+                Err(error) => Built::new(source.revision, State::empty(), Some(BuildFailure::Image(error))),
             };
             Arc::make_mut(&mut self.table)[at].built = Some(Arc::new(built));
         }

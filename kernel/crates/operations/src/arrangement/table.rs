@@ -30,9 +30,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, VertexRef, World};
 use pm_trace::{Counter, Module, Span, Trace, map_slots_until};
 
-use crate::arrangement::{
-    ArrangementError, CandidatePair, Participant, ParticipantId, Participants, face_names, inconsistent,
-};
+use crate::arrangement::{ArrangementError, CandidatePair, ParticipantId, Participants, face_names, inconsistent};
 use crate::imprint::{GroupError, GroupMember, PointGroups};
 
 /// Where a point lies on a participant.
@@ -1891,11 +1889,12 @@ fn whole_surfaces_on_each_other(a: FaceRef<'_>, b: FaceRef<'_>) -> Option<Orient
 /// Phase 1: the candidate pairs. Boxes of every vertex, edge and face of the participants, each grown by its
 /// tolerance (a face by the linear resolution); per two participants the boxes of the one with fewer faces (on a tie
 /// the later one) in box trees, built once per participant, those of the other queried against them. Sorted by kind
-/// in the order of the dimensions and then by IDs.
+/// in the order of the dimensions and then by IDs. Where the caller knows which faces may meet
+/// ([`Participants::meeting_only_in`]), only their objects are boxed, and only pairs of objects of two of them kept.
 ///
 /// # Cost
-/// O(N log N) for the N objects of the participants and the pairs found; per two participants a query per object of
-/// the one not in trees.
+/// O(N log N) for the N objects of the participants that may meet others and the pairs found; per two participants a
+/// query per object of the one not in trees.
 fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> {
     let list = &participants.list;
     let vertex_box = |v: VertexId| {
@@ -1910,13 +1909,14 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
         let face = world.face(f);
         face.space_box().expanded(LINEAR_RESOLUTION)
     };
-    let trees_of = |p: &Participant| {
+    let trees_of = |(faces, edges, vertices): &(Vec<FaceId>, Vec<EdgeId>, Vec<VertexId>)| {
         [
-            BoxTree::new(p.vertices.iter().map(|&v| vertex_box(v)).collect()),
-            BoxTree::new(p.edges.iter().map(|&e| edge_box(e)).collect()),
-            BoxTree::new(p.faces.iter().map(|&f| face_box(f)).collect()),
+            BoxTree::new(vertices.iter().map(|&v| vertex_box(v)).collect()),
+            BoxTree::new(edges.iter().map(|&e| edge_box(e)).collect()),
+            BoxTree::new(faces.iter().map(|&f| face_box(f)).collect()),
         ]
     };
+    let objects: Vec<_> = (0..list.len()).map(|k| participants.that_may_meet(world, k)).collect();
     let mut trees: Vec<Option<[BoxTree; 3]>> = (0..list.len()).map(|_| None).collect();
     let mut pairs = Vec::new();
     for first in 0..list.len() {
@@ -1926,48 +1926,58 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
             } else {
                 (first, second)
             };
-            let [vt, et, ft] = &*trees[small].get_or_insert_with(|| trees_of(&list[small]));
-            let (small_first, s) = (small < large, &list[small]);
-            for &v in &list[large].vertices {
+            let [vt, et, ft] = &*trees[small].get_or_insert_with(|| trees_of(&objects[small]));
+            let small_first = small < large;
+            let (small_faces, small_edges, small_vertices) = &objects[small];
+            let (large_faces, large_edges, large_vertices) = &objects[large];
+            for &v in large_vertices {
                 let b = vertex_box(v);
                 for i in vt.query(&b) {
-                    let (a, c) = ordered(small_first, v, s.vertices[i]);
+                    let (a, c) = ordered(small_first, v, small_vertices[i]);
                     pairs.push(CandidatePair::VertexVertex(a, c));
                 }
                 pairs.extend(
                     et.query(&b)
                         .into_iter()
-                        .map(|i| CandidatePair::VertexEdge(v, s.edges[i])),
+                        .map(|i| CandidatePair::VertexEdge(v, small_edges[i])),
                 );
                 pairs.extend(
                     ft.query(&b)
                         .into_iter()
-                        .map(|i| CandidatePair::VertexFace(v, s.faces[i])),
+                        .map(|i| CandidatePair::VertexFace(v, small_faces[i])),
                 );
             }
-            for &e in &list[large].edges {
+            for &e in large_edges {
                 let b = edge_box(e);
                 pairs.extend(
                     vt.query(&b)
                         .into_iter()
-                        .map(|i| CandidatePair::VertexEdge(s.vertices[i], e)),
+                        .map(|i| CandidatePair::VertexEdge(small_vertices[i], e)),
                 );
                 for i in et.query(&b) {
-                    let (a, c) = ordered(small_first, e, s.edges[i]);
+                    let (a, c) = ordered(small_first, e, small_edges[i]);
                     pairs.push(CandidatePair::EdgeEdge(a, c));
                 }
-                pairs.extend(ft.query(&b).into_iter().map(|i| CandidatePair::EdgeFace(e, s.faces[i])));
+                pairs.extend(
+                    ft.query(&b)
+                        .into_iter()
+                        .map(|i| CandidatePair::EdgeFace(e, small_faces[i])),
+                );
             }
-            for &f in &list[large].faces {
+            for &f in large_faces {
                 let b = face_box(f);
                 pairs.extend(
                     vt.query(&b)
                         .into_iter()
-                        .map(|i| CandidatePair::VertexFace(s.vertices[i], f)),
+                        .map(|i| CandidatePair::VertexFace(small_vertices[i], f)),
                 );
-                pairs.extend(et.query(&b).into_iter().map(|i| CandidatePair::EdgeFace(s.edges[i], f)));
+                pairs.extend(
+                    et.query(&b)
+                        .into_iter()
+                        .map(|i| CandidatePair::EdgeFace(small_edges[i], f)),
+                );
                 for i in ft.query(&b) {
-                    let (a, c) = ordered(small_first, f, s.faces[i]);
+                    let (a, c) = ordered(small_first, f, small_faces[i]);
                     pairs.push(CandidatePair::FaceFace(a, c));
                 }
             }
@@ -1976,7 +1986,7 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
     // The pairs inside each participant that is not embedded: of objects that do not bound each other (a vertex and
     // an edge or face it does not lie on the rim of, an edge and a face it is no edge of), each pair once.
     for (k, p) in list.iter().enumerate().filter(|(_, p)| !p.embedded) {
-        let [vt, et, ft] = &*trees[k].get_or_insert_with(|| trees_of(p));
+        let [vt, et, ft] = &*trees[k].get_or_insert_with(|| trees_of(&objects[k]));
         let ends = |e: EdgeId, v: VertexId| world.edge(e).vertices().any(|x| x.id() == v);
         let corner = |f: FaceId, v: VertexId| {
             world
@@ -2024,6 +2034,7 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
             }
         }
     }
+    pairs.retain(|&pair| participants.may_meet(world, pair));
     pairs.sort_unstable();
     pairs.dedup();
     pairs
@@ -2071,6 +2082,7 @@ mod tests {
 
     use super::*;
     use crate::OperationsWorld;
+    use crate::arrangement::NearFaces;
     use crate::arrangement::stamp::Stamping;
     use crate::arrangement::tests::imprinted;
     use crate::boolean::BoolOp;
@@ -2675,6 +2687,70 @@ mod tests {
         assert_eq!(asked.touches, skipped.touches);
         assert_eq!(asked.groups.groups.len(), skipped.groups.groups.len());
         assert_eq!(asked.used, skipped.used);
+    }
+
+    #[test]
+    fn only_objects_at_faces_that_may_meet_are_candidates() {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let b = block(&mut world, 2, Vec3::new(8.0, 7.0, 6.0), Vec3::new(20.0, 20.0, 20.0));
+        let faces = world.faces_of_bodies(&[a, b]);
+        let participants = Participants::new(&world, specs(faces, &[true, true]));
+        let all = candidates(&world, &participants);
+        let knowing = |near: NearFaces| candidates(&world, &participants.clone().meeting_only_in(Some(near)));
+        let faces: Vec<(FaceId, FaceId)> = all
+            .iter()
+            .filter_map(|pair| match *pair {
+                CandidatePair::FaceFace(f, g) => Some((f, g)),
+                _ => None,
+            })
+            .collect();
+        // Every pair of faces whose boxes meet may: nothing is left out. None may: nothing is asked.
+        assert_eq!(knowing(NearFaces::new(faces.iter().copied())), all);
+        assert_eq!(knowing(NearFaces::default()), vec![]);
+        // One pair, named in the other order: the candidates between the objects of these two faces.
+        for &(f, g) in &faces {
+            let at = |face: FaceId| {
+                let face = world.face(face);
+                let edges: BTreeSet<EdgeId> = face.edges().map(|e| e.id()).collect();
+                let vertices: BTreeSet<VertexId> = face.edges().flat_map(|e| e.vertices().map(|v| v.id())).collect();
+                (edges, vertices)
+            };
+            let ((ef, vf), (eg, vg)) = (at(f), at(g));
+            let expected: Vec<CandidatePair> = all
+                .iter()
+                .copied()
+                .filter(|pair| match pair {
+                    CandidatePair::VertexVertex(v, w) => vf.contains(v) && vg.contains(w),
+                    CandidatePair::VertexEdge(v, e) => {
+                        (vf.contains(v) && eg.contains(e)) || (vg.contains(v) && ef.contains(e))
+                    }
+                    CandidatePair::EdgeEdge(d, e) => ef.contains(d) && eg.contains(e),
+                    CandidatePair::VertexFace(v, h) => (vf.contains(v) && *h == g) || (vg.contains(v) && *h == f),
+                    CandidatePair::EdgeFace(e, h) => (ef.contains(e) && *h == g) || (eg.contains(e) && *h == f),
+                    CandidatePair::FaceFace(x, y) => (*x, *y) == (f, g),
+                    CandidatePair::CutFace(..) => false,
+                })
+                .collect();
+            assert_eq!(knowing(NearFaces::new([(g, f)])), expected, "{f:?} and {g:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "embedded participants")]
+    fn what_faces_may_meet_is_not_known_of_a_participant_that_may_cut_itself() {
+        let mut world = World::new();
+        let a = cube_at(&mut world, 1, 0.0);
+        let b = cube_at(&mut world, 2, 5.0);
+        let faces = world.faces_of_bodies(&[a, b]);
+        let participants = Participants::new(&world, specs(faces, &[true, false]));
+        let _ = participants.meeting_only_in(Some(NearFaces::default()));
+    }
+
+    /// The cube of side 10 with its lowest corner at (`x`, `x`, `x`).
+    fn cube_at(world: &mut World, n: u32, x: f64) -> BodyId {
+        let corner = Vec3::new(x, x, x);
+        block(world, n, corner, corner + Vec3::new(10.0, 10.0, 10.0))
     }
 
     #[test]

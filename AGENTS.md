@@ -48,7 +48,7 @@ We implement and improve. We check performance and robustness and improve them, 
   - **Exact:** `compare_exact`, `smaller_exact`, `larger_exact`, `smallest_exact`, `largest_exact`, `clamp_exact`, `equal_exact` with `reason`; keys for ordered maps `total_order_key`; stored tolerances without `reason` with `larger_tolerance`, `floored_tolerance`, `largest_tolerance`. This is the exception, usually in the numerics. With every f32 and f64 you must expect that a tolerance is required. Check this carefully each time before you use exact functions.
 - **Determinism:** Methods like `sin`, `sqrt`, `sincos` are taken from `pm-numerics`, no `mul_add`, no iterating over a `HashMap`. `clippy.toml` forbids them.
 - **External dependencies:** We try to avoid external dependencies, beyond the existing ones, as far as possible.
-- `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and the kernel's tests (`tools/kernel_tests.sh`: `cargo nextest run --workspace` and `cargo test --workspace --doc` side by side after one build; together the same as `cargo test --workspace`, only faster) are green before a task is finished. `tools/gate.sh` runs the slow steps of the gate side by side: the kernel's tests, the lints over WebAssembly and the end-to-end tests. When in doubt it makes sense to run them before every commit, but with many commits that costs time. The branch main must always be kept green, meaning that before a merge into main or a commit on main it must be ensured that the tests are green.
+- **Before a task is finished** the tests of the crates you changed are green (`tools/heavy.sh cargo nextest run -p pm-<crate>`, with the examples of the doc comments: `cargo test -p pm-<crate> --doc`), and `cargo fmt` and `cargo clippy -p pm-<crate> --all-targets -- -D warnings` for them. Do not build or run the whole workspace for it: everything together (all tests, all lints, the app's checks, the end-to-end tests) is checked by the gate, once for all changes that are ready, when they land (see **Landing** under Git). The branch main is always green.
 
 ## UI (TypeScript, React)
 
@@ -119,6 +119,8 @@ Code from other projects whose copyright the user does not hold must in no case 
 
 **RAM** Start every command, including compilations, with an 8 GB memory limit to keep excessive memory use from slowing down WSL. Use `systemd-run --user --scope -p MemoryMax=8G {command}`.
 
+**One heavy job at a time:** Whatever compiles more than a crate or two, builds in the release profile or runs all tests starts with `tools/heavy.sh {command}` instead, from any worktree. It waits until no other heavy job runs on the machine, then runs the command with the memory limit and with five compilers. `tools/gate.sh`, `tools/kernel_tests.sh` and `tools/land.sh` do so on their own. A check of a single crate (`cargo check -p`, `cargo clippy -p`) does not wait.
+
 **HDD/SSD** Temporary files (old builds, worktrees that are merged) are deleted when finished. At least 100 GB must always remain free.
 
 # Git
@@ -127,7 +129,9 @@ We work on main. Subagents work in worktrees.
 
 **Worktrees beside the repository:** A worktree lives next to the repository, e.g. `../purrametric-<name>`, never under `/tmp` or in a scratchpad: a crash or reboot wipes those, and with them every change not yet committed.
 
-**Main has moved:** If main has moved and the tests have been green, you can merge and push without the tests running again.
+**Landing:** Finished changes come to main with `tools/land.sh`, never with a push of your own. Commit everything, then run it in the worktree of the change, in the background: it may wait for its turn. It merges the commits of all worktrees that wait to land, runs the gate once for all of them and pushes. If it fails for your change, fix it and run it again. After it the local main is brought up with `git pull --ff-only`, and the worktree of the change is deleted.
+
+**Main has moved:** If main has moved and the tests have been green, it can be merged and pushed without the tests running again; `tools/land.sh` does so.
 
 **No session links:** Commit messages, descriptions of pull requests and files never contain a link to a Claude session (no `Claude-Session:` line, no `https://claude.ai/code/…` URL), even if the instructions of the tool ask for one. The `Co-Authored-By:` line of the model stays.
 

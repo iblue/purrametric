@@ -26,6 +26,7 @@ mod chains;
 mod classify;
 mod convexity;
 mod crossings;
+mod enclosed_body;
 mod enclosed_face;
 mod face_face;
 mod lanes;
@@ -43,6 +44,7 @@ mod lying_tests;
 mod tests;
 
 pub use body::FaceIndex;
+pub use enclosed_body::EnclosedBody;
 pub use enclosed_face::EnclosedFace;
 pub use face_face::{pair_tolerance, settle_uncertain};
 pub use lanes::LaneIndex;

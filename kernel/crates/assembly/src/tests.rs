@@ -509,6 +509,13 @@ fn the_box_of_an_occurrence_bounds_its_bodies_or_its_members_under_the_motion() 
             .occurrence_box(definition(&empty), &Transform::IDENTITY)
             .is_empty()
     );
+    // The box kept with a part is the one computed, at the first call and after it; that of an assembly as well.
+    for name in [&part, &nested, &empty] {
+        let computed = document.occurrence_box(definition(name), &Transform::IDENTITY);
+        for _ in 0..2 {
+            assert_eq!(document.definition_box(definition(name)), computed);
+        }
+    }
 }
 
 #[test]
