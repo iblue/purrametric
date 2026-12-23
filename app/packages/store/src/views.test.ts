@@ -298,12 +298,12 @@ describe('viewObjects', () => {
     expect(objects.get(1)).toEqual({ kind: 'face', planar: true, bodies: new Set([9]) });
     expect(objects.get(2)).toEqual({ kind: 'face', planar: false, bodies: new Set([9]) });
     expect(objects.get(70)).toEqual({ kind: 'plane' });
-    expect(objects.get(80)).toEqual({ kind: 'curve' });
+    expect(objects.get(80)).toEqual({ kind: 'curve', closed: false });
     expect(objects.get(81)).toEqual({ kind: 'curvePoint', curve: 80 });
     expect(objects.get(82)).toEqual({ kind: 'curvePoint', curve: 80 });
-    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', bodies: new Set([9]) });
+    expect(objects.get(30)).toEqual({ kind: 'edge', curve: 'circle', closed: false, bodies: new Set([9]) });
     expect(objects.get(40)).toEqual({ kind: 'vertex', bodies: new Set([9]) });
-    expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null });
+    expect(objects.get(50)).toEqual({ kind: 'sketchCurve', curve: null, closed: false });
     expect(objects.get(60)).toEqual({ kind: 'sketchPoint' });
     expect(objects.get(55)).toEqual({ kind: 'sketchPiece', entity: 50 });
     expect(objects.get(35)).toEqual({ kind: 'edgePiece', edge: 30 });
@@ -311,6 +311,51 @@ describe('viewObjects', () => {
     expect(viewPolylines(composed, 35)).toEqual([[1, 0, 0, 0, 1, 0]]);
     expect(viewMiddle(composed, 35)).toEqual([0.5, 0.5, 0]);
     expect(objects.has(9)).toBe(false);
+  });
+});
+
+describe('viewObjects of curves', () => {
+  it('tells an edge, a curve of a sketch and a construction curve that end where they begin as closed', () => {
+    const empty = new Float32Array(0);
+    const middle: [number, number, number] = [0, 0, 0];
+    const edge = (name: number, indices: readonly number[]) => ({
+      edge: name,
+      curve: 'circle' as const,
+      indices: Uint32Array.from(indices),
+      tangents: empty,
+      curvatures: empty,
+      middle,
+    });
+    // The corner 3 is the corner 0 once more, as at the seam of a face.
+    const face = {
+      ...mesh(1, 9),
+      positions: Float32Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0]),
+      edges: [edge(30, [0, 1, 2, 0]), edge(31, [0, 1, 2, 3]), edge(32, [0, 1, 2])],
+    };
+    const around = Float32Array.from([1, 0, 0, 0, 1, 0, 1, 0, 0]);
+    const along = around.slice(0, 6);
+    const curve = (entity: number, polylines: Float32Array<ArrayBuffer>[]) => ({
+      entity,
+      curve: 'circle' as const,
+      polylines,
+      middle,
+    });
+    const frame = { origin: middle, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const };
+    const sketch = {
+      feature: 5,
+      frame,
+      curves: [curve(50, [around]), curve(51, [along]), curve(52, [around, along]), curve(53, [])],
+      points: [],
+      regions: [],
+      pieces: [],
+    };
+    const curves = [
+      { name: 80, polyline: around, middle, points: [] },
+      { name: 81, polyline: along, middle, points: [] },
+    ];
+    const objects = viewObjects(composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch], curves })));
+    const closed = [...objects].flatMap(([name, object]) => ('closed' in object && object.closed ? [name] : []));
+    expect(closed).toEqual([30, 31, 50, 80]);
   });
 });
 

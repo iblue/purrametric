@@ -66,12 +66,54 @@ export function nearestOnSegment(
 }
 
 /**
- * The item whose position on the screen (`screenOf`, none where it has none, e.g. behind the camera) lies nearest to
- * `at` within `within` pixels and which `accept` takes, with its distance, or none. At equal distance the first item
- * wins. `accept` runs only for items within the radius, so it may be expensive.
+ * How much farther from a screen position than the nearest an object may lie to be at the same place of the screen, in
+ * CSS pixels: half a pixel, a difference nobody sees or aims at.
+ */
+export const SAME_PLACE_PX = 0.5;
+
+/**
+ * Of some candidates near a screen position, each with its distance from it, the nearest that `accept` takes. Of those
+ * at the same place (see `SAME_PLACE_PX`), as objects that lie one behind the other are, the one in front: no other
+ * that `accept` takes `covers` it; the nearest of those none covers. Without `covers` the first at equal distance.
+ *
+ * `accept` runs from the nearest on, only as far as the answer needs it, so it may be expensive.
+ *
+ * # Preconditions
+ * `covers` is transitive and never holds both ways.
  *
  * # Cost
- * O(items), one call of `screenOf` per item and one of `accept` per item within the radius.
+ * O(n log n) for n candidates.
+ */
+export function nearestCandidate<C extends { readonly distance: number }>(
+  candidates: readonly C[],
+  accept: (candidate: C) => boolean,
+  covers: ((front: C, behind: C) => boolean) | null = null,
+): C | null {
+  let nearest: C | null = null;
+  let front: C | null = null;
+  for (const candidate of candidates.toSorted((a, b) => a.distance - b.distance)) {
+    if (nearest === null || front === null) {
+      if (accept(candidate)) {
+        nearest = candidate;
+        front = candidate;
+      }
+    } else if (covers === null || candidate.distance > nearest.distance + SAME_PLACE_PX) {
+      break;
+    } else if (covers(candidate, front) && accept(candidate)) {
+      front = candidate;
+    }
+  }
+  return front;
+}
+
+/**
+ * The item whose position on the screen (`screenOf`, none where it has none, e.g. behind the camera) lies nearest to
+ * `at` within `within` pixels and which `accept` takes, with its distance, or none; of items at the same place the one
+ * in front, or the first without `covers` (see `nearestCandidate`). `accept` and `covers` are asked only of items within
+ * the radius.
+ *
+ * # Cost
+ * O(items), one call of `screenOf` per item, and that of `nearestCandidate` for the items within the radius.
  */
 export function nearestOnScreen<T>(
   items: readonly T[],
@@ -79,17 +121,19 @@ export function nearestOnScreen<T>(
   within: number,
   screenOf: (item: T) => ScreenPoint | null,
   accept: (item: T) => boolean = () => true,
+  covers: ((front: T, behind: T) => boolean) | null = null,
 ): { readonly item: T; readonly distance: number } | null {
-  let best: { readonly item: T; readonly distance: number } | null = null;
+  const candidates: { readonly item: T; readonly distance: number }[] = [];
   for (const item of items) {
     const screen = screenOf(item);
-    if (screen === null) {
-      continue;
-    }
-    const distance = screenDistance(screen, at);
-    if (distance <= within && (best === null || distance < best.distance) && accept(item)) {
-      best = { item, distance };
+    const distance = screen === null ? Infinity : screenDistance(screen, at);
+    if (distance <= within) {
+      candidates.push({ item, distance });
     }
   }
-  return best;
+  return nearestCandidate(
+    candidates,
+    ({ item }) => accept(item),
+    covers && ((front, behind) => covers(front.item, behind.item)),
+  );
 }

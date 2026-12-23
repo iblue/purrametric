@@ -225,6 +225,11 @@ export interface UiState {
   readonly featureTab: FeatureTab;
   /** The sketcher's tool. */
   readonly sketchTool: SketchToolId;
+  /**
+   * Resolves once the tools of the open sketch took every click and key made so far, or null if none waits; never if the
+   * sketch closes before. A command that belongs after them, e.g. an undo, waits for it. None outside a sketch.
+   */
+  readonly sketchInput: (() => Promise<void> | null) | null;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
   /** The font and the height of the text the text tool places. */
@@ -325,7 +330,10 @@ export interface UiState {
    * none otherwise or while the pointer is off the view.
    */
   readonly pointerAt: ScreenPoint | null;
-  /** The pointer in the open sketch's coordinates, for the status bar. */
+  /**
+   * The position in the open sketch's coordinates that a click at the pointer takes, for the status bar: the one it snaps
+   * to where the active tool places something, else that of the pointer.
+   */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
   /** Whether the search of commands is open: its field takes the focus. */
@@ -635,6 +643,7 @@ export function createUiStore(
     commandTab: recalled?.commandTab ?? 'features',
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
+    sketchInput: null,
     construction: false,
     textDraft: { font: DEFAULT_TEXT_FONT, height: DEFAULT_TEXT_HEIGHT },
     editedText: null,

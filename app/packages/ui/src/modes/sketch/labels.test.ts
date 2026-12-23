@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { translate } from '../../i18n/i18n';
 import { RADIANS_PER_DEGREE } from '../../features/expression';
-import { constraintKindKey, flatStatus, sketchLabels, strainLegendMark } from './labels';
+import { constraintKindKey, constraintLabel, flatStatus, sketchLabels, strainLegendMark } from './labels';
 
 describe('sketchLabels', () => {
   const labels = sketchLabels('en');
@@ -96,5 +96,13 @@ describe('strainLegendMark', () => {
     expect(strainLegendMark('de', 'length', 0.024)).toBe('2,4 %');
     expect(strainLegendMark('en', 'angle', 1.3 * RADIANS_PER_DEGREE)).toBe('1.3°');
     expect(strainLegendMark('de', 'angle', 1.3 * RADIANS_PER_DEGREE)).toBe('1,3°');
+  });
+});
+
+describe('constraintLabel', () => {
+  it('names a constraint by its kind and its own name', () => {
+    const tangent = { type: 'tangent', curveA: 1, curveB: 2 } as const;
+    expect(constraintLabel('en', tangent, 'Constraint 2')).toBe('Tangent Constraint 2');
+    expect(constraintLabel('de', tangent, 'Constraint 2')).toBe('Constraint 2 (Tangential)');
   });
 });

@@ -1,12 +1,20 @@
-// Snapping of the pointer in the sketch, in pixels on the screen, in one order of priority: an existing point, the
-// middle of a line, a point of the model (a vertex, a point of an earlier sketch), a point the kernel offers (an
-// intersection, a quadrant, a tangent point, a foot, the middle or centre of an edge), a curve, a curve of the model (an
-// edge, a curve of an earlier sketch), and else the free position.
+// Snapping of the pointer in the sketch, in pixels on the screen: to a point within reach, else to a curve within reach,
+// else to the free position. Of several points the nearest is meant, and of those the hand cannot aim apart
+// (`SAME_AIM_PX`) the first in this order: a point the tool placed already, an existing point, the middle of a line, a point of the model (a vertex, a
+// point of an earlier sketch), a point the kernel offers (an intersection, a quadrant, a tangent point, a foot, the
+// middle or centre of an edge); of curves likewise one of the sketch, then one of the model (an edge, a curve of an
+// earlier sketch). Nothing is found that the view does not show: what the kernel offers on a curve of the model counts
+// where the curve is seen, and of several at the same place of the screen the one in front.
+//
+// An object of the model stands for its image in the plane of the sketch, which is what a relation to it means: the
+// pointer finds it where it is seen, and the position is that of the image, apart from it unless the view looks straight
+// at the plane.
 //
 // Guides are lines through the anchor and through points the pointer touched (the horizontal and vertical of each, the
-// directions the tool gives), and the paths that go on from the ends of lines and arcs, near those ends. A position within reach of a guide lies on it, and where two guides meet it lies on both;
-// a position on a curve near a guide lies where the guide crosses the curve, so that it keeps both. Without a guide in
-// reach, the angle raster and then the grid pull at it, if they are on. Holding Ctrl gives the free position.
+// directions the tool gives), and the paths that go on from the ends of lines and arcs, near those ends. A position
+// within reach of a guide lies on it, and where two guides meet it lies on both; a position on a curve near a guide lies
+// where the guide crosses the curve, so that it keeps both. Without a guide in reach, the angle raster and then the grid
+// pull at it, if they are on. Holding Ctrl gives the free position.
 //
 // A tool can narrow this (`SnapScope`): where a click only sets a value, no point, only existing points mean anything;
 // where the end of an arc can only lie on a circle, the pointer stands for its image on the circle, and only what meets
@@ -22,13 +30,22 @@
 // An object of the model lies on the main turn: a Surface Sketch takes none into its flat.
 import type { NameId, Revived, SnapKindView, TurnView } from '@purrametric/protocol';
 import type { SketchPosition } from '@purrametric/store';
-import { CURVE_PICK_RADIUS, nearestOnSegment, POINT_PICK_RADIUS, type ScreenPoint } from '@purrametric/viewer/api';
+import {
+  CURVE_PICK_RADIUS,
+  IN_FRONT_DEPTH,
+  nearestOnScreen,
+  nearestOnSegment,
+  POINT_PICK_RADIUS,
+  type ScreenPoint,
+  screenDistance,
+  vec3,
+} from '@purrametric/viewer/api';
 
 import { offTurn } from './flat';
 import { gridStep, nearestOnGrid } from './grid';
 import { cross, dot, onPlane, type Planar, sub, unit, X_DIRECTION, Y_DIRECTION } from './planar';
-import { inBox, nearest, nearestCurve, type ScreenIndex } from './screen-index';
-import type { Seen } from './sketch-model';
+import { inBox, nearest, nearestCurve, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
+import type { Seen, SketchLookup } from './sketch-model';
 import type { AxisIndex } from './space';
 
 /**
@@ -36,6 +53,13 @@ import type { AxisIndex } from './space';
  * along the guide for that (closer, every direction is nearly each).
  */
 export const INFERENCE_PX = 7;
+
+/**
+ * How much farther from the pointer than the nearest object, in pixels, others are as well meant as it, so that their
+ * kind decides between them: 2 is about what a hand can aim, and what lies in one place of the sketch, as the end of a
+ * line on the middle of an edge, is drawn closer together.
+ */
+export const SAME_AIM_PX = 2;
 
 /**
  * The sine of the angle below which two lines are too close to parallel to meet at a place the pointer means: 5°, where
@@ -68,6 +92,8 @@ export type SnapTarget =
   | { readonly kind: 'curve'; readonly curve: NameId; readonly turn: number }
   /** A point the kernel offers, which says what it is; its curves are seen on `turn` (see `ScreenSnapPoint.turn`). */
   | { readonly kind: 'offered'; readonly offered: Revived<SnapKindView>; readonly turn: number }
+  /** A point the tool placed already and that the sketch does not hold yet (see `SnapOptions.placed`). */
+  | { readonly kind: 'placed' }
   | { readonly kind: 'free' };
 
 /**
@@ -119,7 +145,10 @@ export interface Snap {
   readonly alignments: readonly Alignment[];
   /** The paths from ends of curves it lies on. */
   readonly paths: readonly PathFollow[];
-  /** Where the guides it lies on start, which they are drawn from. */
+  /**
+   * Where the guides it lies on start, which they are drawn from: those that pull at it, and the line from an object of
+   * the model beside the plane of the sketch to its image.
+   */
   readonly guideOrigins: readonly SketchPosition[];
 }
 
@@ -156,12 +185,50 @@ export function relativeTo(snapped: Snap, turn: Revived<TurnView>): Snap {
   const { target, inference } = snapped;
   return {
     position: offTurn(turn, snapped.position),
-    target: target.kind === 'free' ? target : { ...target, turn: target.turn - k },
+    target: 'turn' in target ? { ...target, turn: target.turn - k } : target,
     inference: inference && 'turn' in inference ? { ...inference, turn: inference.turn - k } : inference,
     alignments: snapped.alignments.map((alignment) => ({ ...alignment, turn: alignment.turn - k })),
     paths: snapped.paths.map((path) => ({ ...path, turn: path.turn - k })),
     guideOrigins: snapped.guideOrigins.map((origin) => offTurn(turn, origin)),
   };
+}
+
+/**
+ * A snap as far as the sketch still holds what it names: without the alignments, the paths and the direction whose
+ * objects are gone, and a free position where its target is, e.g. after an undo.
+ *
+ * # Cost
+ * O(alignments + paths of the snap).
+ */
+export function heldBy(lookup: SketchLookup, snapped: Snap): Snap {
+  const held = (name: NameId) =>
+    lookup.point(name) !== null || lookup.entity(name) !== null || lookup.outside(name) !== null;
+  const { target, inference } = snapped;
+  const targetHeld = namesOf(target).every(held);
+  return {
+    ...snapped,
+    target: targetHeld ? target : { kind: 'free' },
+    inference: inference && 'curve' in inference && !held(inference.curve) ? null : inference,
+    alignments: snapped.alignments.filter(({ point }) => held(point)),
+    paths: snapped.paths.filter(({ curve }) => held(curve)),
+  };
+}
+
+/** The objects of the sketch or the model a target names. */
+function namesOf(target: SnapTarget): readonly NameId[] {
+  switch (target.kind) {
+    case 'point':
+      return [target.point];
+    case 'midpoint':
+      return [target.line];
+    case 'curve':
+      return [target.curve];
+    case 'offered':
+      return offeredCurves(target.offered, target.turn).map(({ name }) => name);
+    case 'placed':
+    case 'free':
+      return [];
+  }
 }
 
 /**
@@ -194,16 +261,26 @@ export type SketchHit =
   | { readonly kind: 'face'; readonly name: NameId }
   | { readonly kind: 'plane'; readonly name: NameId };
 
+/** The object a hit is: of a label its constraint. */
+export function hitName(hit: SketchHit): NameId {
+  return hit.kind === 'label' ? hit.constraint : hit.name;
+}
+
 /**
  * An object under the pointer that the sketch does not draw: a vertex or a point of an earlier sketch (`point`), an
  * edge or a curve of an earlier sketch (`curve`), a face, or a plane (a construction plane, or a base plane as the plane
- * of the frame of a 3D sketch it is); with the position in the sketch's plane under the point picked.
+ * of the frame of a 3D sketch it is).
  */
 export interface ModelTarget {
   readonly kind: 'point' | 'curve' | 'face' | 'plane';
   readonly name: NameId;
+  /** The place picked on the screen: the point of the object nearest the pointer. */
+  readonly seen: ScreenPoint;
+  /** Where that place lies, in the sketch's coordinates: beside the plane of the sketch where the object does. */
+  readonly source: SketchPosition;
+  /** Where the sketch has it: its image in the plane, in a 3D sketch the place itself. */
   readonly position: SketchPosition;
-  /** A curve's polyline on the screen, where it is known, which a guide can cross; none where a point lies behind. */
+  /** The image of a curve on the screen, where it is known, which a guide can cross; none where a point lies behind. */
   readonly screen?: readonly (ScreenPoint | null)[];
 }
 
@@ -228,6 +305,11 @@ export interface SnapOptions {
   readonly suppressed: boolean;
   /** Objects that are no targets: what is being dragged and what hangs on it. */
   readonly excluded: Excluded;
+  /**
+   * Positions the tool placed already and that a click on them means again, e.g. the first point of a spline, which
+   * closes it; the sketch does not hold them yet.
+   */
+  readonly placed: readonly SketchPosition[];
   /** The points positions align with. */
   readonly alignWith: readonly AlignmentPoint[];
   /** The directions a line from the anchor can follow besides the axes. */
@@ -240,14 +322,23 @@ export interface SnapOptions {
   readonly grid: boolean;
   /** What the position can snap to. */
   readonly scope: SnapScope;
-  /** The screen position of a position of the sketch, or none behind the camera; needed for a circle as the scope. */
+  /**
+   * The screen position of a position of the sketch, or none behind the camera; needed for a circle as the scope and for
+   * a curve of the model beside the plane.
+   */
   readonly toScreen: (position: SketchPosition) => ScreenPoint | null;
+  /**
+   * How deep along the line of sight, in millimetres, the view shows the curves a point the kernel offers lies on,
+   * smaller in front; none where it does not show them there. It is asked only about points near the pointer.
+   */
+  readonly depthOf: (offered: ScreenSnapPoint) => number | null;
 }
 
 /** Nothing else. */
 export const NO_OPTIONS: SnapOptions = {
   suppressed: false,
   excluded: NOTHING_EXCLUDED,
+  placed: [],
   alignWith: [],
   directions: [],
   paths: [],
@@ -255,6 +346,7 @@ export const NO_OPTIONS: SnapOptions = {
   grid: false,
   scope: WHOLE_SCOPE,
   toScreen: () => null,
+  depthOf: () => 0,
 };
 
 /** A line a position can be pulled onto, and what lying on it means. */
@@ -277,12 +369,12 @@ export function offeredCurves(offered: Revived<SnapKindView>, turn: number): rea
     : [{ name: offered.curve, turn }];
 }
 
-/** The index without the excluded objects. */
-function without(index: ScreenIndex, excluded: Excluded): ScreenIndex {
+/** What of the index the pointer can snap to: without the excluded objects and the strokes of texts. */
+function targetsOf(index: ScreenIndex, excluded: Excluded): ScreenIndex {
   return {
     ...index,
     points: index.points.filter((point) => !excluded(point.name, point.turn)),
-    curves: index.curves.filter((curve) => !excluded(curve.name, curve.turn)),
+    curves: index.curves.filter((curve) => curve.stroke !== true && !excluded(curve.name, curve.turn)),
     midpoints: index.midpoints.filter((middle) => !excluded(middle.line, middle.turn)),
     snapPoints: index.snapPoints.filter(
       (point) => !offeredCurves(point.offered, point.turn).some(({ name, turn }) => excluded(name, turn)),
@@ -381,6 +473,137 @@ function plain(position: SketchPosition, target: SnapTarget): Snap {
 }
 
 /**
+ * A snapped position that is the image of a place at `source`, with the line from there to it unless both are one: so
+ * that an object beside the plane shows where it lies in the sketch.
+ */
+function imaged(position: SketchPosition, source: SketchPosition, target: SnapTarget): Snap {
+  const same = position.every((coordinate, axis) => coordinate === source[axis]);
+  return { ...plain(position, target), guideOrigins: same ? [] : [source] };
+}
+
+/** Something found near the pointer, with the place on the screen where it is. */
+interface Found {
+  readonly at: ScreenPoint;
+}
+
+/** What a position near the pointer snaps to, with where that is found. */
+interface FoundSnap extends Found {
+  readonly snap: Snap;
+}
+
+/**
+ * Of what was found near the pointer, in the order of its kinds, what is meant: the first that lies no farther from the
+ * pointer than the nearest by more than `SAME_AIM_PX`; none if nothing was found.
+ */
+function meant<F extends Found>(pointer: ScreenPoint, found: readonly (F | null)[]): F | null {
+  const candidates = found.filter((candidate) => candidate !== null);
+  const distances = candidates.map(({ at }) => screenDistance(pointer, at));
+  const reach = Math.min(...distances) + SAME_AIM_PX;
+  return candidates.find((_, i) => (distances[i] ?? Infinity) <= reach) ?? null;
+}
+
+/** The point of the sketch nearest the pointer, or none within reach. */
+function sketchPoint(at: ScreenPoint, index: ScreenIndex): FoundSnap | null {
+  const point = nearest(index.points, at, POINT_PICK_RADIUS);
+  return (
+    point && { at: point.screen, snap: plain(point.position, { kind: 'point', point: point.name, turn: point.turn }) }
+  );
+}
+
+/** The position the tool placed already nearest the pointer (see `SnapOptions.placed`), or none within reach. */
+function placedPoint(at: ScreenPoint, { placed, toScreen }: SnapOptions): FoundSnap | null {
+  const found = nearestOnScreen(placed, at, POINT_PICK_RADIUS, toScreen)?.item;
+  const screen = found && toScreen(found);
+  return screen ? { at: screen, snap: plain(found, { kind: 'placed' }) } : null;
+}
+
+/** The middle of a line of the sketch nearest the pointer, or none within reach. */
+function lineMiddle(at: ScreenPoint, index: ScreenIndex): FoundSnap | null {
+  const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
+  return (
+    middle && {
+      at: middle.screen,
+      snap: plain(middle.position, { kind: 'midpoint', line: middle.line, turn: middle.turn }),
+    }
+  );
+}
+
+/** The point of the model that was picked, or none if something else or nothing was. */
+function modelPoint(picked: ModelTarget | null): FoundSnap | null {
+  return picked?.kind === 'point'
+    ? { at: picked.seen, snap: imaged(picked.position, picked.source, { kind: 'point', point: picked.name, turn: 0 }) }
+    : null;
+}
+
+/**
+ * Of the points the kernel offers the one nearest the pointer whose curves the view shows, and of those at the same
+ * place of the screen, as the middles of the edges at the top and the bottom of a block, the one in front; none within
+ * reach.
+ */
+function offeredPoint(at: ScreenPoint, index: ScreenIndex, depthOf: SnapOptions['depthOf']): FoundSnap | null {
+  const depths = new Map<ScreenSnapPoint, number | null>();
+  const depth = (point: ScreenSnapPoint): number | null => {
+    const known = depths.get(point);
+    const found = known === undefined ? depthOf(point) : known;
+    depths.set(point, found);
+    return found;
+  };
+  const shown = (point: ScreenSnapPoint) => depth(point) !== null;
+  const covers = (front: ScreenSnapPoint, behind: ScreenSnapPoint) =>
+    (depth(behind) ?? Infinity) - (depth(front) ?? Infinity) > IN_FRONT_DEPTH;
+  const found = nearestOnScreen(index.snapPoints, at, POINT_PICK_RADIUS, ({ screen }) => screen, shown, covers)?.item;
+  return found
+    ? {
+        at: found.screen,
+        snap: imaged(found.position, found.seen, { kind: 'offered', offered: found.offered, turn: found.turn }),
+      }
+    : null;
+}
+
+/** The snap to the point near the pointer that is meant, of every kind (see the order above); none within reach. */
+function onPoint(at: ScreenPoint, index: ScreenIndex, picked: ModelTarget | null, options: SnapOptions): Snap | null {
+  const kinds = [
+    placedPoint(at, options),
+    sketchPoint(at, index),
+    lineMiddle(at, index),
+    modelPoint(picked),
+    offeredPoint(at, index, options.depthOf),
+  ];
+  return meant(at, kinds)?.snap ?? null;
+}
+
+/**
+ * Snaps a position for which only existing points mean anything: to one of the sketch or the model, else the free
+ * position.
+ */
+function onExistingPoint(
+  at: ScreenPoint,
+  index: ScreenIndex,
+  picked: ModelTarget | null,
+  toSketch: ToSketch,
+): Snap | null {
+  const point = meant(at, [sketchPoint(at, index), modelPoint(picked)]);
+  const position = point ? null : toSketch(at);
+  return point?.snap ?? (position && plain(position, { kind: 'free' }));
+}
+
+/** The curve near the pointer that is meant: one of the sketch as drawn, or one of the model that was picked. */
+type FoundCurve = Found &
+  (
+    | { readonly of: 'sketch'; readonly curve: ScreenCurve; readonly position: SketchPosition | null }
+    | { readonly of: 'model'; readonly picked: ModelTarget }
+  );
+
+/** The curve near the pointer that is meant (see `meant`), of the sketch before one of the model; none within reach. */
+function curveMeant(at: ScreenPoint, index: ScreenIndex, picked: ModelTarget | null): FoundCurve | null {
+  const found = nearestCurve(index, at, CURVE_PICK_RADIUS);
+  return meant<FoundCurve>(at, [
+    found && { of: 'sketch', at: found.point, curve: found.curve, position: found.position },
+    picked?.kind === 'curve' ? { of: 'model', at: picked.seen, picked } : null,
+  ]);
+}
+
+/**
  * Where the first guide in reach crosses a curve near the pointer, as the curve is drawn: the polyline's segments
  * within reach of the pointer are turned into the sketch's coordinates and cut with the guide. The solver then puts the
  * point exactly on both. None if the guide crosses it nowhere near, or runs too close to along it to tell where.
@@ -417,21 +640,21 @@ function crossingOn(
   return null;
 }
 
-/** A position on a curve as found on the turn `turn`, on the guide in reach that crosses it there if there is one. */
+/**
+ * A position on a curve, drawn as `screen` if that is known: where a guide in reach of the pointer crosses the curve near
+ * it, on both, else `nearestOnIt`, the snap to the point of the curve nearest the pointer.
+ */
 function onCurve(
-  curve: NameId,
-  turn: number,
-  position: SketchPosition,
+  nearestOnIt: Snap,
   screen: readonly (ScreenPoint | null)[] | null,
   guides: readonly Guide[],
   at: ScreenPoint,
   toSketch: ToSketch,
 ): Snap {
-  const target: SnapTarget = { kind: 'curve', curve, turn };
   const free = toSketch(at);
   const pixel = free && pixelAt(at, free, toSketch);
   const crossing = screen && free && pixel !== null && crossingOn(screen, inReach(free, pixel, guides), at, toSketch);
-  return crossing ? onGuides(crossing.position, target, [crossing.guide]) : plain(position, target);
+  return crossing ? onGuides(crossing.position, nearestOnIt.target, [crossing.guide]) : nearestOnIt;
 }
 
 /** The position on the ray of the angle raster nearest to a free position, if that is within reach. */
@@ -595,21 +818,16 @@ function snapOnCircle(
   }
   const fits = ({ position }: { readonly position: SketchPosition }) =>
     Math.abs(Math.hypot(position[0] - center[0], position[1] - center[1]) - radius) <= ON_CIRCLE_PX * pixel;
-  const point = nearest(index.points.filter(fits), screen, POINT_PICK_RADIUS);
-  if (point) {
-    return plain(point.position, { kind: 'point', point: point.name, turn: point.turn });
-  }
-  const middle = nearest(index.midpoints.filter(fits), screen, POINT_PICK_RADIUS);
-  if (middle) {
-    return plain(middle.position, { kind: 'midpoint', line: middle.line, turn: middle.turn });
-  }
   const picked = model(screen);
-  if (picked?.kind === 'point' && fits(picked)) {
-    return plain(picked.position, { kind: 'point', point: picked.name, turn: 0 });
-  }
-  const offered = nearest(index.snapPoints.filter(fits), screen, POINT_PICK_RADIUS);
-  if (offered) {
-    return plain(offered.position, { kind: 'offered', offered: offered.offered, turn: offered.turn });
+  const fitting: ScreenIndex = {
+    ...index,
+    points: index.points.filter(fits),
+    midpoints: index.midpoints.filter(fits),
+    snapPoints: index.snapPoints.filter(fits),
+  };
+  const point = onPoint(screen, fitting, picked && fits(picked) ? picked : null, options);
+  if (point) {
+    return point;
   }
   for (const curve of index.curves) {
     const position = curveOnCircle(curve.screen, scope, screen, image, toSketch);
@@ -658,44 +876,33 @@ export function snap(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const index = without(drawn, options.excluded);
+  const index = targetsOf(drawn, options.excluded);
   const { scope } = options;
   if (scope.kind === 'circle') {
     return snapOnCircle(at, index, toSketch, model, options, scope);
   }
-  const point = nearest(index.points, at, POINT_PICK_RADIUS);
-  if (point) {
-    return plain(point.position, { kind: 'point', point: point.name, turn: point.turn });
-  }
-  if (scope.kind === 'points') {
-    const vertex = model(at);
-    if (vertex?.kind === 'point') {
-      return plain(vertex.position, { kind: 'point', point: vertex.name, turn: 0 });
-    }
-    const position = toSketch(at);
-    return position && plain(position, { kind: 'free' });
-  }
-  const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
-  if (middle) {
-    return plain(middle.position, { kind: 'midpoint', line: middle.line, turn: middle.turn });
-  }
   const picked = model(at);
-  if (picked?.kind === 'point') {
-    return plain(picked.position, { kind: 'point', point: picked.name, turn: 0 });
+  if (scope.kind === 'points') {
+    return onExistingPoint(at, index, picked, toSketch);
   }
-  const offered = nearest(index.snapPoints, at, POINT_PICK_RADIUS);
-  if (offered) {
-    return plain(offered.position, { kind: 'offered', offered: offered.offered, turn: offered.turn });
+  const point = onPoint(at, index, picked, options);
+  if (point) {
+    return point;
   }
   const guides = guidesOf(anchor, options);
-  const found = nearestCurve(index, at, CURVE_PICK_RADIUS);
-  const nearestPosition = found && toSketch(found.point);
-  if (found && nearestPosition) {
-    const { curve } = found;
-    return onCurve(curve.name, curve.turn, nearestPosition, curve.screen, guides, at, toSketch);
-  }
-  if (picked?.kind === 'curve') {
-    return onCurve(picked.name, 0, picked.position, picked.screen ?? null, guides, at, toSketch);
+  const curve = curveMeant(at, index, picked);
+  if (curve?.of === 'sketch') {
+    const { name, turn, screen } = curve.curve;
+    const position = toSketch(curve.at);
+    if (position) {
+      return onCurve(plain(position, { kind: 'curve', curve: name, turn }), screen, guides, at, toSketch);
+    }
+  } else if (curve) {
+    const { name, position, source, screen } = curve.picked;
+    // The pointer stands for its image on the image of the curve, where the guides lie.
+    const image = options.toScreen(position) ?? at;
+    const on = imaged(position, source, { kind: 'curve', curve: name, turn: 0 });
+    return onCurve(on, screen ?? null, guides, image, toSketch);
   }
   const free = toSketch(at);
   return free && infer(at, free, anchor, guides, options, toSketch);
@@ -710,14 +917,18 @@ export interface SpaceOptions {
   readonly axisAt: (at: ScreenPoint, anchor: SketchPosition) => AxisIndex | null;
   /** The position on an axis through the anchor nearest the pointer, or none where the axis runs along the view. */
   readonly onAxis: (at: ScreenPoint, anchor: SketchPosition, axis: AxisIndex) => SketchPosition | null;
+  /** The size of a pixel of the view, in millimetres. */
+  readonly pixel: number;
 }
 
 /**
- * Snaps a screen position in a 3D sketch, in the order of priority of the plane where it means something in space: an
- * existing point, the middle of a line, a point of the model, then an axis of the frame through the anchor (along x, y
- * or z, which makes its relation), then a curve of the sketch or of the model at the point under the pointer, and else
- * the free position on the work plane (`toSketch`). Guides of the plane (alignments, directions, paths, the angle
- * raster, the grid) and the points the kernel offers in a plane have no place here.
+ * Snaps a screen position in a 3D sketch, as the plane does where it means something in space: to the point within reach
+ * that is meant, else to an axis of the frame through the anchor (along x, y or z, which makes its relation), else to the
+ * curve of the sketch or of the model that is meant, at the point under the pointer, else to the free position on the
+ * work plane (`toSketch`). Where the axis meets the curve under the pointer, no farther from it in space than a guide
+ * reaches, the position keeps both; elsewhere the curve lies in front of the axis or behind it, and the position is on
+ * the axis alone. Guides of the plane (alignments, directions, paths, the angle raster, the grid) and the points the
+ * kernel offers in a plane have no place here.
  *
  * # Preconditions
  * As for `snap`; `toSketch` puts a position on the work plane, the curves of `drawn` have their positions.
@@ -738,44 +949,63 @@ export function snapInSpace(
     const position = toSketch(at);
     return position && plain(position, { kind: 'free' });
   }
-  const index = without(drawn, options.excluded);
-  const point = nearest(index.points, at, POINT_PICK_RADIUS);
-  if (point) {
-    return plain(point.position, { kind: 'point', point: point.name, turn: point.turn });
-  }
+  const index = targetsOf(drawn, options.excluded);
   const picked = model(at);
   if (options.scope.kind === 'points') {
-    const position = picked?.kind === 'point' ? null : toSketch(at);
-    return picked?.kind === 'point'
-      ? plain(picked.position, { kind: 'point', point: picked.name, turn: 0 })
-      : position && plain(position, { kind: 'free' });
+    return onExistingPoint(at, index, picked, toSketch);
   }
-  const middle = nearest(index.midpoints, at, POINT_PICK_RADIUS);
-  if (middle) {
-    return plain(middle.position, { kind: 'midpoint', line: middle.line, turn: middle.turn });
+  const point = onPoint(at, index, picked, options);
+  if (point) {
+    return point;
   }
-  if (picked?.kind === 'point') {
-    return plain(picked.position, { kind: 'point', point: picked.name, turn: 0 });
-  }
+  const curve = curveMeant(at, index, picked);
+  const on = curve && spaceCurve(curve);
   const axis = anchor && space.axisAt(at, anchor);
   const along = anchor && axis !== null ? space.onAxis(at, anchor, axis) : null;
   if (anchor && axis !== null && along) {
-    return { ...plain(along, { kind: 'free' }), inference: ALONG[axis] ?? null, guideOrigins: [anchor] };
+    const meets = on !== null && vec3.length(vec3.sub(along, on.position)) <= INFERENCE_PX * space.pixel;
+    return {
+      ...plain(along, meets ? on.target : { kind: 'free' }),
+      inference: ALONG[axis] ?? null,
+      guideOrigins: [anchor],
+    };
   }
-  const found = nearestCurve(index, at, CURVE_PICK_RADIUS);
-  if (found?.position) {
-    return plain(found.position, { kind: 'curve', curve: found.curve.name, turn: found.curve.turn });
-  }
-  if (picked?.kind === 'curve') {
-    return plain(picked.position, { kind: 'curve', curve: picked.name, turn: 0 });
+  if (on) {
+    return on;
   }
   const free = toSketch(at);
   return free && plain(free, { kind: 'free' });
 }
 
+/** The snap to a curve in space, at the point of it under the pointer; none where the drawn curve has no positions. */
+function spaceCurve(found: FoundCurve): Snap | null {
+  if (found.of === 'model') {
+    return plain(found.picked.position, { kind: 'curve', curve: found.picked.name, turn: 0 });
+  }
+  const { curve, position } = found;
+  return position && plain(position, { kind: 'curve', curve: curve.name, turn: curve.turn });
+}
+
+/**
+ * The object of the sketch or the model a snap shows the user as taken: the point or the curve it snapped to, of a point
+ * the kernel offers its curve (the first of a crossing), and on a free position the curve it runs along, across or
+ * tangent to, or whose path it follows; none if it takes none.
+ */
+export function objectOf({ target, inference, paths }: Snap): NameId | null {
+  const [taken] = namesOf(target);
+  if (taken !== undefined || target.kind !== 'free') {
+    return taken ?? null;
+  }
+  return inference && 'curve' in inference ? inference.curve : (paths[0]?.curve ?? null);
+}
+
+/** A point under the pointer, as `hitTest` finds it. */
+type FoundPoint = Found & { readonly name: NameId; readonly turn: number };
+
 /**
  * What lies under a screen position: a label, else a point, else an axis of the origin (the origin, which a point lying
- * on it would cover), else a point of the model, else a curve, else a curve of the model, else a face or a plane of it.
+ * on it would cover), else a curve, else a face or a plane of the model. Of points and of curves the one meant is found
+ * as `snap` finds it: the nearest, and of those that cannot be aimed apart one of the sketch before one of the model.
  *
  * # Cost
  * O(labels + points + segments of the drawn sketch), and one pick in the model.
@@ -790,7 +1020,12 @@ export function hitTest(
   if (label) {
     return { kind: 'label', constraint: label.constraint };
   }
-  const point = nearest(index.points, at, POINT_PICK_RADIUS);
+  const picked = model(at);
+  const drawn = nearest(index.points, at, POINT_PICK_RADIUS);
+  const point = meant<FoundPoint>(at, [
+    drawn && { at: drawn.screen, name: drawn.name, turn: drawn.turn },
+    picked?.kind === 'point' ? { at: picked.seen, name: picked.name, turn: 0 } : null,
+  ]);
   if (point) {
     return { kind: 'point', name: point.name, turn: point.turn };
   }
@@ -799,20 +1034,13 @@ export function hitTest(
   if (origin && origin.ends.some((end) => nearestOnSegment(at, origin.screen, end).distance <= CURVE_PICK_RADIUS)) {
     return { kind: 'point', name: origin.name, turn: 0 };
   }
-  const picked = model(at);
-  if (picked?.kind === 'point') {
-    return { kind: 'point', name: picked.name, turn: 0 };
+  const curve = curveMeant(at, index, picked);
+  if (curve?.of === 'model') {
+    return { kind: 'curve', name: curve.picked.name, turn: 0, position: curve.picked.position };
   }
-  const found = nearestCurve(index, at, CURVE_PICK_RADIUS);
-  const position = found && (found.position ?? toSketch(found.point));
-  if (found && position) {
-    return { kind: 'curve', name: found.curve.name, turn: found.curve.turn, position };
+  const position = curve && (curve.position ?? toSketch(curve.at));
+  if (curve && position) {
+    return { kind: 'curve', name: curve.curve.name, turn: curve.curve.turn, position };
   }
-  if (picked === null) {
-    return null;
-  }
-  if (picked.kind === 'curve') {
-    return { kind: 'curve', name: picked.name, turn: 0, position: picked.position };
-  }
-  return picked.kind === 'plane' ? { kind: 'plane', name: picked.name } : { kind: 'face', name: picked.name };
+  return picked?.kind === 'plane' || picked?.kind === 'face' ? { kind: picked.kind, name: picked.name } : null;
 }

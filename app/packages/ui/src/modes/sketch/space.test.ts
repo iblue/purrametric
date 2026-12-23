@@ -4,7 +4,15 @@ import { type ScreenPoint, vec3 } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
 import { EMPTY_INDEX, type ScreenIndex } from './screen-index';
-import { NO_MODEL, NO_OPTIONS, snapInSpace, type SpaceOptions, type ToSketch } from './snap';
+import {
+  INFERENCE_PX,
+  type ModelPick,
+  NO_MODEL,
+  NO_OPTIONS,
+  snapInSpace,
+  type SpaceOptions,
+  type ToSketch,
+} from './snap';
 import {
   AXIS_FORESHORTENED,
   AXIS_PX,
@@ -93,13 +101,17 @@ describe('the axis the pointer follows', () => {
 /** The work plane z = 2 under the pointer, seen from above. */
 const onPlane: ToSketch = ({ x, y }) => [x, -y, 2];
 
+/** An edge of the model through the point (100, 0, 5), wherever the pointer is. */
+const edge: ModelPick = (seen) => ({ kind: 'curve', name: 201, seen, source: [100, 0, 5], position: [100, 0, 5] });
+
 describe('the snap in space', () => {
   /** Follows x wherever the pointer is, at the pointer's x. */
   const alongX: SpaceOptions = {
     axisAt: () => 0,
     onAxis: (at, anchor) => [at.x, anchor[1], anchor[2]],
+    pixel: 1,
   };
-  const noAxis: SpaceOptions = { axisAt: () => null, onAxis: () => null };
+  const noAxis: SpaceOptions = { axisAt: () => null, onAxis: () => null, pixel: 1 };
   const index: ScreenIndex = {
     ...EMPTY_INDEX,
     points: [{ name: 1, turn: 0, screen: { x: 0, y: 0 }, position: [0, 0, 7] }],
@@ -125,10 +137,20 @@ describe('the snap in space', () => {
     ]);
   });
 
-  it('follows an axis through the anchor with its relation before a curve', () => {
-    const snapped = snapInSpace({ x: 100, y: 0 }, index, onPlane, [3, 4, 5], NO_MODEL, NO_OPTIONS, alongX);
-    expect(snapped?.position).toEqual([100, 4, 5]);
+  it('follows an axis through the anchor with its relation, before a curve that passes it in front or behind', () => {
+    const above: SketchPosition = [3, 4, 5 + 2 * INFERENCE_PX];
+    const snapped = snapInSpace({ x: 100, y: 0 }, index, onPlane, above, NO_MODEL, NO_OPTIONS, alongX);
+    expect(snapped?.position).toEqual([100, 4, above[2]]);
     expect(snapped?.inference).toEqual({ kind: 'horizontal' });
+    expect(snapped?.target).toEqual({ kind: 'free' });
+  });
+
+  it('keeps an axis and the curve it meets under the pointer, of the sketch or of the model', () => {
+    const onBoth = { position: [100, 1, 5], inference: { kind: 'horizontal' }, guideOrigins: [[3, 1, 5]] };
+    const snapped = snapInSpace({ x: 100, y: 0 }, index, onPlane, [3, 1, 5], NO_MODEL, NO_OPTIONS, alongX);
+    expect(snapped).toMatchObject({ ...onBoth, target: { kind: 'curve', curve: 5, turn: 0 } });
+    const onEdge = snapInSpace({ x: 100, y: 0 }, EMPTY_INDEX, onPlane, [3, 1, 5], edge, NO_OPTIONS, alongX);
+    expect(onEdge).toMatchObject({ ...onBoth, target: { kind: 'curve', curve: 201, turn: 0 } });
   });
 
   it('takes a curve at its point in space under the pointer', () => {

@@ -655,6 +655,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'sketch.editOffset': 'Abstand ändern',
   'sketch.constraints': 'Constraints der Auswahl',
   'sketch.constraintNamed': '{name} ({kind})',
+  'sketch.newConstraint': 'die neue Bedingung',
   'sketch.removeConstraint': 'Constraint löschen',
 
   'toolBody.regionsSection': 'Profil',
@@ -1488,6 +1489,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Kurve nahe dem Ende klicken, an dem die Brücke beginnt, dann eine Kurve nahe dem Ende, zu dem sie führt. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
 
   'status.coordinates': 'X {x}   Y {y}',
+  'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
   'busy.working': 'Rechnet… {seconds} s',
   'busy.locating': 'Der frühere Kernel liest die Datei… {seconds} s',
 
@@ -2549,7 +2551,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Achse einer Bohrung berührt {o0}; dieser Schnitt wird noch nicht unterstützt.',
   'error.Operation.LineCrossings.IntersectionFailed.Unsupported':
     'Die Achse einer Bohrung lässt sich noch nicht mit {o0} schneiden.',
-  'error.Sketch.Overconstrained': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
+  'error.Sketch.Overconstrained.one': 'Die Skizze ist überbestimmt: {o0} widerspricht dem, was schon gilt.',
+  'error.Sketch.Overconstrained.other': 'Die Skizze ist überbestimmt: {objects} widersprechen sich.',
   'error.Sketch.ArcDiameterTooSmall':
     'Die festen Endpunkte von {o0} liegen weiter auseinander als der Durchmesser. Vergrößere den Radius oder löse einen Endpunkt.',
   'error.Sketch.NotConverged': 'Die Skizze ließ sich nicht lösen.',

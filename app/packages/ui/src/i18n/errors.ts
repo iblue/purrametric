@@ -156,7 +156,10 @@ export function errorMessage(
   if (error.code === 'Operation.Blend.Unclosed' && error.objects.length === 0) {
     return translateMessage(locale, 'error.Operation.Blend.Unclosed.noFace');
   }
-  const key = `error.${error.code}`;
+  const key =
+    error.code === 'Sketch.Overconstrained'
+      ? pluralKey(locale, 'error.Sketch.Overconstrained', error.objects.length)
+      : `error.${error.code}`;
   return translateMessage(locale, isMessageKey(key) ? key : 'error.unknownCode', errorValues(locale, error, nameOf));
 }
 
@@ -310,8 +313,12 @@ export function translationStopMessage(locale: Locale, stop: Revived<Translation
  */
 export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: NameTextOf): Message {
   switch (message.kind) {
-    case 'requestFailed':
-      return requestErrorMessage(locale, message.error, nameOf);
+    case 'requestFailed': {
+      const { error, unmade } = message;
+      const called = (name: NameId) =>
+        unmade.includes(name) ? translate(locale, 'sketch.newConstraint') : nameOf(name);
+      return requestErrorMessage(locale, error, called);
+    }
     case 'featureFailed':
       return errorMessage(locale, message.error, nameOf);
     case 'sessionLost':

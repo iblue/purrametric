@@ -967,6 +967,12 @@ export class ViewerDouble implements Viewer {
   setAnalysisMarks(marks: AnalysisMarks | null): void {
     this.marks = marks;
   }
+  /** The curves of the model the view does not show, as `curveDepth` answers; the others it shows, all equally deep. */
+  hiddenCurves: ReadonlySet<NameId> = new Set();
+  curveDepth(name: NameId): number | null {
+    return this.hiddenCurves.has(name) ? null : 0;
+  }
+
   /** Whether points are hidden by the model, as `occluded` answers. */
   occludes = false;
   occluded(): boolean {
