@@ -20,8 +20,10 @@ import {
   hasRelation,
   hasTwoEnds,
   isCorner,
+  isCurveEntity,
   isExtendable,
   isSpline,
+  outsideKind,
   piecesThrough,
   type Seen,
   type SketchLookup,
@@ -700,16 +702,43 @@ export interface DimensionState {
 const NO_PICKS: DimensionState = { picks: [], candidates: [], cursor: null, placed: null };
 
 /**
+ * What the dimension tool takes over from the selection: the one or two points and curves it is, of the sketch or outside
+ * it, each on the main turn; nothing if the selection holds anything else or more.
+ */
+function selectedPicks({ selection, lookup }: ToolContext): readonly Seen[] {
+  const measurable = (name: NameId) => {
+    const object = lookup.outside(name);
+    return object === null
+      ? lookup.point(name) !== null || isCurveEntity(lookup, name)
+      : outsideKind(object, lookup.sketch.space) !== null;
+  };
+  return selection.length <= 2 && selection.every(measurable) ? selection.map((name) => ({ name, turn: 0 })) : [];
+}
+
+/**
  * The smart dimension. A click on a point, a line, a circle or an arc picks it (two at most), of the sketch or of the
  * model before it (a vertex or an edge, whose reference geometry the kernel takes in), on the turn it is found on (its
  * copy there, which the kernel measures and the dimension names); the kernel offers the
  * dimensions the picks allow, and the one the pointer points at is shown with its label at the pointer (see
  * `chooseCandidate`). A click beside the geometry, on a pick again, or any click after two picks places it with the
- * value it measures, which changes nothing, and opens the editor of its value. Escape drops the picks, then the tool.
+ * value it measures, which changes nothing, and opens the editor of its value. One or two such objects selected when the
+ * tool is chosen are its first picks (see `selectedPicks`). Escape drops the picks, then the tool.
  */
 export const DIMENSION_TOOL: SketchTool<DimensionState> = {
   id: 'dimension',
   initial: () => NO_PICKS,
+  begin(context) {
+    const picks = selectedPicks(context);
+    return picks.length === 0
+      ? { state: NO_PICKS, effects: [] }
+      : {
+          state: { ...NO_PICKS, picks },
+          effects: [
+            { type: 'select', names: [], toggle: false },
+            { type: 'measure', picks },
+          ],
+        };
+  },
   handle(state, event, context): ToolStep<DimensionState> {
     switch (event.type) {
       case 'escape':

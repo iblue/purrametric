@@ -1288,6 +1288,23 @@ const LINE_CANDIDATES: readonly Candidate[] = (['pointPointDistance', 'horizonta
   },
 }));
 
+/** What the dimension tool does and shows when it is chosen with a selection. */
+function begun(selection: readonly number[], tools = context()) {
+  const instance = instantiate(DIMENSION_TOOL);
+  return { effects: instance.begin({ ...tools, selection }), picked: instance.preview(null).picked };
+}
+
+/** That the dimension tool took over what was selected as its picks. */
+function taken(...names: number[]) {
+  return {
+    effects: [
+      { type: 'select', names: [], toggle: false },
+      { type: 'measure', picks: onMain(...names) },
+    ],
+    picked: names,
+  };
+}
+
 describe('DIMENSION_TOOL', () => {
   it('asks the kernel what a pick allows, and shows what the pointer points at with its label there', () => {
     const { instance, effects } = run(DIMENSION_TOOL, [
@@ -1331,6 +1348,17 @@ describe('DIMENSION_TOOL', () => {
       },
     ]);
     expect(instance.preview(null).picked).toEqual([]);
+  });
+
+  it('begins with the one or two points and curves that were selected, and lets the selection go', () => {
+    expect(begun([LINE_1])).toEqual(taken(LINE_1));
+    expect(begun([3, LINE_1])).toEqual(taken(3, LINE_1));
+    expect(begun([3, MODEL.line], modelContext())).toEqual(taken(3, MODEL.line));
+    // More than a dimension measures, and what it does not: a constraint, a face.
+    for (const selection of [[], [1, 2, 3], [14], [LINE_1, 14]]) {
+      expect(begun(selection)).toEqual({ effects: [], picked: [] });
+    }
+    expect(begun([MODEL.face], modelContext())).toEqual({ effects: [], picked: [] });
   });
 
   it('takes a second pick and measures both, and places on any click after two picks', () => {

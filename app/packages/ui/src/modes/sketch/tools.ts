@@ -225,6 +225,8 @@ export interface SketchTool<S> {
   readonly id: SketchToolId;
   /** The state when the tool is chosen. */
   initial(): S;
+  /** The step the tool begins with: what it takes over from what was selected when it was chosen; none if not given. */
+  begin?(context: ToolContext): ToolStep<S>;
   /** The next state after an event. */
   handle(state: S, event: ToolEvent, context: ToolContext): ToolStep<S>;
   /** The batch a click at `cursor` would send, for the kernel to preview; none if the click would send none. */
@@ -266,6 +268,8 @@ export interface SketchTool<S> {
 /** A tool together with its current state, so that tools of different state types can be held alike. */
 export interface ToolInstance {
   readonly id: SketchToolId;
+  /** See `SketchTool.begin`; to be called once, before the first event. */
+  begin(context: ToolContext): readonly ToolEffect[];
   handle(event: ToolEvent, context: ToolContext): readonly ToolEffect[];
   /** The operations a click at `cursor` would send, or none. */
   draft(cursor: Snap, context: ToolContext): readonly Op[] | null;
@@ -297,6 +301,11 @@ export function instantiate<S>(tool: SketchTool<S>): ToolInstance {
   let state = tool.initial();
   return {
     id: tool.id,
+    begin(context) {
+      const step = tool.begin?.(context);
+      state = step?.state ?? state;
+      return step?.effects ?? [];
+    },
     handle(event, context) {
       const step = tool.handle(state, event, context);
       state = step.state;

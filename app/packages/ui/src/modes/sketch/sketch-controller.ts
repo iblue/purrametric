@@ -117,8 +117,11 @@ interface PointerArrival {
   readonly of: ToolInstance;
 }
 
-/** What the pointer or a key did, as it came. */
-type Arrival = PointerArrival | { readonly kind: 'key'; readonly type: 'escape' | 'enter'; readonly of: ToolInstance };
+/** What the pointer or a key did, as it came, or that a tool was chosen, which begins in its turn. */
+type Arrival =
+  | PointerArrival
+  | { readonly kind: 'key'; readonly type: 'escape' | 'enter'; readonly of: ToolInstance }
+  | { readonly kind: 'begin'; readonly of: ToolInstance };
 
 /**
  * The sketch controller. The events of the pointer and the keys are taken one after the other, each in the sketch that
@@ -157,7 +160,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
   let pixel = 1;
   /** The pointer as it was last over the view; none after it left. */
   let lastPointer: PointerInput | null = null;
-  /** The revision of the sketch the pointer was last looked up in. */
+  /**
+   * The revision of the sketch the pointer was last looked up in by the active tool; none where it would find something
+   * else now, with another tool or other points to snap to.
+   */
   let lookedUpIn: number | null = null;
   /** The Faces of the open Surface Sketch read for drawing it wrapped, with the laid Faces they were read from. */
   let wrapping: { readonly laid: Revived<LaidFacesView>; readonly faces: Wrapping } | null = null;
@@ -172,8 +178,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       tool = createTool(state.sketchTool);
       cursor = null;
       memory = EMPTY_MEMORY;
+      lookedUpIn = null;
       syncPreview();
       syncSnapPoints();
+      arrived({ kind: 'begin', of: tool });
       viewer.requestPaint();
     }
     if (state.gridShown !== previous.gridShown) {
@@ -668,6 +676,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     void app.actions.snapPoints(anchor).then((points) => {
       if (points && question === askedSnapPoints) {
         snapPoints = points;
+        lookedUpIn = null;
         viewer.requestPaint();
       }
     });
@@ -685,15 +694,18 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     syncPreview();
   };
 
-  /** Hands an event to a tool now. */
-  const deliver = (event: ToolEvent, of: ToolInstance) => {
+  /** Carries out what a tool does now in the open sketch, if there is one, and what follows from its new state. */
+  const step = (of: ToolInstance, does: (known: ToolContext) => readonly ToolEffect[]) => {
     const open = sketch();
     if (open) {
-      apply(of.handle(event, context(open)), of);
+      apply(does(context(open)), of);
       syncPreview();
       syncSnapPoints();
     }
   };
+
+  /** Hands an event to a tool now. */
+  const deliver = (event: ToolEvent, of: ToolInstance) => step(of, (known) => of.handle(event, known));
 
   /** Sends the batch of a tool and tells the tool how it went, before the events that waited for it. */
   const sendBatch = (ops: readonly Op[], sender: ToolInstance) => {
@@ -744,6 +756,10 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
       return;
     }
     const { of } = arrival;
+    if (arrival.kind === 'begin') {
+      step(of, (known) => of.begin(known));
+      return;
+    }
     if (arrival.kind === 'key') {
       deliver({ type: arrival.type }, of);
       return;

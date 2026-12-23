@@ -81,6 +81,17 @@ describe('The status line', () => {
   });
 });
 
+describe('A tool chosen by its key while the pointer rests', () => {
+  it('shows at once what its first click takes there', async () => {
+    const { container, overlay } = await openSketchShell();
+    const status = () => container.querySelector('.st-coords')?.textContent;
+    fireEvent.pointerMove(overlay, pointerAt(3, 3));
+    await waitFor(() => expect(status()).toBe(coordinates(3, 3)));
+    press('p');
+    await waitFor(() => expect(status()).toBe(coordinates(0, 0)));
+  });
+});
+
 describe('A modifier pressed while the pointer rests', () => {
   it('changes what the pointer shows as the click takes it: Ctrl a free position, released the snap again', async () => {
     const { app, overlay, transport } = await openSketchShell();
@@ -235,6 +246,24 @@ describe('Clicks faster than the kernel', () => {
     await release();
     await waitFor(() => expect(batches()).toHaveLength(2));
     expect(batches()[1]?.map(({ type }) => type)).toEqual(['addConstraint', 'setLabel']);
+  });
+
+  it('place the dimension of what was selected when its tool was chosen', async () => {
+    const { app, click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    press('Escape');
+    press('Escape');
+    await release();
+    await waitFor(() => expect(app.store.getState().sketch?.entities).toHaveLength(1));
+    app.actions.select([60]);
+    press('d');
+    click(-40, 70);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    expect(batches()[1]?.map(({ type }) => type)).toEqual(['addConstraint', 'setLabel']);
+    expect(app.store.getState().selection).toEqual([]);
   });
 
   it('go on from the last end that is left after an undo', async () => {
