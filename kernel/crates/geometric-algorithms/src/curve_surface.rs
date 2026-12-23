@@ -2895,7 +2895,12 @@ impl Job<'_> {
                     reach,
                     "a size of the places and the reach, the larger of which bounds them; a tie changes nothing",
                 );
-                places.extend(patch.patch.approaches(&piece.approximation.segment, reach, size));
+                places.extend(
+                    patch
+                        .approximation()
+                        .patch
+                        .approaches(&piece.approximation.segment, reach, size),
+                );
                 continue;
             }
             if compare_exact(

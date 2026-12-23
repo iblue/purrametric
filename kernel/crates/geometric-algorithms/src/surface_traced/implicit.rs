@@ -18,8 +18,8 @@
 //! reason [`crate::UncertainReason::NoBound`].
 
 use pm_geometry::{
-    Approach, ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, Implicit, NormalCone,
-    ParameterAxis, Segment, Surface, SurfaceEval, SurfaceSide,
+    Approach, ApproachBuffers, Approximation, Curve, CurveEval, DISTANCE_LIPSCHITZ, Implicit, KeptApproximation,
+    NormalCone, ParameterAxis, Segment, Surface, SurfaceEval, SurfaceSide,
 };
 use std::cmp::Ordering;
 
@@ -254,8 +254,22 @@ impl Search<'_> {
                 // A patch of the node's own whose deviation exceeds the node is met with the exact box and cone
                 // ([`Tree::patched`]); the extent along the gradients is then that of the exact surface too.
                 let useless = bounds.deviation_exceeds_node() && !tree.inherited(i);
-                let patch = tree.approximation(i).filter(|_| !useless);
-                let judge = |widened| self.judge(distance, implicit, piece, &bounds, patch, widened, zones, found);
+                let patch = tree
+                    .approximation(i)
+                    .filter(|_| !useless)
+                    .map(KeptApproximation::approximation);
+                let judge = |widened| {
+                    self.judge(
+                        distance,
+                        implicit,
+                        piece,
+                        &bounds,
+                        patch.as_ref(),
+                        widened,
+                        zones,
+                        found,
+                    )
+                };
                 if let Some(outcome) = judge(true) {
                     break Some(outcome);
                 }
@@ -910,8 +924,8 @@ impl Search<'_> {
         let axis = line.axis.index();
         let min_size = self.min_size();
         let surface = self.pair.surface(line.side);
-        let leaf = r.approximation.patch.region();
-        let mut refined: Vec<Approximation> = vec![*r.approximation];
+        let leaf = r.approximation.region();
+        let mut refined: Vec<Approximation> = vec![r.approximation.approximation()];
         let mut open: Vec<(f64, f64, usize, usize)> =
             patch_zones(distance, &refined[0], r.at, (r.rim.t0, r.rim.t1), min_size)
                 .into_iter()
@@ -1045,7 +1059,7 @@ impl Search<'_> {
                     "rim over [{:.6}, {:.6}] on its patch, deviation {:e}: {zones} zones, {} approximations of zones",
                     r.rim.t0,
                     r.rim.t1,
-                    r.approximation.deviation.position.value(),
+                    r.approximation.deviation().position.value(),
                     refined.len() - 1
                 ),
                 Vec::new(),
@@ -1259,7 +1273,7 @@ impl Search<'_> {
             if let Some(approximation) = tree.approximation(i)
                 && (!bounds.is_coarse() || (bottom && !bounds.deviation_exceeds_node()))
             {
-                let (found, its) = self.rim_places(rim_piece, approximation, buffers);
+                let (found, its) = self.rim_places(rim_piece, &approximation.approximation(), buffers);
                 places.extend(found);
                 *reach = larger_exact(*reach, its, "reaches of places, the largest of which holds for all");
                 continue;
@@ -1291,7 +1305,7 @@ pub(super) struct PatchRim<'a> {
     /// The side of the piece of the leaf that the rim bounds.
     pub(super) at: SurfaceSide,
     /// The approximation of P over the piece of the leaf.
-    pub(super) approximation: &'a Approximation,
+    pub(super) approximation: &'a KeptApproximation,
 }
 
 /// How many times a zone of a rim that its patch leaves undecided (f not proven monotone over it) and that the
@@ -2011,7 +2025,10 @@ mod tests {
                 .expect("a parameter line");
             let distance = self.plane.implicit().expect("a plane is implicit");
             let (f, bend) = distance_along(&curve, distance);
-            let approximation = self.blend.approximate(self.piece).expect("a blend has Taylor patches");
+            let approximation = self
+                .blend
+                .kept_approximation(self.piece)
+                .expect("a blend has Taylor patches");
             let patched = PatchRim {
                 rim,
                 at,

@@ -147,7 +147,9 @@ mod singularity_tests;
 pub mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
-pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
+pub use approximation::{
+    Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds, KeptApproximation,
+};
 pub use bernstein::{PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment, UNIFORM_CUBIC_BEZIER_WEIGHTS};
 pub use blend::{
     BallCurve, BallSize, BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law,
