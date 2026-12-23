@@ -682,7 +682,7 @@ pub(crate) fn regenerated_copy(
     let mut nested = ctx.copying(&feature, state, creator);
     feature.regenerate(&mut nested)?;
     nested.finish()?;
-    Ok(nested.into_parts().0)
+    Ok(nested.into_parts().state)
 }
 
 /// Whether `error` says that a feature has no effect: its tools and the bodies of its scope do not meet (an addition

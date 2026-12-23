@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pm_arena::ID_REBUILD_THRESHOLD;
+use pm_cache::Scope;
 use pm_errors::{Bug, BugPayload};
 use pm_expression::{VariableTable, VariableValues};
 use pm_naming::{Name, NameBody, NameCounters, Token};
@@ -15,7 +16,7 @@ use crate::drivers::VariableRefusal;
 use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, FeatureWarning, OperationKind};
 use crate::feature::Feature;
 use crate::reference::{FeaturesReference, Resolution};
-use crate::regeneration::Regeneration;
+use crate::regeneration::{Regenerated, Regeneration};
 use crate::state::State;
 
 /// The features `feature(0)` … `feature(count − 1)` that change with the values of their drivers and dimensions under
@@ -738,9 +739,12 @@ impl Part {
         let mut input = self.start(from).clone();
         let mut inputs = self.inputs_before(from);
         self.drop_cache(from);
+        let mut kept = None;
         for at in from..self.rollback {
-            let (state, resolutions) = self.run(at, &input, &inputs)?;
-            self.refresh(at, &input, &resolutions);
+            let run = self.run(at, &input, &inputs, kept.as_ref())?;
+            let state = run.state;
+            kept = run.kept;
+            self.refresh(at, &input, &run.resolutions);
             Arc::make_mut(&mut self.states)[at] = Some(state.clone());
             inputs.push(std::mem::replace(&mut input, state));
         }
@@ -759,8 +763,11 @@ impl Part {
     pub fn preview(&self, from: usize) -> Result<State, FeatureFailure> {
         let mut input = self.start(from).clone();
         let mut inputs = self.inputs_before(from);
+        let mut kept = None;
         for at in from..self.rollback {
-            let state = self.run(at, &input, &inputs)?.0;
+            let run = self.run(at, &input, &inputs, kept.as_ref())?;
+            let state = run.state;
+            kept = run.kept;
             inputs.push(std::mem::replace(&mut input, state));
         }
         Ok(input)
@@ -877,16 +884,22 @@ impl Part {
     }
 
     /// Runs `features[at]` on `input` inside the boundary and the trace (see [`Part::regenerate`]); `inputs` are the
-    /// inputs of the features before it, in their order.
+    /// inputs of the features before it, in their order, and `kept` is what the feature run before it kept, none for
+    /// the first one ([`Regeneration::following`]).
     fn run(
         &self,
         at: usize,
         input: &State,
         inputs: &[State],
-    ) -> Result<(State, Vec<Option<Resolution>>), FeatureFailure> {
+        kept: Option<&Arc<Scope>>,
+    ) -> Result<Regenerated, FeatureFailure> {
         let feature = &self.features[at];
         if feature.is_suppressed() {
-            return Ok((input.clone(), vec![None; feature.references().len()]));
+            return Ok(Regenerated {
+                state: input.clone(),
+                resolutions: vec![None; feature.references().len()],
+                kept: kept.cloned(),
+            });
         }
         let operation = Cell::new(None);
         let level = if self.trace_sink.is_some() {
@@ -897,7 +910,8 @@ impl Part {
         let (outcome, record) = Trace::record(level, feature.name().to_text(), self.clock, || {
             Trace::span(Span::Feature, Module::Features, || {
                 Bug::guard(|| {
-                    let mut ctx = Regeneration::new(feature, input, &self.features[..at], inputs, &operation);
+                    let mut ctx = Regeneration::new(feature, input, &self.features[..at], inputs, &operation)
+                        .following(kept.map(Arc::as_ref));
                     feature.regenerate(&mut ctx)?;
                     ctx.finish()?;
                     Ok(ctx.into_parts())

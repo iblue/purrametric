@@ -4183,7 +4183,7 @@ fn faces_on_shared_surfaces_intersected_in_a_scope_answer_as_outside_it_and_keep
     let hints = Hints::default();
     let outside = world.face(*a).intersect(world.face(*b), &hints);
     assert!(world.scope().is_none());
-    world.begin_scope();
+    world.begin_scope(None);
     let kept = || {
         world
             .scope()
@@ -4195,6 +4195,33 @@ fn faces_on_shared_surfaces_intersected_in_a_scope_answer_as_outside_it_and_keep
     assert_eq!(kept(), 1, "the surfaces were asked once");
     world.end_scope();
     assert!(world.scope().is_none());
+}
+
+#[test]
+fn an_edge_meets_a_surface_in_a_scope_and_in_the_one_after_it_as_outside() {
+    // The contact curve of a round lies on the round and pierces a plane across it.
+    let mut world = World::new();
+    let (contact, _) = top_and_round(&mut world);
+    let across = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("a frame")));
+    let round = world.edge(contact).faces().find(|f| !f.surface().is_analytic());
+    let round = round.expect("the round is a blend");
+    let surfaces = [
+        (across, rect(-10.0, -10.0, 10.0, 10.0)),
+        (round.surface().clone(), round.uv_box()),
+    ];
+    let ask = |world: &World| {
+        surfaces.each_ref().map(|(surface, uv)| {
+            let edge = world.edge(contact);
+            edge.intersect_surface(surface, edge.t0(), edge.t1(), *uv, edge.tolerance())
+        })
+    };
+    let outside = ask(&world);
+    assert!(outside.iter().all(Result::is_ok), "{outside:?}");
+    world.begin_scope(None);
+    assert_eq!((ask(&world), ask(&world)), (outside.clone(), outside.clone()));
+    let ended = world.end_scope();
+    world.begin_scope(ended.as_deref());
+    assert_eq!(ask(&world), outside);
 }
 
 /// Checks that `found` is the contact curve of the round of [`top_and_round`] with its top over [lo, hi]: the circle

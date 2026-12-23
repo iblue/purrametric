@@ -3,9 +3,11 @@
 
 use std::cell::Cell;
 use std::ops::Range;
+use std::sync::Arc;
 
 use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
+use pm_cache::Scope;
 use pm_errors::{Bug, BugKind};
 use pm_face_algorithms::SelfContact;
 use pm_naming::{EntityKind, Name, Reference, Token};
@@ -54,6 +56,17 @@ pub struct Regeneration<'a> {
     kept: Option<Vec<BodyId>>,
 }
 
+/// What a feature leaves when it is done ([`Regeneration::into_parts`]).
+pub(crate) struct Regenerated {
+    /// The state after the feature.
+    pub(crate) state: State,
+    /// Per reference of the feature what it resolved to, none where it was not asked for.
+    pub(crate) resolutions: Vec<Option<Resolution>>,
+    /// The scope of the feature, for the feature run after it ([`Regeneration::following`]); none for a context that
+    /// works in the scope of another one.
+    pub(crate) kept: Option<Arc<Scope>>,
+}
+
 impl<'a> Regeneration<'a> {
     /// The context of `feature` on `input`; `earlier` are the features before it in the part, which a pattern or a
     /// mirror of features regenerates again, and `inputs` the states they were regenerated on, in their order, from
@@ -79,9 +92,24 @@ impl<'a> Regeneration<'a> {
         let mut ctx = Regeneration::with_creator(feature, input, earlier, inputs, operation, creator);
         // What the operations of the feature keep while they run, as the answers of the intersections that the
         // second boolean asks again; dropped with the feature.
-        ctx.state.world_mut().begin_scope();
+        ctx.state.world_mut().begin_scope(None);
         ctx.owns_scope = true;
         ctx
+    }
+
+    /// This context with a scope that starts with what the feature before it kept in the scope `before`
+    /// ([`pm_cache::Scope::after`]): the features of a part work on the bodies the ones before them left, and ask much
+    /// of the same.
+    ///
+    /// # Preconditions
+    /// The context began its scope and has not used it yet.
+    pub(crate) fn following(mut self, before: Option<&Scope>) -> Regeneration<'a> {
+        assert!(
+            self.owns_scope,
+            "only the context of a feature of its own begins a scope"
+        );
+        self.state.world_mut().begin_scope(before);
+        self
     }
 
     /// The context of `feature`, a seed feature of the feature of this context (a pattern or a mirror), on `input`,
@@ -177,7 +205,7 @@ impl<'a> Regeneration<'a> {
             .kept
             .take()
             .expect("a context keeps tools only where it was made to build them");
-        (self.into_parts().0, kept)
+        (self.into_parts().state, kept)
     }
 
     /// Records what the feature has to say about its result.
@@ -409,13 +437,18 @@ impl<'a> Regeneration<'a> {
         Ok(())
     }
 
-    /// The state and the resolutions, when the feature is done; the scope of the feature ends with it, if this context
-    /// began it.
-    pub(crate) fn into_parts(mut self) -> (State, Vec<Option<Resolution>>) {
-        if self.owns_scope {
-            self.state.world_mut().end_scope();
+    /// What the feature leaves when it is done; its scope ends with it, if this context began it.
+    pub(crate) fn into_parts(mut self) -> Regenerated {
+        let kept = if self.owns_scope {
+            self.state.world_mut().end_scope()
+        } else {
+            None
+        };
+        Regenerated {
+            state: self.state,
+            resolutions: self.resolutions,
+            kept,
         }
-        (self.state, self.resolutions)
     }
 
     /// The full check of one body of the result after the input ([`AnalysisWorld::deep_check_since`]).

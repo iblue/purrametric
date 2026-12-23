@@ -23,7 +23,7 @@
 //! The algorithms get tolerances as parameters. They decide with them (crossing, touching or overlapping) but remember
 //! nothing; the callers record the decision in the topology and ask every question only once. Where an operation asks
 //! the same question of surfaces twice, as the second boolean of a feature asks the pairs of faces the first one asked,
-//! it keeps the answers for its own time ([`IntersectionAnswers`]).
+//! it keeps the answers for its own time and that of the operation after it ([`IntersectionAnswers`]).
 //!
 //! # Preconditions
 //!
@@ -95,7 +95,7 @@ mod triangle_mesh;
 mod triangulation;
 
 pub use align::LoopPiece;
-pub use answers::IntersectionAnswers;
+pub use answers::{CurveQuestion, IntersectionAnswers, SharedSurfaces};
 pub use blend_build::{
     BLEND_MARCH_HALVINGS, BlendRidge, ContactContinuation, CurvatureBounds, ExposedSection, FittedCurvatureStrip,
     GeometricAlgorithmsBlendBuild, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
