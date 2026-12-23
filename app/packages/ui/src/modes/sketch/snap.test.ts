@@ -8,7 +8,17 @@ import { type Candidate, chooseCandidate, placementOps } from './dimensions';
 import { MAIN_TURN } from './flat';
 import { gridStep } from './grid';
 import { EMPTY_INDEX, type ScreenCurve, type ScreenIndex, type ScreenSnapPoint } from './screen-index';
-import { FRAME_PLANES, LINE_1, MODEL, MODEL_LOOKUP, SPATIAL_LOOKUP, TEST_LOOKUP } from './sketch.fixture';
+import { lookupSketch } from './sketch-model';
+import {
+  FRAME_PLANES,
+  LINE_1,
+  MODEL,
+  MODEL_LOOKUP,
+  SPATIAL_LOOKUP,
+  TEST_LOOKUP,
+  TEST_OUTSIDE,
+  TEST_SKETCH,
+} from './sketch.fixture';
 import {
   heldBy,
   hitTest,
@@ -903,6 +913,11 @@ describe('constraintOps', () => {
     expect(constraints('horizontal', [LINE_1, 4])).toEqual([{ type: 'horizontalLine', line: ref(4) }]);
   });
 
+  it('aligns only lines and points, and passes over nothing it was given', () => {
+    expect(constraints('vertical', [LINE_1, 6])).toEqual([]);
+    expect(constraints('vertical', [1, 3, 6])).toEqual([]);
+  });
+
   it('offers relations of two lines only for two lines', () => {
     expect(constraints('parallel', [LINE_1, 4])).toEqual([
       { type: 'parallel', lineA: { type: 'name', name: LINE_1 }, lineB: { type: 'name', name: 4 } },
@@ -1009,6 +1024,11 @@ function withModel(kind: ConstraintKind, selection: readonly number[]) {
   return constraintOps(kind, selection, MODEL_LOOKUP).map((op) => (op.type === 'addConstraint' ? op.constraint : op));
 }
 
+/** The derivation of an object of the test sketch whose point 3 and line 1000 were taken from the model. */
+function derived({ name }: { readonly name: NameId }) {
+  return name === 3 || name === LINE_1 ? { derivation: 90 } : {};
+}
+
 describe('constraintOps with the model before the sketch', () => {
   it('relates the sketch to vertices and edges by what they become in it', () => {
     expect(withModel('tangent', [LINE_1, MODEL.circle])).toEqual([
@@ -1094,6 +1114,46 @@ describe('constraintOps with the model before the sketch', () => {
     ]) {
       expect(withModel('pierce', selection)).toEqual([]);
     }
+  });
+
+  it('makes a point coincident with the centre of a circular edge, which stays, whatever is chosen first', () => {
+    const joined = [
+      { type: 'mergePoints', keep: { type: 'pointOf', curve: MODEL.circle, role: 'center' }, remove: ref(3) },
+    ];
+    expect(withModel('coincident', [3, MODEL.circle])).toEqual(joined);
+    expect(withModel('coincident', [MODEL.circle, 3])).toEqual(joined);
+    expect(withModel('coincident', [3, 5, MODEL.circle])).toEqual([]);
+    expect(withModel('coincident', [MODEL.vertex, MODEL.circle])).toEqual([]);
+    expect(withModel('coincident', [3, MODEL.line])).toEqual([]);
+  });
+
+  it('constrains nothing that cannot move alone: the model, what the sketch took from it and the origin', () => {
+    const taken = lookupSketch(
+      {
+        ...TEST_SKETCH,
+        points: TEST_SKETCH.points.map((held) => ({ ...held, ...derived(held) })),
+        entities: TEST_SKETCH.entities.map((held) => ({ ...held, ...derived(held) })),
+      },
+      TEST_OUTSIDE,
+    );
+    const [origin, point, line] = [TEST_SKETCH.origin, 3, LINE_1];
+    for (const selection of [
+      [origin, MODEL.line],
+      [origin, MODEL.circle],
+      [origin, MODEL.spline],
+      [origin, point],
+      [point, line],
+      [point, MODEL.line],
+      [line],
+      [point],
+    ]) {
+      expect(CONSTRAINT_KINDS.filter((kind) => constraintOps(kind, selection, taken).length > 0)).toEqual([]);
+    }
+    // A point that can move takes them all as fixed.
+    expect(constraintOps('pointOnCurve', [5, line], taken)).toHaveLength(1);
+    expect(constraintOps('coincident', [5, point], taken)).toEqual([
+      { type: 'mergePoints', keep: ref(point), remove: ref(5) },
+    ]);
   });
 
   it('constrains nothing outside the sketch alone, which is fixed', () => {

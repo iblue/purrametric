@@ -3,7 +3,8 @@
 // a point, so that e.g. a circle whose centre is made coincident with the origin is built on the origin. Objects of the
 // model before the sketch count by what they become in it (a vertex or a point of an earlier sketch a point, an edge a
 // line or a curve with a radius); an operation names them, and the kernel takes their reference geometry into the
-// sketch. A constraint involves at least one object of the sketch, since geometry from outside is fixed.
+// sketch. A constraint involves at least one object that can move: not the model, what the sketch took from it, or the
+// origin alone, between which a constraint holds or not whatever the solver does.
 import type { NameId } from '@purrametric/protocol';
 import { named, type Op, type ViewObject } from '@purrametric/store';
 
@@ -89,13 +90,25 @@ interface Parts {
    * The curves the sketch has as they are (fixed curves), of the sketch or outside it (see `takenAsFixedCurve`): they
    * take a point on them and, with two ends, a point in their middle.
    */
-  readonly fixed: readonly NameId[];
+  readonly fixedCurves: readonly NameId[];
   /** The planes that take points and lines on them (see `isPlane`). */
   readonly planes: readonly NameId[];
   /** Whether the selection holds anything else (constraints, point entities, faces of the model that are no plane). */
   readonly other: boolean;
-  /** The objects of the selection that lie outside the sketch, in the model before it. */
-  readonly outside: ReadonlySet<NameId>;
+  /** The objects of the selection that cannot move (see `isFixed`). */
+  readonly fixed: ReadonlySet<NameId>;
+}
+
+/**
+ * Whether the solver cannot move an object: one of the model before the sketch, a point or an entity the sketch took from
+ * it, which follows it, and the origin.
+ *
+ * # Cost
+ * O(1).
+ */
+function isFixed(name: NameId, lookup: SketchLookup): boolean {
+  const held = lookup.point(name) ?? lookup.entity(name);
+  return name === lookup.origin || lookup.outside(name) !== null || (held !== null && held.derivation !== null);
 }
 
 function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
@@ -103,16 +116,16 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
   const lines: NameId[] = [];
   const rounds: NameId[] = [];
   const pointOnly: NameId[] = [];
-  const fixed: NameId[] = [];
+  const fixedCurves: NameId[] = [];
   const planes: NameId[] = [];
-  const outside = new Set<NameId>();
+  const fixed = new Set<NameId>();
   let other = false;
   for (const name of selection) {
     const geometry = lookup.entity(name)?.geometry;
     const object = lookup.outside(name);
     const kind = object === null ? null : outsideKind(object);
-    if (object !== null) {
-      outside.add(name);
+    if (isFixed(name, lookup)) {
+      fixed.add(name);
     }
     if (isPlane(name, lookup)) {
       planes.push(name);
@@ -123,23 +136,23 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
     } else if ((geometry && isRound(geometry)) || kind === 'round') {
       rounds.push(name);
     } else if (geometry?.type === 'fixedCurve' || (object !== null && takenAsFixedCurve(object, lookup))) {
-      fixed.push(name);
+      fixedCurves.push(name);
     } else if ((geometry && isElliptical(geometry)) || kind === 'ellipse') {
       pointOnly.push(name);
     } else {
       other = true;
     }
   }
-  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, fixed, planes, other, outside };
+  return { points, lines, rounds, curves: [...lines, ...rounds], pointOnly, fixedCurves, planes, other, fixed };
 }
 
 /**
- * The operations of a kind on a selection, or none if the selection does not allow the kind, or holds only objects
- * outside the sketch:
+ * The operations of a kind on a selection, or none if the selection does not allow the kind, or holds only objects that
+ * cannot move (see `isFixed`):
  *
- * - coincident: two or more points, which become one (the point that cannot move, i.e. a point outside the sketch or
- *   the origin, stays, else the first point); or a point and a circle or arc, whose centre becomes the point;
- * - horizontal, vertical: one or more lines of the sketch (each), or two or more points, all level with one of them
+ * - coincident: two or more points, which become one (the point that cannot move stays, else the first point); or a point
+ *   and a circle or an arc, of the sketch or outside it, whose centre and the point become one;
+ * - horizontal, vertical: one or more lines that can move (each), or two or more points, all level with one of them
  *   (e.g. a point and the origin: the point on an axis);
  * - parallel, collinear, equal length: two or more lines, each related to one of them;
  * - perpendicular: two lines; or an open spline through points with the line or the spline through points it ends on
@@ -153,16 +166,16 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  *   and G2 includes tangency, so the user picks one level;
  * - equal radius, concentric: two or more circles or arcs, each related to one of them;
  * - point on curve: one or more points and a curve, an ellipse or a fixed curve among them, of the sketch or outside
- *   it, each point on the curve;
+ *   it, each point on the curve, where the curve or every point can move;
  * - pierce: a point of the sketch and one curve outside it of any kind (an edge, a curve of an earlier sketch, a
  *   construction curve), which becomes the point where the curve pierces the plane of the sketch (the kernel takes the
  *   nearest, and refuses a curve that pierces it nowhere);
  * - midpoint: a point and a curve that can have a middle, where it halves its length (see `hasMiddle`): a line, an arc
  *   or a fixed curve with two ends;
  * - symmetric: two points and a line, the points mirror images of each other at the straight line through it;
- * - on plane: one or more points and lines of the sketch, not the origin, which is fixed, and one plane (a plane of the
- *   frame of a 3D sketch, a construction plane or a planar face of the model), each point and line on it;
- * - fix: one or more points of the sketch (each), not the origin, which is fixed.
+ * - on plane: one or more points and lines that can move, and one plane (a plane of the frame of a 3D sketch, a
+ *   construction plane or a planar face of the model), each point and line on it;
+ * - fix: one or more points that can move (each).
  *
  * A kind that relates more than two objects relates each to the same one, the pivot (see `pivotPairs`), so that `n`
  * objects take `n − 1` constraints: the fewest that make them all alike, and none of them redundant. A constraint the
@@ -172,7 +185,7 @@ function parts(selection: readonly NameId[], lookup: SketchLookup): Parts {
  * O(selection · (constraints + derivations + entities + points)).
  */
 export function constraintOps(kind: ConstraintKind, selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
-  if (selection.every((name) => lookup.outside(name) !== null)) {
+  if (selection.every((name) => isFixed(name, lookup))) {
     return [];
   }
   if (kind === 'coincident') {
@@ -356,23 +369,24 @@ function atSplineEnd(kind: Direction, selection: readonly NameId[], lookup: Sket
 }
 
 /**
- * The points of a coincidence: two or more points, which all become the pivot, or a point and the centre of a circle or
- * arc.
+ * The operations of a coincidence: of two or more points, which all become the pivot, or of a point and the centre of a
+ * circle or an arc.
  */
 function coincidence(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
-  const { points, rounds, other } = parts(selection, lookup);
-  if (other) {
-    return [];
-  }
+  const { points, rounds, fixed } = parts(selection, lookup);
   const [point] = points;
   const [round] = rounds;
+  if (selection.length === 2 && point !== undefined && round !== undefined && lookup.outside(round) !== null) {
+    // The centre of a curve of the model is a point the kernel takes into the sketch, which has no name before.
+    return fixed.has(point)
+      ? []
+      : [{ type: 'mergePoints', keep: { type: 'pointOf', curve: round, role: 'center' }, remove: named(point) }];
+  }
   const geometry = round === undefined ? undefined : lookup.entity(round)?.geometry;
   const centre = geometry?.type === 'circle' || geometry?.type === 'arc' ? geometry.center : undefined;
   const merged =
-    rounds.length === 0
-      ? points.length === selection.length
-        ? points
-        : []
+    points.length === selection.length
+      ? points
       : selection.length === 2 && point !== undefined && centre !== undefined && centre !== point
         ? [point, centre]
         : [];
@@ -386,7 +400,7 @@ function coincidence(selection: readonly NameId[], lookup: SketchLookup): readon
 
 /** The operation that puts a point of the sketch on the point where a curve outside it pierces the plane of the sketch. */
 function piercing(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
-  const point = selection.find((name) => lookup.point(name) !== null && name !== lookup.origin);
+  const point = selection.find((name) => lookup.point(name) !== null && !isFixed(name, lookup));
   // An edge or a curve of an earlier sketch with a curve, or a construction curve.
   const curve = selection.find((name) => {
     const object = lookup.outside(name);
@@ -406,17 +420,17 @@ interface PivotPair {
 }
 
 /**
- * The pairs that relate two or more objects to one of them, the pivot: the object that cannot move (outside the sketch,
- * or the origin) if there is one, else the first. Two such objects cannot both be related, as nothing moves either to
+ * The pairs that relate two or more objects to one of them, the pivot: the object that cannot move (see `isFixed`) if
+ * there is one, else the first. Two such objects cannot both be related, as nothing moves either to
  * meet the other, so a selection with more than one gives no pairs; so does one with fewer than two objects.
  *
  * # Cost
  * O(names).
  */
 function pivotPairs(names: readonly NameId[], lookup: SketchLookup): readonly PivotPair[] {
-  const held = names.filter((name) => name === lookup.origin || lookup.outside(name) !== null);
+  const fixed = names.filter((name) => isFixed(name, lookup));
   const [first] = names;
-  const pivot = held.length === 0 ? first : held.length === 1 ? held[0] : undefined;
+  const pivot = fixed.length === 0 ? first : fixed.length === 1 ? fixed[0] : undefined;
   if (names.length < 2 || pivot === undefined) {
     return [];
   }
@@ -449,14 +463,14 @@ function conditions(
   selection: readonly NameId[],
   lookup: SketchLookup,
 ): readonly OpConstraint[] {
-  const { points, lines, rounds, curves, pointOnly, fixed, planes, other, outside } = parts(selection, lookup);
+  const { points, lines, rounds, curves, pointOnly, fixedCurves, planes, other, fixed } = parts(selection, lookup);
   // An ellipse takes a point and nothing else, a fixed curve also a point in its middle, a plane points and lines on
   // it.
   if (
     other ||
     selection.length === 0 ||
     (pointOnly.length > 0 && kind !== 'pointOnCurve') ||
-    (fixed.length > 0 && kind !== 'pointOnCurve' && kind !== 'midpoint') ||
+    (fixedCurves.length > 0 && kind !== 'pointOnCurve' && kind !== 'midpoint') ||
     (planes.length > 0 && kind !== 'onPlane')
   ) {
     return [];
@@ -469,7 +483,7 @@ function conditions(
     case 'horizontal':
     case 'vertical':
     case 'depth':
-      return lines.some((line) => outside.has(line)) ? [] : alignment(kind, points, lines, pairsOf);
+      return rounds.length > 0 || lines.some((line) => fixed.has(line)) ? [] : alignment(kind, points, lines, pairsOf);
     case 'parallel':
     case 'collinear':
     case 'equalLength':
@@ -492,18 +506,18 @@ function conditions(
     case 'concentric':
       return pairsOf(rounds).map(([a, b]) => ({ type: kind, a: named(a), b: named(b) }));
     case 'pointOnCurve': {
-      const onto = [...curves, ...pointOnly, ...fixed];
+      const onto = [...curves, ...pointOnly, ...fixedCurves];
       const [curve] = onto;
-      // Each constraint involves an object of the sketch: the curve, or every point.
+      // Each constraint involves an object that can move: the curve, or every point.
       return points.length > 0 &&
         onto.length === 1 &&
         curve !== undefined &&
-        (!outside.has(curve) || points.every((on) => !outside.has(on)))
+        (!fixed.has(curve) || points.every((on) => !fixed.has(on)))
         ? points.map((on) => ({ type: 'pointOnCurve', point: named(on), curve: named(curve) }))
         : [];
     }
     case 'midpoint': {
-      const [curve] = [...curves, ...fixed];
+      const [curve] = [...curves, ...fixedCurves];
       return points.length === 1 &&
         selection.length === 2 &&
         point !== undefined &&
@@ -530,7 +544,7 @@ function conditions(
         planes.length === 1 &&
         onto.length > 0 &&
         rounds.length === 0 &&
-        onto.every((name) => !outside.has(name) && name !== lookup.origin)
+        onto.every((name) => !fixed.has(name))
         ? [
             ...points.map((on): OpConstraint => ({ type: 'pointOnPlane', point: named(on), plane: named(plane) })),
             ...lines.map((on): OpConstraint => ({ type: 'lineOnPlane', line: named(on), plane: named(plane) })),
@@ -538,9 +552,7 @@ function conditions(
         : [];
     }
     case 'fix':
-      return points.length === selection.length &&
-        !points.includes(lookup.origin) &&
-        !points.some((held) => outside.has(held))
+      return points.length === selection.length && fixed.size === 0
         ? points.map((held) => ({ type: 'fix', point: named(held) }))
         : [];
   }
