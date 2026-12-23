@@ -7,7 +7,7 @@ use pm_naming::Name;
 use pm_numerics::{Box2, Vec2};
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeRef, FaceRef, LanePos, LoopSpec};
+use pm_topology::{Direction, EdgeRef, FaceRef, LanePos, LoopSpec};
 
 /// What the face algorithms read from a face: the surface and the facing of a created face, and lanes by their place.
 pub(crate) trait FaceSource<'w>: Copy {
@@ -25,6 +25,9 @@ pub(crate) trait FaceSource<'w>: Copy {
 
     /// The edge of a lane.
     fn lane_edge(self, lane: LanePos) -> EdgeRef<'w>;
+
+    /// The direction in which a lane runs along its edge.
+    fn lane_direction(self, lane: LanePos) -> Direction;
 
     /// The curve of a lane in the parameter plane, in the parameter of its edge.
     fn lane_pcurve(self, lane: LanePos) -> &'w PCurve;
@@ -68,6 +71,10 @@ impl<'w> FaceSource<'w> for FaceRef<'w> {
 
     fn lane_edge(self, lane: LanePos) -> EdgeRef<'w> {
         self.lane_at(lane).edge()
+    }
+
+    fn lane_direction(self, lane: LanePos) -> Direction {
+        self.lane_at(lane).direction()
     }
 
     fn lane_pcurve(self, lane: LanePos) -> &'w PCurve {
@@ -130,6 +137,9 @@ impl<'w> FaceSource<'w> for Against<'w> {
         self.plan
             .world()
             .edge(self.plan.loops()[lane.r#loop].lanes[lane.index].edge)
+    }
+    fn lane_direction(self, lane: LanePos) -> Direction {
+        self.plan.loops()[lane.r#loop].lanes[lane.index].direction
     }
     fn lane_pcurve(self, lane: LanePos) -> &'w PCurve {
         &self.plan.loops()[lane.r#loop].lanes[lane.index].pcurve

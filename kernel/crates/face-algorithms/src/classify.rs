@@ -14,10 +14,10 @@ use std::cmp::Ordering;
 
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, Range, Vec2, atan2, classify as classify_value, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, is_tangent_within, larger_exact, parameter_resolution_at,
-    parameter_step,
+    compare_parameters, compare_with_tolerance, equal_exact, is_tangent_within, larger_exact, largest_exact,
+    parameter_resolution_at, parameter_step,
 };
-use pm_topology::LanePos;
+use pm_topology::{Direction, LanePos};
 use pm_trace::{Counter, Module, Trace};
 
 use crate::lanes::LaneIndex;
@@ -102,7 +102,8 @@ pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Opti
 ///
 /// # Cost
 /// O(lanes × shifts by periods) intersections in the parameter plane per path; only where all coarse paths fail, one
-/// Lipschitz bound of the surface and the paths again.
+/// Lipschitz bound of the surface and the paths again ([`spatial_tolerance`]), and only where those fail too, two
+/// points per lane and the paths once more ([`closing_tolerance`]).
 fn side_by_crossings<'w, S: FaceSource<'w>>(
     source: S,
     uv: Vec2,
@@ -128,39 +129,98 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
             }
         })
     };
+    // A path can graze a vertex or a lane within the tolerance though the point is clear of the boundary in space, which
+    // was decided before and stays final: where every path does, the crossings are resolved at finer tolerances.
     let paths = |tol| match index {
         Some(ix) => ix.nearest_first(uv).find_map(|reference| from(reference, tol)),
         None => source.lanes().find_map(|reference| from(reference, tol)),
     };
+    // Finer than the coarse paths: at the same tolerance they are the same paths.
+    let finer = |tol: f64| match compare_parameters(tol, UV_CROSSING_TOL) {
+        Comparison::Less => paths(tol),
+        Comparison::Within | Comparison::Greater => None,
+    };
     paths(UV_CROSSING_TOL)
-        .or_else(|| {
-            // A fixed distance in the parameter plane can cover more than the edge tolerance in space. If every path
-            // grazes a vertex or a lane in that wider band, resolve the crossings at the spatial resolution instead:
-            // a Lipschitz bound L gives |S(p) - S(q)| <= L |p - q|, hence a parameter tolerance of LINEAR_RESOLUTION / L.
-            // The bound is measured only after all coarse paths failed, and the boundary decision in space stays final.
-            let surface = source.surface();
-            let lanes = source.uv_box();
-            let domain = surface.domain(lanes.union(&Box2::from_points([uv]))).range;
-            // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface
-            // that ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond
-            // it, by what the hull of a fitted lane overshoots: the bound over the part in the domain serves the paths
-            // in it. A point beyond the domain is no point of the surface; the bound serves the paths to it where it
-            // lies beyond the box of the lanes by more than the coarse tolerance: the paths meet lanes only in that
-            // box, whose part in the domain the rectangle holds, and none of them ends near a lane.
-            if !domain.contains(uv) && lanes.expanded(UV_CROSSING_TOL).contains(uv) {
-                return None;
-            }
-            let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(domain)?)?;
-            match compare_parameters(tol, 0.0) {
-                Comparison::Less | Comparison::Within => return None,
-                Comparison::Greater => {}
-            }
-            match compare_parameters(tol, UV_CROSSING_TOL) {
-                Comparison::Less => paths(tol),
-                Comparison::Within | Comparison::Greater => None,
-            }
-        })
+        .or_else(|| spatial_tolerance(source, uv).and_then(finer))
+        .or_else(|| finer(closing_tolerance(source, uv)))
         .transpose()
+}
+
+/// The parameter tolerance that covers no more than the linear resolution in space around the boundary of `source` and
+/// `uv`; empty where the surface gives no bound for it. A fixed distance in the parameter plane can cover more than the
+/// edge tolerance in space: a Lipschitz bound L gives |S(p) − S(q)| ≤ L |p − q|, hence [`LINEAR_RESOLUTION`] / L.
+///
+/// # Cost
+/// One Lipschitz bound of the surface over the box of the lanes and `uv`.
+fn spatial_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> Option<f64> {
+    let surface = source.surface();
+    let lanes = source.uv_box();
+    let domain = surface.domain(lanes.union(&Box2::from_points([uv]))).range;
+    // Derivative bounds require a rectangle in the domain, which holds the point being classified. A surface
+    // that ends where a face ends (the tip of a blend at a run-out) may have the box of the lanes reach beyond
+    // it, by what the hull of a fitted lane overshoots: the bound over the part in the domain serves the paths
+    // in it. A point beyond the domain is no point of the surface; the bound serves the paths to it where it
+    // lies beyond the box of the lanes by more than the coarse tolerance: the paths meet lanes only in that
+    // box, whose part in the domain the rectangle holds, and none of them ends near a lane.
+    if !domain.contains(uv) && lanes.expanded(UV_CROSSING_TOL).contains(uv) {
+        return None;
+    }
+    let tol = parameter_step(LINEAR_RESOLUTION, surface.lipschitz(domain)?)?;
+    match compare_parameters(tol, 0.0) {
+        Comparison::Less | Comparison::Within => None,
+        Comparison::Greater => Some(tol),
+    }
+}
+
+/// The finest parameter tolerance at which the loops of `source` are closed: the largest gap in the parameter plane
+/// between the end of a lane and the start of the next one, at least the parameter resolution over the boundary and
+/// `uv`. A path that slips through such a gap crosses the boundary without meeting a lane, but passes within this
+/// tolerance of the end of one, so that a path clean at this tolerance counts every crossing.
+///
+/// A point just beyond a vertex needs it: every path to it from inside the face passes the vertex at a fraction of its
+/// distance from it, the sine of the angle between them, and near a corner between two lanes at a small angle that is
+/// a small fraction for all of them. The point can lie clear of the vertex in space while no path does.
+///
+/// Where the loop jumps along a pole of the surface nothing is open: the path stays in the domain, which ends there.
+///
+/// # Cost
+/// Two evaluations of a curve in the parameter plane per lane.
+fn closing_tolerance<'w, S: FaceSource<'w>>(source: S, uv: Vec2) -> f64 {
+    let surface = source.surface();
+    let (min, max) = {
+        let reach = source.uv_box().union(&Box2::from_points([uv]));
+        (reach.min, reach.max)
+    };
+    let magnitude = largest_exact(
+        [min.x.abs(), min.y.abs(), max.x.abs(), max.y.abs()],
+        0.0,
+        "magnitudes of the coordinates of a box, of which the largest bounds the resolution; a tie changes nothing",
+    );
+    let ends = |lane: LanePos| {
+        let (edge, pcurve) = (source.lane_edge(lane), source.lane_pcurve(lane));
+        let (start, end) = (pcurve.eval(edge.t0()), pcurve.eval(edge.t1()));
+        match source.lane_direction(lane) {
+            Direction::Along => (start, end),
+            Direction::Against => (end, start),
+        }
+    };
+    let gaps = source.lanes().map(|lane| {
+        let next = LanePos {
+            index: (lane.index + 1) % source.lane_count(lane.r#loop),
+            ..lane
+        };
+        let (end, start) = (ends(lane).1, ends(next).0);
+        if surface.is_pole(end, LINEAR_RESOLUTION) {
+            0.0
+        } else {
+            (surface.unrolled(start, end) - end).length()
+        }
+    });
+    largest_exact(
+        gaps,
+        parameter_resolution_at(magnitude),
+        "the gaps of the loops of a face, of which the largest is covered; a tie changes nothing",
+    )
 }
 
 /// The move of the reference point at an attempt, in steps of [`CLASSIFY_RETRY_FRACTION`]: none, then alternately
@@ -223,7 +283,7 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 /// which decided the boundary before: on a cylinder of radius 2 a point 1.3·10⁻⁵ from an edge along u lies
 /// 6.6·10⁻⁶ from its lane. Every path to it ends at the lane, and were that degenerate, no path would decide. The
 /// hit at the end counts if the point lies on the side of the lane the path turned to: then the path crossed it.
-/// The coarse paths use [`UV_CROSSING_TOL`]; if none decides, [`attempt_in`] scales it to the spatial resolution.
+/// The coarse paths use [`UV_CROSSING_TOL`]; if none decides, [`side_by_crossings`] resolves them finer.
 /// The start alike: on a face narrower in
 /// (u, v) than [`UV_CROSSING_TOL`] (a sliver 1.3·10⁻⁵ wide in u on a cylinder of radius 82, 10⁻³ in space) the
 /// middle of the reference lane lies within it of the lane across, and the path leaving away from that lane meets it

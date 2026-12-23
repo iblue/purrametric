@@ -2604,6 +2604,30 @@ fn a_point_just_beyond_a_corner_has_the_same_class_in_every_periodic_copy() {
 }
 
 #[test]
+fn a_point_just_beyond_a_sharp_corner_on_the_line_of_a_side_is_outside() {
+    // A triangle with a corner of about 20° at the origin and a side along y below it. The point on the line of that
+    // side 1.07·10⁻⁵ beyond the corner is clear of its vertex, but every path to it from the other sides passes the
+    // vertex within a third of that, and a path from the side runs along it. The loops are closed exactly, so that at the
+    // resolution of the parameters the paths pass the vertex clearly.
+    let mut world = World::new();
+    let id = polygon_sheet(&mut world, &[&[(0.0, 0.0), (-3.6, -10.0), (0.0, -10.0)]]);
+    let face = world.face(id);
+    let index = LaneIndex::new(face);
+    let beyond = 1.07 * LINEAR_RESOLUTION;
+    // The general case: farther beyond the corner a coarse path is clean.
+    for y in [beyond, 1.0] {
+        let uv = Vec2::new(0.0, y);
+        assert_eq!(face.classify(uv), Containment::Outside, "{y}");
+        assert_eq!(face.classify_with(uv, &index), Containment::Outside, "indexed {y}");
+    }
+    // Within the tolerance of the vertex the point lies on the boundary.
+    assert!(matches!(
+        face.classify(Vec2::new(0.0, 0.9 * LINEAR_RESOLUTION)),
+        Containment::Boundary(..)
+    ));
+}
+
+#[test]
 fn two_faces_are_searched_over_their_ranges_and_the_common_part_of_their_boxes_with_their_tolerance() {
     let mut world = World::new();
     let square =

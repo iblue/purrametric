@@ -105,7 +105,7 @@ pub const CLASSIFY_RETRY_FRACTION: f64 = 0.1;
 /// Most moves of the reference point of the point-in-face test.
 ///
 /// Twice to each side, together at most two tenths from the middle, so still on the lane. A degeneracy shared by
-/// these reference points is tried from another lane, then with crossings resolved at the spatial resolution.
+/// these reference points is tried from another lane, then with crossings resolved finer.
 pub const CLASSIFY_MAX_RETRIES: usize = 4;
 
 /// The tolerance in the parameter plane with which the path of the point-in-face test meets the lanes: the linear
@@ -114,7 +114,8 @@ pub const CLASSIFY_MAX_RETRIES: usize = 4;
 /// It decides only whether a crossing is clean; a path that passes within it of a vertex, touches a lane or runs
 /// along one is retried from another reference point. If every coarse path is degenerate, classification retries
 /// with the spatial resolution divided by a Lipschitz bound of the surface, so a large parameter scale cannot hide
-/// a point clear of the boundary in space. Depends on the linear resolution.
+/// a point clear of the boundary in space, and then with the largest gap between two lanes of a loop, so that a sharp
+/// corner cannot hide a point just beyond it. Depends on the linear resolution.
 pub const UV_CROSSING_TOL: f64 = LINEAR_RESOLUTION;
 
 /// Where a point lies relative to a face.
