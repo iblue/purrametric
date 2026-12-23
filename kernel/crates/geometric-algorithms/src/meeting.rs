@@ -911,11 +911,13 @@ impl LiftedCurve<'_> {
 /// [`LiftedCurve::first_reaching`] describes it; empty where the miss stays off zero over the whole range.
 ///
 /// # Parameters
-/// - `at`: the place of the walk at a parameter, from (u, v) near its foot, which it moves to the foot.
-/// - `near`: (u, v) near the foot of the place at `from`.
+/// - `at`: the place of the walk at a parameter, from the parameters near its foot, which it moves to the foot: (u, v)
+///   on a surface, the parameter of a curve.
+/// - `near`: the parameters near the foot of the place at `from`.
 ///
 /// # Preconditions
-/// `from` and `to` are finite, `tol` > 0, and `at` gives a place at every parameter between them or an error.
+/// `from` and `to` are finite, `tol` > 0, and `at` gives a place at every parameter between them or an error. The
+/// speed of a place bounds how fast its miss changes.
 ///
 /// # Errors
 /// The errors of `at`; [`SolveError::Singular`] where the speed of a place off zero is zero, or a step is shorter
@@ -924,12 +926,12 @@ impl LiftedCurve<'_> {
 /// # Cost
 /// One call of `at` per step and per step of a root search; the number of steps as [`LiftedCurve::first_reaching`]
 /// gives it. No allocation.
-fn first_place(
-    at: &impl Fn(f64, &mut Vec2) -> Result<Walked, SolveError>,
+pub(crate) fn first_place<F: Copy>(
+    at: &impl Fn(f64, &mut F) -> Result<Walked<F>, SolveError>,
     (from, to): (f64, f64),
-    near: Vec2,
+    near: F,
     tol: f64,
-) -> Result<Option<Walked>, SolveError> {
+) -> Result<Option<Walked<F>>, SolveError> {
     let ahead = compare_exact(
         to,
         from,
@@ -943,12 +945,12 @@ fn first_place(
         Ordering::Equal | Ordering::Greater => 1.0,
     };
     // The rate at which a place leaves the distance in the direction of the walk: below zero where it nears it.
-    let leaving = |place: &Walked| match ahead {
+    let leaving = |place: &Walked<F>| match ahead {
         Ordering::Greater => sense * place.rate,
         Ordering::Less | Ordering::Equal => -sense * place.rate,
     };
     // The place nearest the distance in the zone within the tolerance the walk is in.
-    let mut nearest: Option<Walked> = None;
+    let mut nearest: Option<Walked<F>> = None;
     // Of the step before: how much the rate of the miss changed per parameter over it, and its length.
     let mut before: Option<(f64, f64)> = None;
     loop {
@@ -1023,7 +1025,7 @@ fn first_place(
             Ordering::Greater => (here, there),
             Ordering::Less | Ordering::Equal => (there, here),
         };
-        let crossing = |(lo, hi): (Walked, Walked)| -> Result<Walked, SolveError> {
+        let crossing = |(lo, hi): (Walked<F>, Walked<F>)| -> Result<Walked<F>, SolveError> {
             root_between(at, (lo, hi), foot, |w| (w.miss, w.rate), CORRECTOR_TARGET)
         };
         if Roots::brackets(here.miss, there.miss) {
@@ -1064,8 +1066,8 @@ fn first_place(
 /// quantity of a place and its rate of change per parameter, by [`Roots::find_in_from`] to `target`.
 ///
 /// # Parameters
-/// - `at`: the place of the walk at a parameter, from (u, v) near its foot, which it moves to the foot.
-/// - `foot`: (u, v) near the feet of the places between `lo` and `hi`.
+/// - `at`: the place of the walk at a parameter, from the parameters near its foot, which it moves to the foot.
+/// - `foot`: the parameters near the feet of the places between `lo` and `hi`.
 ///
 /// # Preconditions
 /// `lo` lies before `hi` in the parameter, and `value` has strictly opposite signs at them; `target` ≥ 0.
@@ -1076,13 +1078,13 @@ fn first_place(
 ///
 /// # Cost
 /// A place per step of the root search, one more where its last evaluation is not the root. No allocation.
-fn root_between(
-    at: &impl Fn(f64, &mut Vec2) -> Result<Walked, SolveError>,
-    (lo, hi): (Walked, Walked),
-    foot: Vec2,
-    value: impl Fn(&Walked) -> (f64, f64),
+fn root_between<F: Copy>(
+    at: &impl Fn(f64, &mut F) -> Result<Walked<F>, SolveError>,
+    (lo, hi): (Walked<F>, Walked<F>),
+    foot: F,
+    value: impl Fn(&Walked<F>) -> (f64, f64),
     target: f64,
-) -> Result<Walked, SolveError> {
+) -> Result<Walked<F>, SolveError> {
     let mut inside = foot;
     let mut found = None;
     let f = |t: f64| match at(t, &mut inside) {
@@ -1112,20 +1114,21 @@ fn root_between(
     }
 }
 
-/// A place of the walk of [`LiftedCurve::first_reaching`]: the parameter, the miss of the distance there, its rate of
-/// change along the curve (the part of the velocity along the normal at the foot), the speed of the lifted curve, its
-/// point and the foot.
+/// A place of a walk ([`first_place`]), of the walk of [`LiftedCurve::first_reaching`] unless the walk says otherwise:
+/// the parameter, the miss of the distance there, its rate of change along the curve (the part of the velocity along
+/// the normal at the foot), the speed of the lifted curve, which bounds that rate, its point and the foot, (u, v) on
+/// the surface the distance is measured from.
 ///
 /// # Cost
-/// 72 bytes, `Copy`.
+/// 72 bytes for a foot on a surface, `Copy`.
 #[derive(Clone, Copy, Debug)]
-struct Walked {
-    t: f64,
-    miss: f64,
-    rate: f64,
-    speed: f64,
-    position: Vec3,
-    foot: Vec2,
+pub(crate) struct Walked<F = Vec2> {
+    pub t: f64,
+    pub miss: f64,
+    pub rate: f64,
+    pub speed: f64,
+    pub position: Vec3,
+    pub foot: F,
 }
 
 impl Walked {
@@ -1137,9 +1140,11 @@ impl Walked {
             foot: self.foot,
         }
     }
+}
 
+impl<F> Walked<F> {
     /// Of this place and `other`, the one whose miss is the smaller; this one where they miss alike.
-    fn nearer(self, other: Walked) -> Walked {
+    fn nearer(self, other: Walked<F>) -> Walked<F> {
         match compare_exact(other.miss.abs(), self.miss.abs(), "misses in the zone, the least wins") {
             Ordering::Less => other,
             Ordering::Equal | Ordering::Greater => self,

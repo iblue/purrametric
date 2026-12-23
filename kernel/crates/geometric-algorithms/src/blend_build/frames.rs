@@ -21,11 +21,11 @@ use pm_geometry::SectionStop;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendDefinition, BlendSupport, BlendSurfaceError, Curve, CurveEval, DomainLimit, PCurve, Sphere, SupportSide,
-    Surface, SurfaceCurve,
+    BlendDefinition, BlendSupport, BlendSurfaceError, Curve, CurveEval, DomainLimit, EdgeChord, PCurve, Sphere,
+    SupportSide, Surface, SurfaceCurve,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, Vec3, classify, compare_with_tolerance, part_bounds, same_parameter,
+    ANGULAR_RESOLUTION, Comparison, Vec3, atan2, classify, compare_with_tolerance, part_bounds, same_parameter,
 };
 
 use crate::GeometricAlgorithmsCurve;
@@ -105,7 +105,8 @@ fn poles_of(sphere: &Sphere) -> [Vec3; 2] {
 /// the size of the section on the side of the centre, lies within the size of the section on the other side from the
 /// other support. Between the edge and the contact point that ball cuts into the other support, at the contact point it
 /// touches it, and beyond it the ball stands clear of it. The size is the largest of the section along the edge, its
-/// offset on each side for a chord: the band of the widest section.
+/// offset on each side for a chord: the band of the widest section. A chord measured from its edge has its band without
+/// a ball ([`in_band_from_edge`]).
 ///
 /// Not measured, and so not in the band, where the other support is a surface without a signed distance in closed form
 /// ([`Surface::implicit`]).
@@ -137,6 +138,9 @@ fn in_band(definition: &BlendDefinition, side: usize, (t0, t1): (f64, f64), poin
             return false;
         }
     }
+    if let Some(chord) = definition.section().edge_chord() {
+        return in_band_from_edge(definition, side, t, point, chord);
+    }
     let other = definition.support_at(1 - side);
     let size = definition.section().max_size();
     let offsets = definition.offset_scale().map(|scale| scale * size);
@@ -159,6 +163,64 @@ fn in_band(definition: &BlendDefinition, side: usize, (t0, t1): (f64, f64), poin
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     }
+}
+
+/// How far beyond the length of its contact point the band of a chord at an angle is taken on the side whose length the
+/// angle gives, in such lengths: twice as far. The length is measured on the tangent planes of the supports at the
+/// edge, and where they bend the contact point lies farther by a part of the length that stays below the length itself
+/// as long as the chord is short against their radii. A band taken too wide costs a frame of its own that was not
+/// needed.
+const ANGLE_BAND: f64 = 2.0;
+
+/// [`in_band`] for the chord `chord` measured from the edge: whether `point`, on the sphere support `side` and with the
+/// foot `t` on the edge, lies within the length of the contact point of its side from the point of the edge there, on
+/// the side to which the support runs from it. The length beside an angle is that between the tangent planes at the
+/// edge ([`EdgeChord::lengths_at`]), widened by [`ANGLE_BAND`]; where the other support has no signed distance in
+/// closed form it is not measured, and where the chord misses the other tangent plane there is no band.
+///
+/// # Cost
+/// O(1): a point of the edge and beside an angle a distance from the other support in closed form.
+fn in_band_from_edge(definition: &BlendDefinition, side: usize, t: f64, point: Vec3, chord: EdgeChord) -> bool {
+    let (BlendSupport::Surface(Surface::Sphere(sphere), normal), BlendSupport::Surface(other, other_side)) =
+        (definition.support_at(side), definition.support_at(1 - side))
+    else {
+        panic!("a chord lies between two surfaces, and the band of a piece is measured on a sphere support");
+    };
+    let tol = ANGULAR_RESOLUTION * sphere.radius();
+    let d = definition.edge().derivatives(t, 1);
+    let (at, Some(tangent), Some(outward)) = (
+        d.at(0),
+        d.at(1).normalized(),
+        (d.at(0) - sphere.frame().origin()).normalized(),
+    ) else {
+        return false;
+    };
+    let towards_centre = outward * (sphere.frame().sigma() * normal.sign());
+    let on = [SupportSide::Left, SupportSide::Right][side];
+    let length = match chord {
+        EdgeChord::Lengths(lengths) => lengths[side],
+        EdgeChord::LengthAngle {
+            side: given, length, ..
+        } if given == on => length,
+        EdgeChord::LengthAngle { .. } => {
+            let Some(implicit) = other.implicit() else {
+                return false;
+            };
+            let beside = implicit.signed_distance(at).1 * other_side.sign();
+            let opening = atan2(towards_centre.cross(beside).length(), towards_centre.dot(beside));
+            match chord.lengths_at(opening) {
+                Some(lengths) => ANGLE_BAND * lengths[side],
+                None => return false,
+            }
+        }
+    };
+    let way = point - at;
+    let runs = on.quarter_turn(towards_centre, tangent);
+    let ahead = match classify(way.dot(runs), tol) {
+        Comparison::Greater | Comparison::Within => true,
+        Comparison::Less => false,
+    };
+    ahead && compare_with_tolerance(way.length(), length, tol) != Comparison::Greater
 }
 
 /// The distance of `p` from `support` towards the side of the centre of a blend on it: the signed distance in closed
