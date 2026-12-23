@@ -1003,7 +1003,9 @@ fn a_round_and_a_chamfer_read_back_from_a_file_record_their_sections() {
         .faces()
         .filter_map(|f| match f.blend() {
             Some(BlendKind::Section(section, None)) => match section.as_ref() {
-                BlendSection::Chamfer(..) => section.constant_offsets().map(|o| (false, o)),
+                BlendSection::Chamfer(..) | BlendSection::EdgeChord(_) => {
+                    section.constant_offsets().map(|o| (false, o))
+                }
                 BlendSection::Ball { .. } => section.constant_size().map(|r| (true, [r, r])),
             },
             _ => None,

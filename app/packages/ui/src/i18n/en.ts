@@ -1985,10 +1985,6 @@ export const en = {
   'error.Parameter.ControlsCoincide': 'Two control points of a set of the fillet lie at the same place.',
   'error.Parameter.LengthNegative': 'The radius at a control point must not be below 0 (it is {n0} mm).',
   'error.Reference.Ambiguous': 'The chosen object cannot be found again reliably. Choose another one.',
-  'error.Parameter.ChamferOpeningVaries':
-    'The angle between the faces changes along {o0}, so one angle gives no even chamfer. Use two offsets or equal offsets.',
-  'error.Parameter.ChamferAngleMissesSupport':
-    'At the opening of {o0} a chord at this angle does not run between the faces. Choose another angle.',
   'error.Parameter.ChamferAngleOutOfRange': 'The angle of the chamfer must lie between 0° and 90°.',
   'error.Parameter.HoleMeasureNotPositive.Diameter': 'The diameter of the hole must be greater than 0 (it is {n0} mm).',
   'error.Parameter.HoleMeasureNotPositive.Depth': 'The depth of the hole must be greater than 0 (it is {n0} mm).',
@@ -2205,6 +2201,8 @@ export const en = {
     'The length of {o0} cannot be measured, so the radius cannot vary along it.',
   'error.Operation.Blend.CannotRunOut':
     'The chamfer cannot run out along {o0}: the faces become tangent there and it would have no depth.',
+  'error.Operation.Blend.AngleMisses':
+    'The faces at {o0} turn by no more than the angle of the chamfer, so its cut meets only one of them. Choose a smaller angle.',
   'error.Operation.Blend.TooSmall': 'The round or chamfer along {o0} becomes smaller than the minimum size.',
   'error.Operation.Blend.ChainConflict': 'Two chains meet at {o0} with different cross sections.',
   'error.Operation.Blend.Consumed':

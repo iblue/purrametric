@@ -2072,10 +2072,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ControlsCoincide': 'Zwei Steuerpunkte eines Satzes der Verrundung liegen an derselben Stelle.',
   'error.Parameter.LengthNegative': 'Der Radius an einem Steuerpunkt darf nicht unter 0 liegen (er ist {n0} mm).',
   'error.Reference.Ambiguous': 'Das gewählte Objekt lässt sich nicht verlässlich wiederfinden. Ein anderes wählen.',
-  'error.Parameter.ChamferOpeningVaries':
-    'Der Winkel zwischen den Flächen ändert sich entlang {o0}, ein Winkel ergibt dort keine gleichmäßige Fase. Zwei Abstände oder gleiche Abstände wählen.',
-  'error.Parameter.ChamferAngleMissesSupport':
-    'Bei der Öffnung von {o0} verläuft eine Sehne dieses Winkels nicht zwischen den Flächen. Einen anderen Winkel wählen.',
   'error.Parameter.ChamferAngleOutOfRange': 'Der Winkel der Fase muss zwischen 0° und 90° liegen.',
   'error.Parameter.HoleMeasureNotPositive.Diameter':
     'Der Durchmesser der Bohrung muss größer als 0 sein (er ist {n0} mm).',
@@ -2308,6 +2304,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Länge von {o0} lässt sich nicht messen, daher kann sich der Radius an ihr entlang nicht ändern.',
   'error.Operation.Blend.CannotRunOut':
     'Die Fase kann entlang {o0} nicht auslaufen: Die Flächen werden dort tangential, und sie hätte keine Tiefe.',
+  'error.Operation.Blend.AngleMisses':
+    'Die Flächen an {o0} knicken höchstens um den Winkel der Fase ab, ihr Schnitt träfe nur eine davon. Einen kleineren Winkel wählen.',
   'error.Operation.Blend.TooSmall': 'Die Verrundung oder Fase entlang {o0} wird kleiner als die Mindestgröße.',
   'error.Operation.Blend.ChainConflict': 'Zwei Ketten treffen bei {o0} mit verschiedenen Querschnitten aufeinander.',
   'error.Operation.Blend.Consumed':

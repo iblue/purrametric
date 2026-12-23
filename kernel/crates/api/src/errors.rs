@@ -604,14 +604,6 @@ impl Coded for ParameterError {
             ParameterError::ChamferAngleOutOfRange { angle } => {
                 data.segment("ChamferAngleOutOfRange").number(*angle);
             }
-            ParameterError::ChamferAngleMissesSupport { edge, opening } => {
-                data.segment("ChamferAngleMissesSupport")
-                    .objects([edge])
-                    .number(*opening);
-            }
-            ParameterError::ChamferOpeningVaries { edge } => {
-                data.segment("ChamferOpeningVaries").objects([edge]);
-            }
             ParameterError::NotPierced { curve } => {
                 data.segment("NotPierced").objects([curve]);
             }
@@ -1312,6 +1304,9 @@ impl Coded for BlendError {
             }
             BlendError::CannotRunOut(..) => {
                 data.segment("CannotRunOut");
+            }
+            BlendError::AngleMisses(..) => {
+                data.segment("AngleMisses");
             }
             BlendError::NoSection(_, stop) => {
                 data.segment(if stop.rejection.is_some() {

@@ -616,18 +616,6 @@ pub enum ParameterError {
         /// The angle, in rad.
         angle: f64,
     },
-    /// Chamfer with an angle: at the opening of this edge the chord does not run between the supports.
-    ChamferAngleMissesSupport {
-        /// The edge.
-        edge: Name,
-        /// The angle between the normals of its faces, in rad.
-        opening: f64,
-    },
-    /// Chamfer with an angle: the opening changes along this edge, so one angle gives no chord of one shape.
-    ChamferOpeningVaries {
-        /// The edge.
-        edge: Name,
-    },
     /// Hole: a measure not above 0 (or not a number).
     HoleMeasureNotPositive {
         /// Which measure.
