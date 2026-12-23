@@ -405,6 +405,7 @@ export const en = {
     'Add a point to a spline where it is clicked: a fit point, or one control point more. The spline keeps its shape.',
   'tip.tool.extend': 'Extend a line or an arc at one end up to another curve.',
   'tip.tool.fillet': 'Round a corner between lines or arcs with a tangent arc.',
+  'tip.tool.chamfer': 'Cut a corner between two lines straight. The distances stay as dimensions.',
   'tip.tool.bridge':
     'Join the ends of two curves by a spline that continues both with a chosen continuity and tension.',
   'tip.tool.mirror': 'Mirror the selected entities at a line. The images follow their originals.',
@@ -455,6 +456,7 @@ export const en = {
   'tool.insertSplinePoint': 'Insert spline point',
   'tool.extend': 'Extend',
   'tool.fillet': 'Sketch Fillet',
+  'tool.chamfer': 'Sketch Chamfer',
   'tool.bridge': 'Bridge',
   'tool.mirror': 'Mirror entities',
 
@@ -467,6 +469,7 @@ export const en = {
   'constraint.curvatureContinuous': 'Curvature continuous (G2)',
   'constraint.g3': 'Continuous in the change of curvature (G3)',
   'constraint.equalLength': 'Equal length',
+  'constraint.equalDistance': 'Equal distance',
   'constraint.equalRadius': 'Equal radius',
   'constraint.pointOnCurve': 'Point on curve',
   'constraint.pierce': 'Pierce',
@@ -1440,6 +1443,8 @@ export const en = {
   'hint.tool.insertSplinePoint': 'Click a spline where to add a point.',
   'hint.tool.fillet':
     'Click a corner where two lines or arcs meet. The original corner stays as a point on both curves.',
+  'hint.tool.chamfer':
+    'Click a corner where two lines meet. The first distance lies on the line nearer to the pointer. The original corner stays as a point on both lines.',
   'hint.tool.extend': 'Click a line or an arc near the end to extend, then the curve to extend it to.',
   'hint.tool.bridge':
     'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',

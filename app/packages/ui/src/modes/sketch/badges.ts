@@ -182,6 +182,7 @@ export function constraintSymbol(constraint: ViewConstraint): BadgeSymbol | null
     case 'lineOnPlane':
       return 'onPlane';
     case 'equalLength':
+    case 'equalDistance':
     case 'equalRadius':
       return 'equal';
     case 'parallel':

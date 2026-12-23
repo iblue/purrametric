@@ -465,6 +465,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
     polygonSides: ui.getState().polygonSides,
     splineDegree: ui.getState().splineDegree,
     filletRadius: ui.getState().filletRadius,
+    chamfer: ui.getState().chamfer,
     bridgeEnds: ui.getState().bridgeEnds,
     mirrorPicks: ui.getState().mirrorPicks,
     lookup: lookupOf(open),

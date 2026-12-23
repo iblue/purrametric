@@ -139,3 +139,96 @@ fn what_cannot_be_mirrored_is_refused_with_its_name() {
     let centre = refused(centre);
     assert!(matches!(centre, RequestError::BadRequest { .. }), "{centre:?}");
 }
+
+#[test]
+fn a_corner_is_chamfered_as_previewed_edited_saved_and_opened() {
+    let sizes = [
+        SketchChamferSpec::Equal { distance: 2.0 },
+        SketchChamferSpec::Distances {
+            first: 2.0,
+            second: 3.0,
+        },
+        SketchChamferSpec::DistanceAngle {
+            distance: 2.0,
+            angle: std::f64::consts::FRAC_PI_4,
+        },
+    ];
+    // The area cut off the rectangle of 20 × 10 at a right-angled corner.
+    for (size, cut) in sizes.into_iter().zip([2.0, 3.0, 2.0]) {
+        let mut ui = Ui::new();
+        let (_, drawn) = rectangle_on_top(&mut ui);
+        let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+            feature: drawn.feature,
+            quality: None,
+        }));
+        let corner = opened
+            .points
+            .iter()
+            .find(|p| p.position == [20.0, 10.0, 0.0])
+            .expect("the corner opposite the origin")
+            .name;
+        let first = opened
+            .entities
+            .iter()
+            .find(|e| matches!(e.geometry, EntitySpec::Line { start, end } if start == corner || end == corner))
+            .expect("a side at the corner")
+            .name;
+        let ops = vec![SketchOp::Chamfer {
+            corner: SketchRef::Name { name: corner },
+            first: SketchRef::Name { name: first },
+            size,
+        }];
+        let (preview, _) = sketch(ui.send(RequestBody::PreviewSketch { ops: ops.clone() }));
+        let (made, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+        assert_eq!(made.created[0].len(), CHAMFER_CREATES);
+        let chamfer = made.created[0][0];
+        assert_eq!(
+            ends_of_line(&made, chamfer),
+            ends_of_line(&preview, preview.created[0][0])
+        );
+        assert_eq!(made.regions.len(), 1);
+        let [a, b] = ends_of_line(&made, chamfer).map(Vec3::from);
+        let legs = (a - Vec3::new(20.0, 10.0, 0.0)).length() * (b - Vec3::new(20.0, 10.0, 0.0)).length();
+        assert!(
+            (legs / 2.0 - cut).abs() < LINEAR_RESOLUTION,
+            "{size:?} cuts off {}",
+            legs / 2.0
+        );
+        // The first distance is a dimension like any other: named last but one.
+        let distance = made.created[0][CHAMFER_CREATES - 2];
+        let (edited, _) = sketch(ui.send(RequestBody::EditSketch {
+            ops: vec![SketchOp::SetExpression {
+                constraint: SketchRef::Name { name: distance },
+                expression: "2 * 2".to_string(),
+            }],
+        }));
+        let [a, _] = ends_of_line(&edited, chamfer).map(Vec3::from);
+        // The rectangle is free, so its corner may have moved as well.
+        let sharp = edited
+            .points
+            .iter()
+            .find(|p| p.name == corner)
+            .expect("the corner stays");
+        assert!((a.dist(Vec3::from(sharp.position)) - 4.0).abs() < LINEAR_RESOLUTION);
+        part(ui.send(RequestBody::FinishSketch { quality: None }));
+        let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+            panic!("a file");
+        };
+        let mut fresh = Ui::new();
+        fresh.send(RequestBody::Hello {
+            version: PROTOCOL_VERSION,
+        });
+        let (reopened, _) = part(fresh.send(RequestBody::OpenPart { content, quality: None }));
+        assert_eq!(reopened.features[0].status, FeatureStatus::Ok);
+        let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+            feature: reopened.features[0].name,
+            quality: None,
+        }));
+        assert_eq!(again.constraints.len(), edited.constraints.len());
+        let equal = again
+            .constraints
+            .iter()
+            .any(|c| matches!(c.constraint, ConstraintSpec::EqualDistance { .. }));
+        assert_eq!(equal, matches!(size, SketchChamferSpec::Equal { .. }));
+    }
+}

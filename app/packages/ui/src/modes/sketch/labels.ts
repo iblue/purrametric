@@ -40,6 +40,7 @@ export function constraintKindKey(constraint: ViewConstraint): MessageKey {
     case 'g3':
     case 'concentric':
     case 'equalLength':
+    case 'equalDistance':
     case 'equalRadius':
     case 'midpoint':
     case 'symmetric':

@@ -29,12 +29,12 @@ use pm_protocol::part::{
     StlAccuracyView, StlDeviationView, StlFormatView,
 };
 use pm_protocol::sketch::{
-    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchOp, SketchPointView,
-    SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
+    ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionPick, EntitySpec, ShapeSpec, SketchChamferSpec, SketchOp,
+    SketchPointView, SketchRef, SketchView, SnapKindView, SnapPointView, SplitPlaceSpec, TurnCopyView, TurnedRef,
 };
 use pm_protocol::variables::{DriverView, NumberKindView};
 use pm_protocol::{Bytes, NameId, NameNode, PROTOCOL_VERSION};
-use pm_sketch::{FILLET_CREATES, SPLIT_PIECES};
+use pm_sketch::{CHAMFER_CREATES, FILLET_CREATES, SPLIT_PIECES};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
 mod assembly;

@@ -7,6 +7,7 @@ import type { ContinuityLevel, NameId, Revived, SketchView } from '@purrametric/
 import { named, type Op, type Ref, type SketchBatch, type SketchPosition, turned } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
+import type { ChamferOptions } from './chamfer-tool';
 import type { DimensionGeometry } from './dimension-geometry';
 import type { Candidate, DimensionDraft, ValuePlace } from './dimensions';
 import type { OutsideCurves } from './guides';
@@ -45,6 +46,7 @@ export type SketchToolId =
   | 'insertSplinePoint'
   | 'extend'
   | 'fillet'
+  | 'chamfer'
   | 'bridge'
   | 'mirror';
 
@@ -183,6 +185,8 @@ export interface ToolContext {
   readonly splineDegree: number;
   /** The radius of the arc the fillet tool rounds a corner with, in mm. */
   readonly filletRadius: number;
+  /** How the chamfer tool measures the chamfer it cuts a corner by. */
+  readonly chamfer: ChamferOptions;
   /** The options of the first and the second end of the bridge the bridge tool makes. */
   readonly bridgeEnds: readonly [BridgeEndOptions, BridgeEndOptions];
   /** What a click of the mirror tool was chosen to pick, or none before the user or the page chose (see `mirrorPicks`). */

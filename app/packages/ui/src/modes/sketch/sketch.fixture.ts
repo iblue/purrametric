@@ -9,6 +9,7 @@
 import type { LaidFacesView, NameId, Revived, SketchView } from '@purrametric/protocol';
 import type { ViewObject } from '@purrametric/store';
 
+import { DEFAULT_CHAMFER } from './chamfer-tool';
 import { NO_OUTSIDE_CURVES } from './guides';
 import { lookupSketch, type SketchLookup } from './sketch-model';
 import {
@@ -236,6 +237,7 @@ export const TOOL_CONTEXT: ToolContext = {
   polygonSides: DEFAULT_POLYGON_SIDES,
   splineDegree: DEFAULT_SPLINE_DEGREE,
   filletRadius: DEFAULT_FILLET_RADIUS,
+  chamfer: DEFAULT_CHAMFER,
   bridgeEnds: [DEFAULT_BRIDGE_END, DEFAULT_BRIDGE_END],
   mirrorPicks: null,
   lookup: TEST_LOOKUP,

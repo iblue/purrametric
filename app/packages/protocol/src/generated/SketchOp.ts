@@ -5,6 +5,7 @@ import type { DerivationKindSpec } from "./DerivationKindSpec";
 import type { EntitySpec } from "./EntitySpec";
 import type { NameId } from "./NameId";
 import type { ShapeSpec } from "./ShapeSpec";
+import type { SketchChamferSpec } from "./SketchChamferSpec";
 import type { SketchRef } from "./SketchRef";
 import type { SplitPlaceSpec } from "./SplitPlaceSpec";
 
@@ -92,7 +93,19 @@ corner: SketchRef,
 /**
  * The radius of the arc, in mm.
  */
-radius: number, } | { "type": "mirror", 
+radius: number, } | { "type": "chamfer", 
+/**
+ * The corner point.
+ */
+corner: SketchRef, 
+/**
+ * The line the first distance lies on.
+ */
+first: SketchRef, 
+/**
+ * How the chamfer is measured.
+ */
+size: SketchChamferSpec, } | { "type": "mirror", 
 /**
  * The entities, at least one.
  */

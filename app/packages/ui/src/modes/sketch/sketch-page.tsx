@@ -19,6 +19,7 @@ import type { ModeConfirmation, ModePageProps } from '../mode';
 import { CONSTRAINT_KINDS } from './constraints';
 import { existingOffsetDraft, OFFSET_PAGE } from './dimensions';
 import { constraintKindKey } from './labels';
+import { ChamferFields } from './chamfer-fields';
 import { MirrorFields } from './mirror-fields';
 import { constrainedNames, lookupSketch, selectedText } from './sketch-model';
 import { SelectedTextFields, TextDraftFields } from './text-section';
@@ -155,6 +156,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
             change={(filletRadius) => ui.setState({ filletRadius })}
           />
         )}
+        {tool === 'chamfer' && <ChamferFields />}
         {tool === 'mirror' && <MirrorFields lookup={lookup} selection={state.selection} />}
         {tool === 'bridge' && (
           <>

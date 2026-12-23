@@ -423,6 +423,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'mehr. Der Spline behält seine Form.',
   'tip.tool.extend': 'Eine Linie oder einen Bogen an einem Ende bis zu einer anderen Kurve verlängern.',
   'tip.tool.fillet': 'Eine Ecke zwischen Linien oder Bögen mit einem tangentialen Bogen abrunden.',
+  'tip.tool.chamfer': 'Eine Ecke zwischen zwei Linien gerade abschneiden. Die Abstände bleiben als Bemaßungen.',
   'tip.tool.bridge':
     'Die Enden zweier Kurven durch einen Spline verbinden, der beide mit gewählter Stetigkeit und Spannung fortsetzt.',
   'tip.tool.mirror': 'Die gewählten Elemente an einer Linie spiegeln. Die Spiegelbilder folgen ihren Originalen.',
@@ -475,6 +476,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.insertSplinePoint': 'Splinepunkt einfügen',
   'tool.extend': 'Verlängern',
   'tool.fillet': 'Skizzenverrundung',
+  'tool.chamfer': 'Skizzenfase',
   'tool.bridge': 'Brückenkurve',
   'tool.mirror': 'Elemente spiegeln',
 
@@ -487,6 +489,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'constraint.curvatureContinuous': 'Krümmungsstetig (G2)',
   'constraint.g3': 'Krümmungsänderungsstetig (G3)',
   'constraint.equalLength': 'Gleich lang',
+  'constraint.equalDistance': 'Gleicher Abstand',
   'constraint.equalRadius': 'Gleicher Radius',
   'constraint.pointOnCurve': 'Punkt auf Kurve',
   'constraint.pierce': 'Durchstoßen',
@@ -1488,6 +1491,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.insertSplinePoint': 'Einen Spline an der Stelle klicken, an der ein Punkt hinzukommt.',
   'hint.tool.fillet':
     'Eine Ecke anklicken, an der zwei Linien oder Bögen zusammentreffen. Die Ecke bleibt als Punkt auf beiden Kurven.',
+  'hint.tool.chamfer':
+    'Eine Ecke anklicken, an der zwei Linien zusammentreffen. Der erste Abstand liegt auf der Linie, die dem Zeiger näher ist. Die Ecke bleibt als Punkt auf beiden Linien.',
   'hint.tool.extend':
     'Eine Linie oder einen Bogen nahe dem Ende klicken, das verlängert wird, dann die Kurve, bis zu der es reichen soll.',
   'hint.tool.bridge':

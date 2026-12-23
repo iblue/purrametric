@@ -48,6 +48,7 @@
 
 mod analysis;
 mod bridge;
+mod chamfer;
 mod constraint;
 mod content;
 mod contours;
@@ -103,6 +104,8 @@ mod regions_tests;
 mod wall_tests;
 
 #[cfg(test)]
+mod chamfer_tests;
+#[cfg(test)]
 mod continuity_tests;
 #[cfg(test)]
 mod control_point_tests;
@@ -138,6 +141,7 @@ mod trim_tests;
 
 pub use analysis::SketchAnalysis;
 pub use bridge::{BridgeContact, BridgeEnd};
+pub use chamfer::{CHAMFER_CREATES, ChamferSize};
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
 pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentFaces, ContentPoint, SketchContent};
 pub use contours::SketchContour;

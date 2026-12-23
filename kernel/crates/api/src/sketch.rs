@@ -30,18 +30,18 @@ use pm_protocol::model::{CurveKind, SketchCurveView, SketchDisplay, SketchDispla
 use pm_protocol::sketch::{
     BridgeContactSpec, BridgeEndSpec, ConstraintSpec, CopyLossView, CurvePoint, DerivationKindSpec, DimensionCandidate,
     DimensionGeometryView, DimensionPick, DimensionView, EntitySpec, FrameView, LaidFaceView, LaidFacesView,
-    LaidRegionView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView, SketchOp,
-    SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView, SnapKindView, SnapPointView,
-    SplineEndsSpec, SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView, TurnView, TurnedRef,
-    UnwrapStageView,
+    LaidRegionView, RegionView, ShapeSpec, SketchChamferSpec, SketchConstraintView, SketchDerivationView,
+    SketchEntityView, SketchOp, SketchPointView, SketchRef as WireRef, SketchSpaceView, SketchView, SnapAxisView,
+    SnapKindView, SnapPointView, SplineEndsSpec, SplitPlaceSpec, StagedFaceView, SurfaceSketchView, TurnCopyView,
+    TurnView, TurnedRef, UnwrapStageView,
 };
 use pm_sketch::{
-    ArcEntity, BridgeContact, BridgeEnd, CircleEntity, Constraint, ControlPointSplineEntity, CopyLoss, CurveOnFaces,
-    Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry, EllipseEntity, EllipticalArcEntity,
-    EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, FramePlane, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace, TextContent, TextEntity,
-    ValueConstraint as V, snap_points,
+    ArcEntity, BridgeContact, BridgeEnd, CHAMFER_CREATES, ChamferSize, CircleEntity, Constraint,
+    ControlPointSplineEntity, CopyLoss, CurveOnFaces, Derivation, DerivationKind, Derived, DerivedKey,
+    DimensionGeometry, EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED,
+    FramePlane, GeometricConstraint as G, InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity,
+    Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SketchSpace, SnapAxis, SnapCurve, SnapKind, SplitPlace,
+    TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -175,6 +175,8 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<O
             | SketchOp::Fillet { corner: r, .. }
             // The sources of a mirror are entities of the sketch, so only its line is taken from outside.
             | SketchOp::Mirror { line: r, .. }
+            // So is the first line of a chamfer.
+            | SketchOp::Chamfer { corner: r, .. }
             | SketchOp::RemoveEntity { entity: r }
             | SketchOp::RemovePoint { point: r }
             | SketchOp::Trim { entity: r, .. }
@@ -445,6 +447,17 @@ impl<'a> Translation<'a> {
             SketchOp::Fillet { corner, radius } => SketchEdit::Fillet {
                 corner: r(corner)?,
                 radius: *radius,
+            },
+            SketchOp::Chamfer { corner, first, size } => SketchEdit::Chamfer {
+                corner: r(corner)?,
+                first: self.reference_within(first, at, ops)?,
+                size: match *size {
+                    SketchChamferSpec::Equal { distance } => ChamferSize::Equal { distance },
+                    SketchChamferSpec::Distances { first, second } => ChamferSize::Distances { first, second },
+                    SketchChamferSpec::DistanceAngle { distance, angle } => {
+                        ChamferSize::DistanceAngle { distance, angle }
+                    }
+                },
             },
             SketchOp::Mirror { entities, line } => {
                 if entities.is_empty() {
@@ -1099,6 +1112,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
             ..
         } => None,
         SketchOp::AddPoint { .. } | SketchOp::AddEntity { .. } | SketchOp::AddConstraint { .. } => Some(1),
+        SketchOp::Chamfer { .. } => Some(CHAMFER_CREATES as u32),
         SketchOp::Fillet { .. } | SketchOp::Mirror { .. } => None,
         SketchOp::AddShape { shape, .. } => {
             let Ok(shape) = shape_of(shape, |_| Ok::<(), Infallible>(()), |_, _| Ok(()));
@@ -1468,6 +1482,12 @@ pub fn constraint_of<R, Q: Clone, X>(
             line_a: r(line_a)?,
             line_b: r(line_b)?,
         }),
+        S::EqualDistance { a, b, c, d } => Constraint::Geometric(G::EqualDistance {
+            a: r(a)?,
+            b: r(b)?,
+            c: r(c)?,
+            d: r(d)?,
+        }),
         S::EqualRadius { a, b } => Constraint::Geometric(G::EqualRadius { a: r(a)?, b: r(b)? }),
         S::Midpoint { point, curve } => Constraint::Geometric(G::Midpoint {
             point: r(point)?,
@@ -1606,6 +1626,12 @@ pub fn constraint_spec<Q, R>(constraint: &Constraint<Q, Q>, mut r: impl FnMut(&Q
             G::EqualLength { line_a, line_b } => S::EqualLength {
                 line_a: r(line_a),
                 line_b: r(line_b),
+            },
+            G::EqualDistance { a, b, c, d } => S::EqualDistance {
+                a: r(a),
+                b: r(b),
+                c: r(c),
+                d: r(d),
             },
             G::EqualRadius { a, b } => S::EqualRadius { a: r(a), b: r(b) },
             G::Midpoint { point, curve } => S::Midpoint {

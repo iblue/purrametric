@@ -114,6 +114,18 @@ pub enum SketchOp {
         /// The radius of the arc, in mm.
         radius: f64,
     },
+    /// Cut the corner of two lines straight. The corner stays on both supporting lines, and the ends of the chamfer are
+    /// held at their distances from it. Creates the line, its end on `first` and its end on the other line, then two
+    /// constraints of the corner on the lines, the first distance, and what holds the second end: that it is as far
+    /// from the corner, the second distance, or the angle.
+    Chamfer {
+        /// The corner point.
+        corner: SketchRef,
+        /// The line the first distance lies on.
+        first: SketchRef,
+        /// How the chamfer is measured.
+        size: SketchChamferSpec,
+    },
     /// Mirror entities of the sketch at a line. Each gets an image of its kind that follows it by constraints (its
     /// points symmetric about the line, the radius of a circle equal) and is an entity of its own otherwise. A point on
     /// the line belongs to the source and to the image and is held on the line; what is its own image or has one already
@@ -220,6 +232,32 @@ pub enum SketchOp {
         derivation: SketchRef,
         /// What it does now, of the same kind as before.
         kind: DerivationKindSpec,
+    },
+}
+
+/// How a chamfer of a sketch is measured from the sharp corner. The first distance is that on the first line.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum SketchChamferSpec {
+    /// The same distance on both lines.
+    Equal {
+        /// The distance in mm.
+        distance: f64,
+    },
+    /// A distance on each line.
+    Distances {
+        /// The distance on the first line in mm.
+        first: f64,
+        /// The distance on the second line in mm.
+        second: f64,
+    },
+    /// A distance on the first line and the angle between it and the chamfer.
+    DistanceAngle {
+        /// The distance in mm.
+        distance: f64,
+        /// The angle in radians, inside the triangle that is cut off.
+        angle: f64,
     },
 }
 
@@ -794,6 +832,17 @@ pub enum ConstraintSpec<R> {
         line_a: R,
         /// The second line.
         line_b: R,
+    },
+    /// Two pairs of points of the same distance: `b` as far from `a` as `d` from `c`.
+    EqualDistance {
+        /// The start of the first distance.
+        a: R,
+        /// The end of the first distance.
+        b: R,
+        /// The start of the second distance.
+        c: R,
+        /// The end of the second distance.
+        d: R,
     },
     /// Circles or arcs of equal radius.
     EqualRadius {

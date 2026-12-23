@@ -436,6 +436,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('insertSplinePoint', 'insertSplinePoint', 'tool.insertSplinePoint', 'tip.tool.insertSplinePoint'),
   toolCommand('extend', 'extend', 'tool.extend', 'tip.tool.extend'),
   toolCommand('fillet', 'sketchFillet', 'tool.fillet', 'tip.tool.fillet'),
+  toolCommand('chamfer', 'sketchChamfer', 'tool.chamfer', 'tip.tool.chamfer'),
   toolCommand('bridge', 'bridge', 'tool.bridge', 'tip.tool.bridge'),
   toolCommand('mirror', 'sketchMirror', 'tool.mirror', 'tip.tool.mirror'),
   command({
@@ -1211,7 +1212,7 @@ export const COMMAND_TAB_PANELS: { readonly [T in CommandTab]: readonly CommandP
       id: 'modify',
       label: 'panel.modify',
       sections: [
-        ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.bridge', 'deleteSelection'],
+        ['tool.trim', 'tool.split', 'tool.extend', 'tool.fillet', 'tool.chamfer', 'tool.bridge', 'deleteSelection'],
         ['tool.mirror'],
         ['showHandles', 'tool.insertSplinePoint', 'raiseSplineDegree', 'convertSpline'],
       ],

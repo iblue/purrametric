@@ -52,7 +52,7 @@ A click on the corner of two lines cuts it by an equal distance, by two distance
 
 ### Errors
 
-`OutOfRange` for a distance or an angle that is not above 0 or not finite, or an angle of half a turn or more; `WrongEntityKind`, `Derived` and `Degenerate` as in the table. No new kinds.
+`OutOfRange` for a distance or an angle that is not above 0 or not finite, or an angle above half a turn; `WrongEntityKind`, `Derived` and `Degenerate` as in the table. No new kinds.
 
 ### Cost
 
@@ -60,9 +60,9 @@ As Sketch Fillet: O(n log n) in the point references to find the partner of an e
 
 ### Data
 
-- `SketchEdit::Chamfer { corner: SketchRef, first: SketchRef, size: ChamferSize }` with `ChamferSize::{ Equal(f64), Distances(f64, f64), DistanceAngle(f64, f64) }`, module `chamfer.rs`. `first` is the line the first number belongs to: the kernel does not guess it. It creates the line, its two ends, then the two `PointOnCurve`, the first dimension and what holds the second end.
+- `SketchEdit::Chamfer { corner: SketchRef, first: SketchRef, size: ChamferSize }` with `ChamferSize::{ Equal, Distances, DistanceAngle }`, module `chamfer.rs`. `first` is the line the first number belongs to: the kernel does not guess it. It creates the line, its two ends, then the two `PointOnCurve`, the first dimension and what holds the second end.
 - `GeometricConstraint::EqualDistance`; `SketchOp::Chamfer`, `ConstraintSpec::EqualDistance`. File: the new constraint, as an optional variant an older kernel refuses.
-- **In the sketcher:** the tool beside Sketch Fillet. The page has the way, its numbers and *Swap the sides*. Over a corner of two lines the kernel previews the chamfer with its dimensions, so that the user sees which number is where; the first line is the one the pointer is nearer to.
+- **In the sketcher:** the tool beside Sketch Fillet. The page has the way, its numbers and *Swap sides*, as the chamfer of an edge. Over a corner of two lines the kernel previews the chamfer with its dimensions, so that the user sees which number is where; the first line is the one the pointer is nearer to.
 
 ## Conic
 

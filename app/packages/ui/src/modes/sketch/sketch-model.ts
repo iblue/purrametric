@@ -647,6 +647,7 @@ export function constrainedNames(constraint: ViewConstraint): readonly NameId[] 
       return [constraint.circle];
     case 'arcAngle':
       return [constraint.arc];
+    case 'equalDistance':
     case 'distanceRatio':
       return [constraint.a, constraint.b, constraint.c, constraint.d];
     case 'curveFraction':

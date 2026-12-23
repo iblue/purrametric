@@ -23,6 +23,7 @@ use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::bridge::{BridgeContact, BridgeEnd};
+use crate::chamfer::ChamferSize;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint, ValueRange};
 use crate::derivation::{DerivationKind, Derived};
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity, LineEntity};
@@ -106,7 +107,8 @@ impl<P> SplitPlace<P> {
 /// the pieces in the order along the entity, then the new points, then the new constraints (of a split at the nearest
 /// point the first new point is the one between the [`SPLIT_PIECES`] pieces); `AddShape` its entities, then its new
 /// points, then its constraints; `Extend` the constraint that keeps the new end on the target, if the target takes one;
-/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Mirror` the
+/// `Fillet` the arc, its centre, start, middle and end, then its constraints (see [`SketchEdit::Fillet`]); `Chamfer`
+/// the line, its two ends and its constraints (see [`SketchEdit::Chamfer`]); `Mirror` the
 /// images, each followed by its legs, then their new points, then the constraints; the others nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchEdit {
@@ -241,6 +243,18 @@ pub enum SketchEdit {
         corner: SketchRef,
         /// The radius of the arc, in mm.
         radius: f64,
+    },
+    /// Cut the corner of two lines straight. Distinct coincident ends of an unbranched corner merge at the selected
+    /// point. The corner stays on the supporting lines, and the ends of the chamfer are held at their distances from
+    /// it. Creates the line, its end on `first`, its end on the other line, then the two `PointOnCurve` of the corner,
+    /// the first distance, and what holds the second end: `EqualDistance`, the second distance or the angle.
+    Chamfer {
+        /// The corner point.
+        corner: SketchRef,
+        /// The line the first distance of `size` lies on.
+        first: SketchRef,
+        /// How the chamfer is measured.
+        size: ChamferSize,
     },
     /// Mirror entities at a line of the sketch: each gets an image of its kind, an entity of its own that follows it by
     /// `Symmetric` per point and `EqualRadius` for a circle. A point on the line is shared by the source and the image
@@ -844,6 +858,10 @@ impl Sketch {
             SketchEdit::Fillet { corner, radius } => {
                 let corner = point(self, corner)?;
                 self.fillet_corner(corner, *radius)
+            }
+            SketchEdit::Chamfer { corner, first, size } => {
+                let (corner, first) = (point(self, corner)?, entity(self, first)?);
+                self.chamfer_corner(corner, first, *size)
             }
             SketchEdit::Mirror { entities, line } => {
                 let line = entity(self, line)?;
@@ -1458,7 +1476,9 @@ impl Sketch {
                 G::DepthPoints { a, .. } => spatial(self.point(a).name.clone()),
                 G::PointOnPlane { plane: p, .. } => plane(p),
                 G::LineOnPlane { line: l, plane: p } => line(l).and(plane(p)),
-                G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::Fix { .. } => Ok(()),
+                G::HorizontalPoints { .. } | G::VerticalPoints { .. } | G::EqualDistance { .. } | G::Fix { .. } => {
+                    Ok(())
+                }
                 G::Parallel { line_a, line_b }
                 | G::Perpendicular { line_a, line_b }
                 | G::Collinear { line_a, line_b }
