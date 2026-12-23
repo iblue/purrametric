@@ -444,7 +444,7 @@ test('a dragged point joins a point it is let go on, and one undo takes both bac
     position.map((x) => Math.round(x * 100) / 100),
   );
   expect(undone).toHaveLength(before);
-  expect(undone).toContainEqual([10, 30, 0]);
+  expect(undone).toContainEqual([10, 30]);
 });
 
 test('Ctrl leaves a line free of every relation', async ({ page, kernel }) => {
