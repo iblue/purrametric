@@ -1,0 +1,146 @@
+{
+  "test": "bugs/unite-a-hollow-loft-with-its-turned-copy",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 4,
+      "faces": 28,
+      "edges": 36,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 3.7404444144035485,
+      "area": 73.06422261994834,
+      "centroid": [
+        0.39209597092888193,
+        -4.0536539336899066e-8,
+        1.463322026428325
+      ],
+      "min": [
+        -1.049689331349171,
+        -1.1487793658647099,
+        -0.4724400000027313
+      ],
+      "max": [
+        2.5112019875484126,
+        1.1487793658647099,
+        4.0289741868592195
+      ],
+      "faceNames": [
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)), Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))))›",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)), Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)))›",
+        "Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)))›",
+        "Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))))›",
+        "Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)))›",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1) ‹Boolean 1: Piece, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)), Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)))›",
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1) ‹Boolean 1: Piece, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Rank 1›",
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1) ‹Boolean 1: Piece, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Rank 2›",
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1) ‹Boolean 1: Piece, Around(Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))))›",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›) ‹Boolean 1: Twin, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Rank 1›",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›) ‹Boolean 1: Twin, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Rank 2›",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›) ‹Boolean 1: Twin, Around(Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))))›",
+        "Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))) ‹Boolean 1: Piece, Around(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)), Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))))›",
+        "Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))) ‹Boolean 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))›",
+        "Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))) ‹Boolean 1: Piece, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))))›",
+        "Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))) ‹Boolean 1: Piece, Around(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)))›",
+        "Transform 1 · Copy(Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))) ‹Boolean 1: Piece, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›",
+        "Transform 1 · Copy(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))",
+        "Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)))›",
+        "Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)), Transform 1 · Copy(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))›",
+        "Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))), Rank 1›",
+        "Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)) ‹Boolean 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))), Rank 2›",
+        "Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)) ‹Boolean 1: Piece, Around(Hollow 1 · Offset(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)), Hollow 1 · Offset(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)))›",
+        "Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)) ‹Boolean 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Rank 1›",
+        "Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)) ‹Boolean 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1))), Rank 2›",
+        "Transform 1 · Copy(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)) ‹Boolean 1: Piece, Around(Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›), Transform 1 · Copy(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)))›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 160,
+        "Projections": 1,
+        "QuadratureIntervals": 28,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Hollow 1",
+      "counters": {
+        "Classifications": 150,
+        "CurveEvaluations": 78482,
+        "FaceIntersections": 1,
+        "IsolationParts": 17824,
+        "LeafCopies": 6,
+        "MarchingSteps": 248,
+        "NewtonSolves": 476,
+        "NewtonSteps": 428,
+        "Projections": 228,
+        "QuadratureIntervals": 126,
+        "RootSteps": 72,
+        "SubdivisionPairs": 3,
+        "SurfaceEvaluations": 54688,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Transform 1",
+      "counters": {
+        "Classifications": 122,
+        "CurveEvaluations": 11779,
+        "FaceIntersections": 1,
+        "NewtonSolves": 39,
+        "NewtonSteps": 69,
+        "Projections": 204,
+        "RootSteps": 477,
+        "SurfaceEvaluations": 9345,
+        "SurfaceIntersections": 1
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "BandParts": 106,
+        "CandidatePairs": 36,
+        "Classifications": 2389,
+        "CurveEvaluations": 641172,
+        "CurveSurfaceIntersections": 92,
+        "FaceIntersections": 28,
+        "IsolationParts": 2501,
+        "LeafCopies": 40,
+        "MarchingSteps": 1548,
+        "NewtonSolves": 26534,
+        "NewtonSteps": 41169,
+        "NotConverged": 28,
+        "Projections": 20296,
+        "RootSteps": 13284,
+        "SubdivisionPairs": 9175,
+        "SurfaceEvaluations": 344135,
+        "SurfaceIntersections": 28
+      }
+    }
+  ]
+}

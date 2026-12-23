@@ -1,0 +1,12 @@
+description = "Six copies of a cylinder of radius 19 with a groove in its wall, two beside each other at 3.8 and three along the axis. The walls of the copies along the axis lie on each other and fill every groove: two cylinders of the length 125.26 remain, united, with the area 2πr² less the lens they share."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 6
+vertices = 4
+genus = 0
+volume = 160116.59109189323
+area = 18463.721687213278
+centroid = [-0.00000000000000006035011215049854, 1.9000000000000004, 20.869999999999997]

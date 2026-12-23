@@ -251,9 +251,9 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
     Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within,
-    is_sliver, larger_exact, largest_exact, proven_sign, same_parameter, second_order_reach, sign_of_bound, sin_cos,
-    smaller_exact, solve_small, sqrt, total_order_key, touch_zone,
+    compare_exact, compare_parameters, compare_with_tolerance, consecutive_stops, equal_exact, floored_tolerance,
+    is_regular_within, is_sliver, larger_exact, largest_exact, proven_sign, same_parameter, second_order_reach,
+    sign_of_bound, sin_cos, smaller_exact, solve_small, sqrt, total_order_key, touch_zone,
 };
 
 pub(crate) mod implicit;
@@ -3142,8 +3142,10 @@ impl<'s> Search<'s> {
     ///
     /// A stretch of a touch that ends at borders of the band on both sides and holds a point of the hints `touching` is
     /// that point, not a branch: over such a stretch a short touch along a curve and a touch in a point with that zone
-    /// describe the same points, and the caller knows the touch in the point. Without the hint it is the stretch. A
-    /// stretch that reaches an end of the range of the crest is a touch along a curve whatever the hints say.
+    /// describe the same points, and the caller knows the touch in the point. The branches beside the crest next to it
+    /// end in that point, as at a crossing found on the crest, not at the border of the stretch. Without the hint it is
+    /// the stretch. A stretch that reaches an end of the range of the crest is a touch along a curve whatever the hints
+    /// say.
     ///
     /// # Errors
     /// Those of [`Search::rim_crossings_beside`].
@@ -3179,6 +3181,8 @@ impl<'s> Search<'s> {
             // one.
             let mut turns: Vec<(f64, (f64, f64))> = Vec::new();
             let mut unstarted: Vec<(f64, f64)> = Vec::new();
+            // The stretches that are a point of the hints `touching`, no touch along the crest.
+            let mut known_points: Vec<(f64, f64)> = Vec::new();
             // Where a branch beside the crest ends at the border `border` of a turn whose zero lies at `s`: where the
             // crest lies on a rim of its range there, in the point of the crest at the zero. The branch cannot turn
             // round on the crest, whose other side lies beyond the rim: it leaves the range in that point, where the
@@ -3225,6 +3229,7 @@ impl<'s> Search<'s> {
                                     && crest_holds(found.crest.periods()[along], uv.component(along), (s0, s1))
                             });
                         if known_point {
+                            known_points.push((s0, s1));
                             continue;
                         }
                         let closed =
@@ -3308,6 +3313,8 @@ impl<'s> Search<'s> {
                     CrestPart::Turn { s, zone } => turns.push((s, zone)),
                 }
             }
+            let borders = |(s0, s1): (f64, f64), border: f64| same_parameter(s0, border) || same_parameter(s1, border);
+            let at_known_point = |border: f64| known_points.iter().any(|&stretch| borders(stretch, border));
             for (a, b) in found.crest.below(parts) {
                 let middle = a + (b - a) / 2.0;
                 if earlier(found.crest.at(middle)) {
@@ -3316,7 +3323,7 @@ impl<'s> Search<'s> {
                 // Where the stretch borders a touch along the crest, the branches end in the point of the crest there.
                 let touch_at = |border: f64| {
                     parts.iter().find_map(|part| match *part {
-                        CrestPart::Along { s0, s1, .. } if same_parameter(s0, border) || same_parameter(s1, border) => {
+                        CrestPart::Along { s0, s1, .. } if borders((s0, s1), border) && !at_known_point(border) => {
                             Some((s0, s1))
                         }
                         _ => None,
@@ -3335,11 +3342,13 @@ impl<'s> Search<'s> {
                 // Beside a crossing of two branches the stretch has its branches from the resolution of the crossing,
                 // which traces each half branch from the crossing itself: no start in the piece of the stretch that
                 // borders the crossing. Where a branch leaves the ranges on its way along the stretch, what lies
-                // beyond that is another branch, which the crossing does not reach, and has its start here.
+                // beyond that is another branch, which the crossing does not reach, and has its start here. A point of
+                // the hints `touching` beside such a stretch is a crossing: the surfaces cross on both sides of the
+                // crest up to it.
                 let crossing_at = |border: f64| {
-                    parts.iter().any(|part| {
-                        matches!(*part, CrestPart::Saddle { zone, .. } if same_parameter(zone.0, border) || same_parameter(zone.1, border))
-                    })
+                    let is_saddle =
+                        |part: &CrestPart| matches!(*part, CrestPart::Saddle { zone, .. } if borders(zone, border));
+                    at_known_point(border) || parts.iter().any(is_saddle)
                 };
                 let crossings = [crossing_at(a), crossing_at(b)];
                 let stops = [stop(a), stop(b)];
@@ -3795,7 +3804,8 @@ impl<'s> Search<'s> {
             self.step_branch(branches.len(), &start, &seed, &raw);
             if !raw.closed
                 && singular.is_empty()
-                && !is_longer_than(&raw.curve, raw.t0, raw.t1, MIN_FEATURE_FACTOR * self.tol)
+                && !is_longer_than(&raw.curve, raw.t0, raw.t1, self.min_size())
+                && !self.joins_hints(&raw)
             {
                 // The branch leaves the parameter ranges both ways within the minimum size of its seed: it touches a
                 // bound from outside or grazes it, and within the ranges it is no edge, only a point of the bound.
@@ -3955,6 +3965,45 @@ impl<'s> Search<'s> {
             .borrow()
             .iter()
             .any(|r| r.uv_a.contains(p.uv_a) && r.uv_b.contains(p.uv_b))
+    }
+
+    /// True if the open branch `raw` runs from one point of the hints to another: each of its ends lies within the
+    /// tolerance of a point of `through`, and the two nearest lie farther than that from each other. The caller holds
+    /// them as two places at which the branch crosses the bounds of its faces, and between them the surfaces meet
+    /// along it, however short it is: without it the cut has a gap there.
+    ///
+    /// # Cost
+    /// Two evaluations of the branch and a distance per end and point of the hints.
+    fn joins_hints(&self, raw: &Raw) -> bool {
+        let at = |t: f64| {
+            let end = raw.curve.eval(t);
+            self.through
+                .iter()
+                .map(|p| (p.position, p.position.dist(end)))
+                .min_by(|x, y| {
+                    compare_exact(
+                        x.1,
+                        y.1,
+                        "distances of hints to one end, the nearest of which is taken; on a tie the first",
+                    )
+                })
+                .filter(|&(hint, _)| hint.coincides(end, self.tol))
+        };
+        match (at(raw.t0), at(raw.t1)) {
+            (Some((from, _)), Some((to, _))) => !from.coincides(to, self.tol),
+            _ => false,
+        }
+    }
+
+    /// True if `raw`, a branch that ends at the crossing `at`, runs through a point of the hints other than the crossing:
+    /// however short it is, the caller has a place on it there, and the branch is what joins that place to the crossing.
+    ///
+    /// # Cost
+    /// A distance and a projection onto the branch per point of the hints.
+    fn runs_to_hint(&self, raw: &Raw, at: Vec3) -> bool {
+        self.through
+            .iter()
+            .any(|hint| !hint.position.coincides(at, self.tol) && foot_on_raw(raw, hint.position, self.tol).is_some())
     }
 
     /// The minimum size of the search: [`MIN_FEATURE_FACTOR`] times its tolerance. Below it no node of a tree, no
@@ -6842,7 +6891,7 @@ impl<'s> Search<'s> {
         if entry.is_none() && !self.reaches_over(from, to) {
             return None;
         }
-        let cut = self.cut(curve, direction, k, to.t);
+        let mut cut = self.cut(curve, direction, k, to.t);
         let ascending = compare_exact(
             from.t,
             to.t,
@@ -6850,29 +6899,40 @@ impl<'s> Search<'s> {
         ) != Ordering::Greater;
         let step = if ascending { (from.t, to.t) } else { (to.t, from.t) };
         // The part of the step the pieces reach; none where they end at its start.
-        let Some(reach) = step_before_end(direction, step, cut.map_or(to.t, |(end, _)| end)) else {
+        let Some(mut reach) = step_before_end(direction, step, cut.map_or(to.t, |(end, _)| end)) else {
             return cut.map(|(end, at)| Stop::Singular(end, at));
         };
         // The data of the step, as the branch will carry them: its pieces as NURBS curves over the part the pieces
         // reach.
-        let step_data = match curve.curves(reach.0, reach.1, [DomainLimit::EndOfData; 2]) {
-            Ok(data) => data,
-            // The step runs through a point at which the surfaces touch, where a piece is not regular (see
-            // [`Search::branch_with`]): the walk ends at the node of that piece on its side, a singular point.
-            Err(NurbsError::Singular(at)) => {
-                let (lo, hi) = curve.piece_around(at.x);
-                let near = match direction {
-                    Direction::Ahead => lo,
-                    Direction::Behind => hi,
-                };
-                return Some(Stop::Singular(near, curve.eval(near)));
-            }
-            Err(_) => {
-                let step = [from.point(), to.point()];
-                return Some(Stop::Uncertain(
-                    from.t,
-                    self.undecided_over(&step, UncertainReason::Tracing),
-                ));
+        let step_data = loop {
+            match curve.curves(reach.0, reach.1, [DomainLimit::EndOfData; 2]) {
+                Ok(data) => break data,
+                // The step runs through a point at which the surfaces touch (see [`Search::branch_with`]) or at which a
+                // surface continued beyond its range folds, where a piece is not regular: the curve ends at the node of
+                // that piece on the side of the walk, a singular point, unless the pieces before it leave a range.
+                Err(NurbsError::Singular(at)) => {
+                    let (lo, hi) = curve.piece_around(at.x);
+                    let near = match direction {
+                        Direction::Ahead => lo,
+                        Direction::Behind => hi,
+                    };
+                    cut = Some((near, curve.eval(near)));
+                    match step_before_end(direction, reach, near) {
+                        Some(before)
+                            if !equal_exact(&before, &reach, "ends of parts of one step, nodes of its pieces") =>
+                        {
+                            reach = before;
+                        }
+                        _ => return cut.map(|(end, at)| Stop::Singular(end, at)),
+                    }
+                }
+                Err(_) => {
+                    let step = [from.point(), to.point()];
+                    return Some(Stop::Uncertain(
+                        from.t,
+                        self.undecided_over(&step, UncertainReason::Tracing),
+                    ));
+                }
             }
         };
         let whole = Curve::Nurbs(Arc::new(step_data.curve));
@@ -7864,10 +7924,11 @@ impl<'s> Search<'s> {
     /// traced towards it with its end fixed there yet is traced anew with that end fixed at the crossing
     /// ([`Search::replace_meeting`]); an end that no tracing brings to the crossing ends short of it
     /// ([`end_short_of_junction`]). A half branch whose seed lies beyond the ranges of the region starts nothing (see
-    /// [`Search::within_ranges`]), and one that stays within `radius` of the crossing is one with it. A branch that
-    /// leaves a range within `radius` of the crossing ends at it, and a half branch whose seed lies within the radius
-    /// of a crossing resolved before starts nothing. The pieces of a branch split at the crossing within the tolerance
-    /// end there as they are, without the zone of touch of their guide (see [`split_at`]).
+    /// [`Search::within_ranges`]), and one that stays within `radius` of the crossing is one with it, unless it runs
+    /// through another point of the hints ([`Search::runs_to_hint`]). A branch that leaves a range within `radius` of
+    /// the crossing ends at it, and a half branch whose seed lies within the radius of a crossing resolved before starts
+    /// nothing. The pieces of a branch split at the crossing within the tolerance end there as they are, without the
+    /// zone of touch of their guide (see [`split_at`]).
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the crossing has no four half directions, the surfaces stay within the
@@ -8019,7 +8080,7 @@ impl<'s> Search<'s> {
             let Some(raw) = walked else {
                 continue;
             };
-            if at.holds(&raw) {
+            if at.holds(&raw) && !self.runs_to_hint(&raw, p.position) {
                 continue;
             }
             let b = branches.len();
@@ -8133,7 +8194,7 @@ impl<'s> Search<'s> {
         // Per part: the piece, its ends at the crossing, its other singular ends.
         let mut built: Vec<Rebuilt> = Vec::with_capacity(parts.len());
         for (part, at_crossing) in parts {
-            if at.holds(&part) {
+            if at.holds(&part) && !self.runs_to_hint(&part, at.point.position) {
                 continue;
             }
             // The seed on the part itself, beyond the radius of the crossing where the surfaces cut across: its first
@@ -8561,23 +8622,25 @@ fn first_exit(
     })
 }
 
-/// True if the coordinate `c` beyond the bounds `(lo, hi)` lies beyond the upper one, false beyond the lower one;
-/// with a period the nearer of hi and lo one period on, as [`shallow`] takes it.
+/// True if the coordinate `c` beyond the bounds `(lo, hi)` lies beyond the upper one, false beyond the lower one: the
+/// nearer of the two, with a period that of hi and lo one period on, as [`shallow`] takes it. The nearer one, not the
+/// side of c, since a curve along a bound leaves it by less than the rounding of c.
 ///
 /// # Preconditions
-/// `c` lies beyond the bounds (modulo the period); with a period both bounds are finite.
+/// `c` lies beyond the bounds (modulo the period) up to its rounding; one of the bounds is finite, with a period both.
 fn beyond_upper(c: f64, (lo, hi): (f64, f64), period: Option<f64>) -> bool {
-    match period {
-        None => compare_exact(c, hi, "a coordinate beyond a bound against the upper bound") == Ordering::Greater,
+    let (upper, lower) = match period {
+        None => ((c - hi).abs(), (c - lo).abs()),
         Some(p) => {
             let c = representative_from(c, lo, p);
-            compare_exact(
-                c - hi,
-                lo + p - c,
-                "the ways to the two bounds, the nearer of which is the one crossed; on a tie either is as near",
-            ) != Ordering::Greater
+            (c - hi, lo + p - c)
         }
-    }
+    };
+    compare_exact(
+        upper,
+        lower,
+        "the ways to the two bounds, the nearer of which is the one crossed; on a tie either is as near",
+    ) != Ordering::Greater
 }
 
 /// Of the zones of touch `zones` (behind, ahead) of `curve` those in which the ends of a branch on it lie, at `t0`
@@ -10045,6 +10108,55 @@ mod tests {
     }
 
     #[test]
+    fn two_rounds_of_one_plane_meet_in_one_branch_up_to_the_crossing_of_their_rims() {
+        // A round of 7.5 along y and the round of 0.5 about a boss, both tangent to the plane z = 25.5: their rims on
+        // it cross at an angle of 21°, where the surfaces touch. The branch within both rounds ends there, and nothing
+        // else runs beside it.
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::from_axes(
+                Vec3::new(-26.046367377920852, 34.0, 18.0),
+                Vec3::new(-0.688354575693754, 0.0, 0.7253743710122877),
+                Vec3::new(0.7253743710122877, 0.0, 0.688354575693754),
+                Vec3::Y,
+            ),
+            7.5,
+        ));
+        let torus = Surface::Torus(Torus::new(
+            Frame::from_axes(Vec3::new(-25.5, -0.5, 25.0), Vec3::Y, -Vec3::X, Vec3::Z),
+            1.5,
+            0.5,
+        ));
+        let rim = 0.7592182246175333;
+        let region = SearchRegion {
+            uv_a: Box2 {
+                min: Vec2::new(-rim, -68.0),
+                max: Vec2::new(rim, 0.0),
+            },
+            uv_b: Box2 {
+                min: Vec2::new(0.0, FRAC_PI_2),
+                max: Vec2::new(FRAC_PI_2, PI),
+            },
+            space: Box3 {
+                min: Vec3::new(-27.0, -0.5, 25.0),
+                max: Vec3::new(-26.046367377920852, 1.0, 25.5),
+            }
+            .expanded(TOL),
+        };
+        let crossing = Vec3::new(-26.046367377920852, 0.8969547910880635, 25.5);
+        let hints = Hints {
+            through: vec![crossing, Vec3::new(-26.807154015785112, -0.5, 25.461313804662502)],
+            touching: vec![0],
+            ..Hints::default()
+        };
+        let x = cylinder
+            .intersect(&torus, &region, &hints, TOL)
+            .expect("the crossing is resolved");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        assert_eq!(x.branches.len(), 1, "{:?}", x.points);
+        on_both(&cylinder, &torus, &x);
+    }
+
+    #[test]
     fn a_loop_rebuilt_at_both_ends_of_a_crossing_does_not_cover_itself() {
         let (_, x) = polar_lobes(TOL);
         assert!(x.points.iter().any(|p| p.kind == PointKind::Junction));
@@ -10428,6 +10540,9 @@ mod tests {
         assert!(!beyond_upper(0.5, (1.0, 3.0), None));
         assert!(beyond_upper(5.0, (f64::NEG_INFINITY, 3.0), None), "a pole below");
         assert!(!beyond_upper(-5.0, (1.0, f64::INFINITY), None), "a pole above");
+        // A curve along a bound leaves it by less than the rounding of its coordinate, which then lies on the bound.
+        assert!(beyond_upper(3.0, (1.0, 3.0), None));
+        assert!(!beyond_upper(1.0, (1.0, 3.0), None));
         // [1, 3] modulo 2π: 3.5 lies nearer to 3, 6.5 and 0.5 (6.78 one period on) nearer to 1 + 2π.
         assert!(beyond_upper(3.5, (1.0, 3.0), Some(TAU)));
         assert!(!beyond_upper(6.5, (1.0, 3.0), Some(TAU)));
@@ -10509,6 +10624,68 @@ mod tests {
         };
         let x = traced(&plane, &Surface::Cone(cone), &region, &Hints::default(), TOL).expect("no singular point");
         assert!(x.branches.is_empty(), "{:?}", x.branches.len());
+    }
+
+    #[test]
+    fn a_branch_below_the_minimum_size_is_kept_between_two_points_of_the_hints() {
+        // The plane x = 1 cuts a ball of radius 2 in a circle, and of it a strip of the plane no wider than half the
+        // minimum size keeps an arc from rim to rim. Alone it is a point of the rims; between two places the caller
+        // knows on it, it is the branch that joins them.
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(1.0, 0.0, 0.0), Vec3::X)));
+        let r = sqrt(3.0);
+        let length = MIN_FEATURE_FACTOR * TOL / 2.0;
+        let on_circle = |way: f64| Vec3::new(1.0, r * sin_cos(way / r).1, r * sin_cos(way / r).0);
+        let (from, to) = (on_circle(0.0), on_circle(length));
+        let image = |p: Vec3| {
+            plane
+                .project(p, Box2::new(Vec2::new(-9.0, -9.0), Vec2::new(9.0, 9.0)))
+                .0
+        };
+        let strip = [r - 0.5, r + 0.5].map(|y| [0.0, to.z].map(|z| image(Vec3::new(1.0, y, z))));
+        let region = SearchRegion {
+            uv_a: Box2::from_points(strip.into_iter().flatten()),
+            uv_b: Box2::new(Vec2::new(-PI, -FRAC_PI_2), Vec2::new(PI, FRAC_PI_2)),
+            space: Box3::new(Vec3::new(0.5, 1.0, -1.0), Vec3::new(1.5, 2.0, 1.0)),
+        };
+        let count = |through: Vec<Vec3>| {
+            let hints = Hints {
+                through,
+                ..Hints::default()
+            };
+            let x = traced(&plane, &sphere, &region, &hints, TOL).expect("no singular point");
+            x.branches.len()
+        };
+        assert_eq!(count(vec![from, to]), 1, "from hint to hint");
+        assert_eq!(count(vec![from]), 0, "one hint is that point");
+        assert_eq!(count(vec![]), 0);
+        // A hint beyond the end of the branch is no place on it.
+        assert_eq!(count(vec![from, on_circle(2.0 * length)]), 0);
+    }
+
+    #[test]
+    fn a_half_branch_within_the_zone_of_a_crossing_is_kept_up_to_a_point_of_the_hints() {
+        // The figure eight in the quarter of its ranges about the half branch from the crossing towards y > 0, z > 0,
+        // along (0, 2, 1). It leaves them beyond the place s₀ = √(2 · tol) from which it is traced, but within the
+        // radius in which a branch is one with the crossing: it is, unless the caller knows a place on it, where the
+        // rim of a face crosses the branch.
+        let (cylinder, torus, mut region) = figure_eight();
+        let rim = on_the_figure_eight(1.2 * sqrt(2.0 * TOL) * 2.0 / sqrt(5.0));
+        region.uv_a = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, rim.z));
+        let crossing = Vec3::new(4.0, 0.0, 0.0);
+        let count = |through: Vec<Vec3>| {
+            let hints = Hints {
+                through,
+                ..Hints::default()
+            };
+            let x = cylinder.intersect(&torus, &region, &hints, TOL);
+            let x = x.expect("the crossing is resolved");
+            assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+            on_both(&cylinder, &torus, &x);
+            x.branches.len()
+        };
+        assert_eq!(count(vec![crossing]), 0);
+        assert_eq!(count(vec![crossing, rim]), 1);
     }
 
     /// A ruled NURBS surface between an arc of a cubic in the plane y = −3 (v = 0) and the same arc in y = 0 (v = 1),

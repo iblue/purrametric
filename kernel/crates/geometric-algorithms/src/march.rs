@@ -2498,17 +2498,9 @@ impl TracedBranch {
             if taken >= steps && !self.in_fixed_zone(direction, &node) {
                 break;
             }
-            let next = match self.step(&node, direction, sign) {
-                Step::Node(next) => next,
-                Step::Bound(next, reason) => {
-                    // A step onto the bound shorter than the linear resolution (the node lies at the bound already)
-                    // ends the branch at the node: a second node there would bound a piece of no length.
-                    if !next.position.coincides(node.position, LINEAR_RESOLUTION) {
-                        nodes.push(next);
-                    }
-                    limit = Some(reason);
-                    break;
-                }
+            let (next, bound) = match self.step(&node, direction, sign) {
+                Step::Node(next) => (next, None),
+                Step::Bound(next, reason) => (next, Some(reason)),
                 Step::Fold => {
                     limit = Some(DomainLimit::Folds);
                     break;
@@ -2525,7 +2517,11 @@ impl TracedBranch {
                     break;
                 }
             };
-            if self.passes_end(direction, &node, &next, sign) {
+            // A bound in the zone of the fixed end lies at that end as far as the surfaces tell, and the branch keeps
+            // the node on the bound: its parameters are those along the branch, which the fixed end does not determine
+            // at a pole. A bound beyond the zone lies behind the end, where the branch has run through the crossing.
+            let ends_on_bound = bound.is_some() && self.in_fixed_zone(direction, &next);
+            if !ends_on_bound && self.passes_end(direction, &node, &next, sign) {
                 let zone = self.zones[direction.index()].expect("a guide passes only the end of its zone");
                 nodes.push(next);
                 if self.end_at(&mut nodes, zone, sign) {
@@ -2535,6 +2531,15 @@ impl TracedBranch {
                 // The end lies behind the first node of the chunk: the guide turned beside the end and did not run
                 // into it. It goes on as if no end were fixed there.
                 nodes.pop();
+            }
+            if let Some(reason) = bound {
+                // A step onto the bound shorter than the linear resolution (the node lies at the bound already) ends
+                // the branch at the node: a second node there would bound a piece of no length.
+                if !next.position.coincides(node.position, LINEAR_RESOLUTION) {
+                    nodes.push(next);
+                }
+                limit = Some(reason);
+                break;
             }
             let h = pair.step_width(&next);
             let gap = next.position.dist(back.position);

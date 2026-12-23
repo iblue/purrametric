@@ -2363,7 +2363,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Das Ergebnis wäre keine Mannigfaltigkeit: eine Kante mit mehr als zwei Flächen oder eine Wand ohne Dicke in ' +
     'einem Punkt.',
   'error.Operation.Boolean.SheetOperands': '{o0} ist ein Sheet, das diese Verknüpfung nicht verarbeiten kann.',
-  'error.Operation.Boolean.NotDividing': 'Das Sheet {o0} teilt den Körper nicht: Sein Rand liegt in ihm.',
+  'error.Operation.Boolean.NotDividing': 'Das Sheet {o0} teilt den Körper nicht: Sein Rand liegt in ihm, oder es liegt nur auf seinen Flächen.',
   'error.Operation.Boolean.Unresolved':
     'Die Schnitte entscheiden nicht, was von {o0} bleibt: Die Körper berühren sich zu knapp.',
   'error.Operation.Boolean.SeamedRing':

@@ -16,7 +16,7 @@ use pm_geometry::{
     SurfaceEval, SweepSurface, Torus, Twist,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin};
+use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Range, Vec2, Vec3, cos, part_bound, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, FaceRef, Facing, LanePos, LaneSpec, LoopSpec, VertexId, World,
@@ -3671,6 +3671,121 @@ fn a_solid_has_no_sides() {
     let mut world = World::new();
     let body = unit(&mut world);
     world.body(body).side(Vec3::new(0.5, 0.5, 0.5), None);
+}
+
+/// An edge on the line through `at` along `along`, over [−`half`, `half`] about `at`.
+fn line_edge(world: &mut World, at: Vec3, along: Vec3, half: f64) -> EdgeId {
+    let line = Line::new(at, along.normalized().expect("not zero"));
+    let ends = [-half, half].map(|t| Some(world.add_vertex(line.eval(t), None, None)));
+    world.add_edge(Curve::Line(line), -half, half, ends[0], ends[1], None, None)
+}
+
+/// The mantle of `body`, a cylinder.
+fn mantle_of(world: &World, body: BodyId) -> FaceId {
+    let mut faces = world.body(body).faces();
+    let mantle = faces.find(|face| matches!(face.surface(), Surface::Cylinder(_)));
+    mantle.expect("the mantle").id()
+}
+
+#[test]
+fn a_stretch_of_an_edge_is_a_section_where_it_lies_in_the_face_all_over() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let over = |world: &World, edge: EdgeId, (t0, t1): (f64, f64)| {
+        let section = world.edge(edge).section_over(world.face(top), t0, t1);
+        section.expect("a line on a plane")
+    };
+    // In the top, through its middle: the stretch itself, with its curve in the parameter plane.
+    let lying = line_edge(&mut world, Vec3::new(0.5, 0.5, 1.0), Vec3::X, 2.0);
+    let section = over(&world, lying, (-0.25, 0.375)).expect("inside the top");
+    assert_eq!((section.t0, section.t1, section.along), (-0.25, 0.375, None));
+    for t in [-0.25, 0.0, 0.375] {
+        let uv = section.pcurve.eval(t);
+        assert!((uv - uv_of(&world, top, Vec3::new(0.5 + t, 0.5, 1.0))).length() < 1e-12);
+    }
+    assert!(over(&world, lying, (1.0, 1.5)).is_none(), "beyond the top");
+    let along = line_edge(&mut world, Vec3::new(0.5, 0.0, 1.0), Vec3::X, 0.5);
+    assert!(over(&world, along, (-0.25, 0.25)).is_none(), "along its boundary");
+    let above = line_edge(&mut world, Vec3::new(0.5, 0.5, 1.1), Vec3::X, 0.25);
+    assert!(over(&world, above, (-0.25, 0.25)).is_none(), "above it");
+}
+
+#[test]
+fn a_stretch_about_a_touch_is_a_section_as_far_as_it_stays_within_the_tolerance() {
+    // A tangent of a cylinder of radius 1 leaves it by t²/2 at the distance t from the touch: within the tolerance up to
+    // √(2 · tol), which the touch alone does not say.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = mantle_of(&world, body);
+    let tangent = line_edge(&mut world, Vec3::new(1.0, 0.0, 1.0), Vec3::Y, 1.0);
+    let edge = world.edge(tangent);
+    let reach = sqrt(2.0 * (edge.tolerance() + LINEAR_RESOLUTION));
+    let over = |t: f64| {
+        edge.section_over(world.face(mantle), -t, t)
+            .expect("a line at a cylinder")
+    };
+    let section = over(0.9 * reach).expect("within the tolerance");
+    assert!(section.deviation > 0.0 && section.deviation <= edge.tolerance() + LINEAR_RESOLUTION);
+    assert!(over(1.1 * reach).is_none(), "beyond the tolerance at both ends");
+}
+
+#[test]
+fn a_touch_whose_zone_reaches_the_boundary_of_the_face_is_a_place_of_the_boundary() {
+    // A tangent of the mantle of a cylinder of radius 1 at half a right angle to its axis leaves it by t²/4 at the
+    // distance t from the touch, so it stays within the tolerance of 10⁻⁵ up to 6.3 · 10⁻³ from there. With the touch
+    // 0.05 below the upper rim it is a point of the mantle; 10⁻³ below it the edge crosses the rim within that stretch.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = mantle_of(&world, body);
+    for (below, points) in [(0.05, 1), (1e-3, 0)] {
+        let touching = line_edge(
+            &mut world,
+            Vec3::new(1.0, 0.0, 2.0 - below),
+            Vec3::new(0.0, 1.0, 1.0),
+            0.5,
+        );
+        let met = world.edge(touching).intersect_face(world.face(mantle));
+        let met = met.expect("a line and a cylinder");
+        assert_eq!(met.points.len(), points, "{below}: {met:?}");
+        assert!(met.sections.is_empty());
+    }
+}
+
+#[test]
+fn a_shell_that_encloses_nothing_has_no_orientation() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let shell = world.body(body).outer_shell().expect("a shell").id();
+    assert_eq!(world.shell(shell).try_points_outward(None), Some(true));
+    world.reverse_shell(shell);
+    assert_eq!(world.shell(shell).try_points_outward(None), Some(false));
+    // Two discs of one plane along one rim, their normals away from each other.
+    let flat = world.add_body(BodyKind::Solid, name(9));
+    let shell = world.add_shell(flat);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let plane = Plane::new(frame);
+    let rim = world.add_edge(Curve::Circle(Circle::new(frame, 1.0)), 0.0, TAU, None, None, None, None);
+    for (facing, direction) in [
+        (Facing::Outward, Direction::Along),
+        (Facing::Inward, Direction::Against),
+    ] {
+        let (pcurve, _) = world.edge(rim).curve().on_plane(&plane, 0.0, TAU);
+        let lanes = vec![LaneSpec {
+            edge: rim,
+            direction,
+            pcurve,
+        }];
+        world.add_face(
+            shell,
+            Surface::Plane(plane),
+            facing,
+            name(90),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+    }
+    assert_eq!(world.shell(shell).try_points_outward(None), None);
 }
 
 #[test]

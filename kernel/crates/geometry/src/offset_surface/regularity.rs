@@ -8,30 +8,46 @@ use crate::analytic_box::dot3;
 use crate::approximation::{HigherDerivativeBounds, remainder, second_derivative_bounds};
 use crate::derivatives::SurfaceDerivatives;
 
-/// The contributions of u and v to the change of the tangent map, scaled by the area at the centre.
-/// Established by [`Metric::over`].
+/// The contributions of u and v to the change of a quantity over a piece, in one unit: that of the tangent map, scaled
+/// by the area at the centre ([`Metric::over`]), or that of the length of the normal
+/// ([`super::OffsetSurface::length_bounds`]). They tell along which direction halving the piece tightens its bounds.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Variation([UpperBound; 2]);
 
 impl Variation {
+    /// The contributions `along` of u and of v.
+    pub(super) fn new(along: [UpperBound; 2]) -> Variation {
+        Variation(along)
+    }
+
+    /// The bound of the whole change: the sum of both contributions.
     pub(super) fn total(self) -> UpperBound {
         self.0[0] + self.0[1]
     }
 
-    /// Divide the piece along the direction contributing more variation among the directions with width.
+    /// The halves of `piece` along the direction that contributes more, among the directions in which it is no sliver
+    /// ([`is_sliver`]); none where it is one in both. Where both contributions are ∞ nothing tells the directions apart,
+    /// and the longer side in the parameters is halved, so that halving again takes the other in turn.
     pub(super) fn halves(self, piece: Box2) -> Option<[Box2; 2]> {
         let [u, v] = self.0;
         let axis = match (is_sliver(piece.min.x, piece.max.x), is_sliver(piece.min.y, piece.max.y)) {
             (true, true) => return None,
             (true, false) => 1,
             (false, true) => 0,
-            (false, false) => usize::from(
-                compare_exact(
-                    v.value(),
-                    u.value(),
-                    "the larger contribution to tangent variation chooses the split axis, with u on a tie",
-                ) == Ordering::Greater,
-            ),
+            (false, false) => {
+                let [along_u, along_v] = if u.is_finite() || v.is_finite() {
+                    [u.value(), v.value()]
+                } else {
+                    [piece.max.x - piece.min.x, piece.max.y - piece.min.y]
+                };
+                usize::from(
+                    compare_exact(
+                        along_v,
+                        along_u,
+                        "the larger contribution chooses the split axis, with u on a tie; either split is valid",
+                    ) == Ordering::Greater,
+                )
+            }
         };
         let (a, b) = piece.split(axis, piece.center().component(axis));
         Some([a, b])

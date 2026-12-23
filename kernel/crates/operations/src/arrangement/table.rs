@@ -151,6 +151,19 @@ pub(crate) enum SectionPartner {
     OnFace { face: FaceId, pcurve: PCurve },
 }
 
+/// A place of an edge at which it meets another object: the events there, which are one point.
+#[derive(Clone, Debug)]
+struct PlaceOnEdge {
+    /// The parameter on the edge.
+    t: f64,
+    /// The first of the events, by the parameter.
+    event: usize,
+    /// The faces that the other sides of the events lie on.
+    faces: BTreeSet<FaceId>,
+    /// Whether one of the events is among those asked for ([`Table::sections_between_events`]).
+    is_new: bool,
+}
+
 /// A piece of an edge that lies on an edge or a face of another participant.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Section {
@@ -260,17 +273,31 @@ enum Cut {
         through: Vec<usize>,
         /// The vertices of the pair that the faces of one participant share, in the order of their hints.
         vertex_hints: Vec<VertexId>,
-        /// The sections on the pair.
-        on_pair: Vec<usize>,
         /// The intersection.
         x: FaceIntersection,
     },
 }
 
+/// The most rounds in which pairs of faces are asked again because the cuts of others brought them new places
+/// ([`Table::cut_all`]). A place found on one pair reaches the pairs of the neighbouring faces in the next round, and
+/// their cuts then end at it: one round, or two where such a cut brings another place. 8 leaves room for a chain of
+/// places across several faces; a pair that still learns of places then does so from the noise of cuts that never agree.
+/// Depends on nothing else.
+const MOST_CUT_ROUNDS: usize = 8;
+
+/// A pair of faces whose answer the table has, with what it knew of the pair then.
+struct TakenPair {
+    /// The faces, that of the participant with the smaller index first.
+    faces: [FaceId; 2],
+    /// The events of the pair with those its own pieces added, ascending.
+    events: Vec<usize>,
+}
+
 /// The question of phase 3 for a pair of faces and its answer. The question depends on the world, the participants, the
-/// sections (complete after phase 2) and the events of the pair. All pairs ask at once, from the events phase 2 found;
-/// a pair taken earlier can bring events to a pair taken later (a vertex where a piece of the earlier one ends),
-/// which [`Table::cut`] finds by the events of the pair and asks again for.
+/// sections (those of phases 2 and 2a; phase 3 adds none) and the events of the pair. All pairs ask at once, from the
+/// events phase 2 found; a pair taken earlier can bring events to a pair taken later (a vertex where a piece of the
+/// earlier one ends), which [`Table::cut`] finds by the events of the pair and asks again for, and one taken later to a
+/// pair taken earlier ([`Table::cut_all`]).
 struct AskedCut {
     /// The events of the pair when the question was asked ([`Table::events_on`]).
     events: Vec<usize>,
@@ -359,6 +386,10 @@ impl Table {
     /// their common vertices by the topology: the edges are known branches of their pair, the vertices hints, and a
     /// point of two of its edges, or of an edge and a face, at a common vertex is no event.
     ///
+    /// Where the faces are intersected, phase 2a adds the stretches of edges between two neighbouring events that lie on
+    /// a face ([`Table::sections_between_events`]), and phase 3 asks a pair of faces again to which another one brought
+    /// a new place ([`Table::cut_all`]).
+    ///
     /// Phase 3b asks every cut piece against every third face whose box meets it ([`Table::events_on_cuts`]), and
     /// phase 4 splits the pieces at the groups of those events: afterwards two pieces on one face meet only at the
     /// groups at their ends, so the net of the pieces on every face is a planar graph.
@@ -370,8 +401,10 @@ impl Table {
     /// Pairs of faces joined along sections of boundary edges are intersected or not as `neighbours` says.
     ///
     /// # Cost
-    /// Phase 1 O(N log N) for N objects; per pair one question; phase 3b one curve × surface per cut piece and third
-    /// face whose boxes meet, none for two embedded participants; phase 4 O(events · log vertices).
+    /// Phase 1 O(N log N) for N objects; per pair one question; phase 2a a projection per stretch between two events and
+    /// face they share; phase 3 another question per pair of faces and round in which it learned of a new place, usually
+    /// none; phase 3b one curve × surface per cut piece and third face whose boxes meet, none for two embedded
+    /// participants; phase 4 O(events · log vertices).
     pub(crate) fn build(
         world: &World,
         participants: &Participants,
@@ -414,31 +447,19 @@ impl Table {
             }
             table.parameterize_sections(world)?;
             table.index_sections(world);
+            if neighbours == Neighbours::Intersected {
+                table.sections_between_events(world, 0)?;
+            }
             table.index_events(world, participants.list.len());
             if neighbours == Neighbours::ByBoundaries {
                 let joined = table.joined_faces(world);
                 faces.retain(|&(a, b)| !joined.contains(&(a.min(b), a.max(b))));
             }
             table.retain_possible_cuts(world, participants, &mut faces);
-            let table_now = &table;
-            let asked = map_slots_until(
-                Module::Operations,
-                &faces,
-                |&(a, b)| {
-                    Trace::span(Span::ArrangementCut, Module::Operations, || {
-                        table_now.ask_cut(world, participants, a, b)
-                    })
-                },
-                |asked| asked.cut.is_err(),
-            );
-            // Behind a question that failed none was asked; if an event of an earlier pair made the failure void
-            // ([`Table::cut`]), the pairs behind it are asked now.
-            let mut asked = asked.into_iter();
-            for (a, b) in faces {
-                let asked = asked.next().unwrap_or_else(|| table.ask_cut(world, participants, a, b));
-                table
-                    .cut(world, participants, a, b, asked)
-                    .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
+            let events_of_edges = table.events.len();
+            table.cut_all(world, participants, &faces)?;
+            if neighbours == Neighbours::Intersected {
+                table.sections_between_events(world, events_of_edges)?;
             }
             Trace::span(Span::ArrangementEventsOnCuts, Module::Operations, || {
                 table.events_on_cuts(world, participants)
@@ -1073,9 +1094,117 @@ impl Table {
         Ok(Cut::Crossing {
             through,
             vertex_hints,
-            on_pair,
             x,
         })
+    }
+
+    /// Phase 3 for the pairs of faces `faces`: all asked at once from the events of the pairs of lower dimension, their
+    /// answers taken in the order of the pairs. A cut can end at a new event, of which a pair taken before knows
+    /// nothing: every such pair is taken again ([`Table::is_behind`]), until none has learned of a new place, so that
+    /// the cuts of every pair end at the places of all of them, whatever the order of the pairs.
+    ///
+    /// # Errors
+    /// [`ArrangementError::IntersectionFailed`] with the first pair that fails, and with one that still learns of new
+    /// places after [`MOST_CUT_ROUNDS`] rounds.
+    ///
+    /// # Cost
+    /// One question per pair; per round a look at the events of every pair and one question per pair taken again.
+    fn cut_all(
+        &mut self,
+        world: &World,
+        participants: &Participants,
+        faces: &[(FaceId, FaceId)],
+    ) -> Result<(), ArrangementError> {
+        let now = &*self;
+        let asked = map_slots_until(
+            Module::Operations,
+            faces,
+            |&(a, b)| {
+                Trace::span(Span::ArrangementCut, Module::Operations, || {
+                    now.ask_cut(world, participants, a, b)
+                })
+            },
+            |asked| asked.cut.is_err(),
+        );
+        // Behind a question that failed none was asked; if an event of an earlier pair made the failure void
+        // ([`Table::cut`]), the pairs behind it are asked now.
+        let mut asked = asked.into_iter();
+        let mut taken = Vec::with_capacity(faces.len());
+        for &(a, b) in faces {
+            let asked = asked.next().unwrap_or_else(|| self.ask_cut(world, participants, a, b));
+            taken.push(self.take(world, participants, [a, b], asked)?);
+        }
+        for round in 0.. {
+            let behind: Vec<usize> = (0..taken.len())
+                .filter(|&i| self.is_behind(participants, &taken[i]))
+                .collect();
+            let Some(&first) = behind.first() else {
+                break;
+            };
+            if round == MOST_CUT_ROUNDS {
+                let [a, b] = taken[first].faces;
+                let place = self.events.last().expect("a pair learned of an event").position;
+                return Err(ArrangementError::IntersectionFailed(
+                    CandidatePair::FaceFace(a, b),
+                    IntersectionError::NotConverged(place),
+                ));
+            }
+            self.forget_cuts(&behind.iter().map(|&i| taken[i].faces).collect());
+            for i in behind {
+                let [a, b] = taken[i].faces;
+                let asked = self.ask_cut(world, participants, a, b);
+                taken[i] = self.take(world, participants, [a, b], asked)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Phase 3 for the pair of faces `faces`, with what the geometry answers ([`Table::cut`]), and what the table then
+    /// holds of the pair.
+    ///
+    /// # Errors
+    /// [`ArrangementError::IntersectionFailed`] with the pair.
+    ///
+    /// # Cost
+    /// That of [`Table::cut`].
+    fn take(
+        &mut self,
+        world: &World,
+        participants: &Participants,
+        faces: [FaceId; 2],
+        asked: AskedCut,
+    ) -> Result<TakenPair, ArrangementError> {
+        let [a, b] = faces;
+        self.cut(world, participants, a, b, asked)
+            .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
+        Ok(TakenPair {
+            faces,
+            events: self.events_on(a, b, faces.map(|f| side(participants.of_face(f)))),
+        })
+    }
+
+    /// True if the table has learned of a place of the pair since it was taken: an event farther than the tolerances
+    /// from every event the pair had then.
+    ///
+    /// # Cost
+    /// The events of the pair; a distance per new event and event it had.
+    fn is_behind(&self, participants: &Participants, taken: &TakenPair) -> bool {
+        let [a, b] = taken.faces;
+        let now = self.events_on(a, b, taken.faces.map(|f| side(participants.of_face(f))));
+        now.iter()
+            .filter(|i| taken.events.binary_search(i).is_err())
+            .any(|&i| !taken.events.iter().any(|&known| self.events_coincide(known, i)))
+    }
+
+    /// Takes out what phase 3 put into the table for the pairs `pairs`: their cut pieces, their touches and that they
+    /// lie on each other. The events stay; the pairs find them when they are asked again.
+    ///
+    /// # Cost
+    /// O((pieces + touches + coincident) · log pairs).
+    fn forget_cuts(&mut self, pairs: &BTreeSet<[FaceId; 2]>) {
+        self.pieces.retain(|p| !pairs.contains(&p.faces));
+        self.touches.retain(|t| !pairs.contains(&t.faces));
+        self.coincident.retain(|c| !pairs.contains(&c.faces));
     }
 
     /// Phase 3 for a pair of faces, with what the geometry answers ([`Table::ask_cut`]): the faces that lie on each
@@ -1097,7 +1226,7 @@ impl Table {
         } else {
             self.ask_cut(world, participants, a, b)
         };
-        let (through, vertex_hints, on_pair, x) = match asked.cut? {
+        let (through, vertex_hints, x) = match asked.cut? {
             Cut::Coincident(orientation) => {
                 self.coincident.push(CoincidentFaces {
                     faces: [a, b],
@@ -1108,9 +1237,8 @@ impl Table {
             Cut::Crossing {
                 through,
                 vertex_hints,
-                on_pair,
                 x,
-            } => (through, vertex_hints, on_pair, x),
+            } => (through, vertex_hints, x),
         };
         let mut event_of_point: BTreeMap<usize, usize> = BTreeMap::new();
         for (k, p) in x.points.iter().enumerate() {
@@ -1155,7 +1283,7 @@ impl Table {
                                         ev
                                     }
                                     None => {
-                                        let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
+                                        let on = Self::carriers_of_end(world, p, [a, b], piece.tolerance());
                                         self.event(world, p.position, piece.tolerance(), (on, of))
                                     }
                                 };
@@ -1286,48 +1414,227 @@ impl Table {
         })
     }
 
-    /// The carriers of the point `p` where a piece of the faces `faces` ends without a point of the hints: the faces at
-    /// its parameters, but an edge of a section of the pair that it lies on inside the edge. There a cut leaves a touch
-    /// along an edge, and no pair of lower dimension has the place: the edge lies on the other face over all of it, so
-    /// its question gives no point. The edge has to be split there for the cut to end on it. A cylinder and the torus
-    /// revolved from its end touch along the arc of the end, and the branch where they part ends at the middle of it.
+    /// The carriers of the point `p` where a piece of the faces `faces`, with the tolerance `tol`, ends without a point
+    /// of the hints: per face the edge of its rim on which `p` lies within the tolerances of both, the nearest, or the
+    /// vertex at which it lies there, and the face at its parameters where `p` lies inside it. A piece ends inside both
+    /// faces only at a crossing; everywhere else it leaves one of them, and the edge it leaves across has to be split
+    /// there for the cut to end on it.
+    ///
+    /// The pairs of lower dimension have every place at which an edge crosses the other face, and that place is a hint.
+    /// They have none where the edge stays within the tolerance of the other face about the place and the question of
+    /// the edge gives a touch or a section over it. A cylinder and the torus revolved from its end touch along the arc
+    /// of the end, and the branch where they part ends at the middle of it; an edge that runs across the top of a round
+    /// less than the tolerance deep touches the round for its question, and the round is cut where it comes out.
     ///
     /// # Cost
-    /// A projection per section of the pair.
-    fn carriers_of_end(
-        &self,
-        world: &World,
-        sections: &[usize],
-        p: &IntersectionPoint,
-        faces: [FaceId; 2],
-        tol: f64,
-    ) -> [Carrier; 2] {
-        let mut on = [Carrier::OnFace(faces[0], p.uv_a), Carrier::OnFace(faces[1], p.uv_b)];
-        let lies_on = |e: EdgeId, range: (f64, f64)| {
-            let edge = world.edge(e);
-            let (t, distance) = edge.curve().project(p.position, range.0, range.1);
-            let inside = !same_parameter(t, edge.t0()) && !same_parameter(t, edge.t1());
-            (classify(distance, tol + edge.tolerance()) != Comparison::Greater && inside).then_some((e, t))
-        };
-        for &i in sections {
-            let s = &self.sections[i];
-            let Some((e, t)) = lies_on(s.edge, (s.t0, s.t1)) else {
-                continue;
+    /// A box per edge of both faces, a projection per edge whose box comes near `p`.
+    fn carriers_of_end(world: &World, p: &IntersectionPoint, faces: [FaceId; 2], tol: f64) -> [Carrier; 2] {
+        let at = |face: FaceId, uv: Vec2| {
+            let near = |edge: EdgeRef<'_>| {
+                let reach = tol + edge.tolerance();
+                if !edge.space_box().expanded(reach).contains(p.position) {
+                    return None;
+                }
+                let (t, distance) = edge.curve().project(p.position, edge.t0(), edge.t1());
+                (classify(distance, reach) != Comparison::Greater).then(|| (distance, on_edge(edge, t, p.position)))
             };
-            let carrier = Carrier::OnEdge(e, t);
-            match &s.partner {
-                SectionPartner::OnFace { face, .. } if *face == faces[1] => on[0] = carrier,
-                SectionPartner::OnFace { .. } => on[1] = carrier,
-                SectionPartner::OnEdge { edge, .. } => {
-                    on[0] = carrier;
-                    let other = world.edge(*edge);
-                    if let Some((e, t)) = lies_on(*edge, (other.t0(), other.t1())) {
-                        on[1] = Carrier::OnEdge(e, t);
+            world
+                .face(face)
+                .lanes()
+                .filter_map(|lane| near(lane.edge()))
+                .min_by(|x, y| {
+                    compare_exact(
+                        x.0,
+                        y.0,
+                        "distances of the edges of one face from one point, the nearest of which carries it; on a tie \
+                         the first",
+                    )
+                })
+                .map_or(Carrier::OnFace(face, uv), |(_, carrier)| carrier)
+        };
+        [at(faces[0], p.uv_a), at(faces[1], p.uv_b)]
+    }
+
+    /// Phase 2a: the stretches of the edges between two neighbouring events that lie on a face over their whole length
+    /// ([`FaceAlgorithmsEdgeRef::section_over`]), as sections on that face: those with an event of an index from `since`
+    /// on at one of their ends. Asked of all events before phase 3, whose questions know the sections, and after it of
+    /// those that it added.
+    ///
+    /// Asked only where the faces are intersected ([`Neighbours::Intersected`]): only their cuts need the edge between
+    /// the places.
+    ///
+    /// Phase 2 asks how a whole edge meets a face. Where it touches the face, or crosses it at a flat angle, the answer
+    /// is a point, and the edge stays within the tolerance of the face about it. With a second event in that stretch
+    /// the two places are two vertices, and what joins them on the face is the edge: a cut of the face at the edge with
+    /// the other would run along the edge within the tolerance, where it is no piece of its own
+    /// ([`FaceAlgorithmsFaceRef::intersect`]). Without the section the cuts that end at either place end in the open.
+    ///
+    /// A stretch is no section where phase 2 has one on that face or on an edge of it, and where a cut of one of the
+    /// faces at the edge with that face joins the two events already.
+    ///
+    /// # Errors
+    /// [`ArrangementError::IntersectionFailed`] with the pair of the edge and the face where the curve on the face
+    /// cannot be fitted.
+    ///
+    /// # Cost
+    /// O(events · log events) for the events by edge; per stretch and face that both its ends lie on a projection and a
+    /// classification, and for one that lies on the face a fit and a pass over the cut pieces.
+    fn sections_between_events(&mut self, world: &World, since: usize) -> Result<(), ArrangementError> {
+        // Per edge its events by parameter, each with the faces the other side of it lies on.
+        let mut on_edge: BTreeMap<EdgeId, Vec<(f64, usize, Vec<FaceId>)>> = BTreeMap::new();
+        for (i, event) in self.events.iter().enumerate() {
+            for (own, other) in [(0, 1), (1, 0)] {
+                let mut add = |e: EdgeId, t: f64| {
+                    on_edge.entry(e).or_default().push((t, i, event.on[other].faces(world)));
+                };
+                match event.on[own] {
+                    Carrier::OnEdge(e, t) => add(e, t),
+                    Carrier::OnVertex(v) => {
+                        for edge in world.vertex(v).edges() {
+                            let ends = [(edge.start(), edge.t0()), (edge.end(), edge.t1())];
+                            for (_, t) in ends.into_iter().filter(|(end, _)| end.is_some_and(|x| x.id() == v)) {
+                                add(edge.id(), t);
+                            }
+                        }
+                    }
+                    Carrier::OnFace(..) | Carrier::OnCut(..) => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        for (e, mut at) in on_edge {
+            at.sort_by(|x, y| {
+                compare_exact(
+                    x.0,
+                    y.0,
+                    "parameters of events on one edge, sorted exactly: a tolerance would not be transitive",
+                )
+            });
+            let edge = world.edge(e);
+            let own: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
+            let mut places: Vec<PlaceOnEdge> = Vec::new();
+            for (t, i, faces) in at {
+                match places.last_mut() {
+                    Some(last) if same_parameter(last.t, t) || self.events_coincide(last.event, i) => {
+                        last.faces.extend(faces);
+                        last.is_new |= i >= since;
+                    }
+                    _ => places.push(PlaceOnEdge {
+                        t,
+                        event: i,
+                        faces: faces.into_iter().collect(),
+                        is_new: i >= since,
+                    }),
+                }
+            }
+            // A ring edge goes on across its start.
+            if let [first, .., last] = places.as_slice()
+                && edge.is_ring()
+                && edge.repeats_over_range()
+                && !self.events_coincide(last.event, first.event)
+            {
+                let around = PlaceOnEdge {
+                    t: first.t + (edge.t1() - edge.t0()),
+                    ..first.clone()
+                };
+                places.push(around);
+            }
+            for w in places.windows(2) {
+                let (from, to) = (&w[0], &w[1]);
+                if !from.is_new && !to.is_new {
+                    continue;
+                }
+                for &f in from.faces.intersection(&to.faces).filter(|f| !own.contains(f)) {
+                    let known = own
+                        .first()
+                        .is_some_and(|&g| self.is_section_over(world, edge, (from.t, to.t), [f, g]));
+                    if known {
+                        continue;
+                    }
+                    let section = edge
+                        .section_over(world.face(f), from.t, to.t)
+                        .map_err(|x| ArrangementError::IntersectionFailed(CandidatePair::EdgeFace(e, f), x))?;
+                    let section = section.filter(|_| !self.is_cut_between(f, &own, [from.event, to.event]));
+                    if let Some(s) = section {
+                        let deviation = s.tolerance();
+                        found.push(Section {
+                            edge: e,
+                            t0: from.t,
+                            t1: to.t,
+                            partner: SectionPartner::OnFace {
+                                face: f,
+                                pcurve: s.pcurve,
+                            },
+                            ends: Some((from.event, to.event)),
+                            deviation,
+                        });
                     }
                 }
             }
         }
-        on
+        if !found.is_empty() {
+            self.sections.extend(found);
+            self.index_sections(world);
+        }
+        Ok(())
+    }
+
+    /// True if a section on the pair of faces `[face, own]`, `own` one at `edge`, has the stretch (`t0`, `t1`) of
+    /// `edge` on `face`: one of the edge on the face itself, or one of the edge and an edge of the face on each other,
+    /// whichever of the two it is told of.
+    ///
+    /// # Cost
+    /// O(sections on the pair); a projection per section told of an edge of the face.
+    fn is_section_over(
+        &self,
+        world: &World,
+        edge: EdgeRef<'_>,
+        (t0, t1): (f64, f64),
+        [face, own]: [FaceId; 2],
+    ) -> bool {
+        let middle = edge.curve().eval((t0 + t1) / 2.0);
+        self.sections_on(face, own)
+            .into_iter()
+            .map(|i| &self.sections[i])
+            .any(|s| {
+                let over = || overlaps((s.t0, s.t1), (t0, t1));
+                match &s.partner {
+                    SectionPartner::OnFace { face: on, .. } => s.edge == edge.id() && *on == face && over(),
+                    SectionPartner::OnEdge { .. } if s.edge == edge.id() => over(),
+                    SectionPartner::OnEdge { edge: partner, .. } if *partner == edge.id() => {
+                        let (_, distance) = world.edge(s.edge).curve().project(middle, s.t0, s.t1);
+                        match classify(distance, edge.tolerance() + s.deviation) {
+                            Comparison::Less | Comparison::Within => true,
+                            Comparison::Greater => false,
+                        }
+                    }
+                    SectionPartner::OnEdge { .. } => false,
+                }
+            })
+    }
+
+    /// True if a cut piece of the face `face` with one of the faces `others` joins the two events `ends`.
+    ///
+    /// # Cost
+    /// O(pieces).
+    fn is_cut_between(&self, face: FaceId, others: &[FaceId], ends: [usize; 2]) -> bool {
+        self.pieces.iter().any(|p| {
+            let of_pair = (0..2).any(|k| p.faces[k] == face && others.contains(&p.faces[1 - k]));
+            of_pair
+                && p.ends.is_some_and(|(a, b)| {
+                    let joins = |x: usize, y: usize| self.events_coincide(a, x) && self.events_coincide(b, y);
+                    joins(ends[0], ends[1]) || joins(ends[1], ends[0])
+                })
+        })
+    }
+
+    /// True if the events `a` and `b` lie within the sum of their tolerances of each other: one place.
+    ///
+    /// # Cost
+    /// A distance.
+    fn events_coincide(&self, a: usize, b: usize) -> bool {
+        let (p, q) = (&self.events[a], &self.events[b]);
+        p.position.coincides(q.position, p.tol + q.tol)
     }
 
     /// Phase 3b: every cut piece of phase 3 against the surface of every face whose box meets the box of the piece and
@@ -2157,7 +2464,7 @@ fn ordered<T>(trees_first: bool, x: T, y: T) -> (T, T) {
 mod tests {
     use std::f64::consts::TAU;
 
-    use pm_geometry::{Circle, Ellipse, Frame, Surface};
+    use pm_geometry::{Circle, Ellipse, Frame, Line2, Surface};
     use pm_naming::{Name, Token};
     use pm_numerics::{cos, sin_cos, sqrt};
     use pm_topology::{BodyId, Direction};
@@ -2168,7 +2475,7 @@ mod tests {
     use crate::arrangement::stamp::Stamping;
     use crate::arrangement::tests::imprinted;
     use crate::boolean::BoolOp;
-    use crate::boolean_tests::{block, extruded};
+    use crate::boolean_tests::{block, column, extruded};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
 
@@ -2231,6 +2538,199 @@ mod tests {
         assert!(square_of_sections(&world, body, 0.0, on_vertex).has_ring(&all));
         assert!(!square_of_sections(&world, body, gap, on_edges).has_ring(&all));
         assert!(square_of_sections(&world, body, 0.0, on_edges).has_ring(&all));
+    }
+
+    /// The face of `body` whose inner points lie in the plane z = `z`.
+    fn face_at_height(world: &World, body: BodyId, z: f64) -> FaceId {
+        let mut faces = world.body(body).faces();
+        let face = faces.find(|f| (f.point(f.inner_point()).z - z).abs() < LINEAR_RESOLUTION);
+        face.expect("a face at the height").id()
+    }
+
+    /// The edge of `body` whose middle is `p`.
+    fn edge_through(world: &World, body: BodyId, p: Vec3) -> EdgeId {
+        let mut edges = world.body(body).edges();
+        let edge = edges.find(|e| e.middle().coincides(p, LINEAR_RESOLUTION));
+        edge.expect("an edge there").id()
+    }
+
+    /// A table of events only, at the places `at` (parameters) of `edge`, each on `face` at the point of the edge.
+    fn events_along(world: &World, edge: EdgeId, face: FaceId, at: &[f64]) -> Table {
+        let mut table = Table::empty();
+        for &t in at {
+            let position = world.edge(edge).curve().eval(t);
+            let (uv, _) = world.face(face).surface().project(position, world.face(face).uv_box());
+            let on = [Carrier::OnEdge(edge, t), Carrier::OnFace(face, uv)];
+            let of = [ParticipantId(0), ParticipantId(1)];
+            table.event(world, position, LINEAR_RESOLUTION, (on, of));
+        }
+        table
+    }
+
+    /// A section by its edge, its range and the events at its ends.
+    type Stretch = (EdgeId, f64, f64, Option<(usize, usize)>);
+
+    /// The sections of `table`.
+    fn stretches(table: &Table) -> Vec<Stretch> {
+        table.sections.iter().map(|s| (s.edge, s.t0, s.t1, s.ends)).collect()
+    }
+
+    #[test]
+    fn a_stretch_of_an_edge_between_two_places_on_a_face_is_a_section() {
+        // A small block stands on the top of a large one: its lower edges lie in that top.
+        let mut world = World::new();
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let small = block(&mut world, 2, Vec3::new(2.0, 2.0, 1.0), Vec3::new(8.0, 5.0, 3.0));
+        let top = face_at_height(&world, large, 1.0);
+        let edge = edge_through(&world, small, Vec3::new(5.0, 2.0, 1.0));
+        let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
+        let [from, to] = [0.25, 0.75].map(|share| t0 + (t1 - t0) * share);
+        let found = |since: usize, change: &dyn Fn(&mut Table)| {
+            let mut table = events_along(&world, edge, top, &[to, from]);
+            change(&mut table);
+            table.sections_between_events(&world, since).expect("a line on a plane");
+            table
+        };
+        // From the place at the lower parameter to the other, whatever the order of the events.
+        let table = found(0, &|_| {});
+        assert_eq!(stretches(&table), vec![(edge, from, to, Some((1, 0)))]);
+        assert!(matches!(table.sections[0].partner, SectionPartner::OnFace { face, .. } if face == top));
+        // Asked again it is known.
+        let again = found(0, &|table| {
+            table.sections_between_events(&world, 0).expect("a line on a plane");
+        });
+        assert_eq!(again.sections.len(), 1);
+        // One new place is enough to ask, without one nothing is.
+        assert_eq!(found(1, &|_| {}).sections.len(), 1);
+        assert!(found(2, &|_| {}).sections.is_empty());
+        // Two events within their tolerances are one place.
+        let doubled = found(0, &|table| {
+            let event = Event {
+                position: table.events[0].position + Vec3::new(LINEAR_RESOLUTION, 0.0, 0.0),
+                ..table.events[0]
+            };
+            table.events.push(event);
+        });
+        assert_eq!(doubled.sections.len(), 1);
+        // A cut of the top with a face at the edge joins the two places already.
+        let cut = found(0, &|table| {
+            let own = world.edge(edge).faces().next().expect("a face at the edge").id();
+            let line = world.edge(edge).curve().clone();
+            table.pieces.push(CutPiece {
+                faces: [own, top],
+                of: [ParticipantId(0), ParticipantId(1)],
+                curve: line,
+                pcurves: [0, 1].map(|_| PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X))),
+                t0: from,
+                t1: to,
+                ends: Some((0, 1)),
+                contact: Contact::Transversal,
+                deviation: 0.0,
+                imprinted: true,
+            });
+        });
+        assert!(cut.sections.is_empty());
+        // The places lie on no face in common.
+        let apart = found(0, &|table| {
+            let bottom = face_at_height(&world, large, 0.0);
+            table.events[0].on[1] = Carrier::OnFace(bottom, Vec2::ZERO);
+        });
+        assert!(apart.sections.is_empty());
+        // An edge of the top itself is no section on it.
+        let rim = edge_through(&world, large, Vec3::new(5.0, 0.0, 1.0));
+        let (t0, t1) = (world.edge(rim).t0(), world.edge(rim).t1());
+        let mut own = events_along(&world, rim, top, &[t0 + 0.25 * (t1 - t0), t0 + 0.75 * (t1 - t0)]);
+        own.sections_between_events(&world, 0).expect("nothing to ask");
+        assert!(own.sections.is_empty());
+    }
+
+    #[test]
+    fn the_stretches_of_a_ring_edge_go_on_across_its_start() {
+        let mut world = World::new();
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let pin = column(&mut world, 2, 5.0, 5.0, 2.0, 1.0, 3.0);
+        let top = face_at_height(&world, large, 1.0);
+        let ring = world
+            .body(pin)
+            .edges()
+            .find(|e| e.is_ring() && e.curve().eval(e.t0()).z < 2.0);
+        let ring = ring.expect("the lower rim").id();
+        let mut table = events_along(&world, ring, top, &[1.0, 5.0]);
+        table.sections_between_events(&world, 0).expect("a circle on a plane");
+        let around = [(ring, 1.0, 5.0, Some((0, 1))), (ring, 5.0, 1.0 + TAU, Some((1, 0)))];
+        assert_eq!(stretches(&table), around);
+    }
+
+    #[test]
+    fn a_cut_that_ends_on_the_rim_of_a_face_ends_on_its_edge_or_its_vertex() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let other = block(&mut world, 2, Vec3::new(0.0, 0.0, 1.0), Vec3::new(20.0, 20.0, 2.0));
+        let (top, floor) = (face_at_height(&world, body, 1.0), face_at_height(&world, other, 1.0));
+        let rim = edge_through(&world, body, Vec3::new(10.0, 5.0, 1.0));
+        let tol = LINEAR_RESOLUTION;
+        let carriers = |position: Vec3| {
+            let uv = |f: FaceId| {
+                let face = world.face(f);
+                face.surface().project(position, face.uv_box()).0
+            };
+            let point = IntersectionPoint {
+                position,
+                uv_a: uv(top),
+                uv_b: uv(floor),
+                kind: PointKind::Junction,
+                hint: None,
+            };
+            Table::carriers_of_end(&world, &point, [top, floor], tol)
+        };
+        // On the edge of the one face and inside the other, beside the edge within the tolerances too.
+        for beside in [0.0, -tol, tol] {
+            let [own, across] = carriers(Vec3::new(10.0 + beside, 4.0, 1.0));
+            assert!(matches!(own, Carrier::OnEdge(e, _) if e == rim), "{beside}: {own:?}");
+            assert!(matches!(across, Carrier::OnFace(f, _) if f == floor));
+        }
+        // At a corner of the one: its vertex.
+        let [own, across] = carriers(Vec3::new(10.0, 10.0, 1.0));
+        let corner = world
+            .edge(rim)
+            .vertices()
+            .find(|v| v.point().y > 5.0)
+            .expect("a corner");
+        assert_eq!(own, Carrier::OnVertex(corner.id()));
+        assert!(matches!(across, Carrier::OnFace(f, _) if f == floor));
+        // Inside both.
+        let [own, across] = carriers(Vec3::new(5.0, 5.0, 1.0));
+        assert!(matches!(own, Carrier::OnFace(f, _) if f == top));
+        assert!(matches!(across, Carrier::OnFace(f, _) if f == floor));
+    }
+
+    #[test]
+    fn a_pair_of_faces_is_behind_once_it_has_a_place_it_was_not_taken_with() {
+        let mut world = World::new();
+        let large = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 1.0));
+        let small = block(&mut world, 2, Vec3::new(2.0, 2.0, 1.0), Vec3::new(8.0, 5.0, 3.0));
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&[small, large])));
+        let top = face_at_height(&world, large, 1.0);
+        let edge = edge_through(&world, small, Vec3::new(5.0, 2.0, 1.0));
+        let own = world.edge(edge).faces().next().expect("a face at the edge").id();
+        let mut table = events_along(&world, edge, top, &[1.0]);
+        table.index_events(&world, participants.list.len());
+        let known = table.events_on(own, top, [ParticipantId(0), ParticipantId(1)]);
+        assert_eq!(known, vec![0]);
+        let taken = TakenPair {
+            faces: [own, top],
+            events: known,
+        };
+        assert!(!table.is_behind(&participants, &taken));
+        // An event within the tolerances of the one it had is the same place, one beside it a new one.
+        let again = |table: &mut Table, t: f64| {
+            let new = events_along(&world, edge, top, &[t]).events[0];
+            table.event(&world, new.position, new.tol, (new.on, new.of));
+        };
+        again(&mut table, 1.0 + LINEAR_RESOLUTION);
+        assert!(!table.is_behind(&participants, &taken));
+        again(&mut table, 2.0);
+        assert!(table.is_behind(&participants, &taken));
     }
 
     #[test]

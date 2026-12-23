@@ -23,7 +23,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, EdgeId, FaceId, FaceRef, ShellRef, VertexId, World};
 use pm_trace::{Counter, Module, Trace};
 
-use crate::classify::{classify as classify_in_face, inner_point};
+use crate::classify::{classify as classify_in_face, inner_points};
 use crate::enclosed_face::EnclosedFace;
 use crate::{
     Containment, Containment3, FaceAlgorithmsEdgeRef, FaceAlgorithmsFaceRef, LineCrossing, LineCrossingError, Passage,
@@ -371,27 +371,35 @@ pub(crate) fn classify_faces(world: &World, p: Vec3, index: &FaceIndex, owner: &
     })
 }
 
-/// See [`crate::FaceAlgorithmsShellRef::points_outward`]: a point outside the box of the shell lies outside the region
-/// it encloses, so the first hit of a segment from there enters the region; the shell points outwards if the normal
-/// there points against the segment, which the decision of the point in body reports as `Outside`.
-pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
+/// See [`crate::FaceAlgorithmsShellRef::try_points_outward`]: a point outside the box of the shell lies outside the
+/// region it encloses, so the first hit of a segment from there enters the region; the shell points outwards if the
+/// normal there points against the segment, which the decision of the point in body reports as `Outside`.
+pub(crate) fn try_points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> Option<bool> {
     assert!(!index.faces.is_empty(), "a shell has faces");
     let reach = index.hull.diagonal() + MAX_LOCAL_TOL;
     let outside = index.hull.max + Vec3::new(reach, reach, reach);
     match nearest_decision(shell.world(), outside, index) {
-        Some(Containment3::Outside) => true,
-        Some(Containment3::Inside) => false,
-        Some(Containment3::OnFace(..)) | None => Bug::raise(
-            BugKind::Inconsistent,
-            Module::FaceAlgorithms,
-            vec![shell.body().name().clone()],
-            format!("no segment from {outside:?} decides the orientation of a shell"),
-        ),
+        Some(Containment3::Outside) => Some(true),
+        Some(Containment3::Inside) => Some(false),
+        Some(Containment3::OnFace(..)) | None => None,
     }
 }
 
+/// See [`crate::FaceAlgorithmsShellRef::points_outward`].
+pub(crate) fn points_outward(shell: ShellRef<'_>, index: &FaceIndex) -> bool {
+    try_points_outward(shell, index).unwrap_or_else(|| {
+        Bug::raise(
+            BugKind::Inconsistent,
+            Module::FaceAlgorithms,
+            vec![shell.body().name().clone()],
+            "no segment from outside the box of a shell decides its orientation".to_string(),
+        )
+    })
+}
+
 /// The decision by the first face, in the order of the distance of its box from `p` and then of the IDs, whose
-/// segment from `p` to its inner point is not degenerate; empty if every one is. The faces come from the tree nearest
+/// segment from `p` to its inner point is not degenerate; empty if every one is. A face without an inner point, no
+/// wider than the tolerance, decides nothing. The faces come from the tree nearest
 /// first ([`BoxTree::nearest_first`]), so a decision by the nearest face opens only the nodes on the way to it.
 ///
 /// # Cost
@@ -400,7 +408,8 @@ fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Contain
     Trace::count(Counter::Classifications, 1);
     index.tree.nearest_first(p).find_map(|i| {
         let target = world.face(index.faces[i]);
-        decide(world, p, target, inner_point(target), index)
+        let inner = inner_points(target).next()?;
+        decide(world, p, target, inner, index)
     })
 }
 

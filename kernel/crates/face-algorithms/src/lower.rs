@@ -27,6 +27,7 @@ use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
 use crate::classify::classify;
 use crate::crossings::crossings;
 use crate::enclosed_face::EnclosedFace;
+use crate::face_face::piece_class;
 use crate::{Containment, EdgeFaceIntersection, EdgeFacePoint, EdgeFaceSection, ExtendedEdge, FaceAlgorithmsEdgeRef};
 
 /// True if `p`, with the tolerance `tol`, lies at an end vertex of the edge: within the sum of `tol` and the tolerance
@@ -361,45 +362,71 @@ fn leaving(edge: EdgeRef<'_>, vertex: VertexRef<'_>) -> Option<(NormalCone, Vec3
     narrow.then(|| (cone, edge.curve().eval(t)))
 }
 
-/// True if the zone of the transversal crossing `p` of `edge` with `face` reaches the boundary of the face: along the
-/// edge, over the reach tol / sin β at which a curve crossing a surface at the angle β leaves its tolerance
-/// ([`first_order_reach`]), a point of the edge lies on the boundary of the face or outside it. Within the tolerance
-/// the crossing lies anywhere in that stretch, and where the stretch meets the boundary the crossing is a place of
-/// the boundary, which the question of the edge against the edges of the face answers.
+/// True if the zone of the meeting `p` of `edge` with `face`, a crossing or a touch, reaches the boundary of the face:
+/// the edge stays within the tolerance `tol` of the surface from the meeting up to a place of the boundary. Within the
+/// tolerance the meeting lies anywhere in that stretch, and where the stretch meets the boundary it is a place of the
+/// boundary, which the question of the edge against the edges of the face answers. E.g. an edge that runs along a wall
+/// up to the round at its foot touches the round at its rim, and the touch is only found somewhere near it.
+///
+/// The zone reaches along the edge as far as a curve that crosses a surface at the angle β leaves its tolerance, tol /
+/// sin β ([`first_order_reach`]), and no farther than one does whose curvature differs from that of the surface
+/// ([`second_order_reach`]); for a touch the second alone. Where the edge leaves the face within that reach, the place
+/// where it does is found by halving the stretch, and the zone reaches it if the edge lies within the tolerance there:
+/// both reaches are those of one order alone and may be longer than the zone.
 ///
 /// Only a zone longer than the minimum size of an edge with that tolerance ([`MIN_FEATURE_FACTOR`] times it) is
-/// asked, which holds at angles below about 5.7°; then the two ends of the stretch are classified in the face. A
-/// shorter zone is false.
+/// asked, for a crossing one at an angle below about 5.7°. A shorter zone is false.
 ///
 /// # Cost
-/// A derivative and a normal per transversal point; at a flat angle two evaluations, two projections and two
-/// classifications.
+/// The second derivatives of the curve and the surface per meeting; for a longer zone two evaluations, two projections
+/// and two classifications, and per end beyond the face as many again per halving of the reach down to the linear
+/// resolution.
 fn zone_reaches_boundary(edge: EdgeRef<'_>, face: FaceRef<'_>, p: &CurveSurfacePoint, tol: f64) -> bool {
-    if p.contact != Contact::Transversal {
-        return false;
-    }
-    let curve = edge.curve();
-    let derivative = curve.derivative(p.t);
-    let Some(tangent) = derivative.normalized() else {
+    let (curve, surface) = (edge.curve(), face.surface());
+    let c = curve.derivatives(p.t, 2);
+    let Some(tangent) = c.at(1).normalized() else {
         return false;
     };
-    let normal = face.surface().normal(p.uv.x, p.uv.y);
-    let reach = first_order_reach(tangent.dot(normal), tol);
+    let bend = surface.derivatives(p.uv.x, p.uv.y, 2).normal_curvature_gap(&c);
+    let reach = match (p.contact, bend) {
+        (Contact::Transversal, bend) => smaller_exact(
+            first_order_reach(tangent.dot(surface.normal(p.uv.x, p.uv.y)), tol),
+            bend.map_or(f64::INFINITY, |gap| second_order_reach(gap, tol)),
+            "two upper bounds of one length: a tie changes nothing",
+        ),
+        (Contact::Tangential, Some(gap)) => second_order_reach(gap, tol),
+        (Contact::Tangential, None) => return false,
+    };
     match compare_with_tolerance(reach, MIN_FEATURE_FACTOR * tol, LINEAR_RESOLUTION) {
         Comparison::Less | Comparison::Within => return false,
         Comparison::Greater => {}
     }
-    let step = reach / derivative.length();
-    let (lo, hi) = (edge.t0(), edge.t1());
-    [p.t - step, p.t + step].into_iter().any(|t| {
-        let t = clamp_exact(
+    let step = reach / c.at(1).length();
+    let foot = |t: f64| surface.project(curve.eval(t), face.uv_box());
+    let kept = |t: f64| {
+        clamp_exact(
             t,
-            lo,
-            hi,
-            "a parameter of the stretch about a crossing, kept on the edge",
-        );
-        let (uv, _) = face.surface().project(curve.eval(t), face.uv_box());
-        classify(face, uv) != Containment::Inside
+            edge.t0(),
+            edge.t1(),
+            "a parameter of the stretch about a meeting, kept on the edge",
+        )
+    };
+    [kept(p.t - step), kept(p.t + step)].into_iter().any(|end| {
+        let (mut inside, mut beyond) = (p.t, end);
+        if classify(face, foot(beyond).0) == Containment::Inside {
+            return false;
+        }
+        while !same_parameter(inside, beyond) && !curve.eval(inside).coincides(curve.eval(beyond), LINEAR_RESOLUTION) {
+            let middle = (inside + beyond) / 2.0;
+            match classify(face, foot(middle).0) {
+                Containment::Inside => inside = middle,
+                Containment::Outside | Containment::Boundary(..) => beyond = middle,
+            }
+        }
+        match classify_value(foot(inside).1, tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
     })
 }
 
@@ -544,6 +571,35 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
 pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
     intersect_face_over(edge, face, (edge.t0(), edge.t1()))
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::section_over`].
+pub(crate) fn section_over(
+    edge: EdgeRef<'_>,
+    face: FaceRef<'_>,
+    (t0, t1): (f64, f64),
+) -> Result<Option<EdgeFaceSection>, IntersectionError> {
+    let (curve, surface) = (edge.curve(), face.surface());
+    let tol = edge.tolerance() + LINEAR_RESOLUTION;
+    let holds = |distance: f64| match classify_value(distance, tol) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
+    // Most stretches between two places on a face leave it in between; their middle says so without a fit.
+    let (foot, distance) = surface.project(curve.eval((t0 + t1) / 2.0), face.uv_box());
+    if !holds(distance) || classify(face, foot) == Containment::Outside {
+        return Ok(None);
+    }
+    let (pcurve, _) = curve.pcurve_on(surface, t0, t1, false)?;
+    let deviation = curve.deviation_on_surface(surface, &pcurve, t0, t1);
+    let lies_in = holds(deviation) && piece_class([(face, &pcurve)], (t0, t1)) == Some(true);
+    Ok(lies_in.then_some(EdgeFaceSection {
+        t0,
+        t1,
+        pcurve,
+        deviation,
+        along: None,
+    }))
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face_beyond_shared_vertices`].

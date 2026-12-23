@@ -1640,6 +1640,34 @@ fn sheets_cannot_be_united_and_must_divide() {
 }
 
 #[test]
+fn a_sheet_that_lies_on_the_floor_of_a_pocket_does_not_divide_the_solid() {
+    // The cube with a pocket of 4 × 4 from the top down to z = 5, and a sheet on that floor: beyond its rim the walls
+    // rise from it, so the boundary of the solid passes from its back to its front with no piece of it in the material.
+    // Whatever way it faces, and whichever side is kept, nothing closes the part. Reaching through the material around
+    // the pocket, the same plane divides the cube.
+    for normal in [Vec3::Z, -Vec3::Z] {
+        for op in [BoolOp::Subtract, BoolOp::Intersect] {
+            let mut world = World::new();
+            let target = cube(&mut world);
+            let pocket = block(&mut world, 2, Vec3::new(3.0, 3.0, 5.0), Vec3::new(7.0, 7.0, 12.0));
+            run(&mut world, target, &[pocket], BoolOp::Subtract, &[1000.0 - 80.0]);
+            let floor = Frame::new(Vec3::new(5.0, 5.0, 5.0), normal, Vec3::X).expect("not parallel");
+            let mut copy = world.clone();
+            let on_floor = sheet_in(&mut copy, 3, floor, 4.0);
+            assert_eq!(
+                copy.boolean(target, &[on_floor], op),
+                Err(BooleanError::NotDividing(on_floor)),
+                "{normal:?} {op:?}"
+            );
+            let across = sheet_in(&mut world, 3, floor, 30.0);
+            let above = (op == BoolOp::Subtract) == (normal == Vec3::Z);
+            let left = if above { 500.0 - 80.0 } else { 500.0 };
+            run(&mut world, target, &[across], op, &[left]);
+        }
+    }
+}
+
+#[test]
 fn a_crossed_cylinder_whose_ends_touch_the_target_cuts_it_in_two_as_a_longer_one() {
     // A cylinder of radius 50 about z from z = −100 to 100, and one of radius 57.5 about x, from x = −`half` to
     // `half`, removed: wider than the first, it cuts it into an upper and a lower piece. Long, its ends lie far off; as

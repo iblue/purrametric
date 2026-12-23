@@ -7,7 +7,7 @@ use pm_numerics::{
     dot_of_ranges,
 };
 
-use super::{FormBounds, OFFSET_BOUND_QUARTERINGS, OFFSET_REGULARITY_HALVINGS, Variation};
+use super::{FormBounds, OFFSET_REGULARITY_HALVINGS, Variation};
 use crate::analytic_box::ranges3;
 use crate::approximation::half_widths;
 use crate::eval::SurfaceEval;
@@ -99,16 +99,19 @@ impl Surface {
                 && compare_exact(tol, 0.0, "nonnegative input tolerance") != Ordering::Less,
             "an offset needs a finite distance and nonnegative tolerance"
         );
-        // Use the centres of the same subregions as the derivative bounds. Each is a witness
+        // The centres of equal subregions of each span. Each is a witness
         // only for boxes entirely within its ball. Missing a closer point can only lose a proof.
         // Bound storage for a dense patch net. At 2¹⁶ points the coordinates and their
         // boxes take 4.5 MiB before the tree nodes. Coarser sampling can only lose a proof.
         const MAX_WITNESSES: usize = 1 << 16;
+        // The quarterings of a span: 64 witnesses, over which a frame that turns by a right angle turns
+        // by 11° from one to the next, a sixteenth of the radius of the balls apart on a bend of that radius.
+        const WITNESS_QUARTERINGS: usize = 3;
         let spans = self.span_regions(region).len();
         if spans == 0 || spans > MAX_WITNESSES {
             return false;
         }
-        let depth = OFFSET_BOUND_QUARTERINGS.min((MAX_WITNESSES / spans).ilog2() as usize / 2);
+        let depth = WITNESS_QUARTERINGS.min((MAX_WITNESSES / spans).ilog2() as usize / 2);
         let mut points = Vec::with_capacity(spans << (depth * 2));
         let mut stack = Vec::new();
         for span in self.span_regions(region) {
