@@ -3,6 +3,7 @@ import { type OverlayContext, REGION_FILL_CSS } from '@purrametric/viewer/api';
 import { silentContext } from '@purrametric/viewer/testing';
 import { describe, expect, it } from 'vitest';
 
+import { DIMENSION_COLORS } from './dimension-painter';
 import { hoveredNames, LABEL_OFFSET, paintSketch, POINT_SIZE, type SketchLabels } from './painter';
 import { insidePolygon } from './projection';
 import { boxesOverlap } from './screen-index';
@@ -249,12 +250,53 @@ describe('the labels of constraints', () => {
     expect(placesOf({ type: 'equalLength', lineA: LINE_1, lineB: 4 }, joined)).toHaveLength(2);
   });
 
+  it('stand in the middle of each of two equal distances, not at the point they share', () => {
+    expect(placesOf({ type: 'equalDistance', a: 1, b: 2, c: 1, d: 3 })).toEqual([
+      [5, 0],
+      [0, 2.5],
+    ]);
+  });
+
   it('stand at what can move beside the origin and what was taken from the model', () => {
     expect(placesOf({ type: 'verticalPoints', a: 7, b: TEST_SKETCH.origin })).toEqual([[20, 0]]);
     expect(placesOf({ type: 'verticalPoints', a: 3, b: 5 }, fromModel)).toEqual([[10, 5]]);
     expect(placesOf({ type: 'parallel', lineA: LINE_1, lineB: 4 }, fromModel)).toEqual([[5, 0]]);
     // A relation of nothing that can move still shows.
     expect(placesOf({ type: 'fix', point: 3 }, fromModel)).toEqual([[0, 5]]);
+  });
+
+  it('are drawn for a dimension a preview adds, in its colour, but are nothing to click on', () => {
+    const texts: { readonly text: string; readonly color: string }[] = [];
+    const context = silentContext({
+      measureText: () => ({ width: 0 }),
+      fillStyle: '',
+      fillText(this: { readonly fillStyle: string }, text: string) {
+        texts.push({ text, color: this.fillStyle });
+      },
+    });
+    const { labels } = paintSketch(
+      { ...OVERLAY, context },
+      {
+        // The horizontal constraint 13 and the distance 14 are those of the preview.
+        sketch: { ...TEST_SKETCH, previewed: [13, 14] },
+        frame: TEST_SKETCH.frame,
+        selection: new Set(),
+        hover: null,
+        preview: NO_PREVIEW,
+        labels: LABELS,
+        originShown: false,
+        snapPoints: [],
+        snap: null,
+        grid: null,
+        workPlane: null,
+        facing: [0, 0, 1],
+        laid: null,
+        wrapped: null,
+        shadows: 1,
+      },
+    );
+    expect(texts).toEqual([{ text: 'D', color: DIMENSION_COLORS.preview }]);
+    expect(labels).toEqual([]);
   });
 
   it('line up side by side where they would cover each other, and make way for a dimension', () => {

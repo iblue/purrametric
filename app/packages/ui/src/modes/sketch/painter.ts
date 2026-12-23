@@ -342,6 +342,21 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   const heldAt = placesHeld(paint.sketch, points, curves);
   const labels: ScreenLabel[] = [];
   const moved = paint.preview.movedLabel;
+  // What a preview adds shows its dimensions, which say what the numbers of the tool measure, and nothing to click on.
+  for (const { constraint, dimension } of paint.sketch.constraints.filter(({ name }) => previewed.has(name))) {
+    if (dimension && isDimension(constraint)) {
+      paintDimension(context, projection, overlay.pixel, {
+        dimension,
+        text: paint.labels.dimension(constraint, false),
+        label: dimension.label && vec3.add(dimension.anchor, dimension.label),
+        color: DIMENSION_COLORS.preview,
+        selected: false,
+        outlined: false,
+        opposite: constraint.type === 'angle',
+        facing: paint.facing,
+      });
+    }
+  }
   // The dimensions first: each has its place, and the badges make way for them.
   const constraints = paint.sketch.constraints
     .filter(({ name }) => !previewed.has(name))
@@ -691,8 +706,8 @@ const WHERE_CURVES_MEET: ReadonlySet<ViewConstraint['type']> = new Set([
 
 /**
  * Where a constraint holds, on the screen, for its badges: at each point it names; if it names curves alone, at the end
- * two of them share where it says how they meet there (see `WHERE_CURVES_MEET`), else in the middle of each. An object
- * that cannot move, taken from the model or the origin, bears no badge beside one that can; on several turns an object
+ * two of them share where it says how they meet there (see `WHERE_CURVES_MEET`), else in the middle of each; of equal
+ * distances in the middle of each distance. An object that cannot move, taken from the model or the origin, bears no badge beside one that can; on several turns an object
  * bears it on the main one. Empty for a constraint of which nothing is drawn.
  *
  * # Cost
@@ -711,7 +726,15 @@ function placesHeld(
     const [a, b] = constrainedNames(constraint).map((name) => lookup.entity(name)?.geometry);
     return WHERE_CURVES_MEET.has(constraint.type) && a && b ? sharedEnd(a, b) : null;
   };
+  /** The middle between two points, where both are seen. */
+  const between = (a: NameId, b: NameId): readonly ScreenPoint[] => {
+    const [p, q] = [pointOf.get(a)?.screen, pointOf.get(b)?.screen];
+    return p && q ? [{ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }] : [];
+  };
   return (constraint) => {
+    if (constraint.type === 'equalDistance') {
+      return [...between(constraint.a, constraint.b), ...between(constraint.c, constraint.d)];
+    }
     const corner = meeting(constraint);
     const names = corner === null ? constrainedNames(constraint) : [corner];
     const named = names.some((name) => pointOf.has(name)) ? names.filter((name) => pointOf.has(name)) : names;
