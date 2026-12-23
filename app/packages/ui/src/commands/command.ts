@@ -153,9 +153,10 @@ export interface Command {
   readonly shortcut: Shortcut | null;
   /**
    * Whether the command runs at once also while clicks in the open sketch wait for the kernel: one that says what the
-   * clicks and keys after it mean (the choice of a tool, which begins in its turn, and the search of commands), and one the
-   * user needs where the kernel does not answer (the debugger, the log, the bug report). Every other command takes its turn
-   * (see `run`).
+   * clicks and keys after it mean, and one the user needs where the kernel does not answer (the debugger, the log, the
+   * bug report). The first are the choice of a tool, which begins in its turn, the search of commands, and the switches of
+   * what drawing and snapping go by: every click carries these settings as they are when it is made, so that a switch
+   * that waited would miss the clicks after it. Every other command takes its turn (see `run`).
    */
   readonly independent: boolean;
   enabled(context: CommandContext): boolean;

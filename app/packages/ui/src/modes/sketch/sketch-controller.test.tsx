@@ -333,6 +333,26 @@ describe('Clicks faster than the kernel', () => {
     expect(construction).toEqual([[false], [false], [true]]);
   });
 
+  it('draw with what a key set before them, though it was pressed while others waited', async () => {
+    const { click, release, batches } = await slow();
+    press('l');
+    click(-60, 40);
+    click(-20, 40);
+    press('g');
+    click(-20, 90);
+    press('g');
+    click(30, 90);
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(2));
+    await release();
+    await waitFor(() => expect(batches()).toHaveLength(3));
+    expect(batches().map((ops) => ops.flatMap((op) => (op.type === 'addEntity' ? [op.construction] : [])))).toEqual([
+      [false],
+      [true],
+      [false],
+    ]);
+  });
+
   it('let a command that follows the end of the sketch run once it closed', async () => {
     const { app, transport } = await slow();
     fireEvent.click(finishButton());

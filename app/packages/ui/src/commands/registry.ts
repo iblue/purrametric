@@ -443,6 +443,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   toolCommand('bridge', 'bridge', 'tool.bridge', 'tip.tool.bridge'),
   command({
     id: 'construction',
+    independent: true,
     icon: 'construction',
     label: 'command.construction',
     searchLabel: 'search.construction',
@@ -454,6 +455,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'grid',
+    independent: true,
     icon: 'grid',
     label: 'command.grid',
     tip: 'tip.grid',
@@ -524,6 +526,7 @@ const SKETCH_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'angleRaster',
+    independent: true,
     icon: 'angleRaster',
     label: 'command.angleRaster',
     tip: 'tip.angleRaster',
@@ -840,6 +843,7 @@ const VIEW_COMMANDS: readonly Command[] = [
   }),
   command({
     id: 'origin',
+    independent: true,
     icon: 'origin',
     label: 'command.origin',
     tip: 'tip.origin',

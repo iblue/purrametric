@@ -53,11 +53,9 @@ describe('every command', () => {
     const independent = COMMANDS.filter((entry) => entry.independent);
     expect(atOnce.map(({ id }) => id)).toEqual(independent.map(({ id }) => id));
     // What says what the next click or key means, and what the user needs where the kernel does not answer.
-    expect(independent.filter(({ id }) => !/^(?:tool|debug)\./u.test(id)).map(({ id }) => id)).toEqual([
-      'bugReport',
-      'requestLog',
-      'searchCommands',
-    ]);
+    expect(new Set(independent.map(({ id }) => id).filter((id) => !/^(?:tool|debug)\./u.test(id)))).toEqual(
+      new Set(['bugReport', 'requestLog', 'searchCommands', 'construction', 'grid', 'angleRaster', 'origin']),
+    );
   });
 
   it('runs in the state of its turn, if it is enabled in it, and for the menu it was chosen from', () => {
