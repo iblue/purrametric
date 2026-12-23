@@ -540,12 +540,77 @@ pub(crate) struct UvHit {
     pub(crate) on_lane: Vec2,
 }
 
-/// Visits the hits of the segment from `start` along the unit `direction` over `length` with every lane, each loop
-/// shifted by the multiples of the periods of the surface at which its range can reach the segment; empty if the
-/// segment runs along a lane, an intersection fails or `visit` returns empty, which ends the visit. `tol` bounds
-/// distances in the parameter plane. With `index`
-/// (built over `source`), the lanes whose box, shifted by a multiple of the periods at which the range of all lanes
-/// can reach the segment, meets it: the same lanes and shifts.
+/// A lane that a segment of the parameter plane may meet, as [`for_each_near_lane`] visits it.
+struct NearLane<'p> {
+    lane: LanePos,
+    /// The whole periods by which the lane is moved to meet the segment.
+    shift: Vec2,
+    /// The curve of the lane, where it lies.
+    prepared: &'p PreparedPCurve,
+    /// The line of the segment moved back by `shift`, so that the one curve of the lane serves every shift.
+    path: PCurve,
+}
+
+/// Visits the lanes that the segment from `start` along the unit `direction` over `length` may meet within `tol`, each
+/// loop shifted by the multiples of the periods of the surface at which its range can reach the segment, until `visit`
+/// returns empty, which is then the result. With `index` (built over `source`), the lanes whose box, shifted by a
+/// multiple of the periods at which the range of all lanes can reach the segment, meets it: the same lanes and shifts.
+///
+/// # Cost
+/// A box per lane and shift, or the queries of the trees of `index`; without an index a curve prepared per lane
+/// visited.
+fn for_each_near_lane<'w, S: FaceSource<'w>>(
+    source: S,
+    (start, direction, length): (Vec2, Vec2, f64),
+    index: Option<&LaneIndex>,
+    tol: f64,
+    mut visit: impl FnMut(NearLane<'_>) -> Option<()>,
+) -> Option<()> {
+    let reach = Box2::from_points([start, start + direction * length]).expanded(tol);
+    let periods = source.surface().periods();
+    let path = |shift: Vec2| PCurve::Line2(Line2::new(start - shift, direction));
+    match index {
+        // An index keeps the curves of the lanes prepared.
+        Some(ix) => {
+            for shift in shifts(|| ix.range(), reach, periods) {
+                for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
+                    visit(NearLane {
+                        lane,
+                        shift,
+                        prepared: ix.curve(lane),
+                        path: path(shift),
+                    })?;
+                }
+            }
+        }
+        None => {
+            for r#loop in 0..source.loop_count() {
+                for shift in shifts(|| source.loop_uv_box(r#loop), reach, periods) {
+                    for index in 0..source.lane_count(r#loop) {
+                        let lane = LanePos { r#loop, index };
+                        let edge = source.lane_edge(lane);
+                        let (t0, t1) = (edge.t0(), edge.t1());
+                        let curve = source.lane_pcurve(lane);
+                        if !LaneIndex::moved(curve.bounding_box(t0, t1), shift).intersects(&reach) {
+                            continue;
+                        }
+                        visit(NearLane {
+                            lane,
+                            shift,
+                            prepared: &PreparedPCurve::new(curve.clone(), t0, t1),
+                            path: path(shift),
+                        })?;
+                    }
+                }
+            }
+        }
+    }
+    Some(())
+}
+
+/// Visits the hits of the segment from `start` along the unit `direction` over `length` with every lane it may meet
+/// ([`for_each_near_lane`]); empty if the segment runs along a lane, an intersection fails or `visit` returns empty,
+/// which ends the visit. `tol` bounds distances in the parameter plane.
 ///
 /// # Cost
 /// An intersection per lane and shift whose box meets the segment; no allocation besides the results of the
@@ -559,38 +624,25 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
     tol: f64,
     mut visit: impl FnMut(UvHit) -> Option<()>,
 ) -> Option<()> {
-    let reach = Box2::from_points([start, start + direction * length]).expanded(tol);
-    let periods = source.surface().periods();
-    let mut lane_hits = |lane: LanePos, shift: Vec2| -> Option<()> {
-        let edge = source.lane_edge(lane);
-        let (t0, t1) = (edge.t0(), edge.t1());
-        let base = source.lane_pcurve(lane);
-        let unshifted = equal_exact(
-            &shift,
-            &Vec2::ZERO,
-            "a shift by whole periods, exactly 0 where there is none",
-        );
-        // An index keeps the curves of the lanes prepared. The lane shifted by whole periods is met by the path moved
-        // back by them, so that the one curve serves every shift.
-        let fresh;
-        let prepared = match index {
-            Some(ix) => ix.curve(lane),
-            None => {
-                fresh = PreparedPCurve::new(base.clone(), t0, t1);
-                &fresh
-            }
-        };
-        let pcurve = prepared.curve();
-        // An index gives only the lanes whose box meets the segment.
-        if index.is_none() && !LaneIndex::moved(pcurve.bounding_box(t0, t1), shift).intersects(&reach) {
-            return Some(());
-        }
-        let path = PCurve::Line2(Line2::new(start - shift, direction));
+    for_each_near_lane(source, (start, direction, length), index, tol, |near| {
+        let NearLane {
+            lane,
+            shift,
+            prepared,
+            path,
+        } = near;
         let points = segment_meets(&path, length, prepared, tol)?;
         if points.is_empty() {
             return Some(());
         }
-        let on_lane = |t: f64| pcurve.eval(t) + shift;
+        let edge = source.lane_edge(lane);
+        let (t0, t1) = (edge.t0(), edge.t1());
+        let shifted = !equal_exact(
+            &shift,
+            &Vec2::ZERO,
+            "a shift by whole periods, exactly 0 where there is none",
+        );
+        let on_lane = |t: f64| prepared.curve().eval(t) + shift;
         // On a ring whose curve in the parameter plane winds (it ends one period on from its start), the end is the
         // start of the next copy, which reports the same hit.
         let wound = edge.is_ring() && !on_lane(t1).coincides(on_lane(t0), tol);
@@ -606,31 +658,12 @@ fn for_each_hit<'w, S: FaceSource<'w>>(
                 s: p.s,
                 contact: p.contact,
                 at_vertex: (wound || !edge.is_ring()) && (near(t0) || near(t1)),
-                shifted: !unshifted,
+                shifted,
                 on_lane: on_lane(p.s),
             })?;
         }
         Some(())
-    };
-    match index {
-        Some(ix) => {
-            for shift in shifts(|| ix.range(), reach, periods) {
-                for lane in ix.near_in_plane(LaneIndex::moved(reach, -shift)) {
-                    lane_hits(lane, shift)?;
-                }
-            }
-        }
-        None => {
-            for r#loop in 0..source.loop_count() {
-                for shift in shifts(|| source.loop_uv_box(r#loop), reach, periods) {
-                    for index in 0..source.lane_count(r#loop) {
-                        lane_hits(LanePos { r#loop, index }, shift)?;
-                    }
-                }
-            }
-        }
-    }
-    Some(())
+    })
 }
 
 /// The meetings of the line `segment` over [0, `length`] with the curve `other` over its range, ascending; empty if the
@@ -701,16 +734,17 @@ pub(crate) fn first_crossing<'c>(
 }
 
 /// See [`crate::FaceAlgorithmsFaceRef::lies_beside`]: the rectangle `uv` grown by the parameter length that covers
-/// `tol` ([`Surface::grown_range`]); no lane crosses one of its sides ([`for_each_hit`], every loop shifted by the
-/// periods at which it can reach the side), no loop lies inside it (the start of its first lane, shifted alike), and
-/// its lower corner lies outside the face. Where no loop meets the rectangle, every point of it lies on the same side of
-/// the boundary, so one corner decides. A face without loops is the whole surface: nothing lies beside it.
+/// `tol` ([`Surface::grown_range`]); no lane comes near one of its sides ([`for_each_near_lane`], every loop shifted
+/// by the periods at which it can reach the side), no loop lies inside it (the start of its first lane, shifted alike),
+/// and its lower corner lies outside the face. Where no loop meets the rectangle, every point of it lies on the same
+/// side of the boundary, so one corner decides. A face without loops is the whole surface: nothing lies beside it.
 ///
 /// A side along a Lane, a failed intersection or an undecided corner leaves a meeting possible.
 /// The optional index belongs to `source` and supplies the prepared curves for repeated queries.
 ///
 /// # Cost
-/// The growing of the rectangle; per side an intersection per lane and shift whose box meets it; per loop and shift a
+/// The growing of the rectangle; per side and lane and shift whose box meets it the question
+/// whether they touch ([`GeometricAlgorithmsPCurve::touches`]); per loop and shift a
 /// containment; one classification.
 pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64, index: Option<&LaneIndex>) -> bool {
     if source.loop_count() == 0 {
@@ -732,7 +766,12 @@ pub(crate) fn lies_beside<'w, S: FaceSource<'w>>(source: S, uv: Box2, tol: f64, 
         let Some(direction) = (q - p).normalized() else {
             continue;
         };
-        if for_each_hit(source, p, direction, (q - p).length(), index, UV_CROSSING_TOL, |_| None).is_none() {
+        let side = (p, direction, (q - p).length());
+        let clear = for_each_near_lane(source, side, index, UV_CROSSING_TOL, |near| {
+            let touched = near.path.touches(near.prepared, 0.0, side.2, UV_CROSSING_TOL);
+            (!touched).then_some(())
+        });
+        if clear.is_none() {
             return false;
         }
     }

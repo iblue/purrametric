@@ -2497,6 +2497,31 @@ pub trait GeometricAlgorithmsPCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// Whether this curve over [t0, t1] comes within `tol` of `other` over its range: whether
+    /// [`GeometricAlgorithmsPCurve::intersect_prepared`] finds a point or a section, for a caller that does not ask
+    /// where. True as well where the intersection fails, which leaves a meeting possible.
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsPCurve::intersect_prepared`].
+    ///
+    /// # Cost
+    /// For a line against a NURBS curve O(degree) per piece of it, unless they come near each other only between the
+    /// ends of its pieces and without a clean crossing; otherwise that of
+    /// [`GeometricAlgorithmsPCurve::intersect_prepared`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::{GeometricAlgorithmsPCurve, PreparedPCurve};
+    /// use pm_geometry::{Line2, PCurve};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec2};
+    ///
+    /// let u_axis = PreparedPCurve::new(PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X)), 0.0, 2.0);
+    /// let across = PCurve::Line2(Line2::new(Vec2::new(1.0, -1.0), Vec2::Y));
+    /// assert!(across.touches(&u_axis, 0.0, 2.0, LINEAR_RESOLUTION));
+    /// assert!(!across.touches(&u_axis, 0.0, 0.5, LINEAR_RESOLUTION), "it ends below the axis");
+    /// ```
+    fn touches(&self, other: &PreparedPCurve, t0: f64, t1: f64, tol: f64) -> bool;
+
     /// The points and curves at a distance from this curve on `surface`, over [t0, t1] and beyond: the curve is
     /// continued beyond each end by the path of the surface with its direction and geodesic curvature there. For a
     /// boundary that moves between two places at two distances ([`Offsets::curve`]), and for the place at which a
@@ -3429,6 +3454,10 @@ impl GeometricAlgorithmsPCurve for PCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_prepared(self, (t0, t1), other, tol)
+    }
+
+    fn touches(&self, other: &PreparedPCurve, t0: f64, t1: f64, tol: f64) -> bool {
+        curve_curve::touches(self, (t0, t1), other, tol)
     }
 
     fn offsets_on<'a>(&'a self, surface: &'a Surface, t0: f64, t1: f64) -> Result<Offsets<'a>, OffsetError> {

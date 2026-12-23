@@ -82,7 +82,7 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 272,
-        "CurveEvaluations": 572874,
+        "CurveEvaluations": 571700,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 3,
         "Fits": 1,
@@ -92,11 +92,11 @@
         "MatrixRounds": 4,
         "NewtonSolves": 626,
         "NewtonSteps": 872,
-        "Projections": 500,
+        "Projections": 272,
         "QuadratureIntervals": 147,
-        "RootSteps": 139,
+        "RootSteps": 69,
         "SubdivisionPairs": 5188,
-        "SurfaceEvaluations": 269331,
+        "SurfaceEvaluations": 268901,
         "SurfaceIntersections": 4
       }
     },
@@ -105,19 +105,19 @@
       "counters": {
         "BlendSections": 1604,
         "Classifications": 40,
-        "CurveEvaluations": 51309,
+        "CurveEvaluations": 64146,
         "CurveSurfaceIntersections": 2,
         "FaceIntersections": 1,
         "Fits": 1,
         "LeafCopies": 7,
         "MarchingSteps": 1456,
         "MatrixRounds": 2471,
-        "NewtonSolves": 5496,
-        "NewtonSteps": 4088,
-        "Projections": 2405,
-        "RootSteps": 132,
+        "NewtonSolves": 5424,
+        "NewtonSteps": 4027,
+        "Projections": 1951,
+        "RootSteps": 13,
         "SubdivisionPairs": 1516,
-        "SurfaceEvaluations": 40166,
+        "SurfaceEvaluations": 52268,
         "SurfaceIntersections": 1
       }
     }
