@@ -38,8 +38,8 @@ import {
 } from './projection';
 import { isDimension, type ValueConstraint } from './dimensions';
 import { gridLines, gridStep, type PlaneBounds } from './grid';
-import { constrainedNames, type ViewConstraint } from './sketch-model';
-import { freeBox } from './screen-index';
+import { constrainedNames, sharedEnd, type ViewConstraint } from './sketch-model';
+import { freeBox, middleOfPath } from './screen-index';
 import type {
   ScreenBox,
   ScreenCurve,
@@ -338,13 +338,14 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
   if (surface && projection.inPlane) {
     faded(context, paint.shadows, () => drawTurnLabels(context, surface, paint.labels, project));
   }
-  const screenOf = anchorOnScreen(points, curves);
+  const heldAt = placesHeld(paint.sketch, points, curves);
   const labels: ScreenLabel[] = [];
   const moved = paint.preview.movedLabel;
-  for (const constraint of paint.sketch.constraints) {
-    if (previewed.has(constraint.name)) {
-      continue;
-    }
+  // The dimensions first: each has its place, and the badges make way for them.
+  const constraints = paint.sketch.constraints
+    .filter(({ name }) => !previewed.has(name))
+    .toSorted((a, b) => Number(a.dimension === null) - Number(b.dimension === null));
+  for (const constraint of constraints) {
     const { dimension } = constraint;
     if (dimension && isDimension(constraint.constraint)) {
       const lit = hovered.has(constraint.name);
@@ -368,28 +369,28 @@ export function paintSketch(overlay: OverlayContext, paint: SketchPaint): Screen
       }
       continue;
     }
-    const at = screenOf(constraint.constraint);
-    if (!at) {
-      continue;
-    }
-    // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other or a
-    // dimension.
-    const placed = labels.map((label) => label.box);
     const ink = hovered.has(constraint.name)
       ? SKETCH_COLORS.hover
       : paint.selection.has(constraint.name)
         ? SKETCH_COLORS.selected
         : SKETCH_COLORS.label;
-    if (isDimension(constraint.constraint)) {
-      const text = paint.labels.dimension(constraint.constraint, false);
-      labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, ink, placed) });
-      continue;
-    }
-    const symbol = constraintSymbol(constraint.constraint);
-    if (symbol !== null) {
-      const box = freeBox(at, BADGE_SIZE, BADGE_SIZE, LABEL_GAP, placed);
-      drawBadge(context, symbol, box, { ink, paper: SKETCH_COLORS.labelBackground });
-      labels.push({ constraint: constraint.name, box });
+    for (const place of heldAt(constraint.constraint)) {
+      const at = { x: place.x + LABEL_OFFSET, y: place.y - LABEL_OFFSET };
+      // Labels near one spot (e.g. of several constraints on one entity) line up instead of covering each other or a
+      // dimension.
+      const placed = labels.map((label) => label.box);
+      if (isDimension(constraint.constraint)) {
+        // The kernel measures no dimension of this kind: its value stands once, at the first place.
+        const text = paint.labels.dimension(constraint.constraint, false);
+        labels.push({ constraint: constraint.name, box: drawLabel(context, text, at, ink, placed) });
+        break;
+      }
+      const symbol = constraintSymbol(constraint.constraint);
+      if (symbol !== null) {
+        const box = freeBox(at, BADGE_SIZE, BADGE_SIZE, LABEL_GAP, placed);
+        drawBadge(context, symbol, box, { ink, paper: SKETCH_COLORS.labelBackground });
+        labels.push({ constraint: constraint.name, box });
+      }
     }
   }
   drawPreview(context, paint.preview, projection);
@@ -665,22 +666,65 @@ function stroke(
   context.setLineDash([]);
 }
 
-/** Where the label of a constraint goes: beside the average of the objects it constrains. */
-function anchorOnScreen(points: readonly ScreenSketchPoint[], curves: readonly ScreenCurve[]) {
-  const pointAt = new Map(points.map((point) => [point.name, point.screen]));
-  const curveAt = new Map(
-    curves.map((curve) => [curve.name, curve.screen[Math.floor(curve.screen.length / 2)] ?? null]),
-  );
-  return (constraint: ViewConstraint): ScreenPoint | null => {
-    const spots = constrainedNames(constraint)
-      .map((name) => pointAt.get(name) ?? curveAt.get(name) ?? null)
-      .filter((spot): spot is ScreenPoint => spot !== null);
-    if (spots.length === 0) {
-      return null;
+/** The entries of an index by name, each object as it is drawn on the main turn, or else on the first it is drawn on. */
+function firstByName<T extends { readonly name: NameId; readonly turn: number }>(
+  entries: readonly T[],
+): ReadonlyMap<NameId, T> {
+  const byName = new Map<NameId, T>();
+  for (const entry of mainTurnFirst(entries)) {
+    if (!byName.has(entry.name)) {
+      byName.set(entry.name, entry);
     }
-    const x = spots.reduce((sum, spot) => sum + spot.x, 0) / spots.length;
-    const y = spots.reduce((sum, spot) => sum + spot.y, 0) / spots.length;
-    return { x: x + LABEL_OFFSET, y: y - LABEL_OFFSET };
+  }
+  return byName;
+}
+
+/** The relations of two curves that say how they run on where they meet. */
+const WHERE_CURVES_MEET: ReadonlySet<ViewConstraint['type']> = new Set([
+  'tangent',
+  'curvatureContinuous',
+  'g3',
+  'perpendicular',
+  'collinear',
+]);
+
+/**
+ * Where a constraint holds, on the screen, for its badges: at each point it names; if it names curves alone, at the end
+ * two of them share where it says how they meet there (see `WHERE_CURVES_MEET`), else in the middle of each. An object
+ * that cannot move, taken from the model or the origin, bears no badge beside one that can; on several turns an object
+ * bears it on the main one. Empty for a constraint of which nothing is drawn.
+ *
+ * # Cost
+ * O(points + curves drawn) once, then O(objects of the constraint), and O(points of the curves it names) alone.
+ */
+function placesHeld(
+  sketch: Revived<SketchView>,
+  points: readonly ScreenSketchPoint[],
+  curves: readonly ScreenCurve[],
+): (constraint: ViewConstraint) => readonly ScreenPoint[] {
+  const fixed = new Set([sketch.origin]);
+  for (const { name, derivation } of [...sketch.points, ...sketch.entities]) {
+    if (derivation !== null) {
+      fixed.add(name);
+    }
+  }
+  const pointOf = firstByName(points);
+  const curveOf = firstByName(curves);
+  const geometryOf = new Map(sketch.entities.map(({ name, geometry }) => [name, geometry]));
+  /** The end two curves share, if the constraint holds there. */
+  const meeting = (constraint: ViewConstraint): NameId | null => {
+    const [a, b] = constrainedNames(constraint).map((name) => geometryOf.get(name));
+    return WHERE_CURVES_MEET.has(constraint.type) && a && b ? sharedEnd(a, b) : null;
+  };
+  return (constraint) => {
+    const corner = meeting(constraint);
+    const names = corner === null ? constrainedNames(constraint) : [corner];
+    const named = names.some((name) => pointOf.has(name)) ? names.filter((name) => pointOf.has(name)) : names;
+    const movable = named.filter((name) => !fixed.has(name));
+    return (movable.length > 0 ? movable : named).flatMap((name) => {
+      const at = pointOf.get(name)?.screen ?? middleOfPath(curveOf.get(name)?.screen ?? []);
+      return at ? [at] : [];
+    });
   };
 }
 
