@@ -295,8 +295,8 @@ fn a_chord_at_an_angle_provably_misses_where_its_half_line_meets_the_other_suppo
             );
         }
     }
-    // The rim of a cone that widens upwards by 30° above its base: the faces turn by 60° at every place, and the wall is
-    // straight across the rim, whatever side the angle is on.
+    // The rim of a cone that widens upwards by 30° above its base: the faces turn by 60° at every place, and the wall
+    // is straight across the rim, whatever side the angle is on.
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("perpendicular axes");
     let cone = Surface::Cone(Cone::new(frame, 5.0, 30f64.to_radians()));
     let rim = Curve::Circle(Circle::new(frame, 5.0));

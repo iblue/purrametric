@@ -262,9 +262,9 @@ pub struct BlendOptions {
     /// The number the faces of the blend record as that of their call ([`BlendCall::number`]): 0 for a new call, which
     /// gets the number after the highest in the body; for a call made again the number it had, which it keeps.
     pub call: u32,
-    /// Whether the blends stood on the body before and are built again. A new chamfer of two different offsets keeps the
-    /// chord it has on the two faces of its edge; one built again keeps its offsets on the faces that its contacts have
-    /// moved to.
+    /// Whether the blends stood on the body before and are built again. Where a contact of a new chamfer with two sizes
+    /// lies beyond the two faces of its edge, it keeps the chord it has on them; one built again keeps its sizes on the
+    /// faces that its contacts have moved to.
     pub rebuilds: bool,
 }
 
@@ -524,8 +524,8 @@ pub enum BlendError {
     /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
     /// The chord of a chamfer given by a length and an angle meets the face on the other side of the edge nowhere in
-    /// the plane across the edge at t: that face is a plane there, and the chord runs along it or away from it, because
-    /// the faces turn by no more than the angle.
+    /// the plane across the edge at t: the faces turn by no more than the angle there, so that the chord starts along
+    /// that face or away from it, and the face does not bend back to it.
     AngleMisses(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),

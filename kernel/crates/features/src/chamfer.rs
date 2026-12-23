@@ -141,7 +141,7 @@ impl ChamferMeasure {
     /// | Measure | Cross section |
     /// |---|---|
     /// | [`ChamferMeasure::Equal`] | both offsets are the width |
-    /// | [`ChamferMeasure::TwoOffsets`] | the lengths from the edge: `first` on the right support, `second` on the left |
+    /// | [`ChamferMeasure::TwoOffsets`] | lengths from the edge: `first` on the right support, `second` on the left |
     /// | [`ChamferMeasure::OffsetAngle`] | the length `width` on the right support, and the angle of the chord there |
     ///
     /// Two equal lengths are lengths from the edge as well; only [`ChamferMeasure::Equal`] gives offsets.
@@ -422,8 +422,9 @@ impl ChamferFeature {
     ///    different measures is an error, with the same measure it counts once. Edges by body.
     /// 3. **Per body** one blend, a chain per edge with the cross section of its measure ([`ChamferMeasure::section`]),
     ///    the same for every edge of a set, however each opens. The chains go in the order of the sets and their
-    ///    targets, so that the first edge of a set comes first in its chain and gives the chain its direction, which the
-    ///    sides of the cross section refer to. Faces are named as for a fillet; a flat corner `Corner` after its vertex.
+    ///    targets, so that the first edge of a set comes first in its chain and gives the chain its direction, which
+    ///    the sides of the cross section refer to. Faces are named as for a fillet; a flat corner `Corner` after its
+    ///    vertex.
     /// 4. **Effect:** no face from all blends together is an error.
     ///
     /// A chamfer overflows only by a notch ([`Overflow::KeepSurface`]). Its corners are those of

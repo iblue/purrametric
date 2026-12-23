@@ -7817,8 +7817,9 @@ fn a_blend_stands_on_the_face_its_contact_point_lies_on_however_many_smooth_edge
     // edge of the first slab has its contact line on the top 1 from that edge, beyond one smooth edge or two: the ball
     // never stands on the strips between and stands on the face beyond from the start, whatever its curve, and so does
     // the ball of a chamfer of equal widths. A chamfer of 1 and 0.7 keeps its chord, which ends on the same plane,
-    // whether its sizes are offsets or lengths from the edge or one of them follows from an angle. At its ends the walls
-    // of the slabs cut it, each where it lies on it. The body is the cube with that edge blended, as on the merged cube.
+    // whether its sizes are offsets or lengths from the edge or one of them follows from an angle. At its ends the
+    // walls of the slabs cut it, each where it lies on it. The body is the cube with that edge blended, as on the
+    // merged cube.
     let r = 1.0;
     let rounded = |cuts: &[f64], merged: bool, section: &Arc<BlendSection>, taken: Option<f64>| {
         let mut world = World::new();
@@ -7904,8 +7905,8 @@ fn plate_on_a_round(world: &mut World, side: f64, below: f64) -> (BodyId, EdgeId
     (body, upper)
 }
 
-/// The volume of the plate of [`plate_on_a_round`] with the upper edge of its side chamfered by `section`, checked, with
-/// the chamfer in place of the side.
+/// The volume of the plate of [`plate_on_a_round`] with the upper edge of its side chamfered by `section`, checked,
+/// with the chamfer in place of the side.
 fn chamfered_plate(side: f64, below: f64, section: BlendSection) -> f64 {
     let mut world = World::new();
     let (body, edge) = plate_on_a_round(&mut world, side, below);
@@ -7991,8 +7992,8 @@ fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_
     let measures: [&dyn Fn(f64, f64) -> BlendSection; 3] = [&offsets, &lengths, &angle];
     for (below, a, b) in [(2.0, 1.0, 0.4), (2.0, 0.8, 0.6), (0.5, 1.0, 0.6), (0.5, 1.0, 1.0)] {
         for of in measures {
-            // The direction of the edge decides which width is that on the top: each of the two orders is one of the two
-            // chamfers.
+            // The direction of the edge decides which width is that on the top: each of the two orders is one of the
+            // two chamfers.
             let mut got = [
                 chamfered_plate(SIDE, below, of(a, b)),
                 chamfered_plate(SIDE, below, of(b, a)),
@@ -8011,10 +8012,11 @@ fn a_chamfer_without_a_ball_for_the_round_below_a_side_keeps_its_chord_and_runs_
     }
 }
 
-/// How far the contact points of the chamfer faces `chamfers` of `body` lie from the curves `rim` with their ranges, the
-/// edges the chamfer replaced: the smallest and the largest distance at the contact points where `of` admits the normal
-/// of the face beside the chamfer. A contact point lies on the edge between a chamfer face and a face that is none, and in the plane across the
-/// rim at its own point, which is the nearest one where the rim bends less tightly than the point is far.
+/// How far the contact points of the chamfer faces `chamfers` of `body` lie from the curves `rim` with their ranges,
+/// the edges the chamfer replaced: the smallest and the largest distance at the contact points where `of` admits the
+/// normal of the face beside the chamfer. A contact point lies on the edge between a chamfer face and a face that is
+/// none, and in the plane across the rim at its own point, which is the nearest one where the rim bends less tightly
+/// than the point is far.
 fn contact_distances(
     world: &World,
     chamfers: &[FaceId],

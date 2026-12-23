@@ -1023,7 +1023,7 @@ impl Build<'_> {
 
     /// The factor of the step from `from` to `to` at which its ball would turn by [`MARCH_TARGET_ANGLE`]: the turn and
     /// the correction of Newton ([`Self::ways`]), the larger of both, grow in proportion to the step, as both are
-    /// about ½ |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Of a chord measured from its edge the
+    /// about 0.5 |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Of a chord measured from its edge the
     /// smaller of the factors of both contact points. Empty where neither exceeds the linear resolution, so that the
     /// step tells no turn.
     fn aim(&self, from: &SectionSolution, to: &SectionSolution) -> Option<f64> {

@@ -1,19 +1,22 @@
-//! The cap at an open end of a chain (B4): the faces beyond both supports around the vertex where the chain ends close
-//! the wedge of the blend there. Per side the cap point is the first place along the boundary of the support, from that
-//! vertex, at which the ball that touches the support there also touches the other support, or for a chamfer measured
-//! from its edge the first place at the length of its contact point from the edge ([`ContactWalk`]): on the edge of the
-//! support at the vertex; where the support goes on behind the vertex, on the continuation of that edge behind it, the
-//! foot of the face beyond the edge inside the support; or, where the ball still approaches the other support at the
-//! far end of the edge, on the edges after it along the loop. The way of the cap runs from the cap point on the left
-//! over the faces beyond the edges walked and around the vertex to the cap point on the right: the wall that ends the
-//! band (`super::wall`). The cap runs along the cuts of the blend surface with faces of the way, traced from one point
-//! to the next, and turns from one cut to another where a seam of the two faces pierces the blend: the edge two
-//! neighbours of the way share; where that edge does not reach the blend, its continuation beyond its vertex, along
-//! which both faces grow; and where faces of the way between two others do not reach the band at all, the curve in
-//! which the surfaces of those two meet, a new edge from the vertex along which both grow ([`CapSeam`]). Every turn is
-//! proved by the solid behind the wall of its faces: a cap edge leaves it on the material side of the other face across
-//! a convex edge of the body, on its other side across a concave one ([`wall_way`]). The contact curves end at the cap
-//! points, and the piece ends at the cap edges: it lies on their inner side.
+//! The cap at an open end of a chain (B4): the faces beyond both supports around the vertex where the chain ends
+//! close the wedge of the blend there. Per side the cap point is the first place along the boundary of the support,
+//! from that vertex, at which the ball that touches the support there also touches the other support
+//! ([`LiftedCurve::first_reaching`] on an edge lifted by the offset of its support): on the edge of the support at the
+//! vertex; where the support goes on behind the vertex, on the continuation of that edge behind it, the foot of the
+//! face beyond the edge inside the support; or, where the ball still approaches the other support at the far end of
+//! the edge, on the edges after it along the loop.
+//! For a chamfer measured from its edge the cap point is the first place along that way at the length of its contact
+//! point from the edge ([`ContactWalk`]).
+//! The way of the cap runs from the cap point on the left over the faces beyond the edges walked and around the
+//! vertex to the cap point on the right: the wall that ends the band (`super::wall`). The cap runs along the cuts of
+//! the blend surface with faces of the way, traced from one point to the next, and turns from one cut to another
+//! where a seam of the two faces pierces the blend: the edge two neighbours of the way share; where that edge does not
+//! reach the blend, its continuation beyond its vertex, along which both faces grow; and where faces of the way
+//! between two others do not reach the band at all, the curve in which the surfaces of those two meet, a new edge from
+//! the vertex along which both grow ([`CapSeam`]). Every turn is proved by the solid behind the wall of its faces: a
+//! cap edge leaves it on the material side of the other face across a convex edge of the body, on its other side
+//! across a concave one ([`wall_way`]). The contact curves end at the cap points, and the piece ends at the cap
+//! edges: it lies on their inner side.
 //!
 //! A face of the way shrinks to its cap edge where the cap edge runs inside it (a convex blend takes material at an
 //! end where both edges of the supports leave the vertex at less than a half turn), and grows up to it where it runs
@@ -246,32 +249,32 @@ pub(super) struct SideWay {
 /// and the way over the faces between them ([`CapEnd`]); none where the cap is not built (see the module).
 ///
 /// Per side the walk along the loop of the support from the vertex, away from the blended edge: on each edge x, from
-/// the vertex it is entered at to its far end, the first place at which the contact point of the side lies on x is the
-/// cap point ([`ContactWalk`]). Where the first x, the edge at the vertex where the chain ends, has none, and the
-/// support goes on behind that vertex (the inner corner of an L), the continuation of x behind it runs inside the
-/// support: it is the foot of the face beyond x, continued through the support, and the first place on it at which the
-/// ball reaches the other support is the cap point, the way ending at the face beyond x ([`continued_point`]). Where x
-/// has none otherwise and the lifted curve comes nearer to the offset of the other support at its far end than where it
-/// was entered, by more than the tolerance of x, the walk goes on to the next edge of the Loop and passes over the
-/// Faces away from the support ([`around_between`]). Where the distance holds along x the cap leaves the last Face at
-/// the exit ([`SideWay::exit`]). Its cap point lies on the continuation of the previous Edge beyond its far Vertex.
-/// Outside the support this bounds a free rim. Inside the support it bounds an end Face if the next Face lies on the
-/// far side of the wall. Otherwise the way has no cap point. Within the tolerances of a Vertex of x the cap point is
-/// the Vertex itself and the way ends at the face beyond the edge walked up to that vertex; none where that vertex is
-/// the one where the chain ends (the contact curve meets the edge there: the blend runs out). Around the vertex the way
-/// goes from the face beyond the edge of the left support there over the faces around the vertex to that beyond the
-/// edge of the right one. Where the first face of the way and the last are one face of the wall, two faces on one
-/// surface that touch at the vertex ([`one_face_of_the_way`]), the way is the first alone, and the cap unites it with
-/// the last ([`CapEnd::unites`]).
+/// the vertex it is entered at to its far end, the first place at which the contact point of that side lies on x
+/// ([`ContactWalk::first`]) is the cap point. Where the first x, the edge at the vertex where the
+/// chain ends, has none, and the support goes on behind that vertex (the inner corner of an L), the continuation of x
+/// behind it runs inside the support: it is the foot of the face beyond x, continued through the support, and the first
+/// place on it at which that contact point lies is the cap point, the way ending at the face beyond x
+/// ([`continued_point`]). Where x has none otherwise and the contact point is nearer to it at its far end than where
+/// it was entered, by more than the tolerance of x, the walk goes on to the next edge
+/// of the Loop and passes over the Faces away from the support ([`around_between`]). Where the distance holds
+/// along x the cap leaves the last Face at the exit ([`SideWay::exit`]). Its cap point lies on the continuation
+/// of the previous Edge beyond its far Vertex. Outside the support this bounds a free rim. Inside the support
+/// it bounds an end Face if the next Face lies on the far side of the wall. Otherwise the way has no cap point.
+/// Within the tolerances of a Vertex of x the cap point is the Vertex itself and the way ends at the
+/// face beyond the edge walked up to that vertex; none where that vertex is the one where the chain ends (the contact
+/// curve meets the edge there: the blend runs out). Around the vertex the way goes from the face beyond the edge of
+/// the left support there over the faces around the vertex to that beyond the edge of the right one. Where the first
+/// face of the way and the last are one face of the wall, two faces on one surface that touch at the vertex
+/// ([`one_face_of_the_way`]), the way is the first alone, and the cap unites it with the last ([`CapEnd::unites`]).
 ///
 /// # Preconditions
 /// The end of the edge is an open end of its chain at a vertex; `blend` is the blend of the edge with `section`, of
 /// the convexity `convex`.
 ///
 /// # Cost
-/// Per side a walk along the edges of the loop up to the cap point ([`ContactWalk::first`] and two misses per edge),
-/// where the first edge has none the continuation behind the vertex ([`continued_point`]), and the walk around the
-/// vertex, O(edges at the vertex · their loops).
+/// Per side a walk along the edges of the loop up to the cap point ([`ContactWalk::first`] and two misses per
+/// edge), where the first edge has none the continuation behind the vertex ([`continued_point`]), and the walk
+/// around the vertex, O(edges at the vertex · their loops).
 pub(super) fn cap_points(
     world: &World,
     edge: EdgeId,

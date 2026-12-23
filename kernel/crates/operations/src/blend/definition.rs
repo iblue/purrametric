@@ -101,8 +101,8 @@ impl Chain {
     }
 
     /// The cross section of the chain as the blend of `edge` takes it, its sides in the order of the supports of that
-    /// edge ([`in_order_of_supports`]). The side is that of the chain, not of the edge, whose direction may change along
-    /// one chain while the cross section holds over all of it.
+    /// edge ([`in_order_of_supports`]). The side is that of the chain, not of the edge, whose direction may change
+    /// along one chain while the cross section holds over all of it.
     ///
     /// # Preconditions
     /// `edge` belongs to the chain.
@@ -342,9 +342,9 @@ impl Place {
 ///
 /// The section gives `left` for the support on the left of the direction, seen from outside the material: for a convex
 /// edge with the side of the centre inwards, so that where the edge runs along v grows towards that left; for a concave
-/// edge with the centre in the air, where v grows towards the right. An edge against the direction turns both around. So
-/// the sides change places where the convexity and the running along agree. This is the one place of that rule; a circle
-/// does not care.
+/// edge with the centre in the air, where v grows towards the right. An edge against the direction turns both around.
+/// So the sides change places where the convexity and the running along agree. This is the one place of that rule; a
+/// circle does not care.
 ///
 /// # Cost
 /// O(1); a clone of the courses of an exchanged chamfer.
@@ -427,8 +427,8 @@ impl Chosen {
     /// A place of the edge `e` at which the cross section provably has no second contact point: that of a chamfer given
     /// by a length and an angle, where the faces turn by no more than the angle and the chord meets the support beside
     /// the angle nowhere ([`angle_misses_at`]). The place where the faces turn least
-    /// ([`FaceAlgorithmsEdgeRef::least_turn`]); where a curved support meets the chord there, the first of the places of
-    /// the check ([`check`]) at which it does not.
+    /// ([`FaceAlgorithmsEdgeRef::least_turn`]); where a curved support meets the chord there, the first of the places
+    /// of the check ([`check`]) at which it does not.
     ///
     /// # Preconditions
     /// The opening of the edge is known, and the direction in which its section is read ([`grow`]).
@@ -468,10 +468,10 @@ impl Chosen {
             && meet_at_the_cross_section(world, a, b.0, v, self.extent(self.radius_at(a.1)))
     }
 
-    /// Whether the edge of the end `b`, chosen as `other`, reads its section along itself where this one goes on into it
-    /// at its end `a` and both have the same cross section over all of their chain: in the direction of this one; where
-    /// the edges run against each other and the sections are the same with their sides exchanged, the other way. Empty
-    /// where the cross sections differ, which no chain holds ([`links`]).
+    /// Whether the edge of the end `b`, chosen as `other`, reads its section along itself where this one goes on into
+    /// it at its end `a` and both have the same cross section over all of their chain: in the direction of this one;
+    /// where the edges run against each other and the sections are the same with their sides exchanged, the other way.
+    /// Empty where the cross sections differ, which no chain holds ([`links`]).
     ///
     /// # Cost
     /// The comparison of two sections.
@@ -3409,8 +3409,8 @@ mod tests {
 
     /// The side edge of the loft of two pentagons whose fifth corner stands 0.5 beside the side at the bottom and 5 at
     /// the top, 5 along it from either end: across the edge, which leans outwards by 24.2°, its faces turn by
-    /// 2 atan(0.1 cos 24.2°) = 10.4° at the bottom and by 2 atan(cos 24.2°) = 84.7° at the top. With the parameter of its
-    /// lower end.
+    /// 2 atan(0.1 cos 24.2°) = 10.4° at the bottom and by 2 atan(cos 24.2°) = 84.7° at the top. With the parameter of
+    /// its lower end.
     fn edge_that_opens_with_the_height(world: &mut World) -> (BodyId, EdgeId, f64) {
         let (body, halves, vertex) = loft_with_the_corner_at(world, 10.5, 15.0);
         let edge = side_edge(world, halves, vertex);
@@ -3440,7 +3440,8 @@ mod tests {
             );
             assert_eq!(made.expect("the faces turn by more than 9° everywhere").len(), 1);
             assert!(splits.is_empty());
-            // At 40° the chord misses the other face below the place where the faces turn by as much; the bottom is named.
+            // At 40° the chord misses the other face below the place where the faces turn by as much; the bottom is
+            // named.
             let (missed, splits) = defined_with(
                 &mut world,
                 body,
@@ -3467,10 +3468,10 @@ mod tests {
 
     #[test]
     fn the_angle_is_asked_of_the_support_that_does_not_carry_the_length() {
-        // A rod of radius 5 cut obliquely: around its rim the faces turn by 38° up to 142°. From the wall a chord at 40°
-        // misses the plane where they turn by less. From the plane it leaves the wall beside the edge there, but meets
-        // the one across the rod, which proves nothing. An edge that is convex and read along itself has the left side
-        // of its section on its right support.
+        // A rod of radius 5 cut obliquely: around its rim the faces turn by 38° up to 142°. From the wall a chord at
+        // 40° misses the plane where they turn by less. From the plane it leaves the wall beside the edge there, but
+        // meets the one across the rod, which proves nothing. An edge that is convex and read along itself has the left
+        // side of its section on its right support.
         let mut world = World::new();
         let (body, rim) = crate::blend_tests::oblique_rod(&mut world, 5.0, 0.9);
         let mut found = Vec::new();

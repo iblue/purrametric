@@ -667,8 +667,8 @@ pub(super) fn contact_points_at(
 /// at t ([`GeometricAlgorithmsBlendSurface::angle_misses`]).
 ///
 /// An analytic support counts as far as its surface reaches. Every other one counts with its face and as far beyond as
-/// the face and the length of the chamfer reach together: what continues it farther away has nothing to do with the face
-/// any more.
+/// the face and the length of the chamfer reach together: what continues it farther away has nothing to do with the
+/// face any more.
 ///
 /// # Preconditions
 /// As for [`contact_offsets_at`].

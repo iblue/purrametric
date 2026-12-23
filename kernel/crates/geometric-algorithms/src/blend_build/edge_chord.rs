@@ -210,9 +210,9 @@ impl Build<'_> {
         })
     }
 
-    /// Whether the support `side` leads from the edge at its contact point, one of the solutions `points` in `plane`: at
-    /// a given length away from the edge, so that a point farther along the support lies farther from the edge; beside
-    /// an angle from the side of the edge onto the chord.
+    /// Whether the support `side` leads from the edge at its contact point, one of the solutions `points` in `plane`:
+    /// at a given length away from the edge, so that a point farther along the support lies farther from the edge;
+    /// beside an angle from the side of the edge onto the chord.
     ///
     /// The equation of a contact point has a second solution, at which the support leads the other way: at a length the
     /// point behind the edge, where the support does not run, or the one after the support has turned back towards the
