@@ -853,8 +853,14 @@ fn polygon_of(lay: &Lay, chain: &Chain) -> Polygon {
 /// to its caller. A special case of the search, which gives the same triangles but for the diagonal chosen among four
 /// points on one circle.
 ///
+/// The region lies left of every side of the rim, or on neither side of one: where the face is narrower than the chord,
+/// two of its lanes can have one line of the plane as their sides, and nothing lies between them. Where the region lies
+/// right of a side alone, the loops have changed places though no two sides cross: one of two lanes closer than the
+/// chord has a sample that lies beyond the straight side of the other. That is a crossing of the loops as well.
+///
 /// # Errors
-/// As for [`Triangulation::closing`]: the chains cross, or bound no region.
+/// As for [`Triangulation::closing`]: the chains cross, or bound no region. [`TriangulationError::Crossing`] also if the
+/// region lies right of a side alone.
 ///
 /// # Cost
 /// O(points of the rim · log) for the triangulation, O(points) for a strip of rows; two allocations per chain.
@@ -880,6 +886,9 @@ pub(crate) fn triangulate(
             Triangulation::closing(periods, &polygons, seed)?
         }
     };
+    if (0..chains.len()).any(|c| lies_right_of_a_side(&tri, c, chains[c].turns)) {
+        return Err(TriangulationError::Crossing);
+    }
     let mut uvs: Vec<Vec2> = tri.points().iter().map(|&q| lay.to_uv(q)).collect();
     let mut rim = vec![false; uvs.len()];
     for (c, chain) in chains.iter().enumerate() {
@@ -891,6 +900,27 @@ pub(crate) fn triangulate(
         }
     }
     Ok((tri, uvs, rim, by_rows))
+}
+
+/// True if the region of `tri` lies right of a side of its polygon `polygon`, which closes `turns` periods on, and not
+/// left of it.
+///
+/// # Cost
+/// Per side of the polygon the triangles around its start, and where none lies left of it those around its end.
+fn lies_right_of_a_side(tri: &Triangulation, polygon: usize, turns: [i32; 2]) -> bool {
+    let (vertices, sheets) = (&tri.input_vertices()[polygon], &tri.input_sheets()[polygon]);
+    let n = vertices.len();
+    (0..n).any(|i| {
+        let j = (i + 1) % n;
+        let turned = if j == 0 { turns } else { [0, 0] };
+        let between = |d: usize| {
+            i8::try_from(sheets[j][d] + turned[d] - sheets[i][d])
+                .expect("a side of a polygon spans a few periods at most")
+        };
+        let (x, y) = (between(0), between(1));
+        tri.rim_side_between(vertices[i], vertices[j], [x, y]).is_none()
+            && tri.rim_side_between(vertices[j], vertices[i], [-x, -y]).is_some()
+    })
 }
 
 /// The rows of a face whose rim is a strip of rows, for [`Triangulation::between_rows`]: the direction along which

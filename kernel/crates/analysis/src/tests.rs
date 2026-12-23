@@ -2442,6 +2442,52 @@ fn a_face_whose_loops_cross_samples_its_edges_finer_and_the_face_beside_it_with_
 }
 
 #[test]
+fn a_face_narrower_than_the_chord_has_the_points_of_its_lanes_and_no_triangle() {
+    // At a chord of 0.05 both arcs of the cap are one straight side each, from corner to corner: no triangle lies
+    // between them. At a chord of 0.001 the arcs have samples apart from each other, and the cap has triangles.
+    let mut world = World::new();
+    let (body, cap) = crescent_prism(&mut world, false);
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    let coarse = Tessellation::new(&world, MeshQuality::new(0.05, 0.2));
+    assert_meshes_meet(&world, &coarse);
+    let mesh = coarse.face(cap).expect("a mesh");
+    assert!(mesh.triangles.is_empty() && mesh.complete);
+    assert_eq!((mesh.points.len(), mesh.edges.len(), mesh.vertices.len()), (2, 2, 2));
+    let fine = Tessellation::new(&world, MeshQuality::new(0.001, 0.2));
+    assert_meshes_meet(&world, &fine);
+    let mesh = fine.face(cap).expect("a mesh");
+    assert!(!mesh.triangles.is_empty());
+    check_orientation(mesh);
+}
+
+#[test]
+fn a_face_whose_loop_turns_over_at_the_chord_samples_its_edges_finer() {
+    // The nearer arc has a vertex at its middle, which lies beyond the one straight side of the farther arc at a chord
+    // of 0.05: the triangle between them would lie on the wrong side of every lane. The face asks for a finer chord,
+    // until the farther arc has a sample beyond that vertex.
+    let mut world = World::new();
+    let (_, cap) = crescent_prism(&mut world, true);
+    name_all(&mut world);
+    let t = Tessellation::new(&world, MeshQuality::new(0.05, 0.2));
+    assert_meshes_meet(&world, &t);
+    let mesh = t.face(cap).expect("a mesh");
+    check_orientation(mesh);
+    let area: f64 = mesh
+        .triangles
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[a, b, c]| {
+            let [a, b, c] = [a, b, c].map(|i| mesh.points[i as usize]);
+            (b - a).cross(c - a).z / 2.0
+        })
+        .sum();
+    // The polygon over the samples at the middles of both arcs: two triangles over the half width 1.
+    assert!((area - (CRESCENT_BOWS[1] - CRESCENT_BOWS[0])).abs() < 1e-9, "{area}");
+}
+
+#[test]
 fn an_update_meshes_as_a_tessellation_from_scratch() {
     let mut world = World::new();
     ring_on_tube(&mut world);
@@ -2870,6 +2916,138 @@ pub(crate) fn solid_ball(world: &mut World, centre: Vec3, r: f64) -> BodyId {
     let sphere = Surface::Sphere(Sphere::new(frame, r));
     world.add_face(shell, sphere, Facing::Outward, name(33), None, vec![]);
     body
+}
+
+/// The bow of the two arcs of [`crescent_prism`] over the line between their ends, the nearer one first.
+const CRESCENT_BOWS: [f64; 2] = [0.010, 0.014];
+
+/// A solid prism from z = 0 to z = 1 over the crescent between two arcs from (−1, 0) to (1, 0), which rise towards +y
+/// by [`CRESCENT_BOWS`]: its caps are narrower than a chord at which both arcs are straight. With `split` the nearer
+/// arc has a vertex at its middle, on both caps. Returns the body and its cap at z = 1.
+pub(crate) fn crescent_prism(world: &mut World, split: bool) -> (BodyId, FaceId) {
+    let body = world.add_body(BodyKind::Solid, name(9));
+    let shell = world.add_shell(body);
+    // Per arc its radius, the depth of its centre below the line of its ends, and the angle at which it starts, at
+    // (1, 0): it runs from there to (−1, 0). The angles count from the diagonal between x and y, so that no quarter of
+    // a circle, a boundary between two of its spans, lies on an arc.
+    let arcs = CRESCENT_BOWS.map(|bow| {
+        let radius = (1.0 + bow * bow) / (2.0 * bow);
+        let depth = radius - bow;
+        (radius, depth, pm_numerics::atan2(depth, 1.0) - FRAC_PI_4)
+    });
+    let at =
+        |depth: f64, z: f64| Frame::new(Vec3::new(0.0, -depth, z), Vec3::Z, Vec3::X + Vec3::Y).expect("not parallel");
+    let heights = [0.0, 1.0];
+    let corners = heights.map(|z| [1.0, -1.0].map(|x| world.add_vertex(Vec3::new(x, 0.0, z), None, None)));
+    // Per height the pieces of the two arcs, each with its range.
+    let mut pieces: Vec<[Vec<(EdgeId, f64, f64)>; 2]> = Vec::new();
+    for (level, z) in heights.into_iter().enumerate() {
+        let [right, left] = corners[level];
+        let middle = split.then(|| world.add_vertex(Vec3::new(0.0, CRESCENT_BOWS[0], z), None, None));
+        let mut of_arc = |k: usize, from: f64, to: f64, start: VertexId, end: VertexId| {
+            let (radius, depth, _) = arcs[k];
+            let circle = Curve::Circle(Circle::new(at(depth, z), radius));
+            (
+                world.add_edge(circle, from, to, Some(start), Some(end), None, None),
+                from,
+                to,
+            )
+        };
+        let [near, far] = arcs.map(|(_, _, from)| (from, FRAC_PI_2 - from));
+        let near = match middle {
+            Some(v) => vec![
+                of_arc(0, near.0, FRAC_PI_4, right, v),
+                of_arc(0, FRAC_PI_4, near.1, v, left),
+            ],
+            None => vec![of_arc(0, near.0, near.1, right, left)],
+        };
+        pieces.push([near, vec![of_arc(1, far.0, far.1, right, left)]]);
+    }
+    let upright = [0, 1].map(|side| {
+        let foot = Vec3::new([1.0, -1.0][side], 0.0, 0.0);
+        let (low, high) = (corners[0][side], corners[1][side]);
+        world.add_edge(
+            Curve::Line(Line::new(foot, Vec3::Z)),
+            0.0,
+            1.0,
+            Some(low),
+            Some(high),
+            None,
+            None,
+        )
+    });
+    let line = |from: Vec2, d: Vec2| PCurve::Line2(Line2::new(from, d));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    // A loop run the other way.
+    let turned = |lanes: Vec<LaneSpec>| -> Vec<LaneSpec> {
+        let back = |l: LaneSpec| LaneSpec {
+            direction: l.direction.reversed(),
+            ..l
+        };
+        lanes.into_iter().rev().map(back).collect()
+    };
+    // The caps: along the nearer arc from the left to the right, back along the farther one. The loop of the cap that
+    // is seen from below runs the other way.
+    let mut cap = None;
+    for (level, facing) in [(0, Facing::Inward), (1, Facing::Outward)] {
+        let on_plane = |k: usize| {
+            let (radius, depth, _) = arcs[k];
+            let (x, y) = (
+                Vec2::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+                Vec2::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+            );
+            let frame = pm_geometry::Frame2::new(Vec2::new(0.0, -depth), x, y);
+            PCurve::Circle2(pm_geometry::Circle2::new(frame, radius))
+        };
+        let [near, far] = &pieces[level];
+        let mut lanes: Vec<LaneSpec> = near
+            .iter()
+            .rev()
+            .map(|p| lane(p.0, Direction::Against, on_plane(0)))
+            .collect();
+        lanes.extend(far.iter().map(|p| lane(p.0, Direction::Along, on_plane(1))));
+        if facing == Facing::Inward {
+            lanes = turned(lanes);
+        }
+        let plane = Surface::Plane(Plane::new(frame(heights[level])));
+        let number = name(40 + level as u32);
+        cap = Some(world.add_face(shell, plane, facing, number, None, vec![LoopSpec { lanes }]));
+    }
+    // The walls: the material lies outside the cylinder of the nearer arc and inside that of the farther one.
+    for (k, facing) in [(0, Facing::Inward), (1, Facing::Outward)] {
+        let (radius, depth, from) = arcs[k];
+        let around = |v: f64| line(Vec2::new(0.0, v), Vec2::new(1.0, 0.0));
+        let up = |u: f64| line(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0));
+        let mut lanes: Vec<LaneSpec> = pieces[0][k]
+            .iter()
+            .map(|p| lane(p.0, Direction::Along, around(0.0)))
+            .collect();
+        lanes.push(lane(upright[1], Direction::Along, up(FRAC_PI_2 - from)));
+        lanes.extend(
+            pieces[1][k]
+                .iter()
+                .rev()
+                .map(|p| lane(p.0, Direction::Against, around(1.0))),
+        );
+        lanes.push(lane(upright[0], Direction::Against, up(from)));
+        if facing == Facing::Inward {
+            lanes = turned(lanes);
+        }
+        let cylinder = Surface::Cylinder(Cylinder::new(at(depth, 0.0), radius));
+        world.add_face(
+            shell,
+            cylinder,
+            facing,
+            name(42 + k as u32),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+    }
+    (body, cap.expect("two caps"))
 }
 
 /// The diagonal inertia tensor with these entries.

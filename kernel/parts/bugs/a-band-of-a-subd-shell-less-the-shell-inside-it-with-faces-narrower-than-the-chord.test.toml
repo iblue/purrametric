@@ -1,0 +1,16 @@
+description = "A band cut from a smooth shell, less the shell inside it, two cylinders and a turned body. Two Faces of the result are slivers between two bowed Edges, narrower than the chord of a mesh: such a Face has no triangle at that chord."
+
+# Checked by hand: the band is one piece, open at the neck, so one Shell; Euler 92 - 138 + 48 = 2 (genus 0). It is
+# mirrored in the plane y = 0, so the centroid lies there. The shell inside is drawn in by 1.75 mm: the volume over half
+# the area is 1.5 mm, below that by what the walls at the rims add to the area.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 48
+edges = 138
+vertices = 92
+genus = 0
+volume = 9035.5973
+area = 12121.515
+centroid = [207.76221, 0.0, 392.66205]

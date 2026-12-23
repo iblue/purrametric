@@ -13,7 +13,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, Facing, World};
 
 use crate::prelude::*;
-use crate::tests::{add_box, frame, name, solid_ball, solid_box, solid_cylinder};
+use crate::tests::{add_box, crescent_prism, frame, name, solid_ball, solid_box, solid_cylinder};
 use crate::{BodyMesh, BodyMeshError, FaceMesh, MeshQuality, Tessellation};
 
 /// The quality of the tests: a chord of 0.01 mm and 0.2 rad between normals.
@@ -289,6 +289,18 @@ fn the_mesh_of_a_solid_is_closed_with_its_vertices_and_samples_as_points_and_its
             .enumerate()
             .all(|(k, &(_, first))| first == 2 * k as u32)
     );
+}
+
+#[test]
+fn the_mesh_of_a_solid_whose_caps_turn_over_at_the_chord_is_closed() {
+    // With a vertex at the middle of one arc the loops of the caps turn over at a chord of 0.05: they are sampled finer,
+    // and the walls with them. Without it, at a chord below the bow of the arcs, the caps are faces as any other.
+    for (split, chord) in [(true, 0.05), (false, 0.001)] {
+        let mut world = World::new();
+        let (body, _) = crescent_prism(&mut world, split);
+        let mesh = checked_mesh(&world, body, MeshQuality::new(chord, 0.2));
+        assert_eq!(mesh.faces().len(), 4, "split {split}, chord {chord}");
+    }
 }
 
 #[test]

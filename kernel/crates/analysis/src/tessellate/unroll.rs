@@ -8,8 +8,12 @@
 //! triangle, no side and no place to the mesh. The copies are recorded ([`FaceMesh::copies`]), with the points on one
 //! pole, which are one place at every value of the coordinate along the pole.
 //!
-//! A vertex that no triangle of the face takes is no point of the mesh: a point the refinement put next to a side on
-//! a lane, which the side was led past when its edge took a sample there.
+//! A vertex that no triangle of the face takes is a point of the mesh only where a lane passes it. Where the face is
+//! narrower than the chord between two edges that both run straight there as far as the chord tells, their sides are
+//! one line, and no triangle lies between them: the mesh of such a face has the points of its lanes and no triangle
+//! there, and the meshes of the faces across the two edges meet along that line. Any other vertex without a triangle
+//! lies beyond the face: a point the refinement put next to a side on a lane, which the side was led past when its
+//! edge took a sample there.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,8 +64,9 @@ pub(crate) fn face_mesh<'w, H: Handler>(
     lanes: &[LaneOnMesh<'w>],
 ) -> FaceMesh {
     let tri = mesher.triangulation();
-    // The sheet of each vertex in the mesh: the smallest a triangle takes it from. A vertex no triangle takes lies
-    // beyond the face (a side on a lane was led past it) and is no point of the mesh.
+    // The sheet of each vertex in the mesh: the smallest a triangle takes it from; for a vertex of a lane that no
+    // triangle takes the one of its (u, v). Any other vertex no triangle takes lies beyond the face and is no point of
+    // the mesh.
     let mut home: Vec<Option<Sheet>> = vec![None; mesher.uvs().len()];
     for t in tri.triangles() {
         let (c, sheets) = (tri.corners(t), tri.sheets(t));
@@ -69,6 +74,9 @@ pub(crate) fn face_mesh<'w, H: Handler>(
             let v = c[k] as usize;
             home[v] = Some(home[v].map_or(sheets[k], |least| least.min(sheets[k])));
         }
+    }
+    for &v in lanes.iter().flat_map(|lane| &lane.vertices) {
+        home[v as usize].get_or_insert([0, 0]);
     }
     // The vertices of the mesh, in their order, and the point of each vertex among them.
     let kept: Vec<u32> = (0..home.len() as u32).filter(|&v| home[v as usize].is_some()).collect();
@@ -181,7 +189,7 @@ pub(crate) fn face_mesh<'w, H: Handler>(
         for j in 0..n - 1 {
             let (x, y) = (on_mesh.vertices[j], on_mesh.vertices[j + 1]);
             // The copies of its ends that the triangle on the side takes; a side without a triangle (two samples at
-            // one vertex) the vertices themselves.
+            // one vertex, or a face narrower than the chord there) the vertices themselves.
             let ends = side_on_rim(tri, x, y, on_mesh.sheet_between(j));
             let (from, to) = ends.unwrap_or((home_of(x), home_of(y)));
             put(&mut flat, index_of(&copies, x, from), j);

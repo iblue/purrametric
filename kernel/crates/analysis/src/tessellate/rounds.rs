@@ -38,7 +38,8 @@ use pm_arena::PersistentMap;
 use pm_geometric_algorithms::TriangulationError;
 use pm_geometry::{PCurve, PCurveEval, SurfaceEval, periods_between};
 use pm_numerics::{Vec2, compare_exact, equal_exact, same_parameter, smallest_exact};
-use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, World};
+use pm_oriented_geometry::OrientedLaneRef;
+use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, map_slots};
 
 use super::edges::{SpanSamples, edge_samples};
@@ -92,7 +93,8 @@ trait FaceTask: Send {
     fn begin(&mut self, samples: &Samples) -> Result<(), TriangulationError>;
 
     /// Takes the samples of `samples` that its lanes do not have yet into the triangulation, refines as far as it can
-    /// without a new sample, and returns the halvings it asks for.
+    /// without a new sample, and returns the halvings it asks for. Where a sample falls on a side at which the face has
+    /// no triangle, because it is narrower than the chord there, the face is triangulated anew with all samples.
     ///
     /// # Preconditions
     /// The face has begun; `samples` holds the samples its lanes have, and more.
@@ -130,6 +132,21 @@ fn samples_of<'a>(samples: &'a Samples, edge: EdgeRef<'_>) -> &'a [f64] {
     samples
         .get(&edge.id())
         .expect("every edge of a face at work has samples")
+}
+
+/// The samples `shared` of the edge of `lane` in the order in which its face lies left of it.
+fn in_order_of(lane: LaneRef<'_>, shared: &[f64]) -> Vec<f64> {
+    let (s, t) = OrientedLaneRef::uv_range(lane);
+    if super::is_descending(s, t) {
+        shared.iter().rev().copied().collect()
+    } else {
+        shared.to_vec()
+    }
+}
+
+/// Whether two parameters of one edge are the same sample of it.
+fn is_same_sample(a: &f64, b: &f64) -> bool {
+    equal_exact(a, b, "samples of one edge, copied from one list and not computed again")
 }
 
 impl<H: Handler> FaceWork<'_, H> {
@@ -235,6 +252,10 @@ impl<H: Handler> FaceTask for FaceWork<'_, H> {
     }
 
     fn advance(&mut self, samples: &Samples) -> Result<Vec<Halving>, TriangulationError> {
+        let begun = self.meshing.as_ref().expect("a face that advances has begun");
+        if !begun.can_bend(samples) {
+            self.begin(samples)?;
+        }
         let meshing = self.meshing.as_mut().expect("a face that advances has begun");
         for l in 0..meshing.lanes.len() {
             meshing.take_samples(l, samples)?;
@@ -253,6 +274,35 @@ impl<H: Handler> FaceTask for FaceWork<'_, H> {
 }
 
 impl<H: Handler> Meshing<'_, H> {
+    /// Whether every side that a new sample of `samples` falls on has a triangle of the face, from which the side can
+    /// be led through the sample ([`Mesher::bend`]). A side has none where the face is narrower than the chord, so
+    /// that the side and the one opposite it are one line.
+    ///
+    /// # Cost
+    /// O(samples of the lanes that get new ones), and per side with a new sample the triangles around its start.
+    fn can_bend(&self, samples: &Samples) -> bool {
+        let tri = self.mesher.triangulation();
+        self.lanes.iter().all(|on_mesh| {
+            let shared = samples_of(samples, on_mesh.lane.edge());
+            if shared.len() == on_mesh.ts.len() {
+                return true;
+            }
+            let in_order = in_order_of(on_mesh.lane, shared);
+            // The next sample the lane has; a sample before it that the lane does not have falls on the side to it.
+            let mut next = 0;
+            in_order.iter().all(|t| {
+                let has = on_mesh.ts.get(next).is_some_and(|had| is_same_sample(t, had));
+                if has {
+                    next += 1;
+                    return true;
+                }
+                let (from, to) = (on_mesh.vertices[next - 1], on_mesh.vertices[next]);
+                tri.rim_side_between(from, to, on_mesh.sheet_between(next - 1))
+                    .is_some()
+            })
+        })
+    }
+
     /// Takes the samples of the edge of lane `l` that the lane does not have yet into the triangulation: each leads
     /// the side between its neighbours through its point, in the order of the lane.
     fn take_samples(&mut self, l: usize, samples: &Samples) -> Result<(), TriangulationError> {
@@ -261,12 +311,7 @@ impl<H: Handler> Meshing<'_, H> {
         if shared.len() == self.lanes[l].ts.len() {
             return Ok(());
         }
-        let (s, t) = pm_oriented_geometry::OrientedLaneRef::uv_range(lane);
-        let in_order: Vec<f64> = if super::is_descending(s, t) {
-            shared.iter().rev().copied().collect()
-        } else {
-            shared.to_vec()
-        };
+        let in_order = in_order_of(lane, shared);
         let old = std::mem::replace(
             &mut self.lanes[l],
             LaneOnMesh {
@@ -279,12 +324,7 @@ impl<H: Handler> Meshing<'_, H> {
         // The next sample the lane had before.
         let mut next = 0;
         for &t in &in_order {
-            let had = next < old.ts.len()
-                && equal_exact(
-                    &t,
-                    &old.ts[next],
-                    "samples of one edge, copied from one list and not computed again",
-                );
+            let had = old.ts.get(next).is_some_and(|had| is_same_sample(&t, had));
             if had {
                 let now = &mut self.lanes[l];
                 now.ts.push(t);
@@ -861,4 +901,58 @@ pub(crate) fn update(
     }
     settle(new, quality, &mut updated, seeds, BTreeMap::new());
     updated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::crescent_prism;
+
+    #[test]
+    fn a_face_without_a_triangle_takes_samples_as_a_face_that_begins_with_them() {
+        // The cap between two arcs, both sampled at their ends alone: no triangle has a side to lead through a new
+        // sample. With the middles of both arcs the face is the one triangulated with them from the start, the
+        // general case; with that of the nearer arc alone its loop turns over.
+        let mut world = World::new();
+        let (_, cap) = crescent_prism(&mut world, false);
+        let face = world.face(cap);
+        let quality = MeshQuality::new(0.05, 0.2);
+        let task = || {
+            let outline = Outline::new(face);
+            handler::of(face.surface(), MakeTask { outline, quality })
+        };
+        let arcs: Vec<EdgeRef<'_>> = face.lanes().map(|lane| lane.edge()).collect();
+        let sampled = |middles: [bool; 2]| -> Samples {
+            let of = |(edge, middle): (&EdgeRef<'_>, bool)| {
+                let (t0, t1) = (edge.t0(), edge.t1());
+                let ts = if middle {
+                    vec![t0, (t0 + t1) * 0.5, t1]
+                } else {
+                    vec![t0, t1]
+                };
+                (edge.id(), ts.into())
+            };
+            arcs.iter().zip(middles).map(of).collect()
+        };
+        let mut late = task();
+        late.begin(&sampled([false, false])).expect("two sides on one line");
+        assert_eq!(late.advance(&sampled([false, false])), Ok(Vec::new()));
+        assert!(late.mesh().triangles.is_empty());
+        let both = sampled([true, true]);
+        late.advance(&both).expect("the arcs lie apart");
+        let mut general = task();
+        general.begin(&both).expect("the arcs lie apart");
+        general.advance(&both).expect("no new sample");
+        assert_eq!(late.mesh(), general.mesh());
+        assert_eq!(late.mesh().triangles.len(), 2 * 3);
+        // The nearer arc is the first lane of the cap.
+        let mut turned = task();
+        turned.begin(&sampled([false, false])).expect("two sides on one line");
+        assert_eq!(
+            turned.advance(&sampled([true, false])),
+            Err(TriangulationError::Crossing)
+        );
+        assert_eq!(task().begin(&sampled([true, false])), Err(TriangulationError::Crossing));
+        assert_eq!(task().begin(&sampled([false, true])), Ok(()));
+    }
 }
