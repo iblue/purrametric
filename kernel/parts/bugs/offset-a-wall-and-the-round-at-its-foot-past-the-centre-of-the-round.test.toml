@@ -1,0 +1,22 @@
+# The sheet is the cylinder of radius 8 + 2.03 over its length of 31: 2 · π · 10.03 · 31 = 1953.63.
+description = "The thin end of a turned shaft (radius 8) and the round of 2 at its foot, offset by 2.03: the round is past its centre and keeps nothing, so the offset is that of the cylinder alone, up to the image of the edge it shares with the round."
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 9
+edges = 8
+vertices = 0
+genus = 0
+volume = 52213.93602707881
+area = 9124.10879127372
+centroid = [57.28603195451366, -0.00000000000000038832620878060345, -0.0000000000000006278913776758922]
+
+[[bodies]]
+name = "OffsetSurface 3 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 1953.6308075613485

@@ -575,6 +575,45 @@ fn a_guide_that_stops_short_of_the_zone_of_the_end_fixed_for_it_ends_where_it_st
     );
 }
 
+/// A circle of radius 0.05 with an end fixed for its guide 0.01 beside its centre, inside a zone that holds the whole
+/// circle: the end lies behind the seed, ahead of the guide on the far half and behind it again, so the guide passes
+/// the end without having run into it. It goes on and comes back to its seed, as without the end.
+#[test]
+fn a_guide_that_turns_around_beside_the_end_fixed_for_it_goes_on() {
+    const RADIUS: f64 = 0.05;
+    const BESIDE: f64 = 0.01;
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let plane = Surface::Plane(Plane::new(frame));
+    let cylinder = Surface::Cylinder(Cylinder::new(frame, RADIUS));
+    let pair = SurfacePair::new(plane, cylinder, Some(Side::A));
+    let start = seed(&pair, Vec3::new(RADIUS, 0.0, 0.0));
+    let tangent = TracedBranch::new(pair.clone(), start, false).seed.direction();
+    for direction in [Direction::Ahead, Direction::Behind] {
+        let behind = tangent * (-direction.sign() * BESIDE);
+        let zone = TouchZone {
+            length: 1.0,
+            foot: 1.0,
+            end: Some(GuidePoint {
+                position: behind,
+                ..start
+            }),
+        };
+        let mut zones = [None, None];
+        zones[direction.index()] = Some(zone);
+        let curve = TracedBranch::new(pair.clone(), start, false).with_touch_zones(zones);
+        let last = (0..)
+            .map(|k| curve.guide_chunk(direction, k).expect("a chunk before the guide ends"))
+            .find(|chunk| chunk.limit().is_some())
+            .expect("the guide comes back to its seed");
+        assert_eq!(last.limit(), Some(DomainLimit::Loop), "{direction:?}");
+        let end = last.nodes().last().expect("a chunk has a node").position;
+        assert!(
+            end.coincides(start.position, LINEAR_RESOLUTION),
+            "{direction:?}: {end:?}"
+        );
+    }
+}
+
 #[test]
 fn a_zone_of_touch_holds_the_parameters_next_to_its_end_and_no_others() {
     let length = 0.5;

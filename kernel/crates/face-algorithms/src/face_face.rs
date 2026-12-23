@@ -429,8 +429,9 @@ enum Stage {
 
 /// One of the two faces of a [`coincidence`], with what the questions on its parameter plane need.
 ///
-/// Invariant: `region` is the box of [`region_box`] over the box of the curves of the ring along `curve`, `to_pole`
-/// whether it reaches beyond that box. Established by [`coincidence`].
+/// Invariant: `region` is the box of [`region_box`] over the box of the curves of the ring along `curve`, held where
+/// the surface of the face is evaluated ([`Surface::held_at_ends`]), `to_pole` whether it reaches beyond the box of the
+/// ring. Established by [`Side::new`].
 #[derive(Clone, Copy)]
 pub(crate) struct Side<'a> {
     face: FaceRef<'a>,
@@ -446,7 +447,8 @@ pub(crate) struct Side<'a> {
 
 impl<'a> Side<'a> {
     /// The side of `face` for a ring whose branches have the curves `curve` on it, with the box `ring` over their
-    /// ranges, and the tolerance `tol` of the pair ([`region_box`]).
+    /// ranges, and the tolerance `tol` of the pair ([`region_box`]). The box of a ring along the end of a fitted
+    /// surface reaches past that end by the accuracy of the fit of its curves, where the face has no points.
     pub(crate) fn new(
         face: FaceRef<'a>,
         index: Option<&'a LaneIndex>,
@@ -457,7 +459,7 @@ impl<'a> Side<'a> {
         Side {
             face,
             index,
-            region,
+            region: face.surface().held_at_ends(region),
             to_pole,
             curve,
         }
@@ -591,6 +593,9 @@ pub(crate) fn beside_branch(side: &Side<'_>, ring: &[IntersectionBranch], branch
 /// within the tolerance, on the boundary of one face or the other, so that none is a common point from that face, and
 /// none from the other either, where the region has no inside. Without it the samples over the box of the ring on
 /// the other face were classified in vain, and the samples over the line once per sample across it.
+///
+/// # Preconditions
+/// The surface is evaluated over the box ([`Surface::held_at_ends`]).
 ///
 /// # Cost
 /// Five evaluations of the first derivatives of the surface.

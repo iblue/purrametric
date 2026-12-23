@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, EdgeFaceIntersection, FaceIntersection, LaneIndex};
+use pm_face_algorithms::{Containment, EdgeFaceIntersection, EdgeFaceSection, FaceIntersection, LaneIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
@@ -27,7 +27,7 @@ use pm_numerics::{
     largest_tolerance, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
+use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, VertexRef, World};
 use pm_trace::{Counter, Module, Span, Trace, map_slots_until};
 
 use crate::arrangement::{
@@ -720,7 +720,9 @@ impl Table {
                             let ends = (!whole).then(|| {
                                 let at = |t: f64| {
                                     let p = edge.curve().eval(t);
-                                    sided(pe, pf, on_edge(edge, t, p), Carrier::OnFace(f, s.pcurve.eval(t)))
+                                    let on_face = beside_rim(face, &x.sections, t, p)
+                                        .map_or_else(|| Carrier::OnFace(f, s.pcurve.eval(t)), Carrier::OnVertex);
+                                    sided(pe, pf, on_edge(edge, t, p), on_face)
                                 };
                                 let tol = edge.tolerance();
                                 let start = self.event(world, edge.curve().eval(s.t0), tol, at(s.t0));
@@ -1797,12 +1799,43 @@ fn sided(
     }
 }
 
-/// The carrier of a point at t of an edge: its vertex if the point lies within the tolerance of one of its vertices,
-/// otherwise the interior of the edge.
+/// The carrier of a point `p` of another object at t of an edge: its vertex if the point lies within the tolerance of
+/// one of its vertices or t is an end of the edge, otherwise the interior of the edge. An overlap of two edges runs on
+/// beyond the end of one of them for as long as the other stays within the sum of their tolerances of it, so its end
+/// lies that sum off the vertex, and only its parameter tells that it is the vertex: a distance equal to its bound
+/// decides nothing.
 fn on_edge(edge: EdgeRef<'_>, t: f64, p: Vec3) -> Carrier {
+    let at_end = |v: Option<VertexRef<'_>>, end: f64| v.filter(|_| same_parameter(t, end)).map(|v| v.id());
     edge.vertices()
         .find(|v| v.point().coincides(p, v.tolerance() + LINEAR_RESOLUTION))
-        .map_or(Carrier::OnEdge(edge.id(), t), |v| Carrier::OnVertex(v.id()))
+        .map(|v| v.id())
+        .or_else(|| at_end(edge.start(), edge.t0()))
+        .or_else(|| at_end(edge.end(), edge.t1()))
+        .map_or(Carrier::OnEdge(edge.id(), t), Carrier::OnVertex)
+}
+
+/// The vertex of `face` at which a section in its interior ends at t, the point `p` of its edge, where the edge runs
+/// on along an edge of the face from there: `sections` are those of the edge on the face. Empty where no section along
+/// an edge of the face ends at t, or where the edge parts from that edge in its interior.
+///
+/// The end of a section along an edge that ends there lies the sum of the tolerances off its vertex ([`on_edge`]), and
+/// so does the end of the section in the interior that goes on from it.
+///
+/// # Cost
+/// One projection per section along an edge of the face that ends at t.
+fn beside_rim(face: FaceRef<'_>, sections: &[EdgeFaceSection], t: f64, p: Vec3) -> Option<VertexId> {
+    sections
+        .iter()
+        .filter(|s| same_parameter(s.t0, t) || same_parameter(s.t1, t))
+        .filter_map(|s| s.along)
+        .find_map(|lane| {
+            let rim = face.lane_at(lane).edge();
+            let (s, _) = rim.curve().project(p, rim.t0(), rim.t1());
+            match on_edge(rim, s, p) {
+                Carrier::OnVertex(v) => Some(v),
+                _ => None,
+            }
+        })
 }
 
 /// The curve in the parameter plane of the lane of `edge` in `face`.
@@ -2029,9 +2062,11 @@ fn ordered<T>(trees_first: bool, x: T, y: T) -> (T, T) {
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::{Circle, Frame};
+    use std::f64::consts::TAU;
+
+    use pm_geometry::{Circle, Ellipse, Frame, Surface};
     use pm_naming::{Name, Token};
-    use pm_numerics::sin_cos;
+    use pm_numerics::{cos, sin_cos, sqrt};
     use pm_topology::{BodyId, Direction};
 
     use super::*;
@@ -2159,6 +2194,78 @@ mod tests {
                     deviation <= section.deviation,
                     "{deviation} beyond {}",
                     section.deviation
+                );
+            }
+        }
+    }
+
+    /// A prism over the union of two crossing discs, stretched to ellipses in y as on a wall drafted by a degree,
+    /// against a rod of the smaller disc alone: the rod's round Edge lies on the long arc of the prism and runs on
+    /// inside its caps. The section on the arc ends at the Vertex of the prism where the arc does, the section on the
+    /// cap the sum of the tolerances beside it. Whatever the place of the seam and the order of the Bodies, the caps
+    /// lie on each other inside the ring of the two sections.
+    #[test]
+    fn sections_meet_at_the_vertex_where_the_edge_one_of_them_lies_on_ends() {
+        const HEIGHT: f64 = 7.0;
+        const DISTANCE: f64 = 26.0;
+        const RADII: [f64; 2] = [17.0, 13.0];
+        const SEAMS: i32 = 24;
+        let stretch = 1.0 / cos(1.0_f64.to_radians());
+        let centres = [Vec3::ZERO, Vec3::new(-DISTANCE, 0.0, 0.0)];
+        // The crossing of the two circles, x from the centre of the first.
+        let x = -(DISTANCE * DISTANCE + RADII[0] * RADII[0] - RADII[1] * RADII[1]) / (2.0 * DISTANCE);
+        let y = sqrt(RADII[0] * RADII[0] - x * x) * stretch;
+        let (upper, lower) = (Vec3::new(x, y, 0.0), Vec3::new(x, -y, 0.0));
+        let ellipse = |k: usize| {
+            let frame = Frame::new(centres[k], Vec3::Z, Vec3::Y).expect("not parallel");
+            Curve::Ellipse(Ellipse::new(frame, RADII[k] * stretch, RADII[k]))
+        };
+        let arc = |k: usize, from: Vec3, to: Vec3| {
+            let curve = ellipse(k);
+            let t0 = curve.project(from, 0.0, TAU).0;
+            let end = curve.project(to, 0.0, TAU).0;
+            ProfileSegment {
+                curve,
+                t0,
+                t1: if end > t0 { end } else { end + TAU },
+                direction: Direction::Along,
+                name: Name::numbered(None, Token::Arc, k as u32 + 1),
+            }
+        };
+        for seam in 0..SEAMS {
+            for rod_first in [false, true] {
+                let mut world = World::new();
+                let outline = ProfileLoop {
+                    segments: vec![arc(0, lower, upper), arc(1, upper, lower)],
+                    corners: vec![lower, upper],
+                };
+                let t0 = f64::from(seam) * TAU / f64::from(SEAMS);
+                let disc = ProfileLoop {
+                    segments: vec![ProfileSegment {
+                        curve: ellipse(1),
+                        t0,
+                        t1: t0 + TAU,
+                        direction: Direction::Along,
+                        name: Name::numbered(None, Token::Circle, 3),
+                    }],
+                    corners: Vec::new(),
+                };
+                let prism = extruded(&mut world, 1, 0.0, &[outline], HEIGHT);
+                let rod = extruded(&mut world, 2, 0.0, &[disc], HEIGHT);
+                let bodies = if rod_first { [rod, prism] } else { [prism, rod] };
+                let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
+                let table = Table::build(&world, &participants, Neighbours::Intersected).expect("ellipses and planes");
+                let caps = table.coincident.iter().filter(|pair| {
+                    pair.orientation == Orientation::Same
+                        && pair
+                            .faces
+                            .iter()
+                            .all(|&f| matches!(world.face(f).surface(), Surface::Plane(_)))
+                });
+                assert_eq!(
+                    caps.count(),
+                    2,
+                    "the seam at {seam}/{SEAMS} of a turn, the rod first: {rod_first}"
                 );
             }
         }

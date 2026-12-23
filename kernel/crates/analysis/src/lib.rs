@@ -485,7 +485,9 @@ pub trait AnalysisWorld {
     ///   loop chained in the parameter plane (no jump by a period between two lanes);
     /// - the loops of every face bound a region: no edge of one loop lies on an edge of another
     ///   ([`DeepCheckError::LoopsCoincide`]), and no two lanes cross at one place of the face away from their vertices
-    ///   ([`DeepCheckError::LoopsCross`]).
+    ///   ([`DeepCheckError::LoopsCross`]);
+    /// - if all of that holds: no body touches or passes through itself where its topology does not join it
+    ///   ([`DeepCheckError::MeetsItself`]).
     ///
     /// Not yet checked are the width and the waist of faces against their minimum size (they need a measure of the
     /// inscribed width), loops that touch off a vertex they share, and the contact edges of blend faces (blend faces
@@ -494,7 +496,7 @@ pub trait AnalysisWorld {
     /// # Cost
     /// O(objects of the world) for the topology, plus a few evaluations per span of every edge of the body, and per
     /// face an intersection of the curves of every two of its edges whose boxes meet, at least of the edges that follow
-    /// each other in a loop.
+    /// each other in a loop; and per body [`FaceAlgorithmsBodyRef::self_contacts_of`] for all of its faces.
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
     /// The full check ([`AnalysisWorld::deep_check`]) of a body, or of the whole world if `body` is empty, after

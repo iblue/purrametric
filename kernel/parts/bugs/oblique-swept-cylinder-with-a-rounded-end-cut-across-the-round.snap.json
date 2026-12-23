@@ -12,12 +12,12 @@
       "edges": 9,
       "vertices": 4,
       "genus": 0,
-      "volume": 335087.82866219577,
-      "area": 33669.06287716831,
+      "volume": 335087.82866219745,
+      "area": 33669.06287716895,
       "centroid": [
-        0.6338632340661476,
-        15.107183431520989,
-        16.5830898734764
+        0.6338632340654142,
+        15.107183431521054,
+        16.583089873476386
       ],
       "min": [
         -61.89110681163279,
@@ -54,23 +54,23 @@
     {
       "feature": "Sweep 1",
       "counters": {
-        "CurveEvaluations": 219,
+        "CurveEvaluations": 153,
         "SurfaceEvaluations": 132
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 748,
+        "BlendSections": 746,
         "Classifications": 6,
-        "CurveEvaluations": 12541,
+        "CurveEvaluations": 13388,
         "Fits": 1,
-        "LeafCopies": 7,
+        "LeafCopies": 11,
         "MatrixRounds": 427,
-        "NewtonSolves": 1509,
+        "NewtonSolves": 1505,
         "NewtonSteps": 1081,
         "Projections": 8,
-        "SurfaceEvaluations": 13866
+        "SurfaceEvaluations": 14825
       }
     },
     {
@@ -83,19 +83,19 @@
       "feature": "Extrude 1",
       "counters": {
         "CandidatePairs": 15,
-        "Classifications": 33,
-        "CurveEvaluations": 33890,
-        "CurveSurfaceIntersections": 38,
+        "Classifications": 135,
+        "CurveEvaluations": 52930,
+        "CurveSurfaceIntersections": 43,
         "FaceIntersections": 6,
         "IsolationParts": 886,
-        "LeafCopies": 7,
+        "LeafCopies": 12,
         "MarchingSteps": 128,
-        "NewtonSolves": 989,
-        "NewtonSteps": 1527,
-        "Projections": 1005,
-        "RootSteps": 966,
+        "NewtonSolves": 2374,
+        "NewtonSteps": 3426,
+        "Projections": 2732,
+        "RootSteps": 1877,
         "SubdivisionPairs": 1487,
-        "SurfaceEvaluations": 40701,
+        "SurfaceEvaluations": 60904,
         "SurfaceIntersections": 6
       }
     }

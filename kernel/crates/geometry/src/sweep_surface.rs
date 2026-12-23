@@ -110,8 +110,9 @@ pub enum PlaneCrossing {
 /// the angular resolution of its exact place. Depends on [`ANGULAR_RESOLUTION`].
 const SWEEP_TURN_TARGET: f64 = ANGULAR_RESOLUTION / 10.0;
 
-/// The most halvings in v of a region whose bounds of the higher derivatives of a sweep surface, from interval
-/// arithmetic on the angular velocity of its frame, are unbounded ([`SurfaceEval::higher_derivative_bounds`]): over a
+/// The most halvings in v of a region whose bounds of the derivatives of a sweep surface, from interval arithmetic on
+/// the angular velocity of its frame, are unbounded or, for the first ones, lie far above the derivative
+/// ([`SurfaceEval::higher_derivative_bounds`], [`SurfaceEval::derivative_bounds`]): over a
 /// range on which the tangent of the spine turns far the box of P′ holds the origin and |P′|², which the turn of the
 /// tangent divides by, encloses 0 though the spine has a tangent everywhere. 6 halvings, 64 pieces, leave less than
 /// 6° of a full turn of the tangent per piece, over which the box of P′ stays far from the origin. Depends on nothing
@@ -975,6 +976,51 @@ impl SweepSurface {
             wt.times(x).minus(wn.times(z)),
             Range::point(1.0).plus(wn.times(y)).minus(wb.times(x)),
         ]
+    }
+
+    /// A bound of |S_v| over [v0, v1] for the points `q` of the profile, given in the frame at the start: σ_max ·
+    /// |g|_max with σ the speed of the spine and σ · g the velocity of a point ([`SweepSurface::velocity_ranges`]). The
+    /// rates of the turn of the frame come from interval arithmetic that divides by the box of P′, which over a range
+    /// where the tangent turns far comes near the origin: the bound then holds but lies orders of magnitude above the
+    /// speed, or there is none. So the range is halved, down to `halvings` halvings, where there is no bound or the
+    /// turn by those rates over it exceeds a half turn, and the larger of the halves holds.
+    ///
+    /// # Returns
+    /// The bound; none where the spine has no bound of its speed, the range has no end, or the frame no range of its
+    /// turn over a piece that is not halved further.
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1.
+    ///
+    /// # Cost
+    /// Per piece the bound of the speed of the spine and the rates of the turn of its frame; at most
+    /// 2^(`halvings` + 1) − 1 pieces, and at most `halvings` + 1 where there is no bound.
+    fn path_speed_bound(&self, q: &Box3, (v0, v1): (f64, f64), halvings: usize) -> Option<f64> {
+        let speed = self.motion.spine.derivative_bound(v0, v1)?;
+        let whole = self.motion.carried(q, v0, v1).map(|c| {
+            let g = SweepSurface::velocity_ranges(c.turned.0, c.turned.1, c.local[2], c.rates);
+            let squared: f64 = g.iter().map(|r| r.largest_magnitude() * r.largest_magnitude()).sum();
+            let turn = speed * UpperBound::length_over(c.rates).value() * (v1 - v0);
+            (speed * sqrt(squared), turn)
+        });
+        if halvings == 0 || !(v0.is_finite() && v1.is_finite()) || is_sliver(v0, v1) {
+            return whole.map(|(bound, _)| bound);
+        }
+        if let Some((bound, turn)) = whole
+            && compare_exact(
+                turn,
+                PI,
+                "a bound of a turn against the half turn beyond which it says little",
+            ) != Ordering::Greater
+        {
+            return Some(bound);
+        }
+        let middle = (v0 + v1) / 2.0;
+        Some(larger_exact(
+            self.path_speed_bound(q, (v0, middle), halvings - 1)?,
+            self.path_speed_bound(q, (middle, v1), halvings - 1)?,
+            "bounds over the halves of a range, the larger of which holds over both; a tie changes nothing",
+        ))
     }
 
     /// The bounds of the higher derivatives over `region` in one piece ([`SurfaceEval::higher_derivative_bounds`]), and
@@ -2763,18 +2809,19 @@ impl SurfaceEval for SweepSurface {
         )
     }
 
-    /// The bound of the profile, and σ_max · |g|_max: S_u is the turned derivative of the profile, of the same length,
-    /// and S_v = σ·g ([`SweepSurface::velocity_ranges`]). Empty where the profile or the spine has no bound or the
-    /// spine no range of the turn of its frame ([`SweepMotion::velocity`]).
+    /// The bound of the profile, and the speed of the points of its box ([`SweepSurface::path_speed_bound`]): S_u is
+    /// the turned derivative of the profile, of the same length, and S_v the velocity of a point of the profile. Empty
+    /// where the profile or the spine has no bound or the spine no range of the turn of its frame
+    /// ([`SweepMotion::velocity`]).
+    ///
+    /// # Cost
+    /// The bound and the box of the profile, and per piece of the range in v the bound of the speed of the spine and
+    /// the rates of the turn of its frame: one piece where the frame turns by less than a half turn, at most 2⁷ − 1.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let along = self.profile.derivative_bound(u0, u1)?;
-        let speed = self.motion.spine.derivative_bound(v0, v1)?;
-        let q = self.local.bounding_box(u0, u1);
-        let c = self.motion.carried(&q, v0, v1)?;
-        let g = SweepSurface::velocity_ranges(c.turned.0, c.turned.1, c.local[2], c.rates);
-        let squared: f64 = g.iter().map(|r| r.largest_magnitude() * r.largest_magnitude()).sum();
-        Some(Vec2::new(along, speed * sqrt(squared)))
+        let across = self.path_speed_bound(&self.local.bounding_box(u0, u1), (v0, v1), SWEEP_BOUND_HALVINGS)?;
+        Some(Vec2::new(along, across))
     }
 
     /// From the bounds of the profile and of the angular velocity of the frame ([`SweepSurface::bounds_of_piece`]),

@@ -257,6 +257,44 @@ fn a_draft_that_moves_an_edge_or_a_corner_to_nothing_fails_with_the_edge() {
 }
 
 #[test]
+fn a_hole_that_grows_past_the_outer_loop_on_every_side_fails() {
+    // A ring one wide: moved by less than half its width it stays, by half its width its loops lie on each other, and
+    // by more they have passed each other and meet nowhere at the end.
+    let ring = || {
+        [
+            circle(Vec3::ZERO, 10.0, Direction::Along),
+            circle(Vec3::ZERO, 9.0, Direction::Against),
+        ]
+    };
+    let (volume, ..) = drafted(&ring(), 4.0, -0.1).expect("the ring stays 0.2 wide");
+    // ∫ π((10 − s/10)² − (9 + s/10)²) over [0, 4] = 19 π ∫ (1 − s/5).
+    assert_volume(volume, 19.0 * PI * 2.4);
+    for height in [5.0, 10.0, 40.0] {
+        let crossed = drafted(&ring(), height, -0.1).map(|(v, ..)| v);
+        assert!(
+            matches!(crossed, Err(SweepError::DraftCrosses(..))),
+            "{height}: {crossed:?}"
+        );
+    }
+    // The same with corners, and with a hole in a corner that leaves the outer loop.
+    let square = |low: f64, high: f64, back: bool| {
+        let mut points = [(low, low), (high, low), (high, high), (low, high)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        if back {
+            points.reverse();
+        }
+        polygon(&points)
+    };
+    let walls = [square(0.0, 20.0, false), square(1.0, 19.0, true)];
+    for (height, holds) in [(4.0, true), (10.0, false), (40.0, false)] {
+        let wall = drafted(&walls, height, -0.1).map(|(v, ..)| v);
+        assert_eq!(wall.is_ok(), holds, "{height}: {wall:?}");
+        if !holds {
+            assert!(matches!(wall, Err(SweepError::DraftCrosses(..))), "{height}: {wall:?}");
+        }
+    }
+}
+
+#[test]
 fn moved_edges_that_meet_fail_with_both() {
     // A ring of side 10 around a cavity of 6 × 6, open through a neck 1 wide at the top: moved outward by 1, the walls of
     // the neck pass each other, while every edge keeps a length.

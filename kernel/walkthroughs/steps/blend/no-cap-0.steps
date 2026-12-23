@@ -39,3 +39,7 @@ blend.C5 | rerouted {FaceId(16)}, lost {FaceId(25), FaceId(26)}
 blend.C6 | 1 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors
+ssi.closed-form | plane x torus R=49.02531460734705 r=32.0115903173689: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x torus R=49.02531460734705 r=32.0115903173689: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []

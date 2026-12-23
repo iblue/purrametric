@@ -12,11 +12,11 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 75472.52902681593,
-      "area": 18582.62213907974,
+      "volume": 75472.52902681597,
+      "area": 18582.622139079736,
       "centroid": [
-        -8.181308529129726e-15,
-        38.98884935672297,
+        -2.7271028430432403e-15,
+        38.988849356722966,
         5.0
       ],
       "min": [
@@ -46,8 +46,8 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 377362.6452279077,
-      "area": 34211.64368515407,
+      "volume": 377362.64522790787,
+      "area": 34211.64368515408,
       "centroid": [
         -22.048065030717197,
         38.988849365057234,
@@ -81,21 +81,21 @@
       "vertices": 8,
       "genus": 0,
       "volume": 11500.043267179863,
-      "area": 4193.454885777383,
+      "area": 4193.454885777385,
       "centroid": [
-        -18.053152840175866,
+        -18.053152840175862,
         59.15073964486592,
         115.0
       ],
       "min": [
-        -42.384230877324484,
+        -42.3842308773245,
         24.159603144631514,
         110.0
       ],
       "max": [
-        -4.999999997485143,
+        -4.999999997485141,
         86.85470409862327,
-        120.0
+        120.00000000000001
       ],
       "faceNames": [
         "Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Arc 1), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)",
@@ -114,11 +114,11 @@
       "edges": 9,
       "vertices": 6,
       "genus": 0,
-      "volume": 787.7827244953163,
-      "area": 841.7069502085449,
+      "volume": 787.782724495316,
+      "area": 841.7069502085453,
       "centroid": [
-        -9.279641064148045,
-        9.279641065135054,
+        -9.279641064148043,
+        9.27964106513505,
         115.0
       ],
       "min": [
@@ -147,22 +147,22 @@
       "edges": 9,
       "vertices": 6,
       "genus": 0,
-      "volume": 1591.1977067917842,
-      "area": 1206.4598883278907,
+      "volume": 1591.1977067917862,
+      "area": 1206.4598883278918,
       "centroid": [
-        -42.404172034382874,
-        10.897639478502118,
+        -42.40417203438288,
+        10.897639478502132,
         115.0
       ],
       "min": [
-        -50.5175926768295,
+        -50.51759267682951,
         4.999999999802817,
         110.0
       ],
       "max": [
         -24.15960314267936,
-        30.071737836468646,
-        120.0
+        30.07173783646864,
+        120.00000000000001
       ],
       "faceNames": [
         "Extrude 9 · End(Sketch 8 · Region() ‹Sketch 8: Twin, Bounded(Sketch 8 / Circle 1 Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 2), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right, Sketch 8 / Offset 1 · Projected(Edge(Extrude 7 · Side(Sketch 5 / Line 3), Extrude 7 · End(Sketch 5 · Region() ‹Sketch 5: Twin, Bounded(Sketch 5 / Line 1 Left, Sketch 5 / Line 2 Left, Sketch 5 / Line 3 Left, Sketch 5 / Arc 1 Right)›))) Right)›)",
@@ -180,10 +180,10 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 23064.969616789276,
-      "area": 4714.163701132328,
+      "volume": 23064.969616789283,
+      "area": 4714.163701132329,
       "centroid": [
-        -24.15960314267936,
+        -24.159603142679366,
         24.15960314490056,
         120.0
       ],
@@ -208,22 +208,24 @@
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 44,
+        "CurveEvaluations": 50,
         "Projections": 2
       }
     },
     {
       "feature": "Extrude 5",
       "counters": {
-        "CurveEvaluations": 350,
-        "Projections": 2,
+        "CurveEvaluations": 452,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
+        "RootSteps": 4,
         "SurfaceEvaluations": 296
       }
     },
     {
       "feature": "Sketch 5",
       "counters": {
-        "CurveEvaluations": 45,
+        "CurveEvaluations": 53,
         "GaussNewtonSteps": 1335,
         "LeafCopies": 4,
         "MatrixRounds": 29370,
@@ -233,8 +235,10 @@
     {
       "feature": "Extrude 7",
       "counters": {
-        "CurveEvaluations": 318,
-        "Projections": 6,
+        "CurveEvaluations": 436,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 38,
+        "RootSteps": 10,
         "SurfaceEvaluations": 264
       }
     },
@@ -245,23 +249,25 @@
     {
       "feature": "Sketch 8",
       "counters": {
-        "CurveEvaluations": 103,
+        "CurveEvaluations": 138,
         "LeafCopies": 2,
-        "Projections": 9
+        "Projections": 7
       }
     },
     {
       "feature": "Extrude 9",
       "counters": {
-        "CurveEvaluations": 879,
-        "Projections": 7,
+        "CurveEvaluations": 1125,
+        "CurveSurfaceIntersections": 61,
+        "Projections": 67,
+        "RootSteps": 40,
         "SurfaceEvaluations": 756
       }
     },
     {
       "feature": "Extrude 10",
       "counters": {
-        "CurveEvaluations": 262,
+        "CurveEvaluations": 188,
         "Projections": 7,
         "SurfaceEvaluations": 164
       }

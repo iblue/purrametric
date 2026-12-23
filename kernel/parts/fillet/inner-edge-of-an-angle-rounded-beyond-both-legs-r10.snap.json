@@ -12,22 +12,22 @@
       "edges": 15,
       "vertices": 10,
       "genus": 0,
-      "volume": 766.0384236643575,
-      "area": 520.8374908508529,
+      "volume": 766.0384236643157,
+      "area": 520.8374908507697,
       "centroid": [
-        4.173088698360872,
-        4.173088698361228,
+        4.173088698360682,
+        4.173088698361038,
         5.0
       ],
       "min": [
         0.0,
         0.0,
-        -1.1249667863921786e-11
+        -1.1108447495189466e-11
       ],
       "max": [
-        10.000000000103437,
+        10.00000000010344,
         10.000000000100268,
-        10.000000000011003
+        10.000000000011005
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left)›)",
@@ -50,7 +50,9 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 468,
+        "CurveEvaluations": 594,
+        "CurveSurfaceIntersections": 36,
+        "Projections": 36,
         "SurfaceEvaluations": 396
       }
     },
@@ -58,20 +60,19 @@
       "feature": "Fillet 1",
       "counters": {
         "BlendSections": 263,
-        "Classifications": 23,
-        "CurveEvaluations": 13050,
-        "CurveSurfaceIntersections": 44,
+        "Classifications": 33,
+        "CurveEvaluations": 10398,
+        "CurveSurfaceIntersections": 78,
         "Fits": 51,
         "IsolationParts": 756,
-        "LeafCopies": 8,
+        "LeafCopies": 17,
         "MarchingSteps": 76,
         "MatrixRounds": 152,
-        "NewtonSolves": 1008,
-        "NewtonSteps": 154,
-        "Projections": 3834,
-        "QuadratureIntervals": 18,
-        "RootSteps": 366,
-        "SurfaceEvaluations": 9993,
+        "NewtonSolves": 1004,
+        "NewtonSteps": 176,
+        "Projections": 4027,
+        "RootSteps": 402,
+        "SurfaceEvaluations": 8949,
         "SurfaceIntersections": 6
       }
     }

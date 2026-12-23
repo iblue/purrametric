@@ -356,8 +356,9 @@ fn line(turn: Turn, v: f64) -> Lift {
 }
 
 /// The curve of the circle at (ρ, h) (parameter `v` on the profile of `s`) on `s`, with the bound of the distance by
-/// which it moves the points of the circle: on a plane that of the conversion ([`crate::create::on_plane`]), 0 on every
-/// other surface, whose exact curve is a line of its parameter plane through the circle itself.
+/// which it moves the points of the circle: on a plane that of the conversion ([`crate::create::on_plane`]), on a
+/// sphere that of [`sphere_lift`], 0 on every other surface, whose exact curve is a line of its parameter plane through
+/// the circle itself.
 ///
 /// # Errors
 /// [`Unclosed::Traced`] if the circle does not lie in a plane within the linear resolution
@@ -373,7 +374,7 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64),
         Surface::Cylinder(c) => line(turn(c.frame(), axis), v),
         Surface::Cone(c) => line(turn(c.frame(), axis), v),
         Surface::Torus(t) => line(turn(t.frame(), axis), v),
-        Surface::Sphere(sp) => sphere_lift(sp, axis, circle),
+        Surface::Sphere(sp) => return Ok(sphere_lift(sp, axis, circle)),
         Surface::Nurbs(_)
         | Surface::Extrusion(_)
         | Surface::Blend(_)
@@ -387,8 +388,13 @@ fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64),
     Ok((lift, 0.0))
 }
 
-/// The curve of a circle about the axis on a sphere, see [`Lift`].
-fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> Lift {
+/// The curve of a circle about the axis on a sphere, see [`Lift`], with the bound of the distance by which it moves the
+/// points of the circle: 0 but for a great circle taken for one through both poles.
+///
+/// A great circle that runs through the poles within the linear resolution runs through them, as it stops there
+/// ([`poles_on`]): in the parameter plane it is two half meridians, off the circle by what it misses the poles by. No
+/// curve can be fitted to it there, since beside a pole it turns by half a period over the distance it misses it by.
+fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> (Lift, f64) {
     let f = sp.frame();
     if about_own_axis(sp, axis) {
         let Curve::Circle(c) = circle else {
@@ -396,28 +402,33 @@ fn sphere_lift(sp: &Sphere, axis: &Axis, circle: &Curve) -> Lift {
         };
         let local = f.local(c.frame().origin() + c.frame().x() * c.radius());
         let v = atan2(local.z, local.radial_distance());
-        return line(turn(f, axis), v);
+        return (line(turn(f, axis), v), 0.0);
     }
     let Curve::Circle(c) = circle else {
         unreachable!("the curve about an axis is a circle")
     };
     // A great circle in a plane through the axis of the sphere runs through both poles along two meridians: its centre
     // and radius those of the sphere within the linear resolution, its unit normal perpendicular to the axis over the
-    // radius within the deviation of an exact lift. Otherwise its curve is fitted.
+    // radius within it. Otherwise its curve is fitted.
     let great = c.frame().origin().coincides(f.origin(), LINEAR_RESOLUTION)
         && compare_with_tolerance(c.radius(), sp.radius(), LINEAR_RESOLUTION) == Comparison::Within;
     if great
         && c.frame()
             .z()
-            .is_perpendicular_within(f.z(), sp.radius(), EXACT_LIFT_DEVIATION)
+            .is_perpendicular_within(f.z(), sp.radius(), LINEAR_RESOLUTION)
     {
         let north = f.origin() + f.z() * sp.radius();
         let local = c.frame().local(north);
         let t_north = local.azimuth();
         let x = f.local_vector(c.frame().radial(t_north - FRAC_PI_2)).xy();
-        return Lift::Meridian(x.azimuth(), t_north - FRAC_PI_2);
+        // The meridians are the circle moved onto the centre and the radius of the sphere and turned about x by the
+        // angle between its plane and the axis.
+        let moved = c.frame().origin().dist(f.origin())
+            + (c.radius() - sp.radius()).abs()
+            + c.frame().z().dot(f.z()).abs() * sp.radius();
+        return (Lift::Meridian(x.azimuth(), t_north - FRAC_PI_2), moved);
     }
-    Lift::Fitted
+    (Lift::Fitted, 0.0)
 }
 
 /// The parameters at which a circle runs through a pole of a sphere: the poles within the linear resolution of it.
@@ -639,7 +650,7 @@ pub(crate) fn lying_about(
 
 #[cfg(test)]
 mod tests {
-    use pm_geometry::{Cone, Cylinder, DomainLimit, Plane, Torus};
+    use pm_geometry::{Cone, Cylinder, DomainLimit, PCurveEval, Plane, SurfaceEval, Torus};
     use pm_numerics::{Box2, Vec2};
 
     use super::*;
@@ -688,6 +699,35 @@ mod tests {
             for i in [s, e] {
                 assert_eq!(x.points[i].kind, PointKind::Boundary(Some(DomainLimit::Pole)));
                 assert!((x.points[i].position.z.abs() - 2.0).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[test]
+    fn a_great_circle_beside_the_poles_within_the_resolution_is_the_one_through_them() {
+        // A plane through the centre of a sphere, turned out of its axis so that its circle misses the poles by a share
+        // of the linear resolution: it stops at the poles, and between them it is a half meridian, which its deviation
+        // states. Beyond the resolution it runs past the poles, a closed curve.
+        let radius = 5.0;
+        let sphere = Surface::Sphere(Sphere::new(frame(Vec3::ZERO, Vec3::Z), radius));
+        for share in [0.0, 0.05, 0.15, 0.5, 0.9] {
+            let missed = share * LINEAR_RESOLUTION;
+            let normal = Vec3::new(1.0, 1.0, 0.0).normalized().expect("a direction") + Vec3::Z * (missed / radius);
+            let half = Surface::Plane(Plane::new(frame(Vec3::ZERO, normal)));
+            let x = sphere
+                .intersect(&half, &region(&sphere, &half), &Hints::default(), TOL)
+                .expect("a closed form");
+            assert_eq!(x.branches.len(), 2, "split at both poles, {missed} beside them");
+            for br in &x.branches {
+                assert!(matches!(br.pcurve_a, PCurve::Line2(_)), "a line of constant u");
+                assert!(matches!(br.ends, BranchEnds::Open(..)), "open at the poles");
+                assert!(br.deviation >= missed * (1.0 - 1e-9), "{} for {missed}", br.deviation);
+                for k in 0..=16 {
+                    let t = br.t0 + (br.t1 - br.t0) * f64::from(k) / 16.0;
+                    let uv = br.pcurve_a.eval(t);
+                    let off = sphere.eval(uv.x, uv.y).dist(br.curve.eval(t));
+                    assert!(off <= br.deviation + 1e-12, "{off} off the meridian at {t}");
+                }
             }
         }
     }

@@ -317,6 +317,14 @@ blend.C5 | rerouted {}, lost {FaceId(25), FaceId(30)}
 blend.C6 | 2 regions, 2 kept
 blend.C7 | 2 new faces
 blend.D | check_topology: 0 errors
+ssi.no-closed-form | sphere r=71.80119538446195 x torus R=-296.3115386561011 r=398.08901569134406: no closed form applies to this position
+ssi.region | a = sphere r=71.80119538446195, b = torus R=-296.3115386561011 r=398.08901569134406, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.4781838438958686, y: -0.23867781748860534 }, max: Vec2 { x: 0.47819213890802487, y: 0.007741161237940204 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 4 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
 blend.A | chain of 2 edges, convex, cross section Some(17.5)
 fold.declined | EdgeWithoutSymmetry
 procedural.first | start Edge([Vec2 { x: 6.933608752273609, y: 0.05829115257057874 }, Vec2 { x: 5.730571277166282, y: -0.24414622556210083 }]), radius 17.5
@@ -339,6 +347,123 @@ blend.C5 | rerouted {}, lost {FaceId(27), FaceId(50)}
 blend.C6 | 2 regions, 2 kept
 blend.C7 | 2 new faces
 blend.D | check_topology: 0 errors
+ssi.no-closed-form | sphere r=78.12709814413807 x torus R=-296.3115386561011 r=398.08901569134406: no closed form applies to this position
+ssi.region | a = sphere r=78.12709814413807, b = torus R=-296.3115386561011 r=398.08901569134406, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.582358628796322, y: -0.5324206742661964 }, max: Vec2 { x: 6.984013565311215, y: -0.2407861795196365 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 0 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 6 away, 0 split, 2 leaf, 0 suspicious
+ssi.rim | circle r=90.29292650933519 along u over [5.5824, 6.9840] at v = -0.2408, f = d ∘ C by Lipschitz, L = 90.2929 (bound of |C′|), leaf width 2.22e-6
+num.find-in | 0: t = 5.75076158, f = 2.580e-5
+1: t = 5.75076225, f = -9.334e-6
+2: t = 5.75076207, f = 8.527e-13
+num.find-in | 0: t = 6.81560794, f = -3.169e-5
+1: t = 6.81560861, f = 3.439e-6
+2: t = 6.81560854, f = 1.137e-13
+num.isolate | depth 0: 1 parts of reach h = 0.70083, L·h + ε = 63.27976: 0 excluded, 1 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.35041, L·h + ε = 31.63988: 0 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 2: 4 parts of reach h = 0.17521, L·h + ε = 15.81994: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 3: 8 parts of reach h = 0.08760, L·h + ε = 7.90997: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 4: 8 parts of reach h = 0.04380, L·h + ε = 3.95499: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 5: 8 parts of reach h = 0.02190, L·h + ε = 1.97749: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 6: 8 parts of reach h = 0.01095, L·h + ε = 0.98875: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 7: 8 parts of reach h = 0.00548, L·h + ε = 0.49437: 6 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 8: 4 parts of reach h = 0.00274, L·h + ε = 0.24719: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 9: 8 parts of reach h = 0.00137, L·h + ε = 0.12359: 6 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 10: 4 parts of reach h = 0.00068, L·h + ε = 0.06180: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 11: 8 parts of reach h = 0.00034, L·h + ε = 0.03090: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 12: 8 parts of reach h = 0.00017, L·h + ε = 0.01545: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 13: 8 parts of reach h = 0.00009, L·h + ε = 0.00772: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 14: 8 parts of reach h = 0.00004, L·h + ε = 0.00386: 6 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 15: 4 parts of reach h = 0.00002, L·h + ε = 0.00193: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 16: 8 parts of reach h = 0.00001, L·h + ε = 0.00097: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 17: 8 parts of reach h = 0.00001, L·h + ε = 0.00048: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 18: 8 parts of reach h = 0.00000, L·h + ε = 0.00024: 5 excluded, 3 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 19: 6 parts of reach h = 0.00000, L·h + ε = 0.00012: 2 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 20: 8 parts of reach h = 0.00000, L·h + ε = 0.00006: 6 excluded, 0 halved, 2 leaves (width 2.22e-6)
+num.places | Root t = 5.750762 in [5.750762, 5.750762]; Root t = 6.815609 in [6.815608, 6.815609]
+num.find-in | 0: t = 5.75076207, f = -5.256e1
+1: t = 6.81560854, f = 5.256e1
+2: t = 6.28318531, f = -9.565e-13
+3: t = 6.28318531, f = 4.729e-10
+ssi.rim-done | zeros at t = [5.750762, 6.815609]
+ssi.rim | circle r=82.35070934540931 along u over [5.5824, 6.9840] at v = -0.3137, f = d ∘ C by Lipschitz, L = 82.3507 (bound of |C′|), leaf width 2.43e-6
+num.isolate | depth 0: 1 parts of reach h = 0.70083, L·h + ε = 57.71364: 0 excluded, 1 halved, 0 leaves (width 2.43e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.35041, L·h + ε = 28.85682: 2 excluded, 0 halved, 0 leaves (width 2.43e-6)
+num.places | no place: every part excluded
+ssi.rim-done | zeros at t = []
+ssi.rim | circle r=398.08901569134406 along v over [-0.3137, -0.2408] at u = 5.5824, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.find-in | 0: t = -0.27429043, f = -1.234e-5
+1: t = -0.27429029, f = 2.480e-5
+2: t = -0.27429038, f = 1.137e-12
+num.isolate | depth 0: 1 parts of reach h = 0.03645, L·h + ε = 14.51206: 0 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 1: 2 parts of reach h = 0.01823, L·h + ε = 7.25603: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 2: 4 parts of reach h = 0.00911, L·h + ε = 3.62802: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 3: 4 parts of reach h = 0.00456, L·h + ε = 1.81401: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 4: 2 parts of reach h = 0.00228, L·h + ε = 0.90700: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 5: 2 parts of reach h = 0.00114, L·h + ε = 0.45350: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 6: 2 parts of reach h = 0.00057, L·h + ε = 0.22675: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 7: 2 parts of reach h = 0.00028, L·h + ε = 0.11338: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 8: 4 parts of reach h = 0.00014, L·h + ε = 0.05669: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 9: 2 parts of reach h = 0.00007, L·h + ε = 0.02834: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 10: 2 parts of reach h = 0.00004, L·h + ε = 0.01417: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 11: 2 parts of reach h = 0.00002, L·h + ε = 0.00709: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 12: 4 parts of reach h = 0.00001, L·h + ε = 0.00354: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 13: 2 parts of reach h = 0.00000, L·h + ε = 0.00177: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 14: 2 parts of reach h = 0.00000, L·h + ε = 0.00089: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 15: 4 parts of reach h = 0.00000, L·h + ε = 0.00044: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 16: 4 parts of reach h = 0.00000, L·h + ε = 0.00022: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 17: 4 parts of reach h = 0.00000, L·h + ε = 0.00011: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 18: 2 parts of reach h = 0.00000, L·h + ε = 0.00006: 0 excluded, 0 halved, 2 leaves (width 5.02e-7)
+num.places | Root t = -0.274290 in [-0.274290, -0.274290]
+ssi.rim-done | zeros at t = [-0.274290]
+ssi.rim | circle r=398.08901569134406 along v over [-0.3137, -0.2408] at u = 6.2832, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.isolate | depth 0: 1 parts of reach h = 0.03645, L·h + ε = 14.51206: 1 excluded, 0 halved, 0 leaves (width 5.02e-7)
+num.places | no place: every part excluded
+ssi.rim-done | zeros at t = []
+ssi.rim | circle r=398.08901569134406 along v over [-0.3137, -0.2408] at u = 6.9840, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.find-in | 0: t = -0.27429084, f = -2.224e-5
+1: t = -0.27429070, f = 1.490e-5
+2: t = -0.27429076, f = 1.705e-12
+num.isolate | depth 0: 1 parts of reach h = 0.03645, L·h + ε = 14.51206: 0 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 1: 2 parts of reach h = 0.01823, L·h + ε = 7.25603: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 2: 4 parts of reach h = 0.00911, L·h + ε = 3.62802: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 3: 4 parts of reach h = 0.00456, L·h + ε = 1.81401: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 4: 2 parts of reach h = 0.00228, L·h + ε = 0.90700: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 5: 2 parts of reach h = 0.00114, L·h + ε = 0.45350: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 6: 2 parts of reach h = 0.00057, L·h + ε = 0.22675: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 7: 2 parts of reach h = 0.00028, L·h + ε = 0.11338: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 8: 4 parts of reach h = 0.00014, L·h + ε = 0.05669: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 9: 2 parts of reach h = 0.00007, L·h + ε = 0.02834: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 10: 2 parts of reach h = 0.00004, L·h + ε = 0.01417: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 11: 2 parts of reach h = 0.00002, L·h + ε = 0.00709: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 12: 4 parts of reach h = 0.00001, L·h + ε = 0.00354: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 13: 2 parts of reach h = 0.00000, L·h + ε = 0.00177: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 14: 2 parts of reach h = 0.00000, L·h + ε = 0.00089: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 15: 4 parts of reach h = 0.00000, L·h + ε = 0.00044: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 16: 2 parts of reach h = 0.00000, L·h + ε = 0.00022: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 17: 2 parts of reach h = 0.00000, L·h + ε = 0.00011: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 18: 4 parts of reach h = 0.00000, L·h + ε = 0.00006: 2 excluded, 0 halved, 2 leaves (width 5.02e-7)
+num.places | Root t = -0.274291 in [-0.274291, -0.274291]
+ssi.rim-done | zeros at t = [-0.274291]
+ssi.roots | 8 rims of leaves, 4 zeros of the distance along them
+ssi.clean | 4 start points, 4 after merging those within the tolerance
+num.newton | 2 unknowns, target 9.98e-9
+0: |r| = 1.691e-12
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.826e-14, sin θ = 0.9984
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 3 nodes, step width 6.948 .. 7.153, ended by Boundary { t: -20.068430673401696, bound: -20.068430673401696, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 12 points over [-20.0684, 0.0000], closed: false, seed 0.000000000000038263897345803626 from its start
+ssi.skip | start at [-45.83473381978597, -42.72020253619102, 30.434427491031585] lies on a branch already traced
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 8.527e-13
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.553e-15, sin θ = 0.9996
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 3 nodes, step width 6.562 .. 6.759, ended by Boundary { t: -20.06822646559698, bound: -20.06822646559698, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 12 points over [-20.0682, 0.0000], closed: false, seed 0.000000000000003552713678800501 from its start
+ssi.skip | start at [56.034846880640515, -51.91506197166447, 44.96977152485587] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 2 branches, points [Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | sphere r=71.80119538446195 x sphere r=78.12709814413807: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | sphere r=71.80119538446195 x blend along nurbs degree 5 with 210 points, periodic: no closed form applies to this position
@@ -1506,6 +1631,211 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.closed-form | torus R=-296.3115386561011 r=398.08901569134406 x torus R=-296.3115386561011 r=398.08901569134406: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
+ssi.no-closed-form | sphere r=71.80119538446195 x torus R=-296.3115386561011 r=398.08901569134406: no closed form applies to this position
+ssi.region | a = sphere r=71.80119538446195, b = torus R=-296.3115386561011 r=398.08901569134406, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.4781838438958686, y: -0.23867781748860534 }, max: Vec2 { x: 0.47819213890802487, y: 0.007741161237940204 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 4 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | torus R=-296.3115386561011 r=398.08901569134406 x torus R=-296.3115386561011 r=398.08901569134406: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=-296.3115386561011 r=398.08901569134406 x sphere r=78.12709814413807: no closed form applies to this position
+ssi.region | a = torus R=-296.3115386561011 r=398.08901569134406, b = sphere r=78.12709814413807, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.4781838438958686, y: -0.23867781748860534 }, max: Vec2 { x: 0.47819213890802487, y: 0.007741161237940204 } }
+ssi.subdivide | level 0: 0 away, 0 split, 1 leaf, 0 suspicious
+ssi.rim | circle r=101.76554923776473 along u over [-0.4782, 0.4782] at v = 0.0077, f = d ∘ C by Lipschitz, L = 101.7655 (bound of |C′|), leaf width 1.97e-6
+num.isolate | depth 0: 1 parts of reach h = 0.47819, L·h + ε = 48.66306: 1 excluded, 0 halved, 0 leaves (width 1.97e-6)
+num.places | no place: every part excluded
+ssi.rim-done | zeros at t = []
+ssi.rim | circle r=90.49221553645367 along u over [-0.4782, 0.4782] at v = -0.2387, f = d ∘ C by Lipschitz, L = 90.4922 (bound of |C′|), leaf width 2.21e-6
+num.isolate | depth 0: 1 parts of reach h = 0.47819, L·h + ε = 43.27229: 0 excluded, 1 halved, 0 leaves (width 2.21e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.23909, L·h + ε = 21.63615: 0 excluded, 2 halved, 0 leaves (width 2.21e-6)
+num.isolate | depth 2: 4 parts of reach h = 0.11955, L·h + ε = 10.81807: 2 excluded, 2 halved, 0 leaves (width 2.21e-6)
+num.isolate | depth 3: 4 parts of reach h = 0.05977, L·h + ε = 5.40904: 2 excluded, 2 halved, 0 leaves (width 2.21e-6)
+num.isolate | depth 4: 4 parts of reach h = 0.02989, L·h + ε = 2.70452: 4 excluded, 0 halved, 0 leaves (width 2.21e-6)
+num.places | no place: every part excluded
+ssi.rim-done | zeros at t = []
+ssi.rim | circle r=398.08901569134406 along v over [-0.2387, 0.0077] at u = 0.4782, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.find-in | 0: t = -0.23252825, f = -8.140e-6
+1: t = -0.23252801, f = 7.119e-5
+2: t = -0.23252822, f = 1.990e-13
+num.isolate | depth 0: 1 parts of reach h = 0.12321, L·h + ε = 49.04834: 0 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 1: 2 parts of reach h = 0.06160, L·h + ε = 24.52417: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 2: 2 parts of reach h = 0.03080, L·h + ε = 12.26209: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 3: 2 parts of reach h = 0.01540, L·h + ε = 6.13104: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 4: 2 parts of reach h = 0.00770, L·h + ε = 3.06552: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 5: 2 parts of reach h = 0.00385, L·h + ε = 1.53276: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 6: 2 parts of reach h = 0.00193, L·h + ε = 0.76638: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 7: 2 parts of reach h = 0.00096, L·h + ε = 0.38319: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 8: 2 parts of reach h = 0.00048, L·h + ε = 0.19160: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 9: 2 parts of reach h = 0.00024, L·h + ε = 0.09580: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 10: 2 parts of reach h = 0.00012, L·h + ε = 0.04790: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 11: 2 parts of reach h = 0.00006, L·h + ε = 0.02395: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 12: 2 parts of reach h = 0.00003, L·h + ε = 0.01197: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 13: 2 parts of reach h = 0.00002, L·h + ε = 0.00599: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 14: 2 parts of reach h = 0.00001, L·h + ε = 0.00299: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 15: 2 parts of reach h = 0.00000, L·h + ε = 0.00150: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 16: 2 parts of reach h = 0.00000, L·h + ε = 0.00075: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 17: 2 parts of reach h = 0.00000, L·h + ε = 0.00037: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 18: 4 parts of reach h = 0.00000, L·h + ε = 0.00019: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 19: 4 parts of reach h = 0.00000, L·h + ε = 0.00009: 2 excluded, 0 halved, 2 leaves (width 5.02e-7)
+num.places | Root t = -0.232528 in [-0.232528, -0.232528]
+ssi.rim-done | zeros at t = [-0.232528]
+ssi.rim | circle r=398.08901569134406 along v over [-0.2387, 0.0077] at u = -0.4782, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.find-in | 0: t = -0.23252707, f = -1.008e-5
+1: t = -0.23252684, f = 6.925e-5
+2: t = -0.23252704, f = 2.416e-13
+num.isolate | depth 0: 1 parts of reach h = 0.12321, L·h + ε = 49.04834: 0 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 1: 2 parts of reach h = 0.06160, L·h + ε = 24.52417: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 2: 2 parts of reach h = 0.03080, L·h + ε = 12.26209: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 3: 2 parts of reach h = 0.01540, L·h + ε = 6.13104: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 4: 2 parts of reach h = 0.00770, L·h + ε = 3.06552: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 5: 2 parts of reach h = 0.00385, L·h + ε = 1.53276: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 6: 2 parts of reach h = 0.00193, L·h + ε = 0.76638: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 7: 2 parts of reach h = 0.00096, L·h + ε = 0.38319: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 8: 2 parts of reach h = 0.00048, L·h + ε = 0.19160: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 9: 2 parts of reach h = 0.00024, L·h + ε = 0.09580: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 10: 2 parts of reach h = 0.00012, L·h + ε = 0.04790: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 11: 2 parts of reach h = 0.00006, L·h + ε = 0.02395: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 12: 2 parts of reach h = 0.00003, L·h + ε = 0.01197: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 13: 2 parts of reach h = 0.00002, L·h + ε = 0.00599: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 14: 2 parts of reach h = 0.00001, L·h + ε = 0.00299: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 15: 4 parts of reach h = 0.00000, L·h + ε = 0.00150: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 16: 2 parts of reach h = 0.00000, L·h + ε = 0.00075: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 17: 2 parts of reach h = 0.00000, L·h + ε = 0.00037: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 18: 2 parts of reach h = 0.00000, L·h + ε = 0.00019: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 19: 2 parts of reach h = 0.00000, L·h + ε = 0.00009: 1 excluded, 0 halved, 1 leaves (width 5.02e-7)
+num.places | Root t = -0.232527 in [-0.232527, -0.232527]
+ssi.rim-done | zeros at t = [-0.232527]
+ssi.roots | 4 rims of leaves, 2 zeros of the distance along them
+ssi.clean | 2 start points, 2 after merging those within the tolerance
+num.newton | 2 unknowns, target 9.99e-9
+0: |r| = 2.416e-13
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 5.136e-14, sin θ = 0.9988
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 16 nodes, step width 5.612 .. 6.388, ended by Boundary { t: -93.81810490300197, bound: -93.81810490300197, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 51 points over [-93.8181, 0.0000], closed: false, seed 0.00000000000005136098584586421 from its start
+ssi.skip | start at [-41.90521135941961, -40.50756431103079, 26.607378924539887] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.no-closed-form | torus R=-296.3115386561011 r=398.08901569134406 x sphere r=78.12709814413807: no closed form applies to this position
+ssi.region | a = torus R=-296.3115386561011 r=398.08901569134406, b = sphere r=78.12709814413807, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.582358628796322, y: -0.5324206742661964 }, max: Vec2 { x: 6.984013565311215, y: -0.2407861795196365 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 0 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 6 away, 0 split, 2 leaf, 0 suspicious
+ssi.rim | circle r=90.29292650933519 along u over [5.5824, 6.9840] at v = -0.2408, f = d ∘ C by Lipschitz, L = 90.2929 (bound of |C′|), leaf width 2.22e-6
+num.find-in | 0: t = 5.75076158, f = 2.580e-5
+1: t = 5.75076225, f = -9.334e-6
+2: t = 5.75076207, f = 8.527e-13
+num.find-in | 0: t = 6.81560794, f = -3.169e-5
+1: t = 6.81560861, f = 3.439e-6
+2: t = 6.81560854, f = 1.137e-13
+num.isolate | depth 0: 1 parts of reach h = 0.70083, L·h + ε = 63.27976: 0 excluded, 1 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.35041, L·h + ε = 31.63988: 0 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 2: 4 parts of reach h = 0.17521, L·h + ε = 15.81994: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 3: 8 parts of reach h = 0.08760, L·h + ε = 7.90997: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 4: 8 parts of reach h = 0.04380, L·h + ε = 3.95499: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 5: 8 parts of reach h = 0.02190, L·h + ε = 1.97749: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 6: 8 parts of reach h = 0.01095, L·h + ε = 0.98875: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 7: 8 parts of reach h = 0.00548, L·h + ε = 0.49437: 6 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 8: 4 parts of reach h = 0.00274, L·h + ε = 0.24719: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 9: 8 parts of reach h = 0.00137, L·h + ε = 0.12359: 6 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 10: 4 parts of reach h = 0.00068, L·h + ε = 0.06180: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 11: 8 parts of reach h = 0.00034, L·h + ε = 0.03090: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 12: 8 parts of reach h = 0.00017, L·h + ε = 0.01545: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 13: 8 parts of reach h = 0.00009, L·h + ε = 0.00772: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 14: 8 parts of reach h = 0.00004, L·h + ε = 0.00386: 6 excluded, 2 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 15: 4 parts of reach h = 0.00002, L·h + ε = 0.00193: 0 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 16: 8 parts of reach h = 0.00001, L·h + ε = 0.00097: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 17: 8 parts of reach h = 0.00001, L·h + ε = 0.00048: 4 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 18: 8 parts of reach h = 0.00000, L·h + ε = 0.00024: 5 excluded, 3 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 19: 6 parts of reach h = 0.00000, L·h + ε = 0.00012: 2 excluded, 4 halved, 0 leaves (width 2.22e-6)
+num.isolate | depth 20: 8 parts of reach h = 0.00000, L·h + ε = 0.00006: 6 excluded, 0 halved, 2 leaves (width 2.22e-6)
+num.places | Root t = 5.750762 in [5.750762, 5.750762]; Root t = 6.815609 in [6.815608, 6.815609]
+num.find-in | 0: t = 5.75076207, f = -5.256e1
+1: t = 6.81560854, f = 5.256e1
+2: t = 6.28318531, f = -9.565e-13
+3: t = 6.28318531, f = 4.729e-10
+ssi.rim-done | zeros at t = [5.750762, 6.815609]
+ssi.rim | circle r=82.35070934540931 along u over [5.5824, 6.9840] at v = -0.3137, f = d ∘ C by Lipschitz, L = 82.3507 (bound of |C′|), leaf width 2.43e-6
+num.isolate | depth 0: 1 parts of reach h = 0.70083, L·h + ε = 57.71364: 0 excluded, 1 halved, 0 leaves (width 2.43e-6)
+num.isolate | depth 1: 2 parts of reach h = 0.35041, L·h + ε = 28.85682: 2 excluded, 0 halved, 0 leaves (width 2.43e-6)
+num.places | no place: every part excluded
+ssi.rim-done | zeros at t = []
+ssi.rim | circle r=398.08901569134406 along v over [-0.3137, -0.2408] at u = 5.5824, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.find-in | 0: t = -0.27429043, f = -1.234e-5
+1: t = -0.27429029, f = 2.480e-5
+2: t = -0.27429038, f = 1.137e-12
+num.isolate | depth 0: 1 parts of reach h = 0.03645, L·h + ε = 14.51206: 0 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 1: 2 parts of reach h = 0.01823, L·h + ε = 7.25603: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 2: 4 parts of reach h = 0.00911, L·h + ε = 3.62802: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 3: 4 parts of reach h = 0.00456, L·h + ε = 1.81401: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 4: 2 parts of reach h = 0.00228, L·h + ε = 0.90700: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 5: 2 parts of reach h = 0.00114, L·h + ε = 0.45350: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 6: 2 parts of reach h = 0.00057, L·h + ε = 0.22675: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 7: 2 parts of reach h = 0.00028, L·h + ε = 0.11338: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 8: 4 parts of reach h = 0.00014, L·h + ε = 0.05669: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 9: 2 parts of reach h = 0.00007, L·h + ε = 0.02834: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 10: 2 parts of reach h = 0.00004, L·h + ε = 0.01417: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 11: 2 parts of reach h = 0.00002, L·h + ε = 0.00709: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 12: 4 parts of reach h = 0.00001, L·h + ε = 0.00354: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 13: 2 parts of reach h = 0.00000, L·h + ε = 0.00177: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 14: 2 parts of reach h = 0.00000, L·h + ε = 0.00089: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 15: 4 parts of reach h = 0.00000, L·h + ε = 0.00044: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 16: 4 parts of reach h = 0.00000, L·h + ε = 0.00022: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 17: 4 parts of reach h = 0.00000, L·h + ε = 0.00011: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 18: 2 parts of reach h = 0.00000, L·h + ε = 0.00006: 0 excluded, 0 halved, 2 leaves (width 5.02e-7)
+num.places | Root t = -0.274290 in [-0.274290, -0.274290]
+ssi.rim-done | zeros at t = [-0.274290]
+ssi.rim | circle r=398.08901569134406 along v over [-0.3137, -0.2408] at u = 6.2832, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.isolate | depth 0: 1 parts of reach h = 0.03645, L·h + ε = 14.51206: 1 excluded, 0 halved, 0 leaves (width 5.02e-7)
+num.places | no place: every part excluded
+ssi.rim-done | zeros at t = []
+ssi.rim | circle r=398.08901569134406 along v over [-0.3137, -0.2408] at u = 6.9840, f = d ∘ C by Lipschitz, L = 398.0890 (bound of |C′|), leaf width 5.02e-7
+num.find-in | 0: t = -0.27429084, f = -2.224e-5
+1: t = -0.27429070, f = 1.490e-5
+2: t = -0.27429076, f = 1.705e-12
+num.isolate | depth 0: 1 parts of reach h = 0.03645, L·h + ε = 14.51206: 0 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 1: 2 parts of reach h = 0.01823, L·h + ε = 7.25603: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 2: 4 parts of reach h = 0.00911, L·h + ε = 3.62802: 2 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 3: 4 parts of reach h = 0.00456, L·h + ε = 1.81401: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 4: 2 parts of reach h = 0.00228, L·h + ε = 0.90700: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 5: 2 parts of reach h = 0.00114, L·h + ε = 0.45350: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 6: 2 parts of reach h = 0.00057, L·h + ε = 0.22675: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 7: 2 parts of reach h = 0.00028, L·h + ε = 0.11338: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 8: 4 parts of reach h = 0.00014, L·h + ε = 0.05669: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 9: 2 parts of reach h = 0.00007, L·h + ε = 0.02834: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 10: 2 parts of reach h = 0.00004, L·h + ε = 0.01417: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 11: 2 parts of reach h = 0.00002, L·h + ε = 0.00709: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 12: 4 parts of reach h = 0.00001, L·h + ε = 0.00354: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 13: 2 parts of reach h = 0.00000, L·h + ε = 0.00177: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 14: 2 parts of reach h = 0.00000, L·h + ε = 0.00089: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 15: 4 parts of reach h = 0.00000, L·h + ε = 0.00044: 3 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 16: 2 parts of reach h = 0.00000, L·h + ε = 0.00022: 1 excluded, 1 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 17: 2 parts of reach h = 0.00000, L·h + ε = 0.00011: 0 excluded, 2 halved, 0 leaves (width 5.02e-7)
+num.isolate | depth 18: 4 parts of reach h = 0.00000, L·h + ε = 0.00006: 2 excluded, 0 halved, 2 leaves (width 5.02e-7)
+num.places | Root t = -0.274291 in [-0.274291, -0.274291]
+ssi.rim-done | zeros at t = [-0.274291]
+ssi.roots | 8 rims of leaves, 4 zeros of the distance along them
+ssi.clean | 4 start points, 4 after merging those within the tolerance
+num.newton | 2 unknowns, target 9.98e-9
+0: |r| = 1.137e-12
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.930e-14, sin θ = 0.9984
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 3 nodes, step width 6.948 .. 7.153, ended by Boundary { t: -20.068226366186373, bound: -20.068226366186373, limit: None }
+ssi.branch | branch 0: nurbs degree 5 with 12 points over [-20.0682, 0.0000], closed: false, seed 0.00000000000002929642751054232 from its start
+ssi.skip | start at [45.83473381978704, -42.72020253619084, 30.434427491032196] lies on a branch already traced
+num.newton | 2 unknowns, target 1.00e-8
+0: |r| = 1.137e-13
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.553e-15, sin θ = 0.9996
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary { t: 0.0, bound: 0.0, limit: None }
+ssi.guide | behind: 3 nodes, step width 6.562 .. 6.759, ended by Boundary { t: -20.06843077281505, bound: -20.06843077281505, limit: None }
+ssi.branch | branch 1: nurbs degree 5 with 12 points over [-20.0684, 0.0000], closed: false, seed 0.000000000000003552713678800501 from its start
+ssi.skip | start at [-56.03492536981648, -51.91516824701466, 44.96992736592162] lies on a branch already traced
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 2 branches, points [Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.no-closed-form | sphere r=71.80119538446195 x torus R=-296.3115386561011 r=398.08901569134406: no closed form applies to this position
 ssi.region | a = sphere r=71.80119538446195, b = torus R=-296.3115386561011 r=398.08901569134406, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.4781838438958686, y: -0.23867781748860534 }, max: Vec2 { x: 0.47819213890802487, y: 0.007741161237940204 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious

@@ -943,8 +943,8 @@ fn assemble(
 }
 
 /// The pieces of a branch not covered by a known branch. A point lies on the other curve where its distance lies
-/// within the zone of the crossing of the surfaces at the place of the known branch it is measured from or to, where
-/// both branches cross, and within the tolerance where either is a touch ([`crossing_zone`]). On a closed branch a
+/// within the zone of the crossing of the surfaces at both places the distance is measured between, where both branches
+/// cross, and within the tolerance where either is a touch ([`crossing_zone`]). On a closed branch a
 /// known branch covers the range between the feet of its ends on the branch if its ends and its middle lie on it, and
 /// where both cross, the place where the surfaces cut across it ([`crossing_along`]), at which its zone is that of
 /// the crossing; a closed known branch, which has no ends, then covers the whole of it. On an open branch it covers
@@ -964,11 +964,14 @@ pub(crate) fn uncovered(
 ) -> Vec<(f64, f64, bool)> {
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for k in known {
-        let zone = |t: f64| crossing_zone((a, b), k, raw.contact, t, tol + k.tolerance());
+        let zone = |on_k: f64, on_raw: f64| crossing_zone((a, b), (k, on_k), (raw, on_raw), tol + k.tolerance());
         let on_raw = |t: f64| project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
-        // Distances against the zone of the known branch at the place they are measured from: within it a point of
-        // the known branch lies on the branch.
-        let lies_on_raw = |t: f64| within_zone(on_raw(t).1, zone(t));
+        // Distances against the zone at the two places they are measured between: within it a point of the known
+        // branch lies on the branch.
+        let lies_on_raw = |t: f64| {
+            let (foot, distance) = on_raw(t);
+            within_zone(distance, zone(t, foot))
+        };
         let Some(p) = period else {
             if let Some(range) = shared_range(raw, k, zone) {
                 covered.push(range);
@@ -976,7 +979,7 @@ pub(crate) fn uncovered(
             continue;
         };
         // Its ends and its middle, and the place where the surfaces cut across it, at which the zone is that of the
-        // crossing: at a place where they touch the zone has no bound, and the ends and the middle may all be such
+        // crossing: where both branches pass a touch the zone has no bound, and the ends and the middle may all be such
         // places (a ring on which two mirror images of a surface meet where it crosses the mirror at a right angle).
         let places = [k.t0, (k.t0 + k.t1) / 2.0, k.t1];
         let crossing = match (k.contact, raw.contact) {
@@ -1099,70 +1102,87 @@ pub(crate) fn crossing_along(
         .find(|&t| crosses(t))
 }
 
-/// How far from the known branch `k` of the surfaces `a` and `b` a branch of the contact `contact` lies on it at the
-/// parameter `t` of `k`, with the tolerance `tol` of both: where both cross, the zone of the angle α of the surfaces at
-/// that place, tol / sin α ([`first_order_reach`]), within which the surfaces stay within the tolerance of each other;
-/// where either is a touch, the tolerance. The known branch is an edge of one face lying on the other surface within
-/// the tolerance, and where the surfaces cross at a small angle their traced line runs anywhere in that zone (the
-/// slanted side of a prism crossing a wall at a small angle next to its apex edge). Within the zone the line of the
-/// surfaces and the edge are one curve. The angle is that of the place asked about: it changes along `k`, and where
-/// the surfaces touch at a place of it, as two images of a surface in a mirror do where it meets the mirror at a right
-/// angle, the zone of that place is no zone of the others. A touch is no traced line of a crossing: it lies on `k`
-/// within the tolerance or not at all, also about a place where `k` touches, from which the touch along the crest of
-/// the gap leads off `k` (two lofts from one circle that touch on it at two places).
+/// How far apart the place `on_k` of the known branch `k` of the surfaces `a` and `b` and the place `on_raw` of the
+/// branch `raw` may lie on one curve, with the tolerance `tol` of both: where both cross, the zone of the angle α of
+/// the surfaces, tol / sin α ([`first_order_reach`]), within which the surfaces stay within the tolerance of each
+/// other; where either is a touch, the tolerance. The known branch is an edge of one face lying on the other surface
+/// within the tolerance, and where the surfaces cross at a small angle their traced line runs anywhere in that zone
+/// (the slanted side of a prism crossing a wall at a small angle next to its apex edge). Within the zone the line of
+/// the surfaces and the edge are one curve. The angle is that of the places asked about: it changes along `k`, and
+/// where the surfaces touch at a place of it, as two images of a surface in a mirror do where it meets the mirror at a
+/// right angle, the zone of that place is no zone of the others.
+///
+/// α is the larger of the angles at the two places. Where the surfaces touch at a point of `k` with their second order,
+/// a second branch crosses `k` there, and the nearest place of `k` to many of its points is that touch: at the touch
+/// the angle is zero and bounds nothing, while on the second branch it grows with the distance d as |Δκ| · d, so that
+/// the zone holds the points up to d = √(tol / |Δκ|), the reach of the second order about the touch, and no farther
+/// (the two ellipses of two cylinders of equal radius, of which one is an edge).
+///
+/// A touch is no traced line of a crossing: it lies on `k` within the tolerance or not at all, also about a place where
+/// `k` touches, from which the touch along the crest of the gap leads off `k` (two lofts from one circle that touch on
+/// it at two places).
 ///
 /// # Cost
-/// Two evaluations of curves in (u, v) and two normals where both branches cross.
-fn crossing_zone((a, b): (&Surface, &Surface), k: &IntersectionBranch, contact: Contact, t: f64, tol: f64) -> f64 {
-    match (k.contact, contact) {
+/// Four evaluations of curves in (u, v) and four normals where both branches cross.
+fn crossing_zone(
+    (a, b): (&Surface, &Surface),
+    (k, on_k): (&IntersectionBranch, f64),
+    (raw, on_raw): (&Raw, f64),
+    tol: f64,
+) -> f64 {
+    match (k.contact, raw.contact) {
         (Contact::Tangential, _) | (_, Contact::Tangential) => tol,
         (Contact::Transversal, Contact::Transversal) => {
-            let (ua, ub) = (k.pcurve_a.eval(t), k.pcurve_b.eval(t));
-            let sine = a.normal(ua.x, ua.y).cross(b.normal(ub.x, ub.y)).length();
-            first_order_reach(sine, tol)
+            let sine = |ua: Vec2, ub: Vec2| a.normal(ua.x, ua.y).cross(b.normal(ub.x, ub.y)).length();
+            let larger = larger_exact(
+                sine(k.pcurve_a.eval(on_k), k.pcurve_b.eval(on_k)),
+                sine(raw.pcurve_a.eval(on_raw), raw.pcurve_b.eval(on_raw)),
+                "the sines of the angles at two places, the larger of which bounds the zone; a tie changes nothing",
+            );
+            first_order_reach(larger, tol)
         }
     }
 }
 
 /// True if a point `distance` from a curve lies on it within the zone `zone` of the crossing at its place
-/// ([`crossing_zone`]), and anywhere where that zone is unbounded: where the surfaces touch, they do not part across the
-/// curve in their first order, and the places of the curve where they cross decide.
+/// ([`crossing_zone`]), and anywhere where that zone is unbounded: where the surfaces touch at both places, they do not
+/// part across the curve in their first order, and the places of the curve where they cross decide.
 fn within_zone(distance: f64, zone: f64) -> bool {
     zone.is_infinite() || classify(distance, zone) == Comparison::Within
 }
 
-/// The range of the open branch `raw` that the known branch `k` lies on within its zone `zone` at the place of `k`
-/// nearest to the point (a function of the parameter of `k`): between the feet of the ends of `k` that lie on `raw` and
-/// the ends of `raw` that lie on `k`, if there are two of them and the middle of the range lies on `k`. A closed `k`
-/// lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
+/// The range of the open branch `raw` that the known branch `k` lies on within the zone `zone` of a place of `k` and
+/// the one of `raw` it is compared with (a function of the parameters of both): between the feet of the ends of `k`
+/// that lie on `raw` and the ends of `raw` that lie on `k`, if there are two of them and the middle of the range lies
+/// on
+/// `k`. A closed `k` lies on `raw` entirely or not at all. Empty if the two only meet, or not at all.
 ///
 /// # Cost
 /// Up to five projections, a zone per projection.
-fn shared_range(raw: &Raw, k: &IntersectionBranch, zone: impl Fn(f64) -> f64) -> Option<(f64, f64)> {
-    // A distance against the zone at the place it is measured from: within it a point lies on the other branch.
-    let within = |distance: f64, t: f64| within_zone(distance, zone(t));
-    let on_known = |p: Vec3| {
-        let (t, distance) = project(&k.curve, p, k.t0, k.t1);
-        within(distance, t)
+fn shared_range(raw: &Raw, k: &IntersectionBranch, zone: impl Fn(f64, f64) -> f64) -> Option<(f64, f64)> {
+    // Whether the place `t` of `raw` lies on `k`: its distance against the zone between it and its foot.
+    let on_known = |t: f64| {
+        let (foot, distance) = project(&k.curve, raw.curve.eval(t), k.t0, k.t1);
+        within_zone(distance, zone(foot, t))
     };
     let mut ends: Vec<f64> = Vec::with_capacity(4);
     if !matches!(k.ends, BranchEnds::Closed) {
         for t in [k.t0, k.t1] {
             let (foot, distance) = project(&raw.curve, k.curve.eval(t), raw.t0, raw.t1);
-            if within(distance, t) {
+            if within_zone(distance, zone(t, foot)) {
                 ends.push(foot);
             }
         }
     }
     for t in [raw.t0, raw.t1] {
-        if on_known(raw.curve.eval(t)) {
+        if on_known(t) {
             ends.push(t);
         }
     }
     let (s, e) = Range::hull(ends.iter().copied())?.ends();
     // Ends within the parameter resolution of each other are one place: the two only meet there.
     let apart = ends.len() >= 2 && compare_parameters(s, e) == Comparison::Less;
-    (apart && on_known(raw.curve.eval((s + e) / 2.0))).then_some((s, e))
+    (apart && on_known((s + e) / 2.0)).then_some((s, e))
 }
 
 /// Splits a piece of a branch at the hint points on it and adds its branches: a hint point within the tolerance of
@@ -3225,6 +3245,46 @@ mod tests {
             .crossing_along(&image, &ring.curve, pcurves, ring.t0, ring.t1)
             .expect("the surfaces cross along the ring");
         assert!(sine(at) > ANGULAR_RESOLUTION, "they cut across at {at}: {}", sine(at));
+    }
+
+    #[test]
+    fn a_known_arc_from_touch_to_touch_covers_no_part_of_the_branch_that_crosses_it_there() {
+        // The cylinders of radius 1 about z and x meet in the ellipses in the planes z = ±x, which cross at (0, ±1, 0),
+        // where the surfaces touch. A half of the first one from one such point to the other is known. One of these
+        // points is the nearest place of the half to many points beyond it, also to the middles of the other half and
+        // of the halves of the other ellipse, and the angle of the surfaces there bounds nothing: these are branches of
+        // their own nevertheless.
+        let upright = cylinder(Vec3::ZERO, 1.0);
+        let crossing = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::X), 1.0));
+        let r = around(region(5.0), true, true);
+        let all = intersect(&upright, &crossing, &r, &Hints::default());
+        let in_plane = |br: &IntersectionBranch, sign: f64| {
+            let p = br.curve.eval((br.t0 + br.t1) / 2.0);
+            (p.z - sign * p.x).abs() < TOL
+        };
+        let half = all
+            .branches
+            .iter()
+            .find(|br| in_plane(br, 1.0))
+            .expect("the first ellipse");
+        let known = IntersectionBranch {
+            ends: BranchEnds::Open(0, 1),
+            ..half.clone()
+        };
+        let hints = Hints {
+            through: vec![known.curve.eval(known.t0), known.curve.eval(known.t1)],
+            known: vec![known.clone()],
+            ..Hints::default()
+        };
+        let x = intersect(&upright, &crossing, &r, &hints);
+        let turned = |sign: f64| {
+            let of = x.branches.iter().filter(|br| in_plane(br, sign));
+            of.map(|br| br.t1 - br.t0).sum::<f64>()
+        };
+        for (sign, ellipse) in [(1.0, "the first ellipse once"), (-1.0, "the other ellipse whole")] {
+            assert!((turned(sign) - TAU).abs() < TOL, "{ellipse}: {}", turned(sign));
+        }
+        assert!(x.branches.contains(&known));
     }
 
     #[test]

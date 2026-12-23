@@ -1490,19 +1490,10 @@ impl CurveEval for SurfaceCurve {
     }
 
     /// The curve in the parameter plane is evaluated at `t` and its place lies in the part of the surface that is
-    /// evaluated ([`crate::Surface::held_at_ends`]), each coordinate up to the parameter resolution: exact at the
+    /// evaluated ([`crate::Surface::evaluated_at`]), each coordinate up to the parameter resolution: exact at the
     /// point, where the held range is proven over boxes.
     fn evaluated_at(&self, t: f64) -> bool {
-        if self.pcurve.held_range().holds(t) != Placement::Within {
-            return false;
-        }
-        let bounds = self.surface.held_at_ends(Box2::unbounded());
-        if bounds.is_empty() {
-            return false;
-        }
-        let p = self.pcurve.eval(t);
-        let within = |lo: f64, hi: f64, x: f64| Range::new(lo, hi).holds(x) == Placement::Within;
-        within(bounds.min.x, bounds.max.x, p.x) && within(bounds.min.y, bounds.max.y, p.y)
+        self.pcurve.held_range().holds(t) == Placement::Within && self.surface.evaluated_at(self.pcurve.eval(t))
     }
 }
 
@@ -1600,11 +1591,15 @@ mod tests {
     #[test]
     fn a_full_turn_without_a_velocity_enclosure_has_a_position_enclosure() {
         use crate::{Circle, Line, SweepSurface, Twist};
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+        let frame = Frame::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 2.0), Vec3::X).expect("a frame");
         let circle = Curve::Circle(Circle::new(frame, 2.0));
-        let profile = Curve::Line(Line::new(Vec3::X * 2.0, Vec3::Z));
-        let tilted = (Vec3::Z + Vec3::X).normalized().expect("a direction");
-        let sweep = SweepSurface::new(profile, circle.clone(), tilted, 0.0, Twist::Rate(0.0));
+        let profile = Curve::Line(Line::new(frame.x() * 2.0, frame.z()));
+        // The tangent of the circle at 1 passes the direction within a thousandth of a radian. The circle lies across
+        // the axes, so that the box of its derivative over every part of the turn about that place that is bounded on
+        // its own holds the line of the direction.
+        let tangent = circle.derivative(1.0).normalized().expect("a tangent");
+        let beside = (tangent + frame.z() * 1e-3).normalized().expect("a direction");
+        let sweep = SweepSurface::new(profile, circle.clone(), beside, 0.0, Twist::Rate(0.0));
         let lane = SurfaceCurve::new(
             Surface::Sweep(Arc::new(sweep)),
             PCurve::Line2(Line2::new(Vec2::X, Vec2::Y)),

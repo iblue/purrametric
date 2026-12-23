@@ -12,12 +12,12 @@
       "edges": 72,
       "vertices": 48,
       "genus": 0,
-      "volume": 11611.57952717427,
-      "area": 12261.389251683871,
+      "volume": 11611.579527174263,
+      "area": 12261.389251683873,
       "centroid": [
         30.0,
         20.0,
-        7.1464816674734735
+        7.146481667473461
       ],
       "min": [
         -8.881784197001252e-16,
@@ -71,21 +71,23 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 384,
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
         "SurfaceEvaluations": 264
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 80,
-        "CurveEvaluations": 2500,
-        "CurveSurfaceIntersections": 56,
+        "Classifications": 72,
+        "CurveEvaluations": 2484,
+        "CurveSurfaceIntersections": 104,
         "IsolationParts": 1456,
         "LeafCopies": 37,
-        "Projections": 356,
-        "RootSteps": 44,
-        "SurfaceEvaluations": 1764,
+        "Projections": 388,
+        "RootSteps": 56,
+        "SurfaceEvaluations": 1680,
         "SurfaceIntersections": 8
       }
     },
@@ -93,34 +95,35 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 2008,
-        "FaceIntersections": 24,
+        "CurveEvaluations": 2364,
+        "CurveSurfaceIntersections": 140,
+        "FaceIntersections": 40,
         "IsolationParts": 2760,
         "LeafCopies": 14,
         "NewtonSolves": 144,
         "NewtonSteps": 24,
-        "Projections": 265,
-        "RootSteps": 48,
-        "SurfaceEvaluations": 2610,
-        "SurfaceIntersections": 40
+        "Projections": 401,
+        "RootSteps": 84,
+        "SurfaceEvaluations": 2750,
+        "SurfaceIntersections": 56
       }
     },
     {
       "feature": "Lip 1",
       "counters": {
-        "Classifications": 51,
-        "CurveEvaluations": 9003,
-        "CurveSurfaceIntersections": 64,
-        "FaceIntersections": 80,
+        "Classifications": 75,
+        "CurveEvaluations": 9597,
+        "CurveSurfaceIntersections": 324,
+        "FaceIntersections": 128,
         "Fits": 32,
-        "IsolationParts": 3624,
+        "IsolationParts": 4896,
         "LeafCopies": 96,
         "MatrixRounds": 144,
-        "Projections": 2325,
+        "Projections": 2729,
         "QuadratureIntervals": 96,
-        "RootSteps": 60,
-        "SurfaceEvaluations": 5949,
-        "SurfaceIntersections": 80
+        "RootSteps": 94,
+        "SurfaceEvaluations": 6177,
+        "SurfaceIntersections": 128
       }
     }
   ]

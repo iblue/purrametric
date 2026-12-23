@@ -44,7 +44,8 @@ use std::cmp::Ordering;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{Surface, SurfaceDerivatives, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, same_parameter,
+    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, classify, compare_exact, largest_exact,
+    same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
@@ -288,6 +289,33 @@ pub(crate) fn misses_quality(error: f64) -> bool {
     ) == Ordering::Greater
 }
 
+/// How the triangle `corners`, counterclockwise in (u, v), faces against the surface it stands for on `on`: by its
+/// height over its longest side, seen along the mean of the normals at its corners ([`Meshed::normal`]). `Greater`: it
+/// faces as the surface does. `Less`: it is turned, so that it lies folded over its neighbours. `Within` the linear
+/// resolution it has no side: its points lie on one line as far as they are known.
+///
+/// Three points of the surface close to one line, as neighbouring samples of an edge that hardly bends in the face,
+/// span a plane that may stand at any angle to the surface though each side lies within the chord of it.
+///
+/// # Cost
+/// O(1), one square root.
+pub(crate) fn facing<M: Meshed>(on: &M, corners: &[Corner; 3]) -> Comparison {
+    let [a, b, c] = corners.map(|corner| corner.point);
+    let longest = largest_exact(
+        [a.dist(b), b.dist(c), c.dist(a)],
+        0.0,
+        "the sides of one triangle, of which the longest is the base of its height; a tie changes nothing",
+    );
+    // The side the normals of S_u × S_v point to, from which counterclockwise in (u, v) is counterclockwise in space.
+    // Normals that cancel each other name no side.
+    let sum = on.turned(corners[0].normal + corners[1].normal + corners[2].normal);
+    let Some(up) = sum.normalized() else {
+        return Comparison::Within;
+    };
+    // The height times the base, twice the signed area seen along the normals, against the resolution times the base.
+    classify((b - a).cross(c - a).dot(up), LINEAR_RESOLUTION * longest)
+}
+
 /// True if `a` and `b` are one place of the parameter plane within the parameter resolution of each coordinate.
 pub(crate) fn same_uv(a: Vec2, b: Vec2) -> bool {
     same_parameter(a.x, b.x) && same_parameter(a.y, b.y)
@@ -297,7 +325,7 @@ pub(crate) fn same_uv(a: Vec2, b: Vec2) -> bool {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use pm_geometry::{Frame, Sphere};
+    use pm_geometry::{Cylinder, Frame, Sphere};
 
     use super::*;
 
@@ -317,5 +345,28 @@ mod tests {
         // Off a pole the vertex is placed as any point.
         let off = Vec2::new(1.0, 0.3);
         assert_eq!(sphere.place_vertex(off, false), sphere.place(off));
+    }
+
+    #[test]
+    fn a_sliver_along_a_parallel_faces_against_the_sphere_though_it_is_counterclockwise_in_the_parameters() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(Sphere::new(frame, 50.0));
+        let facing_of = |places: [Vec2; 3]| facing(&sphere, &places.map(|uv| Corner::at(&sphere, uv)));
+        // Two places on the parallel of 45° and one between them, `height` further to the pole: counterclockwise in
+        // (u, v). In space the parallel bends away from the pole, its middle by 50·cos 45°·sin 45°·(1 − cos 0.2), about
+        // 0.5, from the chord: a place less than that beyond the parallel lies on the other side of the chord.
+        let beyond = |height: f64| {
+            let v = std::f64::consts::FRAC_PI_4;
+            [Vec2::new(0.0, v), Vec2::new(0.4, v), Vec2::new(0.2, v + height / 50.0)]
+        };
+        assert_eq!(facing_of(beyond(2.0)), Comparison::Greater);
+        assert_eq!(facing_of(beyond(0.05)), Comparison::Less);
+        // The triangle the other way round is turned where that one is not.
+        let [a, b, c] = beyond(2.0);
+        assert_eq!(facing_of([a, c, b]), Comparison::Less);
+        // Three places on the straight generator of a cylinder have no side.
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 50.0));
+        let along = [0.0, 1.0, 5.0].map(|v| Corner::at(&cylinder, Vec2::new(0.3, v)));
+        assert_eq!(facing(&cylinder, &along), Comparison::Within);
     }
 }

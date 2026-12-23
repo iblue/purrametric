@@ -1,0 +1,6 @@
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
+description = "A thin extrude with a draft that closes its wall before the end: its inner walls would pass the outer ones and turn the body inside out. Refused: the draft crosses."
+
+[fails]
+feature = "Extrude 1"
+error = "Operation.Sweep.DraftCrosses"

@@ -1007,23 +1007,49 @@ impl ProbeRange {
 
 impl Pair<'_> {
     /// Brings a candidate of a closed form into the ranges and keeps it if the curves come within the tolerance
-    /// there: inside both ranges as it is, otherwise moved into the range of `a`, projected onto `b` within its range
-    /// and back onto `a`.
+    /// there: inside both ranges as it is ([`Pair::inside`]), otherwise moved to them ([`Pair::moved`]).
     fn settle(&self, t: f64, s: f64) -> Option<(f64, f64)> {
-        let inside = (
-            representative_in(t, self.t0, self.t1, self.a.period()),
-            representative_in(s, self.s0, self.s1, self.b.period()),
-        );
-        let (tc, sc) = match inside {
-            (Some(tc), Some(sc)) => (tc, sc),
-            _ => {
-                let tc = clamp_periodic(t, self.t0, self.t1, self.a.period());
-                let (sc, _) = project(self.b, self.a.eval(tc), self.s0, self.s1);
-                let (tc, _) = project(self.a, self.b.eval(sc), self.t0, self.t1);
-                (tc, sc)
-            }
-        };
-        self.a.eval(tc).coincides(self.b.eval(sc), self.tol).then_some((tc, sc))
+        self.meeting(self.inside(t, s).unwrap_or_else(|| self.moved(t)))
+    }
+
+    /// [`Pair::settle`] for a crossing (t, s) of two whole curves that cross in a second place: a place moved to the
+    /// ranges is kept only on the side of its own crossing, by the `side` of a parameter of `a` on which each of the
+    /// two crossings lies alone. A crossing far beyond the ranges is moved to an end of them, which can lie within the
+    /// tolerance of `b` at the other crossing: that place belongs to the other crossing, and kept for this one it would
+    /// be one crossing counted twice.
+    ///
+    /// # Preconditions
+    /// Where `side` changes the curves lie farther apart than the tolerance.
+    ///
+    /// # Cost
+    /// That of [`Pair::settle`]; two calls of `side` for a place moved.
+    fn settle_apart(&self, (t, s): (f64, f64), side: impl Fn(f64) -> Ordering) -> Option<(f64, f64)> {
+        if let Some(place) = self.inside(t, s) {
+            return self.meeting(place);
+        }
+        self.meeting(self.moved(t)).filter(|&(moved, _)| side(moved) == side(t))
+    }
+
+    /// The parameters (t, s) in both ranges, moved by whole periods; empty where one lies beyond its range.
+    fn inside(&self, t: f64, s: f64) -> Option<(f64, f64)> {
+        Some((
+            representative_in(t, self.t0, self.t1, self.a.period())?,
+            representative_in(s, self.s0, self.s1, self.b.period())?,
+        ))
+    }
+
+    /// The place in both ranges for the parameter t of `a`: moved into the range of `a`, projected onto `b` within its
+    /// range and back onto `a`.
+    fn moved(&self, t: f64) -> (f64, f64) {
+        let t = clamp_periodic(t, self.t0, self.t1, self.a.period());
+        let (s, _) = project(self.b, self.a.eval(t), self.s0, self.s1);
+        let (t, _) = project(self.a, self.b.eval(s), self.t0, self.t1);
+        (t, s)
+    }
+
+    /// The parameters (t, s) if the curves come within the tolerance of each other there.
+    fn meeting(&self, (t, s): (f64, f64)) -> Option<(f64, f64)> {
+        self.a.eval(t).coincides(self.b.eval(s), self.tol).then_some((t, s))
     }
 
     /// The point at (t, s) with `contact`.
@@ -1606,9 +1632,19 @@ impl Pair<'_> {
             };
             for (t, contact) in candidates {
                 let s = c.frame().local(x.eval(t)).azimuth();
-                if let Some(ts) = self.settle(t, s) {
-                    points.push(self.point(ts, contact));
-                }
+                let settled = match contact {
+                    Contact::Tangential => self.settle(t, s),
+                    // Between the two crossings lies the foot of the centre.
+                    Contact::Transversal => self.settle_apart((t, s), |t| {
+                        compare_exact(
+                            t,
+                            tau,
+                            "a place where a line meets a circle against its deepest place inside, which lies farther \
+                             from the circle than the tolerance",
+                        )
+                    }),
+                };
+                points.extend(settled.map(|ts| self.point(ts, contact)));
             }
         } else if compare_exact(u.z, 0.0, "a rise as a divisor, undefined only at zero") != Ordering::Equal {
             let t = -a.z / u.z;
@@ -1681,9 +1717,19 @@ impl Pair<'_> {
             };
             for (t, contact) in candidates {
                 let s = c2.frame().local(c1.eval(t)).azimuth();
-                if let Some(ts) = self.settle(t, s) {
-                    points.push(self.point(ts, contact));
-                }
+                let settled = match contact {
+                    Contact::Tangential => self.settle(t, s),
+                    // Between the two crossings lies the line of the centres.
+                    Contact::Transversal => self.settle_apart((t, s), |t| {
+                        compare_exact(
+                            f1.local(c1.eval(t)).xy().dot(c.perpendicular()),
+                            0.0,
+                            "the side of a place where two circles meet of the line of their centres, on which they \
+                             lie farther apart than the tolerance",
+                        )
+                    }),
+                };
+                points.extend(settled.map(|ts| self.point(ts, contact)));
             }
             return self.finish(points, overlaps);
         }
@@ -1700,11 +1746,25 @@ impl Pair<'_> {
             WaveZeros::Touch(t) => vec![t],
             WaveZeros::Two(a, b) => vec![a, b],
         };
+        // The two passes through the plane lie on either side of the first centre along the direction common to both
+        // planes; at the centre along it the first circle lies farthest from the plane.
+        let along = f1.z().cross(n2);
+        let twice = candidates.len() > 1;
         for t in candidates {
             let s = c2.frame().local(c1.eval(t)).azimuth();
-            if let Some((t, s)) = self.settle(t, s) {
-                points.push(self.point((t, s), self.classify(t, s)));
-            }
+            let settled = if twice {
+                self.settle_apart((t, s), |t| {
+                    compare_exact(
+                        (c1.eval(t) - f1.origin()).dot(along),
+                        0.0,
+                        "the side of a place where a circle passes a plane of the direction in which it lies farthest \
+                         from the plane, beyond the tolerance",
+                    )
+                })
+            } else {
+                self.settle(t, s)
+            };
+            points.extend(settled.map(|(t, s)| self.point((t, s), self.classify(t, s))));
         }
         self.finish(points, overlaps)
     }
@@ -2715,7 +2775,11 @@ fn repeats_earlier(candidates: &[(f64, f64)], i: usize) -> bool {
 /// value that is a nearest approach of the distance by its slope ([`nearest_approaches`] with
 /// [`Separation::slope_side`]: flat over the shorter of its gaps, between a falling and a rising slope), and every
 /// minimum of the distance between neighbouring values whose slopes lie beyond their tolerance (from falling to rising,
-/// refined by the safeguarded root search), is a candidate (t, s); every stretch of neighbouring values within the
+/// refined by the safeguarded root search), is a candidate (t, s), and so is the place between neighbouring values
+/// without such slopes where the offset from the foot vanishes along that of the first, if the curves pass each other
+/// between them ([`Separation::is_opposite`], both beyond the tolerance and on a way no shorter than both distances: a
+/// value beside the largest distance between two crossings, where the distance falls to it over the first crossing, or
+/// runs flat at it, and the slopes tell nothing of the crossing); every stretch of neighbouring values within the
 /// tolerance that holds at least two start values is a run (lo, hi), its ends refined to where the distance reaches the
 /// tolerance, or the first or the last value where the stretch begins or ends with it. A run reaches the end of a group
 /// only at the end of the range of `a`, where it ends there.
@@ -2729,7 +2793,7 @@ fn repeats_earlier(candidates: &[(f64, f64)], i: usize) -> bool {
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
 ///
 /// # Cost
-/// A separation per value that is not known yet, a root search per minimum and per refined end of a run; four
+/// A separation per value not known yet, a root search per minimum, per passing and per refined end of a run; four
 /// allocations (the separations, the sides, the parameters and the approaches).
 fn scan_values(
     a: &Curve,
@@ -2753,6 +2817,24 @@ fn scan_values(
         &sides,
         |i, lever| seps[i].slope_side(lever),
     );
+    // A distance, not negative, against the tolerance: within it the curves meet there.
+    let meets = |i: usize| classify(seps[i].distance, tol) == Comparison::Within;
+    // Whether the curves may pass each other between the values i and i + 1. Not from a value where they meet: its side
+    // is that of rounding, or the crossing beside it lies within the tolerance of it. And not over a way shorter than
+    // both distances, which a meeting on it would take: there the foot jumps, e.g. to the next turn of a helix.
+    let passes = |i: usize| {
+        let (x, y) = (&seps[i], &seps[i + 1]);
+        !meets(i)
+            && !meets(i + 1)
+            && x.is_opposite(y)
+            && a.derivative_bound(at(i), at(i + 1)).is_none_or(|speed| {
+                compare_exact(
+                    x.distance + y.distance,
+                    speed * gap(i, i + 1),
+                    "two distances against a bound of the way between them; a tie is searched",
+                ) != Ordering::Greater
+            })
+    };
     for i in 0..n {
         match sides[i] {
             Comparison::Less | Comparison::Within => candidate(at(i), seps[i].s),
@@ -2775,6 +2857,17 @@ fn scan_values(
                 let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
                     .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
                 candidate(t, separation(t).s);
+            } else if passes(i) {
+                let towards = seps[i].offset * (1.0 / seps[i].distance);
+                let across = |x: f64| {
+                    (
+                        separation(x).offset.dot(towards),
+                        a.derivatives(x, 1).at(1).dot(towards),
+                    )
+                };
+                let t = Roots::find_in(across, at(i), at(i + 1), PROJECTION_TARGET)
+                    .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
+                candidate(t, separation(t).s);
             }
         }
     }
@@ -2785,8 +2878,6 @@ fn scan_values(
     let refine = |lo: f64, hi: f64| {
         Roots::find_in(reach, lo, hi, PROJECTION_TARGET).map_err(|_| IntersectionError::NotConverged(a.eval(lo)))
     };
-    // A distance, not negative, against the tolerance: within it the curves meet there.
-    let meets = |i: usize| classify(seps[i].distance, tol) == Comparison::Within;
     let mut i = 0;
     while i < n {
         if !meets(i) {
@@ -3189,7 +3280,7 @@ mod tests {
     use pm_geometry::{
         Cylinder, Ellipse, KnotVector, Line2, Nurbs, NurbsCurve2, ParameterAxis, Sphere, Surface, SurfaceEval,
     };
-    use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin};
+    use pm_numerics::{LINEAR_RESOLUTION, acos, cos, sin, sin_cos};
     use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
     use super::*;
@@ -3561,6 +3652,48 @@ mod tests {
         assert_eq!(oblique.points.len(), 1);
     }
 
+    /// A line and circles (in the plane of the first one and out of it) that cross a circle and end 1.5 tolerances past
+    /// the crossing, still within the tolerance of it: the second crossing of the whole curves lies far beyond the
+    /// range, and the end nearest to it is a place where the curves meet. The closed forms find one crossing, in both
+    /// orders. Not [`agree`]: the general way joins the crossing with the end so close to it into one touch.
+    #[test]
+    fn a_crossing_far_beyond_the_ranges_is_not_counted_at_the_other_one() {
+        const PAST: f64 = 1.5 * TOL;
+        const RADIUS: f64 = 3.0;
+        let c = circle(0.0, 0.0, 2.0);
+        let once = |other: &Curve, range: (f64, f64), around: (f64, f64), crossing: Vec3| {
+            for x in [intersect(other, &c, range, around), intersect(&c, other, around, range)] {
+                assert_eq!(x.points.len(), 1, "{other:?}: {x:?}");
+                assert!(x.overlaps.is_empty(), "{other:?}: {x:?}");
+                assert_eq!(x.points[0].contact, Contact::Transversal);
+                assert!(x.points[0].position.dist(crossing) < 1e-9, "{x:?}");
+            }
+        };
+        for angle in [0.5, 1.0, 2.5, 4.0, 5.5] {
+            let crossing = c.eval(angle);
+            let around = (angle - 0.1, angle + 0.1);
+            for turn in [0.5, 0.8, 1.1] {
+                let (s, k) = sin_cos(angle + FRAC_PI_2 + turn);
+                let (along, left) = (dir(k, s), dir(-s, k));
+                let straight = line(crossing, along);
+                once(&straight, (-0.1, PAST), around, crossing);
+                once(&straight, (0.0, PAST), around, crossing);
+                // In the plane it begins before the crossing: from there on it would lie on the circle within the
+                // tolerance. Out of the plane, where its second pass is half a turn on, it begins at the crossing,
+                // so that its end is the nearer one to that pass.
+                for (tilt, start) in [(0.0, -0.1), (0.3, 0.0)] {
+                    let (sin, cos) = sin_cos(tilt);
+                    let tangent = along * cos + frame().z() * sin;
+                    let bent = Curve::Circle(Circle::new(
+                        Frame::from_axes(crossing + left * RADIUS, -left, tangent, tangent.cross(left)),
+                        RADIUS,
+                    ));
+                    once(&bent, (start, PAST / RADIUS), around, crossing);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_circle_ending_tangentially_on_a_line_touches_it_however_dense_its_start_values() {
         // The arc of a circle of radius 2 up to its top, where the line y = 4 touches it, over a range so short that
@@ -3578,6 +3711,42 @@ mod tests {
         assert!(x.overlaps.is_empty(), "{x:?}");
         assert_eq!(x.points.len(), 1, "{x:?}");
         assert_eq!(x.points[0].contact, Contact::Tangential);
+    }
+
+    /// An ellipse that dips 0.15 across a line, over 7 of the 100 of the line: two crossings between which the
+    /// distance reaches 0.15 and comes back. Wherever the start values of the line and of the ellipse lie, also on that
+    /// largest distance and beside it, where the slopes tell of one crossing only, both are found, in both orders.
+    #[test]
+    fn a_shallow_dip_of_an_ellipse_across_a_line_crosses_it_twice_wherever_the_start_values_lie() {
+        const RADII: [f64; 2] = [20.2, 9.15];
+        const DEPTH: f64 = 0.15;
+        const LENGTH: f64 = 100.0;
+        const PLACES: i32 = 40;
+        // Half the way between the crossings, from the equation of the ellipse at the height of the line.
+        let height = RADII[1] - DEPTH;
+        let half = RADII[0] * sqrt(1.0 - (height / RADII[1]) * (height / RADII[1]));
+        for turn in [0.0, 1.4e-4] {
+            let f = frame();
+            let (s, c) = sin_cos(turn);
+            let turned = Frame::from_axes(at(0.0, 0.0), f.x() * c + f.y() * s, f.y() * c - f.x() * s, f.z());
+            let e = Curve::Ellipse(Ellipse::new(turned, RADII[0], RADII[1]));
+            for place in 0..PLACES {
+                let start = -20.0 - 10.0 * f64::from(place) / f64::from(PLACES);
+                let l = line(at(start, -height), dir(1.0, 0.0));
+                let x = intersect(&l, &e, (0.0, LENGTH), (0.0, TAU));
+                let y = intersect(&e, &l, (0.0, TAU), (0.0, LENGTH));
+                for found in [&x, &y.swapped()] {
+                    assert_eq!(found.points.len(), 2, "from {start}, turned by {turn}: {found:?}");
+                    for (p, expected) in found.points.iter().zip([-half, half]) {
+                        assert_eq!(p.contact, Contact::Transversal);
+                        // The turn moves the crossings by up to the turn times the axis over their slope.
+                        let off = (p.t + start - expected).abs();
+                        assert!(off < 0.05, "from {start}, turned by {turn}: {off} off at {p:?}");
+                        assert!(l.eval(p.t).coincides(e.eval(p.s), TOL), "{p:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

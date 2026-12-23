@@ -12,8 +12,8 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 39.99999999999999,
-      "area": 76.0,
+      "volume": 40.00000000000001,
+      "area": 76.00000000000001,
       "centroid": [
         2.0,
         -12.5,
@@ -47,13 +47,15 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 304,
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
         "SurfaceEvaluations": 264
       }
     }

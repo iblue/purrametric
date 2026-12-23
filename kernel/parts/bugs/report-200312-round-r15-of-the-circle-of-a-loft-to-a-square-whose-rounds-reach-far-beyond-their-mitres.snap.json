@@ -12,20 +12,20 @@
       "edges": 20,
       "vertices": 12,
       "genus": 0,
-      "volume": 312161.6662594499,
-      "area": 24805.600810672917,
+      "volume": 312161.6662594498,
+      "area": 24805.6008106729,
       "centroid": [
-        1.8139181530010989e-12,
-        -1.8039893295136519e-12,
-        29.605571229542495
+        1.8171473064979365e-12,
+        -1.8092980027443563e-12,
+        29.605571229542562
       ],
       "min": [
-        -43.463560954937975,
+        -43.46356095493796,
         -43.46356095494859,
-        -0.8328626497079832
+        -0.8328626497079812
       ],
       "max": [
-        43.46356095495769,
+        43.46356095495768,
         43.463560954928916,
         61.000000000000135
       ],
@@ -65,8 +65,9 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 725,
-        "Projections": 3,
+        "CurveEvaluations": 889,
+        "CurveSurfaceIntersections": 8,
+        "Projections": 11,
         "QuadratureIntervals": 16,
         "SurfaceEvaluations": 330
       }
@@ -74,21 +75,22 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 2751,
-        "Classifications": 72,
-        "CurveEvaluations": 112569,
-        "CurveSurfaceIntersections": 56,
+        "BandParts": 102,
+        "BlendSections": 2743,
+        "Classifications": 96,
+        "CurveEvaluations": 117962,
+        "CurveSurfaceIntersections": 80,
         "Fits": 20,
         "IsolationParts": 1752,
-        "LeafCopies": 14,
-        "MarchingSteps": 1530,
+        "LeafCopies": 31,
+        "MarchingSteps": 1533,
         "MatrixRounds": 4116,
-        "NewtonSolves": 13447,
-        "NewtonSteps": 14815,
+        "NewtonSolves": 14038,
+        "NewtonSteps": 15106,
         "NotConverged": 64,
-        "Projections": 3253,
-        "RootSteps": 7377,
-        "SurfaceEvaluations": 123003,
+        "Projections": 4289,
+        "RootSteps": 8730,
+        "SurfaceEvaluations": 136905,
         "SurfaceIntersections": 12
       }
     }

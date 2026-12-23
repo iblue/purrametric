@@ -195,6 +195,39 @@ fn the_derivative_bounds_hold() {
 }
 
 #[test]
+fn the_first_derivative_bounds_stay_near_the_derivatives_where_the_tangent_of_the_spine_turns_half_round() {
+    // One cubic span whose tangent turns from +x to −x while it hardly rises: the box of P′ over it comes within a
+    // fiftieth of its length to the origin, by which the rates of the turn of the frame are divided.
+    let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.05),
+        Vec3::new(4.0, 4.0, 0.1),
+        Vec3::new(0.0, 4.0, 0.15),
+    ];
+    let spine = Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ));
+    let direction = Vec3::new(0.3, -0.2, 1.0).normalized().expect("not zero");
+    let s = SweepSurface::new(
+        ring_about(&spine, Vec3::Z, 0.0, 0.4),
+        spine,
+        direction,
+        0.0,
+        Twist::Rate(0.0),
+    );
+    let region = Box2::new(Vec2::ZERO, Vec2::new(TAU, 1.0));
+    let bound = s.derivative_bounds(region).expect("a bound over the whole spine").y;
+    let steps = |n: u8| (0..=n).map(move |i| f64::from(i) / f64::from(n));
+    let fastest = steps(24)
+        .flat_map(|u| steps(200).map(move |v| (u * TAU, v)))
+        .map(|(u, v)| s.derivatives(u, v, 1).at(0, 1).length())
+        .fold(0.0, f64::max);
+    assert!(bound >= fastest, "the bound {bound} holds the speed {fastest}");
+    assert!(bound < 3.0 * fastest, "the bound {bound} against the speed {fastest}");
+}
+
+#[test]
 fn transformed_keeps_the_parametrization_also_in_a_mirror() {
     for (s, at) in sweeps() {
         check_surface_transform(&s, &motion(), 0.4, at - 0.2);

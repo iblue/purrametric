@@ -894,7 +894,19 @@ Two features on one operation: the **skin** of a set of connected faces is its o
 2. **Each edge lies where the offsets of its faces meet.**
 3. **Each vertex lies where its edges meet.**
 
-What does not work out fails; the topology never changes (no face vanishes, none arises).
+What does not work out fails. The topology changes only where the images leave no other: a Face that keeps no region drops out ([Faces that vanish](hollow.md#faces-that-vanish)), and a Vertex whose corners end at different points becomes several ([Vertices that split](hollow.md#vertices-that-split)).
+
+**A round at the rim of the Faces chosen.** A Face turned inside out everywhere by the distance (a round whose radius the distance reaches) has no offset. Inside the sheet it is a gap that the Faces around it close. At the rim there may be nothing to close: where the round is tangent to its neighbour, the two share the image of their Edge, and the offset of the neighbour ends exactly there. The offset of the Faces is then that of the others alone, as if the round had not been chosen.
+
+| The Faces turned inside out, by connected pieces | Offset |
+|---|---|
+| no Edge of the piece lies at the rim | a gap inside the sheet, closed by the Faces around it |
+| an Edge at the rim, every Edge shared with a staying Face keeps its image (tangent), and those Edges are one run along one side of the piece | the piece drops out; the staying Faces keep the image of the run as their rim |
+| an Edge at the rim, but the staying Faces are sharp against the piece | `SurfaceEnds`: they would end where their offset meets that of the piece, and there is none |
+| an Edge at the rim, and staying Faces on two sides (the round between two walls) | `SurfaceEnds`: the two would have to meet each other across the piece |
+| nothing stays | `SurfaceEnds` |
+
+The rule belongs to Offset Surface alone. Thicken needs a side Face along every rim of the sheet, between images that both exist.
 
 **The skin by 0 is a copy of the faces.** At d = 0 the offset of every surface is the surface itself, every edge lies where its faces already meet and every vertex where its edges meet: each object is its own image, and the skin is a new sheet on the same geometry. Nothing of it is a case of its own; it follows from the three rules (an edge between two faces at rest is its own image whatever its angle). Offset Surface therefore takes the distance 0 (a sheet whose faces are a copy of the faces chosen) and refuses only a negative one, since the side is chosen by its direction (*decided while translating old files, to be confirmed by the user*).
 
@@ -911,7 +923,16 @@ What does not work out fails; the topology never changes (no face vanishes, none
 | all its faces have the same normal there (one face, or only smooth edges) | its image P + d · n |
 | otherwise | the common point of its new edges: the pair that meets most steeply determines it; every further edge must run through it |
 
-An edge that has to go beyond its old end at its vertex (the boundary edges at the end of a fold toward the convex side) runs on along its curve; the search for the meeting point is that of extending (a reach that grows until the curves meet or one ends).
+An edge that has to go beyond its old end at its vertex (the boundary edges at the end of a fold toward the convex side) runs on along its curve. Where the image of a boundary Edge ends relative to the offset beyond the next Edge decides how:
+
+| The image of the Vertex on the boundary Edge | The new end |
+|---|---|
+| the image of the Edge reaches the offset beyond from there | the nearest place it reaches it |
+| lies on the kept side, and the Curve ends with its data (the Edge of an intersection, cut at the Vertex) | the Curve grows along the intersection of the Surfaces of its two Faces, as in [extending](nurbs-extension.md), until its image reaches the offset beyond; both ends grow into one Curve |
+| lies on the side that is cut off, and the Edge starts tangentially to the offset beyond (a straight rim that runs into the foot of a round wall) | the first place on the Edge itself, walking from the Vertex to its other end |
+| none of these gives a place | `VertexSplits` |
+
+A cut-off end is told by the sharp Edge between the two Faces: at a concave one the Face lies before the other and loses what lies behind its offset, at a convex one it lies behind it and loses what lies before.
 
 | Situation | Error |
 |---|---|
@@ -940,6 +961,7 @@ The complete boundary is checked before the sheet is consumed. A helical strip c
 | Pair on the assembled boundary | Result |
 | --- | --- |
 | The Faces share an Edge or a Vertex | The local construction governs the join. The pair check cannot distinguish a second crossing from the shared boundary. |
+| Two Faces share the segment between the images of a Vertex of the boundary, and their normals are opposite there | They lie on each other: restore the sheet and identify both sources. This is the corner of a slot across a bend, where the rim turns back by a right angle from one Face and forward by a right angle from the next: both sides lie in one plane, face away from each other and cover the same triangle. A solid of this shape exists, with a Vertex where the two rims cross instead of the segment; it is not built. |
 | The enclosures separate, or intersection finds no Curve in both trimmed Faces | This pair supplies no crossing. Isolated contacts and inconclusive intersections give no proof of separation. |
 | Two skins or sides of a single circular band cross | Try to unite its turns as described below. Keep the solid only when every temporary cap disappears, the boundary closes and the crossing check passes. |
 | Two images of the same source still meet along a Curve | Restore the sheet and identify the source once. |

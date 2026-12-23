@@ -252,6 +252,60 @@ impl<'a> PlanarLoop<'a> {
         Ok(Some((area * size * size, centroid)))
     }
 
+    /// Whether the loop contains the loop `inner`, which does not meet it: decided at the first of the points of
+    /// `inner` ([`PlanarLoop::probes`]) whose ray decides ([`PlanarLoop::winding`]).
+    ///
+    /// # Parameters
+    /// - `inner`: a loop in the same plane.
+    /// - `bounding_box`: a box that holds every piece of this loop.
+    /// - `along`: the direction of the rays, a unit vector in the plane.
+    /// - `normal`: the unit normal of the plane.
+    ///
+    /// # Preconditions
+    /// The two loops do not meet, and none crosses itself; `along` and `normal` are unit vectors perpendicular to each
+    /// other.
+    ///
+    /// # Returns
+    /// Empty where no point decides.
+    ///
+    /// # Cost
+    /// Per tried point an intersection of a line with a curve per piece of this loop; usually the first point decides.
+    /// One evaluation where that point lies outside the box.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// // Two circles about the origin with the radii 1 and 2.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circles = [1.0, 2.0].map(|r| Curve::Circle(Circle::new(frame, r)));
+    /// let pieces = circles.each_ref().map(|curve| [PlanarPiece { curve, t0: 0.0, t1: TAU, reversed: false }]);
+    /// let [small, large] = pieces.each_ref().map(|own| PlanarLoop { pieces: own, corners: &[] });
+    /// let [around_small, around_large] =
+    ///     [1.0, 2.0].map(|r| Box3::new(Vec3::new(-r, -r, 0.0), Vec3::new(r, r, 0.0)));
+    /// assert_eq!(large.contains(&small, &around_large, Vec3::X, Vec3::Z), Some(true));
+    /// assert_eq!(small.contains(&large, &around_small, Vec3::X, Vec3::Z), Some(false));
+    /// ```
+    pub fn contains(&self, inner: &PlanarLoop<'_>, bounding_box: &Box3, along: Vec3, normal: Vec3) -> Option<bool> {
+        let bounds = bounding_box.expanded(LINEAR_RESOLUTION);
+        for p in inner.probes() {
+            if !bounds.contains(p) {
+                // The box surely contains this loop; a point of a loop that does not meet it lies outside with it.
+                return Some(false);
+            }
+            match self.winding(p, along, normal, Self::reach_from(p, bounding_box)) {
+                Some(0) => return Some(false),
+                Some(_) => return Some(true),
+                None => {}
+            }
+        }
+        None
+    }
+
     /// How often the loop winds around the point `p` of its plane, counterclockwise seen from the side `normal`
     /// points to: counted at the crossings of the ray from `p` along `along` with the pieces, +1 where a piece
     /// crosses it to the left and −1 where it crosses to the right. Empty where the ray does not decide: it meets a
@@ -418,6 +472,28 @@ mod tests {
             corners: &corners,
         };
         assert!((ring.signed_area(Vec3::Z, 1e-9).expect("closed forms") + 16.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_loop_contains_what_lies_in_it_and_neither_what_lies_around_nor_beside_it() {
+        let circle = |x: f64, radius: f64| Curve::Circle(Circle::new(frame_at(Vec3::new(x, 0.0, 1.0)), radius));
+        let curves = [circle(0.0, 3.0), circle(0.5, 1.0), circle(0.0, 5.0), circle(20.0, 1.0)];
+        let pieces = curves.each_ref().map(|curve| {
+            [PlanarPiece {
+                curve,
+                t0: 0.0,
+                t1: TAU,
+                reversed: false,
+            }]
+        });
+        let [own, within, around, beside] = pieces.each_ref().map(|own| PlanarLoop {
+            pieces: own,
+            corners: &[],
+        });
+        let bounds = curves[0].bounding_box(0.0, TAU);
+        for (inner, expected) in [(within, true), (around, false), (beside, false)] {
+            assert_eq!(own.contains(&inner, &bounds, Vec3::X, Vec3::Z), Some(expected));
+        }
     }
 
     /// The pieces of a loop through `corners` by lines, each run along its curve.

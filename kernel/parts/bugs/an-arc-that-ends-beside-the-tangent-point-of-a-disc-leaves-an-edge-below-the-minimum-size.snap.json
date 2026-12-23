@@ -1,0 +1,80 @@
+{
+  "test": "bugs/an-arc-that-ends-beside-the-tangent-point-of-a-disc-leaves-an-edge-below-the-minimum-size",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Extrude 3",
+    "error": "Check.EdgeTooShort"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 5.476404881747487,
+      "area": 50.39889934721398,
+      "centroid": [
+        -8.641384272896012e-17,
+        8.000031533892011e-17,
+        0.11811
+      ],
+      "min": [
+        -2.71653,
+        -2.71653,
+        0.0
+      ],
+      "max": [
+        2.71653,
+        2.71653,
+        0.23622
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 94,
+        "Projections": 24
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 51,
+        "Classifications": 82,
+        "CurveEvaluations": 2177,
+        "CurveSurfaceIntersections": 21,
+        "FaceIntersections": 9,
+        "IsolationParts": 1471,
+        "LeafCopies": 8,
+        "Projections": 597,
+        "RootSteps": 18,
+        "SurfaceEvaluations": 597,
+        "SurfaceIntersections": 9
+      }
+    }
+  ]
+}

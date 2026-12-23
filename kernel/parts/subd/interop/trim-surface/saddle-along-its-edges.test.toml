@@ -7,7 +7,7 @@ description = "The saddle trimmed at the plane Right, x = 0, which is the line o
 name = "Subd 1 · Body(Subd 1 / CageFace 1)"
 shells = 1
 faces = 21
-edges = 54
-vertices = 34
+edges = 52
+vertices = 32
 genus = 0
 area = 75.12101938137026

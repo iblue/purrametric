@@ -1,0 +1,15 @@
+# Checked by hand: the chamfer takes a prism along the edge of the area a = 2²/2, whose centroid lies 2/3 from both
+# faces. It runs from z = 0 to the end face z = 14 − y · tan 12° + x · tan 25° / cos 12°, so it takes away a · (14 −
+# 2/3 · tan 12° + 2/3 · tan 25° / cos 12°) = 28.352225 mm³, to 10⁻¹¹ mm³ what the kernel measures.
+description = "The upright edge of a block ends at the tip of a boss whose underside slopes and touches the front face only there. The underside grows over the end of the chamfer."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 14775.377226210932
+area = 3882.809818171237
+centroid = [10.93807008053016, 11.774106428686055, 12.346693296932807]

@@ -16,7 +16,7 @@ use crate::boolean_tests::{block, name_all, tube};
 use crate::prelude::*;
 use crate::skin_tests::{round_on_a_tilted_floor, strip};
 use crate::tests::{circle, faces_only, sheet, slot};
-use crate::{SkinError, ThickenCell, ThickenError};
+use crate::{SkinError, SkinFace, ThickenCell, ThickenError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -585,6 +585,51 @@ fn a_vertex_of_the_rim_that_splits_closes_with_a_triangle_between_its_images() {
             let found = world.body(solid).vertices().any(|v| v.point().coincides(point, 1e-5));
             assert!(found, "a point of the split vertex at {point:?}");
         }
+    }
+}
+
+#[test]
+fn a_wall_whose_sides_lie_on_each_other_at_a_slot_across_a_bend_is_not_built() {
+    // A wall in x = 0 facing +x, from z = 0 to 20, whose rim turns back at (0, 0, 8): below z = 8 it ends at y = 0,
+    // above it runs on to y = -10. From y = 0 a second wall runs away from it behind, below z = 8, facing -y. Behind
+    // them the images of the rims at z = 8 meet at (-d, d, 8): the side along the first rim faces down, the side along
+    // the second up, and both cover the triangle between (0, 0), (-d, 0) and (-d, d) in z = 8.
+    let sheet_of = |world: &mut World| {
+        let bent = Frame::new(Vec3::ZERO, Vec3::X, Vec3::Y).expect("not parallel");
+        let second = Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel");
+        let first = flat(
+            world,
+            bent,
+            &[
+                (0.0, 0.0),
+                (10.0, 0.0),
+                (10.0, 20.0),
+                (-10.0, 20.0),
+                (-10.0, 8.0),
+                (0.0, 8.0),
+            ],
+            1,
+        );
+        let second = flat(world, second, &[(-10.0, 0.0), (0.0, 0.0), (0.0, 8.0), (-10.0, 8.0)], 2);
+        world
+            .knit(&[first, second], false, None)
+            .expect("the faces share the bend")
+            .body
+    };
+    // In front the images meet at (d, -d, 8), and the sides cover the triangle on the other side of the bend.
+    for (front, behind) in [(0.0, 0.04), (0.0, 0.4), (0.0, 2.0), (0.4, 0.0)] {
+        let mut world = World::new();
+        let folded = sheet_of(&mut world);
+        name_all(&mut world);
+        let failed = world.thicken(folded, front, behind, cell).err();
+        assert!(
+            matches!(
+                failed,
+                Some(ThickenError::Skin(SkinError::Crosses(SkinFace::Step(a), SkinFace::Step(b)))) if a != b
+            ),
+            "{front}, {behind}: {failed:?}"
+        );
+        assert_eq!(world.body(folded).kind(), BodyKind::Sheet, "the sheet stays as it was");
     }
 }
 

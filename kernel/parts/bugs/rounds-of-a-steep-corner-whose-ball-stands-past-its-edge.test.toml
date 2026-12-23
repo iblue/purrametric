@@ -1,0 +1,16 @@
+# Checked by hand: the Body is convex, so rounding all its Edges by r gives the ball of r rolled about the Body shrunk
+# by r (cylinder of radius 11, flat at 5, floor at 1, roof lowered by 1 / cos 50°). By Steiner's formula its volume is
+# V + S r + M r² + 4π/3 r³ with the volume, the area and the integral of the mean curvature of the shrunk Body:
+# 7226.046525 mm³, to 5 · 10⁻⁶ mm³ what the kernel measures.
+description = "All six Edges of a cylinder with a flat under a steep roof. At the upper end of the flat the foot of the terminal ball on the Edge between roof and cylinder lies past the Vertex, where the data of the band of that Edge end: the band reaches the ball on the continuation of its Edge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 24
+vertices = 12
+genus = 0
+volume = 7226.046530020479
+area = 2241.3499544679466
+centroid = [2.3101772611214777, 2.0600893681003978, 11.330226493864128]

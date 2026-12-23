@@ -2,20 +2,22 @@
 //! two chains of curves, the distance from a chain being that from its nearest piece ([`PreparedChain`]).
 //!
 //! The general way samples [`DISTANCE_SAMPLES`] start values per span and refines from each; the closed forms of line
-//! and circle are optimizations that give the same result within the tolerance and are tested against it, and so is
-//! the projection continued from the foot of a nearby point, Newton from there in place of the start values of the
+//! and circle are optimizations that give the same result within the tolerance and are tested against it. The feet on
+//! an ellipse, at most two, are each found between two places that hold no other ([`EllipseFeet`]): on a slender one
+//! both lie closer together than the start values of the general way, which finds only one of them. An optimization is
+//! also the projection continued from the foot of a nearby point, Newton from there in place of the start values of the
 //! span of its foot ([`PreparedCurve::project_near`]).
 
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_cache::Cache;
-use pm_geometry::{ChainPiece, Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
+use pm_geometry::{ChainPiece, Circle, Curve, CurveDerivatives, CurveEval, Ellipse, Line, representative_from};
 use pm_numerics::{
-    Box3, Comparison, Extremum, LINEAR_RESOLUTION, Newton, Roots, Vec3, clamp_exact, classify, compare_exact,
-    compare_with_tolerance, is_finite_range, larger_exact, parameter_resolution_at, part_bound, part_bounds,
-    same_parameter,
+    Box3, Comparison, Extremum, LINEAR_RESOLUTION, Newton, Roots, Vec3, acos, atan2, cbrt, clamp_exact, classify,
+    compare_exact, compare_with_tolerance, is_finite_range, larger_exact, parameter_resolution_at, part_bound,
+    part_bounds, same_parameter, sin_cos,
 };
 use pm_trace::{Counter, Trace};
 
@@ -316,7 +318,11 @@ impl PreparedCurve {
                 let (t, d) = project_circle(circle, point, self.t0, self.t1);
                 (t, d, None)
             }
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.project_general(point),
+            Curve::Ellipse(ellipse) => {
+                let (t, d) = EllipseFeet::of(ellipse, point).nearest(|| *self.ends(), (self.t0, self.t1));
+                (t, d, None)
+            }
+            Curve::Nurbs(_) | Curve::Surface(_) => self.project_general(point),
         }
     }
 }
@@ -365,6 +371,160 @@ fn project_circle(circle: &Circle, point: Vec3, t0: f64, t1: f64) -> (f64, f64) 
         return (first, point.dist(circle.eval(first)));
     }
     nearer_end(circle, point, t0, t1)
+}
+
+/// The places on a whole ellipse where its distance from a point has a local minimum.
+///
+/// With (x, y) the point in the plane of the ellipse, both taken positive by the symmetry of the ellipse, a and b its
+/// semi-axes and e = a² − b², half the derivative of the squared distance at the angle t is
+/// g(t) = sin t · (a·x − e·cos t) − b·y·cos t. A minimum is a change of sign of g from − to +:
+///
+/// - In the quadrant of the point g goes from −b·y to a·x and has one root, the nearest place of the whole ellipse.
+/// - In the quadrant across the major axis, at t = −φ, −g / (sin φ · cos φ) = a·x / cos φ + b·y / sin φ − e is convex
+///   in φ and least where tan³ φ = b·y / (a·x). Where it is negative there, inside the evolute, it has two roots, and
+///   the one nearer to the minor axis is a minimum. Elsewhere there is none.
+/// - In the quadrants across the minor axis there is none: g keeps its sign, or changes it from + to −.
+///
+/// Invariant: `ax`, `by` ≥ 0 are a·x and b·y, `excess` is e ≥ 0; `beside` and `below` tell the quadrant of the point.
+/// Established by [`EllipseFeet::of`].
+struct EllipseFeet<'e> {
+    ellipse: &'e Ellipse,
+    point: Vec3,
+    ax: f64,
+    by: f64,
+    excess: f64,
+    /// The point lies on the negative side of the minor axis.
+    beside: bool,
+    /// The point lies on the negative side of the major axis.
+    below: bool,
+}
+
+impl<'e> EllipseFeet<'e> {
+    /// # Cost
+    /// O(1), no root is sought yet.
+    fn of(ellipse: &'e Ellipse, point: Vec3) -> EllipseFeet<'e> {
+        let l = ellipse.frame().local(point);
+        let (a, b) = (ellipse.major(), ellipse.minor());
+        let negative = |v: f64| Roots::sign(v) == Ordering::Less;
+        EllipseFeet {
+            ellipse,
+            point,
+            ax: a * l.x.abs(),
+            by: b * l.y.abs(),
+            excess: (a - b) * (a + b),
+            beside: negative(l.x),
+            below: negative(l.y),
+        }
+    }
+
+    /// True if the point, on an axis of the ellipse, lies nearer to the centre than the centre of curvature of the end
+    /// of that axis, `moment` being a·x or b·y.
+    fn is_inside(&self, moment: f64) -> bool {
+        compare_exact(
+            moment,
+            self.excess,
+            "a point on an axis of an ellipse against the centre of curvature of its end: at it and beyond it the end \
+             is the only foot there",
+        ) == Ordering::Less
+    }
+
+    /// The change of sign of g(sign · t) between `from` and `to`, angles of the first quadrant; empty where g has the
+    /// same sign at both.
+    ///
+    /// # Cost
+    /// One root search in a bracket ([`Roots::find_in`]), a sine and a cosine per step.
+    fn root(&self, from: f64, to: f64, sign: f64) -> Option<f64> {
+        let (ax, by, e) = (self.ax, self.by, self.excess);
+        let g = |t: f64| {
+            let (s, c) = sin_cos(sign * t);
+            let value = s * (ax - e * c) - by * c;
+            (value, sign * (ax * c + by * s - e * (c - s) * (c + s)))
+        };
+        let (start, end) = (g(from), g(to));
+        Roots::brackets(start.0, end.0).then(|| {
+            Roots::find_in_from(g, (from, start), (to, end), 0.0)
+                .expect("the function is finite and its bracket no wider than a quarter turn")
+        })
+    }
+
+    /// The nearest place of the whole ellipse, in the quadrant of the point.
+    fn own(&self) -> f64 {
+        let is_zero = |v: f64| Roots::sign(v) == Ordering::Equal;
+        let foot = if is_zero(self.by) {
+            // On the major axis: the end of it, or two places symmetric to it.
+            if self.is_inside(self.ax) {
+                acos(self.ax / self.excess)
+            } else {
+                0.0
+            }
+        } else {
+            // Without a change of sign the point lies on the minor axis or within a rounding of it.
+            self.root(0.0, FRAC_PI_2, 1.0).unwrap_or(FRAC_PI_2)
+        };
+        self.placed(foot, self.below)
+    }
+
+    /// The minimum in the quadrant across the major axis; empty where there is none.
+    fn across(&self) -> Option<f64> {
+        let is_zero = |v: f64| Roots::sign(v) == Ordering::Equal;
+        let foot = if is_zero(self.by) {
+            self.is_inside(self.ax).then(|| acos(self.ax / self.excess))
+        } else if is_zero(self.ax) {
+            self.is_inside(self.by).then_some(FRAC_PI_2)
+        } else {
+            self.root(atan2(cbrt(self.by), cbrt(self.ax)), FRAC_PI_2, -1.0)
+        };
+        foot.map(|t| self.placed(t, !self.below))
+    }
+
+    /// The angle of the place whose mirror image in the first quadrant is at `t`, on the side of the minor axis on
+    /// which the point lies and below the major axis or above it.
+    fn placed(&self, t: f64, below: bool) -> f64 {
+        let t = if self.beside { PI - t } else { t };
+        if below { -t } else { t }
+    }
+
+    /// The place at the angle `t` as its first parameter from t0 on with its distance from the point; empty where that
+    /// lies beyond t1.
+    fn within(&self, t: f64, (t0, t1): (f64, f64)) -> Option<(f64, f64)> {
+        let first = representative_from(t, t0, TAU);
+        let beyond = compare_exact(
+            first,
+            t1,
+            "a foot against the end of the range, which it must not pass: beyond it the ends are the candidates",
+        ) == Ordering::Greater;
+        (!beyond).then(|| (first, self.point.dist(self.ellipse.eval(first))))
+    }
+
+    /// The places over `range` where the distance from the whole ellipse has a local minimum, the nearest first.
+    fn over(&self, range: (f64, f64)) -> impl Iterator<Item = (f64, f64)> {
+        [Some(self.own()), self.across()]
+            .into_iter()
+            .flatten()
+            .filter_map(move |t| self.within(t, range))
+    }
+
+    /// The nearest place of the ellipse over `range` to the point: the nearest one of the whole ellipse where the range
+    /// holds it, otherwise the other foot in it or one of its ends, the points `ends`. From a point of the major axis
+    /// both feet are equally near, and the one at the smaller parameter is taken ([`is_nearer`]).
+    ///
+    /// # Cost
+    /// One root search, two where the range does not hold the nearest place of the whole ellipse.
+    fn nearest(&self, ends: impl FnOnce() -> [Vec3; 2], range: (f64, f64)) -> (f64, f64) {
+        let own = self.within(self.own(), range);
+        if let Some(own) = own
+            && Roots::sign(self.by) != Ordering::Equal
+        {
+            return own;
+        }
+        let across = self.across().and_then(|t| self.within(t, range));
+        [own, across]
+            .into_iter()
+            .flatten()
+            .fold(nearer_of_ends(self.point, ends(), range), |best, foot| {
+                if is_nearer(foot, best) { foot } else { best }
+            })
+    }
 }
 
 /// The nearer of the two ends; on equal distances t0.
@@ -560,7 +720,10 @@ impl PreparedCurve {
         let mut out = vec![self.project(point)];
         match &self.curve {
             Curve::Line(_) | Curve::Circle(_) => {}
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {
+            Curve::Ellipse(ellipse) => {
+                out.extend(EllipseFeet::of(ellipse, point).over((self.t0, self.t1)));
+            }
+            Curve::Nurbs(_) | Curve::Surface(_) => {
                 let spans = self.span_boxes();
                 for i in 0..spans.boxes.len() {
                     span_candidates(&self.curve, spans, i, point, &mut |t, d, foot| {
@@ -605,8 +768,8 @@ impl PreparedCurve {
             "a projection continues from a finite parameter, got {near}"
         );
         match &self.curve {
-            Curve::Line(_) | Curve::Circle(_) => return Some(self.project(point)),
-            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => {}
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => return Some(self.project(point)),
+            Curve::Nurbs(_) | Curve::Surface(_) => {}
         }
         Trace::count(Counter::Projections, 1);
         let (curve, t0, t1) = (&self.curve, self.t0, self.t1);
@@ -914,7 +1077,8 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
     }
 }
 
-/// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, and D′ and D″ of D(t) = ½·d².
+/// The separation of `a` at t from `b` over [s0, s1]: the foot s, the distance d, the offset A − B of the point from
+/// its foot, whose length is d, and D′ and D″ of D(t) = d² / 2.
 ///
 /// D′ = (A − B) · A′ by the envelope theorem (the foot is a minimum in s). D″ = A′ · A′ + (A − B) · A″ − (A′ · B′) · s′
 /// with s′ = (A′ · B′) / (B′ · B′ − (A − B) · B″) from differentiating (A − B) · B′ = 0, where the foot lies inside
@@ -924,6 +1088,7 @@ pub(crate) fn project_from(curve: &Curve, point: Vec3, t0: f64, t1: f64, start: 
 pub(crate) struct Separation {
     pub(crate) s: f64,
     pub(crate) distance: f64,
+    pub(crate) offset: Vec3,
     pub(crate) slope: f64,
     pub(crate) curvature: f64,
 }
@@ -948,6 +1113,24 @@ impl Separation {
             Comparison::Less | Comparison::Within => Comparison::Within,
             Comparison::Greater => classify(self.distance_slope() * lever, PROJECTION_TARGET),
         }
+    }
+
+    /// True if the point lies on the other side of the curve than at `other`: the offsets from the feet point against
+    /// each other. Between two such places of a curve that crosses the other one once the offset vanishes. False where
+    /// the curves meet at one of them (the distance within [`PROJECTION_TARGET`]), which has no side.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn is_opposite(&self, other: &Separation) -> bool {
+        let apart = |s: &Separation| classify(s.distance, PROJECTION_TARGET) == Comparison::Greater;
+        apart(self)
+            && apart(other)
+            && compare_exact(
+                self.offset.dot(other.offset),
+                0.0,
+                "the sign of the product of two offsets, each longer than the target: a sign that rounding turns lets \
+                 a search between them run or not that has no meeting to find",
+            ) == Ordering::Less
     }
 
     /// The derivative of the distance d itself: D′ / d, since D = ½·d²; 0 where the curves meet, where d has none.
@@ -975,6 +1158,7 @@ pub(crate) fn separation(a: &Curve, b: &impl DistanceTarget, t: f64) -> Separati
     Separation {
         s: foot.s,
         distance: foot.distance,
+        offset,
         slope,
         curvature,
     }
@@ -1505,12 +1689,10 @@ const PARAMETER_MAP_CHECKS: usize = 4;
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::PI;
-
     use std::sync::Arc;
 
-    use pm_geometry::{Ellipse, Frame, KnotVector, NurbsCurve};
-    use pm_numerics::{LINEAR_RESOLUTION, cos, sin};
+    use pm_geometry::{Ellipse2, Frame, Frame2, KnotVector, NurbsCurve, PCurve, Plane, Surface, SurfaceCurve};
+    use pm_numerics::{Vec2, cos, sin};
     use pm_trace::{Trace, TraceLevel, monotonic_clock};
 
     use super::*;
@@ -1607,11 +1789,21 @@ mod tests {
         }
     }
 
+    /// The ellipse of semi-axes 3 and 1 of the tests as a curve on its plane, which is projected onto the general way.
+    fn ellipse_without_closed_form() -> Curve {
+        let (origin, x, y) = (Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let on_plane = PCurve::Ellipse2(Ellipse2::new(Frame2::new(origin, x, y), 3.0, 1.0));
+        Curve::Surface(Arc::new(SurfaceCurve::new(
+            Surface::Plane(Plane::new(frame())),
+            on_plane,
+        )))
+    }
+
     #[test]
     fn a_span_projected_onto_again_evaluates_its_curve_at_the_foot_only() {
         // The curve at the start values of a span is read once; a second projection onto the prepared curve
         // evaluates it only where Newton goes, and finds what the first and a fresh curve find.
-        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let ellipse = ellipse_without_closed_form();
         let onto = PreparedCurve::new(&ellipse, 0.3, 4.0);
         let evaluations = |onto: &PreparedCurve, point: Vec3| {
             let (found, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
@@ -1634,7 +1826,7 @@ mod tests {
 
     #[test]
     fn the_derivatives_at_a_foot_found_by_newton_are_those_of_the_curve_there() {
-        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let ellipse = ellipse_without_closed_form();
         let onto = PreparedCurve::new(&ellipse, 0.3, 4.0);
         let mut found = 0;
         for p in points() {
@@ -1658,7 +1850,7 @@ mod tests {
 
     #[test]
     fn a_continued_projection_computes_boxes_only_where_a_span_lies_beside_the_foot() {
-        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let ellipse = ellipse_without_closed_form();
         // The range [0.3, 1.0] lies in one span of the ellipse, [0.3, 4.0] crosses two of its bounds.
         for (t1, spans_beside) in [(1.0, false), (4.0, true)] {
             let onto = PreparedCurve::new(&ellipse, 0.3, t1);
@@ -1696,6 +1888,19 @@ mod tests {
                 let (tg, dg, _) = PreparedCurve::new(&circle, t0, t1).project_general(p);
                 assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
                 assert!(circle.eval(t).dist(circle.eval(tg)) < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn the_feet_on_an_ellipse_match_the_general_way() {
+        let ellipse = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        for (t0, t1) in [(0.0, TAU), (0.3, 1.9), (-2.0, 0.5), (1.0, 1.0 + 3.0 * PI)] {
+            for p in points() {
+                let (t, d) = project(&ellipse, p, t0, t1);
+                let (tg, dg, _) = PreparedCurve::new(&ellipse, t0, t1).project_general(p);
+                assert!((d - dg).abs() < 1e-9, "{p:?} over [{t0}, {t1}]: {d} against {dg}");
+                assert!(ellipse.eval(t).dist(ellipse.eval(tg)) < 1e-5);
             }
         }
     }
@@ -1925,6 +2130,95 @@ mod tests {
                 let other = TAU * k as f64 / 100.0;
                 assert!(d <= p.dist(e.eval(other)) + 1e-12);
             }
+        }
+    }
+
+    /// The least distance of `point` from the ellipse over [t0, t1] at `count` places of equal steps.
+    fn least_of(ellipse: &Curve, point: Vec3, (t0, t1): (f64, f64), count: usize) -> f64 {
+        (0..=count)
+            .map(|k| point.dist(ellipse.eval(t0 + (t1 - t0) * k as f64 / count as f64)))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn a_point_on_a_slender_ellipse_near_its_tip_projects_onto_itself_and_not_across_the_major_axis() {
+        // The ellipses in which a plane cuts a round almost along it: 81 and 47 times as long as wide.
+        for (major, minor) in [(40.516, 0.5), (6633.14, 141.045), (3.0, 1.0)] {
+            let e = Curve::Ellipse(Ellipse::new(frame(), major, minor));
+            for k in 0..2000 {
+                let t = TAU * (f64::from(k) + 0.37) / 2000.0;
+                let (found, distance) = project(&e, e.eval(t), 0.0, TAU);
+                assert!(
+                    distance < 1e-9 * major,
+                    "{major} x {minor} at {t}: {found}, {distance} off"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_projection_onto_an_ellipse_is_the_nearest_of_many_places_also_from_the_axes_and_over_a_part() {
+        const PLACES: usize = 20_000;
+        let place = |x: f64, y: f64, z: f64| {
+            let f = frame();
+            f.origin() + f.x() * x + f.y() * y + f.z() * z
+        };
+        for (major, minor) in [(3.0, 1.0), (3.0, 3.0), (10.0, 0.2)] {
+            let e = Curve::Ellipse(Ellipse::new(frame(), major, minor));
+            for x in [-1.5, -0.95, -0.3, 0.0, 1e-9, 0.4, 0.999, 2.0] {
+                for y in [-40.0, -1.0, -0.2, 0.0, 1e-9, 0.6, 3.0] {
+                    let p = place(x * major, y * minor, 0.3);
+                    for (t0, t1) in [(0.0, TAU), (-1.0, 0.7), (2.9, 3.3), (3.2, 9.0), (1.0, 1.0)] {
+                        let (t, d) = project(&e, p, t0, t1);
+                        assert!((t0..=t1).contains(&t) && (p.dist(e.eval(t)) - d).abs() < 1e-12);
+                        let least = least_of(&e, p, (t0, t1), PLACES);
+                        assert!(
+                            d <= least + 1e-12,
+                            "{major} x {minor}, {x}, {y} over [{t0}, {t1}]: {d} > {least}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_of_the_major_axis_of_an_ellipse_projects_onto_the_foot_at_the_smaller_parameter() {
+        // The frame of the axes, so that the point lies on the major axis without a rounding. Both feet lie at
+        // cos t = a·x / (a² − b²) = 3 / 8.
+        let e = Curve::Ellipse(Ellipse::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            3.0,
+            1.0,
+        ));
+        let foot = acos(0.375);
+        for (range, expected) in [((0.0, TAU), foot), ((-PI, PI), -foot), ((2.0, 7.0), TAU - foot)] {
+            let (t, _) = project(&e, Vec3::X, range.0, range.1);
+            assert!((t - expected).abs() < 1e-9, "over {range:?}: {t} against {expected}");
+        }
+    }
+
+    #[test]
+    fn a_point_inside_the_evolute_of_an_ellipse_has_two_feet_and_one_outside_a_single_one() {
+        let e = Curve::Ellipse(Ellipse::new(frame(), 3.0, 1.0));
+        let f = frame();
+        let feet = |x: f64, y: f64| {
+            let mut feet = PreparedCurve::new(&e, 0.0, TAU).feet(f.origin() + f.x() * x + f.y() * y);
+            // The projection comes first and once more among the feet.
+            feet.remove(0);
+            feet.len()
+        };
+        // The evolute meets the major axis at (a² − b²) / a = 8 / 3 and the minor one at (a² − b²) / b = 8.
+        for (x, y, count) in [
+            (0.5, 0.3, 2),
+            (-2.6, 0.0, 2),
+            (2.7, 0.0, 1),
+            (0.0, -7.9, 2),
+            (0.0, 8.1, 1),
+            (-2.0, 3.0, 1),
+            (0.0, 0.0, 2),
+        ] {
+            assert_eq!(feet(x, y), count, "({x}, {y})");
         }
     }
 

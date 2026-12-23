@@ -439,6 +439,33 @@ pub enum CurvePlane {
 }
 
 impl Curve {
+    /// The whole range the curve is given over, with the reason why it ends at each end: that of its
+    /// [`CurveEval::domain`] without a request, for a curve on a surface that of its curve in the parameter plane,
+    /// whose data end where nobody asked for more also where the surface goes on. An end at
+    /// [`DomainLimit::EndOfData`] is one a [`Continuation`] of the curve can go past; a NURBS curve that is not
+    /// bounded at an end ([`NurbsCurve::bounded`]) has none there and runs on by its extension.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line goes on forever: no end, no reason.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!((line.given().start, line.given().end), (None, None));
+    /// ```
+    pub fn given(&self) -> CurveDomain {
+        match self {
+            Curve::Surface(on) => crate::PCurveEval::domain(on.pcurve(), f64::NEG_INFINITY, f64::INFINITY),
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => {
+                self.domain(f64::NEG_INFINITY, f64::INFINITY)
+            }
+        }
+    }
+
     /// The plane the curve lies in: a line is straight; a circle and an ellipse lie in the plane of their frame; a
     /// NURBS curve is straight where its control points span no plane within `tol` (its points are their weighted
     /// means), and otherwise lies in the plane through them ([`Plane::through_points`]) where every point of it over
@@ -2628,6 +2655,46 @@ mod tests {
         let k = std::sync::Arc::new(crate::KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
         let nurbs = NurbsCurve::new(k, vec![Vec3::ZERO, Vec3::X], Vec::new()).expect("a regular segment");
         Curve::Nurbs(Arc::new(nurbs)).transformed(&Transform::from_scale(2.0));
+    }
+
+    #[test]
+    fn a_curve_is_given_over_its_whole_data_and_tells_why_it_ends() {
+        // Nothing ends a circle, nor a cubic that runs on beyond its knots; the data of a bounded one end at both.
+        let circle = Curve::Circle(Circle::new(Frame::WORLD, 2.0));
+        let whole = circle.given();
+        assert_eq!((whole.start, whole.end), (None, None));
+        let knots =
+            crate::knots::KnotVector::new(3, vec![1.0, 1.0, 1.0, 1.0, 4.0, 4.0, 4.0, 4.0], false).expect("a cubic");
+        let points = [(0.0, 0.0), (1.0, 2.0), (3.0, 2.0), (4.0, 0.0)];
+        let cubic = NurbsCurve::new(
+            Arc::new(knots.clone()),
+            points.map(|(x, y)| Vec3::new(x, y, 0.0)).to_vec(),
+            Vec::new(),
+        )
+        .expect("a cubic");
+        let open = Curve::Nurbs(Arc::new(cubic.clone())).given();
+        assert_eq!((open.start, open.end), (None, None));
+        let given = Curve::Nurbs(Arc::new(cubic.bounded([DomainLimit::EndOfData; 2]))).given();
+        assert_eq!(given.range, Some(Range::new(1.0, 4.0)));
+        assert_eq!(
+            (given.start, given.end),
+            (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
+        );
+        // On a plane, which has no end, the data of the curve in its parameter plane still end.
+        let flat = NurbsCurve2::new(
+            Arc::new(knots),
+            points.map(|(x, y)| pm_numerics::Vec2::new(x, y)).to_vec(),
+            Vec::new(),
+        )
+        .expect("a cubic")
+        .bounded([DomainLimit::EndOfData; 2]);
+        let on = SurfaceCurve::new(Surface::Plane(Plane::new(Frame::WORLD)), PCurve::Nurbs2(Arc::new(flat)));
+        let given = Curve::Surface(Arc::new(on)).given();
+        assert_eq!(given.range, Some(Range::new(1.0, 4.0)));
+        assert_eq!(
+            (given.start, given.end),
+            (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
+        );
     }
 
     #[test]

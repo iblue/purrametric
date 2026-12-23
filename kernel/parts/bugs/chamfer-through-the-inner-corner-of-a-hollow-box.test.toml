@@ -1,0 +1,17 @@
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
+description = "A box hollowed to 1.5, its outer corner chamfered by 3: the chamfer runs exactly through the inner corner of the cavity and leaves a wall of no thickness there. Refused: the edge of the cavity lies in the chamfer."
+
+[fails]
+feature = "Chamfer 3"
+error = "Check.MeetsItself"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 2
+faces = 12
+edges = 24
+vertices = 16
+genus = 0
+volume = 43316.99999999998
+area = 57774.0
+centroid = [0.0, 0.0, 20.0]

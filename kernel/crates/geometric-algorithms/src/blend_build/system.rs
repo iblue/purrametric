@@ -386,14 +386,7 @@ impl Build<'_> {
         equations: impl Fn(&[f64; 4]) -> Option<([f64; 4], [[f64; 4]; 4])>,
         target: f64,
     ) -> Result<([f64; 4], [f64; 4]), SolveError> {
-        let start = std::array::from_fn(|i| {
-            clamp_exact(
-                x0[i],
-                lower[i],
-                upper[i],
-                "a start value clamped into the bounds of Newton, whose ends are the bounds",
-            )
-        });
+        let start = Self::held(x0, (lower, upper));
         let x = Newton::solve(
             |x: &[f64; 4]| equations(x).unwrap_or(([f64::NAN; 4], [[0.0; 4]; 4])),
             start,
@@ -402,6 +395,22 @@ impl Build<'_> {
             target,
         )?;
         Ok((x, start))
+    }
+
+    /// The start `x0` of a solve held to the bounds of its unknowns ([`Self::bounds`]): a start predicted from a
+    /// neighbouring cross section can lie beyond the end of the data of a support, where nothing can be evaluated.
+    ///
+    /// # Cost
+    /// O(1).
+    fn held(x0: [f64; 4], (lower, upper): ([f64; 4], [f64; 4])) -> [f64; 4] {
+        std::array::from_fn(|i| {
+            clamp_exact(
+                x0[i],
+                lower[i],
+                upper[i],
+                "a start value clamped into the bounds of Newton, whose ends are the bounds",
+            )
+        })
     }
 
     /// The unknowns `x` with the parameters on each support as the representatives next to those of `near`
@@ -611,6 +620,7 @@ impl Build<'_> {
     /// A few solves of the system of four unknowns, each a Newton warm started from the one before, and a solve of
     /// four unknowns per step for the response to the radius.
     fn solve_width(&self, u: f64, x0: [f64; 4], width: [f64; 3]) -> Result<SectionSolution, SolveError> {
+        let x0 = Self::held(x0, self.bounds(&x0));
         let start = RefCell::new(x0);
         let at_radius = |r: f64| -> Result<(SectionSolution, RadiusResponse, f64, f64), SolveError> {
             let (s, at) = self.solve_at_radius(u, *start.borrow(), [r, 0.0, 0.0])?;

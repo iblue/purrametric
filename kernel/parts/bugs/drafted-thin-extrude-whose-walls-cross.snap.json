@@ -1,0 +1,25 @@
+{
+  "test": "bugs/drafted-thin-extrude-whose-walls-cross",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 1,
+    "name": "Extrude 1",
+    "error": "Operation.Sweep.DraftCrosses"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 911,
+        "Projections": 148
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# Checked: the volume against twice that of one block less that of both blocks united (28812.6032120).
+description = "A cross of two bearing blocks: the chamfers of their bores are cones of 45° about one sphere, which touch along a generator and cross in a parabola."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 57
+vertices = 36
+genus = 0
+volume = 28812.603212032463
+area = 9106.654657975545
+centroid = [-1.9384136701334846, 1.9384136701359578, 8.263411813436736]

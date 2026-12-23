@@ -161,19 +161,19 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 3160,
-        "SurfaceEvaluations": 2720
+        "CurveEvaluations": 2658,
+        "SurfaceEvaluations": 5896
       }
     },
     {
       "feature": "OffsetSurface 1",
       "counters": {
-        "CurveEvaluations": 18286,
-        "NewtonSolves": 1277,
+        "CurveEvaluations": 25074,
+        "NewtonSolves": 1418,
         "NewtonSteps": 2360,
-        "Projections": 2896,
+        "Projections": 4319,
         "QuadratureIntervals": 160,
-        "SurfaceEvaluations": 53299
+        "SurfaceEvaluations": 90063
       }
     }
   ]

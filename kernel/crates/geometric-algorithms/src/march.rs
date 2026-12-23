@@ -698,8 +698,15 @@ pub(crate) fn intersection_from(
 
 impl ContinuedEnd {
     /// Order the Surfaces so the cross product of their normals follows the given unit tangent.
-    /// Returns whether that order exchanges the two carriers. A tangency gives no orientation.
+    /// Returns whether that order exchanges the two carriers.
+    ///
+    /// # Errors
+    /// [`DomainLimit::Singular`] at a tangency, which gives no orientation; [`DomainLimit::EndOfData`] where the data
+    /// of a Surface end before its place in `uv`.
     fn oriented(carriers: [&Carrier<'_>; 2], uv: [Vec2; 2], along: Vec3) -> Result<(SurfacePair, bool), DomainLimit> {
+        if !(0..2).all(|k| carriers[k].surface.evaluated_at(uv[k])) {
+            return Err(DomainLimit::EndOfData);
+        }
         let normal = |k: usize| {
             carriers[k]
                 .surface
@@ -730,7 +737,8 @@ impl ContinuedEnd {
     ///
     /// # Errors
     /// [`DomainLimit::Singular`] where the curve stands still or the surfaces touch at the end, which gives no
-    /// direction to go on in; the reason of the end of the data where it is not [`DomainLimit::EndOfData`].
+    /// direction to go on in; the reason of the end of the data where it is not [`DomainLimit::EndOfData`], and that
+    /// one where the data of a surface end before those of the curve.
     ///
     /// # Cost
     /// The derivatives of the data and the normals of both surfaces at the end.
@@ -2080,9 +2088,10 @@ pub struct TouchZone {
     /// of the node before it; the nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] give way to it, so
     /// that the guide runs into it along its tangent. The guide ends there also where tracing passes it instead of
     /// running into it: a step comes within the length of the zone of it, the point ahead of its first node and no
-    /// longer ahead of its second. A guide that stops at a singular place with this end behind the first node of its
-    /// last chunk ends where it stopped: it did not run into the point fixed for it ([`TracedBranch::end_at`]). Empty:
-    /// the guide ends where tracing ran into the singular point.
+    /// longer ahead of its second. With this end behind the first node of the chunk the guide did not run
+    /// into the point fixed for it ([`TracedBranch::end_at`]): one that stops at a singular place ends where it
+    /// stopped, one that turned beside the end and passes it goes on. Empty: the guide ends where tracing ran into the
+    /// singular point.
     pub end: Option<GuidePoint>,
 }
 
@@ -2490,13 +2499,13 @@ impl TracedBranch {
             if self.passes_end(direction, &node, &next, sign) {
                 let zone = self.zones[direction.index()].expect("a guide passes only the end of its zone");
                 nodes.push(next);
-                let ended = self.end_at(&mut nodes, zone, sign);
-                assert!(
-                    ended,
-                    "a guide that passes the end fixed for its zone has it ahead of the node before it"
-                );
-                limit = Some(DomainLimit::Singular);
-                break;
+                if self.end_at(&mut nodes, zone, sign) {
+                    limit = Some(DomainLimit::Singular);
+                    break;
+                }
+                // The end lies behind the first node of the chunk: the guide turned beside the end and did not run
+                // into it. It goes on as if no end were fixed there.
+                nodes.pop();
             }
             let h = pair.step_width(&next);
             let gap = next.position.dist(back.position);

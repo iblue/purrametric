@@ -1,0 +1,120 @@
+{
+  "test": "bugs/pattern-a-turned-body-so-that-two-curvature-rounds-meet-where-both-leave-a-plane-without-curvature",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "LinearPattern 1",
+    "error": "Operation.Boolean.IntersectionFailed.NotConverged"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 11,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 78584.0327991443,
+      "area": 11578.937509102809,
+      "centroid": [
+        44.04447603921367,
+        -1.1013554366661005e-15,
+        -1.2822590211174278e-15
+      ],
+      "min": [
+        0.0,
+        -20.5,
+        -20.5
+      ],
+      "max": [
+        87.5,
+        20.5,
+        20.5
+      ],
+      "faceNames": [
+        "Chamfer 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · Side(Sketch 1 / Line 5)))",
+        "Chamfer 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 5), Revolve 1 · Side(Sketch 1 / Line 6)))",
+        "Fillet 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Chamfer 2 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 4), Revolve 1 · Side(Sketch 1 / Line 5)))))",
+        "Revolve 1 · Side(Sketch 1 / Line 10)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 6)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)",
+        "Revolve 1 · Side(Sketch 1 / Line 8)",
+        "Revolve 1 · Side(Sketch 1 / Line 9)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 120,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 537,
+        "CurveSurfaceIntersections": 6,
+        "FaceIntersections": 3,
+        "Projections": 14,
+        "SurfaceEvaluations": 534,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Chamfer 2",
+      "counters": {
+        "Classifications": 14,
+        "CurveEvaluations": 365,
+        "CurveSurfaceIntersections": 6,
+        "FaceIntersections": 4,
+        "LeafCopies": 13,
+        "Projections": 39,
+        "SurfaceEvaluations": 368,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 817,
+        "CurveSurfaceIntersections": 1,
+        "LeafCopies": 18,
+        "NewtonSolves": 4,
+        "NewtonSteps": 16,
+        "Projections": 23,
+        "SurfaceEvaluations": 3000
+      }
+    },
+    {
+      "feature": "LinearPattern 1",
+      "counters": {
+        "BandParts": 15,
+        "CandidatePairs": 158,
+        "Classifications": 596,
+        "CurveEvaluations": 484677,
+        "CurveSurfaceIntersections": 120,
+        "FaceIntersections": 33,
+        "IsolationParts": 6214,
+        "LeafCopies": 15,
+        "MarchingSteps": 144,
+        "NewtonSolves": 5914,
+        "NewtonSteps": 14521,
+        "NotConverged": 159,
+        "Projections": 63782,
+        "RootSteps": 4134,
+        "SubdivisionPairs": 18825,
+        "SurfaceEvaluations": 153233,
+        "SurfaceIntersections": 33,
+        "UncertainRegions": 2
+      }
+    }
+  ]
+}

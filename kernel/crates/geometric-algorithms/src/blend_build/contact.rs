@@ -39,7 +39,8 @@ impl ContactContinuation {
     /// it that is a surface, and at both ends of the data of the curve its point is the contact point of the blend
     /// with that support, which the surface of the support has at the parameters of the blend, all within `tol`. Empty
     /// for every other curve: one that goes on as it is, one without ends, and one that is not the contact curve of
-    /// one of the two surfaces with the other.
+    /// one of the two surfaces with the other, among them one between surfaces whose data end before those of the
+    /// curve.
     ///
     /// # Parameters
     /// - `curve`: the curve in space, in the parameter of the blended edge.
@@ -76,6 +77,14 @@ impl ContactContinuation {
                 return None;
             };
             let support = &carriers[1 - on_blend].0;
+            // Either surface may be another than the pair of a contact curve has, with data that end before the places
+            // asked.
+            if !ends
+                .iter()
+                .all(|&u| carriers[on_blend].0.evaluated_at(Vec2::new(u, 0.0)))
+            {
+                return None;
+            }
             [SupportSide::Left, SupportSide::Right]
                 .into_iter()
                 .find(|&side| {
@@ -83,6 +92,7 @@ impl ContactContinuation {
                         && ends.iter().all(|&u| {
                             blend.contact(u, side).is_ok_and(|contact| {
                                 curve.eval(u).coincides(contact.position, tol)
+                                    && support.evaluated_at(contact.uv)
                                     && support
                                         .eval(contact.uv.x, contact.uv.y)
                                         .coincides(contact.position, tol)

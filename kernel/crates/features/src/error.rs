@@ -1028,8 +1028,8 @@ pub struct CheckFailure {
 }
 
 /// A violation of the minimum size in the result of a feature: a failure, not a bug, because it depends on the model
-/// and the user has to change a dimension. An edge can be too short, and a face can have no width at all between two
-/// of its loops.
+/// and the user has to change a dimension. An edge can be too short, a face can have no width at all between two
+/// of its loops, and the body can meet itself where it is not joined.
 ///
 /// The other findings of the full check (a violated invariant of the topology, geometry beyond the tolerances) are
 /// bugs of the operation that left them and arrive as [`FeatureError::Internal`]. The width and the waist of faces are
@@ -1058,6 +1058,18 @@ pub enum CheckError {
         face: Name,
         /// The two edges that cross.
         edges: [Name; 2],
+    },
+    /// The result touches or passes through itself where it is not joined: these two objects meet, e.g. a face of a
+    /// round and the wall of a cavity behind it.
+    MeetsItself {
+        /// The two objects, each a vertex, an edge or a face.
+        objects: [Name; 2],
+    },
+    /// Whether these two objects of the result meet although it is not joined there is not decided, so that the result
+    /// is not known to be right.
+    MeetingUndecided {
+        /// The two objects, each an edge or a face.
+        objects: [Name; 2],
     },
 }
 

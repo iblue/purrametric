@@ -96,8 +96,9 @@ impl OffsetSurfaceFeature {
     /// 2. **Resolving:** every reference with [`Need::Many`] to faces, double hits removed.
     /// 3. **The skin** ([`OperationsWorld::offset_faces`]) at the distance, on the side the faces face or, flipped,
     ///    behind them: a new sheet `Body()` per connected piece of the faces chosen, with a face `Face(source)` per
-    ///    face, on the offset of its surface; every edge where the offsets of its faces meet, every vertex where its
-    ///    edges meet. At the distance 0 every image is the object itself: the sheets are a copy of the faces.
+    ///    face that keeps a region there, on the offset of its surface; every edge where the offsets of its faces
+    ///    meet, every vertex where its edges meet. A round no wider than the distance has no face in the new sheet. At
+    ///    the distance 0 every image is the object itself: the sheets are a copy of the faces.
     /// 4. **Naming** at the end of the feature, as for every feature: the edges and the vertices of the new sheets, and
     ///    the sheets where there are several.
     ///

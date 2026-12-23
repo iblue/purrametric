@@ -18,7 +18,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
 
 use crate::boolean_tests::extruded_from;
-use crate::boolean_tests::{block, column, extruded, name_all};
+use crate::boolean_tests::{block, column, column_on, extruded, name_all};
 use crate::local_sweep_tests::keep;
 use crate::prelude::*;
 use crate::tests::segment as side;
@@ -414,6 +414,211 @@ fn a_surface_has_no_skin_beyond_its_centre_of_curvature() {
     let failed = world.offset_faces(&[face], -25.0, |_| name(Token::Body, 9));
     assert_eq!(failed, Err(SkinError::SurfaceEnds(face)));
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+/// The sheet of `flat_into_round` with a wall 20 × 30 in the plane x = 10, which faces +x and into which the round runs
+/// smoothly at its other end: a rounded corner of 90° between two walls.
+fn flats_beside_a_round(world: &mut World) -> BodyId {
+    let sheet = flat_into_round(world);
+    let sideways = Frame::new(Vec3::new(10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let wall = world
+        .surface_sheet(
+            Surface::Plane(Plane::new(sideways)),
+            &[[(-20.0, 0.0), (0.0, 0.0), (0.0, 30.0), (-20.0, 30.0)]
+                .map(|(u, v)| Vec2::new(u, v))
+                .to_vec()],
+            Facing::Outward,
+            name(Token::Face, 3),
+            name(Token::Body, 3),
+        )
+        .expect("corners apart");
+    world
+        .knit(&[sheet, wall], false, None)
+        .expect("one edge in common")
+        .body
+}
+
+#[test]
+fn a_round_at_the_rim_of_a_sheet_is_lost_beyond_its_centre_and_its_neighbour_keeps_its_edges() {
+    // A round of radius 10 at the end of a flat face: towards its axis by 10 it is the axis, by 12 turned inside out.
+    // The offset is that of the flat face alone, 20 × 30, whose edge towards the round is the image of the old one and
+    // now lies at the rim. By 9 the round is still there, with the radius 1.
+    let mut world = World::new();
+    let body = flat_into_round(&mut world);
+    let kept = skin_of(&mut world, body, -9.0);
+    assert!(near(area(&world, kept), 600.0 + FRAC_PI_2 * 30.0));
+    for distance in [10.0, 12.0] {
+        let mut world = World::new();
+        let body = flat_into_round(&mut world);
+        let faces = faces_of(&world, body);
+        let skins = world
+            .offset_faces(&faces, -distance, |_| name(Token::Body, 9))
+            .expect("the flat face has an offset");
+        let [skin] = skins.as_slice() else {
+            panic!("one sheet, not {}", skins.len());
+        };
+        assert_eq!(counts(&world, skin.body), (1, 4, 4), "by {distance}");
+        assert!(near(area(&world, skin.body), 600.0), "by {distance}");
+        assert!(has_vertex(&world, skin.body, Vec3::new(0.0, 10.0 - distance, 0.0)));
+        assert!(has_vertex(&world, skin.body, Vec3::new(0.0, 10.0 - distance, 30.0)));
+        assert_eq!(skin.faces.len(), 1, "the round has no image");
+        name_all(&mut world);
+        assert_eq!(world.deep_check(Some(skin.body)), vec![], "by {distance}");
+    }
+}
+
+#[test]
+fn a_round_between_two_faces_of_a_sheet_is_not_dropped_from_its_rim() {
+    // The round lies at the rim with its two arcs, but the walls beside it are two sides of it: dropped, it would leave
+    // two sheets that pass through each other. The skin fails and leaves the world as it was.
+    let mut world = World::new();
+    let body = flats_beside_a_round(&mut world);
+    let faces = faces_of(&world, body);
+    let round = faces
+        .iter()
+        .copied()
+        .find(|&face| matches!(world.face(face).surface(), Surface::Cylinder(_)))
+        .expect("the round");
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, -12.0, |_| name(Token::Body, 9));
+    assert_eq!(failed, Err(SkinError::SurfaceEnds(round)));
+    assert_eq!(sizes(&world), before);
+    // With one of the walls alone it is lost: the offset is that of the wall.
+    let beside: Vec<FaceId> = faces
+        .iter()
+        .copied()
+        .filter(|&face| {
+            !world
+                .face(face)
+                .normal(world.face(face).inner_point())
+                .coincides(Vec3::X, 1e-9)
+        })
+        .collect();
+    let skins = world
+        .offset_faces(&beside, -12.0, |_| name(Token::Body, 9))
+        .expect("the wall has an offset");
+    assert_eq!(skins.len(), 1);
+    assert_eq!(counts(&world, skins[0].body), (1, 4, 4));
+}
+
+/// The faces of `body` that lie on a cylinder about the axis of `about`, and those with the normal `normal`: the side
+/// of a column and its flat ends, without what else the body has.
+fn side_and_caps(world: &World, body: BodyId, about: Vec3, normal: Vec3) -> Vec<FaceId> {
+    world
+        .body(body)
+        .faces()
+        .filter(|face| match face.surface() {
+            Surface::Cylinder(cylinder) => cylinder.frame().z().cross(about).length() < 0.5,
+            _ => face.normal(face.inner_point()).coincides(normal, 1e-9),
+        })
+        .map(|face| face.id())
+        .collect()
+}
+
+#[test]
+fn the_rim_of_a_sheet_runs_on_past_the_end_of_the_data_of_its_curve() {
+    // A column of radius 5 up to z = 20 with a groove of radius 4 about the line y = 0, z = 18 from the axis outwards.
+    // The rim between the side of the column and the groove is an intersection of two cylinders whose data end at the
+    // top. By 1 outwards the side has the radius 6 and the top lies at z = 21: the image of the rim ends at z = 20 and
+    // has to run on along the intersection up to z = 21, where the groove is √7 wide to either side, so that the rim
+    // ends at y = √7 · 6 / 5. The edge of the top along the groove, y = √12, meets the grown side beside it, and the
+    // rest of the circle between the two is a free edge of the side.
+    let mut world = World::new();
+    let post = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 20.0);
+    let across = Frame::new(Vec3::new(0.0, 0.0, 18.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let tool = column_on(&mut world, 2, across, 4.0, 10.0);
+    let body = world.boolean(post, &[tool], BoolOp::Subtract).expect("a groove").bodies[0];
+    let faces = side_and_caps(&world, body, Vec3::Z, Vec3::Z);
+    assert_eq!(faces.len(), 2, "the side and the top");
+    let skins = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("the rim goes on along the groove");
+    let [skin] = skins.as_slice() else {
+        panic!("one sheet, not {}", skins.len());
+    };
+    for sign in [-1.0, 1.0] {
+        let end = Vec3::new(sqrt(18.0), sign * sqrt(7.0), 0.0) * 1.2 + Vec3::Z * 21.0;
+        let corner = Vec3::new(sqrt(24.0), sign * sqrt(12.0), 21.0);
+        for point in [end, corner] {
+            assert!(
+                world
+                    .body(skin.body)
+                    .vertices()
+                    .any(|v| v.point().coincides(point, 1e-5)),
+                "{point:?}"
+            );
+        }
+    }
+    name_all(&mut world);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![]);
+}
+
+#[test]
+fn a_rim_tangent_to_the_foot_of_a_wall_is_cut_where_the_grown_wall_crosses_it() {
+    // A floor in z = 0 whose straight rim y = −5 runs tangentially into the foot of a round wall of radius 5 about the
+    // z axis, which stands on it. By 1 the floor lies at z = 1 and the wall has the radius 6: the image of the rim
+    // starts inside the wall and leaves it at x = √11. From there the foot goes on to (0, −6) as a free edge of the
+    // wall alone.
+    let mut world = World::new();
+    let arc = crate::ProfileSegment {
+        curve: Curve::Circle(Circle::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            5.0,
+        )),
+        t0: -FRAC_PI_2,
+        t1: 0.0,
+        direction: pm_topology::Direction::Against,
+        name: name(Token::Arc, 4),
+    };
+    let p = [(0.0, -5.0), (20.0, -5.0), (20.0, 0.0), (5.0, 0.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let mut segments: Vec<crate::ProfileSegment> = (0..3).map(|i| segment(p[i], p[i + 1], i as u32 + 1)).collect();
+    segments.push(arc);
+    let loops = [ProfileLoop {
+        segments,
+        corners: p.to_vec(),
+    }];
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let floor = world
+        .planar_sheet(Plane::new(about), &loops, name(Token::Face, 1), name(Token::Body, 1))
+        .expect("a floor");
+    let wall = world
+        .surface_sheet(
+            Surface::Cylinder(Cylinder::new(about, 5.0)),
+            &[[(-FRAC_PI_2, 0.0), (0.0, 0.0), (0.0, 10.0), (-FRAC_PI_2, 10.0)]
+                .map(|(u, v)| Vec2::new(u, v))
+                .to_vec()],
+            Facing::Outward,
+            name(Token::Face, 2),
+            name(Token::Body, 2),
+        )
+        .expect("corners apart");
+    let sheet = world
+        .knit(&[floor, wall], false, None)
+        .expect("one edge in common")
+        .body;
+    let faces = faces_of(&world, sheet);
+    let skins = world
+        .offset_faces(&faces, 1.0, |_| name(Token::Body, 9))
+        .expect("the rim is cut by the wall");
+    let [skin] = skins.as_slice() else {
+        panic!("one sheet, not {}", skins.len());
+    };
+    assert_eq!(counts(&world, skin.body), (2, 8, 7));
+    for (x, y) in [(sqrt(11.0), -5.0), (0.0, -6.0), (6.0, 0.0)] {
+        assert!(has_vertex(&world, skin.body, Vec3::new(x, y, 1.0)), "({x}, {y})");
+    }
+    // The floor is 20 × 5 without the disc of radius 6 between y = −5 and y = 0; the wall a quarter turn, 9 high.
+    let under = 2.5 * sqrt(11.0) + 18.0 * (FRAC_PI_2 - acos(5.0 / 6.0));
+    let expected = 100.0 - under + 6.0 * FRAC_PI_2 * 9.0;
+    assert!(
+        (area(&world, skin.body) - expected).abs() < 1e-6 * expected,
+        "{}",
+        area(&world, skin.body)
+    );
+    name_all(&mut world);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![]);
 }
 
 /// The post of the radius 3 at the floor z = 0 that widens upwards by 45° about the z axis.
@@ -1028,6 +1233,45 @@ fn faces_tangent_to_each_other_that_move_apart_meet_at_a_step() {
         assert!(
             has_vertex(&world, inner, Vec3::new(corner.0, corner.1, corner.2)),
             "{corner:?}"
+        );
+    }
+}
+
+#[test]
+fn two_rounds_that_meet_in_a_mitre_at_an_opened_face_step_in_one_edge() {
+    // The box 20 × 16 × 10 with its four top edges rounded by 3: the top stays, every other face moves inwards by t.
+    // At each corner of the top the offsets of the two rounds end on the line below it at z = 10 − t, where both steps
+    // end too, in one edge from there up to the corner. Inside is the box a × b = (20 − 2t) × (16 − 2t) from z = t to
+    // 10 − t with its top edges rounded by r = 3 − t, and on it the prism of the top, 14 × 10 × t. At the height h
+    // into the rounds their section is inset by d = r − √(r² − h²) on every side, so they hold the integral of
+    // (a − 2d)(b − 2d) over h from 0 to r: abr − 2(a + b)(1 − π/4)r² + 4(5/3 − π/2)r³. The mitres shrink with r: at 1
+    // the planes across the old ones still meet them, at 2.5 and 2.9 no more.
+    let mut source = World::new();
+    let body = block(&mut source, 1, Vec3::ZERO, Vec3::new(20.0, 16.0, 10.0));
+    let top = face_facing(&source, body, Vec3::Z);
+    let edges = source.face(top).lanes().map(|lane| lane.edge().id()).collect();
+    crate::blend_tests::fillet(&mut source, body, &[(edges, 3.0)]).expect("the rounds fit on the box");
+    let top = face_facing(&source, body, Vec3::Z);
+    for t in [1.0, 2.5, 2.9] {
+        let mut world = source.clone();
+        let offset = regular_offset(&mut world, body, |face| if face == top { 0.0 } else { -t });
+        let [inner] = offset[..] else {
+            panic!("one solid at {t}, got {offset:?}");
+        };
+        // The top, the bottom, four walls, four rounds and four steps.
+        assert_eq!(world.body(inner).faces().count(), 14, "{t}");
+        for (x, y) in [(3.0, 3.0), (17.0, 3.0), (17.0, 13.0), (3.0, 13.0)] {
+            for z in [10.0 - t, 10.0] {
+                assert!(has_vertex(&world, inner, Vec3::new(x, y, z)), "{t}: ({x}, {y}, {z})");
+            }
+        }
+        let (a, b, r) = (20.0 - 2.0 * t, 16.0 - 2.0 * t, 3.0 - t);
+        let rounds = a * b * r - 2.0 * (a + b) * (1.0 - PI / 4.0) * r * r + 4.0 * (5.0 / 3.0 - PI / 2.0) * r * r * r;
+        let expected = a * b * (10.0 - 2.0 * t - r) + rounds + 14.0 * 10.0 * t;
+        assert!(
+            near(volume(&world, inner), expected),
+            "{t}: {} instead of {expected}",
+            volume(&world, inner)
         );
     }
 }

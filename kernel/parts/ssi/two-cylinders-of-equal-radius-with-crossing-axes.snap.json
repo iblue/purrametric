@@ -303,11 +303,10 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 130,
+        "CurveEvaluations": 26,
         "FaceIntersections": 1,
         "IsolationParts": 330,
-        "NewtonSolves": 2,
-        "Projections": 16,
+        "Projections": 10,
         "RootSteps": 6,
         "SurfaceEvaluations": 16,
         "SurfaceIntersections": 1

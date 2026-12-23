@@ -8,6 +8,7 @@
 //! | plane × cone | through the apex | none, one (`Tangential`) or two generators, ending at the apex in a point `Junction`; or only the apex, `Touching` |
 //! | plane × torus | the axis in the plane | the two circles of the tube rotated into the plane (about the axis moved into it, within the tolerance), lines of constant u; on a spindle torus the arcs end at its points on the axis in points `Junction` |
 //! | cone × cone | apices within the tolerance of each other | the common generators: directions at the half angle of each cone from its axis, none, one (`Tangential`) or two, lines from the apex of the first cone, ending there in a point `Junction`; each states how far it runs from the generators of both cones |
+//! | cone × cone, cone × cylinder | axes crossing in O, a sphere about O touching both from inside | a point p of a cone lies from its circle of touch, along its generator, by the distance L(p) that the tangents from p to the sphere have, linear in p; the tangents have one length, so L₁(p) = ±L₂(p): two planes, in each the section of the cone (plane × cone), which cross where both circles of touch cross. Where the circles touch, one plane touches both surfaces along a common generator (`Tangential`), and the other section crosses it there. Each is split at those points `Junction` |
 //! | cylinder × cylinder | equal radii, axes crossing in O | every common point has equal distances from both axes, so lies in one of the planes (p − O) · (d₁ ∓ d₂) = 0: two ellipses (plane × cylinder each), crossing at O ± r · (d₁ × d₂) / \|d₁ × d₂\| where the cylinders touch; there each is split, the four arcs ending in two points `Junction` |
 //!
 //! Lines and circles have exact curves in the parameter planes (generators and circles of the tube are parameter
@@ -21,11 +22,12 @@ use pm_geometry::{
     Surface, SurfaceEval, Torus,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_with_tolerance, larger_exact, larger_tolerance, sin_cos, sqrt,
+    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, Placement, Range, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, larger_exact, larger_tolerance, sin_cos, sqrt,
 };
 
 use crate::create::{in_plane, on_plane};
+use crate::curve_distance::project;
 use crate::surface_lift::{Lift, Lifted, Pair, Stop, emit};
 use crate::surface_surface::{Geometry, Unclosed};
 use crate::surface_traced::traced_from;
@@ -51,8 +53,13 @@ pub(crate) fn special(
         (Surface::Plane(p), Surface::Cone(k)) => plane_cone(pair, p, k, hints, tol),
         (Surface::Plane(p), Surface::Torus(t)) => plane_torus(pair, p, t, tol),
         (Surface::Cylinder(x), Surface::Cylinder(y)) => cylinders(pair, x, y, tol),
-        (Surface::Cone(x), Surface::Cone(y)) => cones(pair, x, y, tol),
-        (Surface::Cylinder(_) | Surface::Cone(_) | Surface::Torus(_), Surface::Plane(_)) => {
+        (Surface::Cone(x), Surface::Cone(y)) => match cones(pair, x, y, tol)? {
+            Some(geometry) => Ok(Some(geometry)),
+            None => about_one_sphere(pair, x),
+        },
+        (Surface::Cone(x), Surface::Cylinder(_)) => about_one_sphere(pair, x),
+        (Surface::Cylinder(_) | Surface::Cone(_) | Surface::Torus(_), Surface::Plane(_))
+        | (Surface::Cylinder(_), Surface::Cone(_)) => {
             Ok(special(b, a, &region.swapped(), hints, tol)?.map(Geometry::swapped))
         }
         _ => Ok(None),
@@ -478,6 +485,238 @@ fn cones(pair: Pair<'_>, x: &Cone, y: &Cone, tol: f64) -> Result<Option<Geometry
     Ok(Some(geometry))
 }
 
+/// A cone or a cylinder as straight generators about an axis: a point of the axis, the direction `z` along which the
+/// radius does not shrink, the sine and the cosine of the half angle α of the generators against it (0 for a
+/// cylinder), and the radius `r` at the point.
+///
+/// Invariant: `z` is a unit vector, `sin` ≥ 0, `cos` > 0, `r` ≥ 0; on a cone the point is the apex and `r` is 0.
+/// Established by the constructors.
+struct Generators<'s> {
+    surface: &'s Surface,
+    point: Vec3,
+    z: Vec3,
+    sin: f64,
+    cos: f64,
+    r: f64,
+    /// The apex, beyond which the generators are no part of the surface.
+    apex: Option<Vec3>,
+}
+
+impl<'s> Generators<'s> {
+    /// Those of `surface`; empty where it is no cone and no cylinder.
+    fn of(surface: &'s Surface) -> Option<Generators<'s>> {
+        match surface {
+            Surface::Cone(c) => {
+                let (sin, cos) = sin_cos(c.half_angle());
+                Some(Generators {
+                    surface,
+                    point: c.apex(),
+                    z: c.frame().z(),
+                    sin,
+                    cos,
+                    r: 0.0,
+                    apex: Some(c.apex()),
+                })
+            }
+            Surface::Cylinder(c) => Some(Generators {
+                surface,
+                point: c.frame().origin(),
+                z: c.frame().z(),
+                sin: 0.0,
+                cos: 1.0,
+                r: c.radius(),
+                apex: None,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The radius of the sphere about the point of the axis at the height `h` over [`Generators::point`] that touches
+    /// the generators from inside; negative beyond the apex.
+    fn inscribed(&self, h: f64) -> f64 {
+        self.r + h * self.sin
+    }
+
+    /// True if `p`, a point of the generators, lies on the surface and not beyond its apex.
+    fn holds(&self, p: Vec3) -> bool {
+        self.apex.is_none_or(|apex| {
+            compare_exact(
+                (p - apex).dot(self.z),
+                0.0,
+                "the side of the apex on which a point in the middle of a branch lies: the sections of both sides meet \
+                 at the apex alone",
+            ) == Ordering::Greater
+        })
+    }
+
+    /// The curve of `line`, which runs along a generator, on the surface: the line of constant u through the foot of
+    /// its point at `t1`, and the largest distance of the line from it over [t0, t1]. Both are affine in the parameter,
+    /// so it is largest at an end.
+    fn along(&self, line: &Curve, direction: Vec3, (t0, t1): (f64, f64)) -> (Lift, f64) {
+        let foot = self
+            .surface
+            .uv_of(line.eval(t1), Vec2::ZERO)
+            .expect("a cone and a cylinder have feet in closed form");
+        let sign = match compare_exact(
+            direction.dot(self.z),
+            0.0,
+            "the turn of a generator against the axis: their angle is less than a right one, its cosine far from 0",
+        ) {
+            Ordering::Greater | Ordering::Equal => 1.0,
+            Ordering::Less => -1.0,
+        };
+        let start = Vec2::new(foot.x, foot.y - sign * t1);
+        let apart = |t: f64| line.eval(t).dist(self.surface.eval(start.x, start.y + sign * t));
+        let lift = Lift::Exact(PCurve::Line2(Line2::new(start, Vec2::new(0.0, sign))));
+        (lift, larger_tolerance(apart(t0), apart(t1)))
+    }
+}
+
+/// A cone `cone` (the surface a of `pair`) and a cone or a cylinder (b) whose axes cross in a point O and whose
+/// generators touch one sphere about O from inside. The tangents from a point p to the sphere have one length; along
+/// the generator through p that is its distance L(p) from the circle in which the sphere touches the surface, with a
+/// sign: L(p) = (p − O) · z / cos α + ρ · tan α, ρ the radius of the sphere. So the common points lie in the planes
+/// L_a(p) = ±L_b(p), and every point of the cone in one of them lies on the other surface or beyond its apex. Per plane
+/// the branches are its section of the cone ([`plane_cone`]) with their curves on the other surface.
+///
+/// Both planes hold the line L_a = L_b = 0, in which the planes of the circles of touch meet: the sections cross where
+/// it meets the sphere, at the points where both circles cross and the surfaces touch. Where it touches the sphere, the
+/// circles touch in one point, and one of the planes touches both surfaces along the generator through it.
+///
+/// Empty where the position is another one, where the circles of touch come so near to touching that the tolerance does
+/// not tell whether they cross, and where the family of the common axis has a section.
+///
+/// # Errors
+/// As for [`plane_cone`]; [`Unclosed::Failed`] if a fit fails.
+fn about_one_sphere(pair: Pair<'_>, cone: &Cone) -> Result<Option<Geometry>, Unclosed> {
+    let (Some(a), Some(b)) = (Generators::of(pair.a), Generators::of(pair.b)) else {
+        return Ok(None);
+    };
+    let (s, tol) = (size(pair.region), pair.tol);
+    if a.z.is_parallel_within(b.z, s, tol) {
+        return Ok(None);
+    }
+    let (ha, hb) = Vec3::nearest_on_lines(a.point, a.z, b.point, b.z);
+    let (o, other) = (a.point + a.z * ha, b.point + b.z * hb);
+    let (rho, second) = (a.inscribed(ha), b.inscribed(hb));
+    // The axes cross within the tolerance; the radii of the spheres, measured lengths, are equal within it and more
+    // than it, on the side of the surfaces.
+    if !o.coincides(other, tol)
+        || compare_with_tolerance(rho, second, tol) != Comparison::Within
+        || classify(rho, tol) != Comparison::Greater
+    {
+        return Ok(None);
+    }
+    // The line of both planes: through the point `foot` of the plane of the axes, along `across`.
+    let across = a.z.cross(b.z).normalized().expect("the axes are not parallel");
+    let c = a.z.dot(b.z);
+    let (qa, qb) = (-rho * a.sin, -rho * b.sin);
+    let foot = o + (a.z * (qa - c * qb) + b.z * (qb - c * qa)) * (1.0 / (1.0 - c * c));
+    // Half the chord of the line in the sphere, squared, against what the tolerance of the radius changes in it.
+    let half = rho * rho - (foot - o).dot(foot - o);
+    let crossing = classify(half, 2.0 * rho * tol);
+
+    // The sections of the cone in both planes, each over the region of the pair.
+    let reach = s + pair.region.space.center().dist(o);
+    let mut sections = Vec::with_capacity(2);
+    for sign in [-1.0, 1.0] {
+        let normal = a.z * (1.0 / a.cos) + b.z * (sign / b.cos);
+        let offset = rho * (a.sin / a.cos + sign * b.sin / b.cos);
+        let origin = o - normal * (offset / normal.dot(normal));
+        let frame = Frame::new(origin, normal, across).expect("the line of both planes lies in each");
+        let plane = Plane::new(frame);
+        let surface = Surface::Plane(plane);
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-reach, -reach), Vec2::new(reach, reach)),
+            uv_b: pair.region.uv_a,
+            space: pair.region.space,
+        };
+        let of_plane = Pair {
+            a: &surface,
+            b: pair.a,
+            region: &region,
+            tol,
+        };
+        let Some(section) = plane_cone(of_plane, &plane, cone, &Hints::default(), tol)? else {
+            return Ok(None);
+        };
+        if !section.uncertain.is_empty() {
+            return Ok(None);
+        }
+        sections.extend(section.branches);
+    }
+    let touching = sections.iter().any(|raw| raw.contact == Contact::Tangential);
+    let meetings = match (crossing, touching) {
+        (Comparison::Within, true) => vec![foot],
+        (Comparison::Greater, false) => {
+            let half = sqrt(half);
+            vec![foot + across * half, foot - across * half]
+        }
+        (Comparison::Less, false) => Vec::new(),
+        (Comparison::Within, false) | (Comparison::Less | Comparison::Greater, true) => return Ok(None),
+    };
+
+    let mut geometry = Geometry::default();
+    for &position in &meetings {
+        geometry.points.push(IntersectionPoint {
+            position,
+            uv_a: crate::surface_distance::project(pair.a, position, pair.region.uv_a).0,
+            uv_b: crate::surface_distance::project(pair.b, position, pair.region.uv_b).0,
+            kind: PointKind::Junction,
+            hint: None,
+        });
+    }
+    // The curves lie on the cone; the other surface is off them by what the axes and the spheres miss each other by.
+    let missed = o.dist(other) + (rho - second).abs();
+    for mut raw in sections {
+        // A generator of the cone along the other surface runs through the apex of that one, and beyond it is no part
+        // of it. Every other section keeps to one side of the apex, which lies on no other common point.
+        let mut apex_at = None;
+        if let (Curve::Line(line), Some(apex)) = (&raw.curve, b.apex) {
+            let t = (apex - line.origin()).dot(line.direction());
+            if Range::new(raw.t0, raw.t1).holds(t) == Placement::Within {
+                if b.holds(raw.curve.eval((t + raw.t1) / 2.0)) {
+                    raw.t0 = t;
+                } else {
+                    raw.t1 = t;
+                }
+                apex_at = Some(Stop::Pole(t));
+            }
+        }
+        let range = (raw.t0, raw.t1);
+        if compare_parameters(raw.t0, raw.t1) != Comparison::Less {
+            continue;
+        }
+        if !b.holds(raw.curve.eval((raw.t0 + raw.t1) / 2.0)) {
+            continue;
+        }
+        let stops: Vec<Stop> = meetings
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &p)| {
+                let (t, distance) = project(&raw.curve, p, raw.t0, raw.t1);
+                (classify(distance, tol + raw.deviation) == Comparison::Within).then_some(Stop::Shared(t, i))
+            })
+            .chain(apex_at)
+            .collect();
+        let (on_b, own) = match (&raw.curve, pair.b) {
+            (Curve::Line(line), _) => b.along(&raw.curve, line.direction(), range),
+            (curve, Surface::Cylinder(cylinder)) => (Lift::on_cylinder(curve, cylinder), 0.0),
+            _ => (Lift::Fitted, 0.0),
+        };
+        let lifted = Lifted {
+            curve: &raw.curve,
+            range: (raw.t0, raw.t1, raw.closed),
+            lifts: [&Lift::Exact(raw.pcurve_b.clone()), &on_b],
+            stops: &stops,
+            contact: raw.contact,
+            deviation: larger_tolerance(raw.deviation, larger_tolerance(own, missed)),
+        };
+        emit(pair, &lifted, &mut geometry)?;
+    }
+    Ok(Some(geometry))
+}
+
 /// Two cylinders of equal radius whose axes cross: the two ellipses, split where they cross.
 fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (fx, fy) = (x.frame(), y.frame());
@@ -545,7 +784,7 @@ fn cylinders(pair: Pair<'_>, x: &Cylinder, y: &Cylinder, tol: f64) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use pm_geometry::Sphere;
-    use pm_numerics::{Box2, Box3};
+    use pm_numerics::Box3;
 
     use super::*;
     use crate::surface_test_support::{TOL, frame, on_both, plane, region, same_as_traced};
@@ -738,6 +977,128 @@ mod tests {
         let beyond = intersect(&tilted(2.0 * TOL / size), &k);
         assert_eq!(beyond.branches.len(), 2);
         assert!(beyond.branches.iter().all(|b| b.contact == Contact::Transversal));
+    }
+
+    /// Checks the intersection `x` of the cone `a` with `b` against the generators of the cone: every point where one
+    /// of them, a line in space, meets `b` within the region lies on a branch. The points are the changes of sign of
+    /// the distance from `b`; a generator along which the surfaces touch has none.
+    fn holds_every_crossing_of_a_generator(a: &Surface, b: &Surface, x: &SurfaceIntersection) {
+        const GENERATORS: usize = 48;
+        const PLACES: usize = 400;
+        let r = region(a, b);
+        let Surface::Cone(cone) = a else {
+            panic!("the first surface is a cone")
+        };
+        let gap = |p: Vec3| match b {
+            Surface::Cone(c) => {
+                let (s, co) = sin_cos(c.half_angle());
+                let w = p - c.apex();
+                let h = w.dot(c.frame().z());
+                (w - c.frame().z() * h).length() * co - h * s
+            }
+            Surface::Cylinder(c) => {
+                let w = p - c.frame().origin();
+                (w - c.frame().z() * w.dot(c.frame().z())).length() - c.radius()
+            }
+            _ => panic!("the second surface is a cone or a cylinder"),
+        };
+        let mut found = 0;
+        for i in 0..GENERATORS {
+            let u = (i as f64 + 0.3) * TAU / GENERATORS as f64;
+            let at = |k: usize| cone.apex_v() + 20.0 * k as f64 / PLACES as f64;
+            for k in 0..PLACES {
+                let (mut lo, mut hi) = (at(k), at(k + 1));
+                if gap(a.eval(u, lo)) * gap(a.eval(u, hi)) >= 0.0 {
+                    continue;
+                }
+                for _ in 0..60 {
+                    let mid = (lo + hi) / 2.0;
+                    if gap(a.eval(u, lo)) * gap(a.eval(u, mid)) <= 0.0 {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                let p = a.eval(u, lo);
+                // At its apex, where all its generators end, the cone may touch the other surface.
+                if !r.space.contains(p) || p.dist(cone.apex()) < 1e-6 {
+                    continue;
+                }
+                found += 1;
+                let near = x.branches.iter().any(|br| project(&br.curve, p, br.t0, br.t1).1 < 1e-4);
+                assert!(near, "{p:?} of the generator at {u} lies on no branch");
+            }
+        }
+        assert!(found > GENERATORS / 4, "the generators cross the surface: {found}");
+    }
+
+    /// A cone of the half angle `half` about `axis` that touches the sphere of radius `rho` about `centre` from
+    /// outside.
+    fn cone_about_sphere(centre: Vec3, rho: f64, axis: Vec3, half: f64) -> Surface {
+        let (s, c) = sin_cos(half);
+        // At the height of the centre over the apex, rho / sin α, the radius is rho / cos α.
+        assert!(s > 0.0);
+        Surface::Cone(Cone::new(frame(centre, axis), rho / c, half))
+    }
+
+    #[test]
+    fn two_cones_about_one_sphere_that_touch_along_a_generator_cross_it_in_a_parabola() {
+        // Two countersinks of 45° whose axes cross at a right angle, as at the corner of two holes: they touch along
+        // the generator in the plane of the axes and meet in the plane between the axes, along a parabola.
+        let centre = Vec3::new(1.0, -0.5, 0.25);
+        for turned in [Vec3::X, Vec3::new(0.6, 0.8, 0.0)] {
+            let k = cone_about_sphere(centre, 2.0, Vec3::Z, PI / 4.0);
+            let l = cone_about_sphere(centre, 2.0, turned, PI / 4.0);
+            let x = intersect(&k, &l);
+            within_its_deviation(&k, &l, &x);
+            holds_every_crossing_of_a_generator(&k, &l, &x);
+            let junctions: Vec<usize> = (0..x.points.len())
+                .filter(|&i| x.points[i].kind == PointKind::Junction)
+                .collect();
+            // Both circles of touch meet in the point of the sphere opposite to the middle direction of the axes.
+            let touch = centre - (Vec3::Z + turned) * pm_numerics::sqrt(2.0);
+            assert_eq!(junctions.len(), 1);
+            assert!(x.points[junctions[0]].position.dist(touch) < 1e-9, "{:?}", x.points);
+            let ends_there = |br: &IntersectionBranch| match br.ends {
+                BranchEnds::Open(s, e) => [s, e].contains(&junctions[0]),
+                BranchEnds::Closed => false,
+            };
+            let (touching, crossing): (Vec<_>, Vec<_>) =
+                x.branches.iter().partition(|br| br.contact == Contact::Tangential);
+            assert_eq!((touching.len(), crossing.len()), (2, 2), "{:?}", x.branches);
+            assert!(
+                touching
+                    .iter()
+                    .all(|br| matches!(br.curve, Curve::Line(_)) && ends_there(br))
+            );
+            assert!(crossing.iter().all(|br| ends_there(br)));
+        }
+    }
+
+    #[test]
+    fn a_cone_and_a_cone_or_a_cylinder_about_one_sphere_meet_in_two_plane_sections() {
+        let centre = Vec3::new(0.5, 0.0, -0.5);
+        let k = cone_about_sphere(centre, 2.0, Vec3::Z, PI / 6.0);
+        let others = [
+            cone_about_sphere(centre, 2.0, Vec3::X, PI / 6.0),
+            cone_about_sphere(centre, 2.0, Vec3::new(0.8, 0.0, 0.6), PI / 9.0),
+            Surface::Cylinder(Cylinder::new(frame(centre, Vec3::new(0.0, 0.8, 0.6)), 2.0)),
+        ];
+        for other in &others {
+            let x = intersect(&k, other);
+            within_its_deviation(&k, other, &x);
+            holds_every_crossing_of_a_generator(&k, other, &x);
+            let junctions = x.points.iter().filter(|p| p.kind == PointKind::Junction).count();
+            assert_eq!(junctions, 2, "the circles of touch cross twice");
+            assert!(x.branches.iter().all(|br| br.contact == Contact::Transversal));
+            // The other way round it is the same intersection.
+            let y = intersect(other, &k);
+            assert_eq!(y.branches.len(), x.branches.len());
+        }
+        // Spheres of different radii: no section in a plane, and the pair is left to the search.
+        let apart = cone_about_sphere(centre, 2.1, Vec3::X, PI / 6.0);
+        let r = region(&k, &apart);
+        assert!(matches!(special(&k, &apart, &r, &Hints::default(), TOL), Ok(None)));
     }
 
     #[test]

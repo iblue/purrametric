@@ -1,6 +1,7 @@
 //! A face enclosed for the question whether it meets others ([`EnclosedFace`]).
 
 use pm_geometric_algorithms::EnclosedSurface;
+use pm_geometry::Curve;
 use pm_numerics::Box3;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::FaceRef;
@@ -102,5 +103,16 @@ impl<'w> EnclosedFace<'w> {
                 |piece| outside(self.face, &mut self.lanes, piece),
                 |piece| outside(other.face, &mut other.lanes, piece),
             )
+    }
+    /// Whether `curve` over `range` is proven to lie farther than `tol` from the surface of the face over the range of
+    /// the face ([`EnclosedSurface::is_apart_from_curve`]), its trim not asked.
+    ///
+    /// # Preconditions
+    /// `range` is ordered and in the domain of the curve; `tol` ≥ 0.
+    ///
+    /// # Cost
+    /// That of [`EnclosedSurface::is_apart_from_curve`].
+    pub(crate) fn is_apart_from_curve(&mut self, curve: &Curve, range: (f64, f64), tol: f64) -> bool {
+        self.surface.is_apart_from_curve(curve, range, tol)
     }
 }

@@ -118,3 +118,627 @@ blend.C5 | rerouted {}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId
 blend.C6 | 20 regions, 20 kept
 blend.C7 | 20 new faces
 blend.D | check_topology: 0 errors
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016469 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016465 }, max: Vec2 { x: 0.955316614360435, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016469 }, max: Vec2 { x: 0.9553166143604355, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721733, y: -0.7853982356016465 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016466 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.6154797086721732, y: -0.7853982356016466 }, max: Vec2 { x: 0.9553166143604357, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.955316614360435, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721733, y: 0.7853982356016465 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=4 x sphere r=4: no closed form applies to this position
+ssi.region | a = cylinder r=4, b = sphere r=4, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.9553166143604357, y: -0.7853982356016465 }, max: Vec2 { x: 0.6154797086721732, y: 0.7853982356016469 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | sphere r=4 x sphere r=4: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]

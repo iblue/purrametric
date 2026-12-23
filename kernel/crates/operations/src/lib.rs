@@ -2047,8 +2047,17 @@ pub trait OperationsWorld {
     /// | all its faces have one normal there | its image, moved by the distance along that normal |
     /// | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one has to run through it |
     ///
-    /// An edge that has to run on beyond its old end to its new vertex runs on along its curve. Nothing of the
-    /// topology changes: where a face or an edge would vanish or a new one would have to appear, the skin fails.
+    /// An edge that has to run on beyond its old end to its new vertex runs on along its curve, the edge of an
+    /// intersection past the end of its data along the intersection of the surfaces of its two faces. An edge at the
+    /// boundary whose end the offset beyond the next edge has grown over is cut where the two meet.
+    ///
+    /// The topology changes only where a face keeps no region on its offset:
+    ///
+    /// | The face | The offset |
+    /// |---|---|
+    /// | inside the faces given | the faces around it meet where their offsets do and close the gap |
+    /// | at their boundary, turned inside out everywhere (a round of a radius of at most the distance), and tangent to the faces beside it, which lie on one side of it | that of the other faces alone: they end at the image of the edge they shared with it |
+    /// | every face of a piece, or any other at the boundary | none: the skin fails |
     ///
     /// # Parameters
     /// - `faces`: the faces, of one body or of several; edges between two of them stay edges between their images.
@@ -2057,9 +2066,10 @@ pub trait OperationsWorld {
     /// - `name`: the name of the new sheets and of each new face ([`SkinCell`]); edges and vertices get none.
     ///
     /// # Returns
-    /// The new sheets with the image of every face, edge and vertex ([`Skin`]): one per connected piece of the faces (two
-    /// faces are connected that share an edge), in the order of their first faces. A sheet is one connected piece, so
-    /// faces that share no edge become sheets of their own, also where they share a vertex.
+    /// The new sheets with the image of every face, edge and vertex that has one ([`Skin`]): one per connected piece of
+    /// the faces that keep a region (two faces are connected that share an edge), in the order of their first faces. A
+    /// sheet is one connected piece, so faces that share no edge become sheets of their own, also where they share a
+    /// vertex.
     ///
     /// # Preconditions
     /// At least one face, each named once; `distance` is finite.
@@ -2655,7 +2665,8 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`ThickenError::Skin`] where a skin fails, also with [`SkinError::VertexSplits`] where a vertex of the
     /// boundary splits in both skins (where it splits in one, a face on a cone closes each of its new edges at the
-    /// boundary), or [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve.
+    /// boundary), or [`SkinError::Crosses`] when Faces with no shared Edge or Vertex meet along a Curve, or when the
+    /// two sides at a Vertex of the boundary lie on each other there.
     /// [`ThickenError::SidesDoNotClose`] where the line between the images of a vertex of the boundary does
     /// not lie on a side face beside it; [`ThickenError::SideFails`] where a side face cannot be built. The world is
     /// unchanged then.

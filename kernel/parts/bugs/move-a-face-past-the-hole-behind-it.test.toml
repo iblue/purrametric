@@ -1,0 +1,17 @@
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
+description = "A face moved until an edge of it lies in another face of the body. Refused: the two meet without being joined."
+
+[fails]
+feature = "MoveFace 1"
+error = "Check.MeetsItself"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 32
+vertices = 16
+genus = 2
+volume = 58909.33449583862
+area = 17852.15258760266
+centroid = [-0.00000000000000007794488087366286, 0.40962649987736777, 3.986449028832033]

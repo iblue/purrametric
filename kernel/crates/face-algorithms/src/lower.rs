@@ -19,13 +19,14 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify as classify_value,
     compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, larger_exact, larger_tolerance,
-    same_parameter, second_order_reach, sin, smaller_exact,
+    parameter_step, same_parameter, second_order_reach, sin, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
 
 use crate::classify::classify;
 use crate::crossings::crossings;
+use crate::enclosed_face::EnclosedFace;
 use crate::{Containment, EdgeFaceIntersection, EdgeFacePoint, EdgeFaceSection, ExtendedEdge, FaceAlgorithmsEdgeRef};
 
 /// True if `p`, with the tolerance `tol`, lies at an end vertex of the edge: within the sum of `tol` and the tolerance
@@ -226,6 +227,56 @@ fn end_in_zone(
     })
 }
 
+/// The highest order by which two objects that touch at a vertex part from it where only the vertex joins them: 3, that
+/// of a section that continues its support with its curvature. A touch along a common tangent alone has the order 2.
+const DEPARTURE_ORDER: f64 = 3.0;
+
+/// Whether the stretch `t0` to `t1` of `edge`, over which it stays within `tol` of another object, is the departure of
+/// the two from a vertex that `is_shared` says bounds both: the stretch then belongs to the vertex, as a touch there
+/// does.
+///
+/// Where two objects part from the vertex as c · sⁿ over the length s, the stretch ends where that is the tolerance, at
+/// an angle whose sine is its slope n · c · sⁿ⁻¹ there: s times the sine is n times the distance reached. So the
+/// stretch is a departure where s times the sine at its far end is at most [`DEPARTURE_ORDER`] times the width of the
+/// meeting at the vertex ([`meeting_width`]). An edge that lies on the other object first and then turns off from it
+/// has a stretch as long as it lies there, with the sine of the turn; one whose stretch reaches its other end never
+/// parts. A stretch that ends at the boundary of the other object before the two part counts as a departure: the
+/// meeting with the boundary there is a question of lower dimension.
+///
+/// # Parameters
+/// - `sine_at`: the sine of the angle at which the edge leaves the other object at the start (false) or the end (true)
+///   of the stretch; none where a direction is not defined, then it is no departure.
+///
+/// # Cost
+/// Two points of the curve and one call of `sine_at`.
+pub(crate) fn departs_from_shared_vertex(
+    edge: EdgeRef<'_>,
+    (t0, t1): (f64, f64),
+    is_shared: impl Fn(VertexRef<'_>) -> bool,
+    sine_at: impl Fn(bool) -> Option<f64>,
+    tol: f64,
+) -> bool {
+    let (start, end) = (edge.curve().eval(t0), edge.curve().eval(t1));
+    [(edge.start(), start, end, true), (edge.end(), end, start, false)]
+        .into_iter()
+        .any(|(vertex, near, far, far_is_end)| {
+            let Some(vertex) = vertex.filter(|&v| is_shared(v)) else {
+                return false;
+            };
+            let beyond = if far_is_end { edge.end() } else { edge.start() };
+            let reaches = |v: VertexRef<'_>, p: Vec3| v.point().coincides(p, v.tolerance() + tol);
+            if !reaches(vertex, near) || beyond.is_some_and(|v| reaches(v, far)) {
+                return false;
+            }
+            sine_at(far_is_end).is_some_and(|sine| {
+                match classify_value(near.dist(far) * sine, DEPARTURE_ORDER * meeting_width(tol, vertex)) {
+                    Comparison::Less | Comparison::Within => true,
+                    Comparison::Greater => false,
+                }
+            })
+        })
+}
+
 /// The width of a meeting with the tolerance `tol` at the vertex `v`: `tol` and twice the tolerance of the vertex. The
 /// end of an edge lies within the tolerance of the vertex, and so does the place of the other object that the vertex
 /// lies on, so the two may lie that far apart at the vertex.
@@ -407,12 +458,7 @@ pub(crate) fn extended_beyond(
         curve: edge.curve().clone(),
         pcurves: [lanes[0], lanes[1]].map(continuation_pcurve),
     });
-    let data = match &own.curve {
-        Curve::Surface(on) => on.pcurve().domain(f64::NEG_INFINITY, f64::INFINITY),
-        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => {
-            own.curve.domain(f64::NEG_INFINITY, f64::INFINITY)
-        }
-    };
+    let data = own.curve.given();
     let short = data.range.is_some_and(|range| {
         let (at, beyond) = if end == 0 {
             (range.lo(), Comparison::Less)
@@ -464,13 +510,11 @@ fn continuation_pcurve(lane: LaneRef<'_>) -> PCurve {
 
 /// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
 pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
-    // Only data end where nobody asked for more: a line, a circle and an ellipse go on as they are. The data of a
-    // curve on a surface are those of its curve in the parameter plane.
-    let data = match edge.curve() {
-        Curve::Nurbs(data) => data.domain(f64::NEG_INFINITY, f64::INFINITY),
-        Curve::Surface(on) => on.pcurve().domain(f64::NEG_INFINITY, f64::INFINITY),
-        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => return None,
-    };
+    // Only data end where nobody asked for more: a line, a circle and an ellipse go on as they are.
+    if matches!(edge.curve(), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) {
+        return None;
+    }
+    let data = edge.curve().given();
     if ![data.start, data.end].contains(&Some(DomainLimit::EndOfData)) {
         return None;
     }
@@ -499,11 +543,103 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].
 pub(crate) fn intersect_face(edge: EdgeRef<'_>, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
+    intersect_face_over(edge, face, (edge.t0(), edge.t1()))
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::intersect_face_beyond_shared_vertices`].
+pub(crate) fn intersect_face_beyond_shared_vertices(
+    edge: EdgeRef<'_>,
+    enclosed: &mut EnclosedFace<'_>,
+) -> Result<EdgeFaceIntersection, IntersectionError> {
+    let face = enclosed.face();
+    let none = || EdgeFaceIntersection {
+        points: Vec::new(),
+        sections: Vec::new(),
+    };
+    let tol = edge.tolerance() + LINEAR_RESOLUTION;
+    let is_shared = |v: VertexRef<'_>| is_corner(face, v);
+    let departs = |section: &EdgeFaceSection| {
+        let sine_at = |at_end: bool| {
+            let t = if at_end { section.t1 } else { section.t0 };
+            let uv = section.pcurve.eval(t);
+            let tangent = edge.curve().derivative(t).normalized()?;
+            Some(tangent.dot(face.surface().normal(uv.x, uv.y)).abs())
+        };
+        departs_from_shared_vertex(edge, (section.t0, section.t1), is_shared, sine_at, tol)
+    };
+    let Some(beyond) = beyond_shared_vertices(edge, face, tol) else {
+        return Ok(none());
+    };
+    let mut is_apart = || enclosed.is_apart_from_curve(edge.curve(), beyond, tol);
+    let intersected = || {
+        let mut met = match intersect_face(edge, face) {
+            Err(IntersectionError::NotConverged(_)) => intersect_face_over(edge, face, beyond),
+            whole => whole,
+        }?;
+        met.sections.retain(|section| !departs(section));
+        Ok(met)
+    };
+    // Both orders have the same answer: what is proven apart meets nowhere, and what the intersection finds nowhere
+    // needs no proof. A closed form tells faster than the enclosures, which tell faster than the general way.
+    if edge.curve().is_analytic() && face.surface().is_analytic() {
+        match intersected() {
+            Ok(met) if met.points.is_empty() && met.sections.is_empty() => Ok(met),
+            _ if is_apart() => Ok(none()),
+            met => met,
+        }
+    } else if is_apart() {
+        Ok(none())
+    } else {
+        intersected()
+    }
+}
+
+/// Whether an edge of `face` ends at `vertex`.
+///
+/// # Cost
+/// O(lanes of the face).
+fn is_corner(face: FaceRef<'_>, vertex: VertexRef<'_>) -> bool {
+    face.lanes().any(|l| l.edge().vertices().any(|w| w.id() == vertex.id()))
+}
+
+/// The range of `edge` without what belongs to the vertices it shares with the boundary of `face`: each reaches along
+/// the edge by the smallest size of a feature at the width of the meeting there. None where nothing is left.
+///
+/// # Cost
+/// The vertices of the face and a derivative of the edge per shared vertex.
+fn beyond_shared_vertices(edge: EdgeRef<'_>, face: FaceRef<'_>, tol: f64) -> Option<(f64, f64)> {
+    let (mut t0, mut t1) = (edge.t0(), edge.t1());
+    // How far a vertex shared with the face reaches along the curve from the end t, as a parameter; none for a vertex
+    // of the edge alone and where the curve stands still.
+    let reach = |vertex: VertexRef<'_>, t: f64| {
+        let length = MIN_FEATURE_FACTOR * meeting_width(tol, vertex);
+        is_corner(face, vertex)
+            .then(|| parameter_step(length, edge.curve().derivative(t).length()))
+            .flatten()
+    };
+    if let Some(step) = edge.start().and_then(|v| reach(v, t0)) {
+        t0 += step;
+    }
+    if let Some(step) = edge.end().and_then(|v| reach(v, t1)) {
+        t1 -= step;
+    }
+    match compare_parameters(t1, t0) {
+        Comparison::Less | Comparison::Within => None,
+        Comparison::Greater => Some((t0, t1)),
+    }
+}
+
+/// The intersection of [`intersect_face`] of the part of `edge` over (`t0`, `t1`), a part of its range.
+fn intersect_face_over(
+    edge: EdgeRef<'_>,
+    face: FaceRef<'_>,
+    range: (f64, f64),
+) -> Result<EdgeFaceIntersection, IntersectionError> {
     let curve = edge.curve();
     let tol = edge.tolerance() + LINEAR_RESOLUTION;
     // On a face of the other body on the surface of a face of the edge (a wall cut at the wall it was built on) the
     // section is the curve of the lane, not a fit.
-    let x = intersect_surface(edge, face.surface(), (edge.t0(), edge.t1()), face.uv_box(), tol)?;
+    let x = intersect_surface(edge, face.surface(), range, face.uv_box(), tol)?;
     let points = x
         .points
         .iter()

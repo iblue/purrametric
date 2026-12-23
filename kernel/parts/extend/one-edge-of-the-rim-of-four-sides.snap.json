@@ -13,7 +13,7 @@
       "vertices": 10,
       "genus": 0,
       "volume": 0.0,
-      "area": 700.0000000000006,
+      "area": 700.0,
       "centroid": [
         10.0,
         5.0,
@@ -41,24 +41,28 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 232,
+        "CurveEvaluations": 376,
+        "CurveSurfaceIntersections": 16,
+        "Projections": 16,
         "SurfaceEvaluations": 176
       }
     },
     {
       "feature": "ExtendSurface 1",
       "counters": {
-        "CurveEvaluations": 225,
-        "LeafCopies": 4,
+        "Classifications": 4,
+        "CurveEvaluations": 350,
+        "CurveSurfaceIntersections": 16,
+        "LeafCopies": 8,
         "NewtonSolves": 4,
-        "Projections": 2,
-        "SurfaceEvaluations": 441
+        "Projections": 16,
+        "SurfaceEvaluations": 334
       }
     }
   ]

@@ -1,0 +1,13 @@
+# Before the move the volume is 145724.33: the layer of 0.1 taken off is 338.03, that of a side of about 3380.
+description = "The side of a loft from a rectangle to a circle, moved inwards by 0.1: at the circle its neighbours start tangentially to it, and the moved side cuts them off further along their edges."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 145386.29864499968
+area = 17517.859600019543
+centroid = [-0.051244258020184986, -0.0008844753175761102, 22.708228456243965]

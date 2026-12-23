@@ -4,11 +4,13 @@
 
 use std::f64::consts::TAU;
 
+use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
+use pm_face_algorithms::SelfContact;
 use pm_face_algorithms::prelude::*;
 use pm_geometry::{Curve, Frame, Line, Plane};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, cos, sin};
+use pm_numerics::{LINEAR_RESOLUTION, Vec3, cos, sin};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, FaceId, World};
 
@@ -474,12 +476,21 @@ fn a_band_with_a_half_twist_cannot_be_oriented() {
         .collect();
     let result = world.knit(&band, false, None);
     assert!(matches!(result, Err(KnitError::NotOrientable(_))), "{result:?}");
-    // Without the last triangle the band is open at both ends and can be oriented.
+    // Without the last triangle the band is open at both ends and can be oriented. Its ends come together in the first
+    // point, where nothing joins them.
     let mut world = World::new();
     let strip: Vec<BodyId> = (0..4)
         .map(|k| polygon(&mut world, &[point(k), point(k + 1), point(k + 2)], k as u32 + 1))
         .collect();
     let knitted = world.knit(&strip, false, None).expect("a strip of four triangles");
     assert_eq!(counts(&world, knitted.body), (4, 9, 6));
-    checked(&mut world, knitted.body);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_all(&mut world);
+    let problems = world.deep_check(Some(knitted.body));
+    let [DeepCheckError::MeetsItself(SelfContact::Vertices(ends))] = problems[..] else {
+        panic!("the ends of the strip meet in one point, got {problems:?}");
+    };
+    for end in ends {
+        assert!(world.vertex(end).point().coincides(point(0), LINEAR_RESOLUTION));
+    }
 }

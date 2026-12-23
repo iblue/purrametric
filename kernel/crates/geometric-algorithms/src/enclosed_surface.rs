@@ -1,13 +1,15 @@
 //! A surface enclosed for the question whether it lies apart from others ([`EnclosedSurface`]): the boxes of the nodes
 //! of the tree with which the intersections search it ([`crate::patch_tree`]), kept from one other surface to the
 //! next. For many pairs of the same surfaces most of which lie apart, e.g. the walls of a solid against its faces: an
-//! intersection builds the trees of both surfaces anew and answers what the boxes leave open as well.
+//! intersection builds the trees of both surfaces anew and answers what the boxes leave open as well. Curves are asked
+//! alike, e.g. the edges of a solid against its faces.
 
 use std::cmp::Ordering;
 
-use pm_geometry::{Surface, SurfaceEval};
-use pm_numerics::{Box2, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, compare_exact};
+use pm_geometry::{Curve, CurveEval, Surface, SurfaceEval};
+use pm_numerics::{Box2, LowerBound, MIN_FEATURE_FACTOR, Range, UpperBound, compare_exact, is_sliver};
 
+use crate::curve_surface::{CURVE_PIECE_MAX_HALVINGS, PATCH_WAY_MAX_PAIRS};
 use crate::patch_tree::{ImageBoxes, NodeBounds, Tree};
 
 /// The most pairs of nodes [`EnclosedSurface::is_apart_from`] lays out before it leaves the question open: 4,096. Two
@@ -16,6 +18,18 @@ use crate::patch_tree::{ImageBoxes, NodeBounds, Tree};
 /// which the search of their intersection is the better place. The same order as the pairs of a curve and a surface in
 /// their intersection on patches.
 const APART_MAX_PAIRS: usize = 4096;
+
+/// The most splits of either partner on the way to a pair of a part of a curve and a node
+/// ([`EnclosedSurface::is_apart_from_curve`]): 48. The parameters of the surface and that of the curve share them, so
+/// each is halved about 16 times, down to the length of the finest piece of a curve in its intersection with a surface
+/// ([`CURVE_PIECE_MAX_HALVINGS`]).
+const CURVE_MAX_SPLITS: usize = 3 * CURVE_PIECE_MAX_HALVINGS;
+
+/// The most pairs of a part of a curve and a node ([`EnclosedSurface::is_apart_from_curve`]): 512, an eighth of those
+/// of their intersection ([`PATCH_WAY_MAX_PAIRS`]). A curve that comes near the surface at one end only needs a few
+/// pairs per level; one that needs more runs along the surface or meets it, which the intersection has to decide
+/// anyway, so that the pairs tried before it are lost.
+const CURVE_MAX_PAIRS: usize = PATCH_WAY_MAX_PAIRS / 8;
 
 /// A surface over a range of its parameters with its tree of boxes (see the module).
 ///
@@ -191,6 +205,106 @@ impl<'s> EnclosedSurface<'s> {
         self.boxes_apart_on(other, tol, outside, outside_other) || self.family_apart(other, tol)
     }
 
+    /// Whether `curve` over `range` is proven to lie farther than `tol` from the surface everywhere: by the enclosures
+    /// of parts of both, halved where they do not part them, without intersecting.
+    ///
+    /// Asked before an intersection whose expected answer is that the two do not meet: on a procedural surface (an
+    /// offset of a sweep) the intersection costs seconds and this proof milliseconds, and the nodes enclosed for one
+    /// curve serve the next.
+    ///
+    /// # Parameters
+    /// - `curve`, `range`: the curve and the part of it asked about.
+    /// - `tol`: the distance up to which the two count as meeting.
+    ///
+    /// # Returns
+    /// True where they are proven apart. False leaves contact possible, including when a subdivision reaches its limit
+    /// without a proof and for a surface over a range without a width.
+    ///
+    /// # Preconditions
+    /// `range` is ordered and in the domain of the curve; `tol` ≥ 0.
+    ///
+    /// # Cost
+    /// Per new node its enclosures; per pair a box and up to six extents of the curve. At most 512 pairs, one for two
+    /// that lie far from each other.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::EnclosedSurface;
+    /// use pm_geometry::{Curve, Frame, Line, Plane, Surface};
+    /// use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // A line that falls onto the plane z = 0 from the height 1 with the slope 1: its part above 0.1 is apart.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let square = Box2::new(Vec2::new(-3.0, -3.0), Vec2::new(3.0, 3.0));
+    /// let mut enclosed = EnclosedSurface::new(&plane, square);
+    /// let falling = Curve::Line(Line::new(Vec3::Z, Vec3::new(0.6, 0.0, -0.8)));
+    /// assert!(enclosed.is_apart_from_curve(&falling, (0.0, 1.1), LINEAR_RESOLUTION));
+    /// assert!(!enclosed.is_apart_from_curve(&falling, (0.0, 1.3), LINEAR_RESOLUTION));
+    /// ```
+    pub fn is_apart_from_curve(&mut self, curve: &Curve, range: (f64, f64), tol: f64) -> bool {
+        self.is_apart_from_part(curve, range, tol, [CURVE_MAX_SPLITS, CURVE_MAX_PAIRS])
+    }
+
+    /// [`Self::is_apart_from_curve`] with at most `splits` of either partner on the way to a pair, and at most `pairs`
+    /// pairs. A node that inherited its patch gets its own where that helps ([`Tree::refresh_if_worth`]) before it is
+    /// split; of a pair that is not parted the larger partner is split.
+    pub(crate) fn is_apart_from_part(
+        &mut self,
+        curve: &Curve,
+        (t0, t1): (f64, f64),
+        tol: f64,
+        [splits, pairs]: [usize; 2],
+    ) -> bool {
+        let Some(tree) = &mut self.tree else {
+            return false;
+        };
+        let mut stack = vec![(Tree::ROOT, t0, t1, 0)];
+        let mut remaining = pairs;
+        while let Some((node, lo, hi, depth)) = stack.pop() {
+            if remaining == 0 {
+                return false;
+            }
+            remaining -= 1;
+            let boxes = Self::boxes_of(tree.bounds(node), self.distance);
+            if boxes.parts_from_curve(curve, (lo, hi), tol) {
+                continue;
+            }
+            if tree.refresh_if_worth(node) {
+                stack.push((node, lo, hi, depth));
+                continue;
+            }
+            if depth == splits {
+                return false;
+            }
+            if compare_exact(
+                curve.bounding_box(lo, hi).diagonal(),
+                boxes.space.diagonal(),
+                "split the larger enclosure first; either suffices in a tie",
+            ) == Ordering::Greater
+            {
+                let mid = Range::new(lo, hi).middle();
+                if is_sliver(lo, mid) || is_sliver(mid, hi) {
+                    return false;
+                }
+                stack.push((node, lo, mid, depth + 1));
+                stack.push((node, mid, hi, depth + 1));
+            } else {
+                let children = tree.children(node);
+                if children.is_empty() {
+                    return false;
+                }
+                stack.extend(children.map(|child| (child, lo, hi, depth + 1)));
+            }
+        }
+        true
+    }
+
+    /// The boxes of the image of a node: those of its surface, moved by the distance of an offset along its normals.
+    fn boxes_of(node: &NodeBounds, distance: Option<f64>) -> ImageBoxes {
+        let base = node.boxes();
+        distance.map_or(base, |d| base.offset(node.cone, Range::point(d)))
+    }
+
     /// The search by boxes of [`Self::is_apart_inside`], without the normal reach.
     fn boxes_apart_on(
         &mut self,
@@ -261,12 +375,8 @@ impl<'s> EnclosedSurface<'s> {
         let mut laid_out = 1;
         while let Some([i, j]) = pairs.pop() {
             let [of_a, of_b] = [a.bounds(i), b.bounds(j)];
-            let boxes = |node: &NodeBounds, distance: Option<f64>| -> ImageBoxes {
-                let base = node.boxes();
-                distance.map_or(base, |d| base.offset(node.cone, Range::point(d)))
-            };
-            let first = boxes(of_a, da);
-            let second = boxes(of_b, db);
+            let first = Self::boxes_of(of_a, da);
+            let second = Self::boxes_of(of_b, db);
             if !first.space.expanded(tol).intersects(&second.space.expanded(tol)) || first.parts_from(&second, tol) {
                 continue;
             }
@@ -325,10 +435,11 @@ mod tests {
     use std::f64::consts::TAU;
     use std::sync::Arc;
 
-    use pm_geometry::{Curve, Cylinder, Frame, Line, OffsetSurface, Plane, SweepSurface, Twist};
+    use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, OffsetSurface, Plane, SweepSurface, Twist};
     use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
 
     use super::*;
+    use crate::surface_test_support::frame;
 
     /// A line at the distance 5 from the z axis swept along it, turned by 0.1 per mm.
     fn twisted() -> Surface {
@@ -467,6 +578,73 @@ mod tests {
                 .is_apart_from(&mut EnclosedSurface::new(cylinder, whole), LINEAR_RESOLUTION);
             let again = kept.is_apart_from(&mut EnclosedSurface::new(cylinder, whole), LINEAR_RESOLUTION);
             assert_eq!((once, again), (expected, expected));
+        }
+    }
+
+    #[test]
+    fn a_curve_is_proven_apart_from_a_surface_it_keeps_off_and_never_from_one_it_meets() {
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 2.0));
+        let around = Box2::new(Vec2::new(0.0, -10.0), Vec2::new(TAU, 10.0));
+        let line = |origin, direction| Curve::Line(Line::new(origin, direction));
+        let circle = |radius| Curve::Circle(Circle::new(frame(Vec3::ZERO, Vec3::Z), radius));
+        let mut whole = EnclosedSurface::new(&cylinder, around);
+        let mut is_apart = |curve: &Curve, range| whole.is_apart_from_curve(curve, range, LINEAR_RESOLUTION);
+        // Beside the cylinder of radius 2; so near to it that only parts of both have boxes that part; around it.
+        let beside = line(Vec3::new(5.0, 0.0, 0.0), Vec3::Z);
+        let near = line(Vec3::new(2.001, -3.0, 0.0), Vec3::Y);
+        let around_it = circle(2.5);
+        for (curve, range) in [(&beside, (-5.0, 5.0)), (&near, (0.0, 6.0)), (&around_it, (0.0, TAU))] {
+            assert!(is_apart(curve, range), "{curve:?}");
+        }
+        // Through it, along a generator of it, touching it, and beside it by half the tolerance.
+        let through = line(Vec3::new(-5.0, 0.3, 0.0), Vec3::X);
+        let along = line(Vec3::new(2.0, 0.0, 0.0), Vec3::Z);
+        let touching = line(Vec3::new(2.0, -3.0, 0.0), Vec3::Y);
+        let within = line(Vec3::new(2.0 + LINEAR_RESOLUTION / 2.0, 0.0, 0.0), Vec3::Z);
+        for (curve, range) in [
+            (&through, (0.0, 10.0)),
+            (&along, (-5.0, 5.0)),
+            (&touching, (0.0, 6.0)),
+            (&within, (-5.0, 5.0)),
+        ] {
+            assert!(!is_apart(curve, range), "{curve:?}");
+        }
+        // Around it at a hundredth: the parts whose boxes would part are more than the pairs tried, so nothing is said.
+        let close = circle(2.01);
+        assert!(!is_apart(&close, (0.0, TAU)));
+        // The part of the crossing line before the cylinder is apart from it, and so is the whole line from the part of
+        // the cylinder above it.
+        assert!(is_apart(&through, (0.0, 2.9)));
+        let above = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(TAU, 10.0));
+        assert!(EnclosedSurface::new(&cylinder, above).is_apart_from_curve(&through, (0.0, 10.0), LINEAR_RESOLUTION));
+    }
+
+    #[test]
+    fn a_curve_beside_an_offset_is_measured_from_the_offset_and_not_from_its_base() {
+        // The turned line moved by 1 along its normals: a line between it and its base is apart from the offset alone,
+        // one on the offset from the base alone, whatever was asked before.
+        let base = twisted();
+        let moved = Surface::Offset(Arc::new(
+            OffsetSurface::on(base.clone(), 1.0).expect("an offset within the curvature"),
+        ));
+        let (mut on_base, mut on_moved) = (
+            EnclosedSurface::new(&base, region()),
+            EnclosedSurface::new(&moved, region()),
+        );
+        let middle = region().center();
+        let place = |distance: f64| base.eval(middle.x, middle.y) + base.normal(middle.x, middle.y) * distance;
+        let along = |distance: f64| {
+            Curve::Line(Line::new(
+                place(distance),
+                base.derivatives(middle.x, middle.y, 1).at(1, 0),
+            ))
+        };
+        for (distance, apart) in [(0.5, [true, true]), (1.0, [true, false]), (0.0, [false, true])] {
+            for _ in 0..2 {
+                let short = (-0.01, 0.01);
+                let found = [&mut on_base, &mut on_moved].map(|s| s.is_apart_from_curve(&along(distance), short, 1e-3));
+                assert_eq!(found, apart, "at the distance {distance}");
+            }
         }
     }
 }

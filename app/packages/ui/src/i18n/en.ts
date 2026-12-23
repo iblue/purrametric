@@ -2108,6 +2108,9 @@ export const en = {
   'error.Check.EdgeTooShort': 'The edge {o1} is shorter than the minimum size ({n0} mm).',
   'error.Check.LoopsCoincide': 'The face {o1} has no width: two of its boundaries lie on each other along {o2}.',
   'error.Check.LoopsCross': 'The face {o1} bounds no region: its boundaries cross where {o2} crosses {o3}.',
+  'error.Check.MeetsItself': 'The result would run into itself: {o1} and {o2} meet where the body is not joined.',
+  'error.Check.MeetingUndecided':
+    'Whether {o1} and {o2} of the result meet cannot be decided, so the result is not known to be right.',
   'error.Check.FaceTooNarrow': 'The face {o0} is narrower than the minimum size ({n0} mm).',
   'error.Check.Waist': 'The face {o0} narrows to {n0} mm, below the minimum size.',
   'error.Operation.Profile.GapAtCorner': 'The profile has a gap at a corner.',

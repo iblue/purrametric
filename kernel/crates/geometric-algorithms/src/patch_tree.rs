@@ -169,6 +169,33 @@ impl ImageBoxes {
             || (a && self.oriented.parts_from(&other.exact, tol + self.deviation))
             || (b && self.exact.parts_from(&other.oriented, tol + other.deviation))
     }
+
+    /// Whether the Curve over the interval lies beyond the tolerance of the piece along a coordinate axis, an axis of
+    /// the box of its image or, by the deviation of the patch more, one of the box of the patch. A negative answer is
+    /// inconclusive.
+    ///
+    /// # Preconditions
+    /// The interval is ordered and in the domain of the Curve. The tolerance is nonnegative.
+    ///
+    /// # Cost
+    /// One bounding box and at most six directional extents of the Curve.
+    pub(crate) fn parts_from_curve(&self, curve: &Curve, (lo, hi): (f64, f64), tol: f64) -> bool {
+        if !curve.bounding_box(lo, hi).expanded(tol).intersects(&self.space) {
+            return true;
+        }
+        let parts = |of: &OrientedBox, reach: f64| {
+            of.ranges().iter().zip(of.axes()).any(|(range, d)| {
+                let (from, to) = curve.extent_along(lo, hi, d);
+                // Parted by more than the reach; within it the Curve can meet the piece.
+                let beyond = |a: f64, b: f64| match compare_with_tolerance(a, b, reach) {
+                    Comparison::Greater => true,
+                    Comparison::Less | Comparison::Within => false,
+                };
+                beyond(from, range.hi()) || beyond(range.lo(), to)
+            })
+        };
+        parts(&self.exact, tol) || (self.patched && parts(&self.oriented, tol + self.deviation))
+    }
 }
 
 /// What a node knows of its patch.
@@ -197,28 +224,9 @@ enum Sources {
 }
 
 impl NodeBounds {
-    /// Whether the Curve over the interval lies beyond the tolerance of the node along a
-    /// coordinate axis or an axis of its oriented box. A negative answer is inconclusive.
-    ///
-    /// # Preconditions
-    /// The interval is ordered and in the domain of the Curve. The tolerance is nonnegative.
-    ///
-    /// # Cost
-    /// One bounding box and at most three directional extents of the Curve.
-    pub(crate) fn parts_from_curve(&self, curve: &Curve, (lo, hi): (f64, f64), tol: f64) -> bool {
-        if !curve.bounding_box(lo, hi).expanded(tol).intersects(&self.space) {
-            return true;
-        }
-        let oriented = self.oriented;
-        oriented.ranges().iter().zip(oriented.axes()).any(|(range, d)| {
-            let (lo, hi) = curve.extent_along(lo, hi, d);
-            // Parted by more than the tolerance; within it the Curve can meet the piece.
-            let beyond = |lo: f64, hi: f64| match compare_with_tolerance(lo, hi, tol) {
-                Comparison::Greater => true,
-                Comparison::Less | Comparison::Within => false,
-            };
-            beyond(lo, range.hi()) || beyond(range.lo(), hi)
-        })
+    /// Whether the Curve over the interval lies beyond the tolerance of the node ([`ImageBoxes::parts_from_curve`]).
+    pub(crate) fn parts_from_curve(&self, curve: &Curve, range: (f64, f64), tol: f64) -> bool {
+        self.boxes().parts_from_curve(curve, range, tol)
     }
 
     /// The enclosures of `surface` over `piece`, with what the node knows of its patch: the one place where a node is
@@ -726,6 +734,18 @@ impl<'s> Tree<'s> {
                 "a predicted deviation against a share of the size of the node, a choice of the search",
             ) != Ordering::Greater
         })
+    }
+
+    /// [`Tree::refresh`] where it helps a node whose test is undecided: a coarse patch cut from the parent gives way to
+    /// the node's own where that is predicted to be fine ([`Tree::fine_on_refresh`]) or where the deviation exceeds the
+    /// node, whose box then parts from nothing near, however small the node. True if the node has new enclosures.
+    ///
+    /// # Cost
+    /// Those of [`Tree::refresh`] where it helps.
+    pub(crate) fn refresh_if_worth(&mut self, i: usize) -> bool {
+        let bounds = self.bounds(i);
+        let worth = bounds.deviation_exceeds_node() || (bounds.is_coarse() && self.fine_on_refresh(i));
+        worth && self.refresh(i)
     }
 
     /// True if the node `i` is to be split before it may become a leaf: its patch is coarse
@@ -1357,6 +1377,36 @@ mod tests {
                 assert!(tree.approximation(k).is_some(), "{piece:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_curve_parts_from_a_patch_only_beyond_its_deviation() {
+        // The unit square at the height 0 as the patch of a surface that strays from it by up to 0.5.
+        let along = [Vec3::X, Vec3::Y, Vec3::Z];
+        let slab = |reach: f64| {
+            let wide = Range::new(-1.0 - reach, 1.0 + reach);
+            OrientedBox::new(along, [wide, wide, Range::new(-reach, reach)])
+        };
+        let s = plane();
+        let flat = *Tree::new(&s, Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0))).bounds(Tree::ROOT);
+        let node = NodeBounds {
+            space: Box3::new(Vec3::new(-1.5, -1.5, -2.0), Vec3::new(1.5, 1.5, 2.0)),
+            exact: slab(0.5),
+            oriented: slab(0.0),
+            deviation: 0.5,
+            patched: true,
+            ..flat
+        };
+        let at = |z: f64| Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X));
+        assert!(!node.parts_from_curve(&at(0.3), (-0.5, 0.5), LINEAR_RESOLUTION));
+        assert!(node.parts_from_curve(&at(0.7), (-0.5, 0.5), LINEAR_RESOLUTION));
+        assert!(!node.parts_from_curve(&at(0.7), (-0.5, 0.5), 0.3));
+        // Where the exact box is the looser of the two, the box of the patch decides.
+        let loose = NodeBounds {
+            exact: slab(1.5),
+            ..node
+        };
+        assert!(loose.parts_from_curve(&at(0.7), (-0.5, 0.5), LINEAR_RESOLUTION));
     }
 
     #[test]

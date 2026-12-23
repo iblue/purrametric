@@ -1,0 +1,146 @@
+{
+  "test": "bugs/offset-two-faces-of-a-pin-through-a-loft-whose-rim-runs-past-its-data",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 8,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 72426.3291500106,
+      "area": 10063.536879669411,
+      "centroid": [
+        0.31376380724697883,
+        -3.5029852940555336e-10,
+        22.271667321948623
+      ],
+      "min": [
+        -27.5,
+        -24.75,
+        0.0
+      ],
+      "max": [
+        27.5,
+        24.75,
+        55.5
+      ],
+      "faceNames": [
+        "Extrude 2 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Ellipse 1 Left)›)",
+        "Extrude 2 · Side(Sketch 4 / Ellipse 1)",
+        "Extrude 2 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Ellipse 1 Left)›)",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 5 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 7,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1113.862749142286,
+      "centroid": [
+        20.95174508035311,
+        0.0,
+        26.310000000000002
+      ],
+      "min": [
+        11.283490160674596,
+        -11.620917796305854,
+        7.629999999970878
+      ],
+      "max": [
+        30.620000000031624,
+        11.620917796305854,
+        44.99000000002913
+      ],
+      "faceNames": [
+        "OffsetSurface 5 · Face(Extrude 2 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Ellipse 1 Left)›))",
+        "OffsetSurface 5 · Face(Extrude 2 · Side(Sketch 4 / Ellipse 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 160,
+        "Projections": 1,
+        "QuadratureIntervals": 36,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 5,
+        "Classifications": 23,
+        "CurveEvaluations": 15039,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 3,
+        "IsolationParts": 364,
+        "LeafCopies": 8,
+        "MarchingSteps": 56,
+        "NewtonSolves": 597,
+        "NewtonSteps": 1069,
+        "Projections": 322,
+        "QuadratureIntervals": 12,
+        "RootSteps": 524,
+        "SubdivisionPairs": 189,
+        "SurfaceEvaluations": 7414,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "OffsetSurface 5",
+      "counters": {
+        "CurveEvaluations": 5081,
+        "IsolationParts": 100,
+        "MarchingSteps": 72,
+        "NewtonSolves": 242,
+        "NewtonSteps": 281,
+        "NotConverged": 4,
+        "Projections": 124,
+        "QuadratureIntervals": 76,
+        "RootSteps": 13,
+        "SurfaceEvaluations": 6979,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

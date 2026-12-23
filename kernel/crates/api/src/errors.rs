@@ -1517,6 +1517,8 @@ impl Coded for CheckFailure {
                 CheckError::EdgeTooShort { .. } => "EdgeTooShort",
                 CheckError::LoopsCoincide { .. } => "LoopsCoincide",
                 CheckError::LoopsCross { .. } => "LoopsCross",
+                CheckError::MeetsItself { .. } => "MeetsItself",
+                CheckError::MeetingUndecided { .. } => "MeetingUndecided",
             });
         }
         data.objects([&self.body]);
@@ -1527,6 +1529,9 @@ impl Coded for CheckFailure {
                 }
                 CheckError::LoopsCoincide { face, edges } | CheckError::LoopsCross { face, edges } => {
                     data.objects([face, &edges[0], &edges[1]]);
+                }
+                CheckError::MeetsItself { objects } | CheckError::MeetingUndecided { objects } => {
+                    data.objects(objects);
                 }
             }
         }

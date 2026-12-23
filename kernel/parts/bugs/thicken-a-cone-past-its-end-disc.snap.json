@@ -67,13 +67,13 @@
       "feature": "Hollow 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 181,
+        "CurveEvaluations": 157,
         "FaceIntersections": 3,
         "IsolationParts": 26,
         "LeafCopies": 6,
         "NewtonSolves": 12,
         "NewtonSteps": 10,
-        "Projections": 19,
+        "Projections": 11,
         "SurfaceEvaluations": 381,
         "SurfaceIntersections": 5
       }
@@ -89,15 +89,17 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "CurveEvaluations": 436,
+        "CurveEvaluations": 437,
+        "FaceIntersections": 1,
         "Fits": 2,
         "LeafCopies": 6,
         "MatrixRounds": 8,
-        "NewtonSolves": 5,
-        "NewtonSteps": 12,
-        "NotConverged": 3,
+        "NewtonSolves": 18,
+        "NewtonSteps": 43,
+        "NotConverged": 11,
         "Projections": 26,
-        "SurfaceEvaluations": 691
+        "SurfaceEvaluations": 1594,
+        "SurfaceIntersections": 1
       }
     }
   ]

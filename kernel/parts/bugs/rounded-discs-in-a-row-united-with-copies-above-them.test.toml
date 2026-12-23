@@ -1,0 +1,14 @@
+# Checked: the volume against the area of the union of eight circles in a row, summed over the height with the radius
+# the round leaves of it (2092979).
+description = "A round disc united with three copies of itself beside it and those with copies above them: the arcs in which the rounds of neighbouring discs meet end on the plane of the caps, tangent to it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 117
+edges = 280
+vertices = 168
+genus = 0
+volume = 2092978.3491401013
+area = 98240.76160765968
+centroid = [37.5, 0.00000000000000028842166003993515, -40.00782503977838]

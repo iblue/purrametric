@@ -13,7 +13,7 @@
       "vertices": 51,
       "genus": 0,
       "volume": 0.0,
-      "area": 354.0631502086735,
+      "area": 354.06315020867356,
       "centroid": [
         0.15915250468754305,
         0.0,
@@ -82,11 +82,11 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 22080,
-        "NewtonSolves": 1233,
-        "NewtonSteps": 2327,
-        "Projections": 2702,
-        "SurfaceEvaluations": 6396
+        "CurveEvaluations": 15118,
+        "NewtonSolves": 968,
+        "NewtonSteps": 2033,
+        "Projections": 1814,
+        "SurfaceEvaluations": 22107
       }
     }
   ]

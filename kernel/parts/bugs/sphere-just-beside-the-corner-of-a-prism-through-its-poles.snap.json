@@ -1,0 +1,91 @@
+{
+  "test": "bugs/sphere-just-beside-the-corner-of-a-prism-through-its-poles",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 8,
+      "edges": 19,
+      "vertices": 13,
+      "genus": 0,
+      "volume": 207578022.37369752,
+      "area": 2135893.431713065,
+      "centroid": [
+        15.117408424682235,
+        -9.280153555934366e-10,
+        357.6218188554776
+      ],
+      "min": [
+        -282.5491852854506,
+        -332.15648831608246,
+        0.0
+      ],
+      "max": [
+        483.8700000000001,
+        332.1564883160826,
+        820.4200000000006
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 5)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left)›)",
+        "Revolve 1 · Side(Sketch 3 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 61,
+        "Projections": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 513,
+        "CurveSurfaceIntersections": 30,
+        "Projections": 36,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 31,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 18,
+        "CurveEvaluations": 4173,
+        "CurveSurfaceIntersections": 38,
+        "FaceIntersections": 3,
+        "Fits": 2,
+        "IsolationParts": 986,
+        "LeafCopies": 15,
+        "MatrixRounds": 835,
+        "Projections": 381,
+        "RootSteps": 191,
+        "SurfaceEvaluations": 7564,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

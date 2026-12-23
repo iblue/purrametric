@@ -133,14 +133,17 @@ A point of the lattice is found from its neighbour in the row, a new sample of a
 
 ## 5 The refinement
 
-The refinement looks at every triangle the triangulation changed and decides by this table. A triangle that matches no row stays.
+The refinement looks at every triangle the triangulation changed and decides by this table. A triangle that matches no row stays. The first row that matches decides.
 
 | Triangle | Point | Where the point falls | What happens |
 |---|---|---|---|
 | misses the quality | the middle of its side that misses the quality most; if none of its sides does, of its longest side | on a side inside the Face | put |
 | | | on a side of the rim | the side is halved |
+| meets the quality and is turned against the Surface, and the middle of its longest side turns it back | the middle of its longest side | on a side inside the Face | put |
+| | | on a side of the rim | the side is halved |
 
 - **The rim first.** Before any triangle is looked at, every side of the rim meets the quality: a side on a Lane by the halvings its Face asks of its Edge before it is triangulated ([The rounds](#6-the-rounds)), a side of the mesh by halving it at once, after the lattice has put the ends of its rows on it. Without this a side of the rim that misses the quality stays for as long as its triangle has a side that misses it more, and it has one for ever: the middles of the sides from its ends to the third corner come nearer and nearer to it, and none of them lies on it.
+- **A turned triangle.** Three samples of the rim that lie nearly on one line of the chart span a plane that may stand at any angle to the Surface, though each of their sides lies within the chord of it: seen along the normals, the middle one can lie on the other side of the line through the others than in the chart, because a line of the chart is no straight line on the Surface. Such a triangle meets the quality and lies folded over its neighbours. It is judged by its height over its longest side, seen along the mean of the normals at its corners, against the linear resolution: below it the triangle has no side. The middle of its longest side is put only where both triangles it makes of it face as the Surface does, beyond the resolution, and where it makes no fold at a side of the rim across that side. A triangle this does not mend stays: on a Face as narrow as the chords of its rim are high, every further point makes a fold beside the one it takes away, and the refinement would only end at the most points of a mesh.
 - **A side around a period.** A side that spans more than a quarter of a period misses the quality whatever the chord. A quarter turn keeps the chord of a side within 11 % of the arc it spans, so that the length of a side measures what it spans and its middle lies near the Surface it stands for; the chord of half a turn is a diameter, and a whole turn has no length. So every chain and every row around a period comes to at least four points by the rule that halves any side.
 - **Halving a side.** A side of the mesh is halved at once. A side on a Lane is halved through its Edge ([The rounds](#6-the-rounds)); its triangle waits for the next round.
 - **A side is measured once.** The error of a side depends on its two ends alone, so it is kept with the side in the triangulation ([The triangulation](#4-the-triangulation)), found from either of its triangles and dropped with the side. A side with an end on a pole is measured each time: its (u, v) there comes from the rest of its triangle.

@@ -1,0 +1,15 @@
+# Checked by hand: the chamfer takes a prism along the edge of the area a = 2²/2, whose centroid lies 2/3 from both
+# faces. It runs from z = 0 to the end face z = 14 − y · tan 12°, so it adds a · (14 − 2/3 · tan 12°) = 27.716591 mm³,
+# to 10⁻¹¹ mm³ what the kernel measures.
+description = "The hollow a block with a sloping ledge leaves in a larger one, its inner edge chamfered up to the tip of the ledge: the end face stands on the rim of the ledge, outside the material."
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 16
+edges = 37
+vertices = 24
+genus = 0
+volume = 49308.8522991681
+area = 12244.471526407851
+centroid = [4.281942906711568, 11.936124593982901, 8.301250737115168]

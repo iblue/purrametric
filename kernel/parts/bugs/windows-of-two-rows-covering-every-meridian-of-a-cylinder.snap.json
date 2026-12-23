@@ -12,12 +12,12 @@
       "edges": 26,
       "vertices": 16,
       "genus": 2,
-      "volume": 2654.216299378076,
-      "area": 2766.34971017832,
+      "volume": 2654.2162993780807,
+      "area": 2766.3497101783214,
       "centroid": [
-        -1.176430970411079e-16,
-        -1.176430970411079e-16,
-        10.000000000000002
+        -4.352794590520986e-15,
+        4.941010075726525e-15,
+        10.0
       ],
       "min": [
         -10.0,
@@ -54,36 +54,36 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 145,
+        "CurveEvaluations": 79,
         "SurfaceEvaluations": 132
       }
     },
     {
       "feature": "Sketch 2",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 8,
-        "Classifications": 40,
-        "CurveEvaluations": 1144,
-        "CurveSurfaceIntersections": 4,
+        "Classifications": 34,
+        "CurveEvaluations": 739,
+        "CurveSurfaceIntersections": 24,
         "FaceIntersections": 4,
         "IsolationParts": 662,
-        "LeafCopies": 3,
-        "Projections": 265,
+        "LeafCopies": 4,
+        "Projections": 138,
         "RootSteps": 12,
-        "SurfaceEvaluations": 564,
+        "SurfaceEvaluations": 430,
         "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Sketch 3",
       "counters": {
-        "CurveEvaluations": 36
+        "CurveEvaluations": 44
       }
     },
     {
@@ -91,12 +91,12 @@
       "counters": {
         "CandidatePairs": 8,
         "Classifications": 34,
-        "CurveEvaluations": 845,
-        "CurveSurfaceIntersections": 4,
+        "CurveEvaluations": 931,
+        "CurveSurfaceIntersections": 44,
         "FaceIntersections": 4,
         "IsolationParts": 662,
         "LeafCopies": 5,
-        "Projections": 122,
+        "Projections": 154,
         "RootSteps": 12,
         "SurfaceEvaluations": 474,
         "SurfaceIntersections": 4

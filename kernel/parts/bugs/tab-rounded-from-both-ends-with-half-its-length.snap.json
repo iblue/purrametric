@@ -13,11 +13,11 @@
       "vertices": 40,
       "genus": 4,
       "volume": 28566.953249744594,
-      "area": 20289.232893883876,
+      "area": 20289.232893883862,
       "centroid": [
-        1.394027898710965,
+        1.3940278987109638,
         -1.622654589406059,
-        12.30601032839339
+        12.306010328393384
       ],
       "min": [
         -36.89179522395135,
@@ -68,8 +68,9 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 390,
-        "Projections": 6,
+        "CurveEvaluations": 444,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 30,
         "SurfaceEvaluations": 264
       }
     },
@@ -84,13 +85,13 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 102,
-        "Classifications": 162,
-        "CurveEvaluations": 1864,
-        "CurveSurfaceIntersections": 48,
+        "Classifications": 170,
+        "CurveEvaluations": 2122,
+        "CurveSurfaceIntersections": 144,
         "FaceIntersections": 24,
         "LeafCopies": 9,
-        "Projections": 603,
-        "SurfaceEvaluations": 1141,
+        "Projections": 699,
+        "SurfaceEvaluations": 1153,
         "SurfaceIntersections": 24
       }
     },
@@ -105,13 +106,13 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 17,
-        "Classifications": 27,
-        "CurveEvaluations": 574,
-        "CurveSurfaceIntersections": 8,
+        "Classifications": 29,
+        "CurveEvaluations": 895,
+        "CurveSurfaceIntersections": 80,
         "FaceIntersections": 4,
         "LeafCopies": 9,
-        "Projections": 105,
-        "SurfaceEvaluations": 411,
+        "Projections": 177,
+        "SurfaceEvaluations": 413,
         "SurfaceIntersections": 4
       }
     },
@@ -119,13 +120,13 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 874,
-        "CurveSurfaceIntersections": 12,
+        "CurveEvaluations": 977,
+        "CurveSurfaceIntersections": 42,
         "IsolationParts": 364,
         "LeafCopies": 24,
-        "Projections": 79,
-        "RootSteps": 46,
-        "SurfaceEvaluations": 515,
+        "Projections": 107,
+        "RootSteps": 81,
+        "SurfaceEvaluations": 490,
         "SurfaceIntersections": 2
       }
     },
@@ -133,13 +134,13 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 1992,
-        "CurveSurfaceIntersections": 23,
+        "CurveEvaluations": 1904,
+        "CurveSurfaceIntersections": 47,
         "IsolationParts": 364,
         "LeafCopies": 28,
-        "Projections": 468,
-        "RootSteps": 42,
-        "SurfaceEvaluations": 648,
+        "Projections": 488,
+        "RootSteps": 73,
+        "SurfaceEvaluations": 484,
         "SurfaceIntersections": 3
       }
     },
@@ -154,14 +155,15 @@
       "counters": {
         "CandidatePairs": 11,
         "Classifications": 27,
-        "CurveEvaluations": 610,
-        "CurveSurfaceIntersections": 5,
-        "FaceIntersections": 4,
+        "CurveEvaluations": 595,
+        "CurveSurfaceIntersections": 33,
+        "FaceIntersections": 5,
         "IsolationParts": 68,
         "LeafCopies": 7,
-        "Projections": 163,
-        "SurfaceEvaluations": 380,
-        "SurfaceIntersections": 4
+        "Projections": 183,
+        "RootSteps": 31,
+        "SurfaceEvaluations": 304,
+        "SurfaceIntersections": 5
       }
     }
   ]

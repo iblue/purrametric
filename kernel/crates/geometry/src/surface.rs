@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use pm_numerics::{
     Bounded, Box2, Box3, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Lipschitz, LowerBound, Mat3, Minimum, Newton,
-    Range, SolveError, Transform, UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify,
-    compare_exact, compare_parameters, larger_exact, parameter_resolution_at, parameter_step, part_bound, part_bounds,
-    same_parameter, sin_cos, smaller_exact, total_order_key,
+    Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over,
+    classify, compare_exact, compare_parameters, larger_exact, parameter_resolution_at, parameter_step, part_bound,
+    part_bounds, same_parameter, sin_cos, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Trace};
 
@@ -357,13 +357,15 @@ impl Surface {
     /// fastest speed of the surface ([`Surface::defined_speeds`]); so unbounded only in a direction without a width
     /// where the step has length zero (a pole), where every change stays within the reach; 0 for a reach of 0, also at
     /// a pole. Conservative only at the points: the length of a step may be smaller elsewhere. The width bounds the
-    /// change at a pole and near it alike, so the change is continuous in the speed, with no jump at zero.
+    /// change at a pole and near it alike, so the change is continuous in the speed, with no jump at zero. A point
+    /// beyond an end past which the surface is not evaluated ([`Surface::held_at_ends`]: a corner of a box about places
+    /// up to that end) counts at that end.
     ///
     /// # Preconditions
     /// At least one point; `reach` ≥ 0.
     ///
     /// # Cost
-    /// One evaluation of the first derivatives per point.
+    /// One evaluation of the first derivatives per point, and once that of [`Surface::held_at_ends`].
     pub fn parameter_reach(&self, points: impl IntoIterator<Item = Vec2>, reach: f64) -> Vec2 {
         let mut points = points.into_iter().peekable();
         assert!(
@@ -377,7 +379,9 @@ impl Surface {
                 "speeds of the surface at the points, of which the slowest bounds the change; a tie changes nothing",
             )
         };
+        let evaluated = self.held_at_ends(Box2::unbounded());
         let least = points.fold(Vec2::new(f64::INFINITY, f64::INFINITY), |least, p| {
+            let p = evaluated.held(p);
             let d = self.derivatives(p.x, p.y, 1);
             Vec2::new(
                 slowest(least.x, d.at(1, 0).length()),
@@ -1557,6 +1561,38 @@ impl Surface {
             Surface::Offset(o) => o.held_at_ends(b),
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_) => b,
         }
+    }
+
+    /// Whether the surface is evaluated at `uv`, each coordinate up to the parameter resolution: whether the place lies
+    /// in the part of the parameter plane the surface has data for ([`Surface::held_at_ends`]). The question before a
+    /// surface is asked at the parameters of another, whose data may reach farther.
+    ///
+    /// # Parameters
+    /// - `uv`: the place in the parameter plane.
+    ///
+    /// # Returns
+    /// True on every analytic surface; false beyond the data of a blend, beyond the knots of a NURBS surface and beyond
+    /// the ends of the curves another surface is built on.
+    ///
+    /// # Preconditions
+    /// No coordinate of `uv` is NaN.
+    ///
+    /// # Cost
+    /// That of [`Surface::held_at_ends`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::Vec2;
+    ///
+    /// // A plane goes on without end.
+    /// let plane = Surface::Plane(Plane::new(Frame::WORLD));
+    /// assert!(plane.evaluated_at(Vec2::new(1e6, -1e6)));
+    /// ```
+    pub fn evaluated_at(&self, uv: Vec2) -> bool {
+        let held = self.held_at_ends(Box2::unbounded());
+        let within = |lo: f64, hi: f64, x: f64| Range::new(lo, hi).holds(x) == Placement::Within;
+        !held.is_empty() && within(held.min.x, held.max.x, uv.x) && within(held.min.y, held.max.y, uv.y)
     }
 
     /// (u, v) of the foot of `p` in closed form on an analytic surface ([`AnalyticSurface::uv_of`]): periodic
@@ -3782,6 +3818,19 @@ mod tests {
         }
         // Far from the pole the width does not bind.
         assert!(patch.parameter_reach([Vec2::new(1.0, 0.5)], 0.1).y < 0.1);
+    }
+
+    #[test]
+    fn a_reach_in_the_parameters_beyond_an_end_of_the_surface_is_the_one_at_that_end() {
+        // The patch does not go on beyond its pole at u = 0; a corner of a box about the pole lies there.
+        let patch = patch_with_a_pole();
+        assert_eq!(patch.held_at_ends(Box2::unbounded()).min.x, 0.0);
+        for v in [0.0, 0.5, 1.0] {
+            assert_eq!(
+                patch.parameter_reach([Vec2::new(-0.25, v)], 0.1),
+                patch.parameter_reach([Vec2::new(0.0, v)], 0.1)
+            );
+        }
     }
 
     #[test]

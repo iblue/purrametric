@@ -1,0 +1,14 @@
+# Every section of the block and of the hollow is a rectangle, so the volume is an integral over the height: the
+# block 326868.04, less the hollow up to its rounds 257420.44, less the prism of the opening 14870.04.
+description = "A tapered block with its four top edges rounded by 3, hollowed by 2.5 and open at the top: at each corner of the opening the steps under both rounds end in one edge, and the rounds left inside, of 0.5, still meet in a mitre."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 44
+vertices = 24
+genus = 0
+volume = 54577.559769404514
+area = 44488.514349738005
+centroid = [0.0, 0.0, 15.636425056739537]

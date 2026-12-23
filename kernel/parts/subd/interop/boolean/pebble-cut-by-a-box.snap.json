@@ -12,12 +12,12 @@
       "edges": 369,
       "vertices": 192,
       "genus": 0,
-      "volume": 629.1580674795795,
-      "area": 549.959473850288,
+      "volume": 629.1580674815707,
+      "area": 549.9594738468946,
       "centroid": [
-        -0.7595132491753898,
-        -0.43331178792066966,
-        -0.1406341949803262
+        -0.7595132491629284,
+        -0.433311787927948,
+        -0.1406341948837641
       ],
       "min": [
         -7.08001,
@@ -216,11 +216,11 @@
     {
       "feature": "Subd 1",
       "counters": {
-        "CurveEvaluations": 10744,
+        "CurveEvaluations": 8928,
         "NewtonSolves": 50,
         "NewtonSteps": 111,
         "Projections": 78,
-        "SurfaceEvaluations": 8928
+        "SurfaceEvaluations": 18840
       }
     },
     {
@@ -232,7 +232,9 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 384,
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
         "SurfaceEvaluations": 264
       }
     },
@@ -241,21 +243,21 @@
       "counters": {
         "BandParts": 72,
         "CandidatePairs": 88,
-        "Classifications": 121,
-        "CurveEvaluations": 9245,
-        "CurveSurfaceIntersections": 46,
+        "Classifications": 114,
+        "CurveEvaluations": 8782,
+        "CurveSurfaceIntersections": 52,
         "FaceIntersections": 30,
         "Fits": 6,
         "IsolationParts": 2806,
-        "LeafCopies": 60,
+        "LeafCopies": 96,
         "MarchingSteps": 275,
         "MatrixRounds": 30,
-        "NewtonSolves": 1639,
-        "NewtonSteps": 2286,
-        "Projections": 856,
+        "NewtonSolves": 1691,
+        "NewtonSteps": 2293,
+        "Projections": 862,
         "RootSteps": 646,
         "SubdivisionPairs": 30,
-        "SurfaceEvaluations": 20374,
+        "SurfaceEvaluations": 22185,
         "SurfaceIntersections": 30
       }
     }

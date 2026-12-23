@@ -1,0 +1,13 @@
+# Checked: every ball of the round touches the cylinder and the chamfer, and the chord between the contacts is 0.1 wide.
+description = "A round of a chord width along the concave Edge between a cylinder and the chamfer of a boss that leaves it obliquely. The chamfer ends where the boss runs out, and the cross sections beside that end are predicted past it."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 12
+vertices = 6
+genus = 0
+volume = 180788.08983658458
+area = 21599.911435472775
+centroid = [2.2731369243259287, -0.20609977137678415, -0.2674680730872352]

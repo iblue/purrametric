@@ -1,0 +1,14 @@
+# Checked: the volume against the prism and the sphere less the part of the lower half of the sphere that lies in the
+# corner of 108 degrees (207578022.385).
+description = "A sphere added to the top of a prism whose faces cut it in great circles that pass its poles by 1.4e-6 mm."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 19
+vertices = 13
+genus = 0
+volume = 207578022.3736975
+area = 2135893.4317130647
+centroid = [15.117408424682246, -0.0000000009280163271413111, 357.6218188554776]

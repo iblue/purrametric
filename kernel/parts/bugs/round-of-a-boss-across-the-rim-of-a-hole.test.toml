@@ -1,0 +1,17 @@
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
+description = "A boss that stands over the rim of a hole, its upright edges rounded by 3.5: the round starts beyond the rim, which would have to end at the round and not at the corner that is gone. Refused: the foot of the round runs through a vertex of the hole."
+
+[fails]
+feature = "Fillet 1"
+error = "Check.MeetsItself"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 29
+vertices = 18
+genus = 1
+volume = 69945.45675489384
+area = 12444.836926747703
+centroid = [-0.001306307356055314, 0.04553221567647057, 10.37009357561901]

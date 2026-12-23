@@ -7,6 +7,7 @@ use std::ops::Range;
 use pm_analysis::DeepCheckError;
 use pm_analysis::prelude::*;
 use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::SelfContact;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_operations::prelude::*;
 use pm_operations::{BoolOp, BooleanResult};
@@ -396,9 +397,9 @@ impl<'a> Regeneration<'a> {
     ///
     /// # Errors
     /// [`FeatureError::Import`] with [`ImportFailure::Invalid`] for the first body read from a file with any finding,
-    /// whose maker is the file; [`FeatureError::Check`] for the first other body with edges below the minimum size or
-    /// with loops that coincide or cross. Every other finding of the check on a body the kernel built is a bug of the
-    /// operation that left it ([`BugKind::Check`]).
+    /// whose maker is the file; [`FeatureError::Check`] for the first other body with edges below the minimum size,
+    /// with loops that coincide or cross, or that meets itself where it is not joined. Every other finding of the check
+    /// on a body the kernel built is a bug of the operation that left it ([`BugKind::Check`]).
     pub(crate) fn finish(&mut self) -> Result<(), FeatureError> {
         Namer::finish(self);
         let touched = self.state.world().changed_bodies(self.input.world());
@@ -448,6 +449,7 @@ impl<'a> Regeneration<'a> {
                     face: self.state.name_of(Located::Face(face)),
                     edges: edges.map(|e| self.state.name_of(Located::Edge(e))),
                 }),
+                DeepCheckError::MeetsItself(contact) => violations.push(self.met(contact)),
                 other => bugs.push(other),
             }
         }
@@ -467,6 +469,27 @@ impl<'a> Regeneration<'a> {
                 body: name,
                 errors: violations,
             }))
+        }
+    }
+
+    /// The violation of a place where the result meets itself, with the names of the two objects.
+    fn met(&self, contact: SelfContact) -> CheckError {
+        let (objects, decided) = match contact {
+            SelfContact::Vertices([v, w]) => ([Located::Vertex(v), Located::Vertex(w)], true),
+            SelfContact::VertexOnEdge(v, e) => ([Located::Vertex(v), Located::Edge(e)], true),
+            SelfContact::VertexInFace(v, f) => ([Located::Vertex(v), Located::Face(f)], true),
+            SelfContact::Edges(edges, _) => (edges.map(Located::Edge), true),
+            SelfContact::EdgeInFace(e, f, _) => ([Located::Edge(e), Located::Face(f)], true),
+            SelfContact::Faces(faces) => (faces.map(Located::Face), true),
+            SelfContact::EdgesUndecided(edges, _) => (edges.map(Located::Edge), false),
+            SelfContact::EdgeInFaceUndecided(e, f, _) => ([Located::Edge(e), Located::Face(f)], false),
+            SelfContact::FacesUndecided(faces, _) => (faces.map(Located::Face), false),
+        };
+        let objects = objects.map(|object| self.state.name_of(object));
+        if decided {
+            CheckError::MeetsItself { objects }
+        } else {
+            CheckError::MeetingUndecided { objects }
         }
     }
 

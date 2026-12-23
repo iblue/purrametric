@@ -1,0 +1,14 @@
+# Checked: the volume against the area of the union of the rectangles in which planes across the bosses cut the plate and
+# its bosses, summed over 200 such planes (135410.89, falling with more of them).
+description = "Round bosses crossing each other in a plate, united with copies moved along two sides: cylinders of one radius cross in two curves that meet where the surfaces touch, and one of them is known from the edges of the part before."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 148
+edges = 394
+vertices = 248
+genus = 0
+volume = 135410.81972920883
+area = 20543.715075595024
+centroid = [3.6493383917403226, -7.25, 10.778117353892792]

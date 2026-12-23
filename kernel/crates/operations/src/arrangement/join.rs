@@ -28,6 +28,8 @@ use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
 use pm_analysis::prelude::*;
+use pm_face_algorithms::Cusp;
+use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, PCurve};
 use pm_numerics::{
@@ -330,7 +332,7 @@ fn relative(pair: &EdgePair, lane: LaneRef<'_>) -> Direction {
 /// as every pair of more than two lanes, and the operation decides whether its sides may end in one body.
 ///
 /// Where the own faces of p and q alone are tangent (a cusp of an edge of the same participant) their curvatures across
-/// the edge tell the wedge between them ([`wedge_of_a_cusp`]).
+/// the edge tell the wedge between them ([`FaceAlgorithmsEdgeRef::cusp_at`]).
 ///
 /// # Cost
 /// A projection onto the curve of the second edge and three normals; two second derivatives at a cusp.
@@ -352,33 +354,14 @@ fn paired_by_participant(world: &World, pair: &EdgePair) -> Option<bool> {
         return None;
     }
     if !apart(to_own) {
-        return wedge_of_a_cusp(p, q, t, a.tolerance() + b.tolerance(), a.space_box().diagonal());
+        return a
+            .cusp_at(t, a.tolerance() + b.tolerance())
+            .map(|cusp| cusp == Cusp::Knife);
     }
     match compare_with_tolerance(to_own, to_tool, ANGULAR_RESOLUTION) {
         Comparison::Less => Some(true),
         Comparison::Greater => Some(false),
         // The faces are tangent there, and their order is unknown.
-        Comparison::Within => None,
-    }
-}
-
-/// Whether the lanes `p` and `q` of one edge, whose faces are tangent along it at the parameter `t` with their
-/// directions into the faces alike, bound a wedge of material of no angle (true) or of a full turn (false), as
-/// [`paired_by_participant`] asks. The tangent planes do not tell a knife from a crack. Their normals are opposite
-/// (else the directions into the faces would be), and the faces part to the side of the normal of p where the normal
-/// curvatures across the edge add up to less than zero: the wedge of empty space lies between them, and the material
-/// takes the full turn. Empty if the faces do not part within `tol` over the size `size` of the edge, or the normals
-/// are not opposite or do not exist.
-fn wedge_of_a_cusp(p: LaneRef<'_>, q: LaneRef<'_>, t: f64, tol: f64, size: f64) -> Option<bool> {
-    let normals = [p, q].map(|l| OrientedLaneRef::normal(l, t));
-    match normals[0].side_within(normals[1], size, tol) {
-        Comparison::Less => {}
-        Comparison::Within | Comparison::Greater => return None,
-    }
-    let parting = p.normal_curvature_across(t)? + q.normal_curvature_across(t)?;
-    match classify(parting, 2.0 * tol / (size * size)) {
-        Comparison::Less => Some(false),
-        Comparison::Greater => Some(true),
         Comparison::Within => None,
     }
 }
@@ -510,7 +493,6 @@ mod tests {
     use std::f64::consts::PI;
 
     use pm_face_algorithms::Containment3;
-    use pm_face_algorithms::prelude::*;
     use pm_geometry::{Curve, Frame, Surface};
     use pm_numerics::{Transform, Vec3};
     use pm_topology::{BodyId, BodyKind, CheckScope, ShellId};
@@ -1066,28 +1048,16 @@ mod tests {
         }
     }
 
-    /// The two lanes of every edge of `body` along z between a plane and a cylinder, with the middle of its range:
-    /// the cusps where the arc of a corner tip meets its lines.
-    fn cusps(world: &World, body: BodyId) -> Vec<(LaneId, LaneId, f64)> {
+    /// Every edge of `body` along z between a plane and a cylinder, with the middle of its range: the cusps where the
+    /// arc of a corner tip meets its lines.
+    fn cusps(world: &World, body: BodyId) -> Vec<(EdgeId, f64)> {
         world
             .body(body)
             .edges()
             .filter(|e| matches!(e.curve(), Curve::Line(_)))
             .filter(|e| e.faces().any(|f| matches!(f.surface(), Surface::Cylinder(_))))
-            .map(|e| {
-                let lanes: Vec<LaneId> = e.data().lanes().collect();
-                (lanes[0], lanes[1], (e.t0() + e.t1()) / 2.0)
-            })
+            .map(|e| (e.id(), (e.t0() + e.t1()) / 2.0))
             .collect()
-    }
-
-    /// [`wedge_of_a_cusp`] at the cusp of `lanes` in both orders, which must agree.
-    fn wedge(world: &World, (p, q, t): (LaneId, LaneId, f64)) -> Option<bool> {
-        let edge = world.lane(p).edge();
-        let (tol, size) = (2.0 * edge.tolerance(), edge.space_box().diagonal());
-        let wedge = wedge_of_a_cusp(world.lane(p), world.lane(q), t, tol, size);
-        assert_eq!(wedge_of_a_cusp(world.lane(q), world.lane(p), t, tol, size), wedge);
-        wedge
     }
 
     #[test]
@@ -1106,11 +1076,12 @@ mod tests {
             corners: square.to_vec(),
         };
         let crack = extruded(&mut world, 2, 0.0, &[outer, reversed(tip)], 3.0);
-        for (body, want) in [(knife, true), (crack, false)] {
+        for (body, want) in [(knife, Cusp::Knife), (crack, Cusp::Crack)] {
             let cusps = cusps(&world, body);
             assert_eq!(cusps.len(), 2, "both tangent points");
-            for cusp in cusps {
-                assert_eq!(wedge(&world, cusp), Some(want));
+            for (edge, t) in cusps {
+                let edge = world.edge(edge);
+                assert_eq!(edge.cusp_at(t, 2.0 * edge.tolerance()), Some(want));
             }
         }
     }
@@ -1192,16 +1163,6 @@ mod tests {
         let at: BTreeSet<FaceId> = world.edge(first).faces().map(|f| f.id()).collect();
         assert_eq!(at, faces, "the first edge holds the lanes of both");
         assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
-    }
-
-    #[test]
-    fn the_wedge_of_an_edge_whose_faces_are_not_tangent_is_unknown() {
-        let mut world = World::new();
-        let cube = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
-        let edge = world.body(cube).edges().next().expect("an edge");
-        let lanes: Vec<LaneId> = edge.data().lanes().collect();
-        let t = (edge.t0() + edge.t1()) / 2.0;
-        assert_eq!(wedge(&world, (lanes[0], lanes[1], t)), None, "normals at right angles");
     }
 
     /// A block whose edge `e` (a line of a face on a plane) has one of its lanes moved by `offset` across in the

@@ -15,11 +15,14 @@ volume = 535553.0090653073
 area = 40133.64995006409
 centroid = [-9.53721661442703, -0.9905838443932812, 56.93746699829952]
 
+# The Newton solves rose from 835 to 1 627 when every result was checked for places where it meets itself: the edges and
+# faces near each other that no enclosure proves apart are intersected. The evaluations of the surfaces rose with
+# them from 15 765 to 38 000. The budget has a room of 10 %.
 [budget]
-surface_evaluations = 29000
+surface_evaluations = 42000
 subdivision_pairs = 4000
 marching_steps = 210
-newton_solves = 1100
+newton_solves = 1800
 
 [budget.time_ms]
 "Fillet 3" = 40

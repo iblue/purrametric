@@ -47,3 +47,17 @@ blend.C5 | rerouted {FaceId(60)}, lost {FaceId(59), FaceId(67), FaceId(68)}
 blend.C6 | 3 regions, 3 kept
 blend.C7 | 3 new faces
 blend.D | check_topology: 0 errors
+ssi.no-closed-form | torus R=2 r=1 x plane: no closed form applies to this position
+ssi.region | a = torus R=2 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 1.5707963267948966, y: 1.5707963267948966 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=2 r=1 x plane: no closed form applies to this position
+ssi.region | a = torus R=2 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 1.5707963267948966, y: 1.5707963267948966 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []

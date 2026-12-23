@@ -1,0 +1,16 @@
+description = "A plane beside a rounded edge moved inwards by 2.46: the new edge at the band of the round has no place across the old one, and one followed to it lies past the sections of the band. No bug: the move is refused."
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.EdgeLost"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 32
+vertices = 18
+genus = 0
+volume = 83076.3946758354
+area = 13665.649298331393
+centroid = [-0.00000000000006031896882003159, 0.0000000000000000607621458885416, 12.34928670554985]

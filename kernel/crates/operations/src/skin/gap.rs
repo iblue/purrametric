@@ -85,12 +85,13 @@
 //! | the faces around it do not meet so | | the failure that showed the gap |
 //!
 //! Not covered, and failing with what showed the gap: a face of more than two loops; a gap at the boundary of the
-//! faces of the skin or at a step; a face of two edges beside another face that vanishes, unless a ring between the
-//! two closes with both (the wall of a hole and the round on its rim are together a band between the two outer rings,
-//! which is not told); a gap that is neither a disk nor an annulus (a face around it loses every edge at a
-//! node where no other face has a corner, more than two cycles, or an edge outside it joins two of its vertices beside
-//! another edge at a node that is no annulus); an annulus whose corners do not close by the triangulation between its
-//! cycles (a corner whose edge runs on into the next one without meeting the other ring).
+//! faces of the skin (a face turned inside out at the rim of a sheet beside which the others keep the images of their
+//! edges leaves none, and is dropped before) or at a step; a face of two edges beside another face that vanishes,
+//! unless a ring between the two closes with both (the wall of a hole and the round on its rim are together a band
+//! between the two outer rings, which is not told); a gap that is neither a disk nor an annulus (a face around it loses
+//! every edge at a node where no other face has a corner, more than two cycles, or an edge outside it joins two of its
+//! vertices beside another edge at a node that is no annulus); an annulus whose corners do not close by the
+//! triangulation between its cycles (a corner whose edge runs on into the next one without meeting the other ring).
 
 use std::collections::{BTreeMap, BTreeSet};
 

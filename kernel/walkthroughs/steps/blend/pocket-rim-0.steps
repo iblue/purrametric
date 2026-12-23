@@ -39,3 +39,15 @@ blend.C5 | rerouted {FaceId(2)}, lost {FaceId(8), FaceId(9), FaceId(11), FaceId(
 blend.C6 | 5 regions, 5 kept
 blend.C7 | 5 new faces
 blend.D | check_topology: 0 errors
+ssi.closed-form | plane x cylinder r=3.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=3.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=3.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=3.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=3.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=3.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []

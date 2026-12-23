@@ -80,6 +80,7 @@ use pm_numerics::{
 use crate::create::{Inverse, distance_along, in_plane, on_cylinder, pcurve_on_with};
 use crate::curve_curve::{Beyond, PROBE_GROWTH, data_range, nothing_beyond};
 use crate::curve_distance::{foot_accuracy, foot_motion, is_longer_than, project, samples, with_moving_foot};
+use crate::enclosed_surface::EnclosedSurface;
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
@@ -1536,56 +1537,6 @@ impl<'g> Job<'g> {
         crate::check::worst_on_surface(self.curve, self.surface, pcurve, &samples(self.curve, t0, t1)).0
     }
 
-    /// Whether a few subdivisions prove that the Curve and the requested Surface patch are apart.
-    /// An inconclusive enclosure leaves the search for piercings to the ordinary intersection.
-    /// The exact enclosures tighten after a split even where a child inherits a coarse approximation.
-    ///
-    /// # Cost
-    /// One Curve and one Surface enclosure per pair visited. The tree keeps the visited nodes,
-    /// the stack only the siblings on the current path.
-    fn apart(&self) -> bool {
-        // A budget comparable to refining a span on the way on patches. Each level can split
-        // either partner. A crossing or a loose enclosure must fall back to the full search.
-        const MAX_SPLITS: usize = CURVE_PIECE_MAX_HALVINGS;
-        let mut tree = Tree::new(self.surface, self.uv);
-        let mut stack = vec![(Tree::ROOT, self.t0, self.t1, 0)];
-        let mut remaining = PATCH_WAY_MAX_PAIRS;
-        while let Some((node, lo, hi, depth)) = stack.pop() {
-            if remaining == 0 {
-                return false;
-            }
-            remaining -= 1;
-            let bounds = tree.bounds(node);
-            if bounds.parts_from_curve(self.curve, (lo, hi), self.tol) {
-                continue;
-            }
-            if depth == MAX_SPLITS {
-                return false;
-            }
-            let space = self.curve.bounding_box(lo, hi);
-            if compare_exact(
-                space.diagonal(),
-                bounds.space.diagonal(),
-                "split the larger enclosure first; either suffices in a tie",
-            ) == Ordering::Greater
-            {
-                let mid = Range::new(lo, hi).middle();
-                if is_sliver(lo, mid) || is_sliver(mid, hi) {
-                    return false;
-                }
-                stack.push((node, lo, mid, depth + 1));
-                stack.push((node, mid, hi, depth + 1));
-            } else {
-                let children = tree.children(node);
-                if children.is_empty() {
-                    return false;
-                }
-                stack.extend(children.map(|child| (child, lo, hi, depth + 1)));
-            }
-        }
-        true
-    }
-
     /// The whole range as a section with the curve of a carrier, where the general way would decide: the first of the
     /// carriers of the curve ([`Curve::carriers`]) and those the caller knows whose surface is the surface of the job
     /// with its parameters moved ([`Surface::parameter_shift_onto`]) and whose curve, moved with it, stays within
@@ -1625,7 +1576,17 @@ impl<'g> Job<'g> {
                     let along = |b: Box2| Range::new(b.min.component(k), b.max.component(k));
                     !pm_geometry::periods_meeting(along(region), along(self.uv), period).is_empty()
                 };
-                if region.is_finite() && (!meets(0, pu) || !meets(1, pv)) && !self.apart() {
+                // A budget comparable to refining a span on the way on patches. Each level can split either partner. A
+                // crossing or a loose enclosure must fall back to the full search.
+                if region.is_finite()
+                    && (!meets(0, pu) || !meets(1, pv))
+                    && !EnclosedSurface::new(self.surface, self.uv).is_apart_from_part(
+                        self.curve,
+                        (self.t0, self.t1),
+                        self.tol,
+                        [CURVE_PIECE_MAX_HALVINGS, PATCH_WAY_MAX_PAIRS],
+                    )
+                {
                     return None;
                 }
             }
@@ -2731,14 +2692,14 @@ struct Found {
 /// of nodes per crossing, a few pairs per level; more pairs mean a curve that runs near the surface for a long way (a
 /// touch along it, a section), which the probes decide as a whole. The same order as the places of one clip
 /// ([`pm_geometry::APPROACH_MAX_PAIRS`]).
-const PATCH_WAY_MAX_PAIRS: usize = 4096;
+pub(crate) const PATCH_WAY_MAX_PAIRS: usize = 4096;
 
 /// The most halvings of a span of the curve until its Taylor piece is fine enough ([`Job::curve_pieces`]): 16, a
 /// piece 65,536 times shorter than its span. The deviation of a cubic Taylor piece falls with the fourth power of its
 /// length, its ratio to the length with the third, about eightfold per halving, so from a deviation as large as the
 /// span the share [`NODE_APPROXIMATION_SHARE`] is reached within a few halvings; more mean bounds that do not fall,
 /// and the job takes the probes.
-const CURVE_PIECE_MAX_HALVINGS: usize = 16;
+pub(crate) const CURVE_PIECE_MAX_HALVINGS: usize = 16;
 
 /// A piece of the curve with its polynomial approximation ([`Curve::approximate`]).
 struct CurvePiece {
@@ -2893,10 +2854,7 @@ impl Job<'_> {
             if exact.exact.parts_from(&oriented, 0.0) {
                 continue;
             }
-            // A coarse patch cut from the parent gives way to the node's own where that is predicted to be fine or its
-            // deviation exceeds the node, whose box then parts from nothing near, however small the node.
-            let worth = exact.deviation_exceeds_node() || (exact.is_coarse() && tree.fine_on_refresh(node));
-            if worth && tree.refresh(node) {
+            if tree.refresh_if_worth(node) {
                 stack.push((lo, hi, curve_box, node));
                 continue;
             }
@@ -3298,6 +3256,38 @@ mod tests {
             let x = job.closed_form().expect("a closed form").expect("separated");
             assert!(x.points.is_empty() && x.sections.is_empty());
             assert_eq!(job.general(), Ok(x));
+        }
+    }
+
+    #[test]
+    fn a_circle_in_a_tangent_plane_of_a_cylinder_touches_it_whatever_the_rounding_at_the_seam_of_its_period() {
+        // The circle lies in a tangent plane of the cylinder and runs along the generator a quarter turn from its
+        // start: a touch of fourth order, where the derivative of the squared distance from the axis has two roots a
+        // rounding apart, the first stops of the closed form. The signed distance there is zero but for the rounding,
+        // whose sign at the parameter and one period on differs for some of the positions, about one in two hundred.
+        const POSITIONS: u32 = 1000;
+        let (tube, radius) = (0.5, 2.0);
+        for k in 0..POSITIONS {
+            let (s, c) = pm_numerics::sin_cos(f64::from(k) * 0.031);
+            let axis = Vec3::new(c, s, 0.4).normalized().expect("not zero");
+            let f = frame(Vec3::new(4.3 * c, -10.5 * s, 0.7), axis);
+            let surface = Surface::Cylinder(Cylinder::new(f, tube));
+            let touch = f.origin() + f.x() * tube;
+            let plane = Frame::from_axes(touch + f.y() * radius, f.z(), -f.y(), f.x());
+            let x = intersect(
+                &Curve::Circle(Circle::new(plane, radius)),
+                &surface,
+                (0.0, TAU),
+                around(),
+            );
+            let [point] = x.points.as_slice() else {
+                panic!("expected one touch at position {k}, got {x:?}");
+            };
+            assert_eq!(point.contact, Contact::Tangential, "position {k}: {x:?}");
+            // At the arc length s from the touch the circle is s² / (2 · radius) from the generator in the plane, so
+            // s⁴ / (8 · radius² · tube) from the cylinder: the touch is somewhere where that is within the tolerance.
+            let zone = pm_numerics::sqrt(pm_numerics::sqrt(8.0 * radius * radius * tube * TOL));
+            assert!(point.position.coincides(touch, zone), "position {k}: {x:?}");
         }
     }
 

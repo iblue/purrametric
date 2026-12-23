@@ -24,7 +24,8 @@
 //! - The part covers the whole range: g lies within the band over it, a lying part.
 //! - Borders of both signs: a crossing, at the zero of g between them.
 //! - Borders of one sign: a touch at the extremum of g where g″ is proven not to vanish over the part, a lying part
-//!   otherwise.
+//!   otherwise. Proven over the part means here and below but for at most two pieces of the width asked: what g does
+//!   over less than the width is not resolved.
 //! - One border, the other side the end of the range (g within the band there): never nothing. A crossing at the zero
 //!   of g where g changes its sign over the part; otherwise, where g is proven monotone over the part, a crossing at
 //!   the end of the range (the curve ends on the surface within the tolerance); otherwise, where g″ is proven not to
@@ -178,6 +179,12 @@ pub enum BandError {
 /// more cuts g into parts much shorter than its enclosures promise, a sign of an enclosure that does not converge; the
 /// limit bounds the work at some milliseconds. The same order as the places of one clip of a curve against a patch.
 pub const BAND_MAX_PARTS: usize = 4096;
+
+/// How many widths of a part of the band may stay without the sign of g″ that the rest of it has: 2. The proof halves a
+/// piece down to the width, so what changes the sign over less than the width leaves one piece at the width open, or
+/// two where it lies across the border between them. A stretch that lies on the surface is a chain of open pieces, and
+/// the third of them ends the proof.
+const OPEN_WIDTHS: f64 = 2.0;
 
 /// The bounds of one search of the band.
 ///
@@ -773,9 +780,14 @@ impl Search<'_> {
         Ok(flat.then_some(end))
     }
 
-    /// The sign of g″ over the part `part` where it is proven over all of it, from the verdicts of its pieces where
-    /// they proved it and from `curved` over the others, each halved down to the width where it is not proven;
-    /// `Equal` where a piece at the width is not proven or two pieces have different signs.
+    /// The sign of g″ over the part `part` where it is proven over all of it but for at most [`OPEN_WIDTHS`] widths in
+    /// total, from the verdicts of its pieces where they proved it and from `curved` over the others, each halved down
+    /// to the width where it is not proven; `Equal` where more than that is not proven or has the other sign.
+    ///
+    /// What g does over a stretch no wider than the width is not resolved, here as in the search of the band: a fitted
+    /// curve can have a span that short whose second derivative is the error of the fit over the square of its length,
+    /// e.g. at an end where the curve touches the surface. Its value there stays within the band, so the rest of the
+    /// part decides. Counted in total, not per piece: a stretch that lies on the surface is a chain of such pieces.
     ///
     /// # Errors
     /// [`BandError::PartLimit`] beyond [`BAND_MAX_PARTS`] proofs.
@@ -785,15 +797,9 @@ impl Search<'_> {
         pieces: &[Piece],
         curved: &mut impl FnMut(f64, f64) -> Ordering,
     ) -> Result<Ordering, BandError> {
-        let mut sign = Ordering::Equal;
-        let agree = |s: Ordering, sign: &mut Ordering| {
-            if *sign == Ordering::Equal || s == *sign {
-                *sign = s;
-                true
-            } else {
-                false
-            }
-        };
+        // The lengths over which g″ is proven positive, proven negative and not proven.
+        let (mut rising, mut falling, mut open) = (0.0, 0.0, 0.0);
+        let most = OPEN_WIDTHS * self.width;
         let mut visited = 0usize;
         for piece in &pieces[part.pieces.0..=part.pieces.1] {
             let Some((p0, p1)) = piece.span() else {
@@ -803,37 +809,40 @@ impl Search<'_> {
             if c0 >= c1 {
                 continue;
             }
-            if let Piece::Monotone { curved: Some(s), .. } = piece {
-                if !agree(*s, &mut sign) {
-                    return Ok(Ordering::Equal);
-                }
-                continue;
-            }
+            let proven = match piece {
+                Piece::Monotone { curved, .. } => *curved,
+                Piece::In { .. } | Piece::Out => None,
+            };
             let mut stack = vec![(c0, c1)];
             while let Some((c, d)) = stack.pop() {
                 visited += 1;
                 if visited > BAND_MAX_PARTS {
                     return Err(BandError::PartLimit { t: c });
                 }
-                match curved(c, d) {
-                    Ordering::Equal => {
-                        let m = match self.cut_in(c, d) {
-                            Some(cut) => cut,
-                            None if d - c <= self.width => return Ok(Ordering::Equal),
-                            None => c + (d - c) / 2.0,
-                        };
-                        stack.push((m, d));
-                        stack.push((c, m));
-                    }
-                    s => {
-                        if !agree(s, &mut sign) {
-                            return Ok(Ordering::Equal);
+                match proven.unwrap_or_else(|| curved(c, d)) {
+                    Ordering::Greater => rising += d - c,
+                    Ordering::Less => falling += d - c,
+                    Ordering::Equal => match self.cut_in(c, d) {
+                        Some(cut) => stack.extend([(cut, d), (c, cut)]),
+                        None if d - c <= self.width => open += d - c,
+                        None => {
+                            let m = c + (d - c) / 2.0;
+                            stack.extend([(m, d), (c, m)]);
                         }
-                    }
+                    },
+                }
+                if rising.min(falling) + open > most {
+                    return Ok(Ordering::Equal);
                 }
             }
         }
-        Ok(sign)
+        Ok(if rising > falling && falling + open <= most {
+            Ordering::Greater
+        } else if falling > rising && rising + open <= most {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        })
     }
 }
 
@@ -946,6 +955,73 @@ mod tests {
                     "{c} {s}: {parts:?}"
                 );
             }
+        }
+    }
+
+    /// The parabola g = t² over [0, 1] with τ = 10⁻³ and the width w = 10⁻⁵, whose g″ is taken as unknown over each of
+    /// the stretches `unknown`: the band found.
+    fn parabola_with_unknown_bends(unknown: &'static [(f64, f64)]) -> Vec<BandPart> {
+        let tau = 1e-3;
+        let known = move |a: f64, b: f64| unknown.iter().all(|&(from, to)| b <= from || a >= to);
+        Band::find(
+            (0.0, 1.0),
+            BandBounds {
+                width: 1e-5,
+                ..bounds(tau)
+            },
+            verdict_of(
+                tau,
+                squares,
+                |a, b| Range::new(2.0 * a, 2.0 * b),
+                move |a, b| {
+                    if known(a, b) {
+                        Range::point(2.0)
+                    } else {
+                        Range::new(-1.0, 2.0)
+                    }
+                },
+            ),
+            |t| (t * t, 2.0 * t),
+            |t| (2.0 * t, 2.0),
+            move |a, b| {
+                if known(a, b) {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                }
+            },
+        )
+        .expect("decided")
+    }
+
+    #[test]
+    fn a_touch_stays_one_where_its_bend_is_unknown_over_less_than_the_width() {
+        // The touch at the end t = 0, whose band reaches to √τ ≈ 0.0316, as of a fitted curve that ends on a surface it
+        // touches there: a last span shorter than the width says nothing of the bend, the rest of the part does.
+        for unknown in [&[][..], &[(0.0, 4e-6)], &[(0.01, 0.010_004)]] {
+            let parts = parabola_with_unknown_bends(unknown);
+            assert!(
+                matches!(parts[..], [BandPart::Touch { t, .. }] if t < 1e-6),
+                "{unknown:?}: {parts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_part_whose_bend_is_unknown_over_more_than_two_widths_lies() {
+        // In one stretch and in several, each shorter than the width: their lengths count together.
+        for unknown in [
+            &[(0.0, 1e-4)][..],
+            &[(0.01, 0.010_1)],
+            &[
+                (0.004, 0.004_004),
+                (0.01, 0.010_004),
+                (0.02, 0.020_004),
+                (0.03, 0.030_004),
+            ],
+        ] {
+            let parts = parabola_with_unknown_bends(unknown);
+            assert!(matches!(parts[..], [BandPart::Lying { .. }]), "{unknown:?}: {parts:?}");
         }
     }
 

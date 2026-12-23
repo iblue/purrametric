@@ -19,11 +19,13 @@ centroid = [-16.453751436414866, -14.829564701248799, 58.31767026644979]
 # surfaces rose by 3 %. The budget keeps its room of 2 %.
 # The solves rose to 4 009 when a piece of an intersection curve was checked where it crosses a knot of a surface too,
 # an exact point each; the budget with them.
+# The Newton solves rose from 3 689 to 5 350 when every result was checked for places where it meets itself: the edges and
+# faces near each other that no enclosure proves apart are intersected. The budget has a room of 10 %.
 [budget]
 surface_evaluations = 145000
 subdivision_pairs = 5000
 marching_steps = 560
-newton_solves = 4100
+newton_solves = 5900
 
 [budget.time_ms]
 "Extrude 3" = 60

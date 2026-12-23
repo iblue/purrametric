@@ -160,14 +160,16 @@ fn stops<C: Coordinate>(polynomials: Vec<C>) -> Vec<f64> {
     roots
 }
 
-/// The signed distance along the curve, sampled at the stops between which it is monotone: the stops, the value and
-/// whether the sequence is cyclic (a conic over its period, the last piece from the last stop round to the first).
+/// The signed distance along the curve, sampled at the stops between which it is monotone: the stops, the value and its
+/// rate along the curve there and whether the sequence is cyclic (a conic over its period, the last piece from the last
+/// stop round to the first).
 ///
-/// Invariant: at least one stop; ascending; the values belong to the stops; cyclic stops lie in one period. Established
-/// by [`Job::pieces`].
+/// Invariant: at least one stop; ascending; the values and rates belong to the stops; cyclic stops lie in one period.
+/// Established by [`Job::pieces`].
 struct Pieces {
     stops: Vec<f64>,
     values: Vec<f64>,
+    rates: Vec<f64>,
     cyclic: bool,
 }
 
@@ -181,12 +183,16 @@ impl Pieces {
         }
     }
 
-    /// The ends of piece `i` (from stop i to the next) and the values there; across the end of the period the second
-    /// end one period on.
-    fn piece(&self, i: usize) -> ((f64, f64), (f64, f64)) {
+    /// The ends of piece `i` (from stop i to the next), each with the value and the rate there; across the end of the
+    /// period the second end is one period on, with the value of the first stop: evaluated a period on, a value that is
+    /// zero but for the rounding can have the other sign.
+    fn piece(&self, i: usize) -> [(f64, (f64, f64)); 2] {
         let j = (i + 1) % self.stops.len();
         let end = if j == 0 { self.stops[0] + TAU } else { self.stops[j] };
-        ((self.stops[i], end), (self.values[i], self.values[j]))
+        [
+            (self.stops[i], (self.values[i], self.rates[i])),
+            (end, (self.values[j], self.rates[j])),
+        ]
     }
 
     /// The direction of piece `i`: the order of the values at its ends, Equal where it is flat.
@@ -293,8 +299,13 @@ impl Job<'_> {
             }
             Curve::Nurbs(_) | Curve::Surface(_) => return None,
         };
-        let values = stops.iter().map(|&t| self.signed(implicit, t).0).collect();
-        Some(Pieces { stops, values, cyclic })
+        let (values, rates) = stops.iter().map(|&t| self.signed(implicit, t)).unzip();
+        Some(Pieces {
+            stops,
+            values,
+            rates,
+            cyclic,
+        })
     }
 
     /// The signed distance of `implicit` at the point at t and its rate along the curve, ∇d · C′.
@@ -329,13 +340,13 @@ impl Job<'_> {
             }
         }
         for i in 0..pieces.len() {
-            let ((a, b), (fa, fb)) = pieces.piece(i);
-            if shallow[i] || shallow[(i + 1) % n] || !Roots::brackets(fa, fb) {
+            let [a, b] = pieces.piece(i);
+            if shallow[i] || shallow[(i + 1) % n] || !Roots::brackets(a.1.0, b.1.0) {
                 continue;
             }
-            match Roots::find_in(|t| self.signed(implicit, t), a, b, PROJECTION_TARGET) {
+            match Roots::find_in_from(|t| self.signed(implicit, t), a, b, PROJECTION_TARGET) {
                 Ok(t) => found.push((t, Contact::Transversal)),
-                Err(_) => return Some(Err(IntersectionError::NotConverged(self.curve.eval(a)))),
+                Err(_) => return Some(Err(IntersectionError::NotConverged(self.curve.eval(a.0)))),
             }
         }
         let points = self.joined(pieces, found);

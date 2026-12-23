@@ -15,8 +15,8 @@
       "volume": 2074112.6964779096,
       "area": 125145.13522185653,
       "centroid": [
-        -3.403982463728164,
-        32.191865745863254,
+        -3.403982463728179,
+        32.19186574586324,
         31.45391978914774
       ],
       "min": [
@@ -43,16 +43,20 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 58,
+        "CurveEvaluations": 52,
         "Projections": 4
       }
     },
     {
       "feature": "Revolve 1",
       "counters": {
-        "CurveEvaluations": 776,
-        "Projections": 34,
-        "SurfaceEvaluations": 488
+        "CurveEvaluations": 771,
+        "CurveSurfaceIntersections": 30,
+        "FaceIntersections": 1,
+        "Projections": 89,
+        "RootSteps": 83,
+        "SurfaceEvaluations": 492,
+        "SurfaceIntersections": 1
       }
     }
   ]

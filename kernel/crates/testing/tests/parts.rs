@@ -174,6 +174,39 @@ fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
     );
 }
 
+/// Every triangle of the part at `chord` and `angle` runs counterclockwise seen along the normals of its corners, by
+/// more than the linear resolution as its height or within it.
+fn no_triangle_is_turned(path: &str, chord: f64, angle: f64) {
+    let part = built(path);
+    let world = part.current().world();
+    let tessellation = Tessellation::new(world, MeshQuality::new(chord, angle));
+    for (id, _) in world.faces().iter() {
+        let mesh = tessellation.face(id).expect("a mesh per face");
+        assert!(mesh.complete, "{id:?} meets the quality");
+        for t in mesh.triangles.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.points[i as usize]);
+            let normal = t
+                .iter()
+                .fold(pm_numerics::Vec3::ZERO, |sum, &i| sum + mesh.normals[i as usize]);
+            let up = normal.normalized().expect("the normals of a triangle name a side");
+            let height = (b - a).cross(c - a).dot(up) / a.dist(b).max(b.dist(c)).max(c.dist(a));
+            assert!(
+                height > -pm_numerics::LINEAR_RESOLUTION,
+                "{id:?}: {a:?} {b:?} {c:?} stands turned by {height}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_mesh_of_a_round_with_samples_nearly_on_one_line_along_its_rim_does_not_fold() {
+    no_triangle_is_turned(
+        "bugs/round-that-grows-along-the-foot-of-a-plate-with-counterbores.part.json",
+        0.02,
+        0.15,
+    );
+}
+
 /// The end of a lofted sheet whose rim is a V of two lines on the planar top at z = 35, apex (81.664, 0, 35), and an
 /// arc on the planar bottom, filled G0. At the apex the fill's tangent plane is the plane of the top: the fill leaves
 /// the apex outward, continuing the top, and no point of it near the top lies inside the V, where it would fold back
@@ -374,6 +407,45 @@ fn the_straight_rim_fillets_across_the_fill_after_the_inner_rim_is_split() {
 #[test]
 fn the_straight_rim_chamfers_across_the_fill_after_the_inner_rim_is_split() {
     check_rim_blend(SPLIT_RIM, pm_naming::Token::Chamfer);
+}
+
+/// The rounds of the plate end at the corners of the rim, on smooth edges that cross it at a slant. A flat end at the
+/// station of a corner would stand beside that edge and border the underside instead of the round of the plate.
+#[test]
+fn the_round_of_the_rim_ends_on_the_smooth_edges_of_the_rounded_plate() {
+    use pm_features::Feature;
+    use pm_topology::BlendKind;
+
+    let part = built("bugs/end-a-round-on-the-smooth-edges-of-a-rounded-plate.part.json");
+    let fillets: Vec<_> = part
+        .features()
+        .iter()
+        .filter(|feature| matches!(feature, Feature::Fillet(_)))
+        .map(Feature::name)
+        .collect();
+    let [of_the_plate, of_the_rim] = fillets[..] else {
+        panic!("two rounds, got {fillets:?}")
+    };
+    let state = part.current();
+    let world = state.world();
+    let ends: Vec<_> = state
+        .bodies()
+        .iter()
+        .flat_map(|&body| world.body(body).faces())
+        .filter(|face| {
+            face.name().owning_feature().as_ref() == Some(of_the_rim)
+                && !matches!(face.blend(), Some(BlendKind::Section(..)))
+        })
+        .collect();
+    assert_eq!(ends.len(), 2, "an end Face at each corner");
+    for end in ends {
+        let borders_a_round_of_the_plate = end.lanes().any(|lane| {
+            lane.edge()
+                .faces()
+                .any(|face| face.name().owning_feature().as_ref() == Some(of_the_plate))
+        });
+        assert!(borders_a_round_of_the_plate, "{:?} stands beside the edge", end.id());
+    }
 }
 
 /// The outside rim has seven turns. Its tangent runs cross support boundaries,

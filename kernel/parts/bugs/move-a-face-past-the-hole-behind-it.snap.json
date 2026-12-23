@@ -1,0 +1,107 @@
+{
+  "test": "bugs/move-a-face-past-the-hole-behind-it",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "MoveFace 1",
+    "error": "Check.MeetsItself"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 16,
+      "edges": 32,
+      "vertices": 16,
+      "genus": 2,
+      "volume": 58909.33449583864,
+      "area": 17852.152587602668,
+      "centroid": [
+        1.0392650783155046e-16,
+        0.40962649987736827,
+        3.986449028832034
+      ],
+      "min": [
+        -43.0,
+        -43.5,
+        0.0
+      ],
+      "max": [
+        43.0,
+        43.5,
+        8.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Arc 1)",
+        "Extrude 1 · Side(Sketch 1 / Arc 2)",
+        "Extrude 1 · Side(Sketch 1 / Arc 3)",
+        "Extrude 1 · Side(Sketch 1 / Arc 4)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left, Sketch 1 / Arc 2 Left, Sketch 1 / Arc 3 Left, Sketch 1 / Arc 4 Left)›)",
+        "Hole 1 · Bore(Sketch 5 / SketchPoint 1)",
+        "Hole 1 · Bore(Sketch 5 / SketchPoint 2)",
+        "Hole 1 · Counterbore(Sketch 5 / SketchPoint 1)",
+        "Hole 1 · Counterbore(Sketch 5 / SketchPoint 2)",
+        "Hole 1 · Shoulder(Sketch 5 / SketchPoint 1)",
+        "Hole 1 · Shoulder(Sketch 5 / SketchPoint 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 792,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 32,
+        "SurfaceEvaluations": 528
+      }
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {}
+    },
+    {
+      "feature": "Hole 1",
+      "counters": {
+        "CandidatePairs": 12,
+        "Classifications": 26,
+        "CurveEvaluations": 1121,
+        "CurveSurfaceIntersections": 72,
+        "FaceIntersections": 14,
+        "IsolationParts": 72,
+        "LeafCopies": 7,
+        "Projections": 165,
+        "SurfaceEvaluations": 650,
+        "SurfaceIntersections": 14
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 29,
+        "CurveEvaluations": 2418,
+        "CurveSurfaceIntersections": 61,
+        "FaceIntersections": 11,
+        "IsolationParts": 90,
+        "LeafCopies": 75,
+        "NewtonSolves": 18,
+        "Projections": 724,
+        "QuadratureIntervals": 92,
+        "SurfaceEvaluations": 2158,
+        "SurfaceIntersections": 15
+      }
+    }
+  ]
+}

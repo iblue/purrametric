@@ -12,12 +12,12 @@
       "edges": 72,
       "vertices": 40,
       "genus": 5,
-      "volume": 34609479.16800015,
-      "area": 2704510.7199999955,
+      "volume": 34609479.16800007,
+      "area": 2704510.7199999997,
       "centroid": [
-        -2.8376046251778363e-13,
+        -2.8376046251778424e-13,
         0.0,
-        304.7999999999999
+        304.7999999999997
       ],
       "min": [
         -660.4,
@@ -74,8 +74,9 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 782,
-        "Projections": 6,
+        "CurveEvaluations": 842,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 54,
         "SurfaceEvaluations": 528
       }
     },
@@ -89,14 +90,14 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 468,
-        "Classifications": 281,
-        "CurveEvaluations": 14146,
-        "CurveSurfaceIntersections": 208,
-        "FaceIntersections": 72,
-        "LeafCopies": 12,
-        "Projections": 6114,
-        "SurfaceEvaluations": 1401,
-        "SurfaceIntersections": 72
+        "Classifications": 380,
+        "CurveEvaluations": 21796,
+        "CurveSurfaceIntersections": 400,
+        "FaceIntersections": 56,
+        "LeafCopies": 23,
+        "Projections": 8490,
+        "SurfaceEvaluations": 1569,
+        "SurfaceIntersections": 56
       }
     },
     {
@@ -110,14 +111,14 @@
       "feature": "Extrude 3",
       "counters": {
         "CandidatePairs": 456,
-        "Classifications": 281,
-        "CurveEvaluations": 11474,
-        "CurveSurfaceIntersections": 196,
-        "FaceIntersections": 64,
-        "LeafCopies": 58,
-        "Projections": 5042,
-        "SurfaceEvaluations": 1203,
-        "SurfaceIntersections": 64
+        "Classifications": 460,
+        "CurveEvaluations": 25432,
+        "CurveSurfaceIntersections": 448,
+        "FaceIntersections": 48,
+        "LeafCopies": 67,
+        "Projections": 9954,
+        "SurfaceEvaluations": 1435,
+        "SurfaceIntersections": 48
       }
     }
   ]

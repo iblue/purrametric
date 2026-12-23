@@ -10,7 +10,7 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, LaneRef, VertexId};
 
-use crate::Convexity;
+use crate::{Convexity, Cusp};
 
 /// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_at`].
 pub(crate) fn joins_smoothly_at(edge: EdgeRef<'_>, t: f64) -> bool {
@@ -87,12 +87,37 @@ pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {
     let inward = a.inward(t);
     match classify(inward.dot(nb), ANGULAR_RESOLUTION * inward.length()) {
         Comparison::Less => Convexity::Convex(angle),
-        // The normals are opposite within the angular resolution: the faces fold onto each other, and the edge is the
-        // blade of a wedge of material without angle, the limit of the convex wedge as its angle goes to 0, whose
-        // opening π is the bound of `Convex`. It is no failure of the classification: a wedge of no thickness is
-        // found by the check of the body, not by the convexity of its edge.
-        Comparison::Within => Convexity::Convex(angle),
+        // The normals are opposite within the angular resolution: the faces fold onto each other. The edge is the
+        // limit of a convex wedge as its angle goes to 0 or of a concave one as the empty space closes, and only the
+        // curvatures tell which. Where they do not either, the faces lie on each other: a wedge of no thickness,
+        // which the check of the body finds, not the convexity of its edge.
+        Comparison::Within => match cusp_at(edge, t, edge.tolerance()) {
+            Some(Cusp::Crack) => Convexity::Concave(angle),
+            Some(Cusp::Knife) | None => Convexity::Convex(angle),
+        },
         Comparison::Greater => Convexity::Concave(angle),
+    }
+}
+
+/// See [`crate::FaceAlgorithmsEdgeRef::cusp_at`].
+pub(crate) fn cusp_at(edge: EdgeRef<'_>, t: f64, tol: f64) -> Option<Cusp> {
+    let mut lanes = edge.lanes();
+    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return None;
+    };
+    let size = edge.space_box().diagonal();
+    let [na, nb] = [a, b].map(|lane| OrientedLaneRef::normal(lane, t));
+    match na.side_within(nb, size, tol) {
+        Comparison::Less => {}
+        Comparison::Within | Comparison::Greater => return None,
+    }
+    // The faces part to the side of the normal of the first one where their normal curvatures across the edge, each
+    // for its own normal, add up to less than zero: the empty space lies between them.
+    let parting = a.normal_curvature_across(t)? + b.normal_curvature_across(t)?;
+    match classify(parting, 2.0 * tol / (size * size)) {
+        Comparison::Less => Some(Cusp::Crack),
+        Comparison::Greater => Some(Cusp::Knife),
+        Comparison::Within => None,
     }
 }
 

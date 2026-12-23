@@ -1,0 +1,17 @@
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
+description = "A hollow loft whose outer edge is rounded by more than its wall allows: the round would break through the wall. Refused as a breakthrough."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.Breakthrough"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 9760.997358545508
+area = 19644.224254113316
+centroid = [0.16677964644231905, 0.1079580936195293, 42.50208079595752]

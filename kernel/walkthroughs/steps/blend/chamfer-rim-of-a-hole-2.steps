@@ -159,3 +159,11 @@ blend.C5 | rerouted {}, lost {FaceId(11), FaceId(20)}
 blend.C6 | 1 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors
+ssi.closed-form | plane x plane: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x plane: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x plane: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x plane: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points []

@@ -59,8 +59,8 @@ use pm_geometric_algorithms::{
     PointKind, SearchRegion, SurfaceOffset,
 };
 use pm_geometry::{
-    Carrier, Circle, Curve, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis, Plane, Surface,
-    SurfaceCurve, SurfaceEval, covers_period, periods_from,
+    Carrier, Circle, Curve, CurveContinuation, CurveEval, Frame, Frame2, Line, PCurve, PCurveEval, ParameterAxis,
+    Plane, Surface, SurfaceCurve, SurfaceEval, covers_period, periods_from,
 };
 use pm_naming::Name;
 use pm_numerics::{
@@ -75,6 +75,7 @@ use pm_topology::{
 };
 use pm_trace::{Module, Span, Trace};
 
+use crate::extend::grown_until;
 use crate::merge;
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, on_side, ruled_side, special_surface};
 
@@ -2265,6 +2266,13 @@ impl Carried {
 /// one face against the other (the walls of a slot turned in its plate) moves the edge with it, by any angle and
 /// distance, and the plane across the old edge may run along the new curve or miss it.
 ///
+/// The new curve of two offsets can be so much smaller than the old edge that no plane across the old one meets it
+/// (the mitre of two rounds hollowed to nearly their radius). Where no place between the ends has a point a branch
+/// can be followed from, the middle one is followed from the old edge while both faces move
+/// ([`MeetingPoint::followed`]), and where it has a point then, the others between the ends likewise. Not on the band
+/// of a blend, which exists over its sections only: the piece of the old curve moved to a followed place
+/// ([`Needed::hold_beside`]) can lie beyond them.
+///
 /// At an end that both Faces offset by the same distance, test the displacement and the normals
 /// over that displacement within the Edge tolerance to recognize a shared tangent end. Every
 /// other place uses the linear resolution. A place whose images agree needs no solve. It is a
@@ -2272,12 +2280,13 @@ impl Carried {
 /// edge (where no image moves a place of the edge, the ring of a met pair between faces that keep their place, where
 /// the solid records the edge smooth), and otherwise an ordinary point of the branch, which may leave the image
 /// across the old edge. None for a place whose images differ and do not meet in the plane across it, or at which the
-/// carrier has no direction of the edge. With the points the room the edge needs beside it: the longest distance by
-/// which an image moves one of its places ([`PlaceImages::along`]).
+/// carrier has no direction of the edge, unless it is followed. With the points the room the edge needs beside it: the
+/// longest distance by which an image moves one of its places ([`PlaceImages::along`]).
 ///
 /// # Cost
 /// Per place the images of both faces and how each carries the edge ([`Carried::at`]), and one point at three
-/// distances where the images differ.
+/// distances where the images differ; for an edge of two offsets without any, the steps of [`MeetingPoint::followed`]
+/// for the middle place, and for each other place between the ends where the middle one has a point.
 fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving; 2]) -> (Vec<Option<Beside>>, f64) {
     let (images, room) = PlaceImages::along(edge, [first, second], [a, b]);
     let carried: Vec<Carried> = images
@@ -2285,7 +2294,7 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
         .map(|images| Carried::at(images, [first, second], [a, b], room))
         .collect();
     let carrier = Carried::carrier(&carried);
-    let points = images
+    let mut points: Vec<Option<Beside>> = images
         .iter()
         .zip(&carried)
         .enumerate()
@@ -2322,6 +2331,30 @@ fn beside(edge: EdgeRef<'_>, [first, second]: [LaneRef<'_>; 2], [a, b]: [&Moving
             })
         })
         .collect();
+    let follows = |image: &Moving| image.on_own && !matches!(image.surface, Surface::Blend(_));
+    let interior = 1..EDGE_PLACES;
+    let lost = points[interior.clone()].iter().flatten().all(|place| place.tangent);
+    if lost && follows(a) && follows(b) {
+        let followed = |k: usize| {
+            let uv = images[k].uv;
+            let place = edge.curve().eval(part_bound(edge.t0(), edge.t1(), EDGE_PLACES, k));
+            let (position, uv) = MeetingPoint::followed([a.side_at(uv[0]), b.side_at(uv[1])], place).ok()?;
+            Some(Beside {
+                position,
+                uv,
+                tangent: false,
+            })
+        };
+        let middle = EDGE_PLACES / 2;
+        if points[middle].is_none() {
+            points[middle] = followed(middle);
+        }
+        if points[middle].is_some() {
+            for k in interior.filter(|&k| k != middle) {
+                points[k] = points[k].or_else(|| followed(k));
+            }
+        }
+    }
     (points, room)
 }
 
@@ -2621,6 +2654,58 @@ fn reach_around(face: &Moving, points: impl IntoIterator<Item = (Vec3, Vec2)>, r
     held.widened(&face.surface, room)
 }
 
+/// What is known of the edges of a skin before any new edge, by their IDs: what the corners at the vertices are found
+/// from ([`corner_point`]).
+///
+/// Invariant: every edge of the skin has a kind, every sharp one its places; the grown curves are those of edges that
+/// keep an image. Established by [`planned_around`].
+#[derive(Clone, Copy)]
+struct KnownEdges<'a> {
+    /// What becomes of each edge ([`edge_kinds`]).
+    kinds: &'a BTreeMap<EdgeId, EdgeKind>,
+    /// The points of the new edge beside the places of each sharp edge ([`beside`]).
+    places: &'a BTreeMap<EdgeId, Vec<Option<Beside>>>,
+    /// The curves of the edges grown across the end of their data so far, with those of their lanes in the order of
+    /// the lanes of the edge ([`grown_until`]).
+    grown: &'a BTreeMap<EdgeId, CurveContinuation>,
+}
+
+/// Whether the curves `a` reach over more of their parameter than `b`, both grown from the curves of one edge.
+///
+/// # Cost
+/// Two domains.
+fn reaches_farther(a: &CurveContinuation, b: &CurveContinuation) -> bool {
+    let length = |curves: &CurveContinuation| curves.curve.given().range.map_or(0.0, |range| range.hi() - range.lo());
+    compare_parameters(length(a), length(b)) == Comparison::Greater
+}
+
+/// An edge with its curves as far as its image in a skin needs them: its own, or those grown across the end of its
+/// data at one end or both.
+#[derive(Clone, Copy)]
+struct Reaching<'w, 'a> {
+    edge: EdgeRef<'w>,
+    grown: Option<&'a CurveContinuation>,
+}
+
+impl Reaching<'_, '_> {
+    /// The curve of the edge.
+    fn curve(&self) -> &Curve {
+        self.grown.map_or(self.edge.curve(), |grown| &grown.curve)
+    }
+
+    /// The curve of `lane`, a lane of the edge, in the parameter plane of its face.
+    ///
+    /// # Cost
+    /// O(lanes of the edge), at most two.
+    fn pcurve<'c>(&'c self, lane: LaneRef<'c>) -> &'c PCurve {
+        let own = || self.edge.lanes().position(|of| of.id() == lane.id());
+        match self.grown.zip(own()) {
+            Some((grown, at)) => &grown.pcurves[at],
+            None => lane.pcurve(),
+        }
+    }
+}
+
 /// Where a corner of a face of a skin ends: the point at which its two new edges meet on the offset of the face.
 struct CornerPoint {
     position: Vec3,
@@ -2629,19 +2714,31 @@ struct CornerPoint {
     at: [Option<f64>; 2],
     /// (u, v) of the feet of the point on the base surfaces of the faces of the skin it lies at the distance of.
     feet: Vec<(FaceId, Vec2)>,
+    /// The edges whose curves had to grow across the end of their data to reach the point, with the grown curves; empty
+    /// where the curves the edges have hold it.
+    grown: Vec<(EdgeId, CurveContinuation)>,
 }
 
 /// The point at which the corner `corner` of a face of the skin at `vertex` ends ([`CornerPoint`]), from the old
-/// geometry alone, by what its two edges are (`kinds`):
+/// geometry alone, by what its two edges are and what else is known of them (`known`):
 ///
 /// | The edge that arrives, the edge that leaves | The point |
 /// |---|---|
 /// | both keep an image on the face | the image of the vertex on the offset of the face |
 /// | both keep an image on the face, across a gap ([`Gaps`]), with different faces beyond | where each image reaches the distance of the face beyond the other edge: the two places are one point |
 /// | both keep an image on the face, across a gap, with one face beyond both | the middle of the run of the curve of the two edges through the gap: the second runs on along the curve of the first beyond the gap ([`merge::across_gap`]), or the edge into itself around a closed curve; the two faces alone lie around the gap, the point carries no shape, and the two edges are one ([`merged_at`]) |
-/// | one keeps an image, the other is sharp | where the image of the first reaches the distance of the face beyond the second ([`LiftedCurve::reaching`]) |
+/// | one keeps an image, the other is sharp | where the image of the first reaches the distance of the face beyond the second (table below) |
 /// | both sharp, with one face beyond both | the section across the bisector of the two directed tangents, or across the arriving Edge at a gap |
 /// | both sharp, with different faces beyond | the point of the three faces: the face of the corner and the two beyond |
+///
+/// Where an image reaches the distance of a face is sought from the image of the vertex. In this order, the first that
+/// gives a place decides:
+///
+/// | The image of the edge | The place |
+/// |---|---|
+/// | reaches the distance on its curve from the image of the vertex | that place ([`LiftedCurve::reaching`]) |
+/// | does not, and its end is cut off: the image of the vertex lies on the side of the offset beyond on which the corner keeps nothing (the edge is tangent there to the foot of a wall that grows over it); also across a gap | the first place on the edge itself on the walk from the vertex to its other end ([`LiftedCurve::first_reaching`]) |
+/// | does not, and its curve ends with its data (the edge of an intersection) | that place on the image of the curve grown across that end ([`grown_until`]) |
 ///
 /// The point of three faces lies on the new curve of every edge at the vertex that joins two of them: the two edges
 /// of the corner and the edges between the two faces beyond. It is sought from what is known of those curves beside
@@ -2657,24 +2754,27 @@ struct CornerPoint {
 /// of the corner are asked before those between the faces beyond, and the edge that arrives before the one that
 /// leaves.
 ///
-/// None where the corner has no such point: an image runs along the offset of the face it is to reach, the two faces
+/// None where the corner has no such point: an image reaches the offset of the face beyond nowhere, the two faces
 /// beyond are joined by a step at the vertex along which their images lie apart (not where the step lies on the image
-/// surface of one of them, a step on steps in the plane of the face at rest beside it), no new edge of the corner has
-/// a point beside the vertex, the faces have no point at their distances from there, or it lies beyond an end of a
+/// surface of one of them, a step on steps in the plane of the face at rest beside it, and not where the edge that
+/// keeps an image is a step itself, whose image on the face ends where it meets the other face beyond, wherever the
+/// face past the step lies: the mitre of two rounds that both run out into an opened face), no new edge of the corner
+/// has a point beside the vertex, the faces have no point at their distances from there, or it lies beyond an end of a
 /// surface; and for a corner across a gap whose two edges both keep an image on the face where an edge has no face
 /// beyond it in the skin, or the two images reach the faces beyond at places apart.
 ///
 /// # Cost
-/// One point problem; a second one where the three distances have no point from the first of the two edges.
+/// One point problem; a second one where the three distances have no point from the first of the two edges. Where an
+/// image does not reach the face beyond, a walk along the edge or the continuation of its curve in addition.
 fn corner_point(
     node: &Node<'_>,
     gaps: &Gaps,
     corner: &Corner<'_>,
-    kinds: &BTreeMap<EdgeId, EdgeKind>,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
-    places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
+    known: KnownEdges<'_>,
 ) -> Option<CornerPoint> {
+    let KnownEdges { kinds, places, grown } = known;
     let none = BTreeSet::new();
     // The vertex the lane that arrives ends at: one of the node.
     let vertex = corner.into.end_vertex()?;
@@ -2702,7 +2802,7 @@ fn corner_point(
     let own = &moving[index[&corner.face]];
     let here = lanes[0].pcurve().eval(at_vertex(0));
     let of = |lane: LaneRef<'_>| &moving[index[&lane.face().id()]];
-    // The image of the edge of `lane` on the image of its face.
+    // The image of the edge of `lane` on the image of its face, by the curves the edge has.
     let image_of = |lane: LaneRef<'_>| LiftedCurve {
         carrier: Carrier {
             surface: &of(lane).surface,
@@ -2710,24 +2810,75 @@ fn corner_point(
         },
         lift: of(lane).signed,
     };
-    // When the moved boundary crosses a gap, it can cut an Edge whose tangent at the old end
-    // is parallel to the cutting plane. If the solve from that end fails, walk from it to the
-    // first meeting on the surviving Edge. Only a change of image can introduce such a cut.
+    // The place where the image of the edge of `lane` on the image of its face reaches the distance `side`, from its
+    // end `end`; with its foot on the base surface of the face of the lane, and the curves of the edge where they had
+    // to grow across the end of their data to reach it. With `walks`, where the solve from that end fails, the place is
+    // the first of the edge itself on the walk from that end to the other.
+    let image_reaches = |lane: LaneRef<'_>, end: usize, side: AtDistance<'_>, walks: bool| {
+        let edge = lane.edge();
+        let own = Reaching {
+            edge,
+            grown: grown.get(&edge.id()),
+        };
+        let image_along = |along: &Reaching<'_, '_>| LiftedCurve {
+            carrier: Carrier {
+                surface: &of(lane).surface,
+                pcurve: of(lane).carry.pcurve(along.pcurve(lane)),
+            },
+            lift: of(lane).signed,
+        };
+        let [from, to] = [[edge.t0(), edge.t1()], [edge.t1(), edge.t0()]][end];
+        let image = image_along(&own);
+        let direct = image.reaching(side, from).ok().or_else(|| {
+            walks
+                .then(|| image.first_reaching(side, (from, to), pm_numerics::CORRECTOR_TARGET))?
+                .ok()?
+        });
+        let foot = |along: &Reaching<'_, '_>, t: f64| of(lane).carry.point(along.pcurve(lane).eval(t));
+        if let Some(found) = direct {
+            return Some((found, foot(&own, found.t), None));
+        }
+        let missed = image.miss(side, from).ok()?.abs();
+        if classify(missed, LINEAR_RESOLUTION) != Comparison::Greater {
+            return None;
+        }
+        let (curves, (found, at)) = grown_until(edge, end, missed, own.grown, |curves| {
+            let along = Reaching {
+                edge,
+                grown: Some(curves),
+            };
+            let found = image_along(&along).reaching(side, from).ok()?;
+            Some((found, foot(&along, found.t)))
+        })?;
+        Some((found, at, Some((edge.id(), curves))))
+    };
+    // Whether the offset of the face of `other` cuts the end of the image of lane k off: the face of the corner lies
+    // before the face of `other` at a concave edge between the two and behind it at a convex one, and the image of the
+    // vertex lies on the other side of the offset. The image of the edge then enters the kept side further along the
+    // edge, also where it leaves the vertex along the offset (the edge tangent to the arc the other face stands on).
+    let cut_off = |k: usize, other: LaneRef<'_>, side: AtDistance<'_>| {
+        let shared = lanes[1 - k].edge();
+        if across_gap || other.edge().id() != shared.id() {
+            return false;
+        }
+        let miss = image_of(lanes[k])
+            .miss(side, at_vertex(k))
+            .map(|miss| miss * facing_sign(other.face()));
+        let before = miss.map_or(Comparison::Within, |miss| classify(miss, LINEAR_RESOLUTION));
+        match shared.convexity(at_vertex(1 - k)) {
+            Convexity::Concave(_) => before == Comparison::Less,
+            Convexity::Convex(_) => before == Comparison::Greater,
+            Convexity::Smooth => false,
+        }
+    };
+    // Where the solve from the end of the image fails, the meeting lies on the surviving edge if the offset beyond cuts
+    // the end off. The moved boundary across a gap can also cut an edge whose tangent at the old end is parallel to the
+    // cutting plane; only a change of image can introduce such a cut.
     let reaches = |k: usize, other: LaneRef<'_>, at: f64| {
         let target = of(other);
         let side = target.side_at(other.pcurve().eval(at));
-        let image = image_of(lanes[k]);
-        let from = at_vertex(k);
-        image.reaching(side, from).ok().or_else(|| {
-            if !across_gap || (own.identity && target.identity) {
-                return None;
-            }
-            let edge = lanes[k].edge();
-            let to = [edge.t1(), edge.t0()][ends[k]];
-            image
-                .first_reaching(side, (from, to), pm_numerics::CORRECTOR_TARGET)
-                .ok()?
-        })
+        let walks = (across_gap && !(own.identity && target.identity)) || cut_off(k, other, side);
+        image_reaches(lanes[k], ends[k], side, walks)
     };
     // The foot on the base surface of the face of `lane` of the place `t` of its edge.
     let foot = |lane: LaneRef<'_>, t: f64| of(lane).carry.point(lane.pcurve().eval(t));
@@ -2796,6 +2947,7 @@ fn corner_point(
                     position,
                     at: [Some(t), Some(s)],
                     feet,
+                    grown: Vec::new(),
                 });
             }
             let reach = |k: usize| {
@@ -2810,7 +2962,8 @@ fn corner_point(
                 let found = reaches(k, other, at_other)?;
                 Some((found, other.face().id()))
             };
-            let ((first, beyond_out), (second, beyond_into)) = (reach(0)?, reach(1)?);
+            let ((first, first_foot, first_grown), beyond_out) = reach(0)?;
+            let ((second, _, second_grown), beyond_into) = reach(1)?;
             if !first.position.coincides(second.position, node.tolerance()) {
                 return None;
             }
@@ -2818,33 +2971,35 @@ fn corner_point(
                 position: first.position,
                 at: [Some(first.t), Some(second.t)],
                 feet: vec![
-                    (corner.face, foot(lanes[0], first.t)),
+                    (corner.face, first_foot),
                     (beyond_out, first.foot),
                     (beyond_into, second.foot),
                 ],
+                grown: first_grown.into_iter().chain(second_grown).collect(),
             })
         }
         (None, None) => Some(CornerPoint {
             position: own.image_of(here),
             at: [Some(at_vertex(0)), Some(at_vertex(1))],
             feet: vec![(corner.face, own.carry.point(here))],
+            grown: Vec::new(),
         }),
         (None, Some((other, at_other))) | (Some((other, at_other)), None) => {
             let kept = usize::from(beyond(0).is_some());
-            let joins = lanes_of_new_edge(lanes[kept].edge(), index, gaps).len() == FACES_OF_A_JOIN;
+            // The image of a step on the face lies on it alone: where it ends asks nothing of the face past the step.
+            let joins = kinds[&keys[kept].0.edge()] != EdgeKind::Step
+                && lanes_of_new_edge(lanes[kept].edge(), index, gaps).len() == FACES_OF_A_JOIN;
             if joins && apart_along_step([lane_beyond(lanes[kept], index, gaps).face().id(), other.face().id()]) {
                 return None;
             }
-            let found = reaches(kept, other, at_other)?;
+            let (found, own_foot, grown) = reaches(kept, other, at_other)?;
             let mut at = [None, None];
             at[kept] = Some(found.t);
             Some(CornerPoint {
                 position: found.position,
                 at,
-                feet: vec![
-                    (corner.face, foot(lanes[kept], found.t)),
-                    (other.face().id(), found.foot),
-                ],
+                feet: vec![(corner.face, own_foot), (other.face().id(), found.foot)],
+                grown: grown.into_iter().collect(),
             })
         }
         (Some((first, at_first)), Some((second, at_second))) => {
@@ -2874,6 +3029,7 @@ fn corner_point(
                     position: found.position,
                     at: [None, None],
                     feet: vec![(faces[0], found.feet[0]), (faces[1], found.feet[1])],
+                    grown: Vec::new(),
                 });
             }
             if apart_along_step([faces[1], faces[2]]) {
@@ -2913,14 +3069,16 @@ fn corner_point(
                                 (faces[j], found.feet[1]),
                                 (faces[k], found.feet[2]),
                             ],
+                            grown: Vec::new(),
                         });
                     }
                     EdgeKind::Image => {
-                        let found = image_of(lane).reaching(sides[k], t).ok()?;
+                        let (found, own_foot, grown) = image_reaches(lane, end, sides[k], false)?;
                         return Some(CornerPoint {
                             position: found.position,
                             at: [None, None],
-                            feet: vec![(faces[i], foot(lane, found.t)), (faces[k], found.foot)],
+                            feet: vec![(faces[i], own_foot), (faces[k], found.foot)],
+                            grown: grown.into_iter().collect(),
                         });
                     }
                     EdgeKind::Step | EdgeKind::Slide(_) => {}
@@ -2950,6 +3108,7 @@ fn corner_point(
                         (faces[1], found.feet[1]),
                         (faces[2], found.feet[2]),
                     ],
+                    grown: Vec::new(),
                 })
             })
         }
@@ -3216,7 +3375,8 @@ fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec
     }
 }
 
-/// The new geometry of `edge` ([`EdgePlan`]) by what it is (`kind`): its image for an edge of one face of the skin or
+/// The new geometry of the edge of `along` ([`EdgePlan`]) by what it is (`kind`): its image, of the curves `along`
+/// gives, for an edge of one face of the skin or
 /// between two faces whose images of it agree; for a step its image on the offset of each of its faces; for a sharp
 /// one the branch of the intersection of the offsets of its two faces through the points of it that are known,
 /// `places` ([`beside`], [`drawn_beside`]): beside the edge, and for the edge a face of two edges draws its edges into
@@ -3242,7 +3402,7 @@ fn kept_direction(old: Vec3, before: [Vec3; 2], images: [Vec3; 2]) -> Option<Vec
 /// or their intersection there fails or does not run through that place within the zone of their crossing; where the
 /// branch of a ring does not close.
 fn edge_plan(
-    edge: EdgeRef<'_>,
+    along: Reaching<'_, '_>,
     lanes: &[LaneRef<'_>],
     kind: EdgeKind,
     index: &BTreeMap<FaceId, usize>,
@@ -3254,9 +3414,10 @@ fn edge_plan(
         !ring || kind == EdgeKind::Sharp,
         "the ring of a met pair lies where the images of its faces cut"
     );
+    let edge = along.edge;
     let plan_of = |face: FaceId| &faces[index[&face]].1;
     let range = (edge.t0(), edge.t1());
-    let moved = |lane: &LaneRef<'_>| plan_of(lane.face().id()).carried(lane.pcurve());
+    let moved = |lane: &LaneRef<'_>| plan_of(lane.face().id()).carried(along.pcurve(*lane));
     match kind {
         // A step: the offsets lie apart along the edge, each with an image of it.
         EdgeKind::Step => {
@@ -3265,7 +3426,7 @@ fn edge_plan(
                 .map(|lane| {
                     let plan = plan_of(lane.face().id());
                     let on_offset = moved(lane);
-                    let (curve, deviation) = image(edge.curve(), range, lane.face().surface(), plan, &on_offset);
+                    let (curve, deviation) = image(along.curve(), range, lane.face().surface(), plan, &on_offset);
                     let deviation = larger_tolerance(deviation, plan.deviation);
                     let image = EdgePlan {
                         curve,
@@ -3295,7 +3456,7 @@ fn edge_plan(
             };
             let plan = plan_of(first.face().id());
             let on_offset = moved(&first);
-            let (curve, mut deviation) = image(edge.curve(), range, first.face().surface(), plan, &on_offset);
+            let (curve, mut deviation) = image(along.curve(), range, first.face().surface(), plan, &on_offset);
             let mut on = Vec::with_capacity(lanes.len());
             for lane in lanes {
                 let there = plan_of(lane.face().id());
@@ -3989,7 +4150,7 @@ fn one_image(node: &Node<'_>, mut images: impl Iterator<Item = Vec3>) -> Option<
 /// the images under its Faces agree within the linear resolution or share a free crease end
 /// ([`one_image`], [`free_crease_end`]); otherwise,
 /// and at a node of several vertices, per corner of a face the point it ends at ([`corner_point`], with the points of
-/// the sharp edges beside their ends, `places`). Where the corners end at different points around a closed fan without
+/// what is known of the edges, `known`). Where the corners end at different points around a closed fan without
 /// a step, or one of them has no point, also the points every three faces of the fan meet in; around an annulus
 /// without a step the points where the edge at each corner of a cycle meets each face of the other cycle
 /// ([`split::triples`]). At a node of several vertices a point sought around the node counts only within the reach of
@@ -4005,9 +4166,9 @@ fn vertex_points<'w>(
     gaps: &Gaps,
     index: &BTreeMap<FaceId, usize>,
     moving: &[Moving],
-    kinds: &BTreeMap<EdgeId, EdgeKind>,
-    places: &BTreeMap<EdgeId, Vec<Option<Beside>>>,
+    known: KnownEdges<'_>,
 ) -> VertexPoints<'w> {
+    let KnownEdges { kinds, places, .. } = known;
     let corners = corners_at(node, index, gaps);
     let images = corner_images(&corners, index, moving);
     let reach = images.iter().fold(0.0, |most, (_, moves)| lever(most, *moves));
@@ -4100,9 +4261,7 @@ fn vertex_points<'w>(
     };
     let points: Vec<Option<CornerPoint>> = corners
         .iter()
-        .map(|corner| {
-            corner_point(node, gaps, corner, kinds, index, moving, places).filter(|found| reached(&found.feet))
-        })
+        .map(|corner| corner_point(node, gaps, corner, index, moving, known).filter(|found| reached(&found.feet)))
         .collect();
     let at_step = corners.iter().any(|corner| {
         [corner.into, corner.out]
@@ -5316,7 +5475,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
         }
         let (kinds, steps) = edge_kinds(world, &edge_ids, &index, &moving, gaps);
         // 1. The points: beside the places of the sharp edges, and where the corners at the vertices end.
-        let (needed, places, drawn_places, vertex_points_of) =
+        let (needed, places, drawn_places, grown, vertex_points_of) =
             Trace::span(Span::SkinPoints, Module::Operations, || {
                 let mut needed: Vec<Needed> = moving.iter().map(Needed::of).collect();
                 let mut places: BTreeMap<EdgeId, Vec<Option<Beside>>> = BTreeMap::new();
@@ -5365,8 +5524,22 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     }
                 }
                 let mut vertex_points_of = Vec::with_capacity(vertex_ids.len());
+                let mut grown: BTreeMap<EdgeId, CurveContinuation> = BTreeMap::new();
                 for &id in &vertex_ids {
-                    let at = vertex_points(&gaps.node(world, id), gaps, &index, &moving, &kinds, &places);
+                    let known = KnownEdges {
+                        kinds: &kinds,
+                        places: &places,
+                        grown: &grown,
+                    };
+                    let mut at = vertex_points(&gaps.node(world, id), gaps, &index, &moving, known);
+                    // The curves an edge grew at this vertex are those it has from here on: at its other end they grow
+                    // further, or hold what is asked there. Two corners that grew it at one end took the same curves
+                    // to a different reach; the farther holds the points of both.
+                    for (edge, curves) in at.points.iter_mut().flatten().flat_map(|found| found.grown.drain(..)) {
+                        if grown.get(&edge).is_none_or(|held| reaches_farther(&curves, held)) {
+                            grown.insert(edge, curves);
+                        }
+                    }
                     for &(face, uv) in at.points.iter().flatten().flat_map(|found| &found.feet) {
                         needed[index[&face]].hold(uv);
                     }
@@ -5380,7 +5553,7 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                     }
                     vertex_points_of.push((id, at));
                 }
-                (needed, places, drawn_places, vertex_points_of)
+                (needed, places, drawn_places, grown, vertex_points_of)
             });
         // Two vertices whose images have no point near them have met and are gone: their edges close to rings.
         let by_node: BTreeMap<VertexId, &VertexPoints<'_>> =
@@ -5434,7 +5607,11 @@ fn planned_around(world: &World, faces: &[FaceId], images: &[FaceImage], gaps: &
                 // gap. A ring of a met pair fails as the pair, and is empty where the images of its faces do not meet
                 // beside it.
                 let ring = gaps.rings_anew(edge);
-                let planned = match edge_plan(edge, &lanes, kinds[&id], &index, &face_plans, [beside, drawn], ring) {
+                let along = Reaching {
+                    edge,
+                    grown: grown.get(&id),
+                };
+                let planned = match edge_plan(along, &lanes, kinds[&id], &index, &face_plans, [beside, drawn], ring) {
                     Ok(planned) => planned,
                     Err(_) if is_image_crease(id) => {
                         cut.insert(id);
@@ -6367,7 +6544,9 @@ pub(crate) fn offset_faces(
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Vec<Skin>, SkinError> {
     let mut plans = Vec::new();
-    for piece in connected(world, faces) {
+    let lost = lost_at_rim(world, faces, distance);
+    let kept: Vec<FaceId> = faces.iter().copied().filter(|face| !lost.contains(face)).collect();
+    for piece in connected(world, &kept) {
         let plan = planned(world, &piece, &vec![FaceImage::offset(distance); piece.len()])?;
         // A sheet of no face is none: where every face vanishes, the first gap is the failure.
         if let Some(why) = plan.nothing_left() {
@@ -6381,6 +6560,105 @@ pub(crate) fn offset_faces(
         .collect();
     faces_hold(world, skins.iter())?;
     Ok(skins)
+}
+
+/// The faces among `faces`, offset by one distance `distance` as sheets, that keep no region on their offset and leave
+/// no gap in it, because they lie at its rim: their neighbours keep the images of the edges they shared, which are the
+/// rim of the offset there. The faces turned inside out everywhere by the distance
+/// ([`FaceImage::inverts`]) are taken by their connected pieces ([`connected`]), and a piece goes
+/// where each of these holds:
+///
+/// | Condition | Otherwise |
+/// |---|---|
+/// | an edge of the piece lies at the rim of the faces: it has one face among them | the piece is a gap inside the sheet, which the faces around it close ([`gap`]) |
+/// | every edge between the piece and a face that stays keeps its image on that face ([`EdgeKind::Image`]: the two are tangent along it) | the face that stays would end where its offset meets that of the piece, and there is none |
+/// | those edges are one run, at each vertex of which the faces that stay are joined by edges of their own ([`one_run`]) | faces on different sides of the piece would have to meet across it |
+///
+/// The offset of the faces is then that of the others alone. Where nothing of a connected piece of `faces` would stay,
+/// none of its faces is returned: the offset fails with the first of them.
+///
+/// # Preconditions
+/// The faces are named once each.
+///
+/// # Cost
+/// O(1) per face where none is turned inside out. Otherwise the image of every face and O(lanes of the faces).
+fn lost_at_rim(world: &World, faces: &[FaceId], distance: f64) -> BTreeSet<FaceId> {
+    let image = FaceImage::offset(distance);
+    let inverted: Vec<FaceId> = faces
+        .iter()
+        .copied()
+        .filter(|&face| image.inverts(world.face(face)))
+        .collect();
+    let mut lost = BTreeSet::new();
+    if inverted.is_empty() {
+        return lost;
+    }
+    let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
+    let moving: Vec<Moving> = faces.iter().map(|&f| Moving::of(world.face(f), &image)).collect();
+    for piece in connected(world, &inverted) {
+        let edges: BTreeSet<EdgeId> = piece
+            .iter()
+            .flat_map(|&face| world.face(face).edges().map(|edge| edge.id()))
+            .collect();
+        let at_rim = |edge: &EdgeId| lanes_in(world.edge(*edge), &index).len() == 1;
+        // The lanes of the faces that stay on the edges they share with the piece.
+        let shared: Vec<LaneRef<'_>> = edges
+            .iter()
+            .flat_map(|&edge| lanes_in(world.edge(edge), &index))
+            .filter(|lane| !piece.contains(&lane.face().id()))
+            .collect();
+        let stays = |edge: EdgeRef<'_>| kind_along(edge, &index, &moving) == Some(EdgeKind::Image);
+        if edges.iter().any(at_rim)
+            && !shared.is_empty()
+            && shared.iter().all(|lane| stays(lane.edge()))
+            && one_run(&shared, &index, &piece)
+        {
+            lost.extend(piece);
+        }
+    }
+    lost
+}
+
+/// Whether the lanes `shared` of faces beside the faces `piece` lie on one run of edges, along which their faces are
+/// one side: two of them that end at one vertex are joined there where their faces are one face, or are joined over
+/// edges at the vertex between faces of the skin (`index` by their IDs) outside `piece`.
+///
+/// # Preconditions
+/// At least one lane; none of them is of a face of `piece`.
+///
+/// # Cost
+/// O(lanes² + lanes · edges at their vertices).
+fn one_run(shared: &[LaneRef<'_>], index: &BTreeMap<FaceId, usize>, piece: &[FaceId]) -> bool {
+    let mut runs = DisjointSets::new(shared.len());
+    let mut vertices: Vec<VertexRef<'_>> = shared.iter().flat_map(|lane| lane.edge().vertices()).collect();
+    vertices.sort_unstable_by_key(|vertex| vertex.id());
+    vertices.dedup_by_key(|vertex| vertex.id());
+    for vertex in vertices {
+        let mut sides = DisjointSets::new(index.len());
+        for edge in vertex.edges() {
+            let mut beside = lanes_in(edge, index)
+                .into_iter()
+                .map(|lane| lane.face().id())
+                .filter(|face| !piece.contains(face));
+            if let Some(first) = beside.next() {
+                for other in beside {
+                    sides.union(index[&first], index[&other]);
+                }
+            }
+        }
+        let here: Vec<usize> = (0..shared.len())
+            .filter(|&k| shared[k].edge().vertices().any(|v| v.id() == vertex.id()))
+            .collect();
+        for (at, &a) in here.iter().enumerate() {
+            for &b in &here[at + 1..] {
+                let [fa, fb] = [a, b].map(|k| index[&shared[k].face().id()]);
+                if sides.find(fa) == sides.find(fb) {
+                    runs.union(a, b);
+                }
+            }
+        }
+    }
+    runs.groups().len() == 1
 }
 
 /// The first of the faces given in `images`, each with its image, whose image folds over itself
@@ -7365,7 +7643,8 @@ mod tests {
                 )
             })
             .collect();
-        let planned = edge_plan(edge, &lanes, EdgeKind::Image, &index, &plans, [&[], &[]], false);
+        let along = Reaching { edge, grown: None };
+        let planned = edge_plan(along, &lanes, EdgeKind::Image, &index, &plans, [&[], &[]], false);
         match planned {
             Ok(planned) => {
                 let tol = planned.iter().fold(0.0, |most, (_, plan)| {

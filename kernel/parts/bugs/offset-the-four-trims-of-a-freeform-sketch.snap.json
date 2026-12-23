@@ -12,22 +12,22 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 497480.98344430525,
-      "area": 57159.17841951599,
+      "volume": 497480.98344308994,
+      "area": 57159.17841951206,
       "centroid": [
-        -1.9219353290279932,
-        -5.157442267164576,
-        11.255749697206785
+        -1.921935328988717,
+        -5.157442267194575,
+        11.255749697409378
       ],
       "min": [
-        -957.6573447802574,
-        -255.46552736856523,
-        -268.1333920234036
+        -957.6573447802201,
+        -255.4655273685338,
+        -268.1333920233955
       ],
       "max": [
-        844.2638653504885,
-        285.7745065892072,
-        231.88312772665125
+        844.2638653504508,
+        285.77450658917985,
+        231.88312772664193
       ],
       "faceNames": [
         "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)",
@@ -67,30 +67,30 @@
     {
       "feature": "Thicken 1",
       "counters": {
-        "CurveEvaluations": 2204,
+        "CurveEvaluations": 2612,
         "LeafCopies": 7,
-        "NewtonSolves": 142,
-        "NewtonSteps": 12,
-        "Projections": 334,
+        "NewtonSolves": 158,
+        "NewtonSteps": 20,
+        "Projections": 338,
         "QuadratureIntervals": 28,
-        "SurfaceEvaluations": 3954
+        "SurfaceEvaluations": 6923
       }
     },
     {
       "feature": "MoveFace 1",
       "counters": {
-        "Classifications": 13,
-        "CurveEvaluations": 44692,
+        "Classifications": 12,
+        "CurveEvaluations": 41446,
         "IsolationParts": 3038,
         "LeafCopies": 46,
         "MarchingSteps": 286,
-        "NewtonSolves": 3168,
-        "NewtonSteps": 5707,
+        "NewtonSolves": 3231,
+        "NewtonSteps": 5763,
         "NotConverged": 342,
-        "Projections": 405,
-        "QuadratureIntervals": 222,
+        "Projections": 409,
+        "QuadratureIntervals": 214,
         "RootSteps": 266,
-        "SurfaceEvaluations": 127229,
+        "SurfaceEvaluations": 122938,
         "SurfaceIntersections": 8
       }
     },
@@ -98,35 +98,35 @@
       "feature": "MoveFace 3",
       "counters": {
         "Classifications": 23,
-        "CurveEvaluations": 103700,
+        "CurveEvaluations": 71562,
         "IsolationParts": 2834,
         "LeafCopies": 46,
-        "MarchingSteps": 386,
-        "NewtonSolves": 3834,
-        "NewtonSteps": 6015,
-        "NotConverged": 239,
-        "Projections": 2270,
-        "QuadratureIntervals": 501,
-        "RootSteps": 456,
-        "SurfaceEvaluations": 213172,
+        "MarchingSteps": 389,
+        "NewtonSolves": 3751,
+        "NewtonSteps": 6201,
+        "NotConverged": 261,
+        "Projections": 1995,
+        "QuadratureIntervals": 528,
+        "RootSteps": 453,
+        "SurfaceEvaluations": 167013,
         "SurfaceIntersections": 10
       }
     },
     {
       "feature": "MoveFace 4",
       "counters": {
-        "Classifications": 51,
-        "CurveEvaluations": 44854,
+        "Classifications": 49,
+        "CurveEvaluations": 48791,
         "IsolationParts": 1672,
         "LeafCopies": 46,
-        "MarchingSteps": 231,
-        "NewtonSolves": 2507,
-        "NewtonSteps": 3620,
-        "NotConverged": 103,
-        "Projections": 1987,
-        "QuadratureIntervals": 597,
-        "RootSteps": 346,
-        "SurfaceEvaluations": 170379,
+        "MarchingSteps": 228,
+        "NewtonSolves": 2423,
+        "NewtonSteps": 3464,
+        "NotConverged": 84,
+        "Projections": 1867,
+        "QuadratureIntervals": 577,
+        "RootSteps": 343,
+        "SurfaceEvaluations": 150325,
         "SurfaceIntersections": 8
       }
     },
@@ -136,9 +136,9 @@
         "Classifications": 2,
         "CurveEvaluations": 1815,
         "Fits": 20,
-        "FlatteningSteps": 10,
+        "FlatteningSteps": 6,
         "LeafCopies": 4,
-        "MatrixRounds": 13149,
+        "MatrixRounds": 11221,
         "NewtonSolves": 171,
         "NewtonSteps": 240,
         "Projections": 382,

@@ -1,0 +1,17 @@
+# Checked by hand: the error. Counts, volume, area and centroid are those of the body before the feature.
+description = "A groove rounded by 0.3 beside a boss: the sewing took the plane and the round of the far side for lost and left the body open. They lie far behind the corner the round fills."
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 32
+edges = 71
+vertices = 42
+genus = 1
+volume = 4928.967733308831
+area = 2751.9280389834234
+centroid = [0.06584259941334775, 0.0732517873082801, 9.086061202895444]

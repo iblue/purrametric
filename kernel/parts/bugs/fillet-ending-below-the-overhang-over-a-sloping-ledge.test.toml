@@ -1,0 +1,15 @@
+# Checked by hand: the round takes a prism along the edge of the area a = (1 − π/4) · 2², whose centroid lies 0.446727
+# from both faces. It runs from z = 0 to the end face z = 14 − y · tan 12°, so it takes away a · (14 − 0.446727 · tan
+# 12°) = 11.936191 mm³, to 10⁻¹¹ mm³ what the kernel measures.
+description = "The upright edge of a block ends at the tip of a sloping ledge, under an overhang. The contact on the one side stays on its face, that on the other leaves across the rim of the ledge, which falls away from the tip. The round ends in a flat face through that rim, below the ledge."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 25
+vertices = 16
+genus = 0
+volume = 13106.928100712512
+area = 3576.946234678708
+centroid = [12.457189506704955, 12.226852145112952, 11.626212135722552]

@@ -953,9 +953,10 @@ const MOST_REGIONS_AT_THE_SIDE: usize = 4;
 /// the surface of the round continues beyond that side without a fold: a ribbon about the crest along the side lies
 /// half on the continuation. Its band is decided over ribbons that reach onto it. Where the side stays within the
 /// tolerance of the cylinder and crosses it four times on the way, the touch along it is decided by its crest: one long
-/// touch and a short one about each of two crossings; where the least gap crosses zero, a branch crosses the strip; a
-/// crossing of two branches that the surfaces only come near (the least gap stays 0.75 tolerances above zero) and a
-/// branch whose end at the crest is not reached are undecided regions, at the side.
+/// touch and a short one about one crossing, while about another the side only touches at a point; where the least gap
+/// crosses zero, a branch crosses the strip; a crossing of two branches that the surfaces only come near (the least gap
+/// stays 0.75 tolerances above zero) and a branch whose end at the crest is not reached are undecided regions, at the
+/// side.
 #[test]
 fn a_touch_along_a_side_of_a_round_that_continues_is_decided_with_the_undecided_regions_at_its_rim() {
     let (a, b, region, hints, tol) = within_the_knots(pair_00459992());
@@ -992,8 +993,18 @@ fn a_touch_along_a_side_of_a_round_that_continues_is_decided_with_the_undecided_
     assert_eq!(long.len(), 1, "the long touch along the side, once: {places:?}");
     assert_eq!(
         touches.len(),
-        3,
-        "one long touch and one about each of two crossings: {places:?}"
+        2,
+        "one long touch and a short one about one of the crossings: {places:?}"
+    );
+    let at_the_side = |place: f64| {
+        let near = |p: &&crate::IntersectionPoint| (p.uv_b.x - place).abs() < 1e-4 && p.uv_b.y < REGION_AT_THE_SIDE;
+        x.points.iter().filter(near).count()
+    };
+    assert_eq!(
+        at_the_side(0.0133),
+        1,
+        "the other crossing, whose touch is a point: {:?}",
+        x.points
     );
     assert_eq!(x.branches.len() - touches.len(), 10, "the branches across the strip");
 }

@@ -7865,8 +7865,11 @@ impl<'s> Search<'s> {
     /// end there as they are, without the zone of touch of their guide (see [`split_at`]).
     ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if the crossing has no four half directions, a seed beside it is not found,
-    /// or a half of a branch that passes it, traced from its seed, does not end there; the errors of tracing.
+    /// [`IntersectionError::NotConverged`] if the crossing has no four half directions, the surfaces stay within the
+    /// tolerance of each other by their second order across the region every way (they touch there to a higher order,
+    /// e.g. two copies of a surface that meet where both leave one plane with no curvature: the signs of Q are those
+    /// of rounding, and its half directions are none of the surfaces), a seed beside it is not found, or a half of a
+    /// branch that passes it, traced from its seed, does not end there; the errors of tracing.
     fn crossing(
         &self,
         c: &Candidate,
@@ -7878,7 +7881,8 @@ impl<'s> Search<'s> {
     ) -> Result<Resolved, IntersectionError> {
         // The directions and reach use the regular chart, even when the common end is a pole.
         let halves = self.crossing_directions(&c.point);
-        if halves.is_empty() {
+        let (_, steepest) = self.separation(&c.point);
+        if halves.is_empty() || self.flat_across(steepest) {
             return Err(IntersectionError::NotConverged(p.position));
         }
         let at = CrossingAt {
@@ -14250,6 +14254,65 @@ mod tests {
             search.settled(Err(IntersectionError::NotConverged(at))),
             Err(IntersectionError::NotConverged(p)) if p == at
         ));
+    }
+
+    /// The sheet z = s³ over x and y in [−1, 1] with s = x, or s = y if `along_y`.
+    fn cubic_sheet(along_y: bool) -> Surface {
+        let cubic = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let linear = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots");
+        // The Bernstein coefficients of s³ over [−1, 1].
+        let cube = [-1.0, 1.0, -1.0, 1.0];
+        let mut points = Vec::new();
+        for (i, z) in cube.into_iter().enumerate() {
+            for t in [-1.0, 1.0] {
+                let s = -1.0 + 2.0 * i as f64 / 3.0;
+                points.push(if along_y {
+                    Vec3::new(t, s, z)
+                } else {
+                    Vec3::new(s, t, z)
+                });
+            }
+        }
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(Arc::new(cubic), Arc::new(linear), points, Vec::new()).expect("regular"),
+        ))
+    }
+
+    #[test]
+    fn a_touch_of_third_order_is_no_crossing_of_two_branches() {
+        // z = x³ and z = y³ touch the plane z = 0 at the origin without curvature and meet in the one curve x = y
+        // through it: x³ − y³ = (x − y)(x² + xy + y²). A billionth beside the origin, on that curve, Q has the
+        // eigenvalues ±6·10⁻⁹: indefinite, but its zones reach 40 far, beyond the region of 2 by 2, so that it tells
+        // no direction in which a branch leaves.
+        const BESIDE: f64 = 1e-9;
+        let (a, b) = (cubic_sheet(false), cubic_sheet(true));
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let region = SearchRegion {
+            uv_a: unit,
+            uv_b: unit,
+            space: Box3::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0)),
+        };
+        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("a search");
+        let at = |s: f64| {
+            let uv = Vec2::new(0.5 + s / 2.0, 0.5 + s / 2.0);
+            GuidePoint {
+                position: a.eval(uv.x, uv.y),
+                uv_a: uv,
+                uv_b: uv,
+            }
+        };
+        let crossing_at = |p: GuidePoint| {
+            let candidate = Candidate {
+                point: p,
+                ends: Vec::new(),
+            };
+            search.crossing(&candidate, p, search.zone_radius(&p), &[], &mut Vec::new(), 0)
+        };
+        let p = at(BESIDE);
+        let halves = search.crossing_directions(&p);
+        assert_eq!(halves.len(), 4, "Q is indefinite there: {halves:?}");
+        assert!(halves.iter().all(|&(_, length)| length > 10.0), "{halves:?}");
+        assert!(matches!(crossing_at(p), Err(IntersectionError::NotConverged(q)) if q == p.position));
     }
 
     #[test]

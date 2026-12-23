@@ -629,33 +629,99 @@ fn grown(edge: EdgeRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Gro
     });
     // The trace starts at unit speed. A joined Curve retains the parameter of the original Edge.
     let estimate = if separate { distance } else { step };
-    let mut reach = if separate { estimate } else { REACH_FIRST * estimate };
-    for _ in 0..REACH_ATTEMPTS {
-        let target = at + beyond * reach;
-        let path = match &continuation {
+    let first = if separate { 1.0 } else { REACH_FIRST };
+    let ask = |target: f64| {
+        match &continuation {
             Some(data) => edge
                 .extended_beyond(data.as_ref(), end, target, prior.as_ref())
                 .map(|result| result.joined),
             None => edge.curve().intersection_from(carriers.each_ref(), at, target),
         }
-        .map_err(|_| ends)?;
-        if let Ok(to) = reached(&path.curve, estimate) {
-            let [a, b] = path.pcurves;
-            let along = Grown {
-                curve: path.curve,
-                joined: Some([(faces[0], a), (faces[1], b)]),
-            };
-            if separate {
-                known.separate.insert(key, along);
-            } else {
-                known.along.insert(edge.id(), Rc::new(along));
-            }
-            known.to.insert(key, to);
-            return Ok(end);
+        .ok()
+    };
+    let (path, to) = asked_until(at, beyond * first * estimate, ask, |path| {
+        reached(&path.curve, estimate).ok()
+    })
+    .ok_or(ends)?;
+    let [a, b] = path.pcurves;
+    let along = Grown {
+        curve: path.curve,
+        joined: Some([(faces[0], a), (faces[1], b)]),
+    };
+    if separate {
+        known.separate.insert(key, along);
+    } else {
+        known.along.insert(edge.id(), Rc::new(along));
+    }
+    known.to.insert(key, to);
+    Ok(end)
+}
+
+/// The curves `ask` gives up to a parameter beyond `at`, asked for as far as `reached` finds its place on them, with
+/// that place: first up to `at + step`, then each time [`REACH_GROWTH`] times as far, at most [`REACH_ATTEMPTS`] times.
+/// None where `ask` gives none on the way or the last do not hold the place.
+///
+/// # Preconditions
+/// `step` is finite and not zero: its sign is the end beyond which the curves are asked for.
+///
+/// # Cost
+/// `ask` and `reached` once per attempt.
+fn asked_until<T>(
+    at: f64,
+    step: f64,
+    ask: impl Fn(f64) -> Option<CurveContinuation>,
+    reached: impl Fn(&CurveContinuation) -> Option<T>,
+) -> Option<(CurveContinuation, T)> {
+    let mut reach = step;
+    for _ in 0..REACH_ATTEMPTS {
+        let path = ask(at + reach)?;
+        if let Some(found) = reached(&path) {
+            return Some((path, found));
         }
         reach *= REACH_GROWTH;
     }
-    Err(ends)
+    None
+}
+
+/// The curve of `edge` with the curves of its lanes, grown across the end of its data at its end `end` (0 at t0, 1 at
+/// t1) until `reached` finds its place on them, with that place. `distance` is a length the place lies at least away
+/// from the end, in mm; `prior` holds the curves grown at the other end before, which the new ones hold as well.
+/// None where the curve does not end there with its data ([`Curve::given`]) or has no continuation
+/// ([`FaceAlgorithmsEdgeRef::continuation`]), it stands still at the end of the edge, what lies beyond is no
+/// continuation of it, or the place is not on it as far as [`REACH_ATTEMPTS`] go. The data may reach beyond the end of
+/// the edge, which can be a part of its curve; they grow from where they end.
+///
+/// # Preconditions
+/// The edge has two lanes; `distance` > 0.
+///
+/// # Cost
+/// [`FaceAlgorithmsEdgeRef::extended_beyond`] and `reached` once per attempt; the branch is traced once.
+pub(crate) fn grown_until<T>(
+    edge: EdgeRef<'_>,
+    end: usize,
+    distance: f64,
+    prior: Option<&CurveContinuation>,
+    reached: impl Fn(&CurveContinuation) -> Option<T>,
+) -> Option<(CurveContinuation, T)> {
+    let continuation = edge.continuation()?;
+    let given = prior.map_or(edge.curve(), |grown| &grown.curve).given();
+    let range = given.range?;
+    let (at, limit, ends, beyond) = [
+        (edge.t0(), given.start, range.lo(), -1.0),
+        (edge.t1(), given.end, range.hi(), 1.0),
+    ][end];
+    if limit != Some(DomainLimit::EndOfData) {
+        return None;
+    }
+    let velocity = edge.curve().derivatives(at, 1).at(1);
+    velocity.normalized()?;
+    let step = REACH_FIRST * distance / velocity.length();
+    let ask = |target: f64| {
+        edge.extended_beyond(continuation.as_ref(), end, target, prior)
+            .ok()
+            .map(|result| result.joined)
+    };
+    asked_until(ends, beyond * step, ask, reached)
 }
 
 /// The place of the chosen lane that the end of an edge lies opposite which grew from the end `end` of the lane, with

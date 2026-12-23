@@ -12,7 +12,7 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 659.9999999999999,
+      "volume": 660.0000000000002,
       "area": 472.0,
       "centroid": [
         5.5,
@@ -46,7 +46,7 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 600.0000000000005,
+      "volume": 600.0000000000002,
       "area": 440.0,
       "centroid": [
         25.0,
@@ -83,20 +83,23 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 768,
+        "CurveEvaluations": 792,
+        "CurveSurfaceIntersections": 48,
+        "Projections": 48,
         "SurfaceEvaluations": 528
       }
     },
     {
       "feature": "MoveFace 1",
       "counters": {
-        "Classifications": 3,
-        "CurveEvaluations": 1176,
+        "Classifications": 15,
+        "CurveEvaluations": 1253,
+        "CurveSurfaceIntersections": 48,
         "LeafCopies": 50,
         "NewtonSolves": 96,
         "NewtonSteps": 28,
-        "Projections": 55,
-        "SurfaceEvaluations": 1747,
+        "Projections": 103,
+        "SurfaceEvaluations": 1935,
         "SurfaceIntersections": 11
       }
     }

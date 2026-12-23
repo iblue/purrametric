@@ -15,12 +15,12 @@
       "edges": 4,
       "vertices": 0,
       "genus": 1,
-      "volume": 188495.55921538756,
-      "area": 39617.31445199829,
+      "volume": 188495.55921538753,
+      "area": 39617.31445199831,
       "centroid": [
-        -0.16746824526945175,
-        100.02243649053892,
-        1.1673259551342475e-16
+        -0.16746824526945533,
+        100.0224364905389,
+        2.6272375632772032e-15
       ],
       "min": [
         -20.000000000000007,
@@ -50,7 +50,7 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 145,
+        "CurveEvaluations": 79,
         "SurfaceEvaluations": 132
       }
     },
@@ -66,14 +66,12 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 3,
-        "CurveEvaluations": 337,
+        "CurveEvaluations": 204,
         "FaceIntersections": 1,
         "IsolationParts": 24,
         "LeafCopies": 8,
-        "NewtonSolves": 1,
-        "NewtonSteps": 2,
         "Projections": 25,
-        "RootSteps": 13,
+        "RootSteps": 25,
         "SurfaceEvaluations": 68,
         "SurfaceIntersections": 1
       }
@@ -89,30 +87,28 @@
       "counters": {
         "CandidatePairs": 11,
         "Classifications": 29,
-        "CurveEvaluations": 939,
-        "CurveSurfaceIntersections": 5,
-        "FaceIntersections": 3,
+        "CurveEvaluations": 619,
+        "CurveSurfaceIntersections": 9,
+        "FaceIntersections": 4,
         "IsolationParts": 42,
         "LeafCopies": 8,
-        "NewtonSolves": 15,
-        "NewtonSteps": 28,
         "Projections": 155,
-        "RootSteps": 26,
-        "SurfaceEvaluations": 184,
-        "SurfaceIntersections": 3
+        "RootSteps": 111,
+        "SurfaceEvaluations": 186,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 162,
+        "CurveEvaluations": 109,
         "Fits": 2,
         "MatrixRounds": 248,
         "NewtonSolves": 1,
         "NewtonSteps": 1,
         "Projections": 13,
-        "SurfaceEvaluations": 2018
+        "SurfaceEvaluations": 2019
       }
     }
   ]

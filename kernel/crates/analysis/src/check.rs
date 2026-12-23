@@ -1,7 +1,7 @@
 //! The full check: the topology, the full Euler–Poincaré formula, the minimum size of edges, the range of edges on
 //! closed curves, the geometry within the tolerances and the loops of every face, which neither lie on each other nor
-//! cross, over whole bodies or repeated only for what changed since an earlier version of the world; and apart from
-//! it, for the tests, faces that fold their surface.
+//! cross, and the places where a body touches or passes through itself, over whole bodies or repeated only for what
+//! changed since an earlier version of the world; and apart from it, for the tests, faces that fold their surface.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -9,7 +9,7 @@ use std::f64::consts::FRAC_PI_2;
 
 use pm_arena::ArenaChange;
 use pm_face_algorithms::prelude::*;
-use pm_face_algorithms::{Containment, UV_CROSSING_TOL};
+use pm_face_algorithms::{Containment, SelfContact, UV_CROSSING_TOL};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Contact, CurveOverlap, DistanceCheck, IntersectionError};
 use pm_geometry::{CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
@@ -114,6 +114,10 @@ pub enum DeepCheckError {
         /// The two edges.
         edges: [EdgeId; 2],
     },
+    /// The body touches or passes through itself at a place where its topology does not join it, or whether it does is
+    /// not decided ([`FaceAlgorithmsBodyRef::self_contacts_of`]): it bounds no region of space there, or has a wall of
+    /// no thickness.
+    MeetsItself(SelfContact),
     /// The surface of a face folds over itself inside the face: S_u × S_v vanishes along a curve and turns over, so that
     /// the face covers a part of space twice with opposite normals, e.g. a blend whose ball runs along a path more
     /// tightly bent than its radius. Found by [`crate::AnalysisWorld::fold_check`], not by the full check.
@@ -156,8 +160,9 @@ fn bodies_of(world: &World, body: Option<BodyId>) -> Vec<BodyId> {
 
 /// The full check of `bodies` with the geometric checks of the objects `objects` gives: first the topology of the
 /// world, and only if it holds, the full Euler–Poincaré formula of every shell of the bodies, then the checks of the
-/// objects ([`CheckedObjects::check`]). `objects` is called only after the topology holds, so that it may follow the
-/// relations of the world.
+/// objects ([`CheckedObjects::check`]), and only if these hold as well, where the bodies meet themselves at the faces
+/// among the objects: an edge off its surface or a face without a region has no place that could be compared. `objects`
+/// is called only after the topology holds, so that it may follow the relations of the world.
 fn check_bodies(world: &World, bodies: &[BodyId], objects: impl FnOnce() -> CheckedObjects) -> Vec<DeepCheckError> {
     let topology = world.check_topology(CheckScope::Feature);
     if !topology.is_empty() {
@@ -180,7 +185,23 @@ fn check_bodies(world: &World, bodies: &[BodyId], objects: impl FnOnce() -> Chec
             }
         }
     }
-    errors.extend(objects().check(world));
+    let objects = objects();
+    errors.extend(objects.check(world));
+    if errors.is_empty() {
+        for &b in bodies {
+            let body = world.body(b);
+            let asked: Vec<FaceId> = body
+                .faces()
+                .map(|f| f.id())
+                .filter(|f| objects.faces.contains(f))
+                .collect();
+            errors.extend(
+                body.self_contacts_of(&asked)
+                    .into_iter()
+                    .map(DeepCheckError::MeetsItself),
+            );
+        }
+    }
     errors
 }
 
@@ -542,11 +563,9 @@ fn crosses(a: EdgeRef<'_>, b: EdgeRef<'_>, face: FaceId) -> Result<bool, Interse
 
 /// Whether the edges `a` and `b`, two different edges of the face `face`, run along each other in the face over the
 /// section `section`, where their curves lie on each other within `tol`: the section ends at no vertex the two edges
-/// share, and the two are at one place of the face at its start ([`at_one_place`]). Two edges that leave a vertex
-/// they share along one tangent lie within their tolerances of each other up to where their curvatures part them (the
-/// tip of a crescent): that stretch belongs to the vertex, as a touch there does. Any other stretch is one the
-/// boundary of the face runs over twice (an edge that runs back over the edge before the one it follows, past the
-/// vertex between them).
+/// share ([`FaceAlgorithmsEdgeRef::leaves_shared_vertex_along`]), and the two are at one place of the face at its start
+/// ([`at_one_place`]). Any other stretch than one from a shared vertex is one the boundary of the face runs over twice
+/// (an edge that runs back over the edge before the one it follows, past the vertex between them).
 ///
 /// # Preconditions
 /// `section` is a section of the intersection of the curve of `a` with that of `b`, in that order.
@@ -554,15 +573,7 @@ fn crosses(a: EdgeRef<'_>, b: EdgeRef<'_>, face: FaceId) -> Result<bool, Interse
 /// # Cost
 /// Two points of the curve of `a`, and [`at_one_place`].
 fn runs_along(a: EdgeRef<'_>, b: EdgeRef<'_>, section: &CurveOverlap, face: FaceId, tol: f64) -> bool {
-    let ends = [a.curve().eval(section.t0), a.curve().eval(section.t1)];
-    let at_a_shared_vertex = a
-        .vertices()
-        .filter(|vertex| b.vertices().any(|other| other.id() == vertex.id()))
-        .any(|vertex| {
-            ends.iter()
-                .any(|&end| vertex.point().coincides(end, vertex.tolerance() + tol))
-        });
-    !at_a_shared_vertex && at_one_place((a, section.t0), (b, section.s0), face, tol)
+    !a.leaves_shared_vertex_along(b, section) && at_one_place((a, section.t0), (b, section.s0), face, tol)
 }
 
 /// Whether the edges `a` at its parameter t and `b` at its parameter s, whose curves meet there in space within `tol`,

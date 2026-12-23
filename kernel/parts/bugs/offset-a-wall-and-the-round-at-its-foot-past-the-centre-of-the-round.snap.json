@@ -1,0 +1,109 @@
+{
+  "test": "bugs/offset-a-wall-and-the-round-at-its-foot-past-the-centre-of-the-round",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 8,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 52213.93602707881,
+      "area": 9124.10879127372,
+      "centroid": [
+        57.28603195451366,
+        -3.8832620878060345e-16,
+        -6.278913776758922e-16
+      ],
+      "min": [
+        0.0,
+        -20.0,
+        -20.0
+      ],
+      "max": [
+        84.5,
+        20.0,
+        20.0
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 3), Revolve 1 · Side(Sketch 1 / Line 4)))",
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 5), Revolve 1 · Side(Sketch 1 / Line 6)))",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 6)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)",
+        "Revolve 1 · Side(Sketch 1 / Line 8)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 3 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 1953.6308075613485,
+      "centroid": [
+        15.5,
+        0.0,
+        0.0
+      ],
+      "min": [
+        0.0,
+        -10.03,
+        -10.03
+      ],
+      "max": [
+        31.0,
+        10.03,
+        10.03
+      ],
+      "faceNames": [
+        "OffsetSurface 3 · Face(Revolve 1 · Side(Sketch 1 / Line 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 90,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 401,
+        "Projections": 6,
+        "SurfaceEvaluations": 396
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 20,
+        "CurveEvaluations": 414,
+        "CurveSurfaceIntersections": 2,
+        "LeafCopies": 18,
+        "Projections": 60,
+        "SurfaceEvaluations": 368
+      }
+    },
+    {
+      "feature": "OffsetSurface 3",
+      "counters": {
+        "CurveEvaluations": 148,
+        "SurfaceEvaluations": 156
+      }
+    }
+  ]
+}

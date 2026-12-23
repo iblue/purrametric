@@ -12,8 +12,8 @@
       "edges": 12,
       "vertices": 8,
       "genus": 0,
-      "volume": 999.9999999999992,
-      "area": 700.0000000000006,
+      "volume": 1000.0,
+      "area": 700.0000000000001,
       "centroid": [
         10.0,
         5.0,
@@ -46,8 +46,8 @@
       "edges": 3,
       "vertices": 0,
       "genus": 0,
-      "volume": 592.0668427791303,
-      "area": 384.94240288915466,
+      "volume": 592.0668427791305,
+      "area": 384.9424028891547,
       "centroid": [
         30.0,
         5.0,
@@ -78,12 +78,12 @@
       "edges": 15,
       "vertices": 10,
       "genus": 0,
-      "volume": 995.7079632679483,
-      "area": 690.9867228626931,
+      "volume": 995.7079632679488,
+      "area": 690.9867228626928,
       "centroid": [
         10.0,
         -65.02058985266548,
-        2.490186491630197
+        2.4901864916301966
       ],
       "min": [
         0.0,
@@ -113,8 +113,8 @@
       "edges": 3,
       "vertices": 0,
       "genus": 0,
-      "volume": 592.0668427791303,
-      "area": 384.94240288915466,
+      "volume": 592.0668427791305,
+      "area": 384.9424028891547,
       "centroid": [
         30.0,
         -65.0,
@@ -148,7 +148,9 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 336,
+        "CurveEvaluations": 396,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
         "SurfaceEvaluations": 264
       }
     },
@@ -161,7 +163,7 @@
     {
       "feature": "Extrude 2",
       "counters": {
-        "CurveEvaluations": 145,
+        "CurveEvaluations": 79,
         "SurfaceEvaluations": 132
       }
     },
@@ -169,10 +171,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 6,
-        "CurveEvaluations": 202,
-        "LeafCopies": 7,
+        "CurveEvaluations": 128,
+        "LeafCopies": 10,
         "Projections": 6,
-        "SurfaceEvaluations": 176
+        "SurfaceEvaluations": 173
       }
     },
     {
@@ -182,7 +184,9 @@
     {
       "feature": "Mirror 1",
       "counters": {
-        "CurveEvaluations": 471,
+        "CurveEvaluations": 432,
+        "CurveSurfaceIntersections": 24,
+        "Projections": 24,
         "SurfaceEvaluations": 462
       }
     },
@@ -190,13 +194,13 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 632,
-        "CurveSurfaceIntersections": 14,
+        "CurveEvaluations": 798,
+        "CurveSurfaceIntersections": 44,
         "IsolationParts": 364,
-        "LeafCopies": 13,
-        "Projections": 90,
+        "LeafCopies": 22,
+        "Projections": 116,
         "RootSteps": 8,
-        "SurfaceEvaluations": 479,
+        "SurfaceEvaluations": 494,
         "SurfaceIntersections": 2
       }
     }

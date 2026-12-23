@@ -2,9 +2,10 @@
 //!
 //! The refinement looks at every triangle the triangulation changed. A triangle that misses the quality gets a point
 //! at the middle of its side that misses the quality most; if none of its sides does, of its longest side. A side
-//! inside the face gets the point; a side of the rim is halved. A triangle that meets the quality stays, whatever
-//! its shape: the triangulation is Delaunay in the chart of the steps, which gives the triangles the best shape their
-//! points allow, and no point is put for a shape.
+//! inside the face gets the point; a side of the rim is halved. A triangle that meets the quality but is turned against
+//! the surface ([`facing`]) gets a point at the middle of its longest side as well, where that turns it back. Any other
+//! triangle that meets the quality stays, whatever its shape: the triangulation is Delaunay in the chart of the steps,
+//! which gives the triangles the best shape their points allow, and no point is put for a shape.
 //!
 //! A side of the mesh (along a pole, along the end of the surface) is halved at once; a side on a lane is halved
 //! through its edge, for every face at it: the refinement names it ([`Mesher::refine`]) and goes on with its other
@@ -21,14 +22,14 @@ use std::collections::BinaryHeap;
 use pm_geometric_algorithms::{Polygon, Sheet, Side, Triangulation, TriangulationError};
 use pm_geometry::{ParameterAxis, Surface, SurfaceEval, periods_between, representative_from};
 use pm_numerics::{
-    Box2, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, equal_exact, largest_exact, orient, total_order_key,
+    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, equal_exact, largest_exact, orient, total_order_key,
 };
 
 use super::handler::{Handler, side_error};
 use super::lattice::{Row, Rows};
 use super::lay::Lay;
 use super::rim::{Chain, RimPoint, RimSide};
-use super::{Corner, MESH_MAX_POINTS, Meshed, Patch, misses_quality, same_uv};
+use super::{Corner, MESH_MAX_POINTS, Meshed, Patch, facing, misses_quality, same_uv};
 use crate::mesh::MeshQuality;
 
 /// How near to a point of the mesh or to a side of the rim a point of a lattice may come, in distances of the points
@@ -575,7 +576,8 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
     }
 
     /// Looks at triangle `t`: where it misses the quality, its side that misses it most is halved, or its longest
-    /// side if none of its sides does.
+    /// side if none of its sides does. A triangle that meets it but is turned against the surface gets one at its
+    /// longest side where that turns it back ([`Mesher::turning_side`]).
     fn look(&mut self, t: u32) {
         let view = self.view(t);
         let halves = [0, 1, 2].map(|i| Mesher::<M, H>::has_middle(&view, i));
@@ -607,20 +609,65 @@ impl<M: Meshed, H: Handler> Mesher<M, H> {
                 self.complete = false;
                 return;
             }
-            let longest = (0..3).filter(|&i| halves[i]).max_by(|&x, &y| {
-                compare_exact(
-                    Mesher::<M, H>::length(&view, x),
-                    Mesher::<M, H>::length(&view, y),
-                    "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
-                )
-                .then(y.cmp(&x))
-            });
-            if let Some(i) = longest
+            if let Some(i) = Mesher::<M, H>::longest(&view, halves)
                 && self.halve(t, i) != Halved::Done
             {
                 self.hold(t);
             }
+            return;
         }
+        if let Some(i) = self.turning_side(&view, halves) {
+            if self.is_full() {
+                self.complete = false;
+                return;
+            }
+            // A side that cannot take its middle leaves the triangle as it is: it meets the quality.
+            if self.halve(t, i) == Halved::Asked {
+                self.hold(t);
+            }
+        }
+    }
+
+    /// The longest in space of the sides of the triangle `view` that `halves` gives a middle; empty where none has one.
+    fn longest(view: &View, halves: [bool; 3]) -> Option<usize> {
+        (0..3).filter(|&i| halves[i]).max_by(|&x, &y| {
+            compare_exact(
+                Mesher::<M, H>::length(view, x),
+                Mesher::<M, H>::length(view, y),
+                "measures of the sides of one triangle, of which the largest is chosen; a tie keeps the first",
+            )
+            .then(y.cmp(&x))
+        })
+    }
+
+    /// The longest side of the triangle `view`, of those `halves` gives a middle, where the triangle is turned against
+    /// the surface ([`facing`]) and that middle turns it back: both triangles it makes of it face as the surface does,
+    /// beyond the linear resolution, and so does each it makes across the side at a side of the rim. Empty where the
+    /// triangle is not turned, and where the middle does not mend it.
+    ///
+    /// A triangle the middle turns across the side is looked at in its turn, or a flip takes it away. At a side of the
+    /// rim neither helps: on a face as narrow as the chords of its rim are high, a point between a chord and its curve
+    /// only makes folds at the chord, and those further points beside them.
+    ///
+    /// # Cost
+    /// O(1) for a triangle that is not turned; one evaluation of the surface for one that is.
+    fn turning_side(&self, view: &View, halves: [bool; 3]) -> Option<usize> {
+        if facing(&self.on, &view.corners) != Comparison::Less {
+            return None;
+        }
+        let i = Mesher::<M, H>::longest(view, halves)?;
+        let [opposite, from, to] = [i, (i + 1) % 3, (i + 2) % 3].map(|k| view.corners[k]);
+        let middle = (self.lay.to_plane(from.uv) + self.lay.to_plane(to.uv)) * 0.5;
+        let middle = Corner::at(&self.on, self.lay.to_uv(middle));
+        let faces = |corners: [Corner; 3]| facing(&self.on, &corners) == Comparison::Greater;
+        // The triangle across has the side from its corner j + 1, the end of it here, to its corner j + 2.
+        let folds_at_the_rim = self.tri.across(view.triangle, i).is_some_and(|(across, j)| {
+            let opposite = self.view(across).corners[j];
+            let at_the_rim = |side: usize| self.tri.side(across, side % 3) != Side::Interior;
+            (at_the_rim(j + 2) && !faces([opposite, to, middle]))
+                || (at_the_rim(j + 1) && !faces([opposite, middle, from]))
+        });
+        (faces([opposite, from, middle]) && faces([opposite, middle, to]) && !folds_at_the_rim).then_some(i)
     }
 
     /// Halves side `i` of triangle `t`: an inner side and a side of the mesh at its middle in the chart, at once; a

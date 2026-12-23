@@ -114,8 +114,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
-use pm_face_algorithms::FaceAlgorithmsEdgeRef;
 use pm_face_algorithms::pair_tolerance;
+use pm_face_algorithms::{FaceAlgorithmsBodyRef, FaceAlgorithmsEdgeRef};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
@@ -1566,13 +1566,45 @@ fn run_rounds(
     // that the next one takes away.
     let first = rounds[0].chains[0].edges[0];
     match crossed_rims(world, &faces) {
-        Ok(None) => Ok(BlendResult { faces }),
-        Ok(Some(crossing)) => Err(BlendError::Unclosed(crossing, None)),
-        Err((beyond, why)) => Err(BlendError::IntersectionFailed(
-            BlendCell::Blend(first),
-            SewPartner::Face(beyond),
-            why,
-        )),
+        Ok(None) => {}
+        Ok(Some(crossing)) => return Err(BlendError::Unclosed(crossing, None)),
+        Err((beyond, why)) => {
+            return Err(BlendError::IntersectionFailed(
+                BlendCell::Blend(first),
+                SewPartner::Face(beyond),
+                why,
+            ));
+        }
+    }
+    passes_through_nothing(world, body, input)?;
+    Ok(BlendResult { faces })
+}
+
+/// Checks that no Face the blend created or changed passes through another Face of the body. The sewing cuts the sheet
+/// only with what one of its curves or an Edge of the body leads to; a sheet that enters a Face inside the boundary of
+/// both, e.g. that of a cavity behind a wall thinner than the round, leaves both whole.
+///
+/// # Parameters
+/// - `input`: the World before the blend, an earlier version of `world`, whose body does not pass through itself.
+///
+/// # Errors
+/// [`BlendError::Breakthrough`] with the Face of `input` the sheet passes through; [`BlendError::NotManifold`] with a
+/// point of one of the two where the blend created both.
+///
+/// # Cost
+/// The changed Faces, and [`FaceAlgorithmsBodyRef::crossing_faces_of`] for them.
+fn passes_through_nothing(world: &World, body: BodyId, input: &World) -> Result<(), BlendError> {
+    let changed: Vec<FaceId> = world.changed_faces(input).into_iter().collect();
+    let Some((a, b)) = world.body(body).crossing_faces_of(&changed) else {
+        return Ok(());
+    };
+    match [a, b].into_iter().find(|&f| input.faces().try_get(f).is_some()) {
+        Some(face) => Err(BlendError::Breakthrough(face)),
+        None => {
+            let face = world.face(a);
+            let at = face.lanes().next().map(|lane| lane.edge().middle());
+            Err(BlendError::NotManifold(at.into_iter().collect()))
+        }
     }
 }
 

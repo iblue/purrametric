@@ -1,0 +1,8 @@
+description = "A turned body with a chamfer and a round of continuous curvature (size 0.1) at the shoulder x = 16, patterned 2 by 2 and joined. The rounds of two copies leave the plane of the shoulder along circles that cross, both without curvature there: the Surfaces touch at that point to the third order, so that their second order, which is that of rounding, names no crossing. The intersection is undecided and the Boolean refuses: no bug."
+
+# Checked by hand: along a meridian the round leaves the plane as x - 16 = c (r - r0)^3, so the two copies meet along
+# (r1 - r2) (r1^2 + r1 r2 + r2^2) = 0 with r measured from r0, one curve through the crossing of the circles.
+
+[fails]
+feature = "LinearPattern 1"
+error = "Operation.Boolean.IntersectionFailed.NotConverged"

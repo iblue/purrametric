@@ -182,3 +182,111 @@ blend.C5 | rerouted {}, lost {FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId
 blend.C6 | 14 regions, 6 kept
 blend.C7 | 6 new faces
 blend.D | check_topology: 0 errors
+ssi.no-closed-form | plane x torus R=20 r=5: no closed form applies to this position
+ssi.region | a = plane, b = torus R=20 r=5, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=15: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=15 x cylinder r=7.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=15 x torus R=12.5 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=30 x torus R=20 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=30 x cylinder r=15: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=20 r=5 x plane: no closed form applies to this position
+ssi.region | a = torus R=20 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=20 r=5 x cylinder r=5: no closed form applies to this position
+ssi.region | a = torus R=20 r=5, b = cylinder r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=20 r=5 x cylinder r=5: no closed form applies to this position
+ssi.region | a = torus R=20 r=5, b = cylinder r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | torus R=20 r=5 x torus R=25 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=15: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=15 x cylinder r=5: no closed form applies to this position
+ssi.region | a = cylinder r=15, b = cylinder r=5, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981634059368, y: -58.40417119239628 }, max: Vec2 { x: 0.7853981634568525, y: -7.161434588904212 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=15 x cylinder r=5: no closed form applies to this position
+ssi.region | a = cylinder r=15, b = cylinder r=5, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981634568523, y: -58.40417119239632 }, max: Vec2 { x: 0.7853981634059368, y: -7.161434588904238 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=15 x torus R=25 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=7.5 x torus R=10 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | plane x torus R=20 r=5: no closed form applies to this position
+ssi.region | a = plane, b = torus R=20 r=5, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=15: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=15 x cylinder r=7.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=15 x torus R=12.5 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=30 x torus R=20 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=30 x cylinder r=15: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=20 r=5 x plane: no closed form applies to this position
+ssi.region | a = torus R=20 r=5, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=20 r=5 x cylinder r=5: no closed form applies to this position
+ssi.region | a = torus R=20 r=5, b = cylinder r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | torus R=20 r=5 x cylinder r=5: no closed form applies to this position
+ssi.region | a = torus R=20 r=5, b = cylinder r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 1.5707963267948966 }, max: Vec2 { x: 6.283185307179586, y: 3.141592653589793 } }
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | torus R=20 r=5 x torus R=25 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | plane x cylinder r=15: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=15 x cylinder r=5: no closed form applies to this position
+ssi.region | a = cylinder r=15, b = cylinder r=5, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981634059368, y: -58.40417119239628 }, max: Vec2 { x: 0.7853981634568525, y: -7.161434588904212 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.no-closed-form | cylinder r=15 x cylinder r=5: no closed form applies to this position
+ssi.region | a = cylinder r=15, b = cylinder r=5, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981634568523, y: -58.40417119239632 }, max: Vec2 { x: 0.7853981634059368, y: -7.161434588904238 } }
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 2 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=15 x torus R=25 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=7.5 x torus R=10 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []

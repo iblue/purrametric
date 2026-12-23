@@ -2200,6 +2200,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Check.LoopsCoincide': 'Die Fläche {o1} hat keine Breite: Zwei ihrer Ränder liegen entlang {o2} aufeinander.',
   'error.Check.LoopsCross':
     'Die Fläche {o1} begrenzt keinen Bereich: Ihre Ränder kreuzen sich dort, wo {o2} {o3} kreuzt.',
+  'error.Check.MeetsItself':
+    'Das Ergebnis würde in sich selbst laufen: {o1} und {o2} treffen sich, wo der Körper nicht verbunden ist.',
+  'error.Check.MeetingUndecided':
+    'Ob sich {o1} und {o2} des Ergebnisses treffen, lässt sich nicht entscheiden. Das Ergebnis ist also nicht gesichert richtig.',
   'error.Check.FaceTooNarrow': 'Die Fläche {o0} ist schmaler als die Mindestgröße ({n0} mm).',
   'error.Check.Waist': 'Die Fläche {o0} verengt sich auf {n0} mm, unter die Mindestgröße.',
   'error.Operation.Profile.GapAtCorner': 'Das Profil hat eine Lücke an einer Ecke.',

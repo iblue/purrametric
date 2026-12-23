@@ -1,0 +1,13 @@
+# Checked: the check of the bodies; the volume lies below that of the block without its rounds and holes.
+description = "A round whose radius grows along an edge beside other rounds: three samples along its rim lie nearly on one line."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 36
+vertices = 17
+genus = 0
+volume = 286652.0722383057
+area = 31623.90929052958
+centroid = [0.0056680585009990835, -0.10689070592406888, 14.956781350985137]

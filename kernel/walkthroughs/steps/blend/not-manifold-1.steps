@@ -543,7 +543,7 @@ ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching, Touching, Touching]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 2 branches, points [Junction, Junction, Touching, Touching, Junction, Junction, Boundary(None)]
+ssi.assemble | 2 branches, points [Junction, Junction, Touching, Junction, Touching, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Touching, Junction, Touching, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.00005 x cylinder r=5.00005: a closed form applies, 1 branches, 0 regions

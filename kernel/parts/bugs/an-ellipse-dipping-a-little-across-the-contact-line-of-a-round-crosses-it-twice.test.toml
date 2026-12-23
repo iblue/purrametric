@@ -1,0 +1,10 @@
+description = "A block 100 by 70 by 40 with the four Edges of its bottom rounded with r = 2; on one side a boss over an ellipse of the radii 20.2 and 9.15, extruded by 27.5 and added. The ellipse reaches 0.15 below the line along which the round touches the side, over 7 of its 100: it crosses the line twice, beside a start value of the scan for the crossings that lies between them."
+
+# Checked by hand: the block 280000 less 324 (1 - pi/4) 4 for the rounds and 4 (8 - 16/3) for their corners is
+# 279711.209; the boss pi 20.2 9.15 27.5 is 15968.17; together 295679.38.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+volume = 295679.375

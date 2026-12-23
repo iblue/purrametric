@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round of radius 1 between the flat underside of a plate whose lower edges are rounded and an elliptic boss, on the piece of the rim of the boss that crosses a corner of the plate. Both ends lie on the smooth edges between the underside and the rounds of the plate, which cross the rim at a slant: the round ends on these edges, not beside them."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 32
+vertices = 18
+genus = 0
+volume = 80752.0932657743
+area = 14697.52576440159
+centroid = [-2.9734654649760133, 2.34256494192475, 7.995949296677093]

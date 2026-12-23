@@ -200,3 +200,19 @@ blend.C5 | rerouted {FaceId(21), FaceId(64)}, lost {FaceId(2), FaceId(3), FaceId
 blend.C6 | 38 regions, 18 kept
 blend.C7 | 18 new faces
 blend.D | check_topology: 0 errors
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]

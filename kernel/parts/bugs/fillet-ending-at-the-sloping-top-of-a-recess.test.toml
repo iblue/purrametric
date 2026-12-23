@@ -1,0 +1,15 @@
+# Checked by hand: the round takes a prism along the edge of the area a = (1 − π/4) · 2², whose centroid lies 0.446727
+# from both faces. It runs from z = 0 to the end face z = 14 − y · tan 12° + x · tan 25° / cos 12°, so it adds a · (14
+# − 0.446727 · tan 12° + 0.446727 · tan 25° / cos 12°) = 12.119007 mm³, to 10⁻¹¹ mm³ what the kernel measures.
+description = "The hollow a block with an overhanging boss leaves in a larger one, its inner edge rounded up to the tip of the boss: the sloping face there grows over the end of the round."
+
+[[bodies]]
+name = "Extrude 5 · Body()"
+shells = 1
+faces = 15
+edges = 36
+vertices = 24
+genus = 0
+volume = 47608.38955549009
+area = 12270.903943892354
+centroid = [4.46921680119454, 12.073917954066586, 7.961989034837821]

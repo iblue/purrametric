@@ -12,12 +12,12 @@
       "edges": 14,
       "vertices": 8,
       "genus": 1,
-      "volume": 53592.36806250257,
-      "area": 18323.748152126722,
+      "volume": 53592.36806250258,
+      "area": 18323.748152126725,
       "centroid": [
-        3.501601385596509,
-        5.0,
-        0.1988707087903816
+        3.50160138559651,
+        4.999999999999999,
+        0.19887070879037883
       ],
       "min": [
         -60.947393453362835,
@@ -51,9 +51,12 @@
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 312,
+        "CurveEvaluations": 184,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 1,
         "Projections": 6,
-        "SurfaceEvaluations": 264
+        "SurfaceEvaluations": 268,
+        "SurfaceIntersections": 1
       }
     },
     {
@@ -66,29 +69,30 @@
       "feature": "Extrude 2",
       "counters": {
         "CandidatePairs": 100,
-        "Classifications": 169,
-        "CurveEvaluations": 3278,
-        "CurveSurfaceIntersections": 42,
-        "FaceIntersections": 16,
+        "Classifications": 165,
+        "CurveEvaluations": 3326,
+        "CurveSurfaceIntersections": 116,
+        "FaceIntersections": 21,
         "IsolationParts": 1324,
         "LeafCopies": 13,
-        "Projections": 980,
+        "Projections": 1082,
         "RootSteps": 18,
-        "SurfaceEvaluations": 1149,
-        "SurfaceIntersections": 16
+        "SurfaceEvaluations": 1169,
+        "SurfaceIntersections": 21
       }
     },
     {
       "feature": "DeleteFace 1",
       "counters": {
-        "CurveEvaluations": 1048,
-        "FaceIntersections": 5,
+        "CurveEvaluations": 1046,
+        "CurveSurfaceIntersections": 50,
+        "FaceIntersections": 10,
         "LeafCopies": 56,
         "NewtonSolves": 4,
         "NewtonSteps": 4,
-        "Projections": 138,
-        "SurfaceEvaluations": 952,
-        "SurfaceIntersections": 5
+        "Projections": 218,
+        "SurfaceEvaluations": 992,
+        "SurfaceIntersections": 10
       }
     }
   ]

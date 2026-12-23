@@ -19,7 +19,7 @@
       "area": 2360.658232205183,
       "centroid": [
         3.544228907684305,
-        0.0,
+        -3.7399753330267767e-16,
         20.71277478705156
       ],
       "min": [
@@ -58,7 +58,7 @@
       "feature": "Sweep 1",
       "counters": {
         "BandParts": 3,
-        "CurveEvaluations": 1662,
+        "CurveEvaluations": 1774,
         "CurveSurfaceIntersections": 1,
         "MatrixRounds": 1,
         "NewtonSolves": 24,
@@ -66,19 +66,20 @@
         "Projections": 99,
         "QuadratureIntervals": 8,
         "RootSteps": 2,
-        "SurfaceEvaluations": 504
+        "SurfaceEvaluations": 1110
       }
     },
     {
       "feature": "Fillet 1",
       "counters": {
         "BlendSections": 18,
-        "CurveEvaluations": 46821,
+        "CurveEvaluations": 46832,
         "NewtonSolves": 199,
         "NewtonSteps": 2053,
         "NotConverged": 76,
+        "Projections": 1,
         "QuadratureIntervals": 826,
-        "SurfaceEvaluations": 46320
+        "SurfaceEvaluations": 46304
       }
     }
   ]

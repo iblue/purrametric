@@ -36,9 +36,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_face_algorithms::FaceAlgorithmsBodyRef;
-use pm_geometry::{Curve, CurveEval, KnotVector, Line2, NurbsCurve, NurbsSurface, PCurve, Surface, SurfaceEval};
+use pm_geometry::{
+    Curve, CurveEval, KnotVector, Line2, NurbsCurve, NurbsSurface, PCurve, PCurveEval, Surface, SurfaceEval,
+};
 use pm_naming::Name;
-use pm_numerics::{Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance};
+use pm_numerics::{Vec2, Vec3, compare_exact, floored_tolerance, larger_tolerance, part_bounds};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, ShellId, VertexId, World,
@@ -462,6 +464,33 @@ pub(crate) fn thicken(
     }
 }
 
+/// Number of equal parts of a line between the images of a vertex at whose bounds [`folded_faces`] compares the faces
+/// beside it: two ends and the middle, where the two ruled sides at the vertex differ most and where they are regular.
+const FOLD_PARTS: usize = 2;
+
+/// The two faces beside `edge` where they lie on each other along it: at one of its places ([`FOLD_PARTS`]) their
+/// normals are opposite within the tolerance of the edge over its length. Two sides of a wall do so at a vertex of the
+/// boundary where the rim turns back by a right angle from one face of the sheet and forward by a right angle from the
+/// next (the corner of a slot across a bend): both lie in one plane, one facing up and one down, and both cover the
+/// triangle at the line between the images of the vertex. No test of pairs of faces apart finds them, since they share
+/// that line. None where they open along the whole edge, and for an edge without exactly two lanes.
+///
+/// # Cost
+/// Six normals.
+fn folded_faces(edge: EdgeRef<'_>) -> Option<(FaceId, FaceId)> {
+    let mut lanes = edge.lanes();
+    let (Some(a), Some(b), None) = (lanes.next(), lanes.next(), lanes.next()) else {
+        return None;
+    };
+    let tol = floored_tolerance(edge.tolerance());
+    let length = edge.curve().eval(edge.t0()).dist(edge.curve().eval(edge.t1()));
+    let folds = part_bounds(edge.t0(), edge.t1(), FOLD_PARTS).any(|t| {
+        let [na, nb] = [a, b].map(|lane| lane.face().normal(lane.pcurve().eval(t)));
+        na.is_same_direction_within(-nb, length, tol)
+    });
+    folds.then(|| (a.face().id(), b.face().id()))
+}
+
 /// Builds the wall where each boundary Edge has an image of positive length on both skins.
 fn between(
     world: &mut World,
@@ -685,7 +714,8 @@ fn between(
         );
         made.push((face, source));
     }
-    let crossing = world.body(solid).crossing_faces().map(|(a, b)| {
+    let folded = || between.iter().find_map(|&(_, edge)| folded_faces(world.edge(edge)));
+    let crossing = world.body(solid).crossing_faces().or_else(folded).map(|(a, b)| {
         let source = |face| {
             made.iter()
                 .find(|(id, _)| *id == face)

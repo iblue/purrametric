@@ -1,0 +1,8 @@
+description = "A blade added on a disc of radius 2.71653: its end touches the circle of the disc and its upper arc crosses the circle 0.000094 beside that end. The Face between them is 0.00007 wide; a point in it is classified along a path of 0.000018, which crosses the arc once. The Edge between the crossing and the end is shorter than the minimum size of 0.0001: no bug, the check refuses the Body."
+
+# Checked by hand: the arc about (1.52797272, -1.39319387) through (2.71653, 0.019685) meets the circle about the origin
+# at (2.71645824, 0.01974536), 0.0000938 from its end.
+
+[fails]
+feature = "Extrude 3"
+error = "Check.EdgeTooShort"

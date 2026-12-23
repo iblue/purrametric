@@ -9,15 +9,16 @@
 //! reaches the distance of the next face on its way from the vertex. A distance of 0 is the surface itself, so the
 //! point of three surfaces is the case of three distances 0. Where two of the three surfaces touch at the start, the
 //! three distances have two points beside it, and the direction of the branch that is meant tells which
-//! ([`MeetingPoint::leaving_touch`]).
+//! ([`MeetingPoint::leaving_touch`]). A point of the curve of two surfaces that move far against the size of that curve
+//! is followed on their way ([`MeetingPoint::followed`]).
 
-use pm_geometry::{Carrier, PCurveEval, Surface, SurfaceEval};
+use pm_geometry::{Carrier, Frame, PCurveEval, Plane, Surface, SurfaceEval};
 use std::cmp::Ordering;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, GN_MAX_SHRINKS, NEWTON_MAX_STEPS, Newton, Placement,
-    Range, Roots, SolveError, Vec2, Vec3, clamp_exact, classify, compare_exact, larger_exact, parameter_step,
-    second_order_step, smaller_exact, solve_small,
+    Range, Roots, SolveError, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact,
+    parameter_step, second_order_step, smaller_exact, solve_small,
 };
 
 use crate::PROJECTION_TARGET;
@@ -35,6 +36,20 @@ const WALK_CURVATURE_MARGIN: f64 = 2.0;
 /// relies on it, and the steps still reach any length in a number that grows with its logarithm. A step that does
 /// not hold is retried at this part of itself, a half.
 const WALK_STEP_GROWTH: f64 = 2.0;
+
+/// The parts of the way from two surfaces to the distances asked from them in which [`MeetingPoint::followed`] counts
+/// its steps: its shortest step is one part, a thousandth of the way. A point whose curve shrinks onto a centre stays
+/// followed until less than that is left of its radius.
+const FOLLOWED_PARTS: u32 = 1024;
+
+/// The first step of [`MeetingPoint::followed`] in parts of the way ([`FOLLOWED_PARTS`]), an eighth: a curve whose
+/// radius the distances leave a quarter of still crosses the plane across it at every such step.
+const FOLLOWED_STEP: u32 = FOLLOWED_PARTS / 8;
+
+/// The least cosine of the angle by which a normal may turn over a step of [`MeetingPoint::followed`]: that of 60°. A
+/// point that keeps its place on the curve turns by far less in a step; one on another branch, as on the far side of a
+/// round, by more than a right angle.
+const FOLLOWED_TURN: f64 = 0.5;
 
 /// A surface and a signed distance from it: the points S(u, v) + distance · n(u, v), n the unit normal S_u × S_v of
 /// the surface, as far as each has (u, v) for its foot on the surface.
@@ -255,6 +270,123 @@ impl MeetingPoint {
             }
         }
         MeetingPoint::at_distances(predicted, start)
+    }
+
+    /// The point `start` common to two surfaces, followed while both move to their distances: at every share of the way
+    /// it lies on the curve in which the two surfaces at that share of their distances meet, and moves across that
+    /// curve. For two offsets it is the point of their intersection that has come from `start`.
+    ///
+    /// The plane across the old curve at `start` need not meet the new one: where the distances leave little of the
+    /// radius of the curve (the mitre of two rounds hollowed to nearly their radius), the new curve is a small one
+    /// inside the old, and a plane across the old one passes beside it. The curve at a part of the way is close to
+    /// the one before, so the plane across that one meets it. Each step solves for the point at the shares of both
+    /// distances in that plane ([`MeetingPoint::at_distances`]). A step that has no such point, or over which a normal
+    /// turns by more than [`FOLLOWED_TURN`] allows, is taken again half as long, down to one of [`FOLLOWED_PARTS`].
+    ///
+    /// The point tells the branch of the new curve, not a place of an edge on it: moving across the curve it drifts
+    /// along it towards where the curve bends most, and where little of the curve is left it can come to lie a
+    /// little past the image of the end of an edge that `start` lies on.
+    ///
+    /// # Parameters
+    /// - `sides`: the two surfaces, each with its distance and (u, v) near the foot of `start` on it.
+    /// - `start`: the point on both surfaces, in mm.
+    ///
+    /// # Returns
+    /// The point at both distances, with its feet on the two surfaces.
+    ///
+    /// # Preconditions
+    /// `start` is finite and lies on both surfaces within the tolerance of their curve; every distance is finite and
+    /// every `near` lies where its surface is defined.
+    ///
+    /// # Errors
+    /// [`SolveError::Unheld`] where a surface has no normal at a foot on the way; [`SolveError::Singular`] where the
+    /// two surfaces are tangent there, so that no curve tells a direction; those of [`MeetingPoint::at_distances`]
+    /// from the shortest step.
+    ///
+    /// # Cost
+    /// That of [`MeetingPoint::at_distances`] per step: eight steps where none is taken again. A step does not grow
+    /// again once it was halved, so where little of the curve is left there are more, at worst one per part
+    /// ([`FOLLOWED_PARTS`]); a way that ends at its first step costs the attempts of the halvings. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{AtDistance, MeetingPoint};
+    /// use pm_geometry::{Cylinder, Frame, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec3, sqrt};
+    ///
+    /// // Two cylinders of radius 3 about the x and the y axis meet in the mitre x = y, half an ellipse. Moved inwards
+    /// // by 2.5 they meet in the same shape at a sixth of its size, on which the point stays in the plane x = y.
+    /// let frame = |axis: Vec3| Frame::new(Vec3::ZERO, axis, Vec3::Z).expect("a frame");
+    /// let [first, second] = [Vec3::X, Vec3::Y].map(|axis| Surface::Cylinder(Cylinder::new(frame(axis), 3.0)));
+    /// let start = Vec3::new(sqrt(4.5), sqrt(4.5), sqrt(4.5));
+    /// let at = |surface: &Surface| surface.project(start, surface.domain(Box2::unbounded()).range).0;
+    /// let sides = [&first, &second].map(|surface| AtDistance { surface, distance: -2.5, near: at(surface) });
+    /// let (found, _) = MeetingPoint::followed(sides, start).expect("the mitre shrinks towards its centre");
+    /// assert!((found.x - found.y).abs() < 1e-9);
+    /// assert!((sqrt(found.x * found.x + found.z * found.z) - 0.5).abs() < 1e-9);
+    /// ```
+    pub fn followed(sides: [AtDistance<'_>; 2], start: Vec3) -> Result<(Vec3, [Vec2; 2]), SolveError> {
+        assert!(
+            start.is_finite() && sides.iter().all(|side| side.distance.is_finite()),
+            "a point is followed from a finite place to finite distances, got {start:?} and {sides:?}"
+        );
+        let normals_at = |feet: [Vec2; 2]| -> Result<[Vec3; 2], SolveError> {
+            let normal = |k: usize| {
+                let at = sides[k].surface.derivatives(feet[k].x, feet[k].y, 1);
+                at.normal().ok_or(SolveError::Unheld)
+            };
+            Ok([normal(0)?, normal(1)?])
+        };
+        let mut position = start;
+        let mut feet = sides.map(|side| side.near);
+        let mut normals = normals_at(feet)?;
+        let (mut done, mut step) = (0, FOLLOWED_STEP);
+        while done < FOLLOWED_PARTS {
+            let share = f64::from(done + step) / f64::from(FOLLOWED_PARTS);
+            let [first, second] = [0, 1].map(|k| AtDistance {
+                surface: sides[k].surface,
+                distance: sides[k].distance * share,
+                near: feet[k],
+            });
+            let along = normals[0].cross(normals[1]);
+            if classify(along.length(), ANGULAR_RESOLUTION) != Comparison::Greater {
+                return Err(SolveError::Singular);
+            }
+            let frame = along
+                .normalized()
+                .and_then(|along| Frame::new(position, along, normals[0]))
+                .ok_or(SolveError::Singular)?;
+            let across = Surface::Plane(Plane::new(frame));
+            let in_plane = AtDistance {
+                surface: &across,
+                distance: 0.0,
+                near: Vec2::ZERO,
+            };
+            let next = MeetingPoint::at_distances([first, second, in_plane], position).and_then(|found| {
+                let there = [found.feet[0], found.feet[1]];
+                let turned = normals_at(there)?;
+                let keeps = |k: usize| {
+                    compare_with_tolerance(normals[k].dot(turned[k]), FOLLOWED_TURN, ANGULAR_RESOLUTION)
+                        == Comparison::Greater
+                };
+                if keeps(0) && keeps(1) {
+                    Ok((found.position, there, turned))
+                } else {
+                    Err(SolveError::NotConverged)
+                }
+            });
+            match next {
+                Ok((found, there, turned)) => {
+                    (position, feet, normals) = (found, there, turned);
+                    done += step;
+                    step = step.min(FOLLOWED_PARTS - done);
+                }
+                Err(error) if step == 1 => return Err(error),
+                Err(_) => step /= 2,
+            }
+        }
+        Ok((position, feet))
     }
 
     /// The point at the distances of three surfaces of which the first two touch: where the branch of the points at
@@ -1335,6 +1467,54 @@ mod tests {
             .expect("a foot");
         let touching = plane(Vec3::new(7.0, 0.0, 0.0), normal);
         (torus, touching, inner, normal)
+    }
+
+    #[test]
+    fn a_point_of_the_curve_of_two_surfaces_is_followed_on_its_way_to_their_distances() {
+        // Two cylinders of radius 3 about the x and the y axis: their mitre in the plane x = y is half an ellipse,
+        // whose size goes with the radius. A point of it stays in that plane, at the radius the distance leaves, on
+        // its side of the z axis, for a small part of the radius left and outwards as well. It drifts towards z = 0,
+        // where the ellipse bends most in space and the mitre ends, and stays above it while a sixth of the radius
+        // is left.
+        let about = |axis: Vec3| Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, axis), 3.0));
+        let (first, second) = (about(Vec3::X), about(Vec3::Y));
+        let at = |surface: &Surface, p: Vec3| surface.project(p, surface.domain(Box2::unbounded()).range).0;
+        for (across, up) in [(1.0, sqrt(8.0)), (sqrt(4.5), sqrt(4.5)), (sqrt(8.0), 1.0)] {
+            let start = Vec3::new(across, across, up);
+            for distance in [-2.99, -2.5, -1.0, 0.0, 4.0] {
+                let sides = [&first, &second].map(|surface| AtDistance {
+                    surface,
+                    distance,
+                    near: at(surface, start),
+                });
+                let (found, feet) = MeetingPoint::followed(sides, start).expect("the mitre keeps its shape");
+                assert!((found.x - found.y).abs() < NEAR, "{found:?}");
+                assert!((sqrt(found.x * found.x + found.z * found.z) - 3.0 - distance).abs() < NEAR);
+                assert!(found.x > 0.0, "{found:?}");
+                assert!(found.z > 0.0 || distance < -2.5, "{found:?}");
+                for (surface, foot) in [&first, &second].into_iter().zip(feet) {
+                    let lifted = surface.eval(foot.x, foot.y) + surface.normal(foot.x, foot.y) * distance;
+                    assert!(lifted.coincides(found, NEAR));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_is_not_followed_past_a_centre_nor_from_a_touch() {
+        // Past the axes the cylinders have no mitre on this side any more. At its top the two are tangent.
+        let about = |axis: Vec3| Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, axis), 3.0));
+        let (first, second) = (about(Vec3::X), about(Vec3::Y));
+        let from = |start: Vec3, distance: f64| {
+            let sides = [&first, &second].map(|surface| AtDistance {
+                surface,
+                distance,
+                near: surface.project(start, surface.domain(Box2::unbounded()).range).0,
+            });
+            MeetingPoint::followed(sides, start)
+        };
+        assert!(from(Vec3::new(sqrt(4.5), sqrt(4.5), sqrt(4.5)), -3.5).is_err());
+        assert_eq!(from(Vec3::new(0.0, 0.0, 3.0), -1.0), Err(SolveError::Singular));
     }
 
     #[test]

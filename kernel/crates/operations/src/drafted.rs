@@ -26,7 +26,8 @@
 //! **Checked at the end.** A drafted body is valid where its end is: the length of a line between two corners and the
 //! radius of a circle are linear in the height, so positive between two positive values; a corner exists over the
 //! whole height where D does (its minimum over the height in closed form); a boundary that overlaps itself somewhere
-//! overlaps further, because every edge moves at the same rate in the same sense relative to the face. An ellipse or a
+//! overlaps further, because every edge moves at the same rate in the same sense relative to the face, up to a hole
+//! that lies around the outer loop at the end instead of in it. An ellipse or a
 //! spline is checked over the whole height: its swept ruling is proven regular over the side face, else its moved copy
 //! reaches a centre of its curvature on the way ([`SweepError::DraftCollapses`]). A corner beside one is built where
 //! the join is tangential; a sharp one would have as its side edge the curve in which the swept ruling meets the
@@ -50,14 +51,15 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::Draft as NeutralDraft;
 use pm_geometric_algorithms::prelude::*;
+use pm_geometric_algorithms::{PlanarLoop, PlanarPiece};
 use pm_geometry::{
     AnalyticSurface, Circle, Cone, Curve, CurveEval, ExtrusionSurface, Frame, KnotVector, Line, Line2, NormalSide,
     NurbsCurve, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval, unroll,
 };
 use pm_naming::Name;
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, atan, atan2,
-    classify, compare_exact, compare_with_tolerance, cos, largest_tolerance, smallest_exact, sqrt,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Transform, Vec2, Vec3, atan,
+    atan2, classify, compare_exact, compare_with_tolerance, cos, largest_tolerance, smallest_exact, sqrt,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, LaneSpec, VertexId, World};
@@ -1114,13 +1116,17 @@ fn end_range(
 
 /// Checks that the moved copies of the edges at the end, those with a range in `ends` (of the loops that stay open),
 /// bound a face: no two of them meet elsewhere than at the corner between two that follow each other in a loop
-/// ([`first_meeting`]), the moved copy of a ring edge following itself at its start.
+/// ([`first_meeting`]), the moved copy of a ring edge following itself at its start; and the moved copy of every hole
+/// lies inside that of the outer loop. Without that a hole that grew past the outer loop on every side, as in a narrow
+/// ring, meets it nowhere at the end though it crossed it on the way.
 ///
 /// # Errors
-/// [`SweepError::DraftCrosses`] with the first two edges whose moved copies meet.
+/// [`SweepError::DraftCrosses`] with the first two edges whose moved copies meet, or with the first edges of the outer
+/// loop and of a hole that is not proven to lie in it. [`SweepError::DraftCollapses`] with an edge where the area of
+/// the moved outer loop is not resolved.
 ///
 /// # Cost
-/// As [`first_meeting`] for the edges of the profile.
+/// As [`first_meeting`] for the edges of the profile, and [`PlanarLoop::contains`] per hole.
 fn check_end(
     world: &World,
     p: &Profile,
@@ -1163,8 +1169,56 @@ fn check_end(
         })
     });
     let joints: Vec<SpanJoint> = rings.chain(corners_met).collect();
-    match first_meeting(&spans, &joints, &|_, _, _| true) {
-        Some((i, j)) => Err(SweepError::DraftCrosses(open[i], open[j])),
-        None => Ok(()),
+    if let Some((i, j)) = first_meeting(&spans, &joints, &|_, _, _| true) {
+        return Err(SweepError::DraftCrosses(open[i], open[j]));
     }
+    // The moved copies of the loops that stay open, each in the direction of travel of its loop.
+    let moved: Vec<(EdgeId, Vec<PlanarPiece<'_>>)> = p
+        .contours
+        .iter()
+        .filter(|steps| ends.contains_key(&steps[0].edge))
+        .map(|steps| {
+            let pieces = steps.iter().map(|step| {
+                let span = &spans[index(step.edge).expect("the edges of a loop stay open together")];
+                PlanarPiece {
+                    curve: span.curve,
+                    t0: span.t0,
+                    t1: span.t1,
+                    reversed: step.direction == Direction::Against,
+                }
+            });
+            (steps[0].edge, pieces.collect())
+        })
+        .collect();
+    if moved.len() < 2 {
+        return Ok(());
+    }
+    let tops: Vec<Vec3> = corners.values().map(|c| c.top).collect();
+    let rings: Vec<(EdgeId, PlanarLoop<'_>)> = moved
+        .iter()
+        .map(|(first, pieces)| {
+            let corners = &tops;
+            (*first, PlanarLoop { pieces, corners })
+        })
+        .collect();
+    // The material lies left of every loop: the outer one runs counterclockwise about the normal, the holes clockwise.
+    let resolved = draft.tol * p.size;
+    let outer = rings.iter().find(|(_, ring)| {
+        ring.signed_area(draft.normal, resolved)
+            .is_ok_and(|area| classify(area, resolved) == Comparison::Greater)
+    });
+    let Some((outer, around)) = outer else {
+        return Err(SweepError::DraftCollapses(rings[0].0));
+    };
+    let bounds = around.pieces.iter().fold(Box3::empty(), |bounds, piece| {
+        bounds.union(&piece.curve.bounding_box(piece.t0, piece.t1))
+    });
+    let along = draft.normal.any_perpendicular();
+    for (hole, within) in rings.iter().filter(|(first, _)| first != outer) {
+        match around.contains(within, &bounds, along, draft.normal) {
+            Some(true) => {}
+            Some(false) | None => return Err(SweepError::DraftCrosses(*outer, *hole)),
+        }
+    }
+    Ok(())
 }

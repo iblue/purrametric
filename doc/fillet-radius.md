@@ -177,6 +177,46 @@ Walk inwards to the original pair of supports. A change can lie before the origi
 
 A guide ends at a Vertex. A contact Curve can exit its support at a separate Point on a rim Edge incident to that Vertex. The exit and the guide end are determined independently. If a point crossing near the station bounds the outside interval, compare the entire intervening contact segment with the sum of the contact and Edge tolerances. The diagonal of its box bounds its extent. Within that tolerance, use the measured crossing for the Lane and retain the terminal station for the section. A return to the same Point after a longer excursion, a crossing of a remote Edge and a run along the rim do not qualify.
 
+## A chain that ends where the Edges go on
+
+An Edge can continue tangentially beyond the end of its chain because the selection leaves the next Edge out: the arc at the corner of a plate, rounded without the straight Edges beside it. The Face on one side then ends at a smooth Edge, and the ball rolls on over it onto the next Face. The search for a cap beyond the end usually finds one. Otherwise the choice of the selection decides: the chain ends where its Edge ends.
+
+| At the open end | End |
+|---|---|
+| A cap exists beyond the end | The strip runs on to the cap. |
+| No cap, the next Edge continues tangentially and was left out, and the strip has a piece wholly beyond the end | Build the strip again without a change of support past the end. Close it at the cross section of the end with a flat end Face. |
+| As before, but the end Face cannot be built either | Refuse with the failure of the first search, `NoCap`. |
+| No cap, and the next Edge was refused or does not continue tangentially | Refuse, or use one of the other ends described here. |
+
+The [corner arcs of a plate](../kernel/parts/bugs/round-and-chamfer-of-a-corner-arc-without-the-edges-beside-it.test.toml) show both a round and a chamfer that end this way.
+
+## A rim that leaves the Vertex obliquely
+
+At the end of a chain one contact can stay on its Face while the other leaves its Face across a rim that starts at the end Vertex but falls away from the cross section: the sloping ledge under an overhang, or the sloping underside of a boss. The second contact then ends on that rim before the station of the Vertex. The wall is the Face beyond the rim.
+
+| The wall and the rim | End |
+|---|---|
+| The wall is a plane that looks the way an end Face would (towards the chain of a convex blend, away from that of a concave one), and the free contact reaches its plane inside its own Face | The wall grows over the end. |
+| The rim is straight, and a flat Face from it to the free contact at the station of the Vertex leans from the cross section by at most half a right angle and leaves the rim strictly inside the material (concave: strictly outside) | That Face closes the end. |
+| Anything else: a curved rim with another wall, a wall turned away in the same plane, a steeper lean | No end Face by this construction. |
+
+A rim whose two Faces are tangent with opposite normals counts by what lies between them: a crack, the closing gap between a round and the wall it runs out on, is concave; a knife, material that runs out to nothing, is convex. Their curvatures across the rim tell the two apart.
+
+A rim of the opposite convexity to the blend leaves room for the end Face on every side. At a rim of the same convexity the normal of the wall decides, compared over the width of the strip. The limit on the lean keeps an end from running along the blend instead of across it.
+
+A contact can also reach a straight rim through the end Vertex only past the station of the Vertex: a round ends beside the corner of a plate whose edge crosses it at a slant. A flat end at the station would then stand beside that rim and leave a sliver of the support between the two.
+
+| The contacts past the end Vertex | End |
+|---|---|
+| One contact leaves its Face across an Edge through the Vertex, and the wall beyond grows over the end or a flat Face can stand on that Edge, both by the table above and with its limit on the lean | The contact ends on that Edge. |
+| Both contacts leave across such Edges, or neither does | The end at the cross section. |
+| The Edge is curved, or a flat Face on it would lean more | The end at the cross section. |
+| Another blend of the same call works on the wall beyond the Edge | The end at the cross section: that blend moves the boundary of the wall beside the Edge. |
+
+The Edge may be smooth here, as where the plate itself is rounded: the Face beyond continues the support, and the chain has ended before the ball gets there. A smooth Edge counts by the normal of the Face beyond, as a rim of the convexity of the blend.
+
+Four parts show the rule for outer and inner Edges, each checked against the prism it removes or adds: the [ledge](../kernel/parts/bugs/fillet-ending-below-the-overhang-over-a-sloping-ledge.test.toml) and [its hollow](../kernel/parts/bugs/chamfer-ending-above-the-floor-of-a-sloping-ledge.test.toml), the [boss](../kernel/parts/bugs/chamfer-ending-at-the-sloping-underside-of-a-boss.test.toml) and [its hollow](../kernel/parts/bugs/fillet-ending-at-the-sloping-top-of-a-recess.test.toml).
+
 ## A straight rim along a cylindrical boss
 
 Where one contact ends on a generator of an outward cylindrical wall and the other runs across its support, a convex round can need an oblique end Face. The tangent plane at the generator puts the whole cylinder on the material side. The free contact is straight, so when it approaches the exterior it crosses this plane once. Intersect the actual band with that plane, retaining each contact up to its own station. This uses the same bounded cut as an end across a crease.

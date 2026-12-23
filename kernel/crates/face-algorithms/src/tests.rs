@@ -1,14 +1,15 @@
 //! Tests of the face algorithms on bodies built by hand: boxes with exact planes and lines, and a cylinder with ring
 //! edges.
 
-use std::f64::consts::{FRAC_PI_2, SQRT_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, SQRT_2, TAU};
 use std::sync::Arc;
 
 use pm_errors::Bug;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionAnswers, IntersectionBranch, IntersectionError,
-    IntersectionPoint, Lying, Orientation, PointKind, SurfaceIntersection, UncertainReason, UncertainRegion, Verify,
+    BranchEnds, Contact, CurveOverlap, CurveSurfacePoint, Hints, IntersectionAnswers, IntersectionBranch,
+    IntersectionError, IntersectionPoint, Lying, Orientation, PointKind, SurfaceIntersection, UncertainReason,
+    UncertainRegion, Verify,
 };
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse, Frame, Law,
@@ -28,8 +29,8 @@ use crate::lower::{crossing_at_end, touch_at_end, touch_at_end_on_face};
 use crate::prelude::*;
 use crate::test_support::{ROUND_RANGE, on_top, top_and_round};
 use crate::{
-    Containment, Containment3, Convexity, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
-    LineCrossingError, Passage, Transition, settle_uncertain,
+    Containment, Containment3, Convexity, Cusp, EnclosedFace, FaceExtent, FaceIndex, FaceIntersection, LaneIndex,
+    LineCrossingError, Passage, SelfContact, Transition, settle_uncertain,
 };
 
 fn name(n: u32) -> Name {
@@ -324,7 +325,7 @@ fn a_path_leaving_a_sharp_tip_almost_along_it_is_retried() {
     };
     let sliver = world.cut_ring(top, spec, &[]).expect("a ring in a plane separates");
     let face = world.face(sliver);
-    let tip = world.edge(ring).curve().eval(std::f64::consts::PI);
+    let tip = world.edge(ring).curve().eval(PI);
     assert!(tip.dist(Vec3::new(0.1, 0.5, 1.0)) < 1e-12);
     // Far below the sliver, the path from the tip leaves it at 3 · 10⁻⁴ rad from its tangent, towards the inside: by
     // that angle alone it would enter, while the tip bends away within a few 10⁻⁸.
@@ -691,6 +692,116 @@ fn the_edges_of_a_box_and_a_cylinder_are_convex() {
     let edge = world.body(round).edges().next().expect("edges").id();
     world.edge_mut(edge).set_smooth(true);
     assert_eq!(world.edge(edge).convexity(1.0), Convexity::Smooth);
+}
+
+/// A sheet of the plane y = 0 over x in [0, 5] and a quarter of the cylinder of radius 5 about x = 0, y = 5 that rises
+/// from it, both over z in [0, 3], with the edge at x = 0 along which they are tangent. `outward` gives the plane the
+/// normal −y and the quarter the one towards the axis, which leaves the material between the two; else both are turned.
+fn tangent_walls(world: &mut World, outward: bool) -> EdgeId {
+    let frame = |origin: Vec3, z: Vec3| Frame::new(origin, z, Vec3::X).expect("a frame");
+    let axis = Vec3::new(0.0, 5.0, 0.0);
+    let body = world.add_body(BodyKind::Sheet, name(1));
+    let shell = world.add_shell(body);
+    let feet = [Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0)];
+    let lift = |z: f64| Vec3::new(0.0, 0.0, z);
+    let vertices = feet.map(|p| [0.0, 3.0].map(|z| world.add_vertex(p + lift(z), None, None)));
+    let upright: Vec<EdgeId> = (0..3)
+        .map(|i| {
+            let line = Curve::Line(Line::new(feet[i], Vec3::Z));
+            world.add_edge(line, 0.0, 3.0, Some(vertices[i][0]), Some(vertices[i][1]), None, None)
+        })
+        .collect();
+    let [bottom, top] = [0, 1].map(|k| {
+        let line = Curve::Line(Line::new(lift(3.0 * k as f64), Vec3::X));
+        world.add_edge(line, 0.0, 5.0, Some(vertices[0][k]), Some(vertices[1][k]), None, None)
+    });
+    let [low, high] = [0, 1].map(|k| {
+        let arc = Curve::Circle(Circle::new(frame(axis + lift(3.0 * k as f64), Vec3::Z), 5.0));
+        world.add_edge(
+            arc,
+            -FRAC_PI_2,
+            0.0,
+            Some(vertices[0][k]),
+            Some(vertices[2][k]),
+            None,
+            None,
+        )
+    });
+    let mut face = |surface: Surface, n: u32, facing: Facing, lanes: [(EdgeId, bool, Vec2, Vec2); 4]| {
+        // Counterclockwise in (u, v) for the normal of the surface, the other way round for the opposite one.
+        let turned = facing == Facing::Inward;
+        let mut lanes: Vec<LaneSpec> = lanes
+            .into_iter()
+            .map(|(edge, along, from, to)| LaneSpec {
+                edge,
+                direction: if along != turned {
+                    Direction::Along
+                } else {
+                    Direction::Against
+                },
+                pcurve: PCurve::Line2(Line2::new(from, to)),
+            })
+            .collect();
+        if turned {
+            lanes.reverse();
+        }
+        world.add_face(shell, surface, facing, name(n), None, vec![LoopSpec { lanes }]);
+    };
+    let (u, v) = (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    let at = Vec2::new;
+    face(
+        Surface::Plane(Plane::new(frame(Vec3::ZERO, -Vec3::Y))),
+        2,
+        if outward { Facing::Outward } else { Facing::Inward },
+        [
+            (bottom, true, at(0.0, 0.0), u),
+            (upright[1], true, at(5.0, 0.0), v),
+            (top, false, at(0.0, 3.0), u),
+            (upright[0], false, at(0.0, 0.0), v),
+        ],
+    );
+    face(
+        Surface::Cylinder(Cylinder::new(frame(axis, Vec3::Z), 5.0)),
+        3,
+        if outward { Facing::Inward } else { Facing::Outward },
+        [
+            (low, true, at(0.0, 0.0), u),
+            (upright[2], true, at(0.0, 0.0), v),
+            (high, false, at(0.0, 3.0), u),
+            (upright[0], false, at(-FRAC_PI_2, 0.0), v),
+        ],
+    );
+    upright[0]
+}
+
+#[test]
+fn a_knife_is_convex_and_a_crack_concave_though_their_normals_are_opposite_alike() {
+    for (outward, cusp, convexity) in [
+        (true, Cusp::Knife, Convexity::Convex(PI)),
+        (false, Cusp::Crack, Convexity::Concave(PI)),
+    ] {
+        let mut world = World::new();
+        let edge = tangent_walls(&mut world, outward);
+        let edge = world.edge(edge);
+        assert_eq!(edge.cusp_at(1.0, LINEAR_RESOLUTION), Some(cusp));
+        assert_eq!(edge.convexity(1.0), convexity);
+    }
+}
+
+#[test]
+fn an_edge_has_a_cusp_only_where_its_faces_fold_onto_each_other_and_part() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    for edge in world.body(body).edges() {
+        assert_eq!(edge.cusp_at(0.5, LINEAR_RESOLUTION), None, "a square edge");
+    }
+    let edge = tangent_walls(&mut world, true);
+    // Over the edge of 3 mm the quarter departs from the plane by 3² / (2 · 5) = 0.9 mm.
+    assert_eq!(
+        world.edge(edge).cusp_at(1.0, 1.0),
+        None,
+        "faces that do not part within the tolerance"
+    );
 }
 
 #[test]
@@ -2192,6 +2303,38 @@ fn the_points_next_to_a_ring_are_decisive_where_every_way_meets_the_ring_or_leav
             .iter()
             .all(|branch| !beside_branch(&side, &around, branch).decisive)
     );
+}
+
+#[test]
+fn the_region_of_a_ring_along_the_end_of_a_round_stays_on_the_data_of_the_round() {
+    // A ring along the end of the data of a round: the box of its fitted curve reaches past that end, where the round
+    // cannot be evaluated. The region of the side ends with the data, and everything the coincidence asks over it is
+    // evaluated there.
+    let mut world = World::new();
+    let (contact, _) = top_and_round(&mut world);
+    let round = world
+        .edge(contact)
+        .lanes()
+        .map(|lane| lane.face())
+        .find(|face| matches!(face.surface(), Surface::Blend(_)))
+        .expect("the round borders the top");
+    let data = round.surface().held_at_ends(Box2::unbounded());
+    let (_, end) = ROUND_RANGE;
+    let past = Box2::new(Vec2::new(end - 0.25, -0.5), Vec2::new(data.max.x + FIT_ACCURACY, 0.5));
+    let on_a: RingCurve = |branch| &branch.pcurve_a;
+    let side = Side::new(round, None, (on_a, past), LINEAR_RESOLUTION);
+    assert_eq!(side.region, Box2::new(past.min, Vec2::new(data.max.x, past.max.y)));
+    assert!(!encloses_nothing(round.surface(), side.region, LINEAR_RESOLUTION));
+    assert!(
+        round
+            .surface()
+            .sample_points(side.region)
+            .iter()
+            .all(|&p| data.contains(p))
+    );
+    // A region within the data is the box of the ring, with every bit.
+    let within = Box2::new(past.min, Vec2::new(end, past.max.y));
+    assert_eq!(Side::new(round, None, (on_a, within), LINEAR_RESOLUTION).region, within);
 }
 
 #[test]
@@ -4085,4 +4228,288 @@ fn a_plane_across_a_cap_cuts_it_in_its_chord_and_one_along_its_rim_cuts_nothing_
     // The plane of the bottom cap, where the mantle ends: the ring is an edge, the mantle is cut in nothing.
     let mantle = face_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
     assert!(section_with(&world, mantle, Vec3::ZERO, Vec3::Z).is_empty());
+}
+
+/// Moves the shell of `other` into `body`, whose topology then does not know that the two may meet.
+fn put_into(world: &mut World, body: BodyId, other: BodyId) {
+    let shell = world.body(other).shells().next().expect("a body has a shell").id();
+    world.move_shell(shell, body);
+    world.remove_body(other);
+}
+
+/// The contacts of `body` with itself, asked of all of its faces.
+fn contacts(world: &World, body: BodyId) -> Vec<SelfContact> {
+    let faces: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
+    world.body(body).self_contacts_of(&faces)
+}
+
+/// How many of `contacts` are of each kind: two vertices, vertex on edge, vertex in face, two edges, edge in face, two
+/// faces, undecided.
+fn kinds(contacts: &[SelfContact]) -> [usize; 7] {
+    let mut count = [0; 7];
+    for contact in contacts {
+        count[match contact {
+            SelfContact::Vertices(_) => 0,
+            SelfContact::VertexOnEdge(..) => 1,
+            SelfContact::VertexInFace(..) => 2,
+            SelfContact::Edges(..) => 3,
+            SelfContact::EdgeInFace(..) => 4,
+            SelfContact::Faces(_) => 5,
+            SelfContact::EdgesUndecided(..)
+            | SelfContact::EdgeInFaceUndecided(..)
+            | SelfContact::FacesUndecided(..) => 6,
+        }] += 1;
+    }
+    count
+}
+
+#[test]
+fn a_body_whose_parts_are_joined_or_apart_does_not_meet_itself() {
+    let mut world = World::new();
+    let body = unit(&mut world);
+    assert_eq!(contacts(&world, body), vec![]);
+    let round = cylinder_at(&mut world, 5.0, 1.0);
+    assert_eq!(contacts(&world, round), vec![]);
+    // A second shell a tenth beside the first.
+    let beside = cuboid(&mut world, 2, Vec3::new(1.1, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+    put_into(&mut world, body, beside);
+    assert_eq!(contacts(&world, body), vec![]);
+}
+
+#[test]
+fn a_face_run_through_by_a_bar_is_met_by_the_edges_of_the_bar() {
+    // The box (0, 2)³ and the bar (1, 3) × (0.5, 1.5)²: its four long edges pierce the side x = 2, one end of the bar
+    // lies in the material, where it meets nothing.
+    let mut world = World::new();
+    let body = cuboid(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+    let bar = cuboid(&mut world, 2, Vec3::new(1.0, 0.5, 0.5), Vec3::new(3.0, 1.5, 1.5));
+    let side = box_face(&world, body, 5);
+    let far_end = box_face(&world, bar, 5);
+    put_into(&mut world, body, bar);
+    let found = contacts(&world, body);
+    let pierced = found
+        .iter()
+        .filter(|c| matches!(c, SelfContact::EdgeInFace(_, f, at) if *f == side && (at.x - 2.0).abs() < 1e-9))
+        .count();
+    assert_eq!(pierced, 4, "{found:?}");
+    // The four long faces of the bar cut the side as well; nothing else meets.
+    assert_eq!(kinds(&found), [0, 0, 0, 0, 4, 4, 0], "{found:?}");
+    // Asked of the end of the bar outside, which nothing meets, there is no contact but those of its edges.
+    let of_the_end = world.body(body).self_contacts_of(&[far_end]);
+    assert_eq!(of_the_end, vec![]);
+}
+
+#[test]
+fn a_face_cut_in_a_closed_curve_meets_the_other_face() {
+    // The plate at z = 1 cuts the mantle of the cylinder of radius 1 in a circle that no edge ends.
+    let mut world = World::new();
+    let body = cylinder(&mut world);
+    let mantle = face_on(&world, body, |s| matches!(s, Surface::Cylinder(_)));
+    let plate = cuboid(&mut world, 2, Vec3::new(-3.0, -3.0, 1.0), Vec3::new(3.0, 3.0, 1.5));
+    let sides = [box_face(&world, plate, 0), box_face(&world, plate, 1)];
+    put_into(&mut world, body, plate);
+    let expected = sides.map(|side| SelfContact::Faces([mantle.min(side), mantle.max(side)]));
+    assert_eq!(contacts(&world, body), expected.to_vec());
+}
+
+#[test]
+fn a_wall_without_thickness_is_met_by_the_edges_and_vertices_on_it() {
+    // The cavity (0.5, 1) × (0.25, 0.75)² reaches the side x = 1 of the box: its face there lies in the side.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let side = box_face(&world, body, 5);
+    let cavity = cuboid(&mut world, 2, Vec3::new(0.5, 0.25, 0.25), Vec3::new(1.0, 0.75, 0.75));
+    put_into(&mut world, body, cavity);
+    let found = contacts(&world, body);
+    let vertices = found
+        .iter()
+        .filter(|c| matches!(c, SelfContact::VertexInFace(_, f) if *f == side))
+        .count();
+    let edges = found
+        .iter()
+        .filter(|c| matches!(c, SelfContact::EdgeInFace(_, f, _) if *f == side))
+        .count();
+    assert_eq!((vertices, edges), (4, 4), "{found:?}");
+}
+
+#[test]
+fn two_boxes_that_meet_along_an_edge_or_at_a_corner_meet_at_their_vertices() {
+    // The second box shares half the edge x = y = 1 of the first: a vertex of each lies on the edge of the other.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let along = cuboid(&mut world, 2, Vec3::new(1.0, 1.0, 0.5), Vec3::new(2.0, 2.0, 1.5));
+    put_into(&mut world, body, along);
+    let found = contacts(&world, body);
+    assert_eq!(kinds(&found)[1], 2, "{found:?}");
+    assert_eq!(kinds(&found)[6], 0, "{found:?}");
+    // The third touches the first at the corner (0, 0, 0) alone.
+    let mut corner = World::new();
+    let body = unit(&mut corner);
+    let beyond = cuboid(&mut corner, 2, Vec3::new(-1.0, -1.0, -1.0), Vec3::ZERO);
+    put_into(&mut corner, body, beyond);
+    let found = contacts(&corner, body);
+    assert_eq!(kinds(&found), [1, 0, 0, 0, 0, 0, 0], "{found:?}");
+}
+
+#[test]
+fn a_loop_through_a_vertex_of_another_loop_crosses_it_and_one_that_only_touches_does_not() {
+    // The square (0, 4)² with a triangle whose corner (0, 2) lies on the side x = 0. In the first the triangle goes on
+    // to both sides of that side, in the second it stays inside.
+    let square: &[(f64, f64)] = &[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+    let loops_of = |triangle: &[(f64, f64)]| {
+        let mut world = World::new();
+        let face = polygon_sheet(&mut world, &[square, triangle]);
+        let body = world.face(face).shell().body().id();
+        contacts(&world, body)
+    };
+    let across = loops_of(&[(0.0, 2.0), (-1.0, 1.0), (1.0, 1.0)]);
+    assert_eq!(kinds(&across), [0, 1, 0, 0, 0, 0, 0], "{across:?}");
+    assert_eq!(loops_of(&[(0.0, 2.0), (1.0, 3.0), (1.0, 1.0)]), vec![]);
+}
+
+#[test]
+fn edges_that_part_at_a_shared_vertex_leave_their_common_stretch_to_it() {
+    // Two circles of radii 1 and 2 that touch at the origin leave it along x and part by t²/4 there: they lie on each
+    // other up to t = √(4 · 2 · 10⁻⁵), about 0.009, and nowhere else.
+    let mut world = World::new();
+    let origin = world.add_vertex(Vec3::ZERO, None, None);
+    let mut arc = |radius: f64| {
+        let frame = Frame::new(Vec3::new(0.0, radius, 0.0), Vec3::Z, Vec3::new(0.0, -1.0, 0.0)).expect("not parallel");
+        let circle = Curve::Circle(Circle::new(frame, radius));
+        let end = world.add_vertex(circle.eval(1.0), None, None);
+        world.add_edge(circle, 0.0, 1.0, Some(origin), Some(end), None, None)
+    };
+    let (small, large) = (arc(1.0), arc(2.0));
+    let (small, large) = (world.edge(small), world.edge(large));
+    let met = small.intersect_edge(large).expect("two circles");
+    assert_eq!(met.points, vec![]);
+    for stretch in &met.overlaps {
+        assert!(small.leaves_shared_vertex_along(large, stretch), "{stretch:?}");
+    }
+    let far = CurveOverlap {
+        t0: 0.5,
+        t1: 0.6,
+        s0: 0.25,
+        s1: 0.3,
+        same_direction: true,
+        deviation: 0.0,
+    };
+    assert!(!small.leaves_shared_vertex_along(large, &far));
+}
+
+/// The curve from `from` that runs along the direction `along` for the length 1 and then turns off towards `up`, with
+/// its curvature continuous: at the length 2 it is a fifth above the line.
+fn turning_off(from: Vec3, along: Vec3, up: Vec3) -> Curve {
+    let heights = [[0.0; 6], [0.0, 0.0, 0.0, 0.05, 0.1, 0.2]];
+    let mut at = 0.0;
+    let pieces = heights.map(|heights| {
+        let points = std::array::from_fn(|k| from + along * (at + k as f64 / 5.0) + up * heights[k]);
+        at += 1.0;
+        points
+    });
+    let curve = NurbsCurve::from_c2_quintics(&[0.0, 1.0, 2.0], &pieces, None).expect("regular");
+    Curve::Nurbs(Arc::new(curve))
+}
+
+#[test]
+fn a_stretch_over_which_edges_lie_on_each_other_before_they_part_does_not_belong_to_their_vertex() {
+    // A line and an edge that lies on it over the length 1 from the vertex they share, then turns off as the cube of
+    // the length: its height over the line is u³ / 2 at the length 1 + u, for small u.
+    let mut world = World::new();
+    let origin = world.add_vertex(Vec3::ZERO, None, None);
+    let mut edge = |curve: Curve, t1: f64| {
+        let end = world.add_vertex(curve.eval(t1), None, None);
+        world.add_edge(curve, 0.0, t1, Some(origin), Some(end), None, None)
+    };
+    let line = edge(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)), 3.0);
+    let bent = edge(turning_off(Vec3::ZERO, Vec3::X, Vec3::Y), 2.0);
+    let (line, bent) = (world.edge(line), world.edge(bent));
+    let tol = line.tolerance() + bent.tolerance();
+    let parted = 1.0 + pm_numerics::pow(2.0 * tol, 1.0 / 3.0);
+    let stretch = CurveOverlap {
+        t0: 0.0,
+        t1: parted,
+        s0: 0.0,
+        s1: parted,
+        same_direction: true,
+        deviation: tol,
+    };
+    assert!(!line.leaves_shared_vertex_along(bent, &stretch));
+    assert!(!bent.leaves_shared_vertex_along(line, &stretch));
+}
+
+#[test]
+fn beyond_a_shared_vertex_an_edge_meets_a_face_only_where_it_comes_back_to_it() {
+    // Edges from the corner (0, 0, 1) of the top of the unit cube, which is a vertex of theirs.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let corner = world
+        .face(top)
+        .lanes()
+        .flat_map(|l| l.edge().vertices())
+        .find(|v| v.point() == Vec3::Z)
+        .expect("the top has that corner")
+        .id();
+    let edge_to = |world: &mut World, curve: Curve, t1: f64| {
+        let end = world.add_vertex(curve.eval(t1), None, None);
+        world.add_edge(curve, 0.0, t1, Some(corner), Some(end), None, None)
+    };
+    let rising = |z: f64| {
+        Curve::Line(Line::new(
+            Vec3::Z,
+            Vec3::new(1.0, 1.0, z).normalized().expect("not zero"),
+        ))
+    };
+    // One that rises over the top and one a tenth of a thousandth steep, which lies within a tolerance of the top over
+    // more than the tolerance: neither comes back.
+    for z in [1.0, 1e-4] {
+        let leaving = edge_to(&mut world, rising(z), 1.0);
+        let met = world
+            .edge(leaving)
+            .intersect_face_beyond_shared_vertices(&mut EnclosedFace::new(world.face(top)))
+            .expect("a line and a plane");
+        assert_eq!((met.points.len(), met.sections.len()), (0, 0), "slope {z}");
+    }
+    // One that leaves along the top and rises over it by its curvature: it stays within the tolerance of the top over
+    // much more than what the vertex reaches, which still belongs to the vertex.
+    let diagonal = Vec3::new(1.0, 1.0, 0.0).normalized().expect("not zero");
+    let above = Frame::new(Vec3::new(0.0, 0.0, 2.0), diagonal.cross(Vec3::Z), -Vec3::Z).expect("not parallel");
+    let tangential = edge_to(&mut world, Curve::Circle(Circle::new(above, 1.0)), 1.0);
+    let whole = world
+        .edge(tangential)
+        .intersect_face(world.face(top))
+        .expect("a circle and a plane");
+    assert!(whole.points.len() + whole.sections.len() <= 1, "{whole:?}");
+    let met = world
+        .edge(tangential)
+        .intersect_face_beyond_shared_vertices(&mut EnclosedFace::new(world.face(top)))
+        .expect("a circle and a plane");
+    assert_eq!((met.points.len(), met.sections.len()), (0, 0));
+    // One that lies in the top over the length 1 before it turns off from it meets the top there.
+    let lying = edge_to(&mut world, turning_off(Vec3::Z, diagonal, Vec3::Z), 1.4);
+    let met = world
+        .edge(lying)
+        .intersect_face_beyond_shared_vertices(&mut EnclosedFace::new(world.face(top)))
+        .expect("a curve and a plane");
+    assert!(!met.sections.is_empty(), "{met:?}");
+    // The arc over the diagonal of the top through (0, 0, 1) and (0.5, 0.5, 1) goes on below the second.
+    let centre = Vec3::new(0.25, 0.25, 1.0);
+    let frame = Frame::new(centre, Vec3::new(-1.0, 1.0, 0.0), Vec3::Z - centre).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, (Vec3::Z - centre).length()));
+    let over = circle.eval(FRAC_PI_2).z > 1.0;
+    assert!(over, "the arc starts upwards");
+    let returning = edge_to(&mut world, circle, PI + 0.5);
+    let met = world
+        .edge(returning)
+        .intersect_face_beyond_shared_vertices(&mut EnclosedFace::new(world.face(top)))
+        .expect("a circle and a plane");
+    assert!(met.points.iter().any(|p| (p.t - PI).abs() < 1e-9), "{met:?}");
+    // An edge no longer than what the vertex reaches has nothing beyond it.
+    let short = edge_to(&mut world, rising(-1.0), LINEAR_RESOLUTION);
+    let met = world
+        .edge(short)
+        .intersect_face_beyond_shared_vertices(&mut EnclosedFace::new(world.face(top)))
+        .expect("nothing is asked");
+    assert_eq!((met.points.len(), met.sections.len()), (0, 0));
 }

@@ -1,0 +1,87 @@
+{
+  "test": "bugs/move-the-ruled-side-of-a-loft-whose-neighbours-start-along-it",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 145386.29864499968,
+      "area": 17517.859600019543,
+      "centroid": [
+        -0.051244258020184986,
+        -0.0008844753175761102,
+        22.708228456243965
+      ],
+      "min": [
+        -30.500000002291767,
+        -46.195965304126965,
+        -0.07070587534637254
+      ],
+      "max": [
+        30.47630907552115,
+        46.209126946885064,
+        70.12607919315315
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 655,
+        "Projections": 1,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "MoveFace 1",
+      "counters": {
+        "Classifications": 1,
+        "CurveEvaluations": 17769,
+        "IsolationParts": 1164,
+        "LeafCopies": 31,
+        "MarchingSteps": 80,
+        "NewtonSolves": 697,
+        "NewtonSteps": 1116,
+        "NotConverged": 51,
+        "Projections": 80,
+        "QuadratureIntervals": 109,
+        "RootSteps": 139,
+        "SurfaceEvaluations": 17795,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

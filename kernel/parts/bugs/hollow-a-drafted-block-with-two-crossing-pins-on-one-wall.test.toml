@@ -1,0 +1,17 @@
+description = "A block 105.5 by 78 by 55 with walls drafted by 1 degree and two crossing pins of radius 17 and 13 through one wall, hollowed open at its bottom with walls of 3. The end of the Edge of one pin on the wall and the end of the section it runs on as lie the sum of the tolerances apart, at one Vertex of the wall: the two pieces of the wall inside the pin lie on each other."
+
+# Checked by hand: the volume of the block with its pins, 461129.9809, less that of the cavity: the block with its walls
+# and its top moved in by 3 and the pins of radius 14 and 10 up to 3 before their ends, summed over slices in z.
+# The Faces: the block without its bottom, the two pins and their common end, the same again inside with an end for each
+# pin (radius 14 and 10 at 26 do not meet), and the rim, 5 + 2 + 1 + 5 + 2 + 2 + 1.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 34
+vertices = 20
+genus = 0
+volume = 84576.77786036371
+area = 57428.82153180835
+centroid = [-0.16076384628642107, -3.6668308489454353, 33.75598286174425]

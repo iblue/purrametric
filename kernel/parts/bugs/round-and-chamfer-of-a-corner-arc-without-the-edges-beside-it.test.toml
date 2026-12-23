@@ -1,0 +1,16 @@
+# Checked by hand: the plate has (80.5 · 60.5 − (4 − π) · 25) · 8.5 = 41214.713438 mm³. The round takes away the square of
+# side 0.75 less its quarter disc, turned by a quarter turn about the axis of the corner (0.916316 mm³), the chamfer the
+# triangle of legs 0.75, turned likewise (2.098486 mm³). Beside the 10 faces of the plate each has its own face and two
+# flat end faces.
+description = "A plate with rounded corners, the top edge of one corner rounded and that of the opposite one chamfered, without the straight edges that go on tangentially. The ball rolls on over the smooth upright edges onto the walls beside the corner, where nothing caps the sheet. Each chain ends at its cross section, with a flat end face at both ends."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 16
+edges = 38
+vertices = 24
+genus = 0
+volume = 41211.69863696219
+area = 12016.194602369513
+centroid = [0.0010968870961758806, -0.0008100342002447535, 4.249705771141954]

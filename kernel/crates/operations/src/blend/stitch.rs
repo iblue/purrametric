@@ -1549,7 +1549,7 @@ pub(super) fn boundary<'a>(
                 None => {
                     // The absence of a section leaves a candidate for removal. Its material
                     // must lie beyond a band on the still unchanged Face.
-                    if traced.outside_removal(world.face(face)).is_some() {
+                    if traced.outside_removal(world, world.face(face)).is_some() {
                         return Err(BlendError::Unclosed(source, None));
                     }
                     replacements.truncate(start);
@@ -6761,6 +6761,34 @@ struct BallSector {
     beyond: f64,
 }
 
+impl BallSector {
+    /// How far the fill of a concave round reaches from the centre in this section: up to where the tangents of the
+    /// section at both contacts meet, or up to the sharp Edge where the supports curve and it lies farther. Empty where
+    /// the tangents are parallel and nothing bounds the fill, at a full round.
+    ///
+    /// # Cost
+    /// A projection onto the Edge.
+    fn fill_reach(&self, edge: Option<EdgeRef<'_>>) -> Option<f64> {
+        let [l, r] = self.contacts.map(|c| c - self.centre);
+        // The corner α·l + β·r lies on both tangents: its product with l is |l|², with r is |r|².
+        let (ll, rr, lr) = (l.dot(l), r.dot(r), l.dot(r));
+        let area = l.cross(r).length();
+        match classify(
+            area,
+            LINEAR_RESOLUTION * larger_exact(l.length(), r.length(), "two radii, for a scale"),
+        ) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return None,
+        }
+        let determinant = area * area;
+        let corner = l * (rr * (ll - lr) / determinant) + r * (ll * (rr - lr) / determinant);
+        let sharp = edge.map(|e| e.project(self.centre).1);
+        Some(sharp.map_or(corner.length(), |d| {
+            larger_exact(corner.length(), d, "the farther of two bounds of one region")
+        }))
+    }
+}
+
 /// The section of `piece` through `x` where `x` lies inside its sector and on the centre side of both
 /// support tangent planes. Positive excess over the ball is in the spandrel between strip and sheet.
 /// Negative excess is in the region the ball sweeps.
@@ -6789,18 +6817,33 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
 
 impl Traced {
     /// A witness against removing a whole Face. Test one interior point against the
-    /// sectors removed or filled by the band. An empty result only establishes agreement
-    /// at this point. The divisions at the contact and wall intervals are required.
+    /// sectors removed or filled by the band. A convex round removes all that lies beyond its sheet in the sector, also
+    /// a boss that rises past the Edge; a concave one fills the corner up to the Edge and no farther
+    /// ([`BallSector::fill_reach`]), so that a Face behind the supports stays. An empty result only establishes
+    /// agreement at this point. The divisions at the contact and wall intervals are required.
     ///
     /// # Cost
-    /// One interior point and at most one section through it per piece.
-    fn outside_removal(&self, face: pm_topology::FaceRef<'_>) -> Option<Vec3> {
+    /// One interior point and at most one section through it per piece, for a concave piece with a projection onto its
+    /// Edge.
+    fn outside_removal(&self, world: &World, face: FaceRef<'_>) -> Option<Vec3> {
         let x = face.point(face.inner_point());
         let covered = self.pieces.iter().any(|piece| {
-            // Within the resolution of the sphere of the ball, the point lies on the rim of the spandrel.
-            ball_sector(piece, x).is_some_and(|sector| match classify(sector.beyond, LINEAR_RESOLUTION) {
-                Comparison::Within | Comparison::Greater => true,
-                Comparison::Less => false,
+            ball_sector(piece, x).is_some_and(|sector| {
+                // Within the resolution of the sphere of the ball, the point lies on the rim of the spandrel.
+                let past_the_sheet = match classify(sector.beyond, LINEAR_RESOLUTION) {
+                    Comparison::Within | Comparison::Greater => true,
+                    Comparison::Less => false,
+                };
+                let within_reach = || {
+                    let edge = world.edges().try_get(piece.edge).map(|_| world.edge(piece.edge));
+                    sector.fill_reach(edge).is_none_or(|reach| {
+                        match compare_with_tolerance(sector.centre.dist(x), reach, LINEAR_RESOLUTION) {
+                            Comparison::Less | Comparison::Within => true,
+                            Comparison::Greater => false,
+                        }
+                    })
+                };
+                past_the_sheet && (piece.convex || within_reach())
             })
         });
         (!covered).then_some(x)
@@ -6810,8 +6853,9 @@ impl Traced {
 /// Part of phase D, here because C7 removes the lost faces: every lost face that is no strip (consumed in C5 or lost
 /// with them) lies beyond the sheet of a piece of the round, which the round removes (convex) or fills (concave).
 /// Tested at one point inside each such face ([`FaceAlgorithmsFaceRef::inner_point`]): beyond the ball of some piece,
-/// in the sector of its cross section ([`ball_sector`]). A lost face outside every spandrel is a wrong decision of C5
-/// and a bug ([`BugKind::Check`] with the face and the point), not a result.
+/// in the sector of its cross section ([`ball_sector`]), for a concave one also within the reach of its fill. A lost
+/// face outside every spandrel is a wrong decision of C5 and a bug ([`BugKind::Check`] with the face and the point),
+/// not a result.
 ///
 /// The limit: one point per face, so that a face only partly outside the spandrels is found only where its point lies
 /// there.
@@ -6824,7 +6868,7 @@ fn check_lost(world: &World, traced: &Traced, lost: &BTreeSet<FaceId>, strips: &
             continue;
         }
         let face = world.face(f);
-        if let Some(x) = traced.outside_removal(face) {
+        if let Some(x) = traced.outside_removal(world, face) {
             Bug::raise(
                 BugKind::Check,
                 Module::Operations,

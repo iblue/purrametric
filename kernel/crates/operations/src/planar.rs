@@ -541,30 +541,20 @@ fn turned(pieces: &[Piece], rings: &mut [Ring], normal: Vec3) -> Result<(), Plan
     Ok(())
 }
 
-/// Whether the ring `outer` contains the ring `inner`, which does not meet it: decided at the first point of `inner`
-/// ([`PlanarLoop::probes`]) whose ray along `along` decides ([`PlanarLoop::winding`]). Empty where no point decides.
+/// Whether the ring `outer` contains the ring `inner`, which does not meet it ([`PlanarLoop::contains`]). Empty where
+/// no point decides.
 ///
 /// # Preconditions
 /// Both rings run counterclockwise about `normal` ([`turned`]) and do not meet ([`crossing`]).
 ///
 /// # Cost
-/// Per tried point an intersection of a line with a curve per piece of `outer`; usually the first point decides.
+/// That of [`PlanarLoop::contains`].
 fn contains(pieces: &[Piece], outer: &Ring, inner: &Ring, along: Vec3, normal: Vec3) -> Option<bool> {
-    let probes: Vec<Vec3> = asked(inner, pieces, |planar| planar.probes().collect());
-    let bounds = outer.bounding_box.expanded(LINEAR_RESOLUTION);
-    for p in probes {
-        if !bounds.contains(p) {
-            // The box surely contains the outer ring; a point of a ring that does not meet it lies outside with it.
-            return Some(false);
-        }
-        let reach = PlanarLoop::reach_from(p, &outer.bounding_box);
-        match asked(outer, pieces, |planar| planar.winding(p, along, normal, reach)) {
-            Some(0) => return Some(false),
-            Some(_) => return Some(true),
-            None => {}
-        }
-    }
-    None
+    asked(outer, pieces, |around| {
+        asked(inner, pieces, |within| {
+            around.contains(&within, &outer.bounding_box, along, normal)
+        })
+    })
 }
 
 /// The curve of every piece in the parameter plane of `plane`, with how far the piece lies from it: exact where the

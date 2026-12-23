@@ -31,6 +31,7 @@ mod face_face;
 mod lanes;
 mod lower;
 mod section;
+mod self_contact;
 mod sides;
 mod source;
 #[cfg(any(test, feature = "test-support"))]
@@ -45,13 +46,14 @@ pub use body::FaceIndex;
 pub use enclosed_face::EnclosedFace;
 pub use face_face::{pair_tolerance, settle_uncertain};
 pub use lanes::LaneIndex;
+pub use self_contact::SelfContact;
 
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve,
+    BranchEnds, Contact, CurveIntersection, CurveOverlap, CurveSurfaceIntersection, GeometricAlgorithmsCurve,
     GeometricAlgorithmsSurface, Hints, IntersectionAnswers, IntersectionBranch, IntersectionError, IntersectionPoint,
     Orientation, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
@@ -160,6 +162,17 @@ impl Convexity {
             Convexity::Smooth => 0.0,
         }
     }
+}
+
+/// The wedge at an edge whose two faces are tangent along it with opposite normals, so that they fold onto each other
+/// ([`FaceAlgorithmsEdgeRef::cusp_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cusp {
+    /// The material between the faces has no angle: the limit of a convex edge.
+    Knife,
+    /// The empty space between the faces has no angle, and the material takes the full turn: the limit of a concave
+    /// edge.
+    Crack,
 }
 
 /// The curve of an edge extended across the end of its data ([`FaceAlgorithmsEdgeRef::extended_beyond`]).
@@ -1015,11 +1028,33 @@ pub trait FaceAlgorithmsEdgeRef {
 
     /// The opening of the edge at t: `Smooth` if it is stored as smooth or the normals of its faces agree within the
     /// angular resolution; otherwise `Convex` if the direction into the first face points against the normal of the
-    /// second, `Concave` if it points with it, with the angle between the normals.
+    /// second, `Concave` if it points with it, with the angle between the normals. Where the normals are opposite, a
+    /// crack is concave and a knife convex ([`FaceAlgorithmsEdgeRef::cusp_at`]), and faces that do not part from each
+    /// other at all are taken as a knife.
     ///
     /// # Preconditions
     /// The edge has two lanes in different faces.
+    ///
+    /// # Cost
+    /// The normals of both faces; where they are opposite, also their second derivatives.
     fn convexity(self, t: f64) -> Convexity;
+
+    /// The wedge between the two faces of the edge at t where they are tangent there with opposite normals: whether the
+    /// material between them has no angle or the empty space. The tangent planes do not tell the two apart, the
+    /// normal curvatures across the edge do.
+    ///
+    /// # Parameters
+    /// - `t`: the parameter on the edge.
+    /// - `tol`: the distance over the size of the edge up to which its faces count as opposite and as not parting from
+    ///   each other.
+    ///
+    /// # Returns
+    /// Empty where the normals are not opposite, where the faces do not part within the size of the edge, at a pole,
+    /// and for an edge without two lanes.
+    ///
+    /// # Cost
+    /// The normals and the second derivatives of both faces.
+    fn cusp_at(self, t: f64, tol: f64) -> Option<Cusp>;
 
     /// The parameter of the edge at its vertex `v` and the direction of the edge there, a unit vector pointing away
     /// from `v` along the edge: the direction in which the surfaces of its two faces cross there, n_a × n_b at the
@@ -1125,6 +1160,20 @@ pub trait FaceAlgorithmsEdgeRef {
     /// Two hull tangent cones, the points of both curves at V, an angle and two sines; no intersection.
     fn crosses_only_at_shared_vertex(self, other: EdgeRef<'_>) -> bool;
 
+    /// Whether `section`, over which the edge and `other` lie on each other within the sum of their tolerances, is only
+    /// their departure from a vertex the two share. Two edges that leave a vertex along one tangent lie on each other
+    /// up to where their curvatures part them (the tip of a crescent): that stretch belongs to the vertex, as a touch
+    /// there does. A stretch over which they lie on each other before they part does not: it is long against the slope
+    /// at which it ends.
+    ///
+    /// # Preconditions
+    /// `section` is a section of the intersection of the edge with `other`, in that order
+    /// ([`FaceAlgorithmsEdgeRef::intersect_edge`]).
+    ///
+    /// # Cost
+    /// Two points of the curve of the edge and a tangent of each curve.
+    fn leaves_shared_vertex_along(self, other: EdgeRef<'_>, section: &CurveOverlap) -> bool;
+
     /// The curve of the edge against the surface of `face` over its range, with the tolerance of the edge plus the
     /// linear resolution, trimmed with the face: points kept inside the face and away from the ends of the edge;
     /// sections split at their crossings with the boundary, the pieces along a lane marked with it, the pieces between
@@ -1136,6 +1185,39 @@ pub trait FaceAlgorithmsEdgeRef {
     /// As for [`pm_geometric_algorithms::GeometricAlgorithmsCurve::intersect_surface`] and
     /// [`FaceAlgorithmsFaceRef::crossings`].
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError>;
+
+    /// [`FaceAlgorithmsEdgeRef::intersect_face`] for an edge that may share vertices with the face, where the question
+    /// is whether the two meet anywhere else. The part that belongs to a shared vertex reaches along the edge by the
+    /// smallest size of a feature ([`pm_numerics::MIN_FEATURE_FACTOR`]) at the width of the meeting there: the
+    /// tolerance of the edge, the linear resolution and twice the tolerance of the vertex. What a fitted curve does
+    /// closer to its end than that is no place of its own. An edge that leaves the vertex along the face lies on it
+    /// farther than that, up to where the two part, and that stretch belongs to the vertex as well; one over which the
+    /// edge lies in the face before it turns off from it does not.
+    ///
+    /// The part beyond the shared vertices is tried to be proven apart from the face
+    /// ([`pm_geometric_algorithms::EnclosedSurface::is_apart_from_curve`]), and the whole edge is intersected, where
+    /// that does not converge the part beyond the shared vertices alone. The proof comes first; between an analytic
+    /// curve and an analytic surface, whose closed form costs less, it is asked only for what the intersection found or
+    /// left undecided.
+    ///
+    /// # Parameters
+    /// - `face`: the face, which the edge does not bound, enclosed: what is enclosed for one edge serves the next.
+    ///
+    /// # Returns
+    /// The points and sections as [`FaceAlgorithmsEdgeRef::intersect_face`] has them, of the whole edge or of what lies
+    /// beyond the shared vertices; none where that is proven apart, and for an edge no longer than what those reach.
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsEdgeRef::intersect_face`]; [`IntersectionError::NotConverged`] only for a place beyond
+    /// the shared vertices, or where the edge shares none.
+    ///
+    /// # Cost
+    /// The proof, and where it does not decide, that of [`FaceAlgorithmsEdgeRef::intersect_face`] as well, twice where
+    /// the first does not converge; between analytic partners mostly that of the closed form alone.
+    fn intersect_face_beyond_shared_vertices(
+        self,
+        face: &mut EnclosedFace<'_>,
+    ) -> Result<EdgeFaceIntersection, IntersectionError>;
 
     /// The intersection of the curve of the edge over [t0, t1] with `surface` over `uv`, untrimmed, knowing that the
     /// faces of the edge carry it with the curves of its lanes
@@ -1265,6 +1347,36 @@ pub trait FaceAlgorithmsBodyRef {
     /// O(faces · `faces`) box tests after O(lanes) for the boxes and O(`faces` · log `faces`) for the set; an
     /// intersection per pair whose boxes meet, up to the first that cuts.
     fn crossing_faces_of(self, faces: &[FaceId]) -> Option<(FaceId, FaceId)>;
+
+    /// The places where the body touches or passes through itself although its topology does not join it there
+    /// ([`SelfContact`]), as far as they concern `faces`: each is of two objects that lie on two faces of the body, at
+    /// least one of them in `faces`. What an operation asks that changed those faces of a body without such places.
+    ///
+    /// | The body | The contact |
+    /// |---|---|
+    /// | a face runs through a face it is not joined to | the edge of either that ends the cut, or the two faces where the cut is closed |
+    /// | an edge lies on a face it does not bound (a wall of no thickness) | the edge in the face, with its vertices |
+    /// | two faces joined along one edge lie on each other beside it | an edge of the one in the other, or a vertex of the one on an edge of the other |
+    /// | an edge runs through a vertex or an edge it is not joined to | the two |
+    /// | two loops of a face cross at a vertex of one | the vertex on the edge of the other |
+    /// | two loops of a face touch at a point, or cross away from the vertices | none: the loops of one face are compared with each other elsewhere |
+    /// | two edges leave a vertex they share along one tangent and lie on each other up to where they part | none: the stretch belongs to the vertex ([`FaceAlgorithmsEdgeRef::leaves_shared_vertex_along`]) |
+    /// | two faces that share an edge or a vertex cut each other along a closed curve inside both | none: not asked |
+    ///
+    /// A question the geometry does not decide is a contact as well ([`SelfContact::is_undecided`]), since nothing says
+    /// that the body is apart there; but only where no contact is found, whose place it may be.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces asked, all of this body.
+    ///
+    /// # Returns
+    /// The contacts, by the dimensions of the two objects and then by their IDs.
+    ///
+    /// # Cost
+    /// The boxes of all faces, edges and vertices of the body and a tree over those of the faces; per pair of faces
+    /// whose boxes meet and of which one is asked [`EnclosedFace::is_apart_from`]; then, in parallel, per pair of
+    /// objects on two faces not proven apart and whose boxes meet a projection (with a vertex) or an intersection.
+    fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact>;
 
     /// Whether `p` lies in the material of the solid. The nearest hit decides, not the parity: a segment from `p` to
     /// the inner point of a face meets the boundary of the body first at a place h; pointing along the normal there it
@@ -1530,6 +1642,10 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         convexity::convexity(self, t)
     }
 
+    fn cusp_at(self, t: f64, tol: f64) -> Option<Cusp> {
+        convexity::cusp_at(self, t, tol)
+    }
+
     fn direction_at(self, v: VertexId) -> (f64, Option<Vec3>) {
         convexity::direction_at(self, v)
     }
@@ -1550,12 +1666,23 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         lower::intersect_edge(self, other)
     }
 
+    fn leaves_shared_vertex_along(self, other: EdgeRef<'_>, section: &CurveOverlap) -> bool {
+        self_contact::leaves_shared_vertex_along(self, other, section)
+    }
+
     fn crosses_only_at_shared_vertex(self, other: EdgeRef<'_>) -> bool {
         lower::crosses_only_at_shared_vertex(self, other)
     }
 
     fn intersect_face(self, face: FaceRef<'_>) -> Result<EdgeFaceIntersection, IntersectionError> {
         lower::intersect_face(self, face)
+    }
+
+    fn intersect_face_beyond_shared_vertices(
+        self,
+        face: &mut EnclosedFace<'_>,
+    ) -> Result<EdgeFaceIntersection, IntersectionError> {
+        lower::intersect_face_beyond_shared_vertices(self, face)
     }
 
     fn intersect_surface(
@@ -1600,6 +1727,10 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
     fn crossing_faces_of(self, faces: &[FaceId]) -> Option<(FaceId, FaceId)> {
         let asked: BTreeSet<FaceId> = faces.iter().copied().collect();
         body::crossing_faces(self, |face| asked.contains(&face))
+    }
+
+    fn self_contacts_of(self, faces: &[FaceId]) -> Vec<SelfContact> {
+        self_contact::self_contacts(self, &faces.iter().copied().collect())
     }
 
     fn classify(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
