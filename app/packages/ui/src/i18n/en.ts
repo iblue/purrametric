@@ -1439,6 +1439,7 @@ export const en = {
     'Click a curve near the end to bridge from, then a curve near the end to bridge to. Set the continuity and the tension of each end below; the tension stays as a dimension of the bridge.',
 
   'status.coordinates': 'X {x}   Y {y}',
+  'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
   'busy.working': 'Working… {seconds} s',
   'busy.locating': 'The earlier kernel reads the file… {seconds} s',
 

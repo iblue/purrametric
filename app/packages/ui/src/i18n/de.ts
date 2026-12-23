@@ -1488,6 +1488,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Kurve nahe dem Ende klicken, an dem die Brücke beginnt, dann eine Kurve nahe dem Ende, zu dem sie führt. Stetigkeit und Spannung jedes Endes unten einstellen; die Spannung bleibt als Bemaßung der Brücke.',
 
   'status.coordinates': 'X {x}   Y {y}',
+  'status.coordinatesInSpace': 'X {x}   Y {y}   Z {z}',
   'busy.working': 'Rechnet… {seconds} s',
   'busy.locating': 'Der frühere Kernel liest die Datei… {seconds} s',
 

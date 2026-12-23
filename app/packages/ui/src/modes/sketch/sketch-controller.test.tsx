@@ -45,6 +45,32 @@ describe('What the pointer shows', () => {
   });
 });
 
+/** The sketch of the test part as a 3D sketch when it opens. */
+function inSpace(request: Request): ScriptedAnswer {
+  return request.body.type === 'openSketch'
+    ? {
+        kind: 'ok',
+        body: { type: 'sketch', sketch: { ...answerOfOpen(), space: 'spatial' }, views: [] },
+      }
+    : answer(request);
+}
+
+describe('The status line', () => {
+  it('gives the pointer in a plane by two coordinates and in space by three', async () => {
+    const planar = await openSketchShell();
+    fireEvent.pointerMove(planar.overlay, pointerAt(-60, 40));
+    await waitFor(() => expect(planar.container.querySelector('.st-coords')?.textContent).toBe(coordinates(-60, 40)));
+    cleanup();
+    const spatial = await openSketchShell(inSpace);
+    fireEvent.pointerMove(spatial.overlay, pointerAt(-60, 40));
+    await waitFor(() =>
+      expect(spatial.container.querySelector('.st-coords')?.textContent).toBe(
+        translate('en', 'status.coordinatesInSpace', { x: -60, y: 40, z: 0 }),
+      ),
+    );
+  });
+});
+
 describe('A modifier pressed while the pointer rests', () => {
   it('changes what the pointer shows as the click takes it: Ctrl a free position, released the snap again', async () => {
     const { app, overlay, transport } = await openSketchShell();
