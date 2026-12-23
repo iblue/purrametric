@@ -1,0 +1,14 @@
+description = "A chamfer of 2 and 1 around the slanted top of a block with rounded corners: along the rim the Faces turn by 59° up to 121°, and at every place the contacts lie at 2 on the wall and at 1 on the top."
+# The block has 23381.9467 without the chamfer. The sections, triangles of both lengths and the angle there up to the wall,
+# integrated along the rim apart from the kernel, take 132.9678; the kernel takes 132.9669.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 22
+edges = 52
+vertices = 32
+genus = 0
+volume = 23248.97976245305
+area = 5011.117087800997
+centroid = [3.850417227788353, -0.0000000000010227851884532301, 11.10214855308508]

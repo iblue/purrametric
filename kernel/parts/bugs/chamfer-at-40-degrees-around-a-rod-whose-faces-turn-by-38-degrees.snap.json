@@ -1,0 +1,85 @@
+{
+  "test": "bugs/chamfer-at-40-degrees-around-a-rod-whose-faces-turn-by-38-degrees",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Chamfer 1",
+    "error": "Operation.Blend.AngleMisses"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 1570.7963267948976,
+      "area": 833.2179334271982,
+      "centroid": [
+        0.39385306372417556,
+        7.513232190361921e-16,
+        10.248192377287875
+      ],
+      "min": [
+        -5.000000000000007,
+        -5.0,
+        0.0
+      ],
+      "max": [
+        5.000000000000007,
+        5.0,
+        26.301649019586833
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Extrude 2 · Side(Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 44
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 5,
+        "Classifications": 4,
+        "CurveEvaluations": 272,
+        "CurveSurfaceIntersections": 2,
+        "FaceIntersections": 3,
+        "IsolationParts": 24,
+        "LeafCopies": 7,
+        "Projections": 42,
+        "RootSteps": 46,
+        "SurfaceEvaluations": 68,
+        "SurfaceIntersections": 3
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "CurveEvaluations": 35
+      }
+    }
+  ]
+}
