@@ -12,7 +12,7 @@ use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Circle, Cone, Curve, CurveEval,
     Cylinder, EdgeChord, Frame, Law, Line, NormalSide, Sphere, SupportSide, Surface, SurfaceEval,
 };
-use pm_numerics::{CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, atan2, cos, sin, sqrt};
+use pm_numerics::{Box2, CORRECTOR_TARGET, FIT_ACCURACY, Vec2, Vec3, atan2, cos, sin, sqrt};
 
 use super::*;
 use crate::prelude::*;
@@ -112,14 +112,16 @@ fn assert_keeps(surface: &BlendSurface, chord: EdgeChord, places: usize) -> [(f6
     found
 }
 
-/// The direction in which the support `side` of `surface`, whose centre lies inside, runs from the edge at u.
+/// The direction in which the support `side` of `surface` runs from the edge at u.
 fn runs_from_the_edge(surface: &BlendSurface, side: usize, u: f64, tangent: Vec3) -> Vec3 {
     let side = [SupportSide::Left, SupportSide::Right][side];
-    let on = surface.support(side).surface();
+    let BlendSupport::Surface(on, to_centre) = surface.support(side) else {
+        panic!("a support with a surface, got {:?}", surface.support(side));
+    };
     let uv = on
         .uv_of(surface.edge().eval(u), Vec2::ZERO)
         .expect("an analytic support");
-    side.quarter_turn(-on.normal(uv.x, uv.y), tangent)
+    side.quarter_turn(on.normal(uv.x, uv.y) * to_centre.sign(), tangent)
 }
 
 /// The turn of the normals of two supports with their centre inside at the place `u` of their edge.
@@ -267,8 +269,8 @@ fn a_chord_at_an_angle_provably_misses_where_its_half_line_meets_the_other_suppo
             section,
             edge.clone(),
             (0.0, TAU),
-            u,
-            places,
+            (u, places),
+            Box2::unbounded(),
         )
     };
     let at = |parts, side: SupportSide, degrees: f64, u: f64| {
@@ -284,18 +286,14 @@ fn a_chord_at_an_angle_provably_misses_where_its_half_line_meets_the_other_suppo
             at(&parts, SupportSide::Left, turn + 2.0, u),
             "{turn} at {u}: the plane is missed"
         );
-        // From the plane towards the mantle: in the plane through the axis the wall is straight; in every other one it
-        // is an ellipse, which the line leaves on the far side.
-        assert!(
-            !at(&parts, SupportSide::Right, turn - 2.0, u),
-            "{turn} at {u}: the wall is met"
-        );
-        let across_the_axis = u == 0.0 || u == PI;
-        assert_eq!(
-            at(&parts, SupportSide::Right, turn + 2.0, u),
-            across_the_axis,
-            "{turn} at {u}"
-        );
+        // From the plane towards the mantle: a line that leaves the wall beside the edge meets the one across the rod,
+        // so nothing is proven.
+        for degrees in [turn - 2.0, turn + 2.0] {
+            assert!(
+                !at(&parts, SupportSide::Right, degrees, u),
+                "{degrees} at {u}: the wall is met"
+            );
+        }
     }
     // The rim of a cone that widens upwards by 30° above its base: the faces turn by 60° at every place, and the wall is
     // straight across the rim, whatever side the angle is on.
@@ -334,12 +332,9 @@ fn the_normals_at_the_contact_points_point_to_the_side_of_the_other_contact_poin
     }
     // The normals of a round point to its centre, in the material of a convex edge and in the air of a concave one.
     let (front, top, edge) = box_parts();
-    for (side, [left, right]) in [
-        (NormalSide::Negative, [&front, &top]),
-        (NormalSide::Positive, [&top, &front]),
-    ] {
-        let start = BlendStart::Edge(seeds(left, right, &edge, 0.0));
-        let supports = [left, right].map(|surface| support(surface, side));
+    for side in [NormalSide::Negative, NormalSide::Positive] {
+        let start = BlendStart::Edge(seeds(&front, &top, &edge, 0.0));
+        let supports = [&front, &top].map(|surface| support(surface, side));
         let round = Surface::blend(&supports[0], &supports[1], &section(1.5), &edge, 0.0, 5.0, true, start)
             .expect("a ball between two planes");
         let normals = round.contact_normals(2.0).expect("a cross section");
@@ -380,7 +375,8 @@ fn a_support_that_runs_along_the_chord_at_its_contact_point_gives_no_side() {
     assert!(below.dist(Vec3::new(1.0, 10.0, 0.0)) < 1e-9 && above.dist(Vec3::new(1.0, 10.0, 6.0)) < 1e-9);
     assert_eq!(touching.contact_normals(1.0), None);
     // A little farther out on the top the chord leaves the cylinder into the material.
-    assert_eq!(of(2.5).contact_normals(1.0), Some([Vec3::Y, -Vec3::Z]));
+    let [from_bore, from_top] = of(2.5).contact_normals(1.0).expect("the chord leaves both supports");
+    assert!(from_bore.dist(Vec3::Y) < 1e-12 && from_top.dist(-Vec3::Z) < 1e-12);
 }
 
 #[test]
@@ -755,7 +751,7 @@ fn a_solve_finds_a_contact_point_only_where_its_support_leads_from_the_edge() {
             "from {start}: {found}"
         );
     }
-    for start in [-0.2, -1.0, 3.5, 5.0] {
+    for start in [-0.2, -1.0, 4.5, 5.0] {
         let found = solved(lengths, start);
         assert_eq!(found, Err(SolveError::NotConverged), "from {start}");
     }

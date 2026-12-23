@@ -410,6 +410,7 @@ pub(super) fn angle_misses(
     edge: Curve,
     range: (f64, f64),
     (u, seeds): (f64, [Vec2; 2]),
+    region: Box2,
 ) -> bool {
     let Some(EdgeChord::LengthAngle { side, length, angle }) = section.edge_chord() else {
         return false;
@@ -427,7 +428,7 @@ pub(super) fn angle_misses(
             return Ok(false);
         };
         // Up to its poles and the ends of its data: beyond the apex of a cone lies no part of the support.
-        let held = other.held_at_ends(Box2::unbounded());
+        let held = other.held_at_ends(region);
         if held.is_empty() {
             return Ok(false);
         }

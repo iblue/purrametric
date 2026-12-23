@@ -42,7 +42,7 @@ use pm_geometry::{
     SectionSolution, SupportSide,
 };
 use pm_numerics::{
-    Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, same_parameter,
+    Box2, Comparison, Placement, Range, SolveError, Vec2, Vec3, compare_exact, compare_parameters, same_parameter,
 };
 
 mod blended;
@@ -613,16 +613,21 @@ pub trait GeometricAlgorithmsBlendSurface {
 
     /// Whether the chord of a chamfer given by a length and an angle ([`pm_geometry::EdgeChord::LengthAngle`]) provably
     /// has no second contact point in the plane across the edge at u: the half-line of the chord from the contact point
-    /// of the given length meets the other support, up to its poles and the ends of its data, nowhere in the model
-    /// space. Where the cross sections of both supports are straight, as on planes and across the rim of a cone, no size
-    /// of the chamfer changes that; a smaller angle does.
+    /// of the given length meets the other support nowhere in `region`. Where the cross sections of both supports are
+    /// straight, as on planes and across the rim of a cone, no size of the chamfer changes that; a smaller angle does.
+    ///
+    /// # Parameters
+    /// - `region`: the part of the support beside the angle that counts, cut here to where that surface has points: up
+    ///   to its poles and the ends of its data.
     ///
     /// # Returns
     /// True where that is proved. False for every other section; where the half-line meets the other support, be it on
     /// its far side; and where the contact point of the given length or the intersection is not found.
     ///
     /// # Preconditions
-    /// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`].
+    /// As for [`GeometricAlgorithmsBlendSurface::contact_offsets`]; `region` is finite where the support beside the
+    /// angle is no analytic surface ([`Surface::is_analytic`](pm_geometry::Surface::is_analytic)), whose
+    /// intersections with a line have no closed form.
     ///
     /// # Cost
     /// The contact point of the given length, found as by [`GeometricAlgorithmsBlendSurface::contact_points`], and the
@@ -636,7 +641,7 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
     /// use pm_geometry::{BlendSection, BlendSupport, BlendSurface, Curve, EdgeChord, Frame, Line, NormalSide};
     /// use pm_geometry::{Plane, SupportSide, Surface};
-    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
     /// // Two planes through the x axis whose normals turn by 60° across it.
     /// let plane = |normal| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("a frame")));
@@ -649,8 +654,8 @@ pub trait GeometricAlgorithmsBlendSurface {
     ///         &BlendSection::EdgeChord(EdgeChord::LengthAngle { side: SupportSide::Right, length: 1.0, angle }),
     ///         Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
     ///         (0.0, 5.0),
-    ///         1.0,
-    ///         [Vec2::new(1.0, 0.0); 2],
+    ///         (1.0, [Vec2::new(1.0, 0.0); 2]),
+    ///         Box2::unbounded(),
     ///     )
     /// };
     /// assert!(!misses(59.0) && misses(60.0) && misses(61.0));
@@ -661,8 +666,8 @@ pub trait GeometricAlgorithmsBlendSurface {
         section: &BlendSection,
         edge: Curve,
         range: (f64, f64),
-        u: f64,
-        seeds: [Vec2; 2],
+        at: (f64, [Vec2; 2]),
+        region: Box2,
     ) -> bool;
 
     /// The surface over the window [w0, w1] of u, as far as its cross sections reach: a new value with every chunk of
@@ -956,10 +961,10 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         section: &BlendSection,
         edge: Curve,
         range: (f64, f64),
-        u: f64,
-        seeds: [Vec2; 2],
+        at: (f64, [Vec2; 2]),
+        region: Box2,
     ) -> bool {
-        edge_chord::angle_misses([left, right], section, edge, range, (u, seeds))
+        edge_chord::angle_misses([left, right], section, edge, range, at, region)
     }
 
     fn extended(&self, w0: f64, w1: f64) -> BlendSurface {
