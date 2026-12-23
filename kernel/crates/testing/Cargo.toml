@@ -69,6 +69,10 @@ name = "eval_bench"
 path = "src/bin/eval_bench.rs"
 
 [[bin]]
+name = "assembly_bench"
+path = "src/bin/assembly_bench.rs"
+
+[[bin]]
 name = "tess_bench"
 path = "src/bin/tess_bench.rs"
 

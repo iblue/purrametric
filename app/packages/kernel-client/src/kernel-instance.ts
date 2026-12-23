@@ -11,6 +11,8 @@
 // and imports `env.pm_panic(ptr, len)`, called with the panic's message before the module traps. After a trap the
 // instance is dead.
 
+import { decodeUtf8, unsignedFunction } from './wasm-exports';
+
 /** The exports the kernel's module must have. */
 export interface KernelExports {
   readonly memory: WebAssembly.Memory;
@@ -176,17 +178,9 @@ export function kernelExports(exports: WebAssembly.Exports): KernelExports {
 
 /** An exported function of the ABI. Throws `KernelAbiError` if the module lacks it. */
 function exportedFunction(exports: WebAssembly.Exports, name: ExportedFunction): (...args: number[]) => number {
-  const value = exports[name];
-  if (typeof value !== 'function') {
+  const call = unsignedFunction(exports, name);
+  if (call === null) {
     throw new KernelAbiError(`the module does not export the function ${name}`);
   }
-  // A function export of a WebAssembly instance takes and returns numbers (all parameters and results of the ABI are
-  // u32); the ABI fixes their meaning.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return value as (...args: number[]) => number;
-}
-
-/** The UTF-8 text at an address of a memory. */
-function decodeUtf8(memory: WebAssembly.Memory, ptr: number, len: number): string {
-  return new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, len));
+  return call;
 }

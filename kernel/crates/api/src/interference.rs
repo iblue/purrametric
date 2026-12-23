@@ -66,16 +66,10 @@ pub fn body_interference_view(
     let solids = solids_asked(state, bodies, names)?;
     let world = state.world();
     let checked: Vec<InterferenceSolid<'_>> = solids.iter().map(|&body| InterferenceSolid { world, body }).collect();
-    let items: Vec<InterferenceItem> = (0..solids.len())
-        .map(|solid| InterferenceItem {
-            solid,
-            motion: Transform::IDENTITY,
-            group: None,
-        })
-        .collect();
+    let items: Vec<InterferenceItem> = (0..solids.len()).map(at_rest).collect();
     let name = |body: BodyId| world.body(body).name().clone();
     let mut pairs = Vec::new();
-    for pair in interference(&checked, &items, contacts, cache) {
+    for pair in interference(&checked, &[], &items, contacts, cache) {
         let (a, b) = (names.id(&name(solids[pair.a])), names.id(&name(solids[pair.b])));
         for meeting in meeting_views(&pair.meeting, names) {
             pairs.push(BodyPairView { a, b, meeting });
@@ -85,6 +79,16 @@ pub fn body_interference_view(
         solids: solids.iter().map(|&body| names.id(&name(body))).collect(),
         pairs,
     })
+}
+
+/// The solid `solid` of a check of a part: in the world of the part as it lies, checked against every other.
+fn at_rest(solid: usize) -> InterferenceItem {
+    InterferenceItem {
+        solid,
+        frame: None,
+        motion: Transform::IDENTITY,
+        group: None,
+    }
 }
 
 /// The region the bodies `a` and `b` of `state` share and where they touch, as meshes and polylines in world
@@ -112,9 +116,8 @@ pub fn body_region_view(
         ));
     }
     let world = state.world();
-    let solid = |body| InterferenceSolid { world, body };
-    let identity = Transform::IDENTITY;
-    let region = pair_region((solid(a), &identity), (solid(b), &identity))
+    let solids = [a, b].map(|body| InterferenceSolid { world, body });
+    let region = pair_region(&solids, &[], &[at_rest(0), at_rest(1)])
         .map_err(|undecided| Refusal::Interference(InterferenceRefusal::Undecided(undecided)))?;
     Ok(region_view(&region, quality, writer))
 }

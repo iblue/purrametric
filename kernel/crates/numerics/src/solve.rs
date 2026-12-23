@@ -9,7 +9,7 @@
 
 use pm_trace::{Counter, Trace};
 
-use crate::linalg::{Matrix, SINGULAR_PIVOT, Vector, max_abs};
+use crate::linalg::{Cholesky, Matrix, SINGULAR_PIVOT, Vector, max_abs};
 use crate::{LowerBound, Range, UpperBound};
 
 /// How a solver failed.
@@ -924,9 +924,10 @@ pub struct GaussNewtonResult {
 
 /// Gauss-Newton with minimal norm, for over- and underdetermined systems of many equations, e.g. a sketch.
 ///
-/// Every system is solved densely, also above the size from which a sparse decomposition would pay off, because there
-/// is no sparse matrix yet. A sketch with 2,000 unknowns therefore costs O(m³) per step and m² entries of
-/// memory instead of the cost of a sparse decomposition.
+/// The products take only the entries of J that are not zero, and the matrix of the step is decomposed within its
+/// envelope, in the order of the equations. J and that matrix are stored densely, and no order is sought that makes the
+/// envelope narrow: a sketch with 2,000 unknowns costs up to O(m³) per step and m² entries of memory instead of the
+/// cost of a sparse decomposition.
 pub enum GaussNewton {}
 
 impl GaussNewton {
@@ -941,12 +942,14 @@ impl GaussNewton {
     ///    weighted norm. A step that does not make the largest residual smaller is shrunk by [`GN_SHRINK`], at most
     ///    [`GN_MAX_SHRINKS`] times. Stops when the largest residual is below `target`, after [`GN_MAX_STEPS`] steps, or
     ///    when no step improves any more.
-    /// 2. **Sliding** from the solution towards `anchor` within the solutions: the step t = d − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ +
-    ///    λ·I)⁻¹·J·d with d = `anchor` − x (the part of d that the linearized equations leave free), followed by
-    ///    restoring. A slide is kept if the restored point is solved at least as well (below `target`, or not worse
-    ///    than before) and brings it closer to `anchor` by at least [`GN_SLIDE_RATIO`] of what the slide would on flat
-    ///    solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Stops when the largest
-    ///    entry of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
+    /// 2. **Sliding** from the solution towards `anchor` within the solutions: the step t = Pᵏ·d with d = `anchor` − x
+    ///    and P = I − W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·J (the part of d that the linearized equations leave free; k times,
+    ///    until the last changes less than `target`, as the damping keeps back a share of the part they hold, which
+    ///    would lead off the solutions), followed by restoring. A slide is kept if the restored point is solved at
+    ///    least as well (below `target`, or not worse than before) and brings it closer to `anchor` by at least
+    ///    [`GN_SLIDE_RATIO`] of what the slide would on flat solutions; otherwise it is shrunk by [`GN_SHRINK`], at most
+    ///    [`GN_MAX_SHRINKS`] times. Stops when the largest entry of t is below `target`, after [`GN_MAX_STEPS`] slides,
+    ///    or when no slide is kept.
     ///
     /// The minimal norm of every single step does not make the solution the closest one, which the slides add. The
     /// first steps linearize the equations far from the solution, and the part of their move that the equations leave
@@ -970,8 +973,8 @@ impl GaussNewton {
     /// J·W⁻¹·Jᵀ is zero (J vanishes while residuals remain).
     ///
     /// # Cost
-    /// Per step of either phase one evaluation of `residuals` per shrinking, O(m²·n + m³) for m equations and n
-    /// unknowns, and O(m²) memory.
+    /// Per step of either phase one evaluation of `residuals` per shrinking, O(m·n + m²·z + m³) for m equations in n
+    /// unknowns with z entries of J that are not zero each, and O(m²) memory.
     pub fn solve(
         mut residuals: impl FnMut(&Vector) -> (Vector, Matrix),
         start: Vector,
@@ -1004,12 +1007,10 @@ impl GaussNewton {
                     break;
                 }
                 // A solution at which J·W⁻¹·Jᵀ vanishes has no direction to slide in; it stays.
-                let Ok(held) =
-                    minimal_norm_correction(&current.jacobian, &inverse_weights, &current.jacobian.mul_vector(&d))
-                else {
+                let Ok(equations) = DampedEquations::new(&current.jacobian, &inverse_weights) else {
                     break;
                 };
-                let mut slide = Vector::from_values((0..n).map(|i| d[i] - held[i]).collect());
+                let mut slide = equations.free_part(&d, target);
                 if slide.max_abs() < target {
                     break;
                 }
@@ -1121,7 +1122,7 @@ fn restore(
             break;
         }
         Trace::count(Counter::GaussNewtonSteps, 1);
-        let mut step = minimal_norm_correction(&current.jacobian, inverse_weights, &r)?;
+        let mut step = DampedEquations::new(&current.jacobian, inverse_weights)?.correction(&r);
         let mut improved = false;
         for _ in 0..=GN_MAX_SHRINKS {
             let candidate = Vector::from_values((0..n).map(|i| current.x[i] - step[i]).collect());
@@ -1160,31 +1161,173 @@ fn evaluate(residuals: &mut impl FnMut(&Vector) -> (Vector, Matrix), x: &Vector)
     (r, j)
 }
 
-/// The damped move of minimal weighted norm that changes the linearized residuals by `v`, W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·v:
-/// with `v` = r the negated step of restoring, with `v` = J·d the part of d that the equations hold.
-fn minimal_norm_correction(j: &Matrix, inverse_weights: &[f64], v: &Vector) -> Result<Vector, SolveError> {
-    let (m, n) = (j.rows(), j.columns());
-    let mut gram = Matrix::zeros(m, m);
-    for a in 0..m {
-        for b in 0..=a {
-            let (ra, rb) = (j.row(a), j.row(b));
-            let s = (0..n).fold(0.0, |s, k| s + ra[k] * inverse_weights[k] * rb[k]);
-            gram[(a, b)] = s;
-            gram[(b, a)] = s;
+/// The equations linearized at an iterate, ready to be solved for moves of minimal weighted norm: the damped matrix
+/// J·W⁻¹·Jᵀ + λ·I, decomposed once for all right sides.
+///
+/// An equation of a system of constraints depends on the few unknowns of what it relates, so every product takes only
+/// the entries of J that are not zero ([`SparseRows`]). Each sum is, bit for bit, that over all entries in the order of
+/// the unknowns: it begins at +0.0, and the terms left out are products with zero, ±0, which change no such sum.
+///
+/// Invariant: `decomposed` is the decomposition for the entries `rows` of J and the weights. Established by
+/// [`DampedEquations::new`].
+///
+/// # Cost
+/// The entries of J that are not zero and the envelope of the decomposition, at most m² / 2 numbers for m equations.
+struct DampedEquations<'w> {
+    rows: SparseRows,
+    inverse_weights: &'w [f64],
+    decomposed: Cholesky,
+}
+
+impl<'w> DampedEquations<'w> {
+    /// The equations with the Jacobian `j` and the inverses of the weights of the unknowns.
+    ///
+    /// # Preconditions
+    /// The entries of J are finite.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] if J·W⁻¹·Jᵀ is zero.
+    ///
+    /// # Cost
+    /// O(m · (n + m · z) + m³) for m equations in n unknowns with z entries that are not zero each, the last term only
+    /// within the envelope of J·W⁻¹·Jᵀ ([`Matrix::cholesky`]); a matrix of m² entries and n numbers, freed at the end.
+    fn new(j: &Matrix, inverse_weights: &'w [f64]) -> Result<DampedEquations<'w>, SolveError> {
+        let (m, n) = (j.rows(), j.columns());
+        let rows = SparseRows::of(j);
+        let mut gram = Matrix::zeros(m, m);
+        // Row a of J·W⁻¹, zero but at the entries of the row at hand.
+        let mut weighted = vec![0.0; n];
+        for a in 0..m {
+            for (k, value) in rows.row(a) {
+                weighted[k] = value * inverse_weights[k];
+            }
+            for b in 0..=a {
+                let s = rows.row(b).fold(0.0, |s, (k, value)| s + weighted[k] * value);
+                gram[(a, b)] = s;
+                gram[(b, a)] = s;
+            }
+            for (k, _) in rows.row(a) {
+                weighted[k] = 0.0;
+            }
+        }
+        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
+        let damping = GN_DAMPING * largest;
+        for a in 0..m {
+            gram[(a, a)] += damping;
+        }
+        Ok(DampedEquations {
+            rows,
+            inverse_weights,
+            decomposed: gram.cholesky()?,
+        })
+    }
+
+    /// The damped move of minimal weighted norm that changes the linearized residuals by `v`,
+    /// W⁻¹·Jᵀ·(J·W⁻¹·Jᵀ + λ·I)⁻¹·v: with `v` = r the negated step of restoring.
+    ///
+    /// # Cost
+    /// O(m²) for the decomposition within its envelope and O(m · z) for the products.
+    fn correction(&self, v: &Vector) -> Vector {
+        let y = self.decomposed.solve(v);
+        let mut correction = Vector::zeros(self.inverse_weights.len());
+        for a in 0..v.len() {
+            for (k, value) in self.rows.row(a) {
+                correction[k] += value * y[a];
+            }
+        }
+        for (c, w) in correction.values_mut().iter_mut().zip(self.inverse_weights) {
+            *c *= w;
+        }
+        correction
+    }
+
+    /// J·`x`: how the move `x` changes the linearized residuals.
+    ///
+    /// # Cost
+    /// O(m · z).
+    fn change(&self, x: &Vector) -> Vector {
+        let sum = |a: usize| self.rows.row(a).fold(0.0, |s, (k, value)| s + value * x[k]);
+        Vector::from_values((0..self.rows.count()).map(sum).collect())
+    }
+
+    /// The part of the move `d` that the linearized equations leave free: d less its damped part that they hold, taken
+    /// off again and again until that is shorter than `target`.
+    ///
+    /// The damping keeps back the share λ / (σ + λ) of what the equations hold along a direction with the eigenvalue σ
+    /// of J·W⁻¹·Jᵀ. λ is relative to the largest eigenvalue, and an equation of heavy unknowns alone has one smaller by
+    /// their weight: at [`DRAG_WEIGHT`] the share is 10⁻⁶ and more, and of a move of millimetres more is kept back than
+    /// the solver aims at. Such a rest leads off the solutions, not along them, however short it is. Every pass takes
+    /// the share of what the last one left, so the third is usually the last. A direction the damping holds back by
+    /// more than half (an equation all but redundant) ends the passes: [`GN_SHRINK`] bounds how a pass has to shrink
+    /// from the last.
+    ///
+    /// # Preconditions
+    /// `target` > 0.
+    ///
+    /// # Cost
+    /// Per pass a correction and a product with J.
+    fn free_part(&self, d: &Vector, target: f64) -> Vector {
+        let mut free = d.clone();
+        let mut last = f64::INFINITY;
+        loop {
+            let held = self.correction(&self.change(&free));
+            for (x, h) in free.values_mut().iter_mut().zip(held.values()) {
+                *x -= h;
+            }
+            let taken = held.max_abs();
+            let shrinks = taken <= GN_SHRINK * last;
+            if taken < target || !shrinks {
+                return free;
+            }
+            last = taken;
         }
     }
-    let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
-    let damping = GN_DAMPING * largest;
-    for a in 0..m {
-        gram[(a, a)] += damping;
+}
+
+/// The entries of a matrix that are not zero, row by row.
+///
+/// Invariant: `start` has one entry per row and one at the end, ascending; the entries of row i are those from
+/// `start[i]` to `start[i + 1]`, (column, value) with the columns ascending. Established by [`SparseRows::of`].
+///
+/// # Cost
+/// 16 bytes per entry that is not zero and 8 per row.
+struct SparseRows {
+    start: Vec<usize>,
+    entries: Vec<(usize, f64)>,
+}
+
+impl SparseRows {
+    /// The entries of `matrix` that are not zero.
+    ///
+    /// # Cost
+    /// O(m · n) for reading the matrix.
+    fn of(matrix: &Matrix) -> SparseRows {
+        let mut start = Vec::with_capacity(matrix.rows() + 1);
+        let mut entries = Vec::new();
+        start.push(0);
+        for i in 0..matrix.rows() {
+            entries.extend(
+                matrix
+                    .row(i)
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|&(_, value)| value != 0.0),
+            );
+            start.push(entries.len());
+        }
+        SparseRows { start, entries }
     }
-    let y = gram.cholesky()?.solve(v);
-    let mut correction = Vector::zeros(n);
-    for k in 0..n {
-        let s = (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a]);
-        correction[k] = inverse_weights[k] * s;
+
+    /// The number of rows of the matrix.
+    fn count(&self) -> usize {
+        self.start.len() - 1
     }
-    Ok(correction)
+
+    /// The entries of row `i` that are not zero, (column, value), the columns ascending.
+    fn row(&self, i: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.entries[self.start[i]..self.start[i + 1]].iter().copied()
+    }
 }
 
 /// Linear least squares.
@@ -1774,6 +1917,124 @@ mod tests {
         let weights = Vector::from_values(vec![1.0, 1.0]);
         let result = GaussNewton::solve(residuals, start.clone(), &start, &weights, 1e-13, 1e-11).expect("converges");
         assert!((result.x[0] - target.0).abs() <= 1e-11 && (result.x[1] - target.1).abs() <= 1e-11);
+    }
+
+    /// The equations of a chain of `bodies` bodies with six unknowns each, as mates relate them: per neighbouring pair
+    /// `rows` equations, each in the twelve unknowns of the pair, some of whose entries are zero as well.
+    fn chain(bodies: usize, rows: usize) -> Matrix {
+        const UNKNOWNS: usize = 6;
+        let mut j = Matrix::zeros((bodies - 1) * rows, bodies * UNKNOWNS);
+        for pair in 0..bodies - 1 {
+            for r in 0..rows {
+                let row = pair * rows + r;
+                for k in 0..2 * UNKNOWNS {
+                    let entry = ((row * 31 + k * 17) % 23) as f64 / 7.0 - 1.0;
+                    j[(row, pair * UNKNOWNS + k)] = if (row + k).is_multiple_of(5) { 0.0 } else { entry };
+                }
+            }
+        }
+        j
+    }
+
+    /// [`DampedEquations::correction`] by its definition, every product over all entries of J.
+    fn dense_correction(j: &Matrix, inverse_weights: &[f64], v: &Vector) -> Result<Vector, SolveError> {
+        let (m, n) = (j.rows(), j.columns());
+        let mut gram = Matrix::zeros(m, m);
+        for a in 0..m {
+            for b in 0..m {
+                gram[(a, b)] = (0..n).fold(0.0, |s, k| s + j[(a.max(b), k)] * inverse_weights[k] * j[(a.min(b), k)]);
+            }
+        }
+        let largest = (0..m).fold(0.0, |l: f64, a| l.max(gram[(a, a)]));
+        for a in 0..m {
+            gram[(a, a)] += GN_DAMPING * largest;
+        }
+        let y = gram.cholesky()?.solve(v);
+        Ok(Vector::from_values(
+            (0..n)
+                .map(|k| inverse_weights[k] * (0..m).fold(0.0, |s, a| s + j[(a, k)] * y[a]))
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn a_correction_from_the_entries_that_are_not_zero_is_in_every_bit_the_one_from_all() {
+        let bits = |x: Vector| x.values().iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+        let full = Matrix::from_rows(2, 3, vec![1.0, -2.0, 0.5, 3.0, 0.25, -1.0]);
+        // More equations than unknowns are redundant, as those of a mechanism with a redundant mate.
+        for j in [chain(2, 1), chain(3, 5), chain(12, 5), chain(4, 9), full] {
+            let weights: Vec<f64> = (0..j.columns()).map(|k| if k % 7 == 3 { 1e-4 } else { 1.0 }).collect();
+            let v = Vector::from_values((0..j.rows()).map(|i| ((i * 13) % 11) as f64 - 4.0).collect());
+            let equations = DampedEquations::new(&j, &weights).expect("damped");
+            let sparse = equations.correction(&v);
+            let dense = dense_correction(&j, &weights, &v).expect("damped");
+            assert_eq!(bits(sparse), bits(dense), "{} equations", j.rows());
+            let x = Vector::from_values((0..j.columns()).map(|k| ((k * 5) % 13) as f64 - 6.0).collect());
+            assert_eq!(
+                bits(equations.change(&x)),
+                bits(j.mul_vector(&x)),
+                "{} equations",
+                j.rows()
+            );
+        }
+        // No equation depends on any unknown: singular either way.
+        let zero = Matrix::zeros(2, 3);
+        let v = Vector::from_values(vec![1.0, 1.0]);
+        assert_eq!(DampedEquations::new(&zero, &[1.0; 3]).err(), Some(SolveError::Singular));
+        assert_eq!(dense_correction(&zero, &[1.0; 3], &v), Err(SolveError::Singular));
+    }
+
+    #[test]
+    fn a_solve_with_a_heavy_unknown_slides_along_the_solutions_and_ends() {
+        // A train of wheels, each turning with the first by its ratio, and the first held at its place by an equation
+        // of its own, all heavy unknowns: x₁ = xₖ · ratio, y = 0. The first is anchored 10 away with the weight of a
+        // drag. The solution follows by one step and nothing is left to slide: a slide that kept a share of what the
+        // equations hold would run off them and be restored again and again.
+        let ratios = [2.0, -5.0, 0.5];
+        let train = |x: &Vector| {
+            let mut j = Matrix::zeros(ratios.len() + 1, ratios.len() + 2);
+            let mut r = Vector::zeros(ratios.len() + 1);
+            for (i, ratio) in ratios.iter().enumerate() {
+                r[i] = x[0] - ratio * x[i + 2];
+                j[(i, 0)] = 1.0;
+                j[(i, i + 2)] = -ratio;
+            }
+            r[ratios.len()] = x[1];
+            j[(ratios.len(), 1)] = 1.0;
+            (r, j)
+        };
+        let n = ratios.len() + 2;
+        let mut anchor = Vector::zeros(n);
+        (anchor[0], anchor[1]) = (10.0, 3.0);
+        let mut weights = Vector::from_values(vec![1.0; n]);
+        (weights[0], weights[1]) = (DRAG_WEIGHT, DRAG_WEIGHT);
+        let (result, record) = Trace::record(TraceLevel::Spans, "Test 1".to_string(), monotonic_clock, || {
+            GaussNewton::solve(train, anchor.clone(), &anchor, &weights, 1e-9, 1e-7).expect("converges")
+        });
+        // The least of 10⁴·(x₁ − 10)² + Σ (x₁ / ratio)².
+        let pull: f64 = ratios.iter().map(|r| 1.0 / (r * r)).sum();
+        let first = DRAG_WEIGHT * 10.0 / (DRAG_WEIGHT + pull);
+        assert!((result.x[0] - first).abs() < 1e-9, "{} against {first}", result.x[0]);
+        assert!(result.x[1].abs() < 1e-9, "{}", result.x[1]);
+        let steps = record.expect("recorded").counters.get(Counter::GaussNewtonSteps);
+        assert!(steps <= 4, "{steps} steps for linear equations");
+    }
+
+    #[test]
+    fn the_products_of_a_correction_read_only_the_entries_of_the_bodies_an_equation_relates() {
+        // Ten times the bodies: an equation still has the entries of two of them, although it has ten times the
+        // unknowns.
+        for bodies in [5, 50] {
+            let j = chain(bodies, 5);
+            let rows = SparseRows::of(&j);
+            for i in 0..j.rows() {
+                let entries: Vec<(usize, f64)> = rows.row(i).collect();
+                assert!(entries.len() <= 12, "{} entries", entries.len());
+                assert!(entries.windows(2).all(|w| w[0].0 < w[1].0), "ascending columns");
+                let kept = (0..j.columns()).filter(|&k| j[(i, k)] != 0.0).map(|k| (k, j[(i, k)]));
+                assert_eq!(entries, kept.collect::<Vec<_>>());
+            }
+        }
     }
 
     /// y = x²: residual and Jacobian.

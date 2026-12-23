@@ -1,16 +1,14 @@
-description = "The part of cylinder-on-a-block-whose-rim-round-passes-under-it-r55 rounded with r = 60, the height of the block: a corner of the sheet lies 6.5 mm off the vertex it ends on, which fails with ToleranceExceeded instead of aborting."
-
-[fails]
-feature = "Fillet 2"
-error = "Operation.Blend.ToleranceExceeded"
+# Checked against the radii beside it, at which no edge of the block lies on the contact curve: the volume is 721883.109 at
+# 59.99, 721804.160 at 60 and 721725.231 at 60.01, the same step on both sides.
+description = "The part of cylinder-on-a-block-whose-rim-round-passes-under-it-r55 rounded with r = 60, the height of the block: the contact curve on the side runs along the bottom edge of the block at both ends, and leaves it under the round of the cylinder."
 
 [[bodies]]
 name = "Extrude 1 · Body()"
 shells = 1
-faces = 10
-edges = 20
-vertices = 12
+faces = 13
+edges = 29
+vertices = 18
 genus = 0
-volume = 1068321.2520317815
-area = 66331.53549631932
-centroid = [-0.0000000000000005522530502126489, -0.0000000000000031878181987276093, -10.579474096726567]
+volume = 721804.1599113959
+area = 48208.798411799784
+centroid = [-0.000000000026968972099746527, -4.174118433918446, -29.30903909437518]

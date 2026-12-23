@@ -21,16 +21,16 @@ use std::collections::BTreeMap;
 
 use pm_features::{Located, Need, ReferenceError};
 use pm_naming::Name;
-use pm_numerics::Transform;
 use pm_operations::{
-    InterferenceCache, InterferenceItem, InterferenceSolid, Meeting, PairRegion, interference, pair_region,
+    InterferenceCache, InterferenceFrame, InterferenceItem, InterferenceSolid, Meeting, PairRegion, interference,
+    pair_region,
 };
 use pm_topology::{BodyId, BodyKind};
 
 use crate::definition::DefinitionId;
 use crate::document::AssemblyDocument;
 use crate::error::AssemblyError;
-use crate::occurrence::{OccurrencePath, OccurrenceReference};
+use crate::occurrence::{Occurrence, OccurrencePath, OccurrenceReference};
 
 /// What a check of interference over an assembly lists and which solids it takes (see the module).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,7 +80,8 @@ pub struct AssemblyInterference {
 impl AssemblyDocument {
     /// Which solids of the occurrences of `scope` share volume and, with [`InterferenceOptions::contacts`], which
     /// touch: the check of [`interference`] over the solids the module names, each at the pose of its occurrence in
-    /// the root.
+    /// the root. Two solids of one sub-assembly meet by their poses in it, so what a sub-assembly holds is decided once,
+    /// however many occurrences place it.
     ///
     /// # Parameters
     /// - `scope`: the occurrences whose solids are checked, each with those under it; empty for every occurrence of
@@ -175,15 +176,11 @@ impl AssemblyDocument {
         }
         let mut solids: Vec<InterferenceSolid<'_>> = Vec::new();
         let mut solid_of: BTreeMap<(DefinitionId, BodyId), usize> = BTreeMap::new();
-        // The indices of the occurrences on the path of the current one, outermost first: as the occurrences come
-        // depth first, each before those under it, the last one met at a depth is the one on the path there.
-        let mut on_path: Vec<usize> = Vec::new();
+        let frames = frames(&occurrences);
         let mut items = Vec::new();
         let mut checked = Vec::new();
         for (index, occurrence) in occurrences.iter().enumerate() {
             let path = &occurrence.path;
-            on_path.truncate(path.names().len() - 1);
-            on_path.push(index);
             let taken = (scope.is_empty() || scope.iter().any(|s| path.starts_with(s)))
                 && !occurrence.suppressed
                 && (options.hidden || !occurrence.hidden);
@@ -196,8 +193,14 @@ impl AssemblyDocument {
                 continue;
             };
             let world = state.world();
-            // A group is numbered by the index of its occurrence.
-            let group = group_depth(path, options).map(|depth| on_path[depth - 1]);
+            // A group is numbered by the index of its occurrence, which is that of its frame.
+            let group = group_depth(path, options).map(|depth| {
+                (depth..path.names().len()).fold(index, |at, _| {
+                    frames[at]
+                        .within
+                        .expect("an occurrence below the first level has its parent's frame")
+                })
+            });
             for &body in state.bodies() {
                 if world.body(body).kind() != BodyKind::Solid {
                     continue;
@@ -208,7 +211,8 @@ impl AssemblyDocument {
                 });
                 items.push(InterferenceItem {
                     solid,
-                    motion: *occurrence.pose.motion(),
+                    frame: frames[index].within,
+                    motion: frames[index].motion,
                     group,
                 });
                 checked.push(OccurrenceSolid {
@@ -217,7 +221,7 @@ impl AssemblyDocument {
                 });
             }
         }
-        let pairs = interference(&solids, &items, options.contacts, cache)
+        let pairs = interference(&solids, &frames, &items, options.contacts, cache)
             .into_iter()
             .map(|pair| OccurrencePair {
                 a: checked[pair.a].clone(),
@@ -242,8 +246,8 @@ impl AssemblyDocument {
     /// The document is regenerated; `a` and `b` are two solids, not one.
     ///
     /// # Cost
-    /// A resolution of each path, a lookup of each body, and one pair of [`interference`] without its measurement
-    /// ([`pair_region`]).
+    /// A resolution of each path, a lookup of each body, the occurrences of the root ([`AssemblyDocument::occurrences`])
+    /// and one pair of [`interference`] without its measurement ([`pair_region`]).
     ///
     /// # Examples
     /// ```
@@ -305,16 +309,30 @@ impl AssemblyDocument {
             a != b,
             "the region of a pair is that of two solids, {a:?} is asked twice"
         );
-        let (a, b) = (self.placed_solid(a)?, self.placed_solid(b)?);
-        pair_region((a.0, &a.1), (b.0, &b.1))
+        let solids = [self.solid_of(a)?, self.solid_of(b)?];
+        let occurrences = self.occurrences().list;
+        let frames = frames(&occurrences);
+        let at = [a, b].map(|solid| {
+            occurrences
+                .iter()
+                .position(|occurrence| occurrence.path == solid.path)
+                .expect("a path that resolves is that of an occurrence")
+        });
+        let item = |solid: usize| InterferenceItem {
+            solid,
+            frame: frames[at[solid]].within,
+            motion: frames[at[solid]].motion,
+            group: None,
+        };
+        pair_region(&solids, &frames, &[item(0), item(1)])
             .map_err(|undecided| AssemblyError::InterferenceUndecided(Box::new(undecided)))
     }
 
-    /// The solid `solid` in the world of its definition, with the pose of its occurrence in the root.
+    /// The solid `solid` in the world of its definition.
     ///
     /// # Errors
     /// As [`AssemblyDocument::interference_region`], but for a failed classification.
-    fn placed_solid(&self, solid: &OccurrenceSolid) -> Result<(InterferenceSolid<'_>, Transform), AssemblyError> {
+    fn solid_of(&self, solid: &OccurrenceSolid) -> Result<InterferenceSolid<'_>, AssemblyError> {
         let occurrence = OccurrenceReference {
             path: solid.path.clone(),
             reference: None,
@@ -330,12 +348,38 @@ impl AssemblyDocument {
         let world = state.world();
         match state.locate(&solid.body) {
             Some(Located::Body(body)) if world.body(body).kind() == BodyKind::Solid => {
-                Ok((InterferenceSolid { world, body }, *resolved.pose.motion()))
+                Ok(InterferenceSolid { world, body })
             }
             Some(Located::Body(_)) => Err(refused(ReferenceError::WrongKind)),
             _ => Err(refused(ReferenceError::Lost)),
         }
     }
+}
+
+/// The frames of `occurrences`, the occurrences of the root depth first, each with the index of its occurrence: every
+/// occurrence placed at its pose in its assembly, within the frame of the occurrence of that assembly, those of the
+/// root in the common frame. So the solids of one occurrence of a sub-assembly meet by their poses in it, the same at
+/// every occurrence of it.
+///
+/// # Cost
+/// O(occurrences).
+fn frames(occurrences: &[Occurrence]) -> Vec<InterferenceFrame> {
+    // The indices of the occurrences on the path of the current one, outermost first: as the occurrences come depth
+    // first, each before those under it, the last one met at a depth is the one on the path there.
+    let mut on_path: Vec<usize> = Vec::new();
+    occurrences
+        .iter()
+        .enumerate()
+        .map(|(index, occurrence)| {
+            on_path.truncate(occurrence.path.names().len() - 1);
+            let within = on_path.last().copied();
+            on_path.push(index);
+            InterferenceFrame {
+                within,
+                motion: *occurrence.member.pose.motion(),
+            }
+        })
+        .collect()
 }
 
 /// The group of the solids of the occurrence at `path`, as the number of names of its path: the outermost

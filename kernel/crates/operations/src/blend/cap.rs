@@ -178,6 +178,9 @@ pub(super) struct CapEnd {
     pub faces: Vec<FaceId>,
     /// The joints between consecutive faces.
     pub joints: Vec<CapJoint>,
+    /// Per side, left and right, the edges of the support walked from the vertex up to the cap point: the foot of the
+    /// wall on that support, the edge of the cap point last.
+    pub feet: [Vec<EdgeId>; 2],
     /// The cap points, left and right.
     pub points: [CapPoint; 2],
     /// Per side, left and right, where the cap leaves the face at its end of the way towards a cap point on
@@ -186,6 +189,21 @@ pub(super) struct CapEnd {
     /// The face that the one face of the way is united with at the vertex of the end ([`one_face_of_the_way`]): the
     /// cap runs on the surface of both from the one to the other.
     pub unites: Option<UnitedFaces>,
+}
+
+impl CapEnd {
+    /// Whether the way runs over one smooth wall with both cap points on the edges at its foot: every joint is smooth,
+    /// and no cap point lies at a vertex, on a continuation or beyond an exit. The division of such a wall into faces
+    /// is no part of its shape: a contact curve that leaves its support over any edge of the foot ends on the wall as
+    /// it does over the edge at the vertex.
+    ///
+    /// # Cost
+    /// O(joints).
+    pub(super) fn is_one_smooth_wall(&self, world: &World) -> bool {
+        self.joints.iter().all(|joint| world.edge(joint.edge).is_smooth())
+            && self.exits.iter().all(Option::is_none)
+            && self.points.iter().all(|p| matches!(p.on, CapPointOn::Edge(..)))
+    }
 }
 
 /// Two Faces on one Surface crossed by the same wall section.
@@ -218,6 +236,8 @@ pub(super) struct SideWay {
     pub faces: Vec<FaceId>,
     /// The joints between consecutive faces.
     pub joints: Vec<CapJoint>,
+    /// The edges walked, from the vertex outwards, up to the edge of the cap point.
+    pub foot: Vec<EdgeId>,
     /// Where the cut leaves its last Face, the Edge it crosses and the Vertex it shares with the last Edge walked.
     /// The cut continues to a point on the foot inside the support or to a free rim outside it.
     pub exit: Option<CapJoint>,
@@ -292,6 +312,7 @@ pub(super) fn cap_points(
         ),
         faces,
         joints,
+        feet: [left.foot, right.foot],
         exits: [left.exit, right.exit],
         points: [left.point, right.point],
         unites,
@@ -395,12 +416,14 @@ pub(super) fn side_way<'a>(
     let mut previous: Option<LaneRef<'a>> = None;
     let mut faces: Vec<FaceId> = Vec::new();
     let mut joints: Vec<CapJoint> = Vec::new();
+    let mut foot: Vec<EdgeId> = Vec::new();
     for _ in 0..lane.r#loop().lanes().count() {
         let x_edge = x.edge();
         if x_edge.id() == lane.edge().id() || x_edge.is_smooth() || beyond_on_a_support(world, &supports, x) {
             return None;
         }
         let beyond = x.partner()?.face().id();
+        foot.push(x_edge.id());
         match previous {
             // Past a vertex of the loop the way goes around it, over every face between the one beyond the edge
             // walked and the one beyond this edge.
@@ -462,6 +485,7 @@ pub(super) fn side_way<'a>(
                 beyond: (found.position - origin).dot(outwards),
                 faces,
                 joints,
+                foot,
                 exit: None,
             });
         }
@@ -479,6 +503,7 @@ pub(super) fn side_way<'a>(
                     beyond,
                     faces,
                     joints,
+                    foot,
                     exit: None,
                 });
             }
@@ -525,6 +550,7 @@ pub(super) fn side_way<'a>(
                     beyond,
                     faces,
                     joints,
+                    foot,
                     exit: Some(exit),
                 });
             }
@@ -3512,6 +3538,62 @@ mod tests {
         assert_eq!(cap.faces.len(), 1);
         assert!(cap.joints.is_empty());
         assert!(!blend.faces.contains(&cap.faces[0]));
+        // Its foot on either support is the one edge that holds the cap point there.
+        for (foot, point) in cap.feet.iter().zip(&cap.points) {
+            assert_eq!(foot.as_slice(), point.edge().as_slice());
+        }
+        assert!(cap.is_one_smooth_wall(&world));
+    }
+
+    #[test]
+    fn the_foot_of_an_end_wall_runs_over_its_seams_and_the_wall_is_one_only_while_they_are_smooth() {
+        // A block whose end x = 10 turns at y = 1 by a slope of 1 in 90. The ball of radius 2 touches the top along
+        // y = 2, which leaves the top over the far part of the end. The flag of the seam says whether it is smooth.
+        let mut world = World::new();
+        let body = prism(
+            &mut world,
+            1,
+            &[(0.0, 0.0), (10.0, 0.0), (10.0, 1.0), (9.9, 10.0), (0.0, 10.0)],
+        );
+        let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(10.0, 0.0, 30.0));
+        let near = edge_between(&world, body, Vec3::new(10.0, 0.0, 30.0), Vec3::new(10.0, 1.0, 30.0));
+        let far = edge_between(&world, body, Vec3::new(10.0, 1.0, 30.0), Vec3::new(9.9, 10.0, 30.0));
+        let seam = edge_between(&world, body, Vec3::new(10.0, 1.0, -30.0), Vec3::new(10.0, 1.0, 30.0));
+        let spec = BlendChainSpec {
+            edges: vec![edge],
+            section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
+            skip_unblendable: false,
+            courses: SectionCourses::default(),
+        };
+        for smooth in [true, false] {
+            world.edge_mut(seam).set_smooth(smooth);
+            let along = Continuations::new();
+            let found = chains(
+                &world,
+                body,
+                std::slice::from_ref(&spec),
+                (|_| false, crate::blend::NARROW_KINK),
+            )
+            .expect("a chain");
+            let blend = blend_of_edge(&world, edge, &found[0], &along).expect("a ball fits");
+            let e = world.edge(edge);
+            let k = usize::from(
+                e.end()
+                    .is_some_and(|v| v.point().dist(Vec3::new(10.0, 0.0, 30.0)) < NEAR),
+            );
+            let section = found[0].section_along(edge);
+            let cap =
+                cap_points(&world, edge, k, (&blend, &section, true), &along).expect("the end wall caps the round");
+            assert_eq!(cap.joints.iter().map(|j| j.edge).collect::<Vec<_>>(), [seam]);
+            let on_top = cap
+                .points
+                .iter()
+                .position(|p| p.position.dist(Vec3::new(10.0 - 1.0 / 90.0, RADIUS, 30.0)) < NEAR)
+                .expect("a cap point on the top");
+            assert_eq!(cap.feet[on_top], [near, far]);
+            assert_eq!(cap.feet[1 - on_top].len(), 1);
+            assert_eq!(cap.is_one_smooth_wall(&world), smooth);
+        }
     }
 
     #[test]

@@ -1,0 +1,15 @@
+# Checked by hand: the frame holds 236455.727977 mm³. The upright round takes away (1 − π/4) · 0.25 over 7, the corner
+# (1 − π/6) · 0.125, the rounds along the top (1 − π/4) · 0.25 over the straight edges of 41.75, 20.5 and 0.5, and over two
+# quarters of the cylinder of the radius 6 the first moment of that cross section about its axis.
+description = "The corner of a frame between its top and two walls, one of them 0.5 wide and continued tangentially by a cylinder of the radius 6, rounded with 0.5: the ball of the corner touches the edge between the wall and the cylinder, and nothing is left of the wall."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 74
+vertices = 47
+genus = 0
+volume = 236450.89619582632
+area = 29492.471698859994
+centroid = [0.08157032297179106, 0.04817330178408115, 15.690537622618113]

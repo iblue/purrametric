@@ -1664,6 +1664,37 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
 }
 
 #[test]
+fn a_run_along_an_edge_meets_its_lanes_in_the_order_along_the_curve() {
+    // Along every edge of the top of the unit cube in both directions, from vertex to vertex: the lane before the run in
+    // its start, the edge, the lane behind it in its end, wherever the loop begins.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = world.face(box_face(&world, body, 1));
+    let Surface::Plane(plane) = top.surface() else {
+        panic!("a planar face");
+    };
+    let ends: Vec<[Vec3; 2]> = top.lanes().map(|l| [l.start_point(), l.end_point()]).collect();
+    for [a, b] in ends.iter().flat_map(|&[a, b]| [[a, b], [b, a]]) {
+        let line = Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")));
+        let (pcurve, _) = line.on_plane(plane, 0.0, 1.0);
+        let places = top
+            .crossings(&line, &pcurve, 0.0, 1.0, LINEAR_RESOLUTION)
+            .expect("lines");
+        let [place] = &places[..] else {
+            panic!("one place along the edge: {places:?}");
+        };
+        let spans: Vec<(f64, f64)> = place.lanes.iter().map(|s| (s.t0, s.t1)).collect();
+        assert_eq!(spans.len(), 3, "from {a:?} to {b:?}: {spans:?}");
+        for (span, expected) in spans.iter().zip([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]) {
+            assert!(
+                (span.0 - expected.0).abs() < 1e-12 && (span.1 - expected.1).abs() < 1e-12,
+                "from {a:?} to {b:?}: {spans:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn excluding_an_end_omits_only_an_isolated_hit_at_that_end() {
     let mut world = World::new();
     let body = unit(&mut world);

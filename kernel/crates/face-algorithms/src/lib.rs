@@ -26,6 +26,7 @@ mod chains;
 mod classify;
 mod convexity;
 mod crossings;
+mod enclosed_body;
 mod enclosed_face;
 mod face_face;
 mod lanes;
@@ -43,6 +44,7 @@ mod lying_tests;
 mod tests;
 
 pub use body::FaceIndex;
+pub use enclosed_body::EnclosedBody;
 pub use enclosed_face::EnclosedFace;
 pub use face_face::{pair_tolerance, settle_uncertain};
 pub use lanes::LaneIndex;
@@ -235,8 +237,9 @@ pub struct Crossing {
     pub t0: f64,
     /// Where this place ends. See [`Crossing::in_a_point`] for the extent of the hits themselves.
     pub t1: f64,
-    /// The lanes met, in the order along the curve: one in the interior of a lane, two at a vertex, a chain where the
-    /// curve runs along the boundary across a vertex.
+    /// The lanes met, in the order of the middles of their spans along the curve: one in the interior of a lane, two at
+    /// a vertex, a chain where the curve runs along the boundary, from the lane met in the vertex where a run starts to
+    /// the one met where it ends.
     pub lanes: Vec<LaneSpan>,
     /// From the side before `t0` to the side after `t1`.
     pub kind: Transition,

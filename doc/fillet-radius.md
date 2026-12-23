@@ -140,6 +140,12 @@ For the default overflow policy a wall can cap a chain across smooth seams. A co
 
 The cap must still close across all its Faces. The test scans the joints and the changes at an open end and uses the existing cap points. It needs no new intersections.
 
+The division of a smooth wall into Faces is no part of its shape, so the contact ends there whether or not the round builds a cap. At a Vertex where another selected Edge ends, in the same round or a later one, no cap is built and the band reaches past the end for the Faces to cut it. The walk of the cap then runs for the decision alone, and only where a contact would roll along the foot of the wall. The Edges at that foot count as the end of the chain for the table of overflows, as an Edge at the Vertex does.
+
+A wall that grows along the continuation of a smooth Edge keeps that Edge smooth, by measurement on the continuation. A later band of the same call goes over it as over any smooth Edge; taken for sharp, it became a cliff Edge between two Faces of one smooth wall.
+
+The [ankle on a SubD paw](../kernel/parts/bugs/round-r1-5-of-the-foot-of-a-leaning-cylinder-whose-end-face-leaves-a-subd-paw.test.toml) needs both. The end Face of the cylinder leaves the paw as a sickle 3.1 mm wide whose foot crosses six Faces of the paw. The contact of the convex round of its rim ends on the Face at the Vertex up to 1.25 mm and on the one behind it from 1.4 mm. The concave round of the foot then closes over the walls that the first round cut.
+
 ## Direction across a smooth wall
 
 A cap of a Fillet is a directed path between the two contacts. Across a smooth joint the tangent planes of the two walls agree. This determines a tangent line of the cap and leaves its direction undecided. Check the directed tangents of the two bounded segments where they meet, including a joint on the continuation of an Edge. The outgoing tangent must point forward at the scale of the strip width and the combined tolerances of the two segments. A reversal, an unresolved direction or a stationary end disqualifies this wall path. Sharp joints keep their separate material-side test. This costs a single pass over the joints with two Curve derivatives per smooth joint and constant additional space.
@@ -159,6 +165,37 @@ When the ball clears a narrow support along the entire Edge, it can stand on the
 | A section fails before sewing | The transfer alone gives no grounds for a second attempt. |
 
 The trace records a transfer only after both contacts stand on their Faces. This reuses the single retry for whole supports, which costs at most one more construction and a copy of the input World. The regression sweeps the four end rounds of a Loft and its returning Sweep over the transition from a straight wall to a cone.
+
+The Face beyond the rim can carry the ball at the middle of the Edge and end before the Edge does. The transferred band then reaches only as far as its contact stays on that Face, and the change of support there carries it on to the joint. This is the rule for a band seeded by its neighbour. A Face on the way to the contact that carries no ball at all is passed, towards the last contact found.
+
+## A hollow tighter than the ball
+
+Where one side of the chain has a hollow more tightly curved than the ball across the direction of the chain, the ball touches both flanks and passes over the bottom. Along either half of the chain the band is regular up to the bottom, so no band folds and every cross section exists. The two bands meet the joint with the same or a deeper ball and with contacts on different flanks.
+
+| At the joint of two bands | Failure |
+| --- | --- |
+| On one side both contacts lie on Faces of the Body, farther apart than a joint carries, and one ball holds the contact of the other | The ball does not fit there (`TooBig`), at that end of the Edge |
+| A contact lies off its Face, on an apex or on a cliff Edge, or neither ball holds the other's contact | The change of support is not resolved (`Unsupported.Support`) |
+
+On the paw of the ankle the floor in front of the cylinder dips to a groove between two toes. A ball of 2.43 mm still touches the bottom of the groove. At 2.45 mm it lies 0.06 µm deep in both flanks when it touches the bottom, and at 2.5 mm it rests on them 0.94 mm apart, 2 µm above the bottom. The round builds up to 2.4 mm, and from 2.45 mm it fails with `TooBig` on the Edge in front.
+
+## A corner beyond a narrow wall
+
+Three rounds meet at a Vertex, and one of the Faces there is narrower than the radius and continues tangentially across a smooth Edge. The ball that touches the three Faces at the Vertex then touches the narrow one outside its boundary. The [corner](../kernel/crates/operations/src/blend/trace/advance.rs) moves on: where the ball leaves a Face over a smooth Edge, the Face beyond takes its place and the ball is sought again, until every touch lies inside its Face. A Face left is never entered again, so the walk ends after at most as many steps as there are Faces.
+
+| The Edge of a round at the corner | Then |
+|---|---|
+| Runs up to the Edge crossed, and its chain goes on there on the Face beyond | The corner takes the Edge whole. The next Edge of the chain ends at the corner. |
+| Runs up to the Edge crossed, and its chain ends there | The corner takes the Edge whole and gets a flat end Face in the plane through the centre of the ball and its two touches, across the Edge that continues. |
+| As before, and the ball touches the Edge crossed | The flat end Face stands at the end of the chain, along the Edge crossed. |
+| Runs beside the Edge crossed | Its round is built on the Face beyond over the whole Edge and passes the narrow one. |
+| Runs beside the Edge crossed, and the ball touches that Edge | Its round stays on the narrow Face, whose far Edge is its contact. The ball touches both Faces there. |
+
+The corner does not move, and the Fillet is refused with `CornerFailed`, where the ball would have to come back to a Face it left, where the blend may not go over the smooth Edge, where a second side would need a flat end Face, and where a round cannot be built on the Face reached. Only corners of three rounds of one constant radius move.
+
+An open end of a round that passes a narrow Face has its flat end Face on more than one Face of that side. Its border then follows every Face from the Vertex to the contact, one Curve per Face, with a corner on each smooth Edge between them.
+
+The checks are boxes with a wall divided into two coplanar Faces, at radii below, at and above the width of the first: the rounded box must have the volume of the undivided one. The part tests take the [frame of the report](../kernel/parts/bugs/round-a-corner-wider-than-a-wall-that-a-cylinder-continues.test.toml), where a cylinder continues the wall, [without the Edges that go on](../kernel/parts/bugs/round-a-corner-wider-than-a-wall-without-the-edge-that-goes-on.test.toml), with [the radius equal to the width](../kernel/parts/bugs/round-a-corner-as-wide-as-a-wall-that-a-cylinder-continues.test.toml) and for [the upright Edge alone](../kernel/parts/bugs/round-an-upright-edge-wider-than-the-wall-beside-it.test.toml).
 
 ## Contact paths that meet on an intermediate wall
 

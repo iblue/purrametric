@@ -1,0 +1,13 @@
+# Volume checked against a subdivision of the cage and the balls that fit beside it, see the description.
+description = "The Fillet of 1.5 mm at the foot of a cylinder (radius 7.2 mm, leaning 32.65 degrees, Add by Revolve) on a paw sculpted as a SubD, from bug report 2026-12-22-fillet-ankle-on-subd. The end face of the cylinder leaves the paw at the heel as a sickle up to 3.1 mm wide, bounded by the rim of the cylinder (convex, one of the selected Edges) and by its foot on six Faces of the paw. So the round is built twice: first the convex round of the rim, whose ends the paw cuts, then the concave one, a closed chain of sixteen Edges along the foot of the cylinder and over the cut of the first round. At 1.5 mm the contact of the first round on the end face leaves it over the foot on the second Face from the Vertex; the two Faces are one smooth wall, so the contact ends there as it does over the Edge at the Vertex (up to 1.25 mm). Taken for an overflow in the middle of the chain, the ball rolled along that Edge and the sheet did not close (Unclosed at 1.5 mm, IntersectionFailed at 2.5 mm). The wall grows along the smooth Edges between its Faces, which stay smooth, so that the second round goes over them. The Body before the Fillet is 12046.870 mm³. The Fillet adds 23.137 mm³ against 23.1 mm³ of an estimate from the sixth level of a Catmull-Clark subdivision of the cage on a grid of 0.07 mm: 30.9 mm³ outside the Body that no ball of 1.5 mm clear of it reaches, less 7.8 mm³ of the rim."
+
+[[bodies]]
+name = "Subd 1 · Body(Subd 1 / CageFace 1)"
+shells = 1
+faces = 269
+edges = 561
+vertices = 294
+genus = 0
+volume = 12070.006857971577
+area = 4115.686156479817
+centroid = [6.244904368821503, 0.0000000030605030001503252, -8.373402687371232]

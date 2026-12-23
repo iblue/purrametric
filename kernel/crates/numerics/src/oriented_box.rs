@@ -68,6 +68,27 @@ impl OrientedBox {
         self.ranges
     }
 
+    /// The diagonal of the box, its size for a subdivision that splits the larger of two pieces: infinite where a range is
+    /// the whole line.
+    ///
+    /// # Cost
+    /// O(1): a square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Box3, OrientedBox, Transform, Vec3};
+    ///
+    /// let b = OrientedBox::from_box(&Box3::new(Vec3::ZERO, Vec3::new(2.0, 3.0, 6.0)));
+    /// assert_eq!(b.diagonal(), 7.0);
+    /// // A rigid motion keeps it to the rounding of its ends.
+    /// let moved = b.moved(&Transform::from_rotation(Vec3::Z, 0.4));
+    /// assert!((moved.diagonal() - 7.0).abs() < 1e-12);
+    /// ```
+    pub fn diagonal(&self) -> f64 {
+        let [x, y, z] = self.ranges.map(|r| r.hi() - r.lo());
+        Vec3::new(x, y, z).length()
+    }
+
     /// The box `b` as an oriented box along the axes of space, x, y and z in this order, over its ranges: the same set
     /// of points, e.g. the box of a body in its own coordinates before it is moved ([`OrientedBox::moved`]), or a box
     /// to test against oriented boxes ([`OrientedBox::parts_from`]).
@@ -407,6 +428,15 @@ mod tests {
     fn turned(angle: f64) -> [Vec3; 3] {
         let (s, c) = crate::sin_cos(angle);
         [Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0), Vec3::Z]
+    }
+
+    #[test]
+    fn the_diagonal_of_a_box_is_that_of_its_sides_however_it_is_turned() {
+        for angle in [0.0, 0.7, 2.0] {
+            let sides = boxed(Vec3::new(5.0, -3.0, 1.0), turned(angle), [1.0, 1.5, 3.0]);
+            assert!((sides.diagonal() - 7.0).abs() < 1e-12, "{}", sides.diagonal());
+        }
+        assert_eq!(boxed(Vec3::X, turned(0.0), [0.0; 3]).diagonal(), 0.0);
     }
 
     #[test]

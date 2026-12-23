@@ -13,6 +13,7 @@ import { KernelAbiError, KernelDied, KernelInstance, kernelExports, PanicRecorde
 import { abortable, randomSessionId, SessionTransport } from './session-transport';
 import { TransportError } from './transport';
 import type { FromWorker, ToWorker } from './worker-messages';
+import { decodeUtf8, unsigned, unsignedFunction } from './wasm-exports';
 import { type WorkerPort, WorkerTransport } from './worker-transport';
 
 const REQUEST = new TextEncoder().encode('{"id":1}');
@@ -370,5 +371,48 @@ describe('KernelInstance', () => {
   it('rejects a module without the ABI', () => {
     expect(() => kernelExports({ memory: new WebAssembly.Memory({ initial: 1 }) })).toThrow(KernelAbiError);
     expect(() => kernelExports({})).toThrow(KernelAbiError);
+  });
+});
+
+/**
+ * A module with one exported function `address` that returns the i32 with the bits of 0x80000010, an address just above
+ * 2 GiB: the magic number and version, a type () -> i32, one function of it, its export, and its body `i32.const`.
+ */
+const HIGH_ADDRESS_MODULE = new Uint8Array(
+  [
+    [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00],
+    [0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f],
+    [0x03, 0x02, 0x01, 0x00],
+    [0x07, 0x0b, 0x01, 0x07, ...new TextEncoder().encode('address'), 0x00, 0x00],
+    [0x0a, 0x0a, 0x01, 0x08, 0x00, 0x41, 0x90, 0x80, 0x80, 0x80, 0x78, 0x0b],
+  ].flat(),
+);
+
+describe('the exports of a WebAssembly module', () => {
+  it('give an address above 2 GiB as the module means it', async () => {
+    const { instance: module } = await WebAssembly.instantiate(HIGH_ADDRESS_MODULE);
+    expect(unsignedFunction(module.exports, 'address')?.()).toBe(0x80000010);
+  });
+
+  it('are none where the module exports no function of the name', () => {
+    expect(unsignedFunction({}, 'address')).toBeNull();
+    expect(unsignedFunction({ address: new WebAssembly.Memory({ initial: 1 }) }, 'address')).toBeNull();
+  });
+
+  it('keep what is unsigned already', () => {
+    expect([0, 1, 0x7fffffff, 0x80000000, -1].map(unsigned)).toEqual([0, 1, 0x7fffffff, 0x80000000, 0xffffffff]);
+  });
+
+  it('hold texts in UTF-8', () => {
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const text = new TextEncoder().encode('Größe');
+    new Uint8Array(memory.buffer, 8, text.length).set(text);
+    expect(decodeUtf8(memory, 8, text.length)).toBe('Größe');
+  });
+
+  it('reach the instance of the kernel', () => {
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const exports = kernelExports({ ...fakeExports(memory, new PanicRecorder()), pm_reply: () => -0x7ffffff0 });
+    expect(exports.pm_reply()).toBe(0x80000010);
   });
 });

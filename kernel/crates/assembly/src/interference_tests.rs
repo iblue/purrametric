@@ -8,9 +8,10 @@ use pm_naming::Name;
 use pm_numerics::{MEASURE_ACCURACY, Transform, Vec3};
 use pm_operations::{Contact, InterferenceCache, Meeting, SharedVolume};
 use pm_oriented_geometry::prelude::*;
+use pm_trace::{Span, Trace, TraceItem, TraceLevel, monotonic_clock};
 
 use super::*;
-use crate::tests::{block, canonical, insert, part_of};
+use crate::tests::{block, canonical, insert, part_of, turned};
 use crate::{ComponentSettings, Incoming, MirrorPlane, Pose};
 
 /// The size of the blocks of the tests, in mm: 20 along x, 10 along y, 5 high.
@@ -106,11 +107,12 @@ fn the_assembly_measures_a_pair_as_the_operations_measure_its_two_solids_at_thei
     }];
     let item = |motion: Transform| InterferenceItem {
         solid: 0,
+        frame: None,
         motion,
         group: None,
     };
     let items = [item(Transform::IDENTITY), item(*pose.motion())];
-    let direct = interference(&solids, &items, false, &mut InterferenceCache::default());
+    let direct = interference(&solids, &[], &items, false, &mut InterferenceCache::default());
     assert_eq!(check.pairs.len(), 1);
     assert_eq!(check.pairs[0].meeting, direct[0].meeting);
 }
@@ -283,6 +285,64 @@ fn a_sub_assembly_taken_as_a_component_hides_the_pairs_inside_it_but_not_those_a
         )
         .expect("the sub-assembly is an occurrence");
     assert_eq!(paths(&under), vec![[inside(0), inside(1)]]);
+}
+
+#[test]
+fn what_a_sub_assembly_holds_is_decided_once_for_all_its_occurrences() {
+    let mut sub = AssemblyDocument::new("Sub".into());
+    let inner = [
+        insert(&mut sub, plain_block(), "Block", turned(0.3, Vec3::ZERO)),
+        insert(&mut sub, plain_block(), "Block", turned(0.8, Vec3::X * SHIFT)),
+    ];
+    let mut document = AssemblyDocument::new("Top".into());
+    let places: Vec<Name> = [0.1, 1.3, 2.2]
+        .into_iter()
+        .map(|angle| {
+            document
+                .insert_component(
+                    Incoming::Document(sub.clone()),
+                    turned(angle, Vec3::Y * (1000.0 * angle)),
+                    &canonical,
+                )
+                .expect("inserted")
+        })
+        .collect();
+    document.regenerate();
+    let (all, record) = Trace::record(TraceLevel::Spans, "Check 1".to_string(), monotonic_clock, || {
+        check(&document, InterferenceOptions::default())
+    });
+    let classified = record
+        .expect("recorded")
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.item, TraceItem::Begin(Span::SharedRegion)))
+        .count();
+    assert_eq!(classified, 1, "the pair of the sub-assembly, once");
+    let expected: Vec<[OccurrencePath; 2]> = places
+        .iter()
+        .map(|place| [0, 1].map(|k: usize| top(place).child(inner[k].clone())))
+        .collect();
+    assert_eq!(paths(&all), expected);
+    // Each occurrence lists what it shares where it stands, and its region lies there.
+    let first = shared(&all.pairs[0]);
+    let pose = |k: usize| *document.component(&places[k]).expect("placed").pose.motion();
+    for (k, pair) in all.pairs.iter().enumerate() {
+        let volume = shared(pair);
+        assert_eq!(volume.volume, first.volume);
+        let there = pose(0).inverse().then(&pose(k)).apply_point(first.centroid);
+        assert!(
+            volume.centroid.dist(there) < 1e-9,
+            "{:?} against {there:?}",
+            volume.centroid
+        );
+        let region = document.interference_region(&pair.a, &pair.b).expect("decided");
+        let grown = volume.bounds.expanded(MEASURE_ACCURACY * volume.bounds.diagonal());
+        for &f in &region.region.faces {
+            let face = region.world.face(f);
+            let point = region.motion.apply_point(face.point(face.uv_box().center()));
+            assert!(grown.contains(point), "{point:?} outside {grown:?}");
+        }
+    }
 }
 
 #[test]

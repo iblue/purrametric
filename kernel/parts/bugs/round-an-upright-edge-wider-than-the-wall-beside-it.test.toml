@@ -1,0 +1,14 @@
+# Checked by hand: the frame holds 236455.727977 mm³. The round takes away the area between the two walls, the cylinder of
+# the radius 6 and the arc of 0.6 about (0.599242, 0.6), measured from the walls, 0.076830 mm², over the height 7.5.
+description = "The upright edge between two walls of a frame, one of them 0.5 wide and continued tangentially by a cylinder of the radius 6, rounded with 0.6: the round touches the cylinder, and the flat face at its lower end stands on the wall and the cylinder."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 23
+edges = 63
+vertices = 42
+genus = 0
+volume = 236455.15175461132
+area = 29509.91491125425
+centroid = [0.08115210714795261, 0.04804057636315179, 15.690840814625222]

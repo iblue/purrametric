@@ -78,6 +78,19 @@ impl FaceIndex {
         }
     }
 
+    /// The faces, ascending by ID.
+    pub(crate) fn faces(&self) -> &[FaceId] {
+        &self.faces
+    }
+
+    /// The places in [`FaceIndex::faces`] of the faces whose boxes meet `region`, ascending.
+    ///
+    /// # Cost
+    /// A query of the tree ([`BoxTree::query`]).
+    pub(crate) fn near(&self, region: &Box3) -> Vec<usize> {
+        self.tree.query(region)
+    }
+
     /// The distance from `p` to the nearest of the faces, and the face. Faces are taken nearest box first; the search
     /// ends at the first box farther than the best distance so far, or as soon as a distance is at most `enough`: for
     /// many points of which most lie on a face, whose neighbours need no asking. So with `enough` = 0 the least

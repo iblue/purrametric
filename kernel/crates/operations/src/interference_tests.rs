@@ -1,6 +1,6 @@
 //! Tests of interference detection and of the region two solids share: every case of the principle on blocks,
 //! cylinders and balls, the measures against their closed forms, and the special cases (one world, the cache, the
-//! broad phase, the threads) against the general ones.
+//! broad phase, the proof that two solids are apart, the frames, the threads) against the general ones.
 
 use std::f64::consts::PI;
 
@@ -9,19 +9,26 @@ use pm_naming::{Name, Token};
 use pm_numerics::{Box3, LINEAR_RESOLUTION, MEASURE_ACCURACY, SolveError, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, World};
+use pm_trace::{TraceItem, TraceLevel, monotonic_clock};
 
 use super::*;
 use crate::boolean_tests::{ball, block, column, column_on, cube};
 use crate::tests::segment;
-use crate::{BoolOp, Contacts, ProfileLoop};
+use crate::{BoolOp, Contacts, OperationsWorld, ProfileLoop};
 
 /// An item of the solid `solid` at `motion`, checked against every other.
 fn item(solid: usize, motion: Transform) -> InterferenceItem {
     InterferenceItem {
         solid,
+        frame: None,
         motion,
         group: None,
     }
+}
+
+/// The place of the pair of the items `a` and `b`, both in the common frame.
+fn place_of(solids: &[InterferenceSolid<'_>], a: &InterferenceItem, b: &InterferenceItem) -> PairPlace {
+    PairPlace::of(solids, [a.solid, b.solid], [a.motion, b.motion], true)
 }
 
 /// The solids of `bodies`, all of `world`.
@@ -34,6 +41,7 @@ fn part(world: &World, bodies: &[BodyId], contacts: bool) -> Vec<InterferencePai
     let items: Vec<InterferenceItem> = (0..bodies.len()).map(|s| item(s, Transform::IDENTITY)).collect();
     interference(
         &solids_of(world, bodies),
+        &[],
         &items,
         contacts,
         &mut InterferenceCache::default(),
@@ -204,6 +212,7 @@ fn two_copies_at_one_place_share_the_volume_of_either() {
     let solids = solids_of(&world, &[a]);
     let pairs = interference(
         &solids,
+        &[],
         &[item(0, Transform::IDENTITY), item(0, Transform::IDENTITY)],
         true,
         &mut InterferenceCache::default(),
@@ -354,13 +363,16 @@ fn items_of_one_group_are_not_checked_against_each_other() {
     let a = cube(&mut world);
     let solids = solids_of(&world, &[a]);
     let shift = |x: f64| Transform::from_translation(Vec3::X * x);
-    let grouped = |solid, motion, group| InterferenceItem { solid, motion, group };
+    let grouped = |solid, motion, group| InterferenceItem {
+        group,
+        ..item(solid, motion)
+    };
     let items = [
         grouped(0, shift(0.0), Some(7)),
         grouped(0, shift(5.0), Some(7)),
         grouped(0, shift(9.0), None),
     ];
-    let pairs = interference(&solids, &items, false, &mut InterferenceCache::default());
+    let pairs = interference(&solids, &[], &items, false, &mut InterferenceCache::default());
     let found: Vec<(usize, usize)> = pairs.iter().map(|p| (p.a, p.b)).collect();
     assert_eq!(found, vec![(0, 2), (1, 2)]);
 }
@@ -413,7 +425,7 @@ fn scene_solids<'w>(worlds: &'w [World], bodies: &[BodyId]) -> Vec<InterferenceS
 fn the_scene_has_the_pairs_its_solids_make() {
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
-    let pairs = interference(&solids, &items, true, &mut InterferenceCache::default());
+    let pairs = interference(&solids, &[], &items, true, &mut InterferenceCache::default());
     let found: Vec<(usize, usize)> = pairs.iter().map(|p| (p.a, p.b)).collect();
     assert_eq!(found, vec![(0, 1), (0, 3), (0, 5), (1, 2), (1, 5)]);
     assert_eq!(shared(&pairs[0].meeting, 24.0, Vec3::new(9.0, 8.5, 8.0)).1, None);
@@ -454,7 +466,7 @@ fn the_part_path_and_the_assembly_path_agree() {
         item(0, Transform::from_translation(Vec3::new(5.0, 5.0, 5.0))),
         item(1, turn.then(&Transform::from_translation(Vec3::new(20.0, 7.0, 6.0)))),
     ];
-    let in_assembly = interference(&solids, &placed, true, &mut InterferenceCache::default());
+    let in_assembly = interference(&solids, &[], &placed, true, &mut InterferenceCache::default());
     let (x, _) = shared(&in_part[0].meeting, 24.0, Vec3::new(9.0, 8.5, 8.0));
     let (y, _) = shared(&in_assembly[0].meeting, 24.0, Vec3::new(9.0, 8.5, 8.0));
     let size = x.bounds.diagonal();
@@ -467,8 +479,8 @@ fn a_cached_pair_is_the_pair_recomputed_and_only_for_the_same_worlds_bodies_and_
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
     let mut cache = InterferenceCache::default();
-    let fresh = interference(&solids, &items, true, &mut cache);
-    assert_eq!(interference(&solids, &items, true, &mut cache), fresh);
+    let fresh = interference(&solids, &[], &items, true, &mut cache);
+    assert_eq!(interference(&solids, &[], &items, true, &mut cache), fresh);
     // The cache answers: a result put in the place of each listed one comes back. The pairs the broad phase leaves
     // that are apart stand in the cache too, and stay apart.
     let marked = Meeting::Undecided(Undecided::Measure(SolveError::NotConverged));
@@ -481,13 +493,13 @@ fn a_cached_pair_is_the_pair_recomputed_and_only_for_the_same_worlds_bodies_and_
             entry.meeting = marked.clone();
         }
     }
-    let answered = interference(&solids, &items, true, &mut cache);
+    let answered = interference(&solids, &[], &items, true, &mut cache);
     assert_eq!(answered.len(), fresh.len());
     assert!(answered.iter().all(|p| p.meeting == marked));
     // The ball moved: its pairs are computed again, the others answered.
     let mut moved = items.clone();
     moved[3].motion = Transform::from_translation(Vec3::new(5.0, 5.0, 12.0));
-    for pair in interference(&solids, &moved, true, &mut cache) {
+    for pair in interference(&solids, &[], &moved, true, &mut cache) {
         assert_eq!(pair.meeting != marked, pair.a == 3 || pair.b == 3, "{pair:?}");
     }
     // A changed world is another version: the pairs of its solid are computed again, the others answered.
@@ -499,12 +511,12 @@ fn a_cached_pair_is_the_pair_recomputed_and_only_for_the_same_worlds_bodies_and_
         Vec3::new(101.0, 1.0, 1.0),
     );
     let solids = scene_solids(&changed, &bodies);
-    for pair in interference(&solids, &moved, true, &mut cache) {
+    for pair in interference(&solids, &[], &moved, true, &mut cache) {
         let recomputed = pair.a == 1 || pair.b == 1 || pair.a == 3 || pair.b == 3;
         assert_eq!(pair.meeting != marked, recomputed, "{pair:?}");
     }
     // Without contacts, another key: computed again.
-    let without = interference(&solids, &moved, false, &mut cache);
+    let without = interference(&solids, &[], &moved, false, &mut cache);
     assert!(without.iter().all(|p| p.meeting != marked));
 }
 
@@ -512,13 +524,13 @@ fn a_cached_pair_is_the_pair_recomputed_and_only_for_the_same_worlds_bodies_and_
 fn the_broad_phase_drops_only_pairs_that_are_apart() {
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
-    let listed = interference(&solids, &items, true, &mut InterferenceCache::default());
+    let listed = interference(&solids, &[], &items, true, &mut InterferenceCache::default());
     for a in 0..items.len() {
         for b in a + 1..items.len() {
-            let place = PairPlace::of(&solids, &items[a], &items[b], true);
-            let met = meet(&solids, &place);
+            let place = place_of(&solids, &items[a], &items[b]);
+            let met = classify_and_measure(&solids, &place, None);
             match listed.iter().find(|p| (p.a, p.b) == (a, b)) {
-                Some(pair) => assert_eq!(pair.meeting, met.moved(&place.motion)),
+                Some(pair) => assert_eq!(pair.meeting, met.moved(&items[[a, b][place.base]].motion)),
                 None => assert_eq!(
                     met,
                     Meeting::Decided {
@@ -536,7 +548,7 @@ fn the_broad_phase_drops_only_pairs_that_are_apart() {
 fn a_common_rigid_motion_changes_no_measure() {
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
-    let before = interference(&solids, &items, true, &mut InterferenceCache::default());
+    let before = interference(&solids, &[], &items, true, &mut InterferenceCache::default());
     let pairs_of = |pairs: &[InterferencePair]| -> Vec<(usize, usize)> { pairs.iter().map(|p| (p.a, p.b)).collect() };
     let commons = [
         Transform::from_rotation_about(Vec3::new(1.0, -2.0, 3.0), Vec3::new(0.6, 0.0, 0.8), 1.1),
@@ -545,7 +557,7 @@ fn a_common_rigid_motion_changes_no_measure() {
     ];
     for common in commons {
         let moved: Vec<InterferenceItem> = items.iter().map(|i| item(i.solid, i.motion.then(&common))).collect();
-        let after = interference(&solids, &moved, true, &mut InterferenceCache::default());
+        let after = interference(&solids, &[], &moved, true, &mut InterferenceCache::default());
         assert_eq!(pairs_of(&after), pairs_of(&before));
         for (x, y) in before.iter().zip(&after) {
             let (Meeting::Decided { shared: s, contact: c }, Meeting::Decided { shared: t, contact: d }) =
@@ -586,9 +598,9 @@ fn a_common_rigid_motion_changes_no_measure() {
 fn the_order_of_the_items_changes_no_pair() {
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
-    let forward = interference(&solids, &items, true, &mut InterferenceCache::default());
+    let forward = interference(&solids, &[], &items, true, &mut InterferenceCache::default());
     let reversed: Vec<InterferenceItem> = items.iter().rev().copied().collect();
-    let backward = interference(&solids, &reversed, true, &mut InterferenceCache::default());
+    let backward = interference(&solids, &[], &reversed, true, &mut InterferenceCache::default());
     let last = items.len() - 1;
     let mut back: Vec<(usize, usize)> = backward.iter().map(|p| (last - p.b, last - p.a)).collect();
     back.sort_unstable();
@@ -600,12 +612,12 @@ fn the_order_of_the_items_changes_no_pair() {
 fn the_pairs_computed_in_parallel_are_those_computed_one_after_the_other() {
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
-    let parallel = interference(&solids, &items, true, &mut InterferenceCache::default());
+    let parallel = interference(&solids, &[], &items, true, &mut InterferenceCache::default());
     let sequential: Vec<Meeting> = parallel
         .iter()
         .map(|p| {
-            let place = PairPlace::of(&solids, &items[p.a], &items[p.b], true);
-            meet(&solids, &place).moved(&place.motion)
+            let place = place_of(&solids, &items[p.a], &items[p.b]);
+            classify_and_measure(&solids, &place, None).moved(&items[[p.a, p.b][place.base]].motion)
         })
         .collect();
     assert_eq!(parallel.into_iter().map(|p| p.meeting).collect::<Vec<_>>(), sequential);
@@ -615,10 +627,10 @@ fn the_pairs_computed_in_parallel_are_those_computed_one_after_the_other() {
 fn the_region_of_a_pair_lies_where_the_check_measured_it() {
     let (worlds, bodies, items) = scene();
     let solids = scene_solids(&worlds, &bodies);
-    let pairs = interference(&solids, &items, true, &mut InterferenceCache::default());
+    let pairs = interference(&solids, &[], &items, true, &mut InterferenceCache::default());
     let (volume, _) = shared(&pairs[4].meeting, 120.0, Vec3::new(15.0, 8.5, 8.0));
     let (a, b) = (items[1], items[5]);
-    let region = pair_region((solids[a.solid], &a.motion), (solids[b.solid], &b.motion)).expect("decided");
+    let region = pair_region(&solids, &[], &[a, b]).expect("decided");
     assert_eq!(region.region.faces.len(), 6);
     let bounds = volume.bounds.expanded(MEASURE_ACCURACY * volume.bounds.diagonal());
     for &f in &region.region.faces {
@@ -630,6 +642,244 @@ fn the_region_of_a_pair_lies_where_the_check_measured_it() {
     }
 }
 
+/// How often a check of `items` in `frames` with contacts asked the boolean to classify a pair, and its pairs.
+fn classified_pairs(
+    solids: &[InterferenceSolid<'_>],
+    frames: &[InterferenceFrame],
+    items: &[InterferenceItem],
+) -> (usize, Vec<InterferencePair>) {
+    let (pairs, record) = Trace::record(TraceLevel::Spans, "Check 1".to_string(), monotonic_clock, || {
+        interference(solids, frames, items, true, &mut InterferenceCache::default())
+    });
+    let classified = record
+        .expect("recorded")
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.item, TraceItem::Begin(Span::SharedRegion)))
+        .count();
+    (classified, pairs)
+}
+
+/// A motion that no pose of a test shares: turned about an oblique axis and shifted.
+fn oblique(angle: f64, shift: Vec3) -> Transform {
+    Transform::from_rotation(Vec3::new(0.36, 0.48, 0.8), angle).then(&Transform::from_translation(shift))
+}
+
+#[test]
+fn what_the_enclosures_prove_apart_the_classification_finds_apart() {
+    let mut world = World::new();
+    let plate = block(&mut world, 1, Vec3::new(-20.0, -20.0, 0.0), Vec3::new(20.0, 20.0, 5.0));
+    let bore = column(&mut world, 2, 0.0, 0.0, 5.0, -1.0, 7.0);
+    let plate = world.boolean(plate, &[bore], BoolOp::Subtract).expect("a hole").bodies[0];
+    let housing = ball(&mut world, 3, Vec3::ZERO, 30.0);
+    let hollow = ball(&mut world, 4, Vec3::ZERO, 28.0);
+    let housing = world
+        .boolean(housing, &[hollow], BoolOp::Subtract)
+        .expect("a cavity")
+        .bodies[0];
+    let pin = column(&mut world, 5, 0.0, 0.0, 1.0, -3.0, 8.0);
+    let small = ball(&mut world, 6, Vec3::ZERO, 1.0);
+    let solids = solids_of(&world, &[plate, housing, pin, small]);
+    let enclosed = Enclosed::new(&solids);
+    let at = |x: f64, y: f64, z: f64| Transform::from_translation(Vec3::new(x, y, z));
+    let [plate, housing, pin, small] = [0, 1, 2, 3];
+    let still = Transform::IDENTITY;
+    // Per pair, the second moved: how the two meet, and whether the enclosures prove that they are apart.
+    let near = 4.0 * LINEAR_RESOLUTION;
+    let cases = [
+        // The pin in the hole with a gap of 4 all around, although the box of the plate's top holds its section.
+        (plate, pin, still, true, true),
+        // Against the wall of the hole, through it, and beside the plate.
+        (plate, pin, at(4.0, 0.0, 0.0), false, false),
+        (plate, pin, at(5.0, 0.0, 0.0), false, false),
+        (plate, pin, at(30.0, 0.0, 0.0), true, true),
+        // A gap within which the proof gives up: apart by the classification alone.
+        (plate, pin, at(4.0 - near, 0.0, 0.0), true, false),
+        // In the cavity of the housing; in its wall, where the boundaries do not meet either; and outside.
+        (housing, small, at(3.0, 4.0, 12.0), true, true),
+        (housing, small, at(0.0, 0.0, 29.0), false, false),
+        (housing, small, at(0.0, 0.0, 40.0), true, true),
+        // The housing around the plate: the outer solid asks and is asked.
+        (plate, housing, still, false, false),
+        (pin, housing, still, true, true),
+        // Tangent to the plate's top, and lifted off it.
+        (plate, small, at(10.0, 10.0, 6.0), false, false),
+        (plate, small, at(10.0, 10.0, 6.1), true, true),
+        // A solid against its own copy: at one place, and beside each other.
+        (small, small, still, false, false),
+        (small, small, at(2.5, 0.0, 0.0), true, true),
+    ];
+    for (a, b, moved, apart, proven) in cases {
+        for common in [still, oblique(0.9, Vec3::new(3.0, -70.0, 11.0))] {
+            for flip in [false, true] {
+                let mut pair = [item(a, common), item(b, moved.then(&common))];
+                if flip {
+                    pair.reverse();
+                }
+                let place = place_of(&solids, &pair[0], &pair[1]);
+                let met = classify_and_measure(&solids, &place, None);
+                let nowhere = Meeting::Decided {
+                    shared: None,
+                    contact: None,
+                };
+                let case = format!("{a} and {b} at {moved:?}, flipped {flip}");
+                assert_eq!(met == nowhere, apart, "{case}: {met:?}");
+                assert_eq!(enclosed.compare(&place) == Proof::Apart, proven, "{case}");
+                assert_eq!(meet(&enclosed, &place), met, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_open_solid_is_not_proven_apart_but_undecided_by_its_classification() {
+    // The boxes of the two bodies meet, and nothing of them does: the open one is still reported.
+    let mut world = World::new();
+    let a = cube(&mut world);
+    let corner = block(&mut world, 2, Vec3::new(9.0, 9.0, 9.0), Vec3::new(20.0, 20.0, 20.0));
+    let top = world.body(corner).faces().last().expect("faces").id();
+    world.remove_face(top);
+    let solids = solids_of(&world, &[a, corner]);
+    let turned = oblique(0.4, Vec3::new(6.0, 0.0, 1.0));
+    let items = [item(0, Transform::IDENTITY), item(1, turned)];
+    assert_eq!(
+        Enclosed::new(&solids).compare(&place_of(&solids, &items[0], &items[1])),
+        Proof::Nothing
+    );
+    assert!(matches!(
+        classify_and_measure(&solids, &place_of(&solids, &items[0], &items[1]), None),
+        Meeting::Undecided(Undecided::Classification {
+            error: BooleanError::OpenOperand(_),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn only_solids_whose_boundaries_come_near_each_other_are_classified() {
+    // A hollow ball full of small ones in a cubic lattice, all apart: the box of the housing's wall holds them all, and
+    // no pair is worth a boolean. One of them grown into the wall is.
+    let mut world = World::new();
+    let housing = ball(&mut world, 1, Vec3::ZERO, 30.0);
+    let hollow = ball(&mut world, 2, Vec3::ZERO, 28.0);
+    let housing = world
+        .boolean(housing, &[hollow], BoolOp::Subtract)
+        .expect("a cavity")
+        .bodies[0];
+    let small = ball(&mut world, 3, Vec3::ZERO, 2.0);
+    let solids = solids_of(&world, &[housing, small]);
+    let mut items = vec![item(0, Transform::IDENTITY)];
+    let steps = [-2.0, -1.0, 0.0, 1.0, 2.0];
+    for x in steps {
+        for y in steps {
+            for z in steps {
+                items.push(item(1, Transform::from_translation(Vec3::new(x, y, z) * 5.0)));
+            }
+        }
+    }
+    assert_eq!(classified_pairs(&solids, &[], &items), (0, vec![]));
+    items.push(item(1, Transform::from_translation(Vec3::X * 27.0)));
+    let (classified, pairs) = classified_pairs(&solids, &[], &items);
+    assert_eq!(classified, 1);
+    assert_eq!(
+        pairs.iter().map(|p| (p.a, p.b)).collect::<Vec<_>>(),
+        vec![(0, items.len() - 1)]
+    );
+}
+
+#[test]
+fn the_pairs_inside_a_frame_are_decided_once_for_all_its_places() {
+    let (worlds, bodies, scene) = scene();
+    let solids = scene_solids(&worlds, &bodies);
+    let (alone, inside) = classified_pairs(&solids, &[], &scene);
+    assert_eq!((alone, inside.len()), (5, 5), "every pair of the scene meets");
+    // The scene in a frame of its own, placed within another at three oblique places far from each other: no two of
+    // its items have the same motion, bit for bit, relative to each other through the common frame.
+    let places = [0.3, 1.7, 2.9].map(|angle| oblique(angle, Vec3::new(500.0 * angle, 0.0, 0.0)));
+    let inner = oblique(-1.1, Vec3::new(3.0, 1.0, -2.0));
+    let mut frames = Vec::new();
+    let mut framed = Vec::new();
+    let mut flat = Vec::new();
+    for place in places {
+        frames.push(InterferenceFrame {
+            within: None,
+            motion: place,
+        });
+        frames.push(InterferenceFrame {
+            within: Some(frames.len() - 1),
+            motion: inner,
+        });
+        for i in &scene {
+            framed.push(InterferenceItem {
+                frame: Some(frames.len() - 1),
+                ..*i
+            });
+            flat.push(item(i.solid, i.motion.then(&inner.then(&place))));
+        }
+    }
+    let (once, pairs) = classified_pairs(&solids, &frames, &framed);
+    let (each, general) = classified_pairs(&solids, &[], &flat);
+    assert_eq!(once, alone, "what one place decides holds at every place");
+    assert_eq!(each, places.len() * alone);
+    assert_eq!(pairs.len(), general.len());
+    for (x, y) in pairs.iter().zip(&general) {
+        assert_eq!((x.a, x.b), (y.a, y.b));
+        let of_scene = &inside[pairs.iter().position(|p| std::ptr::eq(p, x)).expect("one of them") % inside.len()];
+        let motion = inner.then(&places[x.a / scene.len()]);
+        match (&x.meeting, &y.meeting, &of_scene.meeting) {
+            (
+                Meeting::Decided { shared: Some(s), .. },
+                Meeting::Decided { shared: Some(t), .. },
+                Meeting::Decided { shared: Some(u), .. },
+            ) => {
+                let size = u.bounds.diagonal();
+                assert_eq!(s.volume, u.volume, "the same pair, bit for bit");
+                assert!(same_measure(s.volume, t.volume, size, 3));
+                let accuracy = centroid_accuracy(size, s.volume);
+                assert!(s.centroid.dist(motion.apply_point(u.centroid)) <= accuracy);
+                assert!(s.centroid.dist(t.centroid) <= accuracy);
+            }
+            (x, y, _) => assert_eq!(
+                std::mem::discriminant(&contact_only(x)),
+                std::mem::discriminant(&contact_only(y))
+            ),
+        }
+    }
+}
+
+#[test]
+fn two_items_in_frames_of_different_depth_meet_by_their_motions_up_to_the_common_one() {
+    let (outer, inner) = (oblique(0.7, Vec3::X * 9.0), oblique(-0.2, Vec3::Y * 4.0));
+    let frame = |within, motion| InterferenceFrame { within, motion };
+    let frames = [frame(None, outer), frame(Some(0), inner), frame(None, inner)];
+    let within = |frame| InterferenceItem {
+        frame,
+        ..item(0, Transform::from_translation(Vec3::Z))
+    };
+    let items = [within(Some(1)), within(Some(0)), within(Some(2)), within(None)];
+    let placed = Placed::new(&frames, &items);
+    let own = items[0].motion;
+    assert_eq!(placed.relative(0, 1), [own.then(&inner), own]);
+    assert_eq!(placed.relative(1, 0), [own, own.then(&inner)]);
+    assert_eq!(placed.relative(0, 2), [own.then(&inner).then(&outer), own.then(&inner)]);
+    assert_eq!(placed.relative(1, 3), [own.then(&outer), own]);
+    assert_eq!(placed.relative(2, 2), [own, own]);
+}
+
+#[test]
+#[should_panic(expected = "placed in one before it")]
+fn a_frame_is_placed_in_one_before_it() {
+    let mut world = World::new();
+    let a = cube(&mut world);
+    let solids = solids_of(&world, &[a]);
+    let frame = InterferenceFrame {
+        within: Some(0),
+        motion: Transform::IDENTITY,
+    };
+    let items = [item(0, Transform::IDENTITY)];
+    interference(&solids, &[frame], &items, false, &mut InterferenceCache::default());
+}
+
 #[test]
 #[should_panic(expected = "rigid motion")]
 fn an_item_is_placed_by_a_rigid_motion() {
@@ -638,6 +888,7 @@ fn an_item_is_placed_by_a_rigid_motion() {
     let solids = solids_of(&world, &[a]);
     interference(
         &solids,
+        &[],
         &[item(0, Transform::from_scale(2.0))],
         false,
         &mut InterferenceCache::default(),
@@ -662,6 +913,7 @@ fn a_sheet_is_no_solid_of_a_check() {
     let solids = solids_of(&world, &[sheet]);
     interference(
         &solids,
+        &[],
         &[item(0, Transform::IDENTITY)],
         false,
         &mut InterferenceCache::default(),

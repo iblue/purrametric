@@ -73,6 +73,15 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
                 (Some(b), None) => transition(b, !b),
                 (None, None) => Transition::Touching,
             };
+            // The hit in the vertex where a run along a lane starts begins with the run and lies before it: the middles
+            // order the two where the starts do not.
+            crossing.lanes.sort_by(|a, b| {
+                compare_exact(
+                    a.t0 + a.t1,
+                    b.t0 + b.t1,
+                    "middles of hits on one curve, sorted exactly: a tolerance would not be transitive",
+                )
+            });
         }
         Ok(joined)
     })
