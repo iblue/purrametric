@@ -1,20 +1,19 @@
-//! The cap at an open end of a chain (B4): the faces beyond both supports around the vertex where the chain ends
-//! close the wedge of the blend there. Per side the cap point is the first place along the boundary of the support,
-//! from that vertex, at which the ball that touches the support there also touches the other support
-//! ([`LiftedCurve::first_reaching`] on an edge lifted by the offset of its support): on the edge of the support at the
-//! vertex; where the support goes on behind the vertex, on the continuation of that edge behind it, the foot of the
-//! face beyond the edge inside the support; or, where the ball still approaches the other support at the far end of
-//! the edge, on the edges after it along the loop.
-//! The way of the cap runs from the cap point on the left over the faces beyond the edges walked and around the
-//! vertex to the cap point on the right: the wall that ends the band (`super::wall`). The cap runs along the cuts of
-//! the blend surface with faces of the way, traced from one point to the next, and turns from one cut to another
-//! where a seam of the two faces pierces the blend: the edge two neighbours of the way share; where that edge does not
-//! reach the blend, its continuation beyond its vertex, along which both faces grow; and where faces of the way
-//! between two others do not reach the band at all, the curve in which the surfaces of those two meet, a new edge from
-//! the vertex along which both grow ([`CapSeam`]). Every turn is proved by the solid behind the wall of its faces: a
-//! cap edge leaves it on the material side of the other face across a convex edge of the body, on its other side
-//! across a concave one ([`wall_way`]). The contact curves end at the cap points, and the piece ends at the cap
-//! edges: it lies on their inner side.
+//! The cap at an open end of a chain (B4): the faces beyond both supports around the vertex where the chain ends close
+//! the wedge of the blend there. Per side the cap point is the first place along the boundary of the support, from that
+//! vertex, at which the ball that touches the support there also touches the other support, or for a chamfer measured
+//! from its edge the first place at the length of its contact point from the edge ([`ContactWalk`]): on the edge of the
+//! support at the vertex; where the support goes on behind the vertex, on the continuation of that edge behind it, the
+//! foot of the face beyond the edge inside the support; or, where the ball still approaches the other support at the
+//! far end of the edge, on the edges after it along the loop. The way of the cap runs from the cap point on the left
+//! over the faces beyond the edges walked and around the vertex to the cap point on the right: the wall that ends the
+//! band (`super::wall`). The cap runs along the cuts of the blend surface with faces of the way, traced from one point
+//! to the next, and turns from one cut to another where a seam of the two faces pierces the blend: the edge two
+//! neighbours of the way share; where that edge does not reach the blend, its continuation beyond its vertex, along
+//! which both faces grow; and where faces of the way between two others do not reach the band at all, the curve in
+//! which the surfaces of those two meet, a new edge from the vertex along which both grow ([`CapSeam`]). Every turn is
+//! proved by the solid behind the wall of its faces: a cap edge leaves it on the material side of the other face across
+//! a convex edge of the body, on its other side across a concave one ([`wall_way`]). The contact curves end at the cap
+//! points, and the piece ends at the cap edges: it lies on their inner side.
 //!
 //! A face of the way shrinks to its cap edge where the cap edge runs inside it (a convex blend takes material at an
 //! end where both edges of the supports leave the vertex at less than a half turn), and grows up to it where it runs
@@ -56,16 +55,16 @@ use pm_face_algorithms::Containment;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    AtDistance, BranchEnds, Contact, CurveSurfacePoint, IntersectionError, LiftedCurve, LiftedPoint, SearchRegion,
+    AtDistance, BranchEnds, Contact, CurveSurfacePoint, IntersectionError, LiftedCurve, SearchRegion,
 };
 use pm_geometry::{
-    BlendSection, Carrier, Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, Surface, SurfaceCurve, SurfaceEval,
-    unroll,
+    BlendSection, Blended, Carrier, Curve, CurveEval, Frame, PCurve, PCurveEval, Plane, SupportSide, Surface,
+    SurfaceCurve, SurfaceEval, unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, Comparison, SimplePaths, Vec2, Vec3, capped_tolerance, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, exceeds_local_tolerance, floored_tolerance, is_sliver, larger_exact,
-    larger_tolerance, same_parameter, simple_paths, smaller_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, SimplePaths, SolveError, Vec2, Vec3, capped_tolerance, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, exceeds_local_tolerance, floored_tolerance, is_sliver,
+    larger_exact, larger_tolerance, same_parameter, simple_paths, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneId, LaneRef, VertexId, World};
@@ -246,34 +245,33 @@ pub(super) struct SideWay {
 /// The cap of the end `k` (0 at t0, 1 at t1) of the blended `edge` at its vertex, where its chain ends: the cap points
 /// and the way over the faces between them ([`CapEnd`]); none where the cap is not built (see the module).
 ///
-/// Per side the walk along the loop of the support from the vertex, away from the blended edge: on each edge x lifted
-/// by the offset of the support of its side (to the side of the centre of the ball), from the vertex it is entered at
-/// to its far end, the first place at the offset of the other support from it ([`LiftedCurve::first_reaching`]) is the
-/// centre of the ball there, and the point of x the cap point. Where the first x, the edge at the vertex where the
-/// chain ends, has none, and the support goes on behind that vertex (the inner corner of an L), the continuation of x
-/// behind it runs inside the support: it is the foot of the face beyond x, continued through the support, and the first
-/// place on it at which the ball reaches the other support is the cap point, the way ending at the face beyond x
-/// ([`continued_point`]). Where x has none otherwise and the lifted curve comes nearer to the offset of the other
-/// support at its far end than where it was entered, by more than the tolerance of x, the walk goes on to the next edge
-/// of the Loop and passes over the Faces away from the support ([`around_between`]). Where the distance holds
-/// along x the cap leaves the last Face at the exit ([`SideWay::exit`]). Its cap point lies on the continuation
-/// of the previous Edge beyond its far Vertex. Outside the support this bounds a free rim. Inside the support
-/// it bounds an end Face if the next Face lies on the far side of the wall. Otherwise the way has no cap point.
-/// Within the tolerances of a Vertex of x the cap point is the Vertex itself and the way ends at the
-/// face beyond the edge walked up to that vertex; none where that vertex is the one where the chain ends (the contact
-/// curve meets the edge there: the blend runs out). Around the vertex the way goes from the face beyond the edge of
-/// the left support there over the faces around the vertex to that beyond the edge of the right one. Where the first
-/// face of the way and the last are one face of the wall, two faces on one surface that touch at the vertex
-/// ([`one_face_of_the_way`]), the way is the first alone, and the cap unites it with the last ([`CapEnd::unites`]).
+/// Per side the walk along the loop of the support from the vertex, away from the blended edge: on each edge x, from
+/// the vertex it is entered at to its far end, the first place at which the contact point of the side lies on x is the
+/// cap point ([`ContactWalk`]). Where the first x, the edge at the vertex where the chain ends, has none, and the
+/// support goes on behind that vertex (the inner corner of an L), the continuation of x behind it runs inside the
+/// support: it is the foot of the face beyond x, continued through the support, and the first place on it at which the
+/// ball reaches the other support is the cap point, the way ending at the face beyond x ([`continued_point`]). Where x
+/// has none otherwise and the lifted curve comes nearer to the offset of the other support at its far end than where it
+/// was entered, by more than the tolerance of x, the walk goes on to the next edge of the Loop and passes over the
+/// Faces away from the support ([`around_between`]). Where the distance holds along x the cap leaves the last Face at
+/// the exit ([`SideWay::exit`]). Its cap point lies on the continuation of the previous Edge beyond its far Vertex.
+/// Outside the support this bounds a free rim. Inside the support it bounds an end Face if the next Face lies on the
+/// far side of the wall. Otherwise the way has no cap point. Within the tolerances of a Vertex of x the cap point is
+/// the Vertex itself and the way ends at the face beyond the edge walked up to that vertex; none where that vertex is
+/// the one where the chain ends (the contact curve meets the edge there: the blend runs out). Around the vertex the way
+/// goes from the face beyond the edge of the left support there over the faces around the vertex to that beyond the
+/// edge of the right one. Where the first face of the way and the last are one face of the wall, two faces on one
+/// surface that touch at the vertex ([`one_face_of_the_way`]), the way is the first alone, and the cap unites it with
+/// the last ([`CapEnd::unites`]).
 ///
 /// # Preconditions
 /// The end of the edge is an open end of its chain at a vertex; `blend` is the blend of the edge with `section`, of
 /// the convexity `convex`.
 ///
 /// # Cost
-/// Per side a walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per
-/// edge), where the first edge has none the continuation behind the vertex ([`continued_point`]), and the walk
-/// around the vertex, O(edges at the vertex · their loops).
+/// Per side a walk along the edges of the loop up to the cap point ([`ContactWalk::first`] and two misses per edge),
+/// where the first edge has none the continuation behind the vertex ([`continued_point`]), and the walk around the
+/// vertex, O(edges at the vertex · their loops).
 pub(super) fn cap_points(
     world: &World,
     edge: EdgeId,
@@ -283,10 +281,13 @@ pub(super) fn cap_points(
 ) -> Option<CapEnd> {
     let e = world.edge(edge);
     let v = if k == 0 { e.start() } else { e.end() }?.id();
-    let ball = ((blend.faces, blend.lanes), section.constant_offsets()?, convex);
+    if !walks_to_contacts(section) {
+        return None;
+    }
+    let of = ((blend.faces, blend.lanes), (&blend.blended, section), convex);
     let [left, right] = [
-        side_way(world, edge, k, ball, along, 0)?,
-        side_way(world, edge, k, ball, along, 1)?,
+        side_way(world, edge, k, of, along, 0)?,
+        side_way(world, edge, k, of, along, 1)?,
     ];
     let (around_faces, around_joints) = around(world, v, blend)?;
     // From the left cap point back to the vertex, around it, and out to the right cap point.
@@ -374,26 +375,125 @@ impl UnitedFaces {
     }
 }
 
-/// The way of the side `side` of the cap of the end `k` (0 at t0, 1 at t1) of the blended `edge`, the ball of which
-/// stands on the faces `supports` with the constant `offsets` and is of the convexity `convex`: the walk along the loop
-/// of the support of that side from the vertex, away from the edge of `lanes[side]` (the lane of that support at the
-/// vertex the walk starts from), up to its cap point, with the faces beyond the edges walked and the joints between
+/// Whether the contact points of a blend with the cross section `section` are found on the boundary of its supports
+/// without the blend beyond the end of its edge ([`ContactWalk`]): those of two constant offsets, and those measured
+/// from the edge. A size that varies says nothing beyond the end.
+///
+/// # Cost
+/// O(1).
+pub(super) fn walks_to_contacts(section: &BlendSection) -> bool {
+    section.constant_offsets().is_some() || section.edge_chord().is_some()
+}
+
+/// How a walk along the boundary of a support finds the contact point of a blend on it.
+#[derive(Clone, Copy)]
+enum ContactWalk<'a> {
+    /// The contact points are the feet of a centre at fixed distances of the supports, of a ball or of a chamfer of two
+    /// offsets: the contact point lies where the curve lifted off its support by the offset `lift` is at the distance
+    /// of `other` from the other support ([`LiftedCurve::first_reaching`]), and the lifted point is the centre.
+    Centre {
+        support: &'a Surface,
+        lift: f64,
+        other: AtDistance<'a>,
+    },
+    /// The contact points of a chamfer are measured from its edge: the contact point lies where the curve is as far
+    /// from the edge as the contact point of that cross section ([`GeometricAlgorithmsBlended::first_on_contact`]), and
+    /// the point of the edge takes the place of the centre. `near` is the parameter of the edge at the vertex.
+    FromEdge {
+        blend: &'a Blended,
+        side: SupportSide,
+        near: f64,
+    },
+}
+
+/// A place at which the contact point of a blend lies on a curve of its support ([`ContactWalk::first`]).
+struct ContactFound {
+    /// The parameter of the curve.
+    t: f64,
+    /// The centre of the cross section there, of a chamfer measured from its edge the point of the edge.
+    centre: Vec3,
+}
+
+impl ContactWalk<'_> {
+    /// The first place along the curve `curve`, with its curve `pcurve` on the support, from the first parameter of
+    /// `range` towards the second, at which the contact point lies on it within `tol`. Empty where none does.
+    ///
+    /// # Errors
+    /// Those of the two walks.
+    ///
+    /// # Cost
+    /// A walk along the curve.
+    fn first(
+        &self,
+        (curve, pcurve): (&Curve, &PCurve),
+        range: (f64, f64),
+        tol: f64,
+    ) -> Result<Option<ContactFound>, SolveError> {
+        match *self {
+            ContactWalk::Centre { support, lift, other } => {
+                let found = lifted(support, pcurve, lift).first_reaching(other, range, tol)?;
+                Ok(found.map(|p| ContactFound {
+                    t: p.t,
+                    centre: p.position,
+                }))
+            }
+            ContactWalk::FromEdge { blend, side, near } => {
+                let found = blend.first_on_contact(side, curve, range, near, tol)?;
+                Ok(found.map(|p| ContactFound {
+                    t: p.t,
+                    centre: p.edge_point,
+                }))
+            }
+        }
+    }
+
+    /// How far the curve at `t` misses the contact point: of the same sign on one side of the contact curve, and zero
+    /// on it.
+    ///
+    /// # Errors
+    /// Those of [`LiftedCurve::miss`] and [`GeometricAlgorithmsBlended::beyond_contact`].
+    ///
+    /// # Cost
+    /// One place of a walk.
+    fn miss(&self, (curve, pcurve): (&Curve, &PCurve), t: f64) -> Result<f64, SolveError> {
+        match *self {
+            ContactWalk::Centre { support, lift, other } => lifted(support, pcurve, lift).miss(other, t),
+            ContactWalk::FromEdge { blend, side, near } => blend.beyond_contact(side, curve.eval(t), near),
+        }
+    }
+}
+
+/// The curve `pcurve` on `support`, lifted off it by `lift`.
+fn lifted<'a>(support: &'a Surface, pcurve: &PCurve, lift: f64) -> LiftedCurve<'a> {
+    LiftedCurve {
+        carrier: Carrier {
+            surface: support,
+            pcurve: pcurve.clone(),
+        },
+        lift,
+    }
+}
+
+/// The way of the side `side` of the cap of the end `k` (0 at t0, 1 at t1) of the blended `edge`, whose blend `blended`
+/// with the cross section `section` stands on the faces `supports` and is of the convexity `convex`: the walk along the
+/// loop of the support of that side from the vertex, away from the edge of `lanes[side]` (the lane of that support at
+/// the vertex the walk starts from), up to its cap point, with the faces beyond the edges walked and the joints between
 /// them ([`cap_points`]). The lanes of the blended edge in its faces where the ball stands on those; for the part of
 /// a blend beyond a change of support across a crease at the vertex (the round between), the lanes there of the edges
 /// of the rounds on its two supports. None where that side has no cap point there.
 ///
 /// # Preconditions
 /// The end of the edge is an open end of its chain at a vertex; each lane of `lanes` is a lane of the support of its
-/// side and has an end at that vertex.
+/// side and has an end at that vertex. Of a chamfer measured from its edge, `supports` are those of `blended`.
 ///
 /// # Cost
-/// A walk along the edges of the loop up to the cap point ([`LiftedCurve::first_reaching`] and two misses per edge),
-/// and up to two continuations, behind the first Vertex and at the exit ([`continued_point`]).
+/// A walk along the edges of the loop up to the cap point ([`ContactWalk::first`] and two misses per edge), and up to
+/// two continuations, behind the first Vertex and at the exit ([`continued_point`]).
 pub(super) fn side_way<'a>(
     world: &'a World,
     edge: EdgeId,
     k: usize,
-    ((supports, lanes), offsets, convex): (([FaceId; 2], [LaneId; 2]), [f64; 2], bool),
+    ((supports, lanes), (blended, section), convex): (([FaceId; 2], [LaneId; 2]), (&'a Blended, &BlendSection), bool),
     along: &Continuations,
     side: usize,
 ) -> Option<SideWay> {
@@ -403,10 +503,36 @@ pub(super) fn side_way<'a>(
     let origin = world.vertex(v).point();
     let support = world.face(supports[side]);
     let other = world.face(supports[1 - side]);
-    let lift = centre_side(support.facing(), convex).sign() * offsets[side];
-    let distance = centre_side(other.facing(), convex).sign() * offsets[1 - side];
-    let beside = world.lane(lanes[1 - side]);
-    let near = beside.pcurve().eval(beside.edge().leaving(v).0);
+    let end = if k == 0 { e.t0() } else { e.t1() };
+    let (walk, reach) = match section.constant_offsets() {
+        Some(offsets) => {
+            let beside = world.lane(lanes[1 - side]);
+            let walk = ContactWalk::Centre {
+                support: support.surface(),
+                lift: centre_side(support.facing(), convex).sign() * offsets[side],
+                other: AtDistance {
+                    surface: other.surface(),
+                    distance: centre_side(other.facing(), convex).sign() * offsets[1 - side],
+                    near: beside.pcurve().eval(beside.edge().leaving(v).0),
+                },
+            };
+            (walk, offsets.map(f64::abs))
+        }
+        None => {
+            let walk = ContactWalk::FromEdge {
+                blend: blended,
+                side: [SupportSide::Left, SupportSide::Right][side],
+                near: end,
+            };
+            let (at, contacts) = blended.ball_and_contacts(end).ok()?;
+            (walk, contacts.map(|contact| contact.dist(at)))
+        }
+    };
+    let reach = larger_exact(
+        reach[0],
+        reach[1],
+        "the larger distance of both contact points bounds the reach of the blend on either support",
+    );
     let lane = world.lane(lanes[side]);
     let forwards = lane.end_vertex().is_some_and(|w| w.id() == v);
     let step = |l: LaneRef<'a>| if forwards { l.next() } else { l.previous() };
@@ -446,19 +572,8 @@ pub(super) fn side_way<'a>(
             x_edge.t0()
         };
         let tol = floored_tolerance(x_edge.tolerance());
-        let lifted = LiftedCurve {
-            carrier: Carrier {
-                surface: support.surface(),
-                pcurve: x.pcurve().clone(),
-            },
-            lift,
-        };
-        let side_at = AtDistance {
-            surface: other.surface(),
-            distance,
-            near,
-        };
-        if let Some(found) = lifted.first_reaching(side_at, (from, to), tol).ok()? {
+        let on_x = (x_edge.curve(), x.pcurve());
+        if let Some(found) = walk.first(on_x, (from, to), tol).ok()? {
             let position = x_edge.curve().eval(found.t);
             // A cap point at a vertex of its edge is that vertex. At the vertex the walk entered the edge by, it is
             // the end of the edge walked before, and the face beyond this one is not on the way.
@@ -482,7 +597,7 @@ pub(super) fn side_way<'a>(
             };
             return Some(SideWay {
                 point: CapPoint { position, tol, on },
-                beyond: (found.position - origin).dot(outwards),
+                beyond: (found.centre - origin).dot(outwards),
                 faces,
                 joints,
                 foot,
@@ -491,11 +606,10 @@ pub(super) fn side_way<'a>(
         }
         // Where the support goes on behind the vertex where the chain ends (the inner corner of an L), the continuation
         // of its edge behind the vertex is the foot of the face beyond inside the support: the first place on it at
-        // which the ball reaches the other support is the cap point, whatever the ball does along the edge itself.
+        // which the contact point lies on it is the cap point, whatever the blend does along the edge itself.
         if at == v {
-            let ball = (lifted.lift, side_at);
             if let Some((point, beyond)) =
-                continued_point((x, support), ball, along, (world.vertex(v), origin, outwards), 0.0)
+                continued_point((x, support), &walk, along, (world.vertex(v), origin, outwards), 0.0)
                 && matches!(point.on, CapPointOn::Continued(..))
             {
                 return Some(SideWay {
@@ -508,9 +622,8 @@ pub(super) fn side_way<'a>(
                 });
             }
         }
-        // The ball comes nearer to the other support along the edge without reaching it: the cap point lies
-        // farther along the loop.
-        let (entered, left) = (lifted.miss(side_at, from).ok()?, lifted.miss(side_at, to).ok()?);
+        // The contact point comes nearer along the edge without lying on it: the cap point lies farther along the loop.
+        let (entered, left) = (walk.miss(on_x, from).ok()?, walk.miss(on_x, to).ok()?);
         let same_side = match (classify(entered, tol), classify(left, tol)) {
             (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => true,
             (Comparison::Less | Comparison::Within | Comparison::Greater, _) => false,
@@ -531,15 +644,9 @@ pub(super) fn side_way<'a>(
                 if joints.last().is_some_and(|j| j.vertex == at) {
                     return None;
                 }
-                let ball = (lifted.lift, side_at);
-                let reach = larger_exact(
-                    offsets[0].abs(),
-                    offsets[1].abs(),
-                    "the larger of the two offsets bounds the reach of the ball on either support",
-                );
                 let vertex = world.vertex(at);
                 let (point, beyond) =
-                    continued_point((walked, support), ball, along, (vertex, origin, outwards), reach)?;
+                    continued_point((walked, support), &walk, along, (vertex, origin, outwards), reach)?;
                 if matches!(point.on, CapPointOn::Continued(..))
                     && far_side_exit(walked, forwards, vertex, reach) != Some(exit)
                 {
@@ -625,25 +732,14 @@ impl Continuation {
         })
     }
 
-    /// The first place of the continuation from its vertex up to `to`, lifted by `lift` off the support, at the
-    /// distance of `side_at` ([`LiftedCurve::first_reaching`]).
+    /// The first place of the continuation from its vertex up to `to` at which the contact point lies on it
+    /// ([`ContactWalk::first`]).
     ///
     /// # Cost
     /// A walk along the continuation.
-    fn first_reaching(
-        &self,
-        support: FaceRef<'_>,
-        (lift, side_at): (f64, AtDistance<'_>),
-        to: f64,
-    ) -> Option<LiftedPoint> {
-        let lifted = LiftedCurve {
-            carrier: Carrier {
-                surface: support.surface(),
-                pcurve: self.pcurve.clone(),
-            },
-            lift,
-        };
-        lifted.first_reaching(side_at, (self.from, to), self.tol).ok()?
+    fn first(&self, walk: &ContactWalk<'_>, to: f64) -> Option<ContactFound> {
+        walk.first((&self.curve, &self.pcurve), (self.from, to), self.tol)
+            .ok()?
     }
 }
 
@@ -693,17 +789,17 @@ fn far_side_exit(lane: LaneRef<'_>, forwards: bool, v: pm_topology::VertexRef<'_
     }
 }
 
-/// The first place on the continuation of the Edge of `lane` beyond `v` where the ball reaches the other
-/// support. Search to the box of `support` plus `reach` for an overhang. Measure the position of the centre from
+/// The first place on the continuation of the Edge of `lane` beyond `v` where the contact point of the blend lies on
+/// it. Search to the box of `support` plus `reach` for an overhang. Measure the position of the centre from
 /// `origin` along `outwards`. A continuation inside the support supplies a foot only if the whole interval lies
 /// inside. A point on the rim belongs to the walk on the actual Edges. None without a resolved continuation.
 /// # Cost
-/// The continuation of the edge, its curve on the support, a walk along it ([`LiftedCurve::first_reaching`]), and where
-/// the walk finds a place, two classifications and the crossings of the continuation up to it with the boundary of the
+/// The continuation of the edge, its curve on the support, a walk along it ([`ContactWalk::first`]), and where the walk
+/// finds a place, two classifications and the crossings of the continuation up to it with the boundary of the
 /// support.
 fn continued_point(
     (lane, support): (LaneRef<'_>, FaceRef<'_>),
-    ball: (f64, AtDistance<'_>),
+    walk: &ContactWalk<'_>,
     along: &Continuations,
     (v, origin, outwards): (pm_topology::VertexRef<'_>, Vec3, Vec3),
     reach: f64,
@@ -718,9 +814,9 @@ fn continued_point(
         tol,
         ..
     } = continuation;
-    let found = continuation.first_reaching(support, ball, far)?;
+    let found = continuation.first(walk, far)?;
     let position = curve.eval(found.t);
-    let beyond = (found.position - origin).dot(outwards);
+    let beyond = (found.centre - origin).dot(outwards);
     match support.classify(pcurve.eval(found.t)) {
         Containment::Outside => {
             return Some((
@@ -3106,7 +3202,7 @@ mod tests {
     use crate::SectionCourses;
     use std::sync::Arc;
 
-    use pm_geometry::{BlendSection, CurveEval, Law, SurfaceEval};
+    use pm_geometry::{BlendSection, CurveEval, EdgeChord, Law, Sample, SupportSide, SurfaceEval};
     use pm_numerics::{SimplePaths, Vec3, sqrt};
     use pm_topology::{BodyId, EdgeId, World};
 
@@ -3197,9 +3293,14 @@ mod tests {
 
     /// Phase B of the round of radius [`RADIUS`] of `edge` of `body`.
     fn traced(world: &World, body: BodyId, edge: EdgeId) -> Traced {
+        traced_with(world, body, edge, BlendSection::circular(Law::Constant(RADIUS)))
+    }
+
+    /// Phase B of the blend of `edge` of `body` with the cross section `section`.
+    fn traced_with(world: &World, body: BodyId, edge: EdgeId, section: BlendSection) -> Traced {
         let spec = BlendChainSpec {
             edges: vec![edge],
-            section: Arc::new(BlendSection::circular(Law::Constant(RADIUS))),
+            section: Arc::new(section),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -3213,7 +3314,7 @@ mod tests {
         .expect("the edge can be rounded");
         match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
-            Tracing::Overlap(..) => panic!("one round overlaps nothing"),
+            Tracing::Overlap(..) => panic!("one blend overlaps nothing"),
         }
     }
 
@@ -3948,6 +4049,77 @@ mod tests {
                 (x.x - 10.0).abs() < NEAR && x.y > -NEAR,
                 "beside the wall, in its plane: {x:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_cap_points_of_a_chamfer_measured_from_its_edge_lie_at_its_lengths_from_it() {
+        // The top edge along y = 0 of a prism 60 high, once up to a side that slants back by half its height in y, once
+        // up to the inner corner of an L. The chamfer touches the top along y = a and the front along z = 30 − b. On
+        // the slanted side the first line ends at x = 20 − a / 2, before the end of the edge; at the corner of the L it
+        // ends behind the vertex, on the continuation of the edge along the wall. The second ends at the vertical edge.
+        let slanted = [(0.0, 0.0), (20.0, 0.0), (15.0, 10.0), (0.0, 10.0)];
+        let l_shaped = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, -5.0),
+            (20.0, -5.0),
+            (20.0, 10.0),
+            (0.0, 10.0),
+        ];
+        let at_an_angle = |side| EdgeChord::LengthAngle {
+            side,
+            length: 2.0,
+            angle: 0.5,
+        };
+        for (corners, end, behind) in [(&slanted[..], 20.0, false), (&l_shaped[..], 10.0, true)] {
+            for chord in [
+                EdgeChord::Lengths([3.0, 1.0]),
+                EdgeChord::Lengths([1.0, 3.0]),
+                at_an_angle(SupportSide::Left),
+                at_an_angle(SupportSide::Right),
+            ] {
+                let mut world = World::new();
+                let body = prism(&mut world, 1, corners);
+                let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 30.0), Vec3::new(end, 0.0, 30.0));
+                let traced = traced_with(&world, body, edge, BlendSection::EdgeChord(chord));
+                let far = world
+                    .edge(edge)
+                    .end()
+                    .is_some_and(|v| v.point().dist(Vec3::new(end, 0.0, 30.0)) < NEAR);
+                let cap = traced.pieces[0].caps[usize::from(far)].as_ref().expect("a cap");
+                let on = |top: bool| {
+                    cap.points
+                        .iter()
+                        .find(|p| ((p.position.z - 30.0).abs() < NEAR) == top)
+                        .expect("a cap point on each support")
+                };
+                let (above, below) = (on(true), on(false));
+                let (a, b) = (above.position.y, 30.0 - below.position.z);
+                let slant = if behind { 0.0 } else { a / 2.0 };
+                assert!(above.position.dist(Vec3::new(end - slant, a, 30.0)) < NEAR, "{above:?}");
+                assert!(below.position.dist(Vec3::new(end, 0.0, 30.0 - b)) < NEAR, "{below:?}");
+                assert_eq!(matches!(above.on, super::CapPointOn::Continued(..)), behind);
+                // The direction of the edge tells which support is the left one.
+                let [left, right] = chord.lengths_at(std::f64::consts::FRAC_PI_2).expect("a right angle");
+                let is = |x: f64, y: f64| (a - x).abs() < NEAR && (b - y).abs() < NEAR;
+                assert!(is(left, right) || is(right, left), "{chord:?}: {a} and {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_blend_of_one_size_finds_its_contact_points_on_the_boundary_of_its_supports() {
+        let constant = |x: f64| Law::Constant(x);
+        let varying = Law::Linear(Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 });
+        for (section, walks) in [
+            (BlendSection::circular(constant(1.0)), true),
+            (BlendSection::circular(varying.clone()), false),
+            (BlendSection::Chamfer(constant(1.0), constant(2.0)), true),
+            (BlendSection::Chamfer(constant(1.0), varying), false),
+            (BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0])), true),
+        ] {
+            assert_eq!(super::walks_to_contacts(&section), walks, "{section:?}");
         }
     }
 

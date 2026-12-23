@@ -523,6 +523,10 @@ pub enum BlendError {
     /// The supports of a cross section that does not shrink where they become tangent (a chamfer, a conic, a chord
     /// width) become tangent along the edge at t: it keeps its width there and would lie on them.
     CannotRunOut(EdgeId, f64),
+    /// The chord of a chamfer given by a length and an angle meets the face on the other side of the edge nowhere in
+    /// the plane across the edge at t: that face is a plane there, and the chord runs along it or away from it, because
+    /// the faces turn by no more than the angle.
+    AngleMisses(EdgeId, f64),
     /// Two chains continue each other tangentially at the vertex with different cross sections.
     ChainConflict(VertexId),
     /// The second round: the edge is gone completely in the first, its blend asks for an edge that no longer exists.
@@ -619,14 +623,18 @@ impl BlendError {
             )
     }
 
-    /// The place on its edge where a ball does not fit ([`BlendError::NoSection`], [`BlendError::CannotRunOut`]), where
-    /// the curve of the edge is defined there: a blend along the data of an intersection can fail on their continuation
-    /// beyond them, which the edge does not hold. Empty for other failures and for an edge no longer in `world`.
+    /// The place on its edge where a cross section does not fit ([`BlendError::NoSection`],
+    /// [`BlendError::CannotRunOut`], [`BlendError::AngleMisses`]), where the curve of the edge is defined there: a
+    /// blend along the data of an intersection can fail on their continuation beyond them, which the edge does not
+    /// hold. Empty for other failures and for an edge no longer in `world`.
     ///
     /// # Cost
     /// The domain of the curve at the place and one evaluation.
     pub fn place_on_edge(&self, world: &World) -> Option<Vec3> {
-        let (BlendError::NoSection(e, SectionStop { at: t, .. }) | BlendError::CannotRunOut(e, t)) = self else {
+        let (BlendError::NoSection(e, SectionStop { at: t, .. })
+        | BlendError::CannotRunOut(e, t)
+        | BlendError::AngleMisses(e, t)) = self
+        else {
             return None;
         };
         world.edges().try_get(*e)?;
@@ -670,7 +678,7 @@ fn step_failed(world: &World, step: &'static str, e: &BlendError) {
             | BlendError::SplitsBody(x)
             | BlendError::CourseWithoutLength(x) => edges.push(*x),
             BlendError::ControlOffRun(_) | BlendError::ControlsCoincide(..) => {}
-            BlendError::NoSection(x, _) | BlendError::CannotRunOut(x, _) => {
+            BlendError::NoSection(x, _) | BlendError::CannotRunOut(x, _) | BlendError::AngleMisses(x, _) => {
                 edges.push(*x);
                 points.extend(e.place_on_edge(world));
             }
@@ -2124,6 +2132,7 @@ impl Lineage {
             BlendError::NoSection(x, t) => BlendError::NoSection(e(x), t),
             BlendError::WrongMaterial(x, f, p, bounds) => BlendError::WrongMaterial(e(x), f, p, bounds),
             BlendError::CannotRunOut(x, t) => BlendError::CannotRunOut(e(x), t),
+            BlendError::AngleMisses(x, t) => BlendError::AngleMisses(e(x), t),
             BlendError::NoCap(x) => BlendError::NoCap(v(x)),
             BlendError::CornerFailed(x) => BlendError::CornerFailed(v(x)),
             BlendError::Overflow(x, y) => BlendError::Overflow(e(x), e(y)),

@@ -6729,7 +6729,8 @@ fn behind_caps(piece: &super::trace::TracedPiece, x: Vec3) -> bool {
 /// it lies in the closed range of the piece and holds `x` in that sector. A section at a joint belongs
 /// to the swept volume of both adjacent pieces. On a fitted curvature
 /// strip the sector consists of rays from the centre through the
-/// actual parameter line between the springs.
+/// actual parameter line between the springs. A chamfer measured from its edge has no centre behind its chord; its
+/// sector lies between the normals of its supports ([`BallSector::between_normals`]).
 ///
 /// # Cost
 /// The cross section through the point and its centre and contact points.
@@ -6747,6 +6748,7 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
             u: uv.x,
             centre,
             contacts,
+            normals: None,
             beyond,
         });
     }
@@ -6764,6 +6766,24 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
     let (l, r) = (left - centre, right - centre);
     // Contact directions without an angle between them span no wedge.
     let n = l.cross(r).normalized()?;
+    let beyond = piece.blended.beyond_section(x, u, centre, left);
+    if piece.blended.measured_from_edge() {
+        let [Some(a), Some(b)] = piece
+            .blended
+            .contact_normals(u)?
+            .map(|normal| normal.perpendicular_to(n).normalized())
+        else {
+            return None;
+        };
+        let sector = BallSector {
+            u,
+            centre,
+            contacts: [left, right],
+            normals: Some([a, b]),
+            beyond,
+        };
+        return sector.between_normals(n, x).then_some(sector);
+    }
     // (d × r) · n is the offset of x from the line of the contact direction r in their plane times |r|, and alike
     // (l × d) · n for l: within the linear resolution of either line, x lies on the rim of the wedge, which belongs to
     // it.
@@ -6771,11 +6791,12 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
         Comparison::Within | Comparison::Greater => true,
         Comparison::Less => false,
     };
-    (between(d, r, r.length()) && between(l, d, l.length())).then(|| BallSector {
+    (between(d, r, r.length()) && between(l, d, l.length())).then_some(BallSector {
         u,
         centre,
         contacts: [left, right],
-        beyond: piece.blended.beyond_section(x, u, centre, left),
+        normals: None,
+        beyond,
     })
 }
 
@@ -6784,15 +6805,86 @@ fn ball_sector(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
 struct BallSector {
     /// Station of the section through the query point, in the coordinates of the piece.
     u: f64,
-    /// The centre of the ball.
+    /// The centre of the ball; of a chamfer measured from its edge the point of the edge.
     centre: Vec3,
     /// The contact points on both supports.
     contacts: [Vec3; 2],
+    /// The unit normals of both supports at the contact points in the plane of the section, each on the side of the
+    /// section, where the centre does not lie on them: of a chamfer measured from its edge.
+    normals: Option<[Vec3; 2]>,
     /// How far the point lies beyond the sheet in the cross section ([`pm_geometry::Blended::beyond_section`]).
     beyond: f64,
 }
 
 impl BallSector {
+    /// From the contact point on the support `side` along its normal to the side of the section, of any length: to the
+    /// centre of a ball or of two offsets.
+    fn inward(&self, side: usize) -> Vec3 {
+        self.normals
+            .map_or_else(|| self.centre - self.contacts[side], |normals| normals[side])
+    }
+
+    /// Whether `x` lies on the side of the support `side` on which the section lies, within the linear resolution: of
+    /// its tangent plane at the contact point, or of the plane through the contact point and the edge. A curved support
+    /// runs from the contact point to the edge on one side of one of the two.
+    ///
+    /// # Preconditions
+    /// The section is measured from its edge.
+    fn inside_support(&self, side: usize, x: Vec3) -> bool {
+        let (contact, tangent) = (self.contacts[side], self.inward(side));
+        let along = (self.centre - contact).normalized();
+        let chord = along.and_then(|along| tangent.perpendicular_to(along).normalized());
+        [Some(tangent), chord].into_iter().flatten().any(|normal| {
+            match classify((x - contact).dot(normal), LINEAR_RESOLUTION) {
+                Comparison::Within | Comparison::Greater => true,
+                Comparison::Less => false,
+            }
+        })
+    }
+
+    /// Whether the sector of a chamfer measured from its edge, in the plane with the unit normal `plane`, holds `x`:
+    /// at each contact point `x` lies on the side of the edge of the normal of the support there, or between the chord
+    /// and that support. The sector of a ball lies between the same two normals, which meet in its centre; where they
+    /// do not meet behind the chord, as beside one long and one short length at an edge that opens wide, the part
+    /// between the chord and the edge still belongs to the section.
+    ///
+    /// # Preconditions
+    /// The section is measured from its edge.
+    ///
+    /// # Cost
+    /// O(1).
+    fn between_normals(&self, plane: Vec3, x: Vec3) -> bool {
+        let past_the_chord = classify(self.beyond, LINEAR_RESOLUTION) != Comparison::Less;
+        (0..2).all(|side| {
+            let contact = self.contacts[side];
+            let along = plane.cross(self.inward(side));
+            let to_edge = match classify((self.centre - contact).dot(along), LINEAR_RESOLUTION) {
+                Comparison::Greater | Comparison::Within => along,
+                Comparison::Less => -along,
+            };
+            classify((x - contact).dot(to_edge), LINEAR_RESOLUTION) != Comparison::Less
+                || (past_the_chord && self.inside_support(side, x))
+        })
+    }
+
+    /// Whether the fill of a concave blend holds `x`, which lies beyond its sheet in its sector: a round fills the
+    /// corner up to where its centre reaches ([`BallSector::fill_reach`]), a chamfer measured from its edge the part
+    /// between its chord and both supports.
+    ///
+    /// # Cost
+    /// A projection onto the Edge for a round, O(1) for a chamfer measured from its edge.
+    fn fills(&self, edge: Option<EdgeRef<'_>>, x: Vec3) -> bool {
+        if self.normals.is_some() {
+            return (0..2).all(|side| self.inside_support(side, x));
+        }
+        self.fill_reach(edge).is_none_or(|reach| {
+            match compare_with_tolerance(self.centre.dist(x), reach, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+    }
+
     /// How far the fill of a concave round reaches from the centre in this section: up to where the tangents of the
     /// section at both contacts meet, or up to the sharp Edge where the supports curve and it lies farther. Empty where
     /// the tangents are parallel and nothing bounds the fill, at a full round.
@@ -6831,14 +6923,10 @@ fn beside_ball(piece: &super::trace::TracedPiece, x: Vec3) -> Option<BallSector>
     // (x − c) · (centre − c) is the distance of x from the tangent plane of the support at c, towards the centre, times
     // the distance of c from the centre. On that plane within the resolution, x lies on the support, not between it and
     // the sheet. Also of a chamfer: the planes are those of the supports, not of the sheet.
-    sector
-        .contacts
-        .iter()
-        .all(|&c| {
-            match classify(
-                (x - c).dot(sector.centre - c),
-                LINEAR_RESOLUTION * c.dist(sector.centre),
-            ) {
+    (0..2)
+        .all(|side| {
+            let (contact, inward) = (sector.contacts[side], sector.inward(side));
+            match classify((x - contact).dot(inward), LINEAR_RESOLUTION * inward.length()) {
                 Comparison::Greater => true,
                 Comparison::Within | Comparison::Less => false,
             }
@@ -6850,7 +6938,7 @@ impl Traced {
     /// A witness against removing a whole Face. Test one interior point against the
     /// sectors removed or filled by the band. A convex round removes all that lies beyond its sheet in the sector, also
     /// a boss that rises past the Edge; a concave one fills the corner up to the Edge and no farther
-    /// ([`BallSector::fill_reach`]), so that a Face behind the supports stays. An empty result only establishes
+    /// ([`BallSector::fills`]), so that a Face behind the supports stays. An empty result only establishes
     /// agreement at this point. A Face narrower than the minimum size has no point in its interior and is no witness.
     /// The divisions at the contact and wall intervals are required.
     ///
@@ -6866,16 +6954,11 @@ impl Traced {
                     Comparison::Within | Comparison::Greater => true,
                     Comparison::Less => false,
                 };
-                let within_reach = || {
+                let filled = || {
                     let edge = world.edges().try_get(piece.edge).map(|_| world.edge(piece.edge));
-                    sector.fill_reach(edge).is_none_or(|reach| {
-                        match compare_with_tolerance(sector.centre.dist(x), reach, LINEAR_RESOLUTION) {
-                            Comparison::Less | Comparison::Within => true,
-                            Comparison::Greater => false,
-                        }
-                    })
+                    sector.fills(edge, x)
                 };
-                past_the_sheet && (piece.convex || within_reach())
+                past_the_sheet && (piece.convex || filled())
             })
         });
         (!covered).then_some(x)
@@ -6972,8 +7055,8 @@ mod tests {
     use pm_geometric_algorithms::prelude::*;
     use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
     use pm_geometry::{
-        Circle, Circle2, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
-        SurfaceCurve, SurfaceEval,
+        BlendSection, Circle, Circle2, Curve, CurveEval, Cylinder, EdgeChord, Frame, Frame2, Law, Line, Line2, PCurve,
+        PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval,
     };
     use pm_naming::Token;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
@@ -6993,15 +7076,25 @@ mod tests {
     fn traced_with_its_corners(
         world: &World,
         body: BodyId,
-        (edges, later): (Vec<pm_topology::EdgeId>, &[pm_topology::EdgeId]),
+        edges: (Vec<pm_topology::EdgeId>, &[pm_topology::EdgeId]),
         radius: f64,
+    ) -> (super::Traced, Vec<super::SewPoint>) {
+        traced_with_section(world, body, edges, BlendSection::circular(Law::Constant(radius)))
+    }
+
+    /// [`traced_with_its_corners`] for blends of the cross section `section`.
+    fn traced_with_section(
+        world: &World,
+        body: BodyId,
+        (edges, later): (Vec<pm_topology::EdgeId>, &[pm_topology::EdgeId]),
+        section: BlendSection,
     ) -> (super::Traced, Vec<super::SewPoint>) {
         use crate::blend::BlendOptions;
         use crate::blend::definition::chains_of_whole_edges as chains;
         use crate::blend::trace::{Continuations, Tracing, trace};
         let spec = crate::BlendChainSpec {
             edges,
-            section: Arc::new(pm_geometry::BlendSection::circular(pm_geometry::Law::Constant(radius))),
+            section: Arc::new(section),
             skip_unblendable: false,
             courses: SectionCourses::default(),
         };
@@ -7012,7 +7105,7 @@ mod tests {
             &[spec],
             (|_| options.propagation.follows_tangents(), options.propagation.kink()),
         )
-        .expect("the edges can be rounded");
+        .expect("the edges can be blended");
         let traced = match trace(world, &found, later, &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("rounds of one convexity overlap nothing"),
@@ -7041,6 +7134,140 @@ mod tests {
             .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
             .map(|e| e.id())
             .expect("an edge between the two points")
+    }
+
+    /// Where a point lies against the section of the one piece of `traced` through it: how far beyond the sheet, for
+    /// each of the questions of the sewing that hold it, in the sector of the section and beside the ball.
+    fn against_the_section(traced: &super::Traced, x: Vec3) -> [Option<f64>; 2] {
+        let [piece] = &traced.pieces[..] else {
+            panic!("one piece")
+        };
+        [super::ball_sector(piece, x), super::beside_ball(piece, x)].map(|sector| sector.map(|s| s.beyond))
+    }
+
+    #[test]
+    fn the_section_of_lengths_and_that_of_offsets_with_the_same_chord_hold_the_same_points_past_the_chord() {
+        // The top edge of a cube along x at y = 0, z = 10. At a right angle the offsets 1 and 2 have their contact
+        // points at the lengths 1 on the top and 2 on the front, the chord from (0, 8) to (1, 10) in the plane across
+        // the edge. Every point of a grid past that chord lies in both sectors or in none: in the triangle, in the
+        // corner outside the cube past both faces, before the front and above the top beside it.
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        let edge = edge_from(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+        let lane_on_top = world
+            .edge(edge)
+            .lanes()
+            .find(|l| l.face().normal(l.face().uv_box().center()).z > 0.9)
+            .expect("the top at its edge");
+        // Along the edge the left support lies to the left of it, seen from outside: the top where its lane runs along.
+        let top_left = lane_on_top.direction() == Direction::Along;
+        let pair = |top: f64, front: f64| if top_left { [top, front] } else { [front, top] };
+        let of = |section| traced_with_section(&world, body, (vec![edge], &[]), section).0;
+        let lengths = of(BlendSection::EdgeChord(EdgeChord::Lengths(pair(1.0, 2.0))));
+        let [left, right] = pair(2.0, 1.0).map(Law::Constant);
+        let offsets = of(BlendSection::Chamfer(left, right));
+        let past = |[sector, beside]: [Option<f64>; 2]| {
+            let past = |beyond: Option<f64>| beyond.filter(|&b| b > 0.0);
+            [past(sector), past(beside)]
+        };
+        let mut held = [0, 0];
+        for i in 0..20 {
+            for j in 0..20 {
+                let x = Vec3::new(5.0, -3.05 + 0.31 * f64::from(i), 6.03 + 0.31 * f64::from(j));
+                let (mine, theirs) = (
+                    past(against_the_section(&lengths, x)),
+                    past(against_the_section(&offsets, x)),
+                );
+                for (k, (a, b)) in mine.into_iter().zip(theirs).enumerate() {
+                    assert_eq!(a.is_some(), b.is_some(), "question {k} at {x:?}: {a:?} {b:?}");
+                    if let (Some(a), Some(b)) = (a, b) {
+                        assert!((a - b).abs() < 1e-9, "question {k} at {x:?}: {a} {b}");
+                        held[k] += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            held[0] > held[1] && held[1] > 0,
+            "points in the triangle and beyond it: {held:?}"
+        );
+    }
+
+    #[test]
+    fn a_chord_with_a_long_and_a_short_length_at_a_sharp_edge_holds_its_whole_triangle() {
+        // A prism over a triangle with the angle of 30° at the edge, the lengths 1 and 9 on its sides: the chord meets
+        // the short side at an obtuse angle, so that most of the triangle lies on the far side of the normal of that
+        // side at its contact point.
+        let mut world = World::new();
+        let (s, c) = pm_numerics::sin_cos(30f64.to_radians());
+        let corners = [(0.0, 0.0), (20.0, 0.0), (20.0 * c, 20.0 * s)];
+        let body = crate::boolean_tests::prism_at(&mut world, 1, &corners, 0.0, 10.0);
+        crate::boolean_tests::name_all(&mut world);
+        let edge = edge_from(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0));
+        let at = |along_x: f64, along_slope: f64| Vec3::new(along_x + along_slope * c, along_slope * s, 5.0);
+        for lengths in [[1.0, 9.0], [9.0, 1.0]] {
+            let section = BlendSection::EdgeChord(EdgeChord::Lengths(lengths));
+            let (traced, _) = traced_with_section(&world, body, (vec![edge], &[]), section);
+            let on_x = traced.pieces[0]
+                .blended
+                .contact_at(SupportSide::Left, 5.0)
+                .expect("a section")
+                .y
+                .abs()
+                < 1e-9;
+            let [x, slope] = if on_x { lengths } else { [lengths[1], lengths[0]] };
+            // The triangle has the corners 0, x on the first side and `slope` on the second: points of it by their
+            // shares of both, which add up to less than 1.
+            for i in 1..10 {
+                for j in 1..10 - i {
+                    let p = at(x * f64::from(i) / 10.0, slope * f64::from(j) / 10.0);
+                    let [sector, beside] = against_the_section(&traced, p);
+                    assert!(sector.is_some_and(|b| b > 0.0), "{lengths:?} at {p:?}");
+                    assert!(beside.is_some_and(|b| b > 0.0), "{lengths:?} at {p:?}");
+                }
+            }
+            // On a side beyond the chord, off the body beside it, and in the body behind the chord.
+            assert_eq!(against_the_section(&traced, at(x + 0.5, 0.0))[1], None, "on the side");
+            assert_eq!(
+                against_the_section(&traced, at(x / 2.0, 0.0) - Vec3::Y * 0.1)[1],
+                None,
+                "before the side"
+            );
+            let behind = against_the_section(&traced, at(x * 0.6, slope * 0.6));
+            assert!(behind[0].is_none_or(|b| b < 0.0), "behind the chord: {behind:?}");
+        }
+    }
+
+    #[test]
+    fn the_fill_of_a_chord_measured_from_a_concave_edge_ends_at_its_supports() {
+        // An L with the concave edge at (4, 4): the chord of the lengths 1 and 2 fills the triangle between it and the
+        // two faces, and nothing of the solid behind them, though it lies in the sector past the chord.
+        let mut world = World::new();
+        let corners = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 4.0),
+            (4.0, 4.0),
+            (4.0, 10.0),
+            (0.0, 10.0),
+        ];
+        let body = crate::boolean_tests::prism_at(&mut world, 1, &corners, 0.0, 10.0);
+        crate::boolean_tests::name_all(&mut world);
+        let edge = edge_from(&world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
+        let section = BlendSection::EdgeChord(EdgeChord::Lengths([1.0, 2.0]));
+        let (traced, _) = traced_with_section(&world, body, (vec![edge], &[]), section);
+        let [piece] = &traced.pieces[..] else {
+            panic!("one piece")
+        };
+        assert!(!piece.convex);
+        let filled = |x: f64, y: f64| {
+            let p = Vec3::new(x, y, 5.0);
+            super::ball_sector(piece, p).map(|sector| (sector.beyond > 0.0, sector.fills(Some(world.edge(edge)), p)))
+        };
+        assert_eq!(filled(4.2, 4.2), Some((true, true)), "in the triangle");
+        assert_eq!(filled(3.8, 3.8), Some((true, false)), "in the solid at the edge");
+        assert_eq!(filled(4.2, 3.5), Some((true, false)), "in the solid behind one face");
+        assert_eq!(filled(6.5, 4.2), None, "beside the triangle");
     }
 
     #[test]
