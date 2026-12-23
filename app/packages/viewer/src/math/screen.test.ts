@@ -73,4 +73,22 @@ describe('nearestOnScreen', () => {
     expect(hit?.item.name).toBe('twin');
     expect(asked).toEqual(['near', 'twin']);
   });
+
+  it('takes the one in front of those at the same place, half a pixel apart at most, that it accepts', () => {
+    const stack = [
+      { name: 'behind', screen: { x: 3, y: 0 }, depth: 9 },
+      { name: 'front', screen: { x: 3.4, y: 0 }, depth: 1 },
+      { name: 'middle', screen: { x: 3.1, y: 0 }, depth: 5 },
+      { name: 'beside', screen: { x: 4, y: 0 }, depth: 0 },
+    ];
+    type Item = (typeof stack)[number];
+    const covers = (a: Item, b: Item) => a.depth < b.depth;
+    const origin = { x: 0, y: 0 };
+    const found = (accept: (item: Item) => boolean) =>
+      nearestOnScreen(stack, origin, 10, (item) => item.screen, accept, covers)?.item.name;
+    expect(found(() => true)).toBe('front');
+    expect(found(({ name }) => name !== 'front')).toBe('middle');
+    expect(found(({ name }) => name === 'beside')).toBe('beside');
+    expect(found(() => false)).toBeUndefined();
+  });
 });

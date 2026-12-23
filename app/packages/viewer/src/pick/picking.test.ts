@@ -211,6 +211,48 @@ describe('pick', () => {
     expect(pick(geometry, [], null, ALL, camera(iso), visibleEdgePoint, true)?.kind).toBe('edge');
   });
 
+  it('takes no vertex and no edge that the body hides with the pointer beside the body, which meets no face', () => {
+    // From above and a little from the front the bottom edge at the back lies behind the body, three pixels inside its
+    // outline, where the top edge at the back is seen.
+    const tilted: CameraPose = { ...TOP, orientation: [0.007, 0, 0, 0.9999755] };
+    const [hidden, outline] = [screen(tilted, [0, 10, 0]), screen(tilted, [0, 10, 20])];
+    expect(outline.y).toBeLessThan(hidden.y);
+    const beside = { x: outline.x, y: outline.y - 1 };
+    expect(picked(pick(geometry, [], null, ALL, camera(tilted), beside, true))).toBe('edge 26');
+    const corner = screen(tilted, [10, 10, 20]);
+    const besideCorner = { x: corner.x + 2, y: corner.y - 1 };
+    expect(picked(pick(geometry, [], null, ALL, camera(tilted), besideCorner, true))).toBe('vertex 47');
+    const onlyHidden = geometryOf({
+      bodies: [body],
+      faces: faces.map((mesh) => ({
+        ...mesh,
+        edges: mesh.edges.filter(({ edge }) => edge !== 26),
+        vertices: mesh.vertices.filter(({ vertex }) => vertex !== 47),
+      })),
+    });
+    const edges: ReadonlySet<PickKind> = new Set(['edge', 'vertex']);
+    expect(picked(pick(onlyHidden, [], null, edges, camera(tilted), beside, true))).toBe('none');
+    expect(picked(pick(onlyHidden, [], null, edges, camera(tilted), beside, false))).toBe('edge 21');
+  });
+
+  it('takes the vertex and the edge in front of those that lie behind them, wherever the pointer is beside them', () => {
+    // Looking down, the corners and the edges of the bottom lie exactly behind those of the top.
+    for (const [dx, dy] of [
+      [0.1, 0.2],
+      [-0.1, 0.2],
+      [0.2, -0.2],
+      [0, 0],
+    ] as const) {
+      for (const facesHide of [true, false]) {
+        const corner = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [10 + dx, 10 + dy, 20]), facesHide);
+        expect(corner).toMatchObject({ kind: 'vertex', point: [10, 10, 20] });
+        const edge = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [3, 10 + dy, 20]), facesHide);
+        expect(edge).toMatchObject({ kind: 'edge' });
+        expect(edge?.point).toEqual(near([3, 10, 20]));
+      }
+    }
+  });
+
   it('takes edges and vertices behind faces where faces hide nothing, as in a wireframe', () => {
     const iso: CameraPose = { ...TOP, orientation: standardOrientation('isometric') };
     const hiddenEdgePoint = screen(iso, [-10, 0, 0]);
