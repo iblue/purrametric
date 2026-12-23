@@ -16,6 +16,9 @@
 //! work of another phase meanwhile. So a thread that builds a value others wait for (the build of a `OnceLock`) may
 //! start phases: none of the threads it waits for wants the value.
 //!
+//! The thread that called a helper joins it once it has no item left itself. None is left to end on its own: a thread whose
+//! handle is dropped is detached, and the C library of Linux still reads the memory of the thread after it has detached
+//! it, which the thread gives back when it ends at that moment.
 //! A helper works for the request of the thread that called it: it checks its stop token ([`crate::Stop`]).
 //!
 //! The number of threads is one per processor the process may use, or the value of the environment variable
@@ -27,7 +30,7 @@ use std::num::NonZero;
 use std::panic::{self, Location};
 use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::thread::{self, Builder, Scope};
+use std::thread::{self, Builder, Scope, ScopedJoinHandle};
 
 use crate::{StopToken, monotonic_clock, stop};
 
@@ -115,6 +118,16 @@ pub fn on_pool<R: Send>(op: impl FnOnce() -> R + Send) -> R {
     })
 }
 
+/// The helpers a thread called for a phase, which it joins when it has no item of the phase left.
+type Called<'scope> = Vec<ScopedJoinHandle<'scope, ()>>;
+
+/// Waits for the threads `called` to end. An abort of one is passed on to the caller.
+fn join(called: Called<'_>) {
+    for helper in called {
+        helper.join().unwrap_or_else(|abort| panic::resume_unwind(abort));
+    }
+}
+
 /// The helpers of one phase.
 struct Helpers {
     /// The stop token of the request of the phase.
@@ -132,12 +145,19 @@ impl Helpers {
         }
     }
 
-    /// Calls a helper that runs `work`, whether or not a processor is free for it. False if the system starts no
-    /// thread; the phase then goes on without.
+    /// Calls a helper that runs `work`, whether or not a processor is free for it, and then joins the helpers `work` called
+    /// in turn. Nothing if the system starts no thread; the phase then goes on without.
+    ///
+    /// # Returns
+    /// The helper, for the calling thread to join.
     ///
     /// # Preconditions
     /// `work` does not unwind.
-    fn call<'scope, 'env>(&self, scope: &'scope Scope<'scope, 'env>, work: impl FnOnce() + Send + 'scope) -> bool {
+    fn call<'scope, 'env>(
+        &self,
+        scope: &'scope Scope<'scope, 'env>,
+        work: impl FnOnce() -> Called<'scope> + Send + 'scope,
+    ) -> Option<ScopedJoinHandle<'scope, ()>> {
         let number = self.called.fetch_add(1, Ordering::Relaxed) + 1;
         let token = self.token.clone();
         COMPUTING.fetch_add(1, Ordering::Relaxed);
@@ -147,29 +167,30 @@ impl Helpers {
             .spawn_scoped(scope, move || {
                 NUMBER.set(number);
                 DEEP.set(true);
-                stop::within(token, work);
+                let called = stop::within(token, work);
                 COMPUTING.fetch_sub(1, Ordering::Relaxed);
-            })
-            .is_ok();
-        if !started {
+                join(called);
+            });
+        if started.is_err() {
             COMPUTING.fetch_sub(1, Ordering::Relaxed);
         }
-        started
+        started.ok()
     }
 
-    /// Runs `body`, which may call helpers in the scope it is given, and waits for them. While the calling thread waits,
-    /// its processor is free for a helper of another phase.
+    /// Runs `body`, which may call helpers in the scope it is given, and joins those it returns. While the calling thread
+    /// waits, its processor is free for a helper of another phase.
     ///
     /// # Preconditions
     /// `body` does not unwind.
-    fn during<'env>(&self, body: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>)) {
+    fn during<'env>(&self, body: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>) -> Called<'scope>) {
         let mut waits = false;
         thread::scope(|scope| {
-            body(scope);
-            waits = self.called.load(Ordering::Relaxed) > 0;
+            let called = body(scope);
+            waits = !called.is_empty();
             if waits {
                 COMPUTING.fetch_sub(1, Ordering::Relaxed);
             }
+            join(called);
         });
         if waits {
             COMPUTING.fetch_add(1, Ordering::Relaxed);
@@ -191,8 +212,15 @@ struct Phase<'s> {
 
 impl Phase<'_> {
     /// Calls the helpers that `left` items are worth where one takes `each` nanoseconds, less those called already, as
-    /// far as there are processors for them. The calling thread takes one of the items itself.
-    fn call_as_worth<'scope, 'env>(&'env self, scope: &'scope Scope<'scope, 'env>, each: u64, left: usize) {
+    /// far as there are processors for them, and adds them to those the calling thread `called`. The calling thread takes one
+    /// of the items itself.
+    fn call_as_worth<'scope, 'env>(
+        &'env self,
+        scope: &'scope Scope<'scope, 'env>,
+        each: u64,
+        left: usize,
+        called: &mut Called<'scope>,
+    ) {
         let work = each.saturating_mul(left as u64);
         if work < SHARED_FROM {
             return;
@@ -202,25 +230,34 @@ impl Phase<'_> {
         while self.helpers.called.load(Ordering::Relaxed) < worth
             && COMPUTING.load(Ordering::Relaxed) < threads() as isize - 1
         {
-            if !self.helpers.call(scope, || self.take_part(scope)) {
-                break;
+            match self.helpers.call(scope, || self.take_part(scope, Vec::new())) {
+                Some(helper) => called.push(helper),
+                None => break,
             }
         }
     }
 
     /// Computes items of the phase on the calling thread until none is left to take, calls after each the helpers that
     /// the rest is worth by what the items of this thread took, and takes that in for the phases to come.
-    fn take_part<'scope, 'env>(&'env self, scope: &'scope Scope<'scope, 'env>) {
+    ///
+    /// # Returns
+    /// The helpers the calling thread has to join: those it had `called` before, and those it called meanwhile.
+    fn take_part<'scope, 'env>(
+        &'env self,
+        scope: &'scope Scope<'scope, 'env>,
+        mut called: Called<'scope>,
+    ) -> Called<'scope> {
         let start = monotonic_clock();
         let (mut done, mut each) = (0u64, 0);
         while let Some(left) = (self.step)() {
             done += 1;
             each = monotonic_clock().saturating_sub(start) / done;
-            self.call_as_worth(scope, each, left);
+            self.call_as_worth(scope, each, left, &mut called);
         }
         if done > 0 {
             self.cost.learn(each);
         }
+        called
     }
 }
 
@@ -242,12 +279,15 @@ pub(crate) fn together(participants: usize, step: Step<'_>) {
     }
     let helpers = Helpers::none();
     helpers.during(|scope| {
-        for _ in 0..others {
-            if !helpers.call(scope, work) {
-                break;
-            }
-        }
+        let calls = (0..others).map_while(|_| {
+            helpers.call(scope, move || {
+                work();
+                Vec::new()
+            })
+        });
+        let called = calls.collect();
         work();
+        called
     });
 }
 
@@ -280,8 +320,9 @@ pub(crate) fn as_worth(place: &'static Location<'static>, items: usize, step: St
         helpers: Helpers::none(),
     };
     phase.helpers.during(|scope| {
-        phase.call_as_worth(scope, phase.cost.expected(), items);
-        phase.take_part(scope);
+        let mut called = Vec::new();
+        phase.call_as_worth(scope, phase.cost.expected(), items, &mut called);
+        phase.take_part(scope, called)
     });
 }
 

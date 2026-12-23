@@ -572,21 +572,51 @@ impl UpperBound {
     /// D products, D − 1 sums, a square root and 2D steps.
     #[inline]
     pub fn length_over<const D: usize>(ranges: [Range; D]) -> UpperBound {
-        let mut sum = 0.0;
-        let (mut nonzero, mut single) = (0, 0.0);
-        for r in &ranges {
-            let m = r.largest_magnitude();
-            if m != 0.0 {
-                nonzero += 1;
-                single = m;
-                sum = (sum + (m * m).next_up()).next_up();
+        UpperBound::longest_over([ranges])
+    }
+
+    /// The largest of the bounds [`UpperBound::length_over`] of `vectors`, 0 without any: the same number, bit for bit,
+    /// with a single square root, as the largest square has the largest root.
+    ///
+    /// # Cost
+    /// Per vector D products, D sums and 2D steps, without a branch on the coordinates; one square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Range, UpperBound};
+    ///
+    /// let vector = |x: f64, y: f64| [Range::point(x), Range::point(y)];
+    /// let vectors = [vector(3.0, 4.0), vector(0.0, 6.0), vector(1.0, 1.0)];
+    /// assert_eq!(UpperBound::longest_over(vectors).value(), 6.0);
+    /// ```
+    #[inline]
+    pub fn longest_over<const D: usize>(vectors: impl IntoIterator<Item = [Range; D]>) -> UpperBound {
+        // The next number above one that is not negative and not NaN, `steps` of 0 or 1 up; an infinite one stays.
+        let up = |x: f64, steps: u64| f64::from_bits(x.to_bits() + (steps & u64::from(x < f64::INFINITY)));
+        // The largest magnitude of a vector along an axis, exact, and the largest sum of squares of the others.
+        let (mut along, mut square) = (0.0, 0.0);
+        for ranges in vectors {
+            let (mut sum, mut largest, mut coordinates) = (0.0, 0.0, 0);
+            for r in ranges {
+                let (a, b) = (r.lo().abs(), r.hi().abs());
+                let m = if b > a { b } else { a };
+                // A coordinate 0 adds nothing and rounds nothing.
+                let present = u64::from(m != 0.0);
+                sum = up(sum + up(m * m, present), present);
+                largest = if m > largest { m } else { largest };
+                coordinates += present;
+            }
+            if coordinates > 1 {
+                square = if sum > square { sum } else { square };
+            } else {
+                along = if largest > along { largest } else { along };
             }
         }
-        match nonzero {
-            0 => UpperBound::ZERO,
-            1 => UpperBound(single),
-            _ => UpperBound(crate::math::sqrt(sum).next_up()),
+        if square == 0.0 {
+            return UpperBound(along);
         }
+        let root = crate::math::sqrt(square).next_up();
+        UpperBound(if along > root { along } else { root })
     }
 
     /// An upper bound of the operator norm of every 3 × 3 matrix M whose columns lie in `columns` (`columns[j][i]`
@@ -896,6 +926,51 @@ pub(crate) mod tests {
             if unknown || error < 0.0 { sum.next_down() } else { sum },
             if unknown || error > 0.0 { sum.next_up() } else { sum },
         )
+    }
+
+    /// [`UpperBound::length_over`] by its definition with branches.
+    fn length_by_branches(ranges: [Range; 3]) -> f64 {
+        let magnitudes = ranges.map(|r| r.largest_magnitude());
+        let present: Vec<f64> = magnitudes.into_iter().filter(|&m| m != 0.0).collect();
+        match present[..] {
+            [] => 0.0,
+            [single] => single,
+            _ => {
+                let sum = present
+                    .iter()
+                    .fold(0.0, |sum: f64, m| (sum + (m * m).next_up()).next_up());
+                crate::math::sqrt(sum).next_up()
+            }
+        }
+    }
+
+    #[test]
+    fn the_longest_of_vectors_is_the_largest_of_their_lengths_by_branches_bit_for_bit() {
+        let numbers: Vec<f64> = special_and_random(300).into_iter().filter(|x| !x.is_nan()).collect();
+        let range = |k: usize| {
+            let (a, b) = (numbers[k % numbers.len()], numbers[(7 * k + 3) % numbers.len()]);
+            if k.is_multiple_of(3) {
+                Range::point(0.0)
+            } else if k.is_multiple_of(4) {
+                Range::point(a)
+            } else {
+                Range::new(a.min(b), a.max(b))
+            }
+        };
+        let vectors: Vec<[Range; 3]> = (0..4000)
+            .map(|k| [range(k), range(5 * k + 1), range(11 * k + 2)])
+            .collect();
+        for vector in &vectors {
+            let (length, reference) = (UpperBound::length_over(*vector).value(), length_by_branches(*vector));
+            assert_eq!(length.to_bits(), reference.to_bits(), "{vector:?}");
+        }
+        // Finite ones too, whose largest is not ∞.
+        for some in vectors.chunks(5) {
+            let longest = UpperBound::longest_over(some.iter().copied()).value();
+            let reference = some.iter().map(|v| length_by_branches(*v)).fold(0.0, f64::max);
+            assert_eq!(longest.to_bits(), reference.to_bits());
+        }
+        assert_eq!(UpperBound::longest_over::<3>([]), UpperBound::ZERO);
     }
 
     #[test]

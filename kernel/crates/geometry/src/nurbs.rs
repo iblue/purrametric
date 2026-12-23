@@ -1743,7 +1743,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     }
 
     /// Bounds of |C⁽ᵏ⁾| for k = 0 … K − 1 over [t0, t1] in the seminorm `norm` of the ranges of the
-    /// coordinates of a vector, rounded up: per piece of the range
+    /// coordinates of a vector, which gives the largest over the vectors it gets, rounded up: per piece of the range
     /// ([`Nurbs::whole_pieces`]) its bounds ([`Segment::derivative_bounds_over`]: the coefficients of the hodographs of
     /// the whole piece cut to the range, by the rule of Leibniz for a rational piece). The value is shifted
     /// by the winding of its period and unbounded where a ray reaches infinity. The last entry, k = K − 1,
@@ -1760,7 +1760,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
         &self,
         t0: f64,
         t1: f64,
-        norm: impl Fn(&[Range; D]) -> UpperBound + Copy,
+        norm: impl Fn(&[[Range; D]]) -> UpperBound + Copy,
     ) -> [UpperBound; K]
     where
         P: Coordinates<D>,
@@ -1782,7 +1782,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
         &self,
         t0: f64,
         t1: f64,
-        norms: impl Fn(&[Range; D]) -> [UpperBound; M] + Copy,
+        norms: impl Fn(&[[Range; D]]) -> [UpperBound; M] + Copy,
     ) -> [[UpperBound; K]; M]
     where
         P: Coordinates<D>,
@@ -2593,7 +2593,14 @@ impl PCurveEval for NurbsCurve2 {
     /// From the hodographs of the pieces per coordinate, both in one pass ([`Nurbs::hodograph_bounds_each`]), by the
     /// rule of Leibniz on a rational one.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[Vec2; 4]> {
-        let coordinates = |r: &[Range; 2]| r.map(|c| UpperBound::new(c.largest_magnitude()));
+        let coordinates = |vectors: &[[Range; 2]]| {
+            vectors.iter().fold([UpperBound::ZERO; 2], |[u, v], [x, y]| {
+                [
+                    u.larger(UpperBound::new(x.largest_magnitude())),
+                    v.larger(UpperBound::new(y.largest_magnitude())),
+                ]
+            })
+        };
         let [[_, u1, u2, u3, u4], [_, v1, v2, v3, v4]] = self.hodograph_bounds_each(t0, t1, coordinates);
         Some([
             Vec2::new(u1.value(), v1.value()),
@@ -3159,8 +3166,14 @@ mod tests {
     fn bounds_in_several_seminorms_at_once_are_those_of_each_alone() {
         // Per coordinate and as a length, on a cubic and on a rational quadratic, over whole spans, parts and a range
         // across knots: one pass gives in each seminorm exactly what a pass in that seminorm alone gives.
-        let per_coordinate = |k: usize| move |r: &[Range; 3]| UpperBound::new(r[k].largest_magnitude());
-        let all = |r: &[Range; 3]| {
+        let per_coordinate = |k: usize| {
+            move |vectors: &[[Range; 3]]| {
+                vectors.iter().fold(UpperBound::ZERO, |largest, r| {
+                    largest.larger(UpperBound::new(r[k].largest_magnitude()))
+                })
+            }
+        };
+        let all = |r: &[[Range; 3]]| {
             [
                 per_coordinate(0)(r),
                 per_coordinate(1)(r),

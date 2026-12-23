@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use crate::accuracy::{compare_parameters, same_parameter};
 use crate::bound::{
     UpperBound, hull_of_scaled, products_outward, quotient_down, quotient_outward, quotient_up, root_down, root_up,
-    sum_down, sum_up, sums_outward, sums_up, within_ulps,
+    sums_outward, sums_up, within_ulps,
 };
 use crate::compare::{Comparison, compare_exact, larger_exact, smaller_exact};
 use crate::vector::Vec3;
@@ -164,7 +164,8 @@ impl Range {
     #[inline]
     pub fn around(middle: f64, radius: f64) -> Range {
         assert!(radius >= 0.0, "a radius is not negative, got {radius}");
-        Range::new(sum_down(middle, -radius), sum_up(middle, radius))
+        let (lo, hi) = sums_outward([middle, middle], [-radius, radius]);
+        Range::new(lo, hi)
     }
 
     /// The smallest range containing `values`, nothing without a value.
@@ -716,6 +717,47 @@ impl Range {
         m
     }
 
+    /// The middles ([`Range::middle`]) of the coordinates of `vectors`, written to `middles`, for a computation on them
+    /// with one radius per coordinate.
+    ///
+    /// # Returns
+    /// Per coordinate how far the farthest of its ranges reaches from its middle ([`Range::reach_from`]), and the
+    /// largest magnitude of a middle; 0 without a vector.
+    ///
+    /// # Preconditions
+    /// As many `middles` as `vectors`; every range as for [`Range::middle`].
+    ///
+    /// # Cost
+    /// Three sums per range, without a branch on the numbers.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// let mut middles = [[0.0; 2]; 2];
+    /// let vectors = [[Range::new(1.0, 2.0), Range::point(-4.0)], [Range::new(0.0, 4.0), Range::point(3.0)]];
+    /// let (reaches, sizes) = Range::middles_of(&vectors, &mut middles);
+    /// assert_eq!(middles, [[1.5, -4.0], [2.0, 3.0]]);
+    /// assert_eq!((reaches.map(|r| r.value()), sizes), ([2.0, 0.0], [2.0, 4.0]));
+    /// ```
+    #[inline]
+    pub fn middles_of<const D: usize>(vectors: &[[Range; D]], middles: &mut [[f64; D]]) -> ([UpperBound; D], [f64; D]) {
+        assert_eq!(vectors.len(), middles.len(), "a middle per vector");
+        let greater = |x: f64, y: f64| if y > x { y } else { x };
+        let (mut reaches, mut sizes) = ([0.0; D], [0.0; D]);
+        for (vector, middles) in vectors.iter().zip(middles) {
+            for d in 0..D {
+                let range = vector[d];
+                let middle = range.middle();
+                let [below, above] = sums_up([middle, range.hi], [-range.lo, -middle]);
+                middles[d] = middle;
+                reaches[d] = greater(reaches[d], greater(below, above));
+                sizes[d] = greater(sizes[d], middle.abs());
+            }
+        }
+        (reaches.map(UpperBound::new), sizes)
+    }
+
     /// The number at the fraction `at` of the range: lo at 0, hi at 1, affine between and beyond, e.g. the parameter of
     /// a point that names its place on a curve by the fraction of its range, which follows the curve as it moves or
     /// grows where a parameter would not.
@@ -1086,6 +1128,33 @@ mod tests {
     #[should_panic(expected = "exactly comparable quantities are numbers")]
     fn the_reach_of_an_unbounded_range_from_infinity_is_a_bug() {
         let _ = Range::ALL.reach_from(f64::INFINITY);
+    }
+
+    #[test]
+    fn the_middles_of_vectors_are_those_of_their_ranges_with_the_farthest_reach() {
+        let numbers: Vec<f64> = crate::bound::tests::special_and_random(60)
+            .into_iter()
+            .filter(|x| x.abs() < 1e300)
+            .collect();
+        let range = |k: usize| {
+            let (a, b) = (numbers[k % numbers.len()], numbers[(5 * k + 1) % numbers.len()]);
+            Range::new(a.min(b), a.max(b))
+        };
+        for count in 0..6 {
+            for start in 0..200 {
+                let vectors: Vec<[Range; 3]> = (0..count)
+                    .map(|i| [0, 1, 2].map(|d| range(start + 7 * i + 31 * d)))
+                    .collect();
+                let mut middles = vec![[0.0; 3]; count];
+                let (reaches, sizes) = Range::middles_of(&vectors, &mut middles);
+                for d in 0..3 {
+                    let of = |f: &dyn Fn(Range) -> f64| vectors.iter().map(|v| f(v[d])).fold(0.0, f64::max);
+                    assert_eq!(reaches[d].value(), of(&|r| r.reach_from(r.middle()).value()));
+                    assert_eq!(sizes[d], of(&|r| r.middle().abs()));
+                    assert!(vectors.iter().zip(&middles).all(|(v, m)| m[d] == v[d].middle()));
+                }
+            }
+        }
     }
 
     #[test]
