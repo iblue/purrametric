@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A loft on a block with a rounded foot and a second round r = 2 beside it. A chain of the new boundary attached at a vertex that no loop of the piece has."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 49
+vertices = 32
+genus = 0
+volume = 17282.14550428607
+area = 4111.079287751966
+centroid = [-0.12000623252030598, 0.18470948851080776, 9.051544093609467]

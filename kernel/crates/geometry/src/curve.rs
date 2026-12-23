@@ -1230,6 +1230,62 @@ impl Curve {
         }
     }
 
+    /// [`Curve::length_share`] also at a parameter beyond an end at which the data of the curve end
+    /// ([`DomainLimit::EndOfData`]), along `continuation`, the curve beyond them ([`Continuation::beyond`]): for an
+    /// object along an edge that reaches farther than the curve of the edge has data.
+    ///
+    /// # Parameters
+    /// - `continuation`: what continues the curve beyond the ends of its data; empty where nothing does.
+    /// - `range`: the range [t0, t1] of the curve whose length is 1.
+    /// - `t`: the parameter.
+    ///
+    /// # Returns
+    /// The share; empty where the curve ends before `t` with its continuation, or a length does not converge
+    /// ([`CurveEval::length`]).
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; `t` is finite; `continuation` continues this curve.
+    ///
+    /// # Cost
+    /// That of [`Curve::length_share`]; beyond the data the piece of the continuation up to `t` and its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line goes on by itself.
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// assert_eq!(line.length_share_continued(None, (0.0, 4.0), 5.0), Some(1.25));
+    /// ```
+    pub fn length_share_continued(
+        &self,
+        continuation: Option<&dyn Continuation>,
+        (t0, t1): (f64, f64),
+        t: f64,
+    ) -> Option<f64> {
+        let end = match Range::new(t0, t1).holds(t) {
+            Placement::Within => return self.length_share(t0, t1, t).ok(),
+            Placement::Before => 0,
+            Placement::Beyond => 1,
+        };
+        // Where the curve ends on the way to t, and why; it reaches t where it names no reason.
+        let within = Range::spanning([t1, t0][end], t);
+        let domain = self.domain(within.lo(), within.hi());
+        let reached = domain.range.map(|r| [r.lo(), r.hi()][end])?;
+        match [domain.start, domain.end][end] {
+            None => return self.length_share(t0, t1, t).ok(),
+            Some(_) if same_parameter(reached, t) => return self.length_share(t0, t1, reached).ok(),
+            Some(DomainLimit::EndOfData) => {}
+            Some(_) => return None,
+        }
+        let piece = continuation?.beyond(None, end, t).ok()?;
+        let beyond = Range::spanning(reached, t);
+        let length = piece.curve.length(beyond.lo(), beyond.hi()).ok()? / self.length(t0, t1).ok()?;
+        let on_curve = self.length_share(t0, t1, reached).ok()?;
+        Some(if end == 0 { on_curve - length } else { on_curve + length })
+    }
+
     /// [`Curve::length_share`] by the arc lengths, on every type: the general case its closed forms are tested against.
     ///
     /// # Errors
@@ -2376,6 +2432,31 @@ mod tests {
             // Before the range the share is negative.
             let before = t0 - (t1 - t0) / 10.0;
             assert!(curve.length_share(t0, t1, before).expect("converges") < 0.0, "{curve}");
+        }
+    }
+
+    #[test]
+    fn a_share_beyond_the_data_of_a_curve_is_measured_along_its_continuation() {
+        // Data over [0, 10] along x at unit speed, which a continuation carries on over [−20, 25].
+        let (_, _, edge, continuation) = crate::test_support::blend_fixtures::box_edge_as_data((-20.0, 25.0));
+        let share = |t: f64| edge.length_share_continued(Some(&*continuation), (0.0, 10.0), t);
+        for (t, expected) in [(4.0, 0.4), (15.0, 1.5), (-5.0, -0.5), (25.0, 2.5)] {
+            let found = share(t).expect("the continuation reaches it");
+            assert!((found - expected).abs() < 1e-12, "{t}: {found}");
+        }
+        // The ends exactly; a rounding beyond the data is their end.
+        assert_eq!((share(0.0), share(10.0)), (Some(0.0), Some(1.0)));
+        assert!((share(10.0 + 1e-12).expect("the end") - 1.0).abs() < 1e-11);
+        // Beyond the continuation, and beyond the data without one, the curve has ended.
+        assert_eq!((share(26.0), share(-21.0)), (None, None));
+        assert_eq!(edge.length_share_continued(None, (0.0, 10.0), 15.0), None);
+        // A curve that goes on by itself has the same share as without a continuation.
+        let ellipse = tilted_ellipse();
+        for t in [0.1, 0.2, 1.4, 2.9, 3.3] {
+            assert_eq!(
+                ellipse.length_share_continued(None, (0.2, 2.9), t),
+                Some(ellipse.length_share(0.2, 2.9, t).expect("converges"))
+            );
         }
     }
 

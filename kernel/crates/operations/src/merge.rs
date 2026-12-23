@@ -25,7 +25,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
 use pm_trace::{Module, Span, Trace};
 
-use crate::imprint::align_loops;
+use crate::align::align_loops;
 
 /// See [`crate::OperationsWorld::merge_blended`].
 pub(crate) fn merge_blended(world: &mut World, faces: &[FaceId]) {
@@ -744,12 +744,17 @@ pub(crate) fn across_gap(world: &World, keep: EdgeId, keep_end: usize, other: Ed
 /// curves): `o` continues `k` as the same curve ([`CurveContinuation::continues`], with the curves of their lanes in
 /// the same faces), and the triple is joined over both ([`CurveContinuation::joined`]), the curves in the parameter
 /// planes in the order of the lanes of `k`. Empty otherwise: edges whose curves run the other way at the vertex, other
-/// curves, or lanes in other faces.
+/// curves, lanes in other faces, or curves whose parameters differ at the vertex (the last and the first piece of one
+/// closed trace, whose data have no period): the joined curve has one parameter.
 ///
 /// # Cost
 /// O(1) for curves other than data; otherwise the 2-jets at the joint and the joins.
 fn traces_of_one_branch(k: EdgeRef<'_>, o: EdgeRef<'_>, at_end: bool, starts_here: bool) -> Option<CurveContinuation> {
     if at_end != starts_here || k.lanes().count() != 2 || !matches!(k.curve(), Curve::Nurbs(_)) {
+        return None;
+    }
+    let ends = if at_end { (k.t1(), o.t0()) } else { (k.t0(), o.t1()) };
+    if !same_parameter(ends.0, ends.1) {
         return None;
     }
     let triple = |e: EdgeRef<'_>, faces: &[FaceId]| -> Option<CurveContinuation> {

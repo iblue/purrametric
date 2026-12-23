@@ -46,6 +46,7 @@ use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneRef, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 
+use crate::align::chained;
 use crate::ruled::{SideClosing, SideEnd, SideImage, SideMiss, line_between, ruled_side};
 use crate::skin::{self, FaceImage, Plan, Skin, SkinCell, SkinError, SkinFace};
 
@@ -103,13 +104,18 @@ struct Layer<'p> {
 
 impl Layer<'_> {
     /// The image of `edge`: its curve, the range of the image on it, and whether the curve runs against the old one.
-    fn edge(&self, edge: EdgeRef<'_>) -> (Curve, (f64, f64), bool) {
+    ///
+    /// # Errors
+    /// [`SkinError::Collapses`] where the skin draws the edge into a point and keeps no image of it.
+    fn edge(&self, edge: EdgeRef<'_>) -> Result<(Curve, (f64, f64), bool), ThickenError> {
         match self.plan {
             Some(plan) => {
-                let (curve, range, reversed) = plan.edge(edge.id());
-                (curve.clone(), range, reversed)
+                let (curve, range, reversed) = plan
+                    .edge(edge.id())
+                    .ok_or(ThickenError::Skin(SkinError::Collapses(edge.id())))?;
+                Ok((curve.clone(), range, reversed))
             }
-            None => (edge.curve().clone(), (edge.t0(), edge.t1()), false),
+            None => Ok((edge.curve().clone(), (edge.t0(), edge.t1()), false)),
         }
     }
 
@@ -215,6 +221,12 @@ impl SidePlan {
             ],
         };
 
+        let loops = loops
+            .into_iter()
+            .map(|LoopSpec { lanes }| LoopSpec {
+                lanes: chained(world, &self.surface, self.facing, lanes),
+            })
+            .collect();
         world.add_face(shell, self.surface, self.facing, name, None, loops)
     }
 }
@@ -531,7 +543,8 @@ fn between(
             let edge = lane.edge();
             if edge.lanes().count() == 1 && !boundary.contains(&edge.id()) {
                 boundary.push(edge.id());
-                sides.push(side_plan(lane, layers.each_ref().map(|l| l.edge(edge)), |v| {
+                let images = [layers[0].edge(edge)?, layers[1].edge(edge)?];
+                sides.push(side_plan(lane, images, |v| {
                     layers.each_ref().map(|l| l.end(world, v, edge))
                 })?);
                 rim.extend([edge.start(), edge.end()].into_iter().flatten().map(|v| v.id()));
@@ -704,6 +717,7 @@ fn between(
             .as_ref()
             .and_then(|skin| skin.source(adjacent))
             .expect("a cone continues the Face at the split");
+        let lanes = chained(world, &cone.surface, facing, lanes);
         let face = world.add_face(
             shell,
             cone.surface,

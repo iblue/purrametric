@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 0.05 on a hollow body beside an older round. The face it takes whole left no point inside to ask."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 64
+edges = 171
+vertices = 114
+genus = 0
+volume = 54.63842203387848
+area = 567.680263254717
+centroid = [0.000006020983645137079, -0.000008994052169378007, 0.603492360010569]

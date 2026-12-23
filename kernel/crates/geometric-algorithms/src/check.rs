@@ -600,13 +600,20 @@ pub(crate) fn worst_on_surface(curve: &Curve, surface: &Surface, pcurve: &PCurve
     sampled_worst(curve, [(surface, pcurve)], at)[0]
 }
 
-/// The largest distance at the places `at` and the first place where it is measured, by evaluation.
+/// The largest distance at the places `at` and the first place where it is measured, by evaluation. Infinite where the
+/// curve in the parameter plane leaves the part of the plane its surface has data for ([`Surface::evaluated_at`]): it
+/// names no point there.
 fn sampled_worst<const N: usize>(curve: &Curve, sides: [(&Surface, &PCurve); N], at: &[f64]) -> [(f64, f64); N] {
     let mut worst = [(0.0, at[0]); N];
     for &t in at {
         let point = curve.eval(t);
         for ((surface, pcurve), best) in sides.iter().zip(&mut worst) {
-            let d = pcurve.eval_on(surface, t).dist(point);
+            let named = surface.is_analytic() || surface.evaluated_at(pcurve.eval(t));
+            let d = if named {
+                pcurve.eval_on(surface, t).dist(point)
+            } else {
+                f64::INFINITY
+            };
             if compare_exact(
                 d,
                 best.0,

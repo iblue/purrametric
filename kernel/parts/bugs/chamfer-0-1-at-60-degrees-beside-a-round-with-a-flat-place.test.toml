@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.1 at 60° beside a round that is flat along a line, where its curvature has no principal directions."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 29
+edges = 70
+vertices = 44
+genus = 0
+volume = 118758.00558153144
+area = 19813.13371524938
+centroid = [0.2168650446632058, 0.6144561257856556, 10.625186859078608]

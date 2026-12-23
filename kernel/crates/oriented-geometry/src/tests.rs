@@ -606,6 +606,7 @@ fn a_torus_with_a_hole_covers_a_period_in_both_directions() {
     let (torus, lp) = torus_rectangle(&mut world, false);
     let face = sheet_face(&mut world, torus, vec![lp]);
     let f = world.face(face);
+    assert!(f.windings_cancel(), "the loop does not wind");
     assert_eq!(f.outer_loop(), None, "the face lies outside its loop");
     assert_eq!(outer_by_area(&world, face), None);
     let b = f.uv_box();
@@ -619,6 +620,24 @@ fn a_torus_with_a_hole_covers_a_period_in_both_directions() {
         "the hole lies in the range: {hole:?} in {b:?}"
     );
     assert_eq!(f.space_box(), f.surface().bounding_box(b), "the whole torus");
+}
+
+#[test]
+fn a_single_loop_around_a_torus_cancels_with_nothing_and_one_around_a_cylinder_is_not_asked() {
+    let one_ring = |surface: Surface, radius: f64| {
+        let mut world = World::new();
+        let circle = Curve::Circle(Circle::new(frame(0.0), radius));
+        let edge = world.add_edge(circle, 0.0, TAU, None, None, None, None);
+        let lane = LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: rim(0.0),
+        };
+        let face = sheet_face(&mut world, surface, vec![LoopSpec { lanes: vec![lane] }]);
+        world.face(face).windings_cancel()
+    };
+    assert!(!one_ring(Surface::Torus(Torus::new(frame(0.0), 3.0, 1.0)), 4.0));
+    assert!(one_ring(Surface::Cylinder(Cylinder::new(frame(0.0), 3.0)), 3.0));
 }
 
 #[test]
@@ -644,6 +663,7 @@ fn a_band_around_a_torus_across_two_pi_reaches_from_its_lower_circle_over_the_pe
     let torus = Surface::Torus(Torus::new(frame(0.0), major, minor));
     let face = sheet_face(&mut world, torus, loops);
     let f = world.face(face);
+    assert!(f.windings_cancel(), "around once each way");
     assert_eq!(f.outer_loop(), None, "a band has no outer loop");
     let layout = f.uv_layout();
     assert_eq!(

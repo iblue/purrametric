@@ -62,7 +62,7 @@ use pm_geometry::{
     SurfaceEval, representative_from, unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Range, SolveError, TracedPoints,
+    ANGULAR_RESOLUTION, Box3, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Range, SolveError, TracedPoints,
     TracedPolyline, Vec2, Vec3, atan2, classify, compare_exact, compare_parameters, compare_with_tolerance,
     larger_exact, largest_exact, same_parameter, smaller_exact, solve_small,
 };
@@ -1293,7 +1293,8 @@ impl Build<'_> {
     ///
     /// # Errors
     /// [`SectionRejection::Spine`] if a step falls below 2⁻ᴷ of the first
-    /// ([`BLEND_MARCH_HALVINGS`]) or the attempt budget runs out before reaching that end.
+    /// ([`BLEND_MARCH_HALVINGS`]), or the attempt budget runs out or the spine leaves the model space before reaching
+    /// that end: along a straight spine that misses it the steps double at every node.
     ///
     /// # Cost
     /// A Newton solve of the system and a solve of its Jacobian per attempt, at most [`BLEND_MARCH_STEPS`].
@@ -1407,6 +1408,9 @@ impl Build<'_> {
             nodes.push(next);
             if ended {
                 return Ok(nodes);
+            }
+            if !Box3::model_space().contains(next.centre) {
+                return Err(stopped(failure, attempted, false));
             }
             let growth = match classify(way, ANGULAR_RESOLUTION) {
                 Comparison::Greater => MARCH_TARGET_ANGLE / way,

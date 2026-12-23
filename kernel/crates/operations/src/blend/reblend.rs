@@ -1384,13 +1384,26 @@ fn sharp_vertex(
         )
     })?;
     let distance = middle.dist(hit.position);
-    for (other, _) in candidates {
-        if compare_with_tolerance(middle.dist(other.position), distance, 2.0 * tol) == Comparison::Within
-            && !other.position.coincides(hit.position, 2.0 * tol)
-        {
-            return None;
+    let mut nearest = (hit, cut);
+    for (other, inside) in candidates {
+        if !other.position.coincides(hit.position, 2.0 * tol) {
+            if compare_with_tolerance(middle.dist(other.position), distance, 2.0 * tol) == Comparison::Within {
+                return None;
+            }
+            continue;
+        }
+        // A closed curve reaches one place inside the edge and once more around itself: the edge ends at the one
+        // nearest to p along it.
+        let nearer = compare_exact(
+            (other.t - t_p).abs(),
+            (nearest.0.t - t_p).abs(),
+            "the ways along one curve to one place, which lie whole turns of it or less apart; a tie is one hit",
+        ) == Ordering::Less;
+        if nearer {
+            nearest = (other, inside);
         }
     }
+    let (hit, cut) = nearest;
     let (position, t) = (hit.position, hit.t);
     let at_p = world.vertex(p).point().coincides(position, 2.0 * tol);
     if at_p {
@@ -2897,9 +2910,7 @@ fn unblend_with(world: &mut World, faces: &[FaceId], scope: SharpSearch) -> Resu
         .keys()
         .map(|&(edge, p)| ((edge, p), at_vertex(world, p)))
         .collect();
-    world
-        .try_reroute_loops(plans, &BTreeSet::new())
-        .map_err(|why| bordering(world, why.face))?;
+    crate::align::reroute(world, plans, &BTreeSet::new()).map_err(|why| bordering(world, why.face))?;
     // An edge that grows keeps its flags: each lane of its growth records the side of a blend that the lane of the edge
     // in the same face records, so that a contact curve of a blend that stays, grown back where a blend taken out cut
     // it, is one contact curve again once the growth is merged into it.

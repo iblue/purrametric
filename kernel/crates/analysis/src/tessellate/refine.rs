@@ -1188,8 +1188,10 @@ mod strip_tests {
         fn with<H: Handler + 'static>(self, handler: H) -> Self::Output {
             let (face, quality) = (self.0, self.1);
             let outline = Outline::new(face);
-            let rim =
-                outline.rim(|lane| edge_samples(lane.edge(), quality.chord(), quality.angle(), SpanSamples::Every));
+            let rim = outline.rim(
+                |lane| edge_samples(lane.edge(), quality.chord(), quality.angle(), SpanSamples::Every),
+                false,
+            );
             let lay = Lay::new(face.surface(), outline.region(), quality, outline.closes());
             let by_rows = Mesher::new(face, handler.clone(), quality, lay.clone(), &rim.chains).expect("a face");
             let by_search = Mesher::by_search(face, handler, quality, lay, &rim.chains).expect("a face");
@@ -1293,8 +1295,10 @@ mod strip_tests {
         fn with<H: Handler + 'static>(self, handler: H) -> Self::Output {
             let (face, quality) = (self.0, self.1);
             let outline = Outline::new(face);
-            let rim =
-                outline.rim(|lane| edge_samples(lane.edge(), quality.chord(), quality.angle(), SpanSamples::Every));
+            let rim = outline.rim(
+                |lane| edge_samples(lane.edge(), quality.chord(), quality.angle(), SpanSamples::Every),
+                false,
+            );
             let lay = Lay::new(face.surface(), outline.region(), quality, outline.closes());
             let mut mesher = Mesher::new(face, handler, quality, lay, &rim.chains).expect("a cap");
             let tri = mesher.triangulation();

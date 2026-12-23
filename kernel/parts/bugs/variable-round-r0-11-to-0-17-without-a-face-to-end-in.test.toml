@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round from r = 0.11 to 0.17 on a patterned body. The search for the face its end lies in evaluated a blend beyond its data."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.NoCap"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 107
+edges = 357
+vertices = 236
+genus = 9
+volume = 28769.0724751386
+area = 20397.51359313334
+centroid = [-0.00000000021552426112837917, 0.00000000010179106158653944, 11.871453940107651]

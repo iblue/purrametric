@@ -22,7 +22,9 @@ use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::run_out_opening;
-use pm_geometry::{BallCurve, BallSize, BlendSection, BlendSurfaceError, Coincidence, Curve, CurveEval, Law, Surface};
+use pm_geometry::{
+    BallCurve, BallSize, BlendSection, BlendSurfaceError, Coincidence, Continuation, Curve, CurveEval, Law, Surface,
+};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Roots, Vec3,
     classify, compare_exact, compare_with_tolerance, cos, equal_exact, larger_exact, larger_tolerance, largest_exact,
@@ -157,12 +159,14 @@ impl Chain {
     /// The cross section of the chain as a blend of `edge` over the part `range` of its curve takes it: that of
     /// [`Chain::section_along`] with every course restricted to the shares of the arc length of the edge at the ends of
     /// the part ([`part_of`]), so that a blend over a part of the edge, or beyond it, runs the course of its places.
+    /// `continuation` continues the curve of the edge beyond the ends of its data, where the blend goes on along it.
     ///
     /// # Preconditions
     /// `edge` belongs to the chain and has the range it had when the chain was defined; `range` ascends.
     ///
     /// # Errors
-    /// [`BlendError::CourseWithoutLength`] where an arc length of the edge does not converge.
+    /// [`BlendError::CourseWithoutLength`] where the edge ends before the part, with its continuation, or an arc length
+    /// does not converge.
     ///
     /// # Cost
     /// That of [`Chain::section_along`]; for a course that varies two arc lengths per end of the part inside the edge.
@@ -171,9 +175,10 @@ impl Chain {
         world: &World,
         edge: EdgeId,
         range: (f64, f64),
+        continuation: Option<&dyn Continuation>,
     ) -> Result<Arc<BlendSection>, BlendError> {
         part_of(
-            world.edge(edge).curve(),
+            (world.edge(edge).curve(), continuation),
             &self.section_along(edge),
             edge,
             self.ranges[&edge],
@@ -201,7 +206,7 @@ impl Chain {
     ) -> Result<Arc<BlendSection>, BlendError> {
         let x = world.edge(piece);
         part_of(
-            x.curve(),
+            (x.curve(), None),
             &self.recorded[&edge],
             edge,
             self.ranges[&edge],
@@ -753,7 +758,7 @@ fn checked_pieces(
                         continue;
                     }
                     let p = world.edge(piece);
-                    let own = part_of(p.curve(), &chosen.own, piece, range, (p.t0(), p.t1()))?;
+                    let own = part_of((p.curve(), None), &chosen.own, piece, range, (p.t0(), p.t1()))?;
                     parts.push((piece, Chosen { own, ..chosen.clone() }));
                 }
                 pending.extend(parts.into_iter().rev());
@@ -768,16 +773,19 @@ fn checked_pieces(
 
 /// The part of the section `own` over the range `whole` of the curve `curve` of the edge `edge` that a blend over the
 /// range `part` takes: every course restricted to the shares of the arc length over `whole` at the ends of `part`
-/// ([`Curve::length_share`], [`BlendSection::restricted`]), which lie below 0 and above 1 where the part reaches beyond
-/// the edge; `own` itself where it is constant or the part is the whole.
+/// ([`Curve::length_share_continued`], [`BlendSection::restricted`]), which lie below 0 and above 1 where the part
+/// reaches beyond the edge, along `continuation` where the data of the curve end there; `own` itself where it is
+/// constant or the part is the whole.
 ///
 /// # Errors
-/// [`BlendError::CourseWithoutLength`] for `edge` where an arc length does not converge.
+/// [`BlendError::CourseWithoutLength`] for `edge` where the curve ends before an end of the part or an arc length does
+/// not converge.
 ///
 /// # Cost
-/// O(1) for a constant section and for the whole; otherwise two arc lengths per end of the part inside the range.
+/// O(1) for a constant section and for the whole; otherwise two arc lengths per end of the part inside the range, and
+/// per end beyond the data of the curve a piece of its continuation.
 fn part_of(
-    curve: &Curve,
+    (curve, continuation): (&Curve, Option<&dyn Continuation>),
     own: &Arc<BlendSection>,
     edge: EdgeId,
     whole: (f64, f64),
@@ -788,8 +796,8 @@ fn part_of(
     }
     let share = |t: f64| {
         curve
-            .length_share(whole.0, whole.1, t)
-            .map_err(|_| BlendError::CourseWithoutLength(edge))
+            .length_share_continued(continuation, whole, t)
+            .ok_or(BlendError::CourseWithoutLength(edge))
     };
     Ok(BlendSection::restricted(own, share(part.0)?, share(part.1)?))
 }

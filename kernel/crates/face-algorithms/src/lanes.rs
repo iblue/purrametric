@@ -8,6 +8,7 @@ use pm_geometry::PCurveEval;
 use pm_numerics::{Box2, Box3, BoxTree, Vec2, Vec3};
 use pm_topology::{FaceRef, LanePos};
 
+use crate::classify::openings;
 use crate::source::FaceSource;
 
 /// The lanes of a face with their boxes.
@@ -36,6 +37,8 @@ pub struct LaneIndex {
     /// The range of the face in the parameter plane, which reaches beyond its lanes where the face does (over a
     /// period, to a pole).
     face_range: Box2,
+    /// The segments over the openings of the loops in the parameter plane ([`openings`]).
+    openings: Vec<[Vec2; 2]>,
 }
 
 impl LaneIndex {
@@ -77,6 +80,7 @@ impl LaneIndex {
             edges,
             range,
             face_range: source.uv_box(),
+            openings: openings(source),
         }
     }
 
@@ -146,6 +150,11 @@ impl LaneIndex {
     /// not computed again.
     pub fn face_range(&self) -> Box2 {
         self.face_range
+    }
+
+    /// The segments over the openings of the loops in the parameter plane ([`openings`]).
+    pub(crate) fn openings(&self) -> &[[Vec2; 2]] {
+        &self.openings
     }
 
     /// The box `region` moved by `shift`.

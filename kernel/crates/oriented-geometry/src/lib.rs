@@ -238,6 +238,20 @@ pub trait OrientedFaceRef {
     /// outside, e.g. triangles of a mesh.
     fn is_uv_mirrored(&self) -> bool;
 
+    /// Whether the windings of the loops of the face ([`LoopRef::winding`]) add up to none on a surface that repeats
+    /// along both parameters ([`pm_geometry::Surface::is_doubly_periodic`]), as those of the loops around any region of
+    /// it do: a face on a torus with a single loop around its tube bounds nothing, the other end of its piece of tube
+    /// is missing.
+    /// True without a question on every other surface, whose poles, ends and open directions bound a region with
+    /// what the loops leave open.
+    ///
+    /// # Preconditions
+    /// The loops are aligned ([`LoopRef::is_aligned`]).
+    ///
+    /// # Cost
+    /// That of the windings on a surface that repeats along both parameters, otherwise O(1).
+    fn windings_cancel(self) -> bool;
+
     /// A conservative box of the face in space: the box of its surface over its (u, v) range
     /// ([`OrientedFaceRef::uv_box`]). It encloses the piece of the surface over the whole rectangle of the range,
     /// more than the face, and is deterministic, because the box of a surface is computed from its stored data.
@@ -572,6 +586,15 @@ impl OrientedFaceRef for FaceRef<'_> {
 
     fn is_uv_mirrored(&self) -> bool {
         self.facing() == Facing::Inward
+    }
+
+    fn windings_cancel(self) -> bool {
+        !self.surface().is_doubly_periodic()
+            || self
+                .loops()
+                .map(|l| l.winding())
+                .fold((0, 0), |sum, w| (sum.0 + w.0, sum.1 + w.1))
+                == (0, 0)
     }
 
     fn space_box(self) -> Box3 {

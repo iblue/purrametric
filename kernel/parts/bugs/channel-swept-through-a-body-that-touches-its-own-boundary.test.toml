@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A channel swept through a body with a hole. Two of its sides touch the boundary in a point: the material has no thickness there, and the cut is not resolved."
+
+[fails]
+feature = "Sweep 1"
+error = "Operation.Boolean.Unresolved"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 50
+edges = 118
+vertices = 70
+genus = 0
+volume = 338153268.69756657
+area = 3296651.9522092305
+centroid = [3.8062054383815354, -0.6954531497855825, 202.33683426800746]

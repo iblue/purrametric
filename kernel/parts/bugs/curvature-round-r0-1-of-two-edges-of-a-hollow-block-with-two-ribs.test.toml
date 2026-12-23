@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A hollow block with two ribs, an older round and a cut, two edges rounded with curvature continuity, r = 0.1. The integral of the frame of a sweep was asked over an empty part of a span."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 56
+edges = 151
+vertices = 97
+genus = 1
+volume = 37047.04602925725
+area = 39883.89736631643
+centroid = [0.4540831875641866, -0.3721089976286603, 19.00647189432492]

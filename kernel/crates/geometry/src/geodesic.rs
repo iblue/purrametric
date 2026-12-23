@@ -1182,7 +1182,7 @@ mod tests {
             .counters
             .get(Counter::SurfaceEvaluations);
 
-        assert!(matches!(end, Err(DomainLimit::Singular)));
+        assert!(matches!(end, Err(DomainLimit::Folds)), "{end:?}");
         // Each attempted step evaluates the Surface. Stopping at the numerical limit avoids
         // exhausting the step budget even when the path cannot continue.
         assert!(

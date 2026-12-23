@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Three lofts in a row, united. The intersection asked for a normal at the place where the continuation of a loft shrinks to a point."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 28
+edges = 72
+vertices = 48
+genus = 0
+volume = 511840.93717125774
+area = 42760.50888474117
+centroid = [0.0000000000009158457034292732, 0.000000000000032394064513371853, -7.118129025002649]

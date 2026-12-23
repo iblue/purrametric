@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A side of a loft with a round moved by 0.1. A face of the image had loops that count a place twice; the round is in the way, which is told."
+
+[fails]
+feature = "MoveFace 1"
+error = "Operation.Offset.Blend"
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 26
+edges = 64
+vertices = 40
+genus = 0
+volume = 186298.82218959666
+area = 19686.5372200223
+centroid = [-0.0000000000006401359124395009, 0.0000000000002165585017749123, 48.79817071703014]

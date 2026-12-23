@@ -1,0 +1,130 @@
+{
+  "test": "bugs/round-r5-of-an-edge-of-a-pattern-over-two-older-rounds-too-big-for-it",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Fillet 3",
+    "error": "Operation.Blend.TooBig"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 28,
+      "vertices": 16,
+      "genus": 0,
+      "volume": 180411.92304807334,
+      "area": 31221.258938848816,
+      "centroid": [
+        1.4160160050093263e-15,
+        62.47500000002771,
+        7.565359433521483
+      ],
+      "min": [
+        -36.75,
+        -36.75,
+        0.0
+      ],
+      "max": [
+        36.75,
+        161.70000000000002,
+        15.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Circle 1)",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Circle 1)) ‹LinearPattern 1: Twin, Rank 1›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Side(Sketch 1 / Circle 1)) ‹LinearPattern 1: Twin, Rank 2›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))) ‹LinearPattern 1: Twin, Rank 1›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))) ‹LinearPattern 1: Twin, Rank 2›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))) ‹LinearPattern 1: Twin, Rank 1›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))) ‹LinearPattern 1: Twin, Rank 2›",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Extrude 1 · Side(Sketch 1 / Circle 1))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))",
+        "LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Fillet 2 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))))",
+        "Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)), LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
+        "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), LinearPattern 1 · Copy(LinearPattern 1 / Instance 2 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)), LinearPattern 1 · Copy(LinearPattern 1 / Instance 3 / Instance 1, Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 79,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 6,
+        "CurveEvaluations": 132,
+        "LeafCopies": 10,
+        "Projections": 10,
+        "SurfaceEvaluations": 173
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "Classifications": 8,
+        "CurveEvaluations": 141,
+        "LeafCopies": 12,
+        "Projections": 6,
+        "SurfaceEvaluations": 173
+      }
+    },
+    {
+      "feature": "LinearPattern 1",
+      "counters": {
+        "BandParts": 136,
+        "CandidatePairs": 66,
+        "Classifications": 272,
+        "CurveEvaluations": 15240,
+        "CurveSurfaceIntersections": 154,
+        "FaceIntersections": 22,
+        "IsolationParts": 6308,
+        "LeafCopies": 18,
+        "MarchingSteps": 524,
+        "NewtonSolves": 2041,
+        "NewtonSteps": 2114,
+        "Projections": 3261,
+        "RootSteps": 5986,
+        "SubdivisionPairs": 108,
+        "SurfaceEvaluations": 24760,
+        "SurfaceIntersections": 22
+      }
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "BlendSections": 2877,
+        "Classifications": 227,
+        "CurveEvaluations": 34951,
+        "CurveSurfaceIntersections": 104,
+        "Fits": 11,
+        "IsolationParts": 2628,
+        "LeafCopies": 81,
+        "MarchingSteps": 972,
+        "MatrixRounds": 2178,
+        "NewtonSolves": 9386,
+        "NewtonSteps": 8764,
+        "NotConverged": 41,
+        "Projections": 3041,
+        "RootSteps": 3268,
+        "SurfaceEvaluations": 78112,
+        "SurfaceIntersections": 25
+      }
+    }
+  ]
+}

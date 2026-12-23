@@ -1,0 +1,15 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A pipe cut of r = 0.75 around a face with an older pipe cut. The turn of its frame along a span shorter than a thousandth did not converge below the rounding of the points."
+
+[fails]
+feature = "PipeCut 2"
+error = "Operation.PipeCut.Folds"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 47
+vertices = 30
+genus = 0
+area = 22685.620415024678

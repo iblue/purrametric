@@ -22,7 +22,7 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
+    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Vec2, Vec3, classify,
     compare_exact, compare_parameters, first_order_reach, floored_tolerance, larger_exact, larger_tolerance,
     largest_tolerance, same_parameter,
 };
@@ -30,7 +30,9 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, VertexRef, World};
 use pm_trace::{Counter, Module, Span, Trace, map_slots_until};
 
-use crate::arrangement::{ArrangementError, CandidatePair, ParticipantId, Participants, face_names, inconsistent};
+use crate::arrangement::{
+    ArrangementError, CandidatePair, Imprint, ParticipantId, Participants, face_names, inconsistent,
+};
 use crate::imprint::{GroupError, GroupMember, PointGroups};
 
 /// Where a point lies on a participant.
@@ -1130,35 +1132,40 @@ impl Table {
             let ends = match piece.ends {
                 BranchEnds::Closed => None,
                 BranchEnds::Open(s, e) => {
-                    let mut end_event = |k: usize, t: &mut f64, outwards: f64| match event_of_point.get(&k) {
-                        Some(&ev) => ev,
-                        None if x.points[k].hint.is_some() => {
-                            let h = x.points[k].hint.expect("a hint") - through.len();
-                            let v = vertex_hints[h];
-                            let vertex = world.vertex(v);
-                            let on = ([Carrier::OnVertex(v), Carrier::OnVertex(v)], of);
-                            let ev = self.event(world, vertex.point(), vertex.tolerance(), on);
-                            event_of_point.insert(k, ev);
-                            ev
-                        }
-                        None => {
-                            let p = &x.points[k];
-                            let ev = match self.event_in_zone_of_end(world, &through, &piece.curve, *t, outwards) {
-                                Some((ev, foot)) => {
-                                    *t = foot;
-                                    ev
-                                }
-                                None => {
-                                    let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
-                                    self.event(world, p.position, piece.tolerance(), (on, of))
-                                }
-                            };
-                            event_of_point.insert(k, ev);
-                            ev
-                        }
+                    let mut end_event = |k: usize, t: &mut f64, outwards: f64| {
+                        Ok(match event_of_point.get(&k) {
+                            Some(&ev) => ev,
+                            None if x.points[k].hint.is_some() => {
+                                let h = x.points[k].hint.expect("a hint") - through.len();
+                                let v = vertex_hints[h];
+                                let vertex = world.vertex(v);
+                                let on = ([Carrier::OnVertex(v), Carrier::OnVertex(v)], of);
+                                let ev = self.event(world, vertex.point(), vertex.tolerance(), on);
+                                event_of_point.insert(k, ev);
+                                ev
+                            }
+                            None => {
+                                let p = &x.points[k];
+                                let ev = match self.event_in_zone_of_end(world, &through, &piece.curve, *t, outwards) {
+                                    Some((ev, foot)) if !on_the_data(piece, foot) => {
+                                        return Err(IntersectionError::NotConverged(self.events[ev].position));
+                                    }
+                                    Some((ev, foot)) => {
+                                        *t = foot;
+                                        ev
+                                    }
+                                    None => {
+                                        let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
+                                        self.event(world, p.position, piece.tolerance(), (on, of))
+                                    }
+                                };
+                                event_of_point.insert(k, ev);
+                                ev
+                            }
+                        })
                     };
-                    let start = end_event(s, &mut t0, -1.0);
-                    let end = end_event(e, &mut t1, 1.0);
+                    let start = end_event(s, &mut t0, -1.0)?;
+                    let end = end_event(e, &mut t1, 1.0)?;
                     let search = || {
                         pm_face_algorithms::pair_tolerance(
                             world.face(a).largest_edge_tolerance(),
@@ -1532,6 +1539,7 @@ impl Table {
     /// # Errors
     /// [`ArrangementError::ToleranceExceeded`] and [`ArrangementError::BelowMinimumSize`] from the groups.
     fn group(&mut self, world: &World, participants: &Participants) -> Result<(), ArrangementError> {
+        self.carry_along_sections(world, participants);
         let all: Vec<(VertexId, usize)> = participants
             .list
             .iter()
@@ -1645,6 +1653,71 @@ impl Table {
         Ok(())
     }
 
+    /// Carries every event on an edge of a section between two edges over to the other edge, where that has no event at
+    /// the place: both edges are one curve there, and an object that meets the one meets the other. A pair of objects
+    /// of one participant is not asked, so where an edge of a participant touches another of the same participant
+    /// without a common vertex (a round hole that touches the rim of its face), only the partner of that edge knows of
+    /// the place. Without the event the two edges would be split at different places and their pieces have no
+    /// counterparts.
+    ///
+    /// Only sections of two imprinted participants are asked: the edges of any other are joined to none.
+    ///
+    /// # Cost
+    /// O(events) for the events by edge and a projection per event on an edge of such a section.
+    fn carry_along_sections(&mut self, world: &World, participants: &Participants) {
+        let is_imprinted = |e: EdgeId| {
+            participants
+                .of_edge(e)
+                .is_some_and(|p| participants.list[p.0].imprint == Imprint::Faces)
+        };
+        let pairs: Vec<(EdgeId, EdgeId, (f64, f64))> = self
+            .sections
+            .iter()
+            .filter_map(|s| match s.partner {
+                SectionPartner::OnEdge { edge, .. } if is_imprinted(s.edge) && is_imprinted(edge) => {
+                    Some((s.edge, edge, (s.t0, s.t1)))
+                }
+                SectionPartner::OnEdge { .. } | SectionPartner::OnFace { .. } => None,
+            })
+            .collect();
+        if pairs.is_empty() {
+            return;
+        }
+        let mut on_edge: BTreeMap<EdgeId, Vec<Vec3>> = BTreeMap::new();
+        for event in &self.events {
+            for carrier in event.on {
+                if let Carrier::OnEdge(e, _) = carrier {
+                    on_edge.entry(e).or_default().push(event.position);
+                }
+            }
+        }
+        for (edge, partner, range) in pairs {
+            for (from, to) in [(edge, partner), (partner, edge)] {
+                let there = on_edge.get(&to).cloned().unwrap_or_default();
+                let places = on_edge.get(&from).cloned().unwrap_or_default();
+                let mut carried: Vec<Vec3> = Vec::new();
+                for position in places {
+                    let (own, other) = (world.edge(edge), world.edge(partner));
+                    let tol = own.tolerance() + other.tolerance();
+                    let known = |at: &Vec3| at.coincides(position, tol);
+                    if there.iter().chain(&carried).any(known) {
+                        continue;
+                    }
+                    let (t, off) = own.curve().project(position, range.0, range.1);
+                    let (s, beside) = other.curve().project(position, other.t0(), other.t1());
+                    let reaches = [off, beside].iter().all(|&d| classify(d, tol) != Comparison::Greater);
+                    let inside = own.vertex_at(t).is_none() && other.vertex_at(s).is_none();
+                    if reaches && inside {
+                        let of = [edge, partner].map(|e| side(participants.of_edge(e)));
+                        let on = [Carrier::OnEdge(edge, t), Carrier::OnEdge(partner, s)];
+                        self.event(world, position, tol, (on, of));
+                        carried.push(position);
+                    }
+                }
+            }
+        }
+    }
+
     /// The events at which the edge of a section on a face runs through the boundary of that face within the range of
     /// the section: the other carrier of the event is an edge or a vertex of the face. E.g. a circle of a boolean's
     /// tool lying on a face of the target and touching an edge of that face from inside. Ascending.
@@ -1684,6 +1757,15 @@ impl Table {
             .filter(|&i| runs_through(&self.events[i], 0) || runs_through(&self.events[i], 1))
             .collect()
     }
+}
+
+/// Whether the curve of `piece` and its curves on both faces are given at `t`: the data of a traced curve end at its
+/// piece or a little beyond it, where the search ended.
+fn on_the_data(piece: &pm_face_algorithms::FacePiece, t: f64) -> bool {
+    piece.curve.evaluated_at(t)
+        && [&piece.pcurve_a, &piece.pcurve_b]
+            .iter()
+            .all(|p| p.held_range().holds(t) == Placement::Within)
 }
 
 /// The hints among `positions` (the events of a pair of faces and their common vertices, `carriers` the carriers of

@@ -1378,6 +1378,33 @@ fn a_ring_lofted_to_a_point_closes_in_u() {
 }
 
 #[test]
+fn a_loft_has_no_normal_where_its_rings_have_shrunk_to_a_point_beyond_them() {
+    // The radius 2 at v = 0 and 1 at v = 1: the loft goes on straight and shrinks to the point (0, 0, 2) at v = 2.
+    let ring = |z: f64, radius: f64| {
+        LoftSection::new(
+            Curve::Circle(Circle::new(level(z, Vec3::X), radius)),
+            SectionMap::Affine {
+                t_start: 0.0,
+                t_end: TAU,
+            },
+        )
+    };
+    let s = LoftSurface::new(vec![ring(0.0, 2.0), ring(1.0, 1.0)], LoftBlend::new(&[0.0, 1.0]));
+    for u in [0.0, 0.25, 0.7] {
+        assert!(s.eval(u, 2.0).dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-15);
+        assert_eq!(s.normal_off_folds(u, 2.0), None, "{u}");
+        // Off that point, before it and beyond, it is the normal.
+        for v in [0.0, 0.5, 1.9, 2.5] {
+            assert_eq!(s.normal_off_folds(u, v), Some(s.normal(u, v)), "{u} {v}");
+        }
+    }
+    // At its own pole, the node of a point, it is the limit, the normal as well.
+    let to_point = to_apex();
+    let pole = to_point.pole_nodes().next().expect("a pole");
+    assert_eq!(to_point.normal_off_folds(0.3, pole), Some(to_point.normal(0.3, pole)));
+}
+
+#[test]
 #[should_panic(expected = "a point is the first or the last section of a loft")]
 fn a_point_between_two_sections_is_refused() {
     LoftSurface::new(vec![segment(), apex(), elliptic()], LoftBlend::new(&[0.0, 1.0, 2.0]));

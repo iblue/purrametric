@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 0.3 that keeps the edge beside it. The result would hang together in a single point of a vertex, which is no solid."
+
+[fails]
+feature = "Fillet 3"
+error = "Operation.Blend.NotManifold"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 41
+edges = 97
+vertices = 58
+genus = 0
+volume = 353748.75990986964
+area = 38987.4813294645
+centroid = [-0.45001267109009163, -0.24400404416480034, 18.864641038485985]

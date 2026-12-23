@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A boss on a loft, three edges rounded r = 1.5. A path of the point-in-face test ran through a gap between two edges at a vertex and counted as inside and outside."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 9
+edges = 17
+vertices = 10
+genus = 0
+volume = 90258.18988788308
+area = 11713.747770244841
+centroid = [0.13700820644901246, -0.00018960845875695733, 29.434227270063193]

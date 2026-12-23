@@ -17,14 +17,14 @@
 //! its own triangulation, and the halvings of an edge are a set that does not depend on who asked first. So the
 //! result is a function of the faces.
 //!
-//! Where the polygons of two loops of a face cross because the loops lie closer than the chord, the face samples its
-//! edges at half the chord, and so on down to [`FINEST_BOUNDARY_CHORD`](super::FINEST_BOUNDARY_CHORD). An edge is sampled at the finest chord its
-//! faces ask for.
+//! Where the polygons of a face cross because its lanes lie closer than the chord, the face asks for samples at
+//! matching places of them, and where that does not do, for half the chord ([`super::beside`]). An edge is sampled at
+//! the finest chord its faces ask for.
 //!
-//! **Groups.** An edge carries a request if its samples are not those of its curve at the chord of the quality: a
-//! face asked for a halving of it, or for a finer chord. A request joins the faces at its edge; faces that no chain of
-//! edges with requests joins never influence each other. A group is a set of faces joined so, and the tessellation of
-//! a group is a function of its faces alone.
+//! **Groups.** An edge carries a request if its samples are not those of its curve at the chord of the quality: a face
+//! asked for a halving of it, for a match of a sample beside it, or for a finer chord. A request joins the faces at its
+//! edge; faces that no chain of edges with requests joins never influence each other. A group is a set of faces joined
+//! so, and the tessellation of a group is a function of its faces alone.
 //!
 //! **An update.** Every group with a face that changed is tessellated anew, from the samples of the curves. A group
 //! that comes to ask for a request on an edge it shares with a face outside takes in the group of that face and starts
@@ -42,17 +42,15 @@ use pm_oriented_geometry::OrientedLaneRef;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 use pm_trace::{Module, map_slots};
 
+use super::beside::{Samples, Sampling, match_lanes, with_samples};
 use super::edges::{SpanSamples, edge_samples};
 use super::handler::{self, Handler, WithHandler, side_error};
 use super::lay::Lay;
 use super::refine::Mesher;
 use super::rim::Outline;
 use super::unroll::{LaneOnMesh, face_mesh};
-use super::{Corner, finer_boundary_chord, invalid_face, misses_quality};
+use super::{Corner, invalid_face, misses_quality};
 use crate::mesh::{FaceMesh, MeshQuality};
-
-/// The samples of edges: per edge its parameters, ascending from t0 to t1.
-type Samples = BTreeMap<EdgeId, Arc<[f64]>>;
 
 /// A halving asked for: the edge and the parameter of the new sample.
 type Halving = (EdgeId, f64);
@@ -86,22 +84,24 @@ trait FaceTask: Send {
     /// edges by their curves.
     fn lane_halvings(&self, base: &Samples) -> Vec<Halving>;
 
-    /// Triangulates the rim of the face with the samples `samples` of its edges, with its lattice.
+    /// Triangulates the rim of the face with the samples `samples` of its edges, with its lattice; with `matched`
+    /// samples across from each other within the tolerances of their edges as one point ([`Outline::rim`]).
     ///
     /// # Errors
     /// As [`Mesher::new`].
-    fn begin(&mut self, samples: &Samples) -> Result<(), TriangulationError>;
+    fn begin(&mut self, samples: &Samples, matched: bool) -> Result<(), TriangulationError>;
 
     /// Takes the samples of `samples` that its lanes do not have yet into the triangulation, refines as far as it can
     /// without a new sample, and returns the halvings it asks for. Where a sample falls on a side at which the face has
-    /// no triangle, because it is narrower than the chord there, the face is triangulated anew with all samples.
+    /// no triangle, because it is narrower than the chord there, or beyond another side of the rim, which may get a
+    /// sample as well, the face is triangulated anew with all samples, as [`FaceTask::begin`] does.
     ///
     /// # Preconditions
     /// The face has begun; `samples` holds the samples its lanes have, and more.
     ///
     /// # Errors
-    /// [`TriangulationError::Crossing`] if a new sample lies beyond another side of the rim.
-    fn advance(&mut self, samples: &Samples) -> Result<Vec<Halving>, TriangulationError>;
+    /// [`TriangulationError::Crossing`] if the polygons of the lanes cross with the new samples.
+    fn advance(&mut self, samples: &Samples, matched: bool) -> Result<Vec<Halving>, TriangulationError>;
 
     /// The mesh of the face as far as it is refined.
     ///
@@ -192,7 +192,7 @@ impl<H: Handler> FaceWork<'_, H> {
 impl<H: Handler> FaceTask for FaceWork<'_, H> {
     fn lane_halvings(&self, base: &Samples) -> Vec<Halving> {
         let face = self.outline.face();
-        let rim = self.outline.rim(|lane| samples_of(base, lane.edge()).to_vec());
+        let rim = self.outline.rim(|lane| samples_of(base, lane.edge()).to_vec(), false);
         let mut asked = Vec::new();
         for (l, lane) in rim.lanes.iter().enumerate() {
             let corner = |j: usize| {
@@ -216,9 +216,11 @@ impl<H: Handler> FaceTask for FaceWork<'_, H> {
         asked
     }
 
-    fn begin(&mut self, samples: &Samples) -> Result<(), TriangulationError> {
+    fn begin(&mut self, samples: &Samples, matched: bool) -> Result<(), TriangulationError> {
         let face = self.outline.face();
-        let rim = self.outline.rim(|lane| samples_of(samples, lane.edge()).to_vec());
+        let rim = self
+            .outline
+            .rim(|lane| samples_of(samples, lane.edge()).to_vec(), matched);
         let mesher = Mesher::new(face, self.handler.clone(), self.quality, self.lay.clone(), &rim.chains)?;
         let tri = mesher.triangulation();
         let mut lanes = Vec::with_capacity(rim.lanes.len());
@@ -251,15 +253,13 @@ impl<H: Handler> FaceTask for FaceWork<'_, H> {
         Ok(())
     }
 
-    fn advance(&mut self, samples: &Samples) -> Result<Vec<Halving>, TriangulationError> {
-        let begun = self.meshing.as_ref().expect("a face that advances has begun");
-        if !begun.can_bend(samples) {
-            self.begin(samples)?;
+    fn advance(&mut self, samples: &Samples, matched: bool) -> Result<Vec<Halving>, TriangulationError> {
+        let begun = self.meshing.as_mut().expect("a face that advances has begun");
+        let bent = begun.can_bend(samples) && (0..begun.lanes.len()).all(|l| begun.take_samples(l, samples).is_ok());
+        if !bent {
+            self.begin(samples, matched)?;
         }
         let meshing = self.meshing.as_mut().expect("a face that advances has begun");
-        for l in 0..meshing.lanes.len() {
-            meshing.take_samples(l, samples)?;
-        }
         let asked = meshing.mesher.refine();
         Ok(asked
             .into_iter()
@@ -410,65 +410,48 @@ struct Outcome {
     samples: Samples,
     /// The edges that carry a request.
     requested: BTreeSet<EdgeId>,
-    /// The chords of the faces that sample their edges finer than the quality.
-    chords: BTreeMap<FaceId, f64>,
-    /// The faces whose loops crossed when a halving was taken: they ask for half their chord.
+    /// The samplings of the faces whose polygons crossed at the chord of the quality.
+    samplings: BTreeMap<FaceId, Sampling>,
+    /// The faces whose polygons crossed when a halving was taken: they ask for their next sampling.
     crossed: Vec<FaceId>,
     /// The faces beyond the set at an edge that carries a request.
     outside: BTreeSet<FaceId>,
 }
 
-/// The chord at which `face` samples its edges: the one of `chords`, or that of the quality.
-fn chord_of(chords: &BTreeMap<FaceId, f64>, face: FaceId, quality: MeshQuality) -> f64 {
-    chords.get(&face).copied().unwrap_or(quality.chord())
+/// How `face` samples its boundary: as `samplings` says, or at the chord of the quality alone.
+fn sampling_of(samplings: &BTreeMap<FaceId, Sampling>, face: FaceId, quality: MeshQuality) -> Sampling {
+    samplings.get(&face).copied().unwrap_or(Sampling::at(quality.chord()))
 }
 
-/// Half the chord of `face`, for a face whose loops cross at it; a face whose loops cross at the finest chord bounds
-/// no region.
-fn half_chord(world: &World, chords: &mut BTreeMap<FaceId, f64>, face: FaceId, quality: MeshQuality) {
-    let chord = chord_of(chords, face, quality);
-    let finer = finer_boundary_chord(chord)
-        .unwrap_or_else(|| invalid_face(world.face(face), format!("its loops cross at a chord of {chord}")));
-    chords.insert(face, finer);
-}
-
-/// The samples of an edge with the halvings `halvings` put among them; the same list if it has them all. A halving
-/// within the parameter resolution of a sample is that sample.
-fn with_halvings(samples: &Arc<[f64]>, halvings: &[f64]) -> Arc<[f64]> {
-    let mut more: Vec<f64> = halvings.to_vec();
-    more.sort_by(|a, b| compare_exact(*a, *b, "parameters of one edge, put in order"));
-    more.dedup_by(|a, b| same_parameter(*a, *b));
-    let mut merged: Vec<f64> = Vec::with_capacity(samples.len() + more.len());
-    let mut added = false;
-    let mut next = more.iter().copied().peekable();
-    for &t in samples.iter() {
-        while let Some(&h) = next.peek() {
-            let before = compare_exact(h, t, "parameters of one edge, put in order") == Ordering::Less;
-            if !before {
-                break;
-            }
-            next.next();
-            if !merged.last().is_some_and(|&last| same_parameter(last, h)) && !same_parameter(h, t) {
-                merged.push(h);
-                added = true;
-            }
-        }
-        merged.push(t);
+/// Gives the faces `crossed`, whose polygons crossed, their next sampling ([`Sampling::finer`]).
+fn sample_finer<'a>(
+    world: &World,
+    samplings: &mut BTreeMap<FaceId, Sampling>,
+    crossed: impl IntoIterator<Item = &'a FaceId>,
+    quality: MeshQuality,
+) {
+    for &f in crossed {
+        samplings.insert(f, sampling_of(samplings, f, quality).finer(world.face(f)));
     }
-    if added { merged.into() } else { Arc::clone(samples) }
 }
 
-/// One run of the rounds over the faces `set` of `world` (ascending), in which the faces of `chords` begin at the
-/// chord given there. The edges at the rim of the set, which a face beyond it shares, are taken to have the samples of
+/// One run of the rounds over the faces `set` of `world` (ascending), in which the faces of `samplings` begin
+/// as given there. The edges at the rim of the set, which a face beyond it shares, are taken to have the samples of
 /// their curves at the chord of the quality: where the set asks for another, the run ends early and names the faces
 /// beyond. With `alone` the faces beyond the set are left out of account: the set decides the samples of its edges by
 /// itself.
 ///
 /// # Cost
 /// The tessellation of every face of the set, spread over the threads.
-fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: MeshQuality, alone: bool) -> Outcome {
+fn run(
+    world: &World,
+    set: &[FaceId],
+    samplings: &BTreeMap<FaceId, Sampling>,
+    quality: MeshQuality,
+    alone: bool,
+) -> Outcome {
     let within: BTreeSet<FaceId> = set.iter().copied().collect();
-    let mut chords = chords.clone();
+    let mut samplings = samplings.clone();
     let tasks: Vec<Mutex<Box<dyn FaceTask + '_>>> = map_slots(Module::Analysis, set, |&f| {
         let face = world.face(f);
         handler::of(
@@ -492,15 +475,15 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
     let mut lane_halvings: BTreeMap<FaceId, Vec<Halving>> = BTreeMap::new();
     let mut samples: Samples = BTreeMap::new();
     // The rims: every edge sampled by its curve at the finest chord its faces ask for, every face asked for the
-    // halvings of its lanes, and every face triangulated; a face whose loops cross asks for half its chord, and what
-    // that changes is done again.
+    // halvings of its lanes, and every face triangulated; a face whose polygons cross takes its next sampling, and
+    // what that changes is done again.
     let mut resample: BTreeSet<EdgeId> = set.iter().flat_map(|&f| edges_of(f)).collect();
     let mut ask: BTreeSet<FaceId> = within.clone();
     loop {
         let to_sample: Vec<EdgeId> = resample.iter().copied().collect();
         let sampled = map_slots(Module::Analysis, &to_sample, |&e| {
             let chord = smallest_exact(
-                faces_at(e).map(|f| chord_of(&chords, f, quality)),
+                faces_at(e).map(|f| sampling_of(&samplings, f, quality).chord),
                 quality.chord(),
                 "chords asked for by the faces, the finest of which serves all; a tie changes nothing",
             );
@@ -535,7 +518,7 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
                 .filter(|&&(edge, _)| edge == e)
                 .map(|&(_, t)| t)
                 .collect();
-            let merged = with_halvings(&base[&e], &halvings);
+            let merged = with_samples(&base[&e], &halvings);
             if !Arc::ptr_eq(&merged, &base[&e]) {
                 requested.insert(e);
             }
@@ -552,6 +535,10 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
             }
         }
         begin.extend(asking.iter().copied());
+        for e in match_lanes(world, &samplings, begin.iter().copied(), &mut samples) {
+            requested.insert(e);
+            begin.extend(faces_at(e).filter(|f| within.contains(f)));
+        }
         if !alone {
             outside.extend(
                 requested
@@ -565,13 +552,15 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
                 meshes: Vec::new(),
                 samples,
                 requested,
-                chords,
+                samplings,
                 crossed: Vec::new(),
                 outside,
             };
         }
         let beginning: Vec<FaceId> = begin.into_iter().collect();
-        let begun = map_slots(Module::Analysis, &beginning, |&f| with_task(f).begin(&samples));
+        let begun = map_slots(Module::Analysis, &beginning, |&f| {
+            with_task(f).begin(&samples, sampling_of(&samplings, f, quality).matched)
+        });
         let mut crossed = Vec::new();
         for (&f, result) in beginning.iter().zip(begun) {
             match result {
@@ -583,9 +572,7 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
         if crossed.is_empty() {
             break;
         }
-        for &f in &crossed {
-            half_chord(world, &mut chords, f, quality);
-        }
+        sample_finer(world, &mut samplings, &crossed, quality);
         resample = crossed.iter().flat_map(|&f| edges_of(f)).collect();
         ask = resample
             .iter()
@@ -598,7 +585,9 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
     let mut active: Vec<FaceId> = set.to_vec();
     let mut crossed: BTreeSet<FaceId> = BTreeSet::new();
     while !active.is_empty() {
-        let advanced = map_slots(Module::Analysis, &active, |&f| with_task(f).advance(&samples));
+        let advanced = map_slots(Module::Analysis, &active, |&f| {
+            with_task(f).advance(&samples, sampling_of(&samplings, f, quality).matched)
+        });
         let mut halvings: BTreeMap<EdgeId, Vec<f64>> = BTreeMap::new();
         for (&f, result) in active.iter().zip(advanced) {
             match result {
@@ -612,13 +601,18 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
                 }
             }
         }
-        let mut next: BTreeSet<FaceId> = BTreeSet::new();
+        let mut changed: BTreeSet<EdgeId> = BTreeSet::new();
         for (e, asked) in halvings {
-            let merged = with_halvings(&samples[&e], &asked);
-            if Arc::ptr_eq(&merged, &samples[&e]) {
-                continue;
+            let merged = with_samples(&samples[&e], &asked);
+            if !Arc::ptr_eq(&merged, &samples[&e]) {
+                samples.insert(e, merged);
+                changed.insert(e);
             }
-            samples.insert(e, merged);
+        }
+        let asking: BTreeSet<FaceId> = changed.iter().flat_map(|&e| faces_at(e)).collect();
+        changed.extend(match_lanes(world, &samplings, asking, &mut samples));
+        let mut next: BTreeSet<FaceId> = BTreeSet::new();
+        for e in changed {
             requested.insert(e);
             for f in faces_at(e) {
                 if within.contains(&f) {
@@ -633,7 +627,7 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
                 meshes: Vec::new(),
                 samples,
                 requested,
-                chords,
+                samplings,
                 crossed: Vec::new(),
                 outside,
             };
@@ -646,7 +640,7 @@ fn run(world: &World, set: &[FaceId], chords: &BTreeMap<FaceId, f64>, quality: M
         meshes: whole.into_iter().zip(meshes).collect(),
         samples,
         requested,
-        chords,
+        samplings,
         crossed: crossed.into_iter().collect(),
         outside,
     }
@@ -712,11 +706,11 @@ fn enter(world: &World, groups: &mut Groups, set: &[FaceId], outcome: Outcome, k
     }
 }
 
-/// Tessellates the groups of the faces `seeds` into `groups`, which holds a tessellation of every face beyond them
-/// that has one: the rounds over the seeds and the groups they belong to in `groups`, begun at the chords `chords`;
+/// Tessellates the groups of the faces `seeds` into `groups`, which holds a tessellation of every face beyond them that
+/// has one: the rounds over the seeds and the groups they belong to in `groups`, begun with the samplings `samplings`;
 /// where they come to ask for a request on an edge shared with a face beyond, the group of that face is taken in and
-/// the rounds start over, at the chord of the quality; where the loops of a face cross as a halving is taken, the face
-/// asks for half its chord and the rounds start over.
+/// the rounds start over, at the chord of the quality; where the polygons of a face cross as a halving is taken, the
+/// face takes its next sampling ([`Sampling::finer`]) and the rounds start over.
 ///
 /// # Cost
 /// The rounds over the faces settled, once per start.
@@ -725,7 +719,7 @@ fn settle(
     quality: MeshQuality,
     groups: &mut Groups,
     seeds: impl IntoIterator<Item = FaceId>,
-    mut chords: BTreeMap<FaceId, f64>,
+    mut samplings: BTreeMap<FaceId, Sampling>,
 ) {
     let with_group = |groups: &Groups, set: &mut BTreeSet<FaceId>, f: FaceId| {
         match groups.group_of(f) {
@@ -746,19 +740,17 @@ fn settle(
     }
     loop {
         let faces: Vec<FaceId> = set.iter().copied().collect();
-        let mut outcome = run(world, &faces, &chords, quality, false);
+        let mut outcome = run(world, &faces, &samplings, quality, false);
         if !outcome.outside.is_empty() {
             for &f in &outcome.outside {
                 with_group(groups, &mut set, f);
             }
-            chords.clear();
+            samplings.clear();
             continue;
         }
         if !outcome.crossed.is_empty() {
-            chords = std::mem::take(&mut outcome.chords);
-            for &f in &outcome.crossed {
-                half_chord(world, &mut chords, f, quality);
-            }
+            samplings = std::mem::take(&mut outcome.samplings);
+            sample_finer(world, &mut samplings, &outcome.crossed, quality);
             continue;
         }
         enter(world, groups, &faces, outcome, |_| true);
@@ -801,7 +793,7 @@ pub(crate) fn tessellate_some(world: &World, faces: &[FaceId], quality: MeshQual
 
 /// The tessellation of the faces `faces` of `world` at `quality`, a set that holds every face at an edge of one of
 /// its faces: the rounds over all of them; the groups in which the loops of a face crossed as a halving was taken are
-/// then settled anew, from half the chord of that face, while the others stand.
+/// then settled anew, from the next sampling of that face, while the others stand.
 fn tessellate_closed(world: &World, mut faces: Vec<FaceId>, quality: MeshQuality) -> Groups {
     faces.sort_unstable();
     faces.dedup();
@@ -815,20 +807,18 @@ fn tessellate_closed(world: &World, mut faces: Vec<FaceId>, quality: MeshQuality
         enter(world, &mut groups, &faces, outcome, |_| true);
         return groups;
     }
-    let mut chords = std::mem::take(&mut outcome.chords);
-    for &f in &crossed {
-        half_chord(world, &mut chords, f, quality);
-    }
+    let mut samplings = std::mem::take(&mut outcome.samplings);
+    sample_finer(world, &mut samplings, &crossed, quality);
     let again: BTreeSet<FaceId> = groups_among(world, &faces, &outcome.requested)
         .iter()
         .filter(|group| group.iter().any(|f| crossed.contains(f)))
         .flat_map(|group| group.iter().copied())
         .collect();
-    chords.retain(|f, _| again.contains(f));
+    samplings.retain(|f, _| again.contains(f));
     enter(world, &mut groups, &faces, outcome, |group| {
         !group.iter().any(|f| crossed.contains(f))
     });
-    settle(world, quality, &mut groups, again, chords);
+    settle(world, quality, &mut groups, again, samplings);
     groups
 }
 
@@ -849,17 +839,15 @@ pub(crate) fn tessellate_among(world: &World, faces: &[FaceId], quality: MeshQua
     if set.is_empty() {
         return groups;
     }
-    let mut chords = BTreeMap::new();
+    let mut samplings = BTreeMap::new();
     loop {
-        let mut outcome = run(world, &set, &chords, quality, true);
+        let mut outcome = run(world, &set, &samplings, quality, true);
         if outcome.crossed.is_empty() {
             enter(world, &mut groups, &set, outcome, |_| true);
             return groups;
         }
-        chords = std::mem::take(&mut outcome.chords);
-        for &f in &outcome.crossed {
-            half_chord(world, &mut chords, f, quality);
-        }
+        samplings = std::mem::take(&mut outcome.samplings);
+        sample_finer(world, &mut samplings, &outcome.crossed, quality);
     }
 }
 
@@ -935,24 +923,30 @@ mod tests {
             arcs.iter().zip(middles).map(of).collect()
         };
         let mut late = task();
-        late.begin(&sampled([false, false])).expect("two sides on one line");
-        assert_eq!(late.advance(&sampled([false, false])), Ok(Vec::new()));
+        late.begin(&sampled([false, false]), false)
+            .expect("two sides on one line");
+        assert_eq!(late.advance(&sampled([false, false]), false), Ok(Vec::new()));
         assert!(late.mesh().triangles.is_empty());
         let both = sampled([true, true]);
-        late.advance(&both).expect("the arcs lie apart");
+        late.advance(&both, false).expect("the arcs lie apart");
         let mut general = task();
-        general.begin(&both).expect("the arcs lie apart");
-        general.advance(&both).expect("no new sample");
+        general.begin(&both, false).expect("the arcs lie apart");
+        general.advance(&both, false).expect("no new sample");
         assert_eq!(late.mesh(), general.mesh());
         assert_eq!(late.mesh().triangles.len(), 2 * 3);
         // The nearer arc is the first lane of the cap.
         let mut turned = task();
-        turned.begin(&sampled([false, false])).expect("two sides on one line");
+        turned
+            .begin(&sampled([false, false]), false)
+            .expect("two sides on one line");
         assert_eq!(
-            turned.advance(&sampled([true, false])),
+            turned.advance(&sampled([true, false]), false),
             Err(TriangulationError::Crossing)
         );
-        assert_eq!(task().begin(&sampled([true, false])), Err(TriangulationError::Crossing));
-        assert_eq!(task().begin(&sampled([false, true])), Ok(()));
+        assert_eq!(
+            task().begin(&sampled([true, false]), false),
+            Err(TriangulationError::Crossing)
+        );
+        assert_eq!(task().begin(&sampled([false, true]), false), Ok(()));
     }
 }

@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Three blocks with a rounded boss in a row, united. The continuation of a curvature round was asked beyond the end of its data."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 36
+edges = 72
+vertices = 38
+genus = 0
+volume = 624804.4090365579
+area = 53681.18523198133
+centroid = [48.949368585219894, 0.000000000007880222704139514, 22.021963065272537]

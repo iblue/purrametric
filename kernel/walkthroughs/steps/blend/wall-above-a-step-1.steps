@@ -20,8 +20,8 @@ ssi.closed-form | cylinder r=5.08 x cylinder r=21.59: a closed form applies, 1 b
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.08 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 12 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 27 points
-blend.C3 | 27 points in 19 groups
+blend.C2 | 12 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 25 points
+blend.C3 | 25 points in 19 groups
 blend.C4 | 2 strips: [FaceId(39), FaceId(121)]
 blend.failed | Unclosed(FaceId(38), Some([Vec3 { x: -40.00242054462433, y: 55.6456632912159, z: 21.392922512415744 }, Vec3 { x: -34.92242054462433, y: 55.6456632912159, z: 22.86 }]))
 blend.A | chain of 1 edges, convex, cross section Some(5.08)
@@ -46,8 +46,8 @@ ssi.closed-form | cylinder r=5.08 x cylinder r=21.59: a closed form applies, 1 b
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.08 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 12 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 27 points
-blend.C3 | 27 points in 19 groups
+blend.C2 | 12 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 25 points
+blend.C3 | 25 points in 19 groups
 blend.C4 | 2 strips: [FaceId(39), FaceId(145)]
 blend.failed | Unclosed(FaceId(38), Some([Vec3 { x: -40.00242054462433, y: 55.6456632912159, z: 21.392922512415744 }, Vec3 { x: -34.92242054462433, y: 55.6456632912159, z: 22.86 }]))
 blend.A | chain of 1 edges, convex, cross section Some(5.08)
@@ -72,7 +72,7 @@ ssi.closed-form | cylinder r=5.08 x cylinder r=21.59: a closed form applies, 1 b
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=5.08 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 12 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 27 points
-blend.C3 | 27 points in 19 groups
+blend.C2 | 12 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(44)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(101)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 25 points
+blend.C3 | 25 points in 19 groups
 blend.C4 | 2 strips: [FaceId(39), FaceId(169)]
 blend.failed | Unclosed(FaceId(38), Some([Vec3 { x: -40.00242054462433, y: 55.6456632912159, z: 21.392922512415744 }, Vec3 { x: -34.92242054462433, y: 55.6456632912159, z: 22.86 }]))

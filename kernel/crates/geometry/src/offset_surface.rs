@@ -769,6 +769,11 @@ impl SurfaceEval for OffsetSurface {
         self.base.normal(u, v)
     }
 
+    /// That of the base: empty where the base folds.
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
+        self.base.normal_off_folds(u, v)
+    }
+
     /// Those of the base.
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         self.base.periods()

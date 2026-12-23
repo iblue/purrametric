@@ -1225,6 +1225,52 @@ impl LoftSection {
         }
     }
 
+    /// The range of u about `over` over which the section runs once around its curve at most: `over`, continued on both
+    /// sides by equal shares of what the parameter of a periodic curve has left of its period, up to where the map is
+    /// regular. Beyond it the section comes back to the points it has in it, though u has no period. All of u for a
+    /// piece of a curve that does not close, for one that runs straight on and for a point.
+    ///
+    /// # Parameters
+    /// - `over`: the range of u that is kept whole, e.g. that of a face.
+    ///
+    /// # Returns
+    /// The range, which holds `over`; `over` itself where it runs around the curve already.
+    ///
+    /// # Preconditions
+    /// `over` is finite and lies in [`SectionMap::regular_range`].
+    ///
+    /// # Cost
+    /// Two evaluations and two inverses of the map for a piece of a periodic curve, otherwise O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, LoftSection, SectionMap};
+    /// use pm_numerics::Range;
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// // A quarter of a circle over [0, 1]: three more quarters are left, 1.5 on each side.
+    /// let circle = Curve::Circle(Circle::new(Frame::WORLD, 2.0));
+    /// let quarter = LoftSection::new(circle, SectionMap::Affine { t_start: 0.0, t_end: FRAC_PI_2 });
+    /// let turn = quarter.one_turn(Range::new(0.0, 1.0));
+    /// assert!((turn.lo() + 1.5).abs() < 1e-12 && (turn.hi() - 2.5).abs() < 1e-12);
+    /// ```
+    pub fn one_turn(&self, over: Range) -> Range {
+        let SectionShape::Piece(piece) = &self.shape else {
+            return Range::ALL;
+        };
+        let Some(period) = piece.curve.period() else {
+            return Range::ALL;
+        };
+        let image = piece.map.image(over.lo(), over.hi());
+        let share = larger_exact(
+            (period - (image.hi() - image.lo())) / 2.0,
+            0.0,
+            "what is left of a period on each side, nothing where the range covers it",
+        );
+        let at = |t: f64| piece.map.inverse(piece.held(t));
+        Range::spanning(at(image.lo() - share), at(image.hi() + share)).union(over)
+    }
+
     /// The boundaries of the spans of the section strictly inside (u0, u1), in no particular order, appended to `out`
     /// ([`CurvePiece::inner_bounds`]); none for a point, which is one span.
     fn inner_bounds(&self, u0: f64, u1: f64, out: &mut Vec<f64>) {
@@ -2991,6 +3037,23 @@ impl LoftSurface {
     }
 }
 
+impl LoftSurface {
+    /// The range of u about `over` over which every section runs once around its curve at most
+    /// ([`LoftSection::one_turn`]).
+    ///
+    /// # Preconditions
+    /// Those of [`LoftSection::one_turn`].
+    ///
+    /// # Cost
+    /// That of [`LoftSection::one_turn`] per section.
+    pub(crate) fn one_turn(&self, over: Range) -> Range {
+        self.sections.iter().fold(Range::ALL, |all, section| {
+            all.meet_exact(section.one_turn(over))
+                .expect("the ranges of all sections hold the range they are about")
+        })
+    }
+}
+
 impl SurfaceEval for LoftSurface {
     /// The section itself at a node; otherwise Σⱼ Lⱼ(v) · Pⱼ(u) ([`LoftSurface::eval_weighted`]).
     fn eval(&self, u: f64, v: f64) -> Vec3 {
@@ -3037,18 +3100,20 @@ impl SurfaceEval for LoftSurface {
         })
     }
 
-    /// S_u × S_v normalized; on a pole, the node of a point within the parameter resolution, where S_u vanishes, the
-    /// limit along the v line into the pole: S_uv × S_v at the first section, −(S_uv × S_v) at the last.
     fn normal(&self, u: f64, v: f64) -> Vec3 {
+        self.normal_off_folds(u, v)
+            .expect("a loft surface is regular where it is used, at its poles in the limit")
+    }
+
+    /// S_u × S_v normalized; on a pole, the node of a point within the parameter resolution, where S_u vanishes, the
+    /// limit along the v line into the pole: S_uv × S_v at the first section, −(S_uv × S_v) at the last. Empty where
+    /// sections cross each other, as at the place beyond two rings of different radius where the loft has shrunk to a
+    /// point.
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
         let nodes = self.blend.nodes();
         let pole = self.pole_nodes().find(|&a| same_parameter(v, a));
         let Some(a) = pole else {
-            let d = self.derivatives(u, v, 1);
-            return d
-                .at(1, 0)
-                .cross(d.at(0, 1))
-                .normalized()
-                .expect("a loft surface is regular where it is used");
+            return self.derivatives(u, v, 1).normal();
         };
         let d = self.derivatives(u, a, 2);
         let limit = d.at(1, 1).cross(d.at(0, 1));
@@ -3057,9 +3122,7 @@ impl SurfaceEval for LoftSurface {
         } else {
             -limit
         };
-        limit
-            .normalized()
-            .expect("a loft surface is regular at its poles in the limit")
+        limit.normalized()
     }
 
     /// (1 where every section closes with the period 1, a whole period of a closed curve or a point,

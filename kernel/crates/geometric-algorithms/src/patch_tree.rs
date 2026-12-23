@@ -26,6 +26,14 @@ use crate::surface_distance::OntoSurface;
 /// make as many more nodes as the ratio. Depends on nothing else.
 const SPLIT_ASPECT: f64 = 2.0;
 
+/// The ratio of the lengths of the sides of a node up to which the speeds at its middle are taken for them where they
+/// have no bounds: 64. Where the middle shows one side as shorter than it is by up to that ratio, the node is halved
+/// across the other one at most log₂ 64 = 6 times too often before the quarters set in. Beyond it a side may have no
+/// length at the middle and still be the longer one: where a ring of a surface has shrunk to a segment, |S_u| vanishes
+/// at the ends of the segment, and a node about such an end would be halved along v without end. Depends on nothing
+/// else; a long, narrow surface passes it only in the first levels of its tree.
+const TRUSTED_ASPECT: f64 = 64.0;
+
 /// The share of the diagonal of the box of a node up to which the deviation δ of its patch from the surface may grow
 /// before the node is split rather than made a leaf (see [`NodeBounds::is_coarse`]). The rims of a leaf are intersected
 /// with the patch of the other node with δ₁ + δ₂ + the tolerance as their reach, and the places within it are the start
@@ -318,7 +326,7 @@ impl NodeBounds {
 
     /// The exact box and cone of the normals of `surface` over `piece`, the enclosures a tree enclosed by its patches
     /// reads where a node has no patch ([`Tree::patched`]): the oriented box is the box along the axes of space, and
-    /// there are no bounds of the derivatives (it halves by the speeds at the middle).
+    /// there are no bounds of the derivatives (it halves by the speeds at places of the piece).
     ///
     /// # Preconditions
     /// `piece` is finite, not empty and lies in the domain of `surface`.
@@ -815,9 +823,9 @@ impl<'s> Tree<'s> {
     }
 
     /// The indices of the children of the node `i`, made on the first call: its quarters, first along u, unless the
-    /// length of one side in space exceeds [`SPLIT_ASPECT`] times that of the other, then its halves across the
-    /// longer one. The lengths are bounds of the extents of the image along each direction, |S_u| · Δu and |S_v| · Δv
-    /// with the derivative bounds of the node, or with the first derivatives at the middle of the piece where those
+    /// length of one side in space exceeds [`SPLIT_ASPECT`] times that of the other, then its halves across the longer
+    /// one. The lengths are bounds of the extents of the image along each direction, |S_u| · Δu and |S_v| · Δv with the
+    /// derivative bounds of the node, or with the speeds at places of the piece ([`Tree::sampled_speeds`]) where those
     /// bounds are not finite.
     ///
     /// A node without a patch ([`Tree::approximation`]) or with a coarse one ([`NodeBounds::is_coarse`]) is split at the
@@ -844,26 +852,21 @@ impl<'s> Tree<'s> {
         }
         let piece = self.nodes[i].piece;
         let size = piece.max - piece.min;
-        let m = piece.center();
-        let at_middle = || {
-            let d = self.surface.derivatives(m.x, m.y, 1);
-            Vec2::new(d.at(1, 0).length(), d.at(0, 1).length())
-        };
         // A tree enclosed by its patches halves by the bounds of the speeds of its patch where that fits the node, and
-        // by the speeds of the surface at the middle where it has none, as its search halved its pieces before.
+        // by speeds of the surface where it has none.
         let rates = if matches!(self.sources, Sources::Patches { .. }) {
             match self.approximation(i) {
                 Some(_) if !self.bounds(i).deviation_exceeds_node() => self
                     .bounds(i)
                     .derivatives
                     .filter(|b| b.is_finite())
-                    .unwrap_or_else(at_middle),
-                Some(_) | None => at_middle(),
+                    .unwrap_or_else(|| self.sampled_speeds(piece)),
+                Some(_) | None => self.sampled_speeds(piece),
             }
         } else {
             match self.bounds(i).derivatives {
                 Some(b) if b.is_finite() => b,
-                _ => at_middle(),
+                _ => self.sampled_speeds(piece),
             }
         };
         let (lu, lv) = (rates.x * size.x, rates.y * size.y);
@@ -940,6 +943,41 @@ impl<'s> Tree<'s> {
         let count = self.nodes.len() - first;
         self.nodes[i].children = Some((first, count));
         first..first + count
+    }
+
+    /// The speeds |S_u| and |S_v| by which the lengths of the sides of `piece` are measured where they have no bounds:
+    /// those at its middle, and where these make one side more than [`TRUSTED_ASPECT`] times as long as the other the
+    /// largest at the middle and at the middles of its quarters.
+    ///
+    /// # Cost
+    /// An evaluation of the first derivatives, four more beyond that ratio.
+    fn sampled_speeds(&self, piece: Box2) -> Vec2 {
+        let speeds = |m: Vec2| {
+            let d = self.surface.derivatives(m.x, m.y, 1);
+            Vec2::new(d.at(1, 0).length(), d.at(0, 1).length())
+        };
+        let middle = speeds(piece.center());
+        let size = piece.max - piece.min;
+        let (lu, lv) = (middle.x * size.x, middle.y * size.y);
+        let trusted = |long: f64, short: f64| {
+            compare_exact(
+                long,
+                TRUSTED_ASPECT * short,
+                "lengths of the sides of a node against the ratio up to which its middle tells them, a bound of the \
+                 search: the bound is the decision",
+            ) != Ordering::Greater
+        };
+        if trusted(lu, lv) && trusted(lv, lu) {
+            return middle;
+        }
+        piece
+            .quarters()
+            .map(|q| speeds(q.center()))
+            .into_iter()
+            .fold(middle, |a, b| {
+                let larger = |a, b| larger_exact(a, b, "speeds at places of a piece, the largest of which measures it");
+                Vec2::new(larger(a.x, b.x), larger(a.y, b.y))
+            })
     }
 
     /// Per direction (u, v) the line of a jump nearest the middle of `piece` of those that run through it

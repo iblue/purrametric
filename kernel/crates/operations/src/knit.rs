@@ -394,7 +394,7 @@ fn assembled(
             .collect();
         joined.sort_unstable();
         joined.dedup();
-        seal_tolerances(world, &joined)?;
+        seal_tolerances(world, &joined).map_err(ArrangementError::from)?;
     }
     if let Some(loose) = &loose {
         tightened(world, body, loose)?;

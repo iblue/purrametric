@@ -1,0 +1,109 @@
+{
+  "test": "bugs/rounded-prism-united-with-its-mirror-image",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 30,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 128724.011855443,
+      "area": 17310.986979761758,
+      "centroid": [
+        -4.824790433433735e-14,
+        0.5111377717193342,
+        12.30510638951847
+      ],
+      "min": [
+        -27.079211663556443,
+        -61.49030364626898,
+        -1.1820175772391739e-9
+      ],
+      "max": [
+        27.079211663575066,
+        60.79260459756765,
+        25.000010000026016
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1) ‹Mirror 1: Piece, Rank 1›",
+        "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1) ‹Mirror 1: Piece, Rank 2›",
+        "Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1) ‹Mirror 1: Piece, Rank 3›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›))) ‹Mirror 1: Piece, Rank 1›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›))) ‹Mirror 1: Piece, Rank 2›",
+        "Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›))) ‹Mirror 1: Piece, Rank 3›",
+        "Merged(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›), Mirror 1 · Copy(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›)))",
+        "Merged(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›), Mirror 1 · Copy(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›)))",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹Mirror 1: Twin, Rank 1›",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹Mirror 1: Twin, Rank 2›",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1)) ‹Mirror 1: Twin, Rank 3›",
+        "Mirror 1 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›)))) ‹Mirror 1: Twin, Rank 1›",
+        "Mirror 1 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›)))) ‹Mirror 1: Twin, Rank 2›",
+        "Mirror 1 · Copy(Fillet 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / InterpolatingSpline 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / InterpolatingSpline 1 Left)›)))) ‹Mirror 1: Twin, Rank 3›"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "MatrixRounds": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 21400,
+        "Fits": 1,
+        "MatrixRounds": 2209,
+        "QuadratureIntervals": 479,
+        "SurfaceEvaluations": 10477
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1066,
+        "Classifications": 8,
+        "CurveEvaluations": 46960,
+        "Fits": 1,
+        "LeafCopies": 10,
+        "MatrixRounds": 1652,
+        "NewtonSolves": 2585,
+        "NewtonSteps": 1812,
+        "Projections": 442,
+        "RootSteps": 32,
+        "SurfaceEvaluations": 34166
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "BandParts": 3087,
+        "CandidatePairs": 25,
+        "Classifications": 240,
+        "CurveEvaluations": 440640,
+        "CurveSurfaceIntersections": 64,
+        "FaceIntersections": 8,
+        "Fits": 16,
+        "IsolationParts": 8229,
+        "LeafCopies": 18,
+        "MarchingSteps": 615,
+        "MatrixRounds": 10902,
+        "NewtonSolves": 46384,
+        "NewtonSteps": 54435,
+        "NotConverged": 245,
+        "Projections": 151428,
+        "QuadratureIntervals": 24,
+        "RootSteps": 74977,
+        "SubdivisionPairs": 68704,
+        "SurfaceEvaluations": 742968,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A sketch with a region between arcs closer than the chord of its mesh: their polygons crossed."

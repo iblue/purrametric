@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, VertexId, World};
+use pm_topology::{BodyId, BodyKind, EdgeId, FaceId, World};
 
 use crate::product::sheet_bodies;
 
@@ -27,15 +27,8 @@ pub(crate) fn delete_faces(world: &mut World, faces: &[FaceId]) -> Vec<BodyId> {
     for &face in faces {
         world.remove_face(face);
     }
-    let mut boundary = BTreeSet::<VertexId>::new();
     for edge in kept {
         world.edge_mut(edge).set_smooth(false);
-        boundary.extend(world.edge(edge).vertices().map(|v| v.id()));
-    }
-    // Two gaps can meet only at a Vertex. Each surviving fan needs its own boundary corner,
-    // even when its Faces are still connected to the other fan elsewhere on the sheet.
-    for vertex in boundary {
-        world.separate_fans(vertex);
     }
     let mut remaining = Vec::new();
     for body in bodies {
@@ -44,6 +37,7 @@ pub(crate) fn delete_faces(world: &mut World, faces: &[FaceId]) -> Vec<BodyId> {
             continue;
         }
         world.body_mut(body).set_kind(BodyKind::Sheet);
+        // Two gaps can meet only at a Vertex, where each surviving fan gets a boundary corner of its own.
         remaining.extend(sheet_bodies(world, body));
     }
     remaining

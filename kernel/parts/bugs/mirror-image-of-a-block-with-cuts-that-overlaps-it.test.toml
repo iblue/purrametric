@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A block with four cuts, a boss, a hole and a round, united with its mirror image: a piece of an edge on an edge had no counterpart. The union is not resolved, which is told."
+
+[fails]
+feature = "Mirror 2"
+error = "Operation.Boolean.Unresolved"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 61
+edges = 151
+vertices = 92
+genus = 0
+volume = 176288.49163277957
+area = 25506.2030062988
+centroid = [1.3802688639235305, -0.19052214373939028, 15.3548821896529]

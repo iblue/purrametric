@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A hollow box with two ribs, rounded and cut, hollowed outwards by 4. Two surfaces of the offset were intersected beyond the region both are defined in."
+
+[fails]
+feature = "Hollow 2"
+error = "Operation.Offset.SurfaceEnds"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 96
+edges = 225
+vertices = 130
+genus = 1
+volume = 33061.047646707055
+area = 27082.999492070277
+centroid = [-0.5792162081541472, 0.4861546967068197, 13.952921005409317]

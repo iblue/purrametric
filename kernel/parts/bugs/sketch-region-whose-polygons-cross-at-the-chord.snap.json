@@ -1,0 +1,28 @@
+{
+  "test": "bugs/sketch-region-whose-polygons-cross-at-the-chord",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 15
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 138
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 154,
+        "Projections": 9
+      }
+    }
+  ]
+}

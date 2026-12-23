@@ -3707,11 +3707,12 @@ impl SurfaceEval for BlendSurface {
     /// (S_u × S_v) / |S_u × S_v| from the derivatives with the placement, which keeps the orientation of a mirror
     /// (see the procedural types of the geometry).
     fn normal(&self, u: f64, v: f64) -> Vec3 {
-        let d = self.derivatives(u, v, 1);
-        d.at(1, 0)
-            .cross(d.at(0, 1))
-            .normalized()
+        self.normal_off_folds(u, v)
             .expect("a blend surface is regular in its domain: the circle moves along its axis")
+    }
+
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
+        self.derivatives(u, v, 1).normal()
     }
 
     /// |S_u × S_v|, with the sign of its side of the radius of the cross section at (u, v), in the space of the

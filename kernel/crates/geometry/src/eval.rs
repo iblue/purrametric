@@ -251,7 +251,20 @@ pub trait SurfaceEval {
     }
 
     /// The unit normal in the direction S_u × S_v; at a pole the limit.
+    ///
+    /// # Preconditions
+    /// The surface is regular at (u, v) or has a pole there: it does not fold there ([`crate::Surface::can_fold`]).
     fn normal(&self, u: f64, v: f64) -> Vec3;
+
+    /// [`SurfaceEval::normal`] where the surface has one; empty on a fold ([`crate::Surface::can_fold`]), where S_u ×
+    /// S_v vanishes off a pole and turns over. For whoever asks at a place that nobody has shown to be regular, such as
+    /// the first guess of a search.
+    ///
+    /// # Cost
+    /// That of [`SurfaceEval::normal`].
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
+        Some(self.normal(u, v))
+    }
 
     /// The area of the surface per area of the parameter plane at (u, v): |S_u × S_v| where the surface is regular. A
     /// type that continues beyond a fold (a [`crate::BlendSurface`]) continues the density smoothly there, negative

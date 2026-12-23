@@ -1,0 +1,13 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A loft with a boss, a cut and a channel swept through it, an edge chamfered by 0.3. The bound of a derivative was not a number."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 18
+edges = 45
+vertices = 29
+genus = 1
+volume = 97430.32282974033
+area = 13038.388739269216
+centroid = [1.090386443542262, 0.0037436702112246577, 30.707764301187932]

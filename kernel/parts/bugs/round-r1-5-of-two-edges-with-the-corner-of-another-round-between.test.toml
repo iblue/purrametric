@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Two edges of a turned union rounded r = 1.5. A curve of one round on an edge ran over the place where the other round ends, where the edge is split."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unsupported.Overflow"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 21
+edges = 53
+vertices = 34
+genus = 0
+volume = 76710.49174774287
+area = 15011.220936279076
+centroid = [1.1390220431614964, 0.00000000000000007265473847071127, 10.907279829371028]

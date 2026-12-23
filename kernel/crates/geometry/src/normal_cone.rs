@@ -94,24 +94,27 @@ impl NormalCone {
         ) != Ordering::Less
     }
 
-    /// True if the half angle is below a right angle: a direction across the axis is across every direction of the
-    /// cone, e.g. the reference of a frame carried along a curve whose tangents the cone holds. A tie is not below.
+    /// True if the half angle is at most `half_angle`: with `half_angle` below a right angle, a direction across the
+    /// axis leans on no direction of the cone by more than it. A tie holds, the growth of the cone by the angular
+    /// resolution being its tolerance.
+    ///
+    /// # Cost
+    /// O(1).
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::NormalCone;
     /// use pm_numerics::Vec3;
     ///
-    /// assert!(NormalCone::new(Vec3::Z, 1.5).is_narrower_than_right_angle());
-    /// assert!(!NormalCone::new(Vec3::Z, std::f64::consts::FRAC_PI_2).is_narrower_than_right_angle());
+    /// assert!(NormalCone::new(Vec3::Z, 1.2).is_within(1.4));
+    /// assert!(!NormalCone::new(Vec3::Z, 1.5).is_within(1.4));
     /// ```
-    pub fn is_narrower_than_right_angle(&self) -> bool {
+    pub fn is_within(&self, half_angle: f64) -> bool {
         compare_exact(
             self.half_angle,
-            FRAC_PI_2,
-            "a half angle grown by the angular resolution against a right angle: the growth is the tolerance, and a \
-             tie is not below",
-        ) == Ordering::Less
+            half_angle,
+            "a half angle grown by the angular resolution against a bound of it: the growth is the tolerance",
+        ) != Ordering::Greater
     }
 
     /// True if the unit vector `direction` lies in the cone (on its boundary included).
@@ -460,11 +463,12 @@ mod tests {
     }
 
     #[test]
-    fn narrower_than_a_right_angle_below_it_only() {
-        assert!(NormalCone::new(Vec3::Z, 0.0).is_narrower_than_right_angle());
-        assert!(NormalCone::new(Vec3::Z, FRAC_PI_2 - 1e-9).is_narrower_than_right_angle());
-        assert!(!NormalCone::new(Vec3::Z, FRAC_PI_2).is_narrower_than_right_angle());
-        assert!(!NormalCone::all().is_narrower_than_right_angle());
+    fn a_cone_is_within_a_half_angle_up_to_a_tie() {
+        assert!(NormalCone::new(Vec3::Z, 0.0).is_within(FRAC_PI_2));
+        assert!(NormalCone::new(Vec3::Z, FRAC_PI_2 - 1e-9).is_within(FRAC_PI_2));
+        assert!(NormalCone::new(Vec3::Z, FRAC_PI_2).is_within(FRAC_PI_2), "a tie holds");
+        assert!(!NormalCone::new(Vec3::Z, FRAC_PI_2 + 1e-9).is_within(FRAC_PI_2));
+        assert!(!NormalCone::all().is_within(FRAC_PI_2));
     }
 
     #[test]

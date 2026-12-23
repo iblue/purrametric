@@ -31,18 +31,18 @@ use pm_analysis::prelude::*;
 use pm_face_algorithms::Cusp;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, CurveEval, PCurve};
+use pm_geometry::{CurveEval, PCurve};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, classify, compare_exact, compare_with_tolerance,
+    ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Vec3, classify, compare_exact, compare_with_tolerance,
     exceeds_local_tolerance, larger_tolerance, largest_tolerance,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneRef, VertexId, World};
 use pm_trace::{Module, Span, Trace};
 
+use crate::align::align_loops;
 use crate::arrangement::stamp::{EdgePair, Stamped};
 use crate::arrangement::{ArrangementError, inconsistent};
-use crate::imprint::align_loops;
 
 /// What joining leaves for the checks of the operation.
 ///
@@ -429,43 +429,58 @@ pub(crate) fn remove_slits_among(world: &mut World, edges: impl IntoIterator<Ite
     left
 }
 
+/// A place where an edge or a vertex deviates from its faces by more than a stored tolerance may hold
+/// ([`pm_numerics::MAX_LOCAL_TOL`]), found by [`seal_tolerances`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Unsealed {
+    /// The vertex, or the start of the edge.
+    pub(crate) position: Vec3,
+    /// The deviation there, in mm.
+    pub(crate) deviation: f64,
+}
+
+impl From<Unsealed> for ArrangementError {
+    fn from(at: Unsealed) -> ArrangementError {
+        ArrangementError::ToleranceExceeded(at.position, at.deviation)
+    }
+}
+
 /// Grows the tolerances of the edges `edges` an operation touched (what stamping and joining created or changed,
 /// [`Stamped::touched`], gathered over its steps) and of their vertices to what the finished topology deviates: the
-/// last step of every operation on the arrangement, after the joins and its own changes of the topology. The groups of points and the sections know the places they joined; the ends of the curves on their faces
-/// are known only once the pieces stand, with a period chosen, and may lie farther: three cylinders that meet in one
-/// point, or rounding beyond the measured deviation of a section.
+/// last step of every operation on the arrangement and of a blend, after the joins and its own changes of the topology.
+/// The groups of points and the sections know the places they joined; the ends of the curves on their faces are known
+/// only once the pieces stand, with a period chosen, and may lie farther: three cylinders that meet in one point,
+/// rounding beyond the measured deviation of a section, or two points of a group, each within the linear resolution of
+/// the vertex, that lie on either side of it.
 ///
-/// Only edges with a local tolerance are measured along: it was set to a measured value and has no margin against a
-/// rounding, while an edge at the floor of the tolerances has it. The vertices of curves that are not analytic are
-/// measured at the ends of the curves there. The measure is that of the full check, so a result the check would refuse
-/// by a rounding or by the end of a curve carries its real tolerance.
+/// Every vertex is measured, and every edge but an analytic one ([`Curve::is_analytic`]) at the floor of the
+/// tolerances, whose deviation is a rounding, far below the floor. A local tolerance was set to a measured value, and
+/// the deviation of a curve found by iterating is known from samples only: neither has a margin against the samples of
+/// the piece the edge became. The measure is that of the full check, so a result the check would refuse by a rounding
+/// or by the end of a curve carries its real tolerance.
 ///
 /// # Errors
-/// [`ArrangementError::ToleranceExceeded`] where a deviation lies above [`pm_numerics::MAX_LOCAL_TOL`].
+/// [`Unsealed`] where a deviation lies above [`pm_numerics::MAX_LOCAL_TOL`].
 ///
 /// # Cost
-/// A few evaluations per lane of an edge with a local tolerance, and one per lane at each vertex of another curve.
-pub(crate) fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(), ArrangementError> {
+/// A few evaluations per lane of a measured edge, and one per lane at each of the vertices.
+pub(crate) fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(), Unsealed> {
     let mut vertices = BTreeSet::new();
     for &e in edges {
         let edge = world.edge(e);
-        // The ends of an analytic curve are the vertices it was split at; those of another curve are found by
-        // iterating.
-        if !matches!(edge.curve(), Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_)) {
-            vertices.extend(edge.vertices().map(|v| v.id()));
-        }
-        if compare_exact(
+        vertices.extend(edge.vertices().map(|v| v.id()));
+        let at_the_floor = compare_exact(
             edge.tolerance(),
             LINEAR_RESOLUTION,
             "a stored tolerance against the floor of the tolerances, which is a stored value too",
-        ) != Ordering::Greater
-        {
+        ) != Ordering::Greater;
+        if at_the_floor && edge.curve().is_analytic() {
             continue;
         }
         let deviation = edge.deviation();
         let position = edge.curve().eval(edge.t0());
         if exceeds_local_tolerance(deviation) {
-            return Err(ArrangementError::ToleranceExceeded(position, deviation));
+            return Err(Unsealed { position, deviation });
         }
         let off = compare_exact(
             deviation,
@@ -480,7 +495,10 @@ pub(crate) fn seal_tolerances(world: &mut World, edges: &[EdgeId]) -> Result<(),
         let vertex = world.vertex(v);
         let deviation = vertex.deviation();
         if exceeds_local_tolerance(deviation) {
-            return Err(ArrangementError::ToleranceExceeded(vertex.point(), deviation));
+            return Err(Unsealed {
+                position: vertex.point(),
+                deviation,
+            });
         }
         world.vertex_mut(v).raise_tol(deviation);
     }
@@ -494,7 +512,7 @@ mod tests {
 
     use pm_face_algorithms::Containment3;
     use pm_geometry::{Curve, Frame, Surface};
-    use pm_numerics::{Transform, Vec3};
+    use pm_numerics::Transform;
     use pm_topology::{BodyId, BodyKind, CheckScope, ShellId};
 
     use super::*;
@@ -1185,22 +1203,32 @@ mod tests {
     }
 
     #[test]
-    fn sealing_grows_a_measured_tolerance_to_what_the_edge_deviates() {
-        // Measured (above the floor of the tolerances), the tolerance grows to the deviation; at the floor the edge
-        // has the margin of the floor and is not measured; beyond the bound of the model the operation fails.
+    fn sealing_grows_the_tolerance_to_what_the_edge_deviates() {
+        // From a local tolerance and, for a curve that is not analytic, from the floor of the tolerances alike. An
+        // analytic edge at the floor is not measured, only its vertices. Beyond the bound of the model the operation
+        // fails.
         let (offset, measured) = (3.0 * LINEAR_RESOLUTION, 2.0 * LINEAR_RESOLUTION);
-        let (mut world, e) = deviating(offset, Some(measured));
-        seal_tolerances(&mut world, &[e]).expect("within the model");
-        let tol = world.edge(e).tolerance();
-        assert!((tol - offset).abs() < 1e-9, "grown to the deviation: {tol}");
+        let sealed = |(mut world, e): (World, EdgeId)| {
+            seal_tolerances(&mut world, &[e]).expect("within the model");
+            let edge = world.edge(e);
+            let of_vertices = edge.vertices().map(|v| v.tolerance()).collect::<Vec<_>>();
+            assert_eq!(of_vertices.len(), 2);
+            assert!(
+                of_vertices.iter().all(|tol| (tol - offset).abs() < 1e-9),
+                "{of_vertices:?}"
+            );
+            edge.tolerance()
+        };
+        assert!((sealed(deviating(offset, Some(measured))) - offset).abs() < 1e-9);
+        assert_eq!(sealed(deviating(offset, None)), LINEAR_RESOLUTION);
         let (mut world, e) = deviating(offset, None);
-        let before = world.edge(e).tolerance();
-        seal_tolerances(&mut world, &[e]).expect("not measured");
-        assert_eq!(world.edge(e).tolerance(), before);
+        let edge = world.edge(e);
+        let ends = [edge.t0(), edge.t1()].map(|t| edge.curve().eval(t));
+        assert_eq!((edge.t0(), edge.t1()), (0.0, 1.0), "the range of a segment of a spline");
+        let spline = pm_geometry::NurbsCurve::bezier(ends.to_vec()).expect("a segment");
+        world.edge_mut(e).set_curve(Curve::Nurbs(std::sync::Arc::new(spline)));
+        assert!((sealed((world, e)) - offset).abs() < 1e-9);
         let (mut world, e) = deviating(2.0 * pm_numerics::MAX_LOCAL_TOL, Some(measured));
-        assert!(matches!(
-            seal_tolerances(&mut world, &[e]),
-            Err(ArrangementError::ToleranceExceeded(..))
-        ));
+        assert!(matches!(seal_tolerances(&mut world, &[e]), Err(Unsealed { .. })));
     }
 }

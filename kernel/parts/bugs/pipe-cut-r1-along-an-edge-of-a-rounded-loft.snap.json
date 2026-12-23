@@ -1,0 +1,133 @@
+{
+  "test": "bugs/pipe-cut-r1-along-an-edge-of-a-rounded-loft",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 5,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 11523.793673391212,
+      "centroid": [
+        0.0,
+        0.0,
+        29.30346008013471
+      ],
+      "min": [
+        -32.00000000000014,
+        -29.000000000000128,
+        -1.3557948166931238e-13
+      ],
+      "max": [
+        32.00000000000014,
+        29.000000000000128,
+        58.60692016026955
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Ellipse 1 Left)›)"
+      ]
+    },
+    {
+      "name": "Loft 1 · Body() ‹PipeCut 1: Piece, Around(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›), Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›))))›",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 5,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 621.6438805670527,
+      "centroid": [
+        -2.5783819523894635e-12,
+        0.0,
+        60.68670394077791
+      ],
+      "min": [
+        -13.941579890712573,
+        -13.900393007874584,
+        60.35811529536919
+      ],
+      "max": [
+        13.941579890707416,
+        13.900393007874584,
+        61.01529258618663
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Loft 1 · Side(Sketch 1 / Ellipse 1, Sketch 2 / Circle 1), Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 160,
+        "Projections": 1,
+        "QuadratureIntervals": 36,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 321,
+        "Classifications": 6,
+        "CurveEvaluations": 8534,
+        "Fits": 1,
+        "LeafCopies": 11,
+        "MatrixRounds": 60,
+        "NewtonSolves": 655,
+        "NewtonSteps": 466,
+        "Projections": 8,
+        "SurfaceEvaluations": 6788
+      }
+    },
+    {
+      "feature": "PipeCut 1",
+      "counters": {
+        "CandidatePairs": 38,
+        "Classifications": 46,
+        "CurveEvaluations": 222479,
+        "CurveSurfaceIntersections": 72,
+        "FaceIntersections": 18,
+        "Fits": 17,
+        "IsolationParts": 614,
+        "LeafCopies": 11,
+        "MarchingSteps": 672,
+        "MatrixRounds": 256,
+        "NewtonSolves": 6930,
+        "NewtonSteps": 7022,
+        "Projections": 2525,
+        "QuadratureIntervals": 512,
+        "RootSteps": 863,
+        "SubdivisionPairs": 13660,
+        "SurfaceEvaluations": 75431,
+        "SurfaceIntersections": 18
+      }
+    }
+  ]
+}

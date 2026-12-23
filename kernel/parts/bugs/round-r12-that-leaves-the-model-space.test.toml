@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 12 beside an older round. The march of the ball ran without end out of the model space."
+
+[fails]
+feature = "Fillet 4"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 0
+volume = 290610.528994406
+area = 27336.863614767222
+centroid = [0.0, 0.0, 29.680186618172243]

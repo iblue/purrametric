@@ -18,8 +18,8 @@ ssi.closed-form | cylinder r=2 x cylinder r=21.59: a closed form applies, 1 bran
 ssi.assemble | 3 branches, points [Junction, Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=2 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-blend.C2 | 8 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 22 points
-blend.C3 | 22 points in 16 groups
+blend.C2 | 8 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(38)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(107)), piece 0 x Face(FaceId(111)), piece 0 x Face(FaceId(111)); 20 points
+blend.C3 | 20 points in 16 groups
 blend.C4 | 2 strips: [FaceId(39), FaceId(121)]
 blend.C5 | rerouted {FaceId(1), FaceId(38), FaceId(107), FaceId(111)}, lost {FaceId(39), FaceId(121)}
 blend.C6 | 5 regions, 1 kept

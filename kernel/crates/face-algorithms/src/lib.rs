@@ -114,7 +114,7 @@ pub const CLASSIFY_MAX_RETRIES: usize = 4;
 /// It decides only whether a crossing is clean; a path that passes within it of a vertex, touches a lane or runs
 /// along one is retried from another reference point. If every coarse path is degenerate, classification retries
 /// with the spatial resolution divided by a Lipschitz bound of the surface, so a large parameter scale cannot hide
-/// a point clear of the boundary in space, and then with the largest gap between two lanes of a loop, so that a sharp
+/// a point clear of the boundary in space, and then with the parameter resolution, so that a sharp
 /// corner cannot hide a point just beyond it. Depends on the linear resolution.
 pub const UV_CROSSING_TOL: f64 = LINEAR_RESOLUTION;
 
@@ -568,8 +568,9 @@ pub trait FaceAlgorithmsFaceRef {
 
     /// As [`FaceAlgorithmsFaceRef::classify`], against the region the planned loops `loops` would bound on the surface
     /// of this face with its facing, instead of its own loops. Used before a face is split: which loops fall into which
-    /// piece. Empty where every path to `uv` is degenerate instead of a bug: the loops an operation plans may not bound
-    /// an area.
+    /// piece. Empty instead of a bug where every path to `uv` is degenerate or the crossings of one are inconsistent,
+    /// as for a planned Face ([`FaceAlgorithmsPlannedFace::try_classify`]): the loops an operation plans may not bound
+    /// an area, or cross one another.
     ///
     /// # Preconditions
     /// The edges of `loops` are created; every loop is a chain whose curves in the parameter plane are aligned.
@@ -578,8 +579,9 @@ pub trait FaceAlgorithmsFaceRef {
     /// As [`FaceAlgorithmsFaceRef::classify`].
     fn try_classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Option<Containment>;
 
-    /// [`FaceAlgorithmsFaceRef::classify`], empty where every path to `uv` is degenerate instead of a bug: for a caller
-    /// that asks of a face whose loops it is rebuilding.
+    /// [`FaceAlgorithmsFaceRef::classify`], empty instead of a bug where every path to `uv` is degenerate or the
+    /// crossings of one are inconsistent: for a caller that asks of a face whose loops it is rebuilding, which may
+    /// cross one another until it is done.
     ///
     /// # Cost
     /// As for [`FaceAlgorithmsFaceRef::classify`].
@@ -590,7 +592,8 @@ pub trait FaceAlgorithmsFaceRef {
     /// without classifying it: true on a surface without periods where the place beyond the box, as far beyond its
     /// upper corner as the box is wide and high, lies outside the region. False where the region reaches beyond its
     /// loops (around a hole, without loops), where the surface has a period, and where the box is unbounded. Empty
-    /// where every path to the place is degenerate: a region without area, whose paths run along its lanes. Used before
+    /// where every path to the place is degenerate (a region without area, whose paths run along its lanes) or the
+    /// crossings of one are inconsistent (loops that cross one another). Used before
     /// a face is split: whether a loop beyond the box of the planned ones falls into the piece they bound is then
     /// decided by that box.
     ///
@@ -601,9 +604,6 @@ pub trait FaceAlgorithmsFaceRef {
     /// # Preconditions
     /// As for [`FaceAlgorithmsFaceRef::try_classify_against`]; `reach` holds the curves of all lanes of `loops`
     /// ([`pm_oriented_geometry::OrientedFaceRef::spec_uv_box`]).
-    ///
-    /// # Errors
-    /// None; a sum of crossings other than 0 and −1 is a bug ([`pm_errors::BugKind::Inconsistent`]).
     ///
     /// # Cost
     /// On a surface without periods one classification without the search for the boundary in space; O(1) otherwise.
@@ -1502,11 +1502,11 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
     }
 
     fn try_classify_against(self, loops: &[LoopSpec], uv: Vec2) -> Option<Containment> {
-        classify::attempt_in(Against::new(self, loops), uv, None)
+        classify::query_in(Against::new(self, loops), uv, None).ok().flatten()
     }
 
     fn try_classify(self, uv: Vec2) -> Option<Containment> {
-        classify::attempt_in(self, uv, None)
+        classify::query_in(self, uv, None).ok().flatten()
     }
 
     fn try_lies_within_against(self, loops: &[LoopSpec], reach: Box2) -> Option<bool> {

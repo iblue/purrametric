@@ -1,0 +1,26 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A rounded body with a hole, cut by a sheet at a distance from it. A shell that faces inwards lay in no outer shell; the cut is not resolved, which is told."
+
+[fails]
+feature = "CutWithSurface 1"
+error = "Operation.Boolean.Unresolved"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 35
+edges = 68
+vertices = 36
+genus = 0
+volume = 152075.52597585242
+area = 19697.16325228958
+centroid = [-0.17385419208223446, -0.03753178295324031, 16.007325419619683]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 4
+edges = 22
+vertices = 16
+genus = 0
+area = 4129.570803862883

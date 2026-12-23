@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "Two prisms, one of them moved, united, two edges rounded r = 1.5. A curve of the sheet was evaluated beyond the data of its spline."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 16
+genus = 0
+volume = 175038.00000000003
+area = 22128.5
+centroid = [0.00000000000000002875322617514797, -0.000000000000000014376613087573984, 14.56930209440236]

@@ -1,0 +1,145 @@
+{
+  "test": "bugs/offset-of-a-turned-side-trimmed-by-a-plane",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 9,
+      "edges": 11,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 149490.99689505814,
+      "area": 18227.81890476862,
+      "centroid": [
+        -1.994021192940576e-15,
+        -1.6403939970050208e-15,
+        16.81257590617464
+      ],
+      "min": [
+        -44.25,
+        -22.5,
+        -22.5
+      ],
+      "max": [
+        44.25,
+        22.5,
+        59.5
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Extrude 1 · Side(Sketch 2 / Circle 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)",
+        "Revolve 1 · Side(Sketch 1 / Line 3)",
+        "Revolve 1 · Side(Sketch 1 / Line 4)",
+        "Revolve 1 · Side(Sketch 1 / Line 5)",
+        "Revolve 1 · Side(Sketch 1 / Line 6)",
+        "Revolve 1 · Side(Sketch 1 / Line 7)",
+        "Revolve 1 · Side(Sketch 1 / Line 8)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 7 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 5,
+      "vertices": 5,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 2168.362561759666,
+      "centroid": [
+        11.249999999999996,
+        0.0,
+        0.0
+      ],
+      "min": [
+        -7.105427357601002e-15,
+        -22.5,
+        -22.5
+      ],
+      "max": [
+        22.5,
+        22.5,
+        22.5
+      ],
+      "faceNames": [
+        "OffsetSurface 7 · Face(Revolve 1 · Side(Sketch 1 / Line 5))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 88
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 403,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 2,
+        "Projections": 4,
+        "SurfaceEvaluations": 400,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 27,
+        "Classifications": 48,
+        "CurveEvaluations": 2701,
+        "CurveSurfaceIntersections": 47,
+        "FaceIntersections": 14,
+        "IsolationParts": 1936,
+        "LeafCopies": 9,
+        "MarchingSteps": 32,
+        "NewtonSolves": 58,
+        "NewtonSteps": 32,
+        "Projections": 651,
+        "RootSteps": 1009,
+        "SubdivisionPairs": 124,
+        "SurfaceEvaluations": 1162,
+        "SurfaceIntersections": 14
+      }
+    },
+    {
+      "feature": "OffsetSurface 7",
+      "counters": {
+        "CurveEvaluations": 854,
+        "Projections": 214,
+        "QuadratureIntervals": 12,
+        "RootSteps": 473,
+        "SurfaceEvaluations": 152
+      }
+    },
+    {
+      "feature": "TrimSurface 1",
+      "counters": {
+        "CandidatePairs": 7,
+        "Classifications": 6,
+        "CurveEvaluations": 618,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 1,
+        "IsolationParts": 18,
+        "LeafCopies": 9,
+        "Projections": 152,
+        "RootSteps": 471,
+        "SurfaceEvaluations": 162,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

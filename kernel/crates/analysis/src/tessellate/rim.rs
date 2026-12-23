@@ -15,10 +15,13 @@
 //! has the (u, v) at which it lies, unrolled.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pm_geometry::{PCurveEval, Surface, SurfaceEval, periods_between};
-use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, compare_exact};
+use pm_numerics::{
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, compare_exact,
+    compare_with_tolerance, largest_exact,
+};
 use pm_oriented_geometry::bounds_from_below;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{FaceRef, LaneRef, VertexId};
@@ -228,14 +231,16 @@ impl<'w> Outline<'w> {
     }
 
     /// The rim with the samples `samples` gives for each lane: the parameters of its edge, ascending along the curve.
+    /// With `matched`, for a face whose lanes have their samples at matching places ([`super::beside`]), two samples
+    /// across from each other within the tolerances of their edges are one point ([`Outline::one_point_per_touch`]).
     ///
     /// # Preconditions
     /// The samples of a lane begin and end with the ends of its edge.
     ///
     /// # Cost
     /// One evaluation of the curve of a lane in the parameter plane per sample; per vertex the places of the lanes
-    /// that begin there.
-    pub(crate) fn rim(&self, samples: impl Fn(LaneRef<'w>) -> Vec<f64>) -> Rim<'w> {
+    /// that begin there; with `matched` that of [`Outline::one_point_per_touch`].
+    pub(crate) fn rim(&self, samples: impl Fn(LaneRef<'w>) -> Vec<f64>, matched: bool) -> Rim<'w> {
         let surface = self.face.surface();
         let (pu, pv) = surface.periods();
         let periods = [pu, pv];
@@ -314,6 +319,9 @@ impl<'w> Outline<'w> {
             });
         }
         self.one_point_per_vertex(&mut chains, &lanes);
+        if matched {
+            self.one_point_per_touch(&mut chains, &lanes);
+        }
         chains.extend(self.rings.iter().cloned());
         Rim { lanes, chains }
     }
@@ -336,8 +344,6 @@ impl<'w> Outline<'w> {
     /// O(lanes · log vertices); one map of the vertices; two evaluations of the surface per further lane at a vertex.
     fn one_point_per_vertex(&self, chains: &mut [Chain], lanes: &[RimLane<'w>]) {
         let surface = self.face.surface();
-        let (pu, pv) = surface.periods();
-        let periods = [pu, pv];
         let mut first: BTreeMap<VertexId, Vec<Vec2>> = BTreeMap::new();
         for lane in lanes {
             // The chain runs the lane from its first sample, the start of its edge if they ascend.
@@ -352,13 +358,7 @@ impl<'w> Outline<'w> {
                 continue;
             };
             let point = &mut chains[lane.chain].points[lane.start];
-            // Where the point lies, its sheets counted in.
-            let mut here = point.uv;
-            for (d, period) in periods.iter().enumerate() {
-                if let (true, Some(p)) = (self.closes[d], *period) {
-                    here = here.with_component(d, here.component(d) + f64::from(point.sheet[d]) * p);
-                }
-            }
+            let here = self.place_of(point);
             let reach = MIN_FEATURE_FACTOR * vertex.tolerance();
             let places = first.entry(vertex.id()).or_default();
             let place = match places.iter().find(|&&place| surface.is_same_place(place, here, reach)) {
@@ -368,20 +368,124 @@ impl<'w> Outline<'w> {
                     here
                 }
             };
-            let mut uv = place;
-            for (d, period) in periods.iter().enumerate() {
-                let Some(p) = *period else {
-                    continue;
-                };
-                let turns = periods_between(place.component(d), here.component(d), p);
-                if self.closes[d] {
-                    point.sheet[d] = turns as i32;
-                } else {
-                    uv = uv.with_component(d, place.component(d) + turns * p);
+            self.move_to(point, place);
+        }
+    }
+
+    /// Gives two samples of different lanes that lie across from each other within the sum of the tolerances of their
+    /// edges the same point, that of the first in the order of the chains: there the curves of the lanes are one, and
+    /// nothing of the face lies between them. Each sample is one with at most one of another lane, the pairs taken from
+    /// the closest on, so that two rows of samples finer than the tolerance pair up and do not all become one point.
+    /// Two places of the face at one point in space ([`SurfaceEval::is_same_place`]) stay two.
+    ///
+    /// # Cost
+    /// One evaluation of the surface per point of the rim, O(points · log points) to find those close together, and two
+    /// evaluations per pair of them.
+    fn one_point_per_touch(&self, chains: &mut [Chain], lanes: &[RimLane<'w>]) {
+        let surface = self.face.surface();
+        /// A point of the rim: its place in space, the lane that begins its side, and where it is in the chains.
+        struct Sampled {
+            at: Vec3,
+            lane: usize,
+            chain: usize,
+            index: usize,
+        }
+        let mut points: Vec<Sampled> = Vec::new();
+        for (c, chain) in chains.iter().enumerate() {
+            for (index, point) in chain.points.iter().enumerate() {
+                if let RimSide::Lane { lane, .. } = point.side {
+                    points.push(Sampled {
+                        at: surface.eval(point.uv.x, point.uv.y),
+                        lane,
+                        chain: c,
+                        index,
+                    });
                 }
             }
-            point.uv = uv;
         }
+        let tolerance = |k: usize| lanes[points[k].lane].lane.edge().tolerance();
+        let widest = largest_exact(
+            lanes.iter().map(|lane| lane.lane.edge().tolerance()),
+            0.0,
+            "tolerances of edges, the largest of which bounds the reach of all; a tie changes nothing",
+        );
+        let order =
+            |a: f64, b: f64| compare_exact(a, b, "coordinates and distances, put in order; ties keep the order");
+        let mut along: Vec<usize> = (0..points.len()).collect();
+        along.sort_by(|&i, &j| order(points[i].at.x, points[j].at.x));
+        let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+        for (k, &i) in along.iter().enumerate() {
+            for &j in &along[k + 1..] {
+                if order(points[j].at.x - points[i].at.x, 2.0 * widest) == Ordering::Greater {
+                    break;
+                }
+                let apart = points[i].at.dist(points[j].at);
+                if points[i].lane != points[j].lane
+                    && compare_with_tolerance(apart, 0.0, tolerance(i) + tolerance(j)) == Comparison::Within
+                {
+                    pairs.push((apart, i.min(j), i.max(j)));
+                }
+            }
+        }
+        pairs.sort_by(|a, b| order(a.0, b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        // Per sample and other lane whether it has its partner there.
+        let mut taken: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut one = DisjointSets::new(points.len());
+        for (_, i, j) in pairs {
+            let (with_j, with_i) = ((i, points[j].lane), (j, points[i].lane));
+            if taken.contains(&with_j) || taken.contains(&with_i) {
+                continue;
+            }
+            let [a, b] = [i, j].map(|k| self.place_of(&chains[points[k].chain].points[points[k].index]));
+            if !surface.is_same_place(a, b, tolerance(i) + tolerance(j)) {
+                continue;
+            }
+            taken.extend([with_j, with_i]);
+            one.union(i, j);
+        }
+        for k in 0..points.len() {
+            let first = one.find(k);
+            if first != k {
+                let place = self.place_of(&chains[points[first].chain].points[points[first].index]);
+                self.move_to(&mut chains[points[k].chain].points[points[k].index], place);
+            }
+        }
+    }
+
+    /// Where `point` lies, its sheets counted in.
+    fn place_of(&self, point: &RimPoint) -> Vec2 {
+        let mut place = point.uv;
+        for (d, period) in self.periods().into_iter().enumerate() {
+            if let (true, Some(p)) = (self.closes[d], period) {
+                place = place.with_component(d, place.component(d) + f64::from(point.sheet[d]) * p);
+            }
+        }
+        place
+    }
+
+    /// Moves `point` to `place`, the same place of the face up to whole periods, on the sheet next to where it lies;
+    /// along a direction in which the face does not close moved by periods next to it.
+    fn move_to(&self, point: &mut RimPoint, place: Vec2) {
+        let here = self.place_of(point);
+        let mut uv = place;
+        for (d, period) in self.periods().into_iter().enumerate() {
+            let Some(p) = period else {
+                continue;
+            };
+            let turns = periods_between(place.component(d), here.component(d), p);
+            if self.closes[d] {
+                point.sheet[d] = turns as i32;
+            } else {
+                uv = uv.with_component(d, place.component(d) + turns * p);
+            }
+        }
+        point.uv = uv;
+    }
+
+    /// The periods of the surface along u and v.
+    fn periods(&self) -> [Option<f64>; 2] {
+        let (pu, pv) = self.face.surface().periods();
+        [pu, pv]
     }
 }
 

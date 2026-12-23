@@ -9,7 +9,6 @@
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
 
-use pm_errors::{Bug, BugKind};
 use pm_expression::NumberKind;
 use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex, LineCrossing, LineCrossingError, Passage};
@@ -22,7 +21,6 @@ use pm_numerics::{
 use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, FaceId, World};
-use pm_trace::Module;
 
 use crate::copies::Creator;
 use crate::error::{FeatureError, HoleMeasure, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -676,7 +674,8 @@ impl HoleFeature {
 /// `instance` along its axis) over `range`, which begins in front of the box of every body of the scope:
 ///
 /// - **At the point**, if it lies in the material of a body of the scope or on its boundary where the axis enters it
-///   or runs along it (the point on the face a sketch lies on, the middle of a half hole on an edge).
+///   or runs along it (the point on the face a sketch lies on, the middle of a half hole on an edge), or so near in
+///   front of the boundary that the entry counts as at it.
 /// - **At the first entry ahead**, if the point lies in front of the material; an undecided crossing before it fails.
 /// - **At the first entry coming from behind**, if the axis meets nothing ahead but material behind the point.
 /// - **At the point**, if the axis meets nothing at all: what the hole reaches with its radius is cut all the same.
@@ -720,14 +719,17 @@ fn part_start(
         Some(crossing) => match crossing.passage {
             Passage::Enter => crossing.t,
             Passage::Undecided => return Err(undecided_start(world, instance, crossing.face)),
-            // The point lies outside every body of the scope, and the range begins in front of all of them: ahead of
-            // the point, as from the start of the range, the line enters before it leaves.
-            Passage::Leave => Bug::raise(
-                BugKind::Inconsistent,
-                Module::Features,
-                vec![world.face(crossing.face).name().clone(), instance.sources[0].clone()],
-                format!("the axis {line:?} leaves a body before it enters one, outside of the point"),
-            ),
+            // The point lies outside every body of the scope, and the range begins in front of all of them, so the line
+            // enters before it leaves: where it leaves first ahead of the point, it entered at the point.
+            Passage::Leave => {
+                assert!(
+                    crossings
+                        .iter()
+                        .any(|c| classify(c.t, MAX_LOCAL_TOL) == Comparison::Within),
+                    "the axis {line:?} leaves a body before it enters one, outside of the point"
+                );
+                0.0
+            }
         },
     };
     Ok((start, back_of(&crossings, start, range.lo())))

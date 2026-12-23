@@ -138,7 +138,8 @@ pub enum BooleanError {
     SeamedRing(EdgeId),
     /// The cuts do not decide the piece of this face: they bound a piece of it without area, a region of it lies
     /// inside the other operand at one seam and outside at another (also at the two sides of a cut that ends inside
-    /// the face, which is a contact only if both sides say the same), or the result leaves the shell open there.
+    /// the face, which is a contact only if both sides say the same), or the result leaves the shell open there or
+    /// touches itself in a point of the face.
     /// What the intersections give for operands that touch within their tolerances
     /// need not be consistent.
     Unresolved(FaceId),
@@ -367,6 +368,18 @@ pub(crate) fn boolean(
         {
             return Err(BooleanError::Unresolved(face));
         }
+        // A shell pinched at a vertex: two parts of the result touch there in a point, e.g. the wall of a bore that
+        // touches a side of the block, and the material has no thickness between them.
+        if let Some(face) = errors.iter().find_map(|e| match e {
+            CheckError::EulerPoincare { shell, .. } => world
+                .shell(*shell)
+                .faces()
+                .find(|f| f.lanes().flat_map(|l| l.edge().vertices()).any(|v| v.fans() > 1))
+                .map(|f| f.id()),
+            _ => None,
+        }) {
+            return Err(BooleanError::Unresolved(face));
+        }
         if !errors.is_empty() {
             Bug::raise(
                 BugKind::Check,
@@ -379,7 +392,7 @@ pub(crate) fn boolean(
             .into_iter()
             .filter(|&e| world.edges().try_get(e).is_some())
             .collect();
-        seal_tolerances(world, &edges)?;
+        seal_tolerances(world, &edges).map_err(ArrangementError::from)?;
         Ok(BooleanResult {
             bodies,
             overlaps,

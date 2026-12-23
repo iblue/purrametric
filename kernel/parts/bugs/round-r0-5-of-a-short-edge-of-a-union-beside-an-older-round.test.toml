@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A round r = 0.5 on a short edge of a union with an older round. The range between the corners at its ends was empty."
+
+[fails]
+feature = "Fillet 2"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 156
+edges = 364
+vertices = 209
+genus = 4
+volume = 134246.8500343298
+area = 27188.27974305186
+centroid = [0.12225899111084504, -0.29515931766261255, 12.840517487406373]

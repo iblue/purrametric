@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A chamfer of 0.75 and 0.3 on an edge a plane cuts at a sharp angle: a foot of the chord falls beyond the edge, where the chamfer has no cross section. Too big for the edge."
+
+[fails]
+feature = "Chamfer 1"
+error = "Operation.Blend.TooBig"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 11
+edges = 24
+vertices = 15
+genus = 0
+volume = 37008.86815204387
+area = 7916.65058374481
+centroid = [-13.033696040660573, -7.8294945970702, 10.419309841607227]

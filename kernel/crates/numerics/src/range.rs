@@ -129,6 +129,24 @@ impl Range {
         Range::new(value, value)
     }
 
+    /// Whether this is the range of every number, [`Range::ALL`]: open at both ends. E.g. how far a motion is defined
+    /// along its path, asked before a period of the path is used.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// assert!(Range::ALL.is_all());
+    /// assert!(!Range::new(0.0, f64::INFINITY).is_all());
+    /// ```
+    #[inline]
+    pub fn is_all(self) -> bool {
+        self == Range::ALL
+    }
+
     /// The range between `a` and `b`, given in either order.
     ///
     /// # Preconditions
@@ -1088,6 +1106,20 @@ fn no_range(lo: f64, hi: f64) -> ! {
 mod tests {
     use super::*;
     use crate::bound::product_outward;
+
+    #[test]
+    fn only_the_range_open_at_both_ends_is_the_range_of_every_number() {
+        assert!(Range::ALL.is_all());
+        assert!(Range::new(f64::NEG_INFINITY, f64::INFINITY).is_all());
+        for part in [
+            Range::new(f64::NEG_INFINITY, 0.0),
+            Range::new(0.0, f64::INFINITY),
+            Range::new(f64::MIN, f64::MAX),
+            Range::point(0.0),
+        ] {
+            assert!(!part.is_all(), "{part:?}");
+        }
+    }
 
     /// The signs of the numbers of a range, for the reference of [`Range::times`].
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -56,6 +56,13 @@ use crate::pieces::{Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, hermite_poin
 /// along D + ℓ/2 · E) and an earlier fold where the end is concave. Depends on the parametrization, not on the size.
 pub const EXTENSION_TRANSITION_SPANS: f64 = 1.0;
 
+/// The share of the speed at the end of an open curve down to which its extension counts as regular; where it has
+/// become slower the extension folds, and the domain ends before. The derivative there is the difference of two vectors
+/// as long as that at the end, whose rounding (about 10⁻¹⁶ of them) turns it by the inverse of this share: a tangent,
+/// or the normal of a surface over the curve, still has a direction to about 10⁻¹⁰. A smaller share leaves less of the
+/// direction, a larger one ends the domain farther from the fold.
+const EXTENSION_LEAST_SPEED: f64 = 1e-6;
+
 /// The degree of the polynomial that the extension is over its transition: φ is a cubic there.
 pub(crate) const TRANSITION_DEGREE: usize = 3;
 
@@ -173,31 +180,34 @@ pub(crate) struct Extension<P> {
     pub(crate) bend: P,
     /// ℓ: the length of the transition in s.
     pub(crate) length: f64,
-    /// The s up to which the extension is surely regular.
+    /// The s up to which the extension is surely regular, also at this s itself.
     pub(crate) reach: f64,
 }
 
 impl<P: InnerProductSpace> Extension<P> {
-    /// The extension with the data B, D, E at an end whose last knot interval has the width `width`. Regular while
-    /// its derivative D + φ′(s) · E does not vanish: with φ′ growing from 0 to ℓ/2, (D + φ′ · E) · D = |D|² + φ′ · (E ·
-    /// D) stays positive for every s if |D|² + ℓ/2 · min(E · D, 0) > 0, and otherwise up to φ′(s) = |D|² / (−E · D),
-    /// at s = ℓ · (1 − √(1 − 2φ′/ℓ)).
+    /// The extension with the data B, D, E at an end whose last knot interval has the width `width`. Regular while the
+    /// part of its derivative D + φ′(s) · E along D is longer than the share m of |D| ([`EXTENSION_LEAST_SPEED`]): with
+    /// φ′ growing from 0 to ℓ/2, (D + φ′ · E) · D = |D|² + φ′ · (E · D) stays above m · |D|² for every s if (1 − m) ·
+    /// |D|² + ℓ/2 · min(E · D, 0) > 0, and otherwise up to φ′(s) = (1 − m) · |D|² / (−E · D), at s = ℓ · (1 − √(1 −
+    /// 2φ′/ℓ)). So the extension has a direction at its reach as well.
     pub(crate) fn new(base: P, outward: P, bend: P, width: f64) -> Extension<P> {
         let length = EXTENSION_TRANSITION_SPANS * width;
         let (dd, ed) = (outward.dot(outward), bend.dot(outward));
         let decrease = smaller_exact(ed, 0.0, "a dot product and 0, the smaller of which bounds the decrease");
-        // The bound is the speed at s = ℓ along D times |D|: relative to |D|² the sine of an angle in length ratios. At
-        // 0 the derivative vanishes from s = ℓ on, and the reach below is ℓ there, continuous with every negative
-        // bound; within the angular resolution the speed has vanished as well, and the reach stays ℓ instead of jumping
-        // to no end at all for the rounding of a bound just above 0.
-        let regular = match classify(dd + length / 2.0 * decrease, ANGULAR_RESOLUTION * dd) {
+        // What the speed along D times |D| may lose before the extension folds.
+        let spare = (1.0 - EXTENSION_LEAST_SPEED) * dd;
+        // The bound is what is left of it at s = ℓ: relative to |D|² the sine of an angle in length ratios. At 0 the
+        // speed is lost from s = ℓ on, and the reach below is ℓ there, continuous with every negative bound; within the
+        // angular resolution it is lost as well, and the reach stays ℓ instead of jumping to no end at all for the
+        // rounding of a bound just above 0.
+        let regular = match classify(spare + length / 2.0 * decrease, ANGULAR_RESOLUTION * dd) {
             Comparison::Greater => true,
             Comparison::Less | Comparison::Within => false,
         };
         let reach = if regular {
             f64::INFINITY
         } else {
-            let c = dd / -ed;
+            let c = spare / -ed;
             let radicand = larger_exact(
                 1.0 - 2.0 * c / length,
                 0.0,
@@ -3320,11 +3330,16 @@ mod tests {
         let d = c.domain(0.0, 10.0);
         assert_eq!(d.end, Some(DomainLimit::Folds));
         let fold = d.range.expect("the curve lies in the request").hi();
-        // |D|² = 0.09 = φ′ · 1.62 at φ′ = 1/18, so s = 1 − √(1 − 1/9).
-        let s = 1.0 - sqrt(1.0 - 1.0 / 9.0);
+        // |D|² = 0.09 = φ′ · 1.62 at φ′ = 1/18, where the speed is 0, so all but the least share of it is lost at s = 1
+        // − √(1 − (1 − m)/9).
+        let s = 1.0 - sqrt(1.0 - (1.0 - EXTENSION_LEAST_SPEED) / 9.0);
         assert!((fold - 1.0 - s).abs() < 1e-14, "within the transition, got {fold}");
-        let tangent = c.curve_derivatives(fold - 1e-9, 1).at(1);
-        assert!(tangent.length() > 0.0);
+        // The curve still has its direction at the end of the domain, at that share of the speed 0.3.
+        let tangent = c.curve_derivatives(fold, 1).at(1);
+        assert!(
+            tangent.dist(Vec3::X * (0.3 * EXTENSION_LEAST_SPEED)) < 1e-14,
+            "{tangent:?}"
+        );
         // A request that ends a rounding before the fold reaches it; one that ends farther before does not.
         let near = c.domain(0.0, fold - 0.5 * parameter_resolution_at(fold));
         assert_eq!(near.end, Some(DomainLimit::Folds));

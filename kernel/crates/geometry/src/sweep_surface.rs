@@ -37,7 +37,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Antiderivative, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, LowerBound,
     MODEL_SPACING, Mat3, PARAMETER_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, atan2, binomial, clamp_exact,
     classify, compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact,
-    largest_exact, sin_cos, smaller_exact, sqrt, total_order_key,
+    largest_exact, residual_rounding_at, sin_cos, smaller_exact, sqrt, total_order_key,
 };
 
 use crate::approximation::{HigherDerivativeBounds, bounds_over_halves};
@@ -46,7 +46,7 @@ use crate::circle::Circle;
 use crate::curve::{Curve, CurvePlane};
 use crate::cylinder::Cylinder;
 use crate::derivatives::{FOURTH_DERIVATIVES, MAX_DERIVATIVE_ORDER, NEXT_DERIVATIVE_ORDER, SurfaceDerivatives};
-use crate::domain::{Domain, ParameterAxis, SurfaceSide};
+use crate::domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval};
 use crate::frame::Frame;
 use crate::line::Line;
@@ -110,6 +110,23 @@ pub enum PlaneCrossing {
 /// the angular resolution of its exact place. Depends on [`ANGULAR_RESOLUTION`].
 const SWEEP_TURN_TARGET: f64 = ANGULAR_RESOLUTION / 10.0;
 
+/// The widest half angle of the cone of the tangents of a spine across whose axis a direction is a reference for a
+/// rotation-minimizing frame ([`SweepMotion::has_reference`]): 85°. The frame by the direction turns about T by up to
+/// the cotangent of the angle left between it and a tangent, here 5°, times the turn of the tangent, about 11 times: ψ
+/// stays a smooth function of the length whose integral converges in few pieces. Up to the right angle that turn grows
+/// without bound. Depends on nothing else.
+const REFERENCE_CONE: f64 = 17.0 / 36.0 * PI;
+
+/// How far beyond its range, in lengths of the range, a rotation-minimizing frame is kept at most
+/// ([`SweepMotion::reach`]): far enough for whoever takes the surface on beyond its ends to cut it with a neighbour.
+/// Depends on nothing else.
+const REFERENCE_REACH: f64 = 8.0;
+
+/// How often [`REFERENCE_REACH`] is halved at most in the search for the part beyond the range over which the direction
+/// keeps its angle: down to a thirty-second of the range, below which the motion ends with its range. Depends on
+/// [`REFERENCE_REACH`].
+const REFERENCE_HALVINGS: i32 = 8;
+
 /// The most halvings in v of a region whose bounds of the derivatives of a sweep surface, from interval arithmetic on
 /// the angular velocity of its frame, are unbounded or, for the first ones, lie far above the derivative
 /// ([`SurfaceEval::higher_derivative_bounds`], [`SurfaceEval::derivative_bounds`]): over a
@@ -169,14 +186,15 @@ pub struct SweepSurface {
 /// Invariant: `direction` is a unit vector, and no tangent of the spine is parallel to it (|d × T| > 0 over the domain
 /// of the spine); `binormal` is [`Binormal::Fixed`] only where the spine lies in a plane across `direction`
 /// ([`Binormal::of`]), [`Binormal::Minimizing`] only along a spine in no plane, `direction` across the axis of its
-/// tangent cone over the range it is used on, narrower than a right angle; the spine has a tangent everywhere in its
-/// domain and its fourth and fifth derivatives in closed form ([`Curve::has_higher_derivatives`]: a line, a circle,
-/// an ellipse, a NURBS curve, a helix), which the third and fourth derivatives of a surface need;
-/// `Twist::Turns` only with a closed spine. Established by [`SweepMotion::new`], the tangents not parallel to the
-/// direction by its caller, and by [`SweepMotion::minimizing`].
+/// tangent cone over the range it is used on ([`SweepMotion::has_reference`]), and parallel to no tangent over `reach`,
+/// which holds that range and is everything for every other frame; the spine has a tangent everywhere in its domain and
+/// its fourth and fifth derivatives in closed form ([`Curve::has_higher_derivatives`]: a line, a circle, an ellipse, a
+/// NURBS curve, a helix), which the third and fourth derivatives of a surface need; `Twist::Turns` only with a closed
+/// spine. Established by [`SweepMotion::new`], the tangents not parallel to the direction by its caller, and by
+/// [`SweepMotion::minimizing`].
 ///
 /// # Cost
-/// The spine and 48 bytes; per span of a spine without a closed arc length an entry of 16 bytes and its arc length as
+/// The spine and 64 bytes; per span of a spine without a closed arc length an entry of 16 bytes and its arc length as
 /// polynomials, 160 bytes each, once evaluated there; for a rotation-minimizing frame as much again for ψ; per bounded
 /// span asked for its spans in v the boundaries inside it, 8 bytes each. A place on it costs the derivatives of the
 /// spine one order higher than asked and its arc length: O(1) on a line and a circle, a lookup and a polynomial on an
@@ -188,6 +206,8 @@ pub struct SweepMotion {
     binormal: Binormal,
     at: f64,
     twist: Twist,
+    /// The range of v over which `direction` is a reference for the frame ([`SweepMotion::reach`]).
+    reach: Range,
     /// The arc length of the spine from `at`, where it has no closed form.
     length: SpineIntegral,
     /// The turn ψ of a rotation-minimizing frame against the frame by its reference direction, from `at`.
@@ -239,6 +259,10 @@ trait AlongSpine {
     fn between(&self, from: f64, to: f64) -> f64;
     /// The absolute target to which the polynomials of the integral over the span [lo, hi] hold it.
     fn target(&self, lo: f64, hi: f64) -> f64;
+    /// The part of the spine over which the function is integrated; everything unless it says otherwise.
+    fn reach(&self) -> Range {
+        Range::ALL
+    }
 }
 
 /// The speed of the spine, |P′|: its arc length.
@@ -304,9 +328,26 @@ impl AlongSpine for Spin<'_> {
         }
     }
 
-    /// [`SWEEP_TURN_TARGET`].
-    fn target(&self, _lo: f64, _hi: f64) -> f64 {
-        SWEEP_TURN_TARGET
+    /// [`SWEEP_TURN_TARGET`], at least the angle the rounding of the coordinates ([`residual_rounding_at`]) stands for
+    /// over the chord: over a span of a spline a ten-thousandth of a millimetre long the tangents are known no better,
+    /// and no quadrature of their turn meets a finer target.
+    fn target(&self, lo: f64, hi: f64) -> f64 {
+        let (from, to) = (self.0.spine.eval(lo), self.0.spine.eval(hi));
+        let known = residual_rounding_at(from.length()) / from.dist(to);
+        if known.is_finite() {
+            larger_exact(
+                SWEEP_TURN_TARGET,
+                known,
+                "a target and its floor, the larger of which the integral meets; a tie changes nothing",
+            )
+        } else {
+            SWEEP_TURN_TARGET
+        }
+    }
+
+    /// [`SweepMotion::reach`]: beyond it a tangent may be parallel to the direction, where the rate has no bound.
+    fn reach(&self) -> Range {
+        self.0.reach
     }
 }
 
@@ -383,6 +424,11 @@ impl PartialEq for SweepMotion {
                 "the stored directions of two definitions, the same values or not",
             )
             && self.at.to_bits() == o.at.to_bits()
+            && equal_exact(
+                &self.reach.ends(),
+                &o.reach.ends(),
+                "the stored reaches of two definitions, the same values or not",
+            )
             && equal_exact(
                 &self.twist,
                 &o.twist,
@@ -1251,13 +1297,16 @@ impl SweepSurface {
 
     /// The box `b` cut at the ends beyond which the surface is not evaluated ([`crate::Surface::held_at_ends`]): in u
     /// where the profile is not ([`CurveEval::held_range`]), in v where the spine is not (e.g. the data of an
-    /// intersection); a closed spine repeats itself and holds nothing.
+    /// intersection; a closed spine repeats itself and holds nothing) and where the frame of the motion has no
+    /// reference ([`SweepMotion::reach`]): towards a tangent along the reference direction the turn of a
+    /// rotation-minimizing frame against it grows without bound.
     ///
     /// # Cost
     /// O(1).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         b.intersection(&ParameterAxis::U.held_band(self.profile.held_range()))
             .intersection(&ParameterAxis::V.held_band(self.motion.spine.held_range()))
+            .intersection(&ParameterAxis::V.held_band(Some(self.motion.reach)))
     }
 }
 
@@ -1296,7 +1345,7 @@ impl SweepMotion {
     pub fn new(spine: Curve, direction: Vec3, at: f64, twist: Twist) -> SweepMotion {
         SweepMotion::checked(&spine, direction, at, twist);
         let binormal = Binormal::of(&spine, direction, at);
-        SweepMotion::with_binormal(spine, direction, binormal, at, twist)
+        SweepMotion::with_binormal(spine, direction, (binormal, Range::ALL), at, twist)
     }
 
     /// The motion along `spine` from the parameter `at`, twisted by `twist`, with the frame that does not turn about the
@@ -1305,7 +1354,8 @@ impl SweepMotion {
     /// straight spine ([`SweepMotion::new`]), which keeps its closed form. Along any other spine it is the frame by a
     /// reference direction d turned about T by ψ ([`Binormal::Minimizing`]); d is taken across the axis of the tangent
     /// cone of the spine over `range` ([`CurveEval::tangent_cone`]), so that no tangent there is parallel to it; the
-    /// motion does not depend on that choice.
+    /// motion does not depend on that choice. Beyond `range` it goes on as far as d keeps its angle to the tangents
+    /// ([`SweepMotion::reach`]).
     ///
     /// # Parameters
     /// - `spine`: the curve along which the frame moves; its parameter is v.
@@ -1314,11 +1364,12 @@ impl SweepMotion {
     /// - `twist`: how the frame turns about the tangent.
     ///
     /// # Preconditions
-    /// Those of [`SweepMotion::new`] but the direction; a spine in no plane has a tangent cone over `range` narrower than
-    /// a right angle, so that the frame by d stays defined over it.
+    /// Those of [`SweepMotion::new`] but the direction; a spine in no plane has a reference over `range`
+    /// ([`SweepMotion::has_reference`]), so that the frame by d stays defined over it.
     ///
     /// # Cost
-    /// The tangent cone of the spine over the range; ψ, like the arc length, per span on the first evaluation there.
+    /// The tangent cone of the spine over the range and, per side of it, over at most [`REFERENCE_HALVINGS`] + 1 ranges
+    /// beyond it; ψ, like the arc length, per span on the first evaluation there.
     ///
     /// # Examples
     /// ```
@@ -1346,13 +1397,64 @@ impl SweepMotion {
         }
         let cone = spine.tangent_cone(t0, t1);
         assert!(
-            cone.is_narrower_than_right_angle(),
-            "a rotation-minimizing frame takes its reference across a tangent cone narrower than a right angle, got {}",
+            cone.is_within(REFERENCE_CONE),
+            "a rotation-minimizing frame takes its reference across a narrow tangent cone, got the half angle {}",
             cone.half_angle()
         );
         let direction = cone.axis().any_perpendicular();
         SweepMotion::checked(&spine, direction, at, twist);
-        SweepMotion::with_binormal(spine, direction, Binormal::Minimizing, at, twist)
+        let reach = Range::new(
+            SweepMotion::reference_beyond(&spine, direction, t0, t0 - t1),
+            SweepMotion::reference_beyond(&spine, direction, t1, t1 - t0),
+        );
+        SweepMotion::with_binormal(spine, direction, (Binormal::Minimizing, reach), at, twist)
+    }
+
+    /// Whether a rotation-minimizing frame along `spine` has a reference direction over `range`, the precondition of
+    /// [`SweepMotion::minimizing`] for a spine in no plane: the tangents there lie in a cone narrow enough for a
+    /// direction across its axis to keep an angle to all of them ([`REFERENCE_CONE`]). Where it has none, halves of the
+    /// range may.
+    ///
+    /// # Cost
+    /// The tangent cone of the spine over the range.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, SweepMotion};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// assert!(SweepMotion::has_reference(&circle, (0.0, 1.6)));
+    /// assert!(!SweepMotion::has_reference(&circle, (0.0, 3.2)), "half a turn");
+    /// ```
+    pub fn has_reference(spine: &Curve, (t0, t1): (f64, f64)) -> bool {
+        spine.tangent_cone(t0, t1).is_within(REFERENCE_CONE)
+    }
+
+    /// How far beyond `end`, an end of the range of a rotation-minimizing frame, the reference `direction` keeps its
+    /// angle to every tangent of `spine` ([`REFERENCE_CONE`]): the farthest of the places `end` + [`REFERENCE_REACH`] ·
+    /// 2⁻ᵏ · `range`, with `range` the length of the range, signed outwards, that the tangent cone up to it proves;
+    /// `end` itself where it proves none.
+    ///
+    /// # Cost
+    /// The tangent cones over at most [`REFERENCE_HALVINGS`] + 1 ranges.
+    fn reference_beyond(spine: &Curve, direction: Vec3, end: f64, range: f64) -> f64 {
+        (0..=REFERENCE_HALVINGS)
+            .map(|k| end + REFERENCE_REACH * range / f64::from(1_u32 << k))
+            .find(|&to| {
+                let reached = Range::spanning(end, to);
+                let cone = spine.tangent_cone(reached.lo(), reached.hi());
+                // The tangents lean towards the direction by at most the lean of the axis of the cone and its half
+                // angle.
+                let lean = (FRAC_PI_2 - cone.axis().angle(direction)).abs() + cone.half_angle();
+                compare_exact(
+                    lean,
+                    REFERENCE_CONE,
+                    "a bound of the lean of the tangents, grown by the angular resolution with the cone, against the \
+                     largest one a reference allows; a tie keeps the angle",
+                ) != Ordering::Greater
+            })
+            .unwrap_or(end)
     }
 
     /// The motion of [`SweepMotion::new`] with the binormal decided by the caller: by [`Binormal::of`], or as the
@@ -1361,13 +1463,20 @@ impl SweepMotion {
     /// # Preconditions
     /// Those of [`SweepMotion::new`], checked ([`SweepMotion::checked`]) or holding for the motion this is the image of;
     /// `binormal` is [`Binormal::Fixed`] only where the spine lies in a plane across `direction`.
-    fn with_binormal(spine: Curve, direction: Vec3, binormal: Binormal, at: f64, twist: Twist) -> SweepMotion {
+    fn with_binormal(
+        spine: Curve,
+        direction: Vec3,
+        (binormal, reach): (Binormal, Range),
+        at: f64,
+        twist: Twist,
+    ) -> SweepMotion {
         SweepMotion {
             spine,
             direction,
             binormal,
             at,
             twist,
+            reach,
             length: SpineIntegral::new(),
             turn: SpineIntegral::new(),
             divisions: KeyedCache::new(),
@@ -1433,6 +1542,62 @@ impl SweepMotion {
     /// The parameter of the spine where the motion starts.
     pub fn at(&self) -> f64 {
         self.at
+    }
+
+    /// The range of v over which the direction is a reference for the frame: everything for a frame by a direction,
+    /// which no tangent of the spine is parallel to. A rotation-minimizing frame along a spine in no plane has one over
+    /// the range it was made for and beyond it as far as the direction keeps its angle to the tangents
+    /// ([`REFERENCE_CONE`]), at most [`REFERENCE_REACH`] times the range at each end ([`SweepMotion::minimizing`]);
+    /// beyond, the motion is not defined.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Line, SweepMotion, Twist};
+    /// use pm_numerics::{Range, Vec3};
+    ///
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
+    /// assert_eq!(SweepMotion::new(line, Vec3::X, 0.0, Twist::Rate(0.0)).reach(), Range::ALL);
+    /// ```
+    pub fn reach(&self) -> Range {
+        self.reach
+    }
+
+    /// The domain of the motion over [v0, v1]: that of the spine ([`Curve::domain`]) as far as the motion has a
+    /// reference for its frame ([`SweepMotion::reach`]), beyond which it ends with [`DomainLimit::Singular`].
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, neither is NaN.
+    ///
+    /// # Cost
+    /// The domain of the spine.
+    pub(crate) fn domain(&self, v0: f64, v1: f64) -> CurveDomain {
+        let on_spine = self.spine.domain(v0, v1);
+        let Some(spine) = on_spine.range else {
+            return on_spine;
+        };
+        let ends_before = |reached: f64, end: f64| {
+            compare_exact(
+                reached,
+                end,
+                "an end of the reach of the motion against that of the spine within the request, both exact parameters",
+            )
+        };
+        CurveDomain {
+            range: spine.meet_exact(self.reach),
+            start: if ends_before(self.reach.lo(), spine.lo()) == Ordering::Greater {
+                Some(DomainLimit::Singular)
+            } else {
+                on_spine.start
+            },
+            end: if ends_before(self.reach.hi(), spine.hi()) == Ordering::Less {
+                Some(DomainLimit::Singular)
+            } else {
+                on_spine.end
+            },
+        }
     }
 
     /// The twist.
@@ -1525,12 +1690,13 @@ impl SweepMotion {
                 runs,
             },
         };
-        let at = self.at * self.spine.parameter_factor(t);
+        let factor = self.spine.parameter_factor(t);
+        let (lo, hi) = self.reach.ends();
         Some(SweepMotion::with_binormal(
             self.spine.similar(t)?,
             t.apply_direction(self.direction),
-            self.binormal,
-            at,
+            (self.binormal, Range::new(lo * factor, hi * factor)),
+            self.at * factor,
             twist,
         ))
     }
@@ -1661,14 +1827,25 @@ impl SweepMotion {
             .get_or_build(|| self.integral_ahead(kept, self.at + period, f))
     }
 
+    /// The span of the spine that holds `v`, as far as `f` is integrated ([`AlongSpine::reach`]).
+    fn span_within(&self, v: f64, f: &impl AlongSpine) -> (f64, f64) {
+        let (lo, hi) = self.spine.span_at(v);
+        Range::new(lo, hi)
+            .meet_exact(f.reach())
+            .map_or((lo, hi), |part| part.ends())
+    }
+
     /// The signed integral of `f` along the spine from `at` to `v`, kept in `kept`: on a closed spine a whole period is
-    /// the integral over a period ([`SweepMotion::period_of`]); otherwise from the value kept at the boundary of the span
-    /// of v nearest to `at` and that within the span ([`SweepMotion::integral_in_span`]).
+    /// the integral over a period ([`SweepMotion::period_of`]) where `f` is integrated over all of it; otherwise from
+    /// the value kept at the boundary of the span of v nearest to `at` and that within the span
+    /// ([`SweepMotion::integral_in_span`]).
     ///
     /// # Cost
     /// A lookup and a polynomial; on the first ask beyond the spans kept, the integrals over the spans between.
     fn integral_to(&self, kept: &SpineIntegral, v: f64, f: &impl AlongSpine) -> f64 {
-        if let Some(period) = self.spine.period() {
+        if let Some(period) = self.spine.period()
+            && f.reach().is_all()
+        {
             let n = periods_from(v, self.at, period);
             let ahead = self.integral_ahead(kept, v + n * period, f);
             return match compare_exact(n, 0.0, "a whole number of periods, exactly 0 within the first") {
@@ -1688,7 +1865,7 @@ impl SweepMotion {
 
     /// [`SweepMotion::integral_to`] at v ≥ `at`: the integral kept at the start of the span of v plus that within it.
     fn integral_ahead(&self, kept: &SpineIntegral, v: f64, f: &impl AlongSpine) -> f64 {
-        let (lo, hi) = self.spine.span_at(v);
+        let (lo, hi) = self.span_within(v, f);
         if compare_exact(
             lo,
             self.at,
@@ -1716,7 +1893,7 @@ impl SweepMotion {
     /// [`SweepMotion::integral_to`] at v < `at` on an open spine: minus the integral kept from the end of the span of v
     /// to `at`, plus the (negative) integral from that end back to v.
     fn integral_behind(&self, kept: &SpineIntegral, v: f64, f: &impl AlongSpine) -> f64 {
-        let (lo, hi) = self.spine.span_at(v);
+        let (lo, hi) = self.span_within(v, f);
         if compare_exact(
             hi,
             self.at,
@@ -1754,6 +1931,10 @@ impl SweepMotion {
     ) -> f64 {
         if !lo.is_finite() || !hi.is_finite() {
             return f.between(from, to);
+        }
+        // A span that begins where the reach of `f` ends holds nothing of it.
+        if compare_exact(lo, hi, "the ends of the part of a span within the reach of a function") == Ordering::Equal {
+            return 0.0;
         }
         let integral = kept.within.get_or_build(total_order_key(lo), || {
             Arc::new(
@@ -2632,39 +2813,44 @@ impl SurfaceEval for SweepSurface {
     }
 
     fn normal(&self, u: f64, v: f64) -> Vec3 {
-        let d = self.derivatives(u, v, 1);
-        d.at(1, 0)
-            .cross(d.at(0, 1))
-            .normalized()
+        self.normal_off_folds(u, v)
             .expect("a sweep surface is regular where it is used")
     }
 
-    /// (the period of the profile, the period of the spine where the twist closes over it: whole turns or none).
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
+        self.derivatives(u, v, 1).normal()
+    }
+
+    /// (the period of the profile, the period of the spine where the twist closes over it: whole turns or none, and the
+    /// frame by a direction, which returns with the tangent; a rotation-minimizing frame is kept over a part of it).
     fn periods(&self) -> (Option<f64>, Option<f64>) {
         let v = match self.motion.twist {
             Twist::Turns { runs, .. } => self.motion.spine.period().map(|p| p * f64::from(runs)),
-            Twist::Rate(_) if self.motion.untwisted() => self.motion.spine.period(),
+            Twist::Rate(_) if self.motion.untwisted() && self.motion.reach.is_all() => self.motion.spine.period(),
             Twist::Rate(_) => None,
         };
         (self.profile.period(), v)
     }
 
-    /// In u the domain of the profile, in v that of the spine, each with its reasons. An empty request asks nothing.
     /// The range of the profile in u times that of the spine in v ([`Curve::defined_range`]): of a closed profile a
     /// period from its start, of a closed spine one run from the place of the profile ([`SweepSurface::at`]), which a
     /// twist need not close.
     fn defined_region(&self) -> Option<Box2> {
         let profile = self.profile().defined_range(self.profile().period_start());
-        let ((u0, u1), (v0, v1)) = (profile, self.spine().defined_range(self.at()));
+        let (u0, u1) = profile;
+        let (v0, v1) = self.spine().defined_range(self.at());
+        let (v0, v1) = Range::new(v0, v1).meet_exact(self.motion.reach)?.ends();
         Some(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)))
     }
 
+    /// In u the domain of the profile, in v that of the motion ([`SweepMotion::domain`]), each with its reasons. An
+    /// empty request asks nothing.
     fn domain(&self, within: Box2) -> Domain {
         if within.is_empty() {
             return Domain::unlimited(Box2::empty());
         }
         let u = self.profile.domain(within.min.x, within.max.x);
-        let v = self.motion.spine.domain(within.min.y, within.max.y);
+        let v = self.motion.domain(within.min.y, within.max.y);
         let mut limits = [None; 4];
         limits[SurfaceSide::UMin.index()] = u.start;
         limits[SurfaceSide::UMax.index()] = u.end;

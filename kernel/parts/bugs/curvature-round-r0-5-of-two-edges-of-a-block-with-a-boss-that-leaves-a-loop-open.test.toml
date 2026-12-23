@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A boss on a block, two edges rounded with curvature continuity, r = 0.5. A curve of a face was evaluated beyond the data of its spline. The sheet does not close, which is told."
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Unclosed"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 7
+vertices = 3
+genus = 0
+volume = 6082.117808183324
+area = 2055.508684542582
+centroid = [-0.5345448281383822, -0.18183087854068933, 8.212614485752805]

@@ -22,6 +22,7 @@ Every feature asks for the Faces it changed, each against all Faces of its Body.
 | An Edge runs through a Vertex or an Edge it is not joined to | Contact: the two |
 | Two loops of one Face cross at a Vertex of one | Contact: the Vertex on the Edge of the other |
 | Two loops of one Face touch at a point or cross away from the Vertices | Asked elsewhere, Lane against Lane |
+| The Faces around one Vertex form more than one fan, so that the Body hangs together in that point alone | Not manifold. The operation that would make such a Vertex tells it: a blend as `NotManifold`, a Boolean as `Unresolved` where a Shell is pinched. A Vertex the Body had before with more than one fan is no fault of the feature. A sheet is separated there instead: each fan gets a Vertex of its own |
 | An Edge leaves a Vertex along another Edge or a Face that the Vertex bounds too, and stays within the tolerance until the two part | No contact: the stretch belongs to the Vertex |
 | An Edge lies on such an Edge or Face first and then turns off | Contact |
 | An intersection fails, so that nothing tells whether two objects meet | Refused as undecided, with a code of its own |

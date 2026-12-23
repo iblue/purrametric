@@ -1,0 +1,17 @@
+# Proposed from the result of the kernel: check every value against what the part should be.
+description = "A block with a boss hollowed to 3. A run of edges through several vertices that vanish was followed over a single one of them."
+
+[fails]
+feature = "Hollow 1"
+error = "Operation.Offset.EdgeLost"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 46
+vertices = 30
+genus = 0
+volume = 288475.83159730013
+area = 27750.592397867895
+centroid = [0.5522050679462793, -0.000000000789540439596133, 25.00348094431071]

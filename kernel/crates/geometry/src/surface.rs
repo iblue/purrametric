@@ -163,6 +163,10 @@ impl SurfaceEval for Surface {
         each!(self, s => s.normal(u, v))
     }
 
+    fn normal_off_folds(&self, u: f64, v: f64) -> Option<Vec3> {
+        each!(self, s => s.normal_off_folds(u, v))
+    }
+
     fn area_density(&self, u: f64, v: f64) -> f64 {
         each!(self, s => s.area_density(u, v))
     }
@@ -339,6 +343,25 @@ impl Surface {
         (turns(start.x, end.x, pu), turns(start.y, end.y, pv))
     }
 
+    /// True if the whole surface bounds a region of space without any edge: a sphere, a torus of any kind (a spindle
+    /// closes at its poles), a surface periodic in both directions. Only on such a surface a face without loops is
+    /// bounded.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, Sphere, Surface};
+    ///
+    /// assert!(Surface::Sphere(Sphere::new(Frame::WORLD, 2.0)).closes_by_itself());
+    /// // A cylinder goes on without end along its axis.
+    /// assert!(!Surface::Cylinder(Cylinder::new(Frame::WORLD, 2.0)).closes_by_itself());
+    /// ```
+    pub fn closes_by_itself(&self) -> bool {
+        matches!(self, Surface::Sphere(_) | Surface::Torus(_)) || self.is_doubly_periodic()
+    }
+
     /// True if a pole of the surface ([`SurfaceEval::poles`]) contracts its parameter lines along `axis` to a point (the
     /// u lines at the poles of a sphere, at the apex of a cone). How often a closed curve winds along `axis`
     /// ([`Surface::turns_between`]) then says nothing of where it lies on the surface: a curve that passes over the
@@ -411,7 +434,9 @@ impl Surface {
     /// The range `uv` grown on every side by the parameter length that covers `reach` in space there
     /// ([`Surface::parameter_reach`] at the corners of the range), cut to the domain of the surface: e.g. how far a
     /// face that may grow is searched beyond its face. In a periodic direction a grown range that covers the period
-    /// ([`covers_period`], also one rounding short of it, and every range unbounded at a pole) is one whole period.
+    /// ([`covers_period`], also one rounding short of it, and every range unbounded at a pole) is one whole period. A
+    /// direction without a period along which the surface comes back to itself (a loft over arcs, continued around
+    /// their circles) grows by one turn at most ([`crate::LoftSection::one_turn`]), so that no place is searched twice.
     ///
     /// # Preconditions
     /// `uv` is finite; `reach` ≥ 0.
@@ -433,7 +458,36 @@ impl Surface {
         };
         let (u0, u1) = grow(uv.min.x, uv.max.x, step.x, pu);
         let (v0, v1) = grow(uv.min.y, uv.max.y, step.y, pv);
-        self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
+        let own = Range::new(uv.min.x, uv.max.x);
+        let turn = match (pu, self.as_loft()) {
+            (None, Some(loft)) => loft.one_turn(own),
+            _ => Range::ALL,
+        };
+        let u = Range::new(u0, u1).meet_exact(turn).unwrap_or(own);
+        self.domain(Box2::new(Vec2::new(u.lo(), v0), Vec2::new(u.hi(), v1)))
+            .range
+    }
+
+    /// The loft whose sections run along the u of this surface: a loft, the one a guided loft moves, and that of the
+    /// base of an offset surface. Empty for every other surface.
+    ///
+    /// # Cost
+    /// O(1).
+    fn as_loft(&self) -> Option<&LoftSurface> {
+        match self {
+            Surface::Loft(s) => Some(s),
+            Surface::GuidedLoft(s) => Some(s.loft()),
+            Surface::Offset(s) => s.base().as_loft(),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Extrusion(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_) => None,
+        }
     }
 
     /// The width in u and in v of the range the definition of the surface gives, without its continuation: that of the
@@ -1530,7 +1584,8 @@ impl Surface {
     /// The sides of a NURBS surface that are poles, which it does not continue; the ends of the data of a blend surface
     /// in u ([`BlendSurface::data_range`]), beyond which it has no points; and where a surface built on curves reaches
     /// an end beyond which such a curve is not evaluated ([`crate::CurveEval::held_range`], e.g. the data of an
-    /// intersection): an extrusion in u by its profile, a sweep in u by its profile and in v by its spine, a loft in u
+    /// intersection): an extrusion in u by its profile, a sweep in u by its profile and in v by its spine and by the
+    /// reach of the reference of its frame ([`crate::SweepMotion::reach`]), a loft in u
     /// by its sections and a guided loft besides in v by its guides. The analytic surfaces evaluate beyond every end of
     /// a range, as does every surface on curves that do; for them `b` comes back with every bit.
     ///
@@ -4092,6 +4147,22 @@ mod tests {
         );
         assert!(!Surface::Cylinder(Cylinder::new(frame, 2.0)).is_doubly_periodic());
         assert!(!Surface::Plane(Plane::new(frame)).is_doubly_periodic());
+    }
+
+    #[test]
+    fn spheres_and_tori_of_every_kind_close_by_themselves() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        assert!(Surface::Sphere(Sphere::new(frame, 2.0)).closes_by_itself());
+        // A ring, a horn and a spindle torus.
+        for major in [20.0, 2.0, 1.0] {
+            assert!(Surface::Torus(Torus::new(frame, major, 2.0)).closes_by_itself());
+        }
+        for open in [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+        ] {
+            assert!(!open.closes_by_itself());
+        }
     }
 
     #[test]

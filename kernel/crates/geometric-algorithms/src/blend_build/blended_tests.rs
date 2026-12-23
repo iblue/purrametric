@@ -2,7 +2,7 @@
 //! blend that need an exact cross section, and the blends of the operation along edges of every kind.
 
 use pm_geometry::SectionStop;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::*;
@@ -1710,6 +1710,50 @@ fn supports_given_in_the_wrong_order_are_a_bug_of_the_caller() {
 }
 
 #[test]
+fn a_chord_whose_foot_falls_on_the_edge_or_beyond_it_has_no_section() {
+    // On planes whose normals form the angle a the feet of the offsets l and r lie (r − l · cos a) / sin a from the
+    // edge on the left plane and (l − r · cos a) / sin a on the right one.
+    let feet = |a: f64, [l, r]: [f64; 2]| [(r - l * cos(a)) / sin(a), (l - r * cos(a)) / sin(a)];
+    for (a, offsets, has_section) in [
+        // An acute edge of the material, with the centre beyond a plane: both feet lie on the planes.
+        (0.85 * PI, [0.4, -0.3], true),
+        (0.85 * PI, [-0.3, 0.4], true),
+        // The same offsets on the edge of a box: the foot on the left plane or on the right one lies beyond the edge.
+        (FRAC_PI_2, [0.4, -0.3], false),
+        (FRAC_PI_2, [-0.3, 0.4], false),
+        // A flat edge and two centres before both planes: similar offsets have a section, unlike ones have none.
+        (FRAC_PI_4, [0.8, 1.0], true),
+        (FRAC_PI_4, [0.6, 1.0], false),
+        (FRAC_PI_4, [1.0, 0.6], false),
+        // A foot on the edge itself, within the linear resolution.
+        (FRAC_PI_4, [FRAC_1_SQRT_2, 1.0], false),
+    ] {
+        let (left, right, edge) = opened_planes(a);
+        let chord = fold_convex(&left, &right, &edge, offsets);
+        let lengths = feet(a, offsets);
+        if has_section {
+            let chord = chord.expect("both feet lie on their planes");
+            for (side, length) in [SupportSide::Left, SupportSide::Right].into_iter().zip(lengths) {
+                let foot = chord.contact_at(side, 0.0).expect("folded");
+                assert!(
+                    length > 0.0 && (foot.length() - length).abs() < 1e-12,
+                    "{a} {offsets:?} {foot:?}"
+                );
+            }
+        } else {
+            assert!(
+                lengths.iter().any(|&length| length < LINEAR_RESOLUTION),
+                "{a} {offsets:?}"
+            );
+            assert!(
+                matches!(chord, Err(BlendSurfaceError::NoSection(_))),
+                "{a} {offsets:?} {chord:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_section() {
     let radius = 5.0;
     let (mantle, top, rim) = rod(radius);
@@ -2051,14 +2095,15 @@ fn a_centre_beyond_a_support_keeps_the_feet_at_their_lengths_and_the_chord_its_s
 
 #[test]
 fn edge_case_9_different_offsets_keep_the_feet_and_the_chord_on_any_supports() {
-    // At an oblique edge: the centre at the distances 1 and 2.5, the contact points the feet.
-    for a in [0.7, FRAC_PI_2, 2.4] {
+    // At an oblique edge: the centre at two distances, the contact points the feet. At the flat edge the distances are
+    // less unlike, for both feet to lie on their planes.
+    for (a, far) in [(0.7, 1.25), (FRAC_PI_2, 2.5), (2.4, 2.5)] {
         let (left, right, edge) = opened_planes(a);
-        let b = fold_convex(&left, &right, &edge, [1.0, 2.5]).expect("folds");
+        let b = fold_convex(&left, &right, &edge, [1.0, far]).expect("folds");
         assert!(matches!(b.surface, Surface::Plane(_)));
-        check_chord(&b, [&left, &right], [1.0, 2.5], &[0.0, 1.0, 4.0], CHORD_EXACT);
-        let flipped = fold_convex(&left, &right, &edge, [2.5, 1.0]).expect("folds");
-        check_chord(&flipped, [&left, &right], [2.5, 1.0], &[0.0, 3.0], CHORD_EXACT);
+        check_chord(&b, [&left, &right], [1.0, far], &[0.0, 1.0, 4.0], CHORD_EXACT);
+        let flipped = fold_convex(&left, &right, &edge, [far, 1.0]).expect("folds");
+        check_chord(&flipped, [&left, &right], [far, 1.0], &[0.0, 3.0], CHORD_EXACT);
         let (at, other) = (
             b.contact_at(SupportSide::Left, 1.0).expect("folded"),
             flipped.contact_at(SupportSide::Left, 1.0).expect("folded"),
