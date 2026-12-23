@@ -41,6 +41,13 @@ If an end lies in the plane of the sketch (the plane is perpendicular to the cur
 - **The hovered object is the one taken.** With a tool that places something, the view emphasizes what the position snaps to, or the line it runs parallel, perpendicular or tangent to; the status line shows the position taken. Selecting and picking emphasize what lies under the pointer.
 - **In a 3D sketch** an object of the model is its own image. A position that follows an axis through the last point keeps the axis alone where the curve under the pointer lies in front of it or behind it, and both where the axis meets the curve there.
 
+### What the user does with a link
+
+- **What cannot move is not dragged.** An object of the model, what the sketch took from it and the origin are selected by pressing them, but the drag moves nothing and leaves no step in the history. A selection of such objects alone offers no relation, as it holds or not whatever the solver does.
+- **A relation is there once.** What a drop on a target means and what a selection offers leave out a relation of the same kind on the same objects that the sketch has already, also where it names an object of the model that the sketch took in before. So a point slides along its edge any number of times with one relation, and removing it frees the point.
+- **A badge stands where its relation holds:** at every point the relation names; for one that names curves alone, at the end two of them share where it says how they meet there (tangent, perpendicular, collinear, G2, G3), else in the middle of each curve. What cannot move bears no badge beside what can. Badges make way for dimensions and for each other. Each badge selects its relation, and Delete removes it.
+- **A selection offers what the kernel can take.** What an object outside becomes in the sketch decides (`outsideKind`): e.g. a point joins the centre of a circular edge, but a full circle has no middle, and a 3D sketch takes it as a fixed curve, without a centre.
+
 ### Images that fold
 
 **Status:** signed off (2026-12-06), built.
