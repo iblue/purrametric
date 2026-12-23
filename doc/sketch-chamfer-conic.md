@@ -1,4 +1,4 @@
-Status: approved by the maintainer session, to be confirmed by the user; being built.
+Status: approved by the maintainer session, to be confirmed by the user; being built. Built are Sketch Chamfer, the relation Equal distance and the area of a curve with weights; Conic is not.
 
 # Sketch Chamfer and Conic
 

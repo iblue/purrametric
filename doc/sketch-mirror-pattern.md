@@ -1,4 +1,4 @@
-Status: approved by the maintainer session, to be confirmed by the user; being built.
+Status: approved by the maintainer session, to be confirmed by the user; being built. Built are Mirror, the rule of Trim and the rule of deleting; Pattern is not.
 
 # Mirror and Pattern in the sketch
 
