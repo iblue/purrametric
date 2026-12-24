@@ -1,0 +1,15 @@
+description = "The side of an oval plate, 10 mm high, of four arcs that go on into each other, two of radius 12 mm and two of radius 5 mm, is offset by 13 mm behind it. From 12 mm on nothing of the offset is left: past the axis of every arc another place beside it lies nearer to the point above."
+
+# Checked by hand: the solid stays as it was, the rectangle of the four ends of the arcs, 14.4 · 8, and the four segments beside it, times 10.
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.NothingLeft"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+genus = 0
+volume = 1846.5308023255
+area = 863.6457362862
