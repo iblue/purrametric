@@ -831,8 +831,8 @@ impl PreparedCurve {
         }
     }
 
-    /// The foot of `point` in the basin of the distance that holds `t`, a place of span `i`: the minimum between `t` and
-    /// the start value towards which the distance falls ([`lowest_between`]).
+    /// The foot of `point` in the basin of the distance that holds `t`, a place of span `i`: the minimum between `t`
+    /// and the start value towards which the distance falls ([`lowest_between`]).
     ///
     /// # Preconditions
     /// No start value of the span lies nearer to `point` than `t`.
@@ -936,8 +936,8 @@ impl PreparedCurve {
     /// Newton from `near`, a few evaluations with two derivatives from a start near the foot; one evaluation with two
     /// derivatives at the foot and at most two at the ends of the range; the bounds of the spans on the first ask. Only
     /// where a span lies beside those of the foot: their boxes on the first ask ([`PreparedCurve::span_boxes`]), a
-    /// distance test against each, and a visit of every one whose box comes within the distance. The check of the span of
-    /// the foot. No allocation once these are kept, where the general projection sorts the spans by their boxes and
+    /// distance test against each, and a visit of every one whose box comes within the distance. The check of the span
+    /// of the foot. No allocation once these are kept, where the general projection sorts the spans by their boxes and
     /// visits the span of the foot as well.
     pub(crate) fn project_near(&self, point: Vec3, near: f64) -> Option<(f64, f64)> {
         assert!(
@@ -1039,8 +1039,8 @@ impl PreparedCurve {
     /// them, from an end only where the distance falls into the span; the start values themselves.
     ///
     /// # Cost
-    /// On the first visit [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends); Newton from each
-    /// local minimum among them.
+    /// On the first visit [`DISTANCE_SAMPLES`] + 1 evaluations (with the first derivative at the ends); Newton from
+    /// each local minimum among them.
     fn visit_foot(&self, i: usize, point: Vec3, best: &mut Foot) {
         self.candidates_of(i, point, &mut |t, d, at| {
             if is_nearer((t, d), (best.t, best.d)) {
@@ -1049,9 +1049,9 @@ impl PreparedCurve {
         });
     }
 
-    /// The candidates of span `i` for the projection of `point`, each given to `consider` with its distance and, where it
-    /// is a foot (a local minimum of the distance inside the span) and not a start value, the derivatives of the curve
-    /// there, which the search ended on: as [`PreparedCurve::visit_foot`] takes them.
+    /// The candidates of span `i` for the projection of `point`, each given to `consider` with its distance and, where
+    /// it is a foot (a local minimum of the distance inside the span) and not a start value, the derivatives of the
+    /// curve there, which the search ended on: as [`PreparedCurve::visit_foot`] takes them.
     ///
     /// # Cost
     /// As [`PreparedCurve::visit_foot`].
@@ -1157,11 +1157,11 @@ fn slope_target(at: &CurveDerivatives) -> f64 {
     PROJECTION_TARGET * at.at(1).length()
 }
 
-/// A local minimum of the distance of `point` from `curve` between `from`, a parameter with the derivatives of the curve
-/// there from which the distance falls towards `other`, and `other`, not nearer than `from`; not farther than `from`
-/// itself. Where the distance falls into the part at both ends, D′ changes its sign between them, at a minimum
-/// ([`Roots::find_in_from`]). Where it does not, or that minimum lies farther than `from` (beyond another one), the part
-/// is halved, keeping the half on whose near end the distance falls and whose other end is not nearer.
+/// A local minimum of the distance of `point` from `curve` between `from`, a parameter with the derivatives of the
+/// curve there from which the distance falls towards `other`, and `other`, not nearer than `from`; not farther than
+/// `from` itself. Where the distance falls into the part at both ends, D′ changes its sign between them, at a minimum
+/// ([`Roots::find_in_from`]). Where it does not, or that minimum lies farther than `from` (beyond another one), the
+/// part is halved, keeping the half on whose near end the distance falls and whose other end is not nearer.
 ///
 /// # Preconditions
 /// `from` and `other` differ, and `other` may be the smaller; `at` holds the derivatives at `from` up to the second

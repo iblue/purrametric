@@ -42,6 +42,7 @@ use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
 use crate::singularity::{Singularity, SingularityKind};
 use crate::sphere::Sphere;
+use crate::squared_distance::SquaredPatchDistance;
 use crate::sweep_surface::SweepSurface;
 use crate::torus::Torus;
 
@@ -948,6 +949,54 @@ impl Surface {
             Surface::GuidedLoft(s) => taylor_patch(s.as_ref(), region),
             Surface::Offset(s) => s.approximation(region),
         }
+    }
+
+    /// The squared distance from the surface over `region` as a polynomial of its parameters
+    /// ([`SquaredPatchDistance`]), where it is one polynomial or one rational function there: a NURBS surface over a
+    /// part of one knot interval in each direction and the extrusion of a NURBS curve over a part of one. Empty for
+    /// every other surface and region.
+    ///
+    /// # Parameters
+    /// - `region`: the part of the parameter plane.
+    ///
+    /// # Preconditions
+    /// `region` lies in the domain, is bounded and has a width in both directions.
+    ///
+    /// # Cost
+    /// The extraction of the patch and O(coefficients²) of it: some thousand operations for a bicubic one; one
+    /// allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, ExtrusionSurface, Frame, NurbsCurve, Plane, Surface};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// let line = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::X]).expect("regular");
+    /// let square = Surface::Extrusion(ExtrusionSurface::new(Curve::Nurbs(line.into()), Vec3::Z).into());
+    /// let region = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    /// let from = square.squared_distance_over(region).expect("one piece");
+    /// assert!(from.nearer_than(Vec3::new(0.5, 2.0, 0.5), 1.99, None).is_none());
+    /// assert!(from.nearer_than(Vec3::new(0.5, 2.0, 0.5), 2.01, None).is_some());
+    /// // A plane has its closed form instead.
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// assert!(Surface::Plane(plane).squared_distance_over(region).is_none());
+    /// ```
+    pub fn squared_distance_over(&self, region: Box2) -> Option<SquaredPatchDistance> {
+        let patch = match self {
+            Surface::Nurbs(s) => s.exact_patch(region),
+            Surface::Extrusion(s) => s.exact_patch(region),
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Blend(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Offset(_) => None,
+        };
+        patch.map(|patch| SquaredPatchDistance::of(&patch))
     }
 
     /// True where the searches take the surface over `region` by its Taylor patches ([`Surface::approximate`]) and the

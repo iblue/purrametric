@@ -1,6 +1,6 @@
-//! Whether a span of a curve holds a place nearer to a point than a distance, decided for the whole span and not only at
-//! the start values of a search: what makes the foot that the general projection found the nearest place of the curve,
-//! or finds the basin of the distance that lies between two start values.
+//! Whether a span of a curve holds a place nearer to a point than a distance, decided for the whole span and not only
+//! at the start values of a search: what makes the foot that the general projection found the nearest place of the
+//! curve, or finds the basin of the distance that lies between two start values.
 //!
 //! Over a span of a NURBS curve the squared distance is a polynomial, whose hull proves it ([`SquaredDistance`]). Any
 //! other curve is taken by the cubic pieces through its start values ([`CubicPiece`]): bounds of its derivatives would
@@ -44,14 +44,14 @@ pub(super) struct CubicPiece {
 }
 
 /// By what the change of the third difference of the Bézier points from one cubic piece to the next is divided for the
-/// deviation of the pieces: a cubic with the values and the first derivatives of a curve at both ends of a width h strays
-/// from it by h⁴ |C⁗| / 384 at the most, its third derivative is that of the curve in its middle, so that it changes by
-/// h C⁗ to the next piece, and it is 6 / h³ times the third difference: 384 / 6.
+/// deviation of the pieces: a cubic with the values and the first derivatives of a curve at both ends of a width h
+/// strays from it by h⁴ |C⁗| / 384 at the most, its third derivative is that of the curve in its middle, so that it
+/// changes by h C⁗ to the next piece, and it is 6 / h³ times the third difference: 384 / 6.
 const THIRD_DIFFERENCES_PER_DEVIATION: f64 = 64.0;
 
-/// How many estimated deviations a place of a cubic piece has to lie nearer to count: 2, for where the fourth derivative
-/// of the curve is up to twice what the neighbouring pieces show. A smaller one leads to a place that the curve does not
-/// confirm, at the cost of an evaluation.
+/// How many estimated deviations a place of a cubic piece has to lie nearer to count: 2, for where the fourth
+/// derivative of the curve is up to twice what the neighbouring pieces show. A smaller one leads to a place that the
+/// curve does not confirm, at the cost of an evaluation.
 const DEVIATIONS_NEARER: f64 = 2.0;
 
 impl CubicPiece {
@@ -113,14 +113,15 @@ impl Nearness {
     /// there is none, or where no cubic piece comes nearer by more than its deviation, and where nothing is known.
     ///
     /// # Parameters
-    /// - `foot`: the parameter of a known foot of `point` at about `distance`, anywhere on the curve; the span is divided
-    ///   there if it holds it.
+    /// - `foot`: the parameter of a known foot of `point` at about `distance`, anywhere on the curve; the span is
+    ///   divided there if it holds it.
     ///
     /// # Preconditions
     /// `distance` > 0; `curve` and the span are those of [`Nearness::of`].
     ///
     /// # Cost
-    /// A few operations per coefficient of the polynomials; an evaluation of the curve per cubic piece that comes nearer.
+    /// A few operations per coefficient of the polynomials; an evaluation of the curve per cubic piece that comes
+    /// nearer.
     pub(super) fn nearer_than(
         &self,
         (curve, w0, w1): (&Curve, f64, f64),

@@ -23,8 +23,8 @@ enum Kind {
 /// Places of a curve the dense search takes before it refines: 2,000, a few hundred per span.
 const DENSE_PLACES: usize = 2000;
 
-/// How far the foot on a NURBS curve may lie beyond the nearest place, in mm: the margin of the proof and what the dense
-/// search leaves.
+/// How far the foot on a NURBS curve may lie beyond the nearest place, in mm: the margin of the proof and what the
+/// dense search leaves.
 const PROVEN: f64 = 2.0 * NEARER_FOOT_MARGIN;
 
 /// How far the foot on a curve of a cylinder may lie beyond the nearest place, in mm: what the cubic pieces stray from

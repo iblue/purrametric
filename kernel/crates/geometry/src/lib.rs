@@ -253,7 +253,7 @@ pub use spline_data::{
 };
 pub use spline_map::{SPLINE_MAP_DEGREE, SPLINE_MAP_SUPPORT, SplineMap, SplineWeights};
 pub use square_map::{SQUARE_SIDES, SidePiece, SidesMap, SquareMapError, coons_derivatives, coons_point};
-pub use squared_distance::SquaredDistance;
+pub use squared_distance::{SquaredDistance, SquaredPatchDistance};
 pub use surface::{DISTANCE_LIPSCHITZ, Implicit, LEVEL_PATCH_POINTS, LEVEL_POINTS, POLE_NORMAL_PLACES, Surface};
 pub use surface_curve::{ContactBounds, SurfaceCurve, UnverifiedContact, UnverifiedInterval, Winding};
 pub use surface_graph::{GraphHeights, SurfaceGraph};

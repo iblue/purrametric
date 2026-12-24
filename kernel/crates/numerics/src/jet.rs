@@ -52,8 +52,8 @@ pub trait JetScalar: Copy {
 }
 
 /// An arithmetic of enclosures: [`JetScalar`] with the least and the greatest value a scalar stands for (the number
-/// itself, the ends of a range), for the choices that must hold for every value of a range, and the constants a formula needs in
-/// the same arithmetic, so that over ranges they hold the exact values.
+/// itself, the ends of a range), for the choices that must hold for every value of a range, and the constants a formula
+/// needs in the same arithmetic, so that over ranges they hold the exact values.
 pub trait Bounded: JetScalar {
     /// The least value the scalar stands for.
     fn least(self) -> f64;
@@ -568,8 +568,9 @@ impl<T: JetScalar, const N: usize> JetScalar for Jet<T, N> {
     }
 }
 
-/// The least and the greatest value of a jet are those of its value, the function itself: the choices a formula takes on it (a radius
-/// that must be positive) concern the function, not its derivatives. Its constants are jets of constants.
+/// The least and the greatest value of a jet are those of its value, the function itself: the choices a formula takes
+/// on it (a radius that must be positive) concern the function, not its derivatives. Its constants are jets of
+/// constants.
 impl<T: Bounded, const N: usize> Bounded for Jet<T, N> {
     #[inline]
     fn least(self) -> f64 {

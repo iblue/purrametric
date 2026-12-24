@@ -922,10 +922,10 @@ pub fn bernstein_within(c: &[f64], bound: f64) -> BernsteinBound {
     })
 }
 
-/// [`bernstein_within`] in the arithmetic of the coefficients ([`Bounded`]): over ranges, which hold the rounding of the
-/// cuts, the proof of [`bernstein_within`] for every polynomial with coefficients in them; over numbers for a caller
-/// whose `bound` carries the rounding of its coefficients, to which every halving adds at most half a unit of the last
-/// place of the largest coefficient per degree, for a fraction of the operations.
+/// [`bernstein_within`] in the arithmetic of the coefficients ([`Bounded`]): over ranges, which hold the rounding of
+/// the cuts, the proof of [`bernstein_within`] for every polynomial with coefficients in them; over numbers for a
+/// caller whose `bound` carries the rounding of its coefficients, to which every halving adds at most half a unit of
+/// the last place of the largest coefficient per degree, for a fraction of the operations.
 ///
 /// # Preconditions
 /// `c` has 1 to [`BERNSTEIN_BOUND_CAPACITY`] coefficients, none of them NaN; `bound` is finite.

@@ -1580,8 +1580,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self.single_piece(part).filter(|segment| !segment.is_rational())
     }
 
-    /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there, homogeneous where it
-    /// is rational (over a period beyond the knots with the parameter range of its piece); none over a knot.
+    /// The one polynomial or rational piece that the curve is over `part`, in Bernstein form there, homogeneous where
+    /// it is rational (over a period beyond the knots with the parameter range of its piece); none over a knot.
     ///
     /// # Preconditions
     /// `part` is finite and has a width.

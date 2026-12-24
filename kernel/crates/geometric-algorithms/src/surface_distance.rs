@@ -7,6 +7,13 @@
 //! and every side of the rim is a line or a circle, where the same holds once more. The general way samples and
 //! refines; the closed form is an optimization tested against it.
 //!
+//! The start values of the general way see a basin of the distance only where one of them lies in it, and a surface
+//! that turns sharply between two of them has basins that hold none. The foot is therefore checked against the whole of
+//! the span areas near the point where the surface is polynomial or rational over them
+//! ([`pm_geometry::SquaredPatchDistance`]): a place nearer than it by more than [`NEARER_FOOT_MARGIN`] leads to the
+//! foot of its basin. The other surfaces of the general way (a loft, an offset, the sweep where its sections do not
+//! answer) have no such proof.
+//!
 //! A blend surface is a circle in v at every u: its projection is closed in v and searched in u only
 //! ([`pm_geometry::BlendSurface::nearest`]), a special case of the general way tested against it.
 
@@ -16,16 +23,20 @@ use std::collections::BinaryHeap;
 use std::f64::consts::TAU;
 
 use pm_geometry::{
-    AnalyticSurface, Curve, CurveEval, ExtrusionSurface, ParameterAxis, Surface, SurfaceEval, SweepSurface,
-    representative_in,
+    AnalyticSurface, Curve, CurveEval, ExtrusionSurface, ParameterAxis, SquaredPatchDistance, Surface, SurfaceEval,
+    SweepSurface, representative_in,
 };
 use pm_numerics::{
-    Box2, Box3, BoxTree, Comparison, Newton, Range, Vec2, Vec3, classify, compare_exact, larger_exact, smaller_exact,
+    Box2, Box3, BoxTree, Comparison, Extremum, Minimum, Newton, Range, Vec2, Vec3, classify, compare_exact,
+    compare_with_tolerance, is_sliver, larger_exact, sign_of_bound, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
 use crate::curve_distance::{PreparedCurve, distance_samples};
-use crate::{DISTANCE_SAMPLES, Lying, PROJECTION_TARGET, Verify};
+use crate::{DISTANCE_SAMPLES, Lying, NEARER_FOOT_MARGIN, PROJECTION_TARGET, Verify};
+
+#[cfg(test)]
+mod nearest_tests;
 
 /// The projection of a point onto a surface over `uv`: ((u, v), distance).
 ///
@@ -583,7 +594,8 @@ fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, 
 /// unknowns on the gradient of ½·|S − p|², bounded by the range, from every start value whose distance is a local
 /// minimum of the grid (not larger than its eight neighbours, of an inner value the inner ones). A start from which
 /// Newton does not converge (also one that runs into the rim, which the sides cover) contributes only itself. The
-/// smallest distance wins, on equal distances the smallest (u, v).
+/// smallest distance wins, on equal distances the smallest (u, v). From there the lowest place is sought where the
+/// winner is no foot, and then in the basins that hold no start value ([`General::nearest_from`]).
 ///
 /// The span areas are visited by the distance of their boxes from the point, nearest first, and an area whose box lies
 /// farther than the best candidate so far is left out. Every start value belongs to one area and lies in its box, and
@@ -595,15 +607,16 @@ fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, 
 ///
 /// # Cost
 /// A box per span area, then O([`crate::DISTANCE_SAMPLES`]²) evaluations and a Newton solve per local minimum on
-/// every area whose box comes within the best distance, usually a few; allocations for the spans, the areas and the
-/// grid.
+/// every area whose box comes within the best distance, usually a few, and the check of these areas; allocations for
+/// the spans, the areas and the grid.
 pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
     General::new(s, uv).project(s, p, uv)
 }
 
 /// What the general projection onto a surface over a range needs of it besides the point: the start values per
-/// direction, the number of spans per direction, the boxes of the span areas, u outer, v inner, and the points of the
-/// surface at the start values, evaluated on first use and kept for every later projection.
+/// direction, the number of spans per direction, the boxes of the span areas, u outer, v inner, and, on first use and
+/// kept for every later projection, the points of the surface at the start values and the squared distance from the
+/// areas.
 ///
 /// The points are kept per area, each allocated when the area is first touched, so that a single projection pays only
 /// for the areas it visits. The areas are ordered for each point by a walk over a tree of their boxes
@@ -616,7 +629,15 @@ struct General {
     /// Per span area (u outer, v inner) the points at the start values it owns (see [`General::owned`]), u outer,
     /// each NaN until evaluated; the area unallocated until touched.
     points: Vec<OnceCell<Box<[Cell<Vec3>]>>>,
+    /// Per span area what decides whether it holds a place nearer to a point than a distance, none where the surface
+    /// has no polynomial form there; unset until asked.
+    nearness: Vec<OnceCell<Option<Box<SquaredPatchDistance>>>>,
 }
+
+/// The step at which [`lowest_about`] goes over from the descent to Newton, as a share of the distance of two start
+/// values: a millionth, from where Newton converges at once. Where a direction has no speed, as at a pole, the steps
+/// shrink to it by quarters, in 10 evaluations.
+const LAST_STEP: f64 = 1e-6;
 
 /// The most start values of a direction that a span area owns and its neighbours reach: the [`DISTANCE_SAMPLES`] it
 /// owns (the last area of a direction also its end, one more) and the neighbour on each side that its local minima are
@@ -683,7 +704,7 @@ impl General {
     /// `uv` is finite.
     ///
     /// # Cost
-    /// The spans, a box per span area and the tree of the boxes; seven allocations.
+    /// The spans, a box per span area and the tree of the boxes; eight allocations.
     fn new(s: &Surface, uv: Box2) -> General {
         assert!(
             uv.is_finite(),
@@ -701,6 +722,7 @@ impl General {
             starts: [distance_samples(&us), distance_samples(&vs)],
             spans,
             points: (0..boxes.len()).map(|_| OnceCell::new()).collect(),
+            nearness: (0..boxes.len()).map(|_| OnceCell::new()).collect(),
             areas: NearestAreas::new(boxes),
         }
     }
@@ -725,6 +747,92 @@ impl General {
             cell.set(s.eval(self.starts[0][i], self.starts[1][j]));
         }
         cell.get()
+    }
+
+    /// The region of span area `k`.
+    fn region(&self, k: usize) -> Box2 {
+        let areas = [k / self.spans[1], k % self.spans[1]];
+        let bound = |axis: usize, after: usize| {
+            let starts = &self.starts[axis];
+            starts[((areas[axis] + after) * DISTANCE_SAMPLES).min(starts.len() - 1)]
+        };
+        Box2::new(Vec2::new(bound(0, 0), bound(1, 0)), Vec2::new(bound(0, 1), bound(1, 1)))
+    }
+
+    /// The step from one start value of span area `k` to the next, in u and in v.
+    fn cell(&self, k: usize) -> Vec2 {
+        let region = self.region(k);
+        (region.max - region.min) * (1.0 / DISTANCE_SAMPLES as f64)
+    }
+
+    /// The squared distance from span area `k` of `s`, prepared on first use; none where the surface is not one
+    /// polynomial or rational function there, or the area is a sliver.
+    fn nearness(&self, s: &Surface, k: usize) -> Option<&SquaredPatchDistance> {
+        self.nearness[k]
+            .get_or_init(|| {
+                let region = self.region(k);
+                let (min, max) = (region.min, region.max);
+                (!is_sliver(min.x, max.x) && !is_sliver(min.y, max.y))
+                    .then(|| s.squared_distance_over(region).map(Box::new))
+                    .flatten()
+            })
+            .as_deref()
+    }
+
+    /// The nearest place of the surface to `p`, from `best`, the nearest one the start values gave. Where `best` is no
+    /// minimum of the distance, as Newton failed from the start value it is, the lowest place about it takes its place
+    /// ([`lowest_about`]); then the areas `visited`, each with the distance of its box, are asked for a place nearer by
+    /// more than [`NEARER_FOOT_MARGIN`], from which the same is done again. Within the margin of the point nothing is
+    /// asked: `best` is the point itself.
+    ///
+    /// # Preconditions
+    /// Every area not in `visited` is farther than `best`.
+    ///
+    /// # Cost
+    /// One evaluation, and usually one ask per visited area, a few operations per coefficient of its squared distance,
+    /// which is prepared on the first; per basin found the search of its lowest place.
+    fn nearest_from(
+        &self,
+        s: &Surface,
+        p: Vec3,
+        uv: Box2,
+        mut best: (Vec2, f64),
+        visited: &[(f64, usize)],
+    ) -> (Vec2, f64) {
+        loop {
+            if sign_of_bound(best.1 - NEARER_FOOT_MARGIN) != Ordering::Greater {
+                return best;
+            }
+            let mut is_foot = is_minimum_at(s, p, best.0, uv);
+            if !is_foot {
+                let own = visited
+                    .iter()
+                    .map(|&(_, k)| k)
+                    .find(|&k| self.region(k).contains(best.0));
+                let cell = own.map_or(uv.max - uv.min, |k| self.cell(k));
+                best = lowest_about(s, p, best, cell, uv);
+                is_foot = is_minimum_at(s, p, best.0, uv);
+            }
+            let distance = best.1 - NEARER_FOOT_MARGIN;
+            if sign_of_bound(distance) != Ordering::Greater {
+                return best;
+            }
+            // A place that is no minimum over the area proves nothing about the places beside it.
+            let foot = is_foot.then_some(best.0);
+            let nearer = visited
+                .iter()
+                .filter(|&&(reach, _)| within_reach(reach, distance))
+                .find_map(|&(_, k)| self.nearness(s, k)?.nearer_than(p, distance, foot));
+            let Some(at) = nearer else {
+                return best;
+            };
+            let next = (at, p.dist(s.eval(at.x, at.y)));
+            // Not nearer only where the rounding of the proof found a place: `best` is the nearest up to it.
+            if !is_nearer(next.1, best.1) {
+                return best;
+            }
+            best = next;
+        }
     }
 
     /// [`project_general`] of `p` onto `s` over `uv`, for which this was prepared.
@@ -757,11 +865,21 @@ impl General {
         let spans_v = self.spans[1];
         let areas = self.areas.nearest_first(p).map(|(r, k)| (r, k / spans_v, k % spans_v));
         let mut best = None;
+        let mut visited = Vec::new();
         let around = [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)];
         for (reach, a, b) in areas {
             if best.is_some_and(|(_, d): (Vec2, f64)| farther_than_best(reach, d)) {
                 break;
             }
+            let area = a * spans_v + b;
+            // Not even at the margin beyond which a foot is no tie of the best: neither its candidates nor its check.
+            if best.is_some_and(|(_, d): (Vec2, f64)| {
+                self.nearness(s, area)
+                    .is_some_and(|from| from.is_beyond(p, d + NEARER_FOOT_MARGIN))
+            }) {
+                continue;
+            }
+            visited.push((reach, area));
             let (is, js) = (self.owned(0, a), self.owned(1, b));
             let at = AreaDistances::new(self, s, p, (&is, &js));
             for i in is.clone() {
@@ -807,8 +925,90 @@ impl General {
                 }
             }
         }
-        best.expect("a finite range has corners")
+        let best = best.expect("a finite range has corners");
+        self.nearest_from(s, p, uv, best, &visited)
     }
+}
+
+/// True if the distance `d` is smaller than `than`: of two places of a surface the nearer one, a tie being none.
+fn is_nearer(d: f64, than: f64) -> bool {
+    compare_exact(
+        d,
+        than,
+        "distances of two places of one surface, of which the nearer leads to the lower minimum",
+    ) == Ordering::Less
+}
+
+/// A local minimum of the distance of `p` from `s` over `uv` about `start`, a place with its distance, from which
+/// Newton need not find it: ((u, v), distance), not farther than `start` within [`PROJECTION_TARGET`]. The distance is
+/// followed downhill ([`Extremum::descend`]), and from where that ends Newton gives the foot to the target of a
+/// projection.
+///
+/// # Parameters
+/// - `cell`: how far the first step may go in u and in v, e.g. the distance of two start values.
+///
+/// # Preconditions
+/// `start` lies in `uv`, which is finite.
+///
+/// # Cost
+/// An evaluation of the second derivatives per step downhill, usually 3 to 10, and a Newton solve; no allocation.
+fn lowest_about(s: &Surface, p: Vec3, start: (Vec2, f64), cell: Vec2, uv: Box2) -> (Vec2, f64) {
+    let half_square = |q: Vec2| {
+        let at = s.derivatives(q.x, q.y, 2);
+        let offset = at.at(0, 0) - p;
+        let ([slope_u, slope_v], bend) = at.squared_distance_derivatives(p);
+        (offset.dot(offset) / 2.0, Vec2::new(slope_u, slope_v), bend)
+    };
+    let with_distance = |q: Vec2| (q, p.dist(s.eval(q.x, q.y)));
+    let low = with_distance(Extremum::descend(half_square, start.0, uv, cell, LAST_STEP));
+    // Newton from the lowest place goes on to its foot, or away from it to a farther one.
+    let foot = s.foot_within(p, low.0, uv, PROJECTION_TARGET).ok().map(Minimum::point);
+    let foot = foot
+        .map(with_distance)
+        .filter(|foot| match compare_with_tolerance(foot.1, low.1, PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        });
+    foot.unwrap_or(low)
+}
+
+/// Whether the distance of `p` from `s` over `uv` is known to have a local minimum at the place `q`: along u and v it
+/// stands still, or falls only beyond a side of `uv` that `q` lies on, and over the directions in which it stands still
+/// its Hessian is positive definite. False for a saddle and a maximum, and where the second order does not tell, e.g.
+/// at a place where one of the directions has no speed.
+///
+/// # Cost
+/// One evaluation with the second derivatives, no allocation.
+fn is_minimum_at(s: &Surface, p: Vec3, q: Vec2, uv: Box2) -> bool {
+    let at = s.derivatives(q.x, q.y, 2);
+    let (slope, hessian) = at.squared_distance_derivatives(p);
+    let speeds = [at.at(1, 0).length(), at.at(0, 1).length()];
+    let mut is_held = [false; 2];
+    for axis in 0..2 {
+        let side = match classify(slope[axis], PROJECTION_TARGET * speeds[axis]) {
+            Comparison::Within => continue,
+            Comparison::Greater => uv.min,
+            Comparison::Less => uv.max,
+        };
+        is_held[axis] = compare_exact(
+            q.component(axis),
+            side.component(axis),
+            "a place against the side it is held on, which gives it the same number",
+        ) == Ordering::Equal;
+        if !is_held[axis] {
+            return false;
+        }
+    }
+    let is_positive = |x: f64| {
+        compare_exact(
+            x,
+            0.0,
+            "a minor of a Hessian as computed: a place where rounding hides a minimum is searched about without harm",
+        ) == Ordering::Greater
+    };
+    let along = |axis: usize| is_held[axis] || is_positive(hessian[axis][axis]);
+    let determinant = hessian[0][0] * hessian[1][1] - hessian[0][1] * hessian[1][0];
+    along(0) && along(1) && (is_held[0] || is_held[1] || is_positive(determinant))
 }
 
 /// [`project_general`] where the nearest point lies within `reach` of `p`, none where it lies farther. The boxes of the
