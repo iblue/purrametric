@@ -289,15 +289,35 @@ fn candidate(
 }
 
 /// The curve of `curve` over [t0, t1] in the parameter plane of `surface` and how far the curve lies from it; none
-/// where it has none.
+/// where it has none. In a plane only a curve with a closed form there has one, and a curve on another surface that is
+/// straight at its parameter within the linear resolution (the image of a ruling).
 pub(crate) fn on_side(surface: &Surface, curve: &Curve, (t0, t1): (f64, f64), closed: bool) -> Option<(PCurve, f64)> {
-    let pcurve = match surface {
-        // In a plane the curve has its curve in closed form, where it lies in the plane at all.
-        Surface::Plane(plane) => curve.in_plane(plane, t0, t1)?.0,
+    let pcurve = match (surface, curve) {
+        (Surface::Plane(plane), Curve::Surface(_)) => {
+            let ends = [t0, t1].map(|t| plane.frame().local(curve.eval(t)).xy());
+            let (line, off) = straight_on(surface, curve, (t0, t1), ends);
+            return (classify(off, LINEAR_RESOLUTION) != Comparison::Greater).then_some((line, off));
+        }
+        (Surface::Plane(plane), _) => curve.in_plane(plane, t0, t1)?.0,
         _ => curve.pcurve_on(surface, t0, t1, closed).ok()?.0,
     };
     let off = curve.deviation_on_surface(surface, &pcurve, t0, t1);
     Some((pcurve, off))
+}
+
+/// The straight way in the parameter plane of `surface` from `from` to `to` over the range [t0, t1] of `curve`, and how
+/// far the curve lies from it.
+///
+/// # Preconditions
+/// t0 < t1.
+///
+/// # Cost
+/// The measure of one line.
+fn straight_on(surface: &Surface, curve: &Curve, (t0, t1): (f64, f64), [from, to]: [Vec2; 2]) -> (PCurve, f64) {
+    let rate = (to - from) * (1.0 / (t1 - t0));
+    let pcurve = PCurve::Line2(Line2::new(from - rate * t0, rate));
+    let off = curve.deviation_on_surface(surface, &pcurve, t0, t1);
+    (pcurve, off)
 }
 
 /// The surface of a side with the curves of its two images on it, found by [`side_surface`].
@@ -341,10 +361,8 @@ impl SideSurface {
                 if !at.coincides(start, tol) {
                     return None;
                 }
-                let rate = (to - from) * (1.0 / (range.1 - range.0));
-                let pcurve = PCurve::Line2(Line2::new(from - rate * range.0, rate));
-                let off = curve.deviation_on_surface(&self.surface, &pcurve, range.0, range.1);
-                (classify(off, tol) != Comparison::Greater).then_some((pcurve, off))
+                let (line, off) = straight_on(&self.surface, curve, range, [from, to]);
+                (classify(off, tol) != Comparison::Greater).then_some((line, off))
             })
     }
 }
@@ -547,7 +565,7 @@ pub(crate) fn ruled_side(
 mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_8, SQRT_2};
 
-    use pm_geometry::{Circle, Ellipse, KnotVector, Line};
+    use pm_geometry::{Circle, Ellipse, KnotVector, Line, SurfaceCurve};
     use pm_naming::{Name, Token};
     use pm_numerics::{FIT_ACCURACY, cos, sin, sqrt};
     use pm_topology::{Direction, World};
@@ -755,6 +773,38 @@ mod tests {
             Some(Facing::Outward)
         });
         assert!(matches!(missed, Err(SideMiss::Closing(1))));
+    }
+
+    #[test]
+    fn a_curve_on_another_surface_that_is_straight_has_a_plane_for_its_side() {
+        // A ruling of the cylinder of radius 5 about the line y = 0, z = −5, as a curve in its parameter plane that
+        // runs along the ruling up to a rounding of its direction, so that it has no closed form; the edge of a square
+        // lies on it. Its image 2 below is the same on the cylinder of radius 3. A helix over the same range is not
+        // straight and lies in no plane.
+        let mut world = World::new();
+        let lane = square(&mut world);
+        let lane = world.lane(lane);
+        let along = (lane.edge().t0(), lane.edge().t1());
+        let frame = Frame::new(Vec3::new(0.0, 0.0, -5.0), Vec3::X, Vec3::Z).expect("not parallel");
+        let on = |radius: f64, turn: f64| {
+            let around = Surface::Cylinder(Cylinder::new(frame, radius));
+            let way = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(turn, 1.0)));
+            Curve::Surface(Arc::new(SurfaceCurve::new(around, way)))
+        };
+        for (turn, plane) in [(1e-18, true), (0.02, false)] {
+            let (upper, lower) = (on(5.0, turn), on(3.0, turn));
+            let images = [SideImage::keeping(&upper, along), SideImage::keeping(&lower, along)];
+            let side = side_surface(lane, along, &images, LINEAR_RESOLUTION).expect("a side");
+            assert_eq!(
+                matches!(side.surface, Surface::Plane(_)),
+                plane,
+                "{turn}: {}",
+                side.surface
+            );
+            for (pcurve, curve) in side.images.iter().zip([&upper, &lower]) {
+                assert!(off_surface(&side.surface, pcurve, curve, along) < 1e-9, "{turn}");
+            }
+        }
     }
 
     #[test]
