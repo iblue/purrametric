@@ -97,6 +97,8 @@ Between the twisted walls of a [loft](../kernel/parts/bugs/chamfer-0-4-at-11-deg
 
 An Edge where nothing is proven and no band is found stays `Blend.UnresolvedSection`, which says of the size nothing.
 
+On an Edge that was chosen the proof says that the chamfer asked for does not exist. On one that the propagation took up it says less: the chamfer cannot run along the whole chain, but it may still end before that Edge, for which nothing but a Face that closes it there is needed. So the error tells the two apart: the Edge with the missing cross section stands alone where it was chosen, and is followed by the chosen Edge it was taken up from where it was not ([a corner that goes on to the rim of a bore](../kernel/parts/bugs/chamfer-0-002-at-60-degrees-up-a-corner-that-goes-on-to-the-rim-of-a-bore.test.toml)). The same holds for a round (`Blend.TooBig`, `Blend.UnresolvedSection`) and for `Blend.CannotRunOut`.
+
 ### Where a chain ends
 
 A chamfer given by a length and an angle stands beside its Edge where the Faces turn by more than the angle: with the length both contact points come to the Edge. Where they turn by no more, the chord meets only a second Face that bends back to it, at a distance that has nothing to do with the length. Such a chamfer is built on an Edge that is asked for. The propagation takes up the next Edge of a chain only as long as the chamfer stays what it is:

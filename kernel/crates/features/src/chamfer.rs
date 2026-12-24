@@ -467,7 +467,7 @@ impl ChamferFeature {
                 })
             });
             Ok(result
-                .map_err(|failure| blend_failure(ctx.input().world(), failure.error))?
+                .map_err(|failure| blend_failure(ctx.input().world(), failure))?
                 .faces)
         })
     }

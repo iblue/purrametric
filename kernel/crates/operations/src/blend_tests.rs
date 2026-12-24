@@ -1329,6 +1329,15 @@ fn the_place_of_a_failure_on_its_edge_is_given_where_the_curve_of_the_edge_is_de
     );
     assert_eq!(BlendError::CannotRunOut(edge, t).place_on_edge(&world), Some(at));
     assert_eq!(BlendError::NoCap(vertex).place_on_edge(&world), None);
+    for error in [
+        BlendError::NoSection(edge, SectionStop::limit(t)),
+        BlendError::CannotRunOut(edge, t),
+        BlendError::AngleMisses(edge, t),
+    ] {
+        assert_eq!(error.sectionless_place(), Some((edge, t)));
+    }
+    assert_eq!(BlendError::NoCap(vertex).sectionless_place(), None);
+    assert_eq!(BlendError::Consumed(edge).sectionless_place(), None);
     let (min, max) = (Vec3::new(2.8, -3.0, -5.0), Vec3::new(3.2, 3.0, -1.0));
     let (_, cut) = crate::sweep_tests::square_ring_cut_by(&mut world, min, max);
     let data = world.edge(cut[0]);
