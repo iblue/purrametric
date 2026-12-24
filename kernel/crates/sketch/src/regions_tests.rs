@@ -2,20 +2,21 @@
 
 use std::f64::consts::PI;
 
-use pm_geometry::{Curve, Line};
+use pm_geometry::{CubicEnds, Curve, Line};
 use pm_naming::{Bound, Name, RegionSide, Token};
 use pm_numerics::{Vec2, Vec3, asin, cos, sin};
 
 use crate::curve::{EntityCurve, NamedCurve};
 use crate::edit::SketchEdit;
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::graph::{ArrangementEdge, OtherCurve};
 use crate::id::SketchObject;
 use crate::loops::{EntityPiece, SketchSegment};
 use crate::regions::{Region, areas};
 use crate::test_support::{
-    SOLVED, arc, build, circle, circle_edits, created, empty, halved_rectangle, line, line_edits, point, position,
-    rectangle,
+    SOLVED, arc, build, circle, circle_edits, created, empty, entity, halved_rectangle, line, line_edits, point,
+    position, rectangle,
 };
 
 /// The bounds of a region as (entity text, side).
@@ -860,6 +861,42 @@ fn a_segment_lies_on_the_curve_of_a_line_that_covers_it_also_of_construction() {
     );
     assert!(!segment_of(bottom).lies_on(&curve(beside)));
     assert!(!segment_of(right).lies_on(&curve(over)));
+}
+
+#[test]
+fn a_closed_spline_and_its_image_bound_regions_where_both_turn_sharply_on_the_axis() {
+    // The spline makes a narrow turn at its last point, over whose height it is mirrored: both cross there and once
+    // more beside it. A crossing lost leaves a piece that ends nowhere, and no regions.
+    let points = [
+        (2957.7689, -1959.0183),
+        (3030.2325, -1972.3355),
+        (0.0, 0.0),
+        (2999.068, -2026.0827),
+    ];
+    let mut s = empty();
+    let mut draw = |image: &dyn Fn(f64) -> f64| {
+        let points = points.iter().map(|&(x, y)| point(&mut s, x, image(y))).collect();
+        entity(
+            &mut s,
+            EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points,
+                ends: CubicEnds::Closed,
+                nodes: None,
+            }),
+        )
+    };
+    draw(&|y| y);
+    draw(&|y| 2.0 * points[3].1 - y);
+    let regions = s.regions().expect("every crossing is found");
+    // Every meeting is a crossing, where four edges end, so by Euler's formula the connected curves bound one region
+    // more than they have crossings.
+    let crossings = s.arrangement().expect("arranged").nodes.len();
+    let areas: Vec<f64> = regions
+        .iter()
+        .map(|r| r.loops.iter().map(|l| l.signed_area().expect("converges")).sum())
+        .collect();
+    assert!(areas.iter().all(|&area| area > 0.0), "{areas:?}");
+    assert_eq!((regions.len(), crossings), (3, 2), "{areas:?}");
 }
 
 #[test]
