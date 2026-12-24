@@ -229,14 +229,15 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
     /// The places between the values `lo` and `hi` where the curves pass each other, appended to `found` in no order:
     /// where the sides at both values are opposite ([`Self::side`], one carried to the other along the other curve,
     /// [`carried`]), the place between them where the offset vanishes along the first side, and then the same between
-    /// it and either value. Not over a way shorter than both distances, which a meeting on it would take: there the
-    /// foot jumps, e.g. to the next turn of a helix.
+    /// it and either value. Not over a way too short for a meeting ([`Self::is_too_short`]), nor where both halves of
+    /// it are: there the foot jumps, e.g. to the next turn of a helix, or the other curve lies far away and its side
+    /// turns around, as it does in space.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
     ///
-    /// # Cost No separation where the sides are the same. Otherwise a root search per passing, and one or two
-    /// separations at an end where the curves meet.
+    /// # Cost No separation where the sides are the same. Otherwise one in the middle, then a root search per passing,
+    /// and one or two separations at an end where the curves meet.
     pub(super) fn between(&self, lo: Seen, hi: Seen, found: &mut Vec<Seen>) -> Result<(), IntersectionError> {
         self.divide(lo, hi, 0, found)
     }
@@ -250,14 +251,12 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
         if depth == PASSING_DEPTH || !is_opposite((from, lo.1.tangents[1]), (to, hi.1.tangents[1])) {
             return Ok(());
         }
-        let too_short = self.a.derivative_bound(lo.0, hi.0).is_some_and(|speed| {
-            compare_exact(
-                lo.1.distance + hi.1.distance,
-                speed * gap,
-                "two distances against a bound of the way between them; a tie is searched",
-            ) == Ordering::Greater
-        });
-        if too_short {
+        if self.is_too_short(&lo, &hi) {
+            return Ok(());
+        }
+        let t = lo.0 + gap / 2.0;
+        let middle = (t, (self.separation)(t));
+        if self.is_too_short(&lo, &middle) && self.is_too_short(&middle, &hi) {
             return Ok(());
         }
         let (Some(first), Some(last)) = (self.apart(lo, 1.0, gap), self.apart(hi, -1.0, gap)) else {
@@ -284,6 +283,19 @@ impl<S: Fn(f64) -> Separation> Passings<'_, S> {
             // The offset turned past the side without vanishing: the foot jumped, and the curves do not meet there.
             Comparison::Greater => Ok(()),
         }
+    }
+
+    /// Whether the way of the scanned curve between two of its values is shorter than the distances from the other
+    /// curve at both together, which it would take to a place where the curves meet and from there on. False where the
+    /// way has no bound.
+    fn is_too_short(&self, lo: &Seen, hi: &Seen) -> bool {
+        self.a.derivative_bound(lo.0, hi.0).is_some_and(|speed| {
+            compare_exact(
+                lo.1.distance + hi.1.distance,
+                speed * (hi.0 - lo.0),
+                "two distances against a bound of the way between them; a tie is searched",
+            ) == Ordering::Greater
+        })
     }
 
     /// The side of the other curve on which the scanned one lies inside the gap of the length `gap` beside its end
@@ -438,6 +450,7 @@ mod tests {
 
     use super::*;
     use crate::GeometricAlgorithmsCurve;
+    use crate::curve_distance::separation;
 
     const TOL: f64 = 1e-6;
 
@@ -671,6 +684,40 @@ mod tests {
         // A gap that starts beside the last foot, at a speed of 1.
         assert!(sees(3, (9.5 + 0.4 * TOL, 9.7)), "within the tolerance");
         assert!(!sees(3, (9.5 + 2.0 * TOL, 9.7)), "beyond it");
+    }
+
+    #[test]
+    fn where_the_sides_change_far_from_the_other_curve_one_place_tells_that_they_do_not_meet() {
+        // Two lines in space at an angle of 30°, `apart` from each other at their nearest places, in the middle of the
+        // gap: from there on the offset turns to the other side of the one across.
+        let a = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        for (apart, searched, met) in [(25.0, false, false), (4.0, true, false), (0.0, true, true)] {
+            let along = Vec3::new(sqrt(0.75), 0.5, 0.0);
+            let b = PreparedCurve::new(&Curve::Line(Line::new(Vec3::Z * apart, along)), -500.0, 500.0);
+            let places = std::cell::Cell::new(0);
+            let separation = |t: f64| {
+                places.set(places.get() + 1);
+                separation(&a, &b, t)
+            };
+            let passings = Passings {
+                a: &a,
+                separation: &separation,
+                tol: TOL,
+            };
+            // Off the middle, where a search would come upon the place at once.
+            let [lo, hi] = [-60.0, 65.0].map(|t| (t, separation(t)));
+            assert!(is_opposite(
+                (lo.1.offset, lo.1.tangents[1]),
+                (hi.1.offset, hi.1.tangents[1])
+            ));
+            places.set(0);
+            let mut found = Vec::new();
+            passings.between(lo, hi, &mut found).expect("numbers");
+            assert_eq!(!found.is_empty(), searched, "{apart} apart");
+            assert_eq!(places.get() == 1, !searched, "{apart} apart: {} places", places.get());
+            let is_met = found.iter().any(|(t, there)| t.abs() <= TOL && there.distance <= TOL);
+            assert_eq!(is_met, met, "{apart} apart: {found:?}");
+        }
     }
 
     #[test]
