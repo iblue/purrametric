@@ -11,7 +11,8 @@
 //!    user took over is not made; the points it stands on are kept where something uses them.
 //! 3. A point that a cut took off a seed and that lies on its curve since (`PointOnCurve`, the sharp corner of a fillet
 //!    or a chamfer) keeps its image in an instance as long as something hangs on it there or on an image of that in a
-//!    later pattern, as it stays itself.
+//!    later pattern, as it stays itself. That holds as well where the later pattern repeats an entity the user took
+//!    over in that instance, which lies on the same curve.
 //! 4. A point of an instance at which a seed ends, where a chain runs on from one instance to the next, stays as long
 //!    as what it repeats is there, also where its instance is skipped or lies beyond the number: the images of the seed
 //!    run on over it. Where what it repeats is gone, it becomes a point of the user before the instances are made.
@@ -135,6 +136,15 @@ impl Images {
     }
 }
 
+/// The points of the instances of the patterns settled so far that stay only as long as something uses them.
+#[derive(Default)]
+struct Kept {
+    /// All of them, in the order of the patterns: those of an entity taken over and those cut off the seeds.
+    points: Vec<SketchPointId>,
+    /// Those cut off the seeds.
+    cut_off: BTreeSet<SketchPointId>,
+}
+
 /// What uses the points and entities of a sketch, gathered once.
 struct Uses {
     /// The points something else than a relation needs.
@@ -200,20 +210,20 @@ impl Sketch {
         let mut changed =
             self.remove_instances(|sketch, pattern| sketch.patterns_arena().try_get(pattern).is_none())?;
         let ids: Vec<PatternId> = self.patterns().map(|(id, _)| id).collect();
-        let mut kept = Vec::new();
+        let mut kept = Kept::default();
         for id in ids {
             changed |= self.settle_pattern(id, &mut kept)?;
         }
-        changed |= self.remove_unused_images(kept);
+        changed |= self.remove_unused_images(kept.points);
         Ok(changed)
     }
 
-    /// Settles one pattern, the ones before it settled already. Appends the points of its instances to `kept` that stay
-    /// only as long as something uses them: those of an entity taken over and those cut off the seeds.
+    /// Settles one pattern, the ones before it settled already. Adds the points of its instances to `kept` that stay
+    /// only as long as something uses them.
     ///
     /// # Errors
     /// Those of [`Sketch::settle_patterns`].
-    fn settle_pattern(&mut self, id: PatternId, kept: &mut Vec<SketchPointId>) -> Result<bool, SketchError> {
+    fn settle_pattern(&mut self, id: PatternId, kept: &mut Kept) -> Result<bool, SketchError> {
         let mut pattern = self.pattern(id).clone();
         pattern.seeds.retain(|&seed| self.has_entity(seed));
         pattern.taken.retain(|(seed, _)| pattern.seeds.contains(seed));
@@ -280,19 +290,21 @@ impl Sketch {
         let mut points = images.points;
         points.retain(|_, image| !wanted.contains(image));
         if taken {
-            kept.extend(wanted);
+            kept.points.extend(wanted);
         }
         if !points.is_empty() {
-            let cut_off: BTreeSet<SketchPointId> = pattern
+            let mut cut_off: BTreeSet<SketchPointId> = pattern
                 .seeds
                 .iter()
                 .flat_map(|&seed| self.points_on_seed(seed))
                 .collect();
+            cut_off.extend(self.cut_off_beside(&pattern.seeds, &kept.cut_off));
             let made: BTreeSet<Steps> = pattern.made().collect();
             points.retain(|(of, steps), image| {
                 let stays = cut_off.contains(of) && made.contains(steps);
                 if stays {
-                    kept.push(*image);
+                    kept.points.push(*image);
+                    kept.cut_off.insert(*image);
                 }
                 !stays
             });
@@ -323,6 +335,30 @@ impl Sketch {
             );
         }
         points
+    }
+
+    /// Those of `cut_off`, points of instances of earlier patterns that a cut took off their seeds, that belong to an
+    /// instance in which the user took over one of the entities `seeds`. Such a seed is no entity of the instance any
+    /// more, and is known by a point of the instance that it still ends at or that is held on its curve.
+    ///
+    /// # Cost
+    /// O(points of the seed + constraints) per seed, O(log) per point of `cut_off`, and O(entities taken over) for each
+    /// instance a seed has a point of.
+    fn cut_off_beside(&self, seeds: &[EntityId], cut_off: &BTreeSet<SketchPointId>) -> Vec<SketchPointId> {
+        if cut_off.is_empty() {
+            return Vec::new();
+        }
+        let place = |point: SketchPointId| self.point(point).instance.map(|i| (i.pattern, i.steps));
+        let own = seeds.iter().filter(|&&seed| self.entity(seed).instance.is_none());
+        let places: BTreeSet<(PatternId, Steps)> =
+            own.flat_map(|&seed| self.points_on(seed)).filter_map(place).collect();
+        let is_taken_over = |&(pattern, steps): &(PatternId, Steps)| {
+            let taken = &self.pattern(pattern).taken;
+            taken.iter().any(|&(_, taken)| taken == steps)
+        };
+        let places: BTreeSet<(PatternId, Steps)> = places.into_iter().filter(is_taken_over).collect();
+        let is_there = |point: &SketchPointId| place(*point).is_some_and(|place| places.contains(&place));
+        cut_off.iter().copied().filter(is_there).collect()
     }
 
     /// Removes those of `candidates`, points of instances in the order of their patterns, that nothing uses: no entity,

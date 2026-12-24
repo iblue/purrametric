@@ -1179,6 +1179,61 @@ fn what_hangs_on_the_corner_of_an_instance_of_an_instance_stays_and_goes_with_it
 }
 
 #[test]
+fn what_hangs_on_a_corner_of_an_instance_of_an_instance_stays_when_the_other_end_is_cut_there() {
+    let mut s = empty();
+    let places = [(0.0, 0.0), (0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)];
+    let [low, far, corner, up, beside] = places.map(|(x, y)| point(&mut s, x, y));
+    // The line on the other side of the corner is not repeated.
+    let seeds = [line(&mut s, low, far), line(&mut s, far, corner)];
+    line(&mut s, corner, up);
+    let (s, _) = repeated(&s, &seeds, row(10.0, 3));
+    let second = seeds.map(|seed| instance(&s, seed, (2, 1)).expect("the second"));
+    let (s, _) = repeated(&s, &second, about(&s, beside, 4, None));
+    let there = instance(&s, second[1], (3, 1)).expect("the third of the second");
+    let sharp = s.entity(there).geometry.line().end;
+    let between = s.entity(second[1]).geometry.line().end;
+    let held = dimension(V::PointPointDistance {
+        a: named(&s.point(beside).name),
+        b: named(&s.point(sharp).name),
+        value: s.point(sharp).position.dist(s.point(beside).position),
+    });
+    let (s, names) = s.edit(&[held]).expect("the dimension holds");
+    // The corner is rounded, which shortens the line in every instance, and the dimension stays on the sharp one.
+    let round = |corner: SketchPointId, s: &Sketch| SketchEdit::Fillet {
+        corner: named(&s.point(corner).name),
+        radius: 1.0,
+    };
+    let s = edited(&s, round(corner, &s));
+    assert!(s.has_point(sharp) && s.has_point(between));
+    // The other end of its line is cut in the second instance alone, which makes the line there one of the user.
+    let other = s.entity(second[1]).geometry.line().start;
+    let after = edited(&s, round(other, &s));
+    assert!(!after.has_entity(second[1]), "the line there is the user's");
+    assert!(after.has_point(sharp) && after.has_point(between));
+    assert!(after.constraint_id(&names[0][0]).is_ok(), "the dimension stays");
+    assert_eq!(freedom(&after), freedom(&s));
+    let opened = |s: &Sketch| Sketch::from_content(sketch_name(), ground(), s.content()).expect("opens");
+    assert_eq!(opened(&after).content(), after.content());
+    // Cut in two there, it still has the corner beyond its end.
+    let end = s.entity(second[1]).geometry.line().end;
+    let is_own = |g: &EntityGeometry<SketchPointId>| matches!(g, EntityGeometry::Line(l) if l.end == end);
+    let own = after.entities().find(|(_, e)| is_own(&e.geometry));
+    let split = SketchEdit::Split {
+        entity: named(&own.expect("the line of the user").1.name),
+        at: SplitPlace::Nearest(Vec3::new(12.5, 5.0, 0.0)),
+    };
+    let halves = edited(&after, split);
+    assert!(
+        halves.constraint_id(&names[0][0]).is_ok(),
+        "the dimension stays on the halves"
+    );
+    // Without the dimension neither the corner there nor the one it is an image of is left.
+    let without = after.remove_constraint(&names[0][0]).expect("removes");
+    assert!(!without.has_point(sharp) && !without.has_point(between));
+    assert_eq!(opened(&without).content(), without.content());
+}
+
+#[test]
 fn what_hangs_on_a_line_of_an_instance_of_an_instance_stays_when_that_becomes_the_users() {
     let mut s = empty();
     let [far, corner, up, beside] = [(0.0, 5.0), (5.0, 5.0), (5.0, 9.0), (1.0, 60.0)].map(|(x, y)| point(&mut s, x, y));

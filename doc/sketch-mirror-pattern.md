@@ -182,7 +182,7 @@ A third way, instances computed after the solve and fixed for it like converted 
 | 8 | a drag of an instance | pulls its point; seed and step follow, as far as they are free |
 | 9 | a dimension or relation on an instance, also between two of them | allowed; it moves the seed and the step (principle 3) |
 | 10 | trim, split, extend, fillet, chamfer on an instance | its entity becomes one of the user (principle 5) |
-| 11 | the same on a seed | every instance follows (principle 5); where something of the user hangs on the sharp corner of an instance (an end, a dimension, a relation), that corner stays there as the one of the seed does |
+| 11 | the same on a seed | every instance follows (principle 5); where something of the user hangs on the sharp corner of an instance (an end, a dimension, a relation), that corner stays there as the one of the seed does. That holds in a later pattern as well, also where it repeats an entity the user took over in that instance (10) |
 | 12 | insert a point into a spline, raise its degree, convert it, change a text, on an instance | refused, naming the seed to change |
 | 13 | a text as a seed | allowed: a rigid motion keeps it a text |
 | 14 | a fixed curve as a seed | refused (`NotRepeatable`): its curve would move with unknowns, and the relations on a fixed curve take it as constant |
