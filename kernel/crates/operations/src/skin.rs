@@ -310,7 +310,7 @@ impl FaceImage {
     ///
     /// # Preconditions
     /// `surface` is of the kind of the surface of the face, and the map (u, v) ↦ `surface`(u, v) is the surface of
-    /// the face followed by a similarity, up to a change of its radii by one factor.
+    /// the face followed by a similarity, up to a change of its radii, or of the section of an extrusion, by one factor.
     ///
     /// # Examples
     /// ```

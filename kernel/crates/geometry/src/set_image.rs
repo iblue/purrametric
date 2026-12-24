@@ -4,10 +4,13 @@
 //! shift in a plane, a turn of a cylinder about its axis) and moves no point of the image; so a face on the surface
 //! moves by what the similarity does to its surface, and not at all where the surface stays where it is.
 
+use std::sync::Arc;
+
 use pm_numerics::{Transform, Vec2, Vec3, largest_exact};
 
 use crate::cylinder::Cylinder;
-use crate::eval::SurfaceEval;
+use crate::eval::{CurveEval, SurfaceEval};
+use crate::extrusion::ExtrusionSurface;
 use crate::frame::Frame;
 use crate::plane::Plane;
 use crate::sphere::Sphere;
@@ -16,8 +19,9 @@ use crate::torus::Torus;
 
 /// The image of a surface under a similarity as a set ([`Surface::set_image`]).
 ///
-/// Invariant: the point (u, v) of `surface` is the point (u, v) of the surface it is the image of, carried by `motion`
-/// and then moved along the normal there by at most `growth`. Established by [`Surface::set_image`].
+/// Invariant: `surface` is the image of the surface under `motion`, moved along its normals by at most `growth`. Its
+/// point (u, v) is that of the point (u, v) of the surface, on an extrusion under a scaling but for a slide along the
+/// direction. Established by [`Surface::set_image`].
 ///
 /// # Cost
 /// A surface by value, a transform (96 bytes) and a length.
@@ -25,16 +29,17 @@ use crate::torus::Torus;
 pub struct SetImage {
     /// The image, of the kind of the surface, with its parameters.
     pub surface: Surface,
-    /// The motion that carries the frame of the surface to that of the image: rigid for a kind whose slides are known
-    /// (a plane, a cylinder, a cone, a sphere, a torus), the similarity itself for every other kind.
+    /// The motion that carries the surface to the image: rigid for a kind with a frame of its own (a plane, a cylinder,
+    /// a cone, a sphere, a torus), for an extrusion the similarity without its slide along the direction, the similarity
+    /// itself for every other kind.
     pub motion: Transform,
-    /// The largest change of a radius of the surface, in mm, at least 0: how far a point of the image lies from the
-    /// point `motion` carries it to, at most.
+    /// The largest change of a radius of the surface, in mm, at least 0: how far a point of the surface under `motion`
+    /// lies from the image, at most.
     pub growth: f64,
 }
 
 impl SetImage {
-    /// An upper bound of how far the image moves a point of the surface that lies in the convex hull of `points`: the
+    /// An upper bound of how far a point of the surface that lies in the convex hull of `points` is from the image: the
     /// largest distance `motion` moves one of them, plus `growth`. A motion p ↦ M p + t moves p by (M − I) p + t, whose
     /// length is convex in p, so its largest value over a convex hull is taken at a corner.
     ///
@@ -87,22 +92,26 @@ impl Surface {
     /// | cone | the apex, the direction of the axis; the half angle stays | the turn about the axis, a scaling about the apex |
     /// | sphere | the centre, the radius times the factor | every turn about the centre |
     /// | torus | the centre, the direction of the axis, both radii times the factor | the turn about the axis |
+    /// | extrusion | the section curve, the direction | the shift along the direction, the scaling along it |
     /// | every other kind | [`SurfaceEval::similar`], no slide known | – |
+    ///
+    /// An extrusion has no frame: its section goes with `by`, and with it back along the direction by as much as `by`
+    /// moves the point at `at` along it.
     ///
     /// # Parameters
     /// - `by`: the similarity; no reflection.
     /// - `at`: the place of the surface about which its direction is turned, e.g. an inner point of the face.
     ///
     /// # Returns
-    /// The image with the motion that carries the frame and the growth of the radii ([`SetImage`]). None for a kind
-    /// outside the table whose image under `by` has other parameters (`by` scales and a parameter of the surface is a
-    /// length) or is no surface of a kind ([`SurfaceEval::similar`]).
+    /// The image with the motion that carries the surface and the growth of the radii ([`SetImage`]). None where `by`
+    /// scales and the parameter of the section of an extrusion, or a parameter of a kind outside the table, is a length,
+    /// so that the image has other parameters, and where the image is no surface of a kind ([`SurfaceEval::similar`]).
     ///
     /// # Preconditions
     /// `by` is no reflection; `at` lies in the domain of the surface.
     ///
     /// # Cost
-    /// O(1) for the kinds of the table; that of [`SurfaceEval::similar`] otherwise.
+    /// O(1) for the kinds with a frame of their own; that of [`SurfaceEval::similar`] otherwise.
     ///
     /// # Examples
     /// ```
@@ -181,8 +190,24 @@ impl Surface {
                     growth: (major - torus.major()).abs() + (minor - torus.minor()).abs(),
                 }
             }
+            Surface::Extrusion(extrusion) => {
+                if !by.is_rigid() && extrusion.profile().parameter_is_length() {
+                    return None;
+                }
+                let direction = by.apply_direction(extrusion.direction());
+                let slide = (by.apply_point(about) - about).dot(direction);
+                let motion = by.then(&Transform::from_translation(-direction * slide));
+                // The parameter along the direction is a length and stays, where `by` multiplies the way from the
+                // section to the place: the section moves by the difference, and the place lies where `motion` takes it.
+                let ahead = Transform::from_translation(direction * ((factor - 1.0) * at.y));
+                let section = extrusion.profile().similar(&motion.then(&ahead))?;
+                SetImage {
+                    surface: Surface::Extrusion(Arc::new(ExtrusionSurface::new(section, direction))),
+                    motion,
+                    growth: 0.0,
+                }
+            }
             Surface::Nurbs(_)
-            | Surface::Extrusion(_)
             | Surface::Blend(_)
             | Surface::Sweep(_)
             | Surface::Loft(_)
@@ -207,14 +232,13 @@ impl Surface {
 mod tests {
     use std::f64::consts::FRAC_PI_2;
 
-    use std::sync::Arc;
-
     use super::*;
-    use crate::circle::Circle;
     use crate::cone::Cone;
     use crate::curve::Curve;
+    use crate::ellipse::Ellipse;
     use crate::eval::AnalyticSurface;
-    use crate::extrusion::ExtrusionSurface;
+    use crate::line::Line;
+    use crate::offset_surface::OffsetSurface;
 
     /// A motion with every part: a turn about a skew axis through a point, a scaling about another and a shift.
     fn motion() -> Transform {
@@ -372,21 +396,80 @@ mod tests {
         assert_eq!((grown.radius(), image.growth), (10.0, 5.0));
     }
 
+    /// The extrusion of an ellipse askew to its direction.
+    fn oval() -> Surface {
+        let section = Curve::Ellipse(Ellipse::new(skew(), 4.0, 2.0));
+        let direction = Vec3::new(0.2, 1.0, 1.5).normalized().expect("not zero");
+        Surface::Extrusion(Arc::new(ExtrusionSurface::new(section, direction)))
+    }
+
+    #[test]
+    fn an_extrusion_goes_with_its_section_and_slides_along_its_direction_only() {
+        let (oval, at) = (oval(), Vec2::new(0.3, 0.4));
+        let rigid = Transform::from_rotation_about(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 2.0, -1.0), 0.7);
+        for by in [rigid, motion()] {
+            let image = oval
+                .set_image(&by, at)
+                .expect("the parameter of an ellipse is an angle");
+            let Surface::Extrusion(moved) = &image.surface else {
+                panic!("an extrusion stays an extrusion");
+            };
+            let along = moved.direction();
+            // Every place goes with the motion, and where it scales slides along the direction beside `at`.
+            for (u, v) in PLACES {
+                let slide = image.surface.eval(u, v) - image.motion.apply_point(oval.eval(u, v));
+                let expected = along * ((1.0 - by.length_factor()) * (v - at.y));
+                assert!(slide.dist(expected) < 1e-9, "{u}, {v}");
+                // The motion itself differs from the similarity by one shift along the direction.
+                let off = by.apply_point(oval.eval(u, v)) - image.motion.apply_point(oval.eval(u, v));
+                assert!(off.cross(along).length() < 1e-9, "{u}, {v}");
+            }
+            // The place at `at` moves across the direction only.
+            let moved = image.surface.eval(at.x, at.y) - oval.eval(at.x, at.y);
+            assert!(moved.dot(along).abs() < 1e-9);
+        }
+        // A shift along the direction moves nothing, one askew only by its part across it.
+        let Surface::Extrusion(extrusion) = &oval else {
+            unreachable!("an extrusion as built");
+        };
+        let along = extrusion.direction();
+        let slid = oval
+            .set_image(&Transform::from_translation(along * 5.0), at)
+            .expect("rigid");
+        assert!(slid.reach(&[Vec3::ZERO, Vec3::X * 20.0]) < 1e-12);
+        let across = along.cross(Vec3::X).normalized().expect("not parallel");
+        let by = Transform::from_translation(along * 5.0 + across * 2.0);
+        let shifted = oval.set_image(&by, at).expect("rigid");
+        assert!((shifted.reach(&[Vec3::ZERO]) - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_extrusion_of_a_curve_whose_parameter_is_a_length_has_no_image_under_a_scaling() {
+        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+        let wall = Surface::Extrusion(Arc::new(ExtrusionSurface::new(line, Vec3::Z)));
+        assert!(wall.set_image(&Transform::from_scale(2.0), Vec2::ZERO).is_none());
+        assert!(
+            wall.set_image(&Transform::from_translation(Vec3::Y), Vec2::ZERO)
+                .is_some()
+        );
+    }
+
     #[test]
     fn another_kind_moves_rigidly_with_its_parameters_and_has_no_image_where_a_scaling_changes_them() {
-        let profile = Curve::Circle(Circle::new(skew(), 2.0));
-        let ruled = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, skew().z())));
+        // The offset of an extrusion has the length along its direction for a parameter.
+        let shell = Surface::Offset(Arc::new(
+            OffsetSurface::on(oval(), 0.5).expect("an extrusion carries an offset"),
+        ));
         let rigid = Transform::from_rotation_about(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 2.0, -1.0), 0.7);
-        let image = ruled
+        let image = shell
             .set_image(&rigid, Vec2::new(0.3, 0.4))
             .expect("a rigid motion keeps the parameters");
         assert_eq!(image.motion, rigid);
         for (u, v) in PLACES {
-            assert!(image.surface.eval(u, v).dist(rigid.apply_point(ruled.eval(u, v))) < 1e-9);
+            assert!(image.surface.eval(u, v).dist(rigid.apply_point(shell.eval(u, v))) < 1e-9);
         }
-        // The length along the direction of an extrusion is a parameter: scaled, the image has other parameters.
         assert!(
-            ruled
+            shell
                 .set_image(&Transform::from_scale(2.0), Vec2::new(0.3, 0.4))
                 .is_none()
         );
